@@ -344,6 +344,9 @@ pub struct Talk {
     pans: std::collections::HashMap<(String, u8), Vec<f64>>,
     /// Where the field's caret was drawn, for the input method.
     pub caret: Option<Rect>,
+    /// The folders of the workspace beside the one the agent works in, where
+    /// its files go by repository.
+    pub beside: Vec<String>,
     /// The files of the workspace, for "@", as the window last knew them,
     /// their list being read, the place of the "@" it is read for, when it
     /// is to be read (no time once it was), and how often that failed.
@@ -557,6 +560,7 @@ impl Talk {
             waker,
             going: Default::default(),
             plans: super::plan_notes::Plans::new(name.filter(|_| !followed)),
+            beside: Vec::new(),
             files: None,
             files_coming: None,
             files_at: None,
@@ -1872,8 +1876,9 @@ fn linked(target: &str) -> Option<(String, usize)> {
     (!path.split('/').any(|part| part == "..")).then(|| (path.to_owned(), line.or(said).unwrap_or(1).max(1)))
 }
 
-/// A path in the chat's folder, and a line in it, when `text` reads as
-/// one: `src/render.rs`, `render.rs:42`.
+/// A path from the chat's folder, and a line in it, when `text` reads as
+/// one: `src/render.rs`, `render.rs:42`, and `../server/render.rs` of a
+/// repository beside its own.
 fn file_of(text: &str) -> Option<(String, usize)> {
     let (path, line) = numbered(text);
     let line = line.unwrap_or(1);
@@ -1881,7 +1886,7 @@ fn file_of(text: &str) -> Option<(String, usize)> {
     let (stem, extension) = name.rsplit_once('.')?;
     let fits = !path.is_empty()
         && !path.starts_with('/')
-        && !path.contains("..")
+        && !path.trim_start_matches("../").contains("..")
         && !path.contains(char::is_whitespace)
         && !stem.is_empty()
         && (1..=8).contains(&extension.len())
@@ -3064,6 +3069,17 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A file of a repository beside the chat's own is named as it is typed
+    /// there; a way that turns back further on is no name an agent gives.
+    #[test]
+    fn a_way_out_of_the_chats_folder_leads_to_a_file() {
+        assert_eq!(file_of("../server/src/draw.rs:4"), Some(("../server/src/draw.rs".into(), 4)));
+        assert_eq!(linked("../../server/draw.rs#L7"), Some(("../../server/draw.rs".into(), 7)));
+        for none in ["src/../draw.rs", "../", "..", "../..", "../a/../b.rs"] {
+            assert_eq!(file_of(none), None, "{none}");
         }
     }
 

@@ -1,12 +1,13 @@
 //! A file an agent names in a chat, pressed (0.31): a picture the chat
-//! shows opens large in the chat; a file of the chat's folder opens in
-//! Files; another file of this computer opens as text, never by the program
+//! shows opens large in the chat; a file of the chat's folder, or of another
+//! repository of its workspace, opens in Files; another file of this computer opens as text, never by the program
 //! the system would hand it to; a folder shows in its own folder; one that
 //! is not there says so in words. A recording an agent made is played by the
 //! system. Nothing is ever run, nor fetched.
 
 use super::view::{Talk, Want};
-use std::time::Duration;
+use crate::app::projects::plain;
+use std::{path::Path, time::Duration};
 
 /// How long a file pressed may take to be looked at: one on a mount that
 /// does not answer is said to be out of reach, and the window goes on.
@@ -49,8 +50,30 @@ fn look_at(path: &str) -> Found {
 }
 
 /// Whether a file's name is one of a recording.
-fn film(path: &std::path::Path) -> bool {
+fn film(path: &Path) -> bool {
     path.extension().and_then(|kind| kind.to_str()).is_some_and(|kind| ["mp4", "m4v", "mov", "webm"].contains(&kind.to_ascii_lowercase().as_str()))
+}
+
+/// Where a chat works: its folder, the other folders of its workspace, and
+/// whether that is on another computer, where this one opens no other file.
+#[derive(Debug, Clone, Default)]
+pub struct Place {
+    pub folder: String,
+    pub beside: Vec<String>,
+    pub remote: bool,
+}
+
+impl Place {
+    /// What Files opens of the file at a whole path: from the chat's folder
+    /// the path there, and of another folder of its workspace the whole.
+    pub fn inside<'p>(&self, path: &'p str) -> Option<&'p str> {
+        inside(&self.folder, &self.beside, path)
+    }
+}
+
+fn inside<'p>(folder: &str, beside: &[String], path: &'p str) -> Option<&'p str> {
+    let own = path.strip_prefix(folder).and_then(|rest| rest.strip_prefix('/')).filter(|_| !folder.is_empty());
+    own.or_else(|| beside.iter().any(|other| Path::new(path).starts_with(other)).then_some(path))
 }
 
 impl Talk {
@@ -68,24 +91,37 @@ impl Talk {
     }
 
     /// The chat's folder, with no slash at its end: empty where it tells none.
-    fn folder(&self) -> &str {
+    pub(super) fn folder(&self) -> &str {
         self.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/')
     }
 
-    /// The path from the chat's folder of a file named from there, or by its
-    /// whole path and in it.
+    /// Where it works, for what tells which files open from here.
+    pub(super) fn place(&self) -> Place {
+        Place { folder: self.folder().to_owned(), beside: self.beside.clone(), remote: self.route.remote() }
+    }
+
+    /// What Files opens of a file named from the chat's folder, or by its
+    /// whole path: see [`Place::inside`].
     fn inside<'a>(&self, path: &'a str) -> Option<&'a str> {
         if !path.starts_with(['/', '~']) {
             return Some(path);
         }
-        let folder = self.folder();
-        path.strip_prefix(folder)?.strip_prefix('/').filter(|_| !folder.is_empty())
+        inside(self.folder(), &self.beside, path)
+    }
+
+    /// The same path whole where it leads out of the chat's folder.
+    fn led(&self, path: &str) -> String {
+        match (path.starts_with("../"), self.folder()) {
+            (true, folder) if !folder.is_empty() => plain(&Path::new(folder).join(path)).to_string_lossy().into_owned(),
+            _ => path.to_owned(),
+        }
     }
 
     /// The whole path of a file the agent named, and whether a press on it
     /// opens it.
     pub(super) fn file_named(&self, path: &str) -> (String, bool) {
         let folder = self.folder();
+        let path = &*self.led(path);
         let whole = if folder.is_empty() || path.starts_with(['/', '~']) { path.to_owned() } else { format!("{folder}/{path}") };
         (whole, !self.route.remote() || self.inside(path).is_some() || self.picture_of_file(path).is_some())
     }
@@ -117,7 +153,7 @@ impl Talk {
                 Ok(home) if !home.is_empty() => format!("{}/{rest}", home.trim_end_matches('/')),
                 _ => path.to_owned(),
             },
-            _ => path.to_owned(),
+            _ => self.led(path),
         };
         // A picture the chat shows: large, wherever its file is.
         if let Some((id, n)) = self.picture_of_file(&whole) {
@@ -142,5 +178,23 @@ impl Talk {
             Found::Folder | Found::Picture => self.wants.push(Want::Show(whole)),
             Found::File => self.wants.push(Want::Text(whole)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Place;
+
+    /// Files has the files of every repository of the chat's workspace, also
+    /// where that is on another computer; what lies beside them is no file of
+    /// it, however alike its name is.
+    #[test]
+    fn a_file_of_another_repository_of_the_workspace_opens_in_files() {
+        let place = Place { folder: "/w/web".into(), beside: vec!["/w/server".into()], remote: true };
+        for (path, opens) in [("/w/web/src/draw.rs", Some("src/draw.rs")), ("/w/server/draw.rs", Some("/w/server/draw.rs")), ("/w/server-old/draw.rs", None), ("/w/notes.txt", None)] {
+            assert_eq!((place.inside(path), place.opens(path)), (opens, opens.is_some()), "{path}");
+        }
+        assert!(Place { remote: false, ..place }.opens("/w/notes.txt"));
+        assert!(!Place { remote: true, ..Place::default() }.opens("/w/notes.txt"));
     }
 }

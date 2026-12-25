@@ -452,6 +452,7 @@ impl Talks {
             }
             talk.composer.return_waits = self.return_waits;
             if talk.route.same(route) {
+                talk.beside = bar.stands_beside(talk.terminal, talk.folder()).map(|at| at.folder).collect();
                 talk.composer.project = project_of(route, bar, talk.terminal, talk.composer.project.take());
                 let changes = chips::parked_changes();
                 if talk.composer.parked == usize::MAX || talk.composer.parked_seen != changes {

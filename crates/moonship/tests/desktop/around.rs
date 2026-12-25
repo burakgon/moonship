@@ -1,0 +1,194 @@
+//! What lies across the repositories of a project: a file that an agent of one
+//! of them, or of the folder around them, names, and one that goes from one of
+//! these places to another. Each is found where it is, in one tab, with the
+//! words and the notes it has.
+use super::super::along;
+use super::*;
+
+/// The folder acme, a project without Git, with these repositories in it and
+/// a drawing beside them.
+fn acme(host: &Client, repositories: &[&str]) -> PathBuf {
+    let acme = host.0.join("acme");
+    for name in repositories {
+        repository(host, &format!("acme/{name}"));
+    }
+    std::fs::create_dir_all(&acme).unwrap();
+    std::fs::write(acme.join("drawing.md"), "of the folder\n").unwrap();
+    host.ok(&["projects", "add", acme.to_str().unwrap()]);
+    acme
+}
+
+/// A chat in `folder` whose answers each name one of these files.
+fn answers(host: &Client, folder: &Path, files: &[String]) {
+    let says: Vec<String> = files.iter().enumerate().map(|(n, file)| format!(r#"{{"id":"n{n}","kind":"text","text":"`{file}` is one."}}"#)).collect();
+    let script = format!(
+        "{{\"agent\":\"claude\",\"name\":\"Claude Code\",\"folder\":\"{}\"}}\n{{\"after\":0,\"state\":{{\"can\":[\"stop\",\"queue\",\"steer\"],\"form\":\"chat\"}}}}\n{{\"after\":0,\"set\":[{{\"id\":\"i1\",\"kind\":\"user\",\"text\":\"Look\",\"mine\":true}},{}]}}\n",
+        folder.display(),
+        says.join(",")
+    );
+    talking::play_in(host, folder, &script);
+}
+
+fn window(host: &Client, on: &[&str]) -> App {
+    let mut app = App::start(host, &[on, &["app", "--control"]].concat());
+    app.ask("resize 1400 875");
+    app.ask("focus in");
+    app
+}
+
+/// Presses the file that the answer of this number names.
+#[track_caller]
+fn press_name(app: &mut App, n: usize) {
+    app.click("tab 1");
+    see(app, &format!("\ntalk-text n{n} "));
+    app.still();
+    let [x, y, ..] = rect_of(&app.scene(), &format!("talk-text n{n} "));
+    app.ask(&format!("click {} {}", x + 24, y + 20));
+}
+
+/// Opens the tree with this folder unfolded in it.
+#[track_caller]
+fn unfolded(app: &mut App, name: &str) {
+    if !app.scene().contains("\nexplorer-folder ") {
+        app.click("button files");
+    }
+    see(app, &format!("\nexplorer-folder {name} "));
+    app.still();
+    if !tree(app).iter().any(|row| row == &format!("{name}/README.md")) {
+        app.click(&format!("explorer-folder {name}"));
+    }
+    until(|| tree(app).iter().any(|row| row == &format!("{name}/README.md")));
+}
+
+/// The file in front has these words, the only one that does.
+#[track_caller]
+fn in_front(app: &mut App, words: &str, tabs: &[&str]) {
+    until(|| labels(app) == tabs);
+    see(app, "\nfiles-lines ");
+    until(|| along::text(app).contains(words));
+}
+
+fn save(app: &mut App) {
+    let command = if cfg!(target_os = "macos") { 1 << 20 } else { 1 << 18 };
+    app.ask(&format!("key down 1 {command:x} 73 73 53"));
+}
+
+/// Whether words not saved are written down on the disk.
+fn kept(folder: &Path, words: &str) -> bool {
+    std::fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| {
+        let path = entry.path();
+        if path.is_dir() { kept(&path, words) } else { std::fs::read(&path).is_ok_and(|bytes| path.to_string_lossy().contains("unsaved") && String::from_utf8_lossy(&bytes).contains(words)) }
+    })
+}
+
+/// An agent that works above the repositories names a file of one from there,
+/// or by its whole path. That is the file which Files opens in the repository:
+/// it has one tab, with what was typed in it.
+fn a_name_from_above(repositories: &[&str]) {
+    let host = Client::new();
+    let acme = acme(&host, repositories);
+    let web = acme.join("web/README.md");
+    answers(&host, &acme, &["web/README.md:1".into(), format!("{}:1", web.display()), "drawing.md:1".into()]);
+    let mut app = window(&host, &[]);
+    press_name(&mut app, 0);
+    in_front(&mut app, "one", &["README.md"]);
+    app.ask("commit Mine ");
+    unfolded(&mut app, "web");
+    app.click("tab 1");
+    app.click("explorer-file web/README.md");
+    in_front(&mut app, "Mine", &["README.md"]);
+    press_name(&mut app, 1);
+    in_front(&mut app, "Mine", &["README.md"]);
+    press_name(&mut app, 2);
+    in_front(&mut app, "of the folder", &["README.md", "drawing.md"]);
+    // Opened from the tree first, in a window begun anew.
+    until(|| kept(&host.0, "Mine"));
+    drop(app);
+    let mut app = window(&host, &[]);
+    unfolded(&mut app, "web");
+    app.click("explorer-file web/README.md");
+    in_front(&mut app, "Mine", &["README.md"]);
+    press_name(&mut app, 0);
+    in_front(&mut app, "Mine", &["README.md"]);
+    // It is saved once, where it is.
+    save(&mut app);
+    until(|| std::fs::read_to_string(&web).unwrap().contains("Mine"));
+}
+
+#[test]
+fn a_file_named_from_above_two_repositories_is_the_one_that_is_open() {
+    a_name_from_above(&["web", "server"]);
+}
+
+#[test]
+fn a_file_named_from_above_the_one_repository_is_the_one_that_is_open() {
+    a_name_from_above(&["web"]);
+}
+
+/// Files of the other repository are named in the chat of one: as a person
+/// types them there, `../server/notes.txt`, and by their whole path. Files
+/// opens them, also those of another computer, and never one of the same name
+/// where the agent works.
+fn names_of_the_other(there: &Client, app: impl FnOnce() -> App) {
+    let [web, server] = ["web", "server"].map(|name| repository(there, name));
+    there.ok(&["projects", "add", web.to_str().unwrap()]);
+    there.ok(&["projects", "repositories", web.to_str().unwrap(), "add", server.to_str().unwrap()]);
+    std::fs::write(server.join("notes.txt"), "of server\n").unwrap();
+    std::fs::write(server.join("src/draw.rs"), "// of server\n").unwrap();
+    std::fs::write(web.join("src/draw.rs"), "// of web\n").unwrap();
+    answers(there, &web, &["../server/notes.txt:1".into(), format!("{}/src/draw.rs:1", server.display()), "src/draw.rs:1".into()]);
+    let mut app = app();
+    press_name(&mut app, 0);
+    in_front(&mut app, "of server", &["notes.txt"]);
+    press_name(&mut app, 1);
+    in_front(&mut app, "// of server", &["notes.txt", "draw.rs"]);
+    press_name(&mut app, 2);
+    in_front(&mut app, "// of web", &["notes.txt", "server/src/draw.rs", "web/src/draw.rs"]);
+    assert!(!app.scene().contains("\ntalk-warning ") && app.ask("links").trim() == "ok", "{}", app.scene());
+}
+
+#[test]
+fn a_file_of_the_other_repository_named_in_an_answer_opens() {
+    let host = Client::new();
+    names_of_the_other(&host, || window(&host, &[]));
+}
+
+#[test]
+fn a_file_of_the_other_repository_named_in_an_answer_opens_on_another_computer() {
+    let pair = Pair::new();
+    names_of_the_other(&pair.there, || window(&pair.here, &["--on", "studio"]));
+}
+
+/// The card under a chat's name leads to a file of the other repository that
+/// was edited, also once that is committed and Changes has it no longer.
+#[test]
+fn an_edited_file_of_the_other_repository_opens_once_it_is_committed() {
+    let host = Client::new();
+    let [web, server] = ["web", "server"].map(|name| repository(&host, name));
+    host.ok(&["projects", "add", web.to_str().unwrap()]);
+    host.ok(&["projects", "repositories", web.to_str().unwrap(), "add", server.to_str().unwrap()]);
+    std::fs::write(server.join("README.md"), "of server\n").unwrap();
+    git_in(&server, &host.0, &["commit", "-qam", "Say it"]);
+    let script = format!(
+        "{{\"agent\":\"claude\",\"name\":\"Claude Code\",\"folder\":\"{}\"}}\n{{\"after\":0,\"state\":{{\"can\":[\"stop\",\"queue\",\"steer\"],\"form\":\"chat\"}}}}\n{{\"after\":0,\"set\":[{}]}}\n",
+        web.display(),
+        [
+            r#"{"id":"i1","kind":"user","text":"Look","mine":true}"#.to_owned(),
+            r#"{"id":"i2","kind":"turn","began":-80000,"ms":72000,"end":"done","files":1,"add":1,"del":1}"#.to_owned(),
+            format!(r#"{{"id":"i3","kind":"step","turn":"i2","verb":"edit","title":"Edited","what":"{}/README.md","state":"done","add":1,"del":1,"diff":"--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,1 @@\n-one\n+of server\n"}}"#, server.display()),
+            r#"{"id":"i5","kind":"text","turn":"i2","text":"Done."}"#.to_owned(),
+        ]
+        .join(",")
+    );
+    let chat = talking::play_in(&host, &web, &script);
+    let mut app = window(&host, &[]);
+    see(&mut app, "\ntalk-composer ");
+    until(|| app.scene().lines().any(|line| line.starts_with("workspace local.web ")));
+    app.click(&format!("talk-head {chat}"));
+    let line = |app: &mut App| app.scene().lines().find(|line| line.starts_with("talk-about-line ") && line.contains(" file ")).map(str::to_owned);
+    until(|| line(&mut app).is_some());
+    app.still();
+    let place: Vec<i32> = line(&mut app).unwrap().split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    app.ask(&format!("click {} {} 0", place[0] + place[2] / 2, place[1] + place[3] / 2));
+    in_front(&mut app, "of server", &["README.md"]);
+}

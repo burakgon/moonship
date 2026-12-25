@@ -254,7 +254,8 @@ pub fn tidy() {
 }
 
 impl Files {
-    fn root(&self) -> &str {
+    /// The folder its path is from.
+    pub(super) fn root(&self) -> &str {
         self.catalog.as_ref().map_or(&self.folder, |c| &c.root)
     }
 

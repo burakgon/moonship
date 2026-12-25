@@ -4,6 +4,7 @@
 //! the row alone stands for it, as it always did.
 use super::*;
 use crate::app::{shipping::short, text_field::visible};
+use std::path::{Component, Path, PathBuf};
 
 /// What is said of a repository whose folder is not there any more, as its
 /// computer says it.
@@ -79,6 +80,20 @@ pub fn way(from: &str, to: &str) -> String {
     let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
     let way: Vec<&str> = std::iter::repeat_n("..", from.len() - shared).chain(to[shared..].iter().copied()).collect();
     way.join("/")
+}
+
+/// A path without the ".." in it: an agent names a file of another
+/// repository from its own folder.
+pub fn plain(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => _ = plain.pop(),
+            Component::CurDir => {}
+            part => plain.push(part),
+        }
+    }
+    plain
 }
 
 impl Workspace {

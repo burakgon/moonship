@@ -19,6 +19,7 @@ mod sheet;
 mod status;
 mod todos;
 
+pub use super::named::Place;
 use super::panel::Do;
 use super::slash::{Facts, Run, Slash};
 use super::view::{Talk, Want};
@@ -113,7 +114,7 @@ pub fn open(talk: &mut Talk, of: &'static str) {
     }
     let agent = talk.conv.hello.str("agent").unwrap_or_default().to_owned();
     let name = talk.conv.agent_name().to_owned();
-    let place = Place { folder: talk.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned(), remote: talk.route.remote() };
+    let place = talk.place();
     let kind: Box<dyn sheet::Kind> = match of {
         STATUS => Box::new(status::Status::new(&name, talk)),
         CONTEXT => Box::new(context::Context::new(&name, &talk.conv.state, place)),
@@ -138,26 +139,14 @@ pub fn open(talk: &mut Talk, of: &'static str) {
     }
 }
 
-/// Where the chat works: its folder, and whether that is on another
-/// computer, where this one opens none of its files.
-#[derive(Debug, Clone, Default)]
-pub struct Place {
-    pub folder: String,
-    pub remote: bool,
-}
-
 impl Place {
-    /// Whether a file can be opened from here: in the chat's folder, in
+    /// Whether a file can be opened from here: in the chat's workspace, in
     /// its Files; elsewhere, on this computer only.
     pub fn opens(&self, path: &str) -> bool {
         self.inside(path).is_some() || !self.remote
     }
 
-    fn inside<'p>(&self, path: &'p str) -> Option<&'p str> {
-        path.strip_prefix(&self.folder)?.strip_prefix('/').filter(|_| !self.folder.is_empty())
-    }
-
-    /// What opens `path`: Files for one of the folder's, else this
+    /// What opens `path`: Files for one of the workspace's, else this
     /// computer's text editor, never what the system would run it with.
     pub fn open(&self, path: &str) -> Do {
         let want = self.inside(path).map(str::to_owned);

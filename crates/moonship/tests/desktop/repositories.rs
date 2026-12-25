@@ -7,6 +7,9 @@ use super::talking::{open, press};
 use super::*;
 use std::path::{Path, PathBuf};
 
+#[path = "around.rs"]
+mod around;
+
 const RETURN: &str = "key down 24 100000 0d 0d 0d";
 const ESCAPE: &str = "key down 35 0 1b 1b 1b";
 
@@ -1779,6 +1782,47 @@ fn search_and_an_at_sign_find_the_files_of_every_repository() {
     app.click("talk-composer");
     app.ask("commit @draw");
     until(|| offered(app, "talk-dock menu-") == ["draw.rs | src", "draw.rs | ../server/src"]);
+}
+
+/// Lines added to a chat name their file by the way there from where its agent
+/// works: the path alone would be taken for one of that repository.
+#[test]
+fn lines_added_to_a_chat_name_the_way_to_their_file() {
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        let script = host.0.join("chat.jsonl");
+        std::fs::write(&script, talking::DONE).unwrap();
+        let chat = host.command(&["open", "--tab", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", script.to_str().unwrap()]).current_dir(web).output().unwrap();
+        assert!(chat.status.success(), "{chat:?}");
+    });
+    let quoted = |app: &mut App| -> Vec<String> {
+        app.scene().lines().filter(|line| line.starts_with("write-quote ")).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).collect()
+    };
+    both.app.click("tab 2");
+    see(&mut both.app, "\ntalk-composer ");
+    // Of the diff of the one that is not chosen.
+    both.app.click("ship-file 1.1");
+    let line = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("change-line ")).find(|line| line.ends_with("TWO")).map(|line| line.split(' ').next().unwrap().to_owned());
+    until(|| line(&mut both.app).is_some());
+    let at = line(&mut both.app).unwrap();
+    both.app.click(&format!("change-line {at}"));
+    both.app.ask("command 160");
+    until(|| !quoted(&mut both.app).is_empty());
+    assert_eq!(quoted(&mut both.app), ["../server/src/draw.rs#2 | 1 lines"]);
+    // Of its file, and of one where the agent works.
+    for (row, file) in [("ship-file 1.1", "draw.rs"), ("ship-file 0", "README.md")] {
+        let before = quoted(&mut both.app).len();
+        both.app.menu_of(row);
+        both.app.choose("Open File");
+        until(|| labels(&mut both.app).iter().any(|label| label.ends_with(file)));
+        see(&mut both.app, "\nfile code ");
+        until(|| both.app.scene().lines().any(|line| line.starts_with("files-lines ")));
+        both.app.click("file code");
+        both.app.ask("select-all");
+        both.app.ask("command 160");
+        until(|| quoted(&mut both.app).len() == before + 1);
+    }
+    assert_eq!(quoted(&mut both.app)[1..], ["../server/src/draw.rs:1-2 | 2 lines", "README.md:1 | 1 lines"]);
 }
 
 /// What the menu of an "@" offers: each file with its folder.

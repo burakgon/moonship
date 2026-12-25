@@ -645,6 +645,13 @@ impl Files {
     pub fn line_now(&self) -> Option<usize> {
         self.current().map(|editor| editor.line_span().0 + 1)
     }
+    /// Whether it is the file at `path` of a folder: it can have been opened
+    /// from one around that, as before a repository was in it.
+    pub fn is_file(&self, folder: &str, path: &str) -> bool {
+        let whole = |folder: &str, path: &str| format!("{}/{path}", folder.trim_end_matches('/'));
+        let asked = whole(folder, path);
+        self.path().is_some_and(|own| [self.root(), &self.folder].iter().any(|from| whole(from, own) == asked))
+    }
     /// Whether its files are those of the project asked for, as far as its
     /// list has told.
     pub fn is_within(&self, within: Option<&Within>) -> bool {

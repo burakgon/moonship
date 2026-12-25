@@ -7,24 +7,9 @@ use crate::app::pull_request::{Outcome as Closed, PullRequest};
 use crate::app::talk::several::Part as Turn;
 use crate::app::files::conflicts::FIRST;
 use crate::app::question::{Question, Tone, Words as Asked};
-use crate::app::projects::Projects;
+use crate::app::projects::{Projects, plain};
 use crate::app::sidebar::Goes;
 use crate::app::shipping::{All, Asked as ShipAsked, Asking, Front, Opens, Outcome as Pressed, Pick, Seeing, Step};
-use std::path::Component;
-
-/// A path without the ".." in it: an agent names a file of another
-/// repository from its own folder.
-fn plain(path: &Path) -> PathBuf {
-    let mut plain = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => _ = plain.pop(),
-            Component::CurDir => {}
-            part => plain.push(part),
-        }
-    }
-    plain
-}
 
 /// What goes to another window of a workspace's work with Git: the panel's,
 /// the form of a pull request that is open and those on their way, and the

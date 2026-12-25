@@ -5,6 +5,7 @@
 
 use super::menu::{Menu, Offer};
 use super::*;
+use crate::app::projects::way;
 use crate::app::talk::{Fill, Quote};
 
 /// How long a browser page is given to tell what is selected on it.
@@ -97,11 +98,18 @@ impl Viewer {
     pub(super) fn add_to_chat(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
         let focus = bar.terminal_in_front();
+        // Where files go by repository one is named by the way to it from the
+        // folder its agent works in: its path alone can be another's.
+        let named = |near: u32, folder: &str, path: String| {
+            let agents = self.chat_beside(near).and_then(|chat| bar.works_in(chat));
+            let way = agents.filter(|_| bar.projects.workspace(near).is_some_and(|ws| ws.by_repository())).map(|agents| way(agents, folder));
+            way.filter(|way| !way.is_empty()).map_or(path.clone(), |way| format!("{way}/{path}"))
+        };
         let found: Result<(Quote, u32), &str> = if let Some(changes) = &self.changes {
             let near = focus.unwrap_or(changes.home.terminal);
-            changes.chat_quote().map(|(from, text)| (Quote { from, text, code: Some("diff".into()) }, near)).ok_or("Select lines of the diff to add them to a chat.")
+            changes.chat_quote().map(|(from, text)| (Quote { from: named(near, &changes.home.folder, from), text, code: Some("diff".into()) }, near)).ok_or("Select lines of the diff to add them to a chat.")
         } else if let Some(f) = self.files.as_ref().filter(|f| !f.terminal_focus) {
-            f.chat_quote().map(|(from, text, code)| (Quote { from, text, code: Some(code) }, f.id)).ok_or("Select something in the file to add it to a chat.")
+            f.chat_quote().map(|(from, text, code)| (Quote { from: named(f.id, &f.folder, from), text, code: Some(code) }, f.id)).ok_or("Select something in the file to add it to a chat.")
         } else if self.starting.writing() {
             Err("Select something to add it to a chat.")
         } else if let Some(key) = bar.browsers.selection() {

@@ -21,11 +21,19 @@ impl Viewer {
         }
     }
 
-    /// A file of the project Terminal `id` is in.
+    /// A file of the project Terminal `id` is in, by its path from the folder
+    /// that works in, or its whole one. Where the files go by repository it is
+    /// read in its own, as the tree of files opens it.
     pub(super) fn open_file(&mut self, view: View, id: u32, path: String, line: usize) {
         let Some(bar) = &self.bar else { return };
         let at = if id == 0 { bar.files_in_front().unwrap_or_default() } else { bar.stands_at(id) };
-        self.open_within(view, at, path, line, None);
+        match bar.holds_file(&at, &path) {
+            Some((at, path)) => {
+                let within = Within(at.folder.clone());
+                self.open_within(view, at, path, line, Some(within));
+            }
+            None => self.open_within(view, at, path, line, None),
+        }
     }
 
     /// A file of a workspace, by its path there. It opens through a Terminal
@@ -63,6 +71,14 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let tree = self.explorer.catalog(&self.connection, bar, &at);
         if let Some(f) = &mut self.files {
+            // It is in front already, opened from elsewhere: through another
+            // Terminal, or from a folder around its repository.
+            if f.stand() != at && f.connection.same(&self.connection) && f.attached && f.is_file(&at.folder, &path) {
+                f.terminal_focus = false;
+                f.come_to(line);
+                view.request_frame();
+                return;
+            }
             // It has something to ask, or words for a file still on its way:
             // that comes first, and is said.
             if f.path().is_some() && !f.can_switch() || f.path().is_none() && f.unsaved() {
@@ -223,9 +239,10 @@ impl Viewer {
                 self.open_link(view, Some(id), &url);
                 return handled;
             }
+            // Beside the one that names it, in the same project.
             Outcome::File(path, line) => {
-                let id = f.id;
-                self.open_file(view, id, path, line);
+                let at = f.stand();
+                self.open_within(view, at, path, line, None);
             }
         }
         native::set_pointer(Pointer::Arrow);

@@ -3,7 +3,7 @@
 //! project's tabs, with one for the page after them, and the panel has the
 //! project's changes and files.
 use super::*;
-use crate::app::projects::{Repository, Workspace, way};
+use crate::app::projects::{Repository, Workspace, plain, way};
 use crate::review::files::Call;
 
 /// The page, as the list, the strip and the panel see it.
@@ -165,21 +165,40 @@ impl Bar {
     /// the workspace of its Terminal `id`: the way to each from there, and what
     /// lists its files.
     pub fn folders_beside(&self, id: u32, folder: &str) -> Vec<(String, Call)> {
-        let all = self.folders_from(Stand { terminal: id, workspace: None, folder: folder.to_owned() });
-        all.into_iter().skip(1).map(|(_, at)| (way(folder, &at.folder), at.call())).collect()
+        self.stands_beside(id, folder).map(|at| (way(folder, &at.folder), at.call())).collect()
     }
 
-    /// The repository of a place files are read in, by its name, where its
-    /// workspace has several.
+    /// The same folders themselves: files in them open here.
+    pub fn stands_beside(&self, id: u32, folder: &str) -> impl Iterator<Item = Stand> {
+        let all = self.folders_from(Stand { terminal: id, workspace: None, folder: folder.to_owned() });
+        all.into_iter().skip(1).map(|(_, at)| at)
+    }
+
+    /// Where the file is read that is named from a place files are read in,
+    /// or by its whole path, and its path there: in the innermost folder that
+    /// has it of a workspace whose files go by repository.
+    pub fn holds_file(&self, at: &Stand, named: &str) -> Option<(Stand, String)> {
+        self.parted_at(at)?;
+        let whole = if named.starts_with('~') { named.into() } else { plain(&std::path::Path::new(&at.folder).join(named)) };
+        let whole = self.abbreviate(whole.to_str()?);
+        let inside = |(_, of): (_, Stand)| {
+            let path = std::path::Path::new(&whole).strip_prefix(self.abbreviate(&of.folder)).ok()?.to_str().filter(|path| !path.is_empty())?.to_owned();
+            Some((of, path))
+        };
+        self.folders_from(at.clone()).into_iter().filter_map(inside).max_by_key(|(of, _)| of.folder.len())
+    }
+
+    /// The repository of a place files are read in, by its name, where the
+    /// files of its workspace go by that.
     pub fn repository_at(&self, at: &Stand) -> Option<&str> {
-        let ws = self.workspace_at(at).filter(|ws| ws.several())?;
+        let ws = self.workspace_at(at).filter(|ws| ws.by_repository())?;
         let is = |one: &&Repository| at.workspace.as_ref().map_or(one.folder == at.folder, |id| one.id == *id);
         ws.repositories.iter().find(is).map(|one| one.name.as_str())
     }
 
     /// What a file read there stands under: its project, or its repository
-    /// where that has several. None once that is gone: it is never what is
-    /// in front since.
+    /// where the files go by that. None once that is gone: it is never what
+    /// is in front since.
     pub fn called_at(&self, at: &Stand) -> Option<String> {
         if !self.stands(at) {
             return None;

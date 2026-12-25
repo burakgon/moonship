@@ -114,8 +114,8 @@ impl Editors {
     }
 }
 
-/// The tab of a file. In a workspace with several repositories its path
-/// begins with the name of its own, so that two of one name are told apart.
+/// The tab of a file. Where files go by repository its path begins with the
+/// name of its own, so that two of one name are told apart.
 fn entry(file: &Files, bar: &Bar, active: bool) -> Option<Document> {
     let path = file.path()?;
     Some(Document {
@@ -560,7 +560,7 @@ impl Viewer {
             .editors
             .parked
             .iter_mut()
-            .find(|f| f.connection.same(here) && f.folder == at.folder && f.path() == Some(path) && f.is_within(within))
+            .find(|f| f.connection.same(here) && (f.folder == at.folder && f.path() == Some(path) && f.is_within(within) || bar.stands(&f.stand()) && f.is_file(&at.folder, path)))
         else {
             return false;
         };

@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn what_the_agent_does_not_say_and_what_is_not_known_is_said_and_not_made_up() {
-        let mut agents = Agents::new("OpenCode", Place { folder: "/orbit".into(), remote: false });
+        let mut agents = Agents::new("OpenCode", Place { folder: "/orbit".into(), ..Place::default() });
         let words = |agents: &Agents| -> Vec<String> {
             let words = |line: &Line| match line {
                 Line::Heading(words) => words.clone(),
