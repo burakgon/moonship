@@ -1,5 +1,6 @@
 import MoonshipBridge
 import OSLog
+import SwiftUI
 import Testing
 import UIKit
 
@@ -11,6 +12,9 @@ private func size(_ columns: UInt16, _ rows: UInt16, ground: UInt32 = 0x111111) 
 private let folded = size(49, 40)
 private let open = size(100, 44)
 private let desk = size(150, 45)
+
+/// Whether the app is in front.
+@MainActor @Observable private final class Place { var phase = ScenePhase.active }
 
 /// Whose size a Terminal has: the same cases on both phones.
 @MainActor @Suite struct SizeTurnTests {
@@ -354,7 +358,8 @@ private enum Word: Equatable {
             if another { stand.screen(desk) }
             stand.host.disconnect()
             try await stand.joins()
-            #expect(stand.wire.said == [another ? .offer(49) : .claim(49), .view])
+            // A new line asks first whether it goes, and nothing waits for the answer.
+            #expect(stand.wire.said == [.ping, another ? .offer(49) : .claim(49), .view])
         }
     }
 
@@ -428,6 +433,74 @@ private enum Word: Equatable {
         // At its end again it is claimed.
         stand.terminal.bottom()
         #expect(stand.news().contains(.claim(49)))
+    }
+
+    /// The line over the keys says what is in the way of typing, and takes three rows. Who
+    /// comes back to the app does not see it at once for what lasted while nobody was there:
+    /// the Terminal would have been claimed in two sizes, one right after the other.
+    @Test func whatWasInTheWayWhileTheAppWasAwayIsNotSaidAtOnce() async throws {
+        struct Foot: View {
+            let stand: Stand
+            let place: Place
+            let fleet: Fleet
+            var body: some View {
+                InputBar(
+                    host: stand.host, terminal: stand.terminal, circle: false, keyboardKey: false, height: 600
+                )
+                .environment(\.scenePhase, place.phase).environment(fleet).environment(Preferences.shared)
+            }
+        }
+        let (stand, place) = (try await Stand(), Place())
+        defer { stand.ends() }
+        stand.settles()
+        let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIHostingController(rootView: Foot(stand: stand, place: place, fleet: Fleet()))
+        window.rootViewController = root
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func tall(after time: Int) async throws -> CGFloat {
+            try await Task.sleep(for: .milliseconds(time))
+            return root.sizeThatFits(in: CGSize(width: 390, height: 600)).height
+        }
+        let keys = try await tall(after: 100)
+        place.phase = .background
+        stand.host.state = .stopped("")
+        #expect(try await tall(after: 700) == keys)
+        place.phase = .active
+        #expect(try await tall(after: 150) == keys)
+        #expect(try await tall(after: 700) > keys)
+        // It stands where it stood for who goes and comes back.
+        place.phase = .background
+        #expect(try await tall(after: 150) > keys)
+        place.phase = .active
+        #expect(try await tall(after: 50) > keys)
+        stand.host.state = .online
+        #expect(try await tall(after: 150) == keys)
+    }
+
+    /// The panel at the side pushes the work together over half a second, and slowly at its
+    /// end: the program drew itself anew for up to three sizes on the way.
+    @Test func whileThePanelComesOnlyTheSizeAtTheEndIsTold() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        stand.host.slides()
+        for columns in [90, 81, 80] as [UInt16] {
+            stand.terminal.fit(size(columns, 40))
+            try await Task.sleep(for: .milliseconds(120))
+        }
+        #expect(stand.news().isEmpty)
+        try await stand.until { stand.wire.said.last == .offer(80) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(stand.news() == [.offer(80)])
+        // After that another size is told as soon as it has come to rest.
+        stand.terminal.fit(size(70, 40))
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(stand.news() == [.offer(70)])
     }
 
     @Test func aWindowOfAnotherSizeIsClaimedOnceItsViewIsAtRest() async throws {

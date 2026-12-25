@@ -49,6 +49,7 @@ struct WideWorkspace: View {
         .padding(.leading, card ? 8 + fold : 0).padding(.trailing, card ? 8 : 0).padding(.vertical, card ? 8 : 0)
         .background(card ? theme.backdrop : .clear)
         .animation(.snappy, value: preferences.column)
+        .onChange(of: preferences.column) { host.slides() }
         .onChange(of: room, initial: true) { _, column in fleet.pagesInColumn = column }
         .onDisappear { fleet.pagesInColumn = false }
     }

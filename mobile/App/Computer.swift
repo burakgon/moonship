@@ -1485,6 +1485,9 @@ final class Computer: Identifiable {
     /// stands beside another app.
     func reshaped() { for terminal in terminals.values { terminal.reshaped() } }
 
+    /// The panel beside the work comes or goes, and the work with it.
+    func slides() { for id in visible { terminals[id]?.slides() } }
+
     /// The person turns to the work again, and it was there all the time: a
     /// sheet lay over it, or the app switcher.
     func attended() { for id in visible { terminals[id]?.attended() } }

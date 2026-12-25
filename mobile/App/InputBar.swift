@@ -16,6 +16,7 @@ struct InputBar: View {
     /// How tall the page is that this is the foot of.
     let height: CGFloat
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.scenePhase) private var phase
     /// Nothing could be typed for a moment. Most of what is in the way passes
     /// before anyone could read of it.
     @State private var late = false
@@ -40,9 +41,12 @@ struct InputBar: View {
         }
         .modifier(LineUploadQuestions(upload: upload, host: host, terminal: terminal))
         .recoversDraft(.command, of: terminal)
-        .task(id: terminal.canType) {
-            late = false
-            guard !terminal.canType else { return }
+        // Nobody waits while the app is away. Said to whoever comes back, the line
+        // would take rows from the Terminal for the moment until it is there again.
+        // One that stood there before stays.
+        .task(id: [terminal.canType, phase == .background]) {
+            if terminal.canType { late = false }
+            guard !terminal.canType, !late, phase != .background else { return }
             try? await Task.sleep(for: .milliseconds(450))
             if !Task.isCancelled { late = true }
         }
