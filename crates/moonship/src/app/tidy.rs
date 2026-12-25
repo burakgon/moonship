@@ -605,11 +605,12 @@ pub fn said(n: &Read, pulls: &Marks) -> Said {
     }
     let Some((repository, number)) = pull_marks::at(&n.link) else { return plain() };
     // What its words leave out is in its title: that the agent was not told,
-    // or all of it where it has no words.
-    let line = match first {
-        "" => n.title.clone(),
-        first if n.title.ends_with("the agent was not told") => format!("{}. {first}", n.title),
-        first => first.to_owned(),
+    // or all of it where it has no words. Nothing is said twice.
+    let line = match (first, n.title.strip_suffix(", and the agent was not told")) {
+        ("", _) => n.title.clone(),
+        (first, Some(what)) if first.starts_with("The agent was not told") => format!("{what}. {first}"),
+        (first, Some(_)) => format!("{}. {first}", n.title),
+        (first, None) => first.to_owned(),
     };
     let named = pulls.get(&n.workspace).filter(|mark| mark.number == number && !mark.title.is_empty() && pull_marks::at(&mark.url).is_some_and(|(of, _)| of == repository));
     match named {
@@ -1025,6 +1026,8 @@ mod tests {
         // That the agent was not told is said, and why.
         let untold = read("Checks failed, and the agent was not told", "Terminal 4 holds no conversation.", "w1", 12, "orbit");
         assert_eq!(says(&untold).2, "Checks failed, and the agent was not told. Terminal 4 holds no conversation.");
+        let reason = "The agent was not told: no agent runs in a Terminal of this workspace.";
+        assert_eq!(says(&Read { body: reason.into(), ..untold }).2, format!("Checks failed. {reason}"));
         assert_eq!(says(&read("Checks failed", "", "w1", 12, "orbit")).2, "Checks failed");
         // What a program says stays its own words, and so does what is of no
         // pull request.
