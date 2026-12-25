@@ -4834,6 +4834,39 @@ fn an_answer_seen_in_a_window_takes_no_front_and_reads_nothing_else() {
     }
 }
 
+/// A window that had the front closed, and nobody is at the one that has its
+/// Terminals now. The front goes on to what that one shows, where all is as
+/// new as it was until somebody comes; one asked for meanwhile keeps it.
+#[test]
+fn a_front_that_is_handed_on_reads_nothing_until_somebody_comes_there() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=done\033\\'; read x";
+    let (agent, other) = (ms.open(&["sh", "-c", script]), ms.open(&["sleep", "600"]));
+    ms.ok(&["focus", &other]);
+    ms.ok(&["list", "notify", "checks", "Checks failed", "", "", &agent]);
+    ms.ok(&["write", &agent, "\r"]);
+    let unread = |count: usize| {
+        let deadline = patience();
+        while !ms.ok(&["list", "notifications", "--json"]).contains(&format!(r#""unread":{count}"#)) {
+            assert!(Instant::now() < deadline, "{count}: {}", ms.ok(&["list", "notifications", "--json"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    unread(2);
+    let hands = |id: &str, was: &str| ms.ok(&["list", "front", id, "for", was]).trim_end().to_owned();
+    assert_eq!(hands(&agent, &other), r#"{"done":true}"#);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nunseen {agent}\nfocus {agent}\n"));
+    unread(2);
+    assert_eq!(hands(&other, &other), r#"{"done":false}"#);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nunseen {agent}\nfocus {agent}\n"));
+    ms.ok(&["focus", &agent]);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nfocus {agent}\n"));
+    unread(0);
+    for wrong in [&["list", "front", "99", "for", &agent][..], &["list", "front", &other, "of", &agent]] {
+        assert!(!ms.run(wrong).status.success(), "{wrong:?}");
+    }
+}
+
 #[test]
 fn closing_the_terminal_you_look_at_shows_its_neighbor() {
     let ms = Moonship::new();

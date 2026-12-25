@@ -1173,6 +1173,8 @@ impl Viewer {
         if self.machine_blocked() || route.stale() && self.bar_at(route).is_none() {
             return;
         }
+        // One that had it may have closed just before the press.
+        self.see_windows(view);
         if let Some(there) = self.window_with(route.name(), id) {
             return self.lead(view, there, route.name(), move |there, view| {
                 let route = there.connection.clone();

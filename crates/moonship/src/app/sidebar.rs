@@ -1934,10 +1934,15 @@ impl Bar {
         let last = self.asked.iter().rev().find(|(_, until)| until.is_none()).map(|&(asked, _)| asked);
         let looks = last.or_else(|| lock(&self.told).sidebar.focus) == Some(id);
         self.asked.pop_back_if(|(asked, until)| *asked == id && until.is_some());
+        self.waits_for(id, !looks);
+    }
+
+    /// Terminal `id` as the front is told back, `surely` or perhaps.
+    pub(super) fn waits_for(&mut self, id: u32, surely: bool) {
         if self.asked.len() == ASKED {
             self.asked.pop_front();
         }
-        self.asked.push_back((id, looks.then(|| Instant::now() + TOLD_BACK)));
+        self.asked.push_back((id, (!surely).then(|| Instant::now() + TOLD_BACK)));
     }
 
     /// Where Terminal `id` stands among those the Core still tells back.

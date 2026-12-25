@@ -521,6 +521,14 @@ impl Layout {
         Ok(())
     }
 
+    /// The front goes on to `id`, and nobody comes there by it: what it told
+    /// waits unseen as it did.
+    pub fn hand_front(&mut self, id: u32) -> Result<(), String> {
+        self.check(id)?;
+        self.focus = Some(id);
+        Ok(())
+    }
+
     /// What `id` told was read elsewhere than in a window: it is seen, and
     /// the front stays where it is.
     pub fn saw(&mut self, id: u32) -> Result<(), String> {

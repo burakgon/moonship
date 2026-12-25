@@ -36,6 +36,8 @@ pub(super) struct List {
     told: (u64, u64),
     /// The Terminal keys went to, as last looked.
     focus: Option<u32>,
+    /// It was only handed the front, and nobody came to it since.
+    handed: bool,
     /// The second rows untouched for days were last looked for.
     swept: u64,
     /// The second the timer is set for.
@@ -409,6 +411,14 @@ impl Core {
         self.notify(new);
     }
 
+    /// Terminal `id` is asked for. Where it was only handed the front, they
+    /// come to it now, though it is where it was.
+    pub(super) fn come_to(&mut self, id: u32) {
+        if std::mem::take(&mut self.list.handed) && self.layout.focused() == Some(id) {
+            self.list.focus = None;
+        }
+    }
+
     /// The person came to a Terminal: its rows are touched, and what was
     /// posted of it or of its workspace by another part is read.
     fn looked_at(&mut self, id: u32, now: u64) {
@@ -614,6 +624,22 @@ impl Core {
                     }
                     done(&new.to_string())
                 }
+                // A window closed that had `was` in front, and the one that
+                // has it now shows `id`: the front goes on there, unless
+                // somebody asked for another meanwhile. Nobody is at that
+                // window, so nothing is seen or read by it (0.42.2).
+                ["front", id, "for", was] => {
+                    let number = |word: &str| word.parse::<u32>().map_err(|_| format!("not a number: {word}"));
+                    let (id, was) = (number(id)?, number(was)?);
+                    let left = self.layout.focused() == Some(was);
+                    if left {
+                        if let refused @ Reply::Failed { .. } = self.change_layout(|layout| layout.hand_front(id)) {
+                            return Ok(refused);
+                        }
+                        (self.list.focus, self.list.handed) = (Some(id), true);
+                    }
+                    done(&left.to_string())
+                }
                 ["notify", rest @ ..] => {
                     let words: Vec<String> = rest.iter().map(|word| (*word).to_owned()).collect();
                     let mut new = New::from_words(&words).ok_or("notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY]; kinds are done, asks, failed, checks and tasks")?;
@@ -661,7 +687,7 @@ impl Core {
                     let number = number.parse().map_err(|_| format!("not a number: {number}"))?;
                     done(&self.list.notices.mark(number, *how == "read").to_string())
                 }
-                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER | seen TERMINAL [alone]".into()),
+                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER | seen TERMINAL [alone] | front TERMINAL for TERMINAL".into()),
             })
         })();
         // Kept and told as the turn ends.

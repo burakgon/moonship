@@ -1637,7 +1637,10 @@ impl Core {
                 reply
             }
             Request::Balance { id } => self.change_layout(|layout| layout.balance(id)),
-            Request::Focus { id } => self.change_layout(|layout| layout.focus(id)),
+            Request::Focus { id } => {
+                self.come_to(id);
+                self.change_layout(|layout| layout.focus(id))
+            }
             Request::Focused { id, focused } => match self.terminals.get(&id) {
                 Some(t) => {
                     let told = (!t.ended).then(|| t.screen.modes().focus(focused)).flatten();

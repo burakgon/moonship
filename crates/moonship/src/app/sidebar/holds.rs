@@ -271,6 +271,16 @@ impl Bar {
         left
     }
 
+    /// The same while nobody is at this window: what the Core's front is to
+    /// go on to, and from what. A Core of before 0.42.2 does not do that.
+    pub fn hands_front(&mut self) -> Option<(u32, u32)> {
+        let (id, was) = self.focus().zip(self.told_focus)?;
+        (was != id && self.has_here(was) == Some(true)).then(|| {
+            self.waits_for(id, false);
+            (id, was)
+        })
+    }
+
     /// A listing came: it may tell now which window the Core's front is in,
     /// where nothing did before, or where the one stands that is to be in
     /// front here. Whether that is to be taken again.

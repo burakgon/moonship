@@ -1055,7 +1055,11 @@ waits there as new. A window says it of what it has in front as `seen TERMINAL
 alone` (0.41.1), by which nothing else is read: what was posted of the workspace,
 as a check that failed, stays new. Before, it asked for that Terminal as the
 front once more, and took the front from one that was asked for in between; a
-Core that does not know `alone` is still told so. `worked MILLISECONDS`, a time
+Core that does not know `alone` is still told so. `front TERMINAL for TERMINAL`
+(0.42.2) hands the front on to the first where it is on the second yet: a window
+says it that has the Terminals of one that closed, while nobody is at it.
+Nothing is seen or read by that until somebody asks for the Terminal. A Core of
+before answers `Failed`, and the front goes over once one is at that window. `worked MILLISECONDS`, a time
 since 1970, answers which agents worked in a Terminal since then, a line of JSON
 each: the Terminal, the folder, whether it still works (`works`), since when it
 does or until when it did (`at`), and the Terminals it was opened from (`of`). A

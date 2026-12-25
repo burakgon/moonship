@@ -27,6 +27,9 @@ pub(super) struct Among {
     /// The other computers there are windows onto, for as long as they are
     /// saved.
     saved: HashSet<String>,
+    /// The Terminal that was handed the front of a window that closed, while
+    /// nobody was at this one.
+    fronts: Option<u32>,
 }
 
 impl Viewer {
@@ -81,11 +84,11 @@ impl Viewer {
     /// there are. What another is to be given of it goes before that, while
     /// the list has it here yet.
     pub(super) fn tend_windows(&mut self, view: View) {
-        let mut seen = false;
+        let (mut seen, mut others) = (false, false);
         while let Some(word) = windows::word(view) {
             let about_all = matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Give(_) | Word::Connect(..) | Word::Ended(_));
             if !about_all && !std::mem::replace(&mut seen, true) {
-                self.see_windows(view);
+                others |= self.see_windows(view);
             }
             // What it asks for went on to another window since.
             if let Some(there) = self.window_asked(view, &word) {
@@ -125,7 +128,10 @@ impl Viewer {
             return;
         }
         if !seen {
-            self.see_windows(view);
+            others |= self.see_windows(view);
+        }
+        if others {
+            self.hand_front(view);
         }
         if self.main() {
             // The windows that closed go once they have nothing any more.
@@ -137,9 +143,10 @@ impl Viewer {
         }
     }
 
-    /// Takes in which windows there are.
-    pub(super) fn see_windows(&mut self, view: View) {
-        if self.bar.as_mut().is_some_and(|bar| bar.tell_windows(windows::held(view, self.connection.name()))) {
+    /// Takes in which windows there are: whether others than before.
+    pub(super) fn see_windows(&mut self, view: View) -> bool {
+        let others = self.bar.as_mut().is_some_and(|bar| bar.tell_windows(windows::held(view, self.connection.name())));
+        if others {
             self.regained = true;
             self.show(view);
         }
@@ -147,6 +154,7 @@ impl Viewer {
         if std::mem::take(&mut self.gave_front) {
             self.go_on_here(view);
         }
+        others
     }
 
     /// Once this window of its own knows its list, what it is for is to come
@@ -242,11 +250,23 @@ impl Viewer {
     /// closed left it on one that shows nowhere now: from here on it is what
     /// one looks at in this window.
     pub(super) fn take_front(&mut self, looked: Option<u32>) {
-        if let Some(id) = looked
-            && std::mem::take(&mut self.regained)
-            && self.bar.as_mut().is_some_and(|bar| bar.takes_front(id))
-        {
+        let Some(id) = looked.filter(|_| std::mem::take(&mut self.regained)) else { return };
+        let handed = self.among.fronts.take() == Some(id);
+        if self.bar.as_mut().is_some_and(|bar| bar.takes_front(id)) || handed {
             let _ = self.requests.send((Request::Focus { id }, None));
+        }
+    }
+
+    /// The same while nobody is at this window, as another program is in
+    /// front or the one that closed was: until somebody comes, a program that
+    /// asks for what that one had in front would be no news to anybody.
+    fn hand_front(&mut self, view: View) {
+        if self.in_front(view) || self.awaits(view) {
+            return;
+        }
+        if let Some((id, was)) = self.bar.as_mut().and_then(Bar::hands_front) {
+            self.among.fronts = Some(id);
+            let _ = self.requests.send((crate::rows::front_for(id, was), None));
         }
     }
 

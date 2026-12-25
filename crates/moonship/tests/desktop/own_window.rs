@@ -596,6 +596,37 @@ fn closing_its_window_gives_everything_back_and_stops_nothing() {
     assert!(rows_of(&host, &there).contains("begungoeson"));
 }
 
+/// So it does where another program is in front as that window closes: what it
+/// had in front comes in front in the main one as soon as it is asked for.
+/// What waits unseen in the main one waits on, for nobody came there.
+#[test]
+fn what_a_window_that_closed_had_in_front_comes_in_front_while_nobody_is_at_the_main_one() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    let beside = agent(&host, "Atlas", ASKS);
+    let mut app = main_window(&host, &beside);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    keys_to(&mut app, Some(own));
+    show(&host, &mut app, own, &there);
+    host.ok(&["write", &beside, "\r"]);
+    let unseen = format!("\nunseen {beside}\n");
+    until(|| host.ok(&["layout"]).contains(&unseen));
+
+    keys_to(&mut app, None);
+    within(&mut app, own, |app| app.ask("quit"));
+    until(|| numbers(&mut app) == [1]);
+    assert!(windows(&mut app)[0].ends_with(&format!(" shows {beside}")), "{:?}", windows(&mut app));
+    until(|| host.ok(&["layout"]).ends_with(&format!("focus {beside}\n")));
+    assert!(host.ok(&["layout"]).contains(&unseen), "{}", host.ok(&["layout"]));
+    host.ok(&["focus", &there]);
+    until(|| windows(&mut app)[0].ends_with(&format!(" shows {there}")));
+    // Somebody comes to what it shows, and to the agent after that.
+    keys_to(&mut app, Some(1));
+    assert!(host.ok(&["layout"]).contains(&unseen), "{}", host.ok(&["layout"]));
+    app.click(&format!("agent local.{beside}"));
+    until(|| !host.ok(&["layout"]).contains(&unseen));
+}
+
 /// What was begun in a window that closed wakes the one that has its
 /// workspace since: here its project's, which nothing else wakes.
 #[test]

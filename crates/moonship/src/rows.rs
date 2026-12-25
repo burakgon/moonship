@@ -547,6 +547,12 @@ pub fn seen_alone(id: u32) -> crate::wire::Request {
     crate::wire::Request::List(vec!["seen".into(), id.to_string(), "alone".into()])
 }
 
+/// The request that hands the front on to `id`, which a window shows that
+/// nobody is at, from `was`, which one had that closed (0.42.2).
+pub fn front_for(id: u32, was: u32) -> crate::wire::Request {
+    crate::wire::Request::List(vec!["front".into(), id.to_string(), "for".into(), was.to_string()])
+}
+
 /// `moonship list WORDS…`: does to the rows and the notifications of
 /// this computer what `Request::List` says, and prints its JSON answer.
 /// `moonship notifications` prints them a line each, newest first.
