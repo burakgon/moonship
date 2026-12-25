@@ -292,7 +292,14 @@ final class GridPainter {
         for row in 0..<count {
             starts.append(next)
             var mark = ReelRow()
-            var ground: (first: UInt16, end: UInt16, color: UInt32)?
+            var ground: (first: UInt16, end: UInt16, color: UInt32, points: Bool)?
+            func lies(_ ground: (first: UInt16, end: UInt16, color: UInt32, points: Bool)) {
+                Self.mix(&mark.ground, UInt64(ground.first) | UInt64(ground.end) << 16 | 1 << 40)
+                let isIn = ground.first > 0 && ground.end < frame.columns
+                if isIn || ground.points, (ground.first..<ground.end).contains(frame.columns / 2) {
+                    mark.middle = UInt64(ground.color)
+                }
+            }
             if frame.reverse != 0 { Self.mix(&mark.look, 1) }
             while next < runs.count, Int(runs[next].row) == row {
                 let run = runs[next]
@@ -308,9 +315,14 @@ final class GridPainter {
                 let atEdge = Int(run.col) + Int(run.columns) == Int(frame.columns)
                 let words = length - (atEdge ? Self.bar(text[start..<start + length]) : 0)
                 if words < length { Self.mix(&mark.bar, UInt64(run.fg)) }
+                var points = false
                 for index in 0..<length {
                     let byte = UInt64(text[start + index])
                     Self.mix(&mark.look, byte)
+                    // “↓”
+                    if byte == 0x93, index > 1, text[start + index - 1] == 0x86, text[start + index - 2] == 0xE2 {
+                        points = true
+                    }
                     // The same words are the same however they are colored, and
                     // wherever that divides them.
                     if index >= words {
@@ -322,14 +334,13 @@ final class GridPainter {
                 let color = run.attrs & 16 != 0 ? ~run.fg : run.bg
                 if let last = ground, last.color == color, last.end == run.col {
                     ground?.end = run.col + run.columns
+                    if points { ground?.points = true }
                 } else {
-                    if let last = ground {
-                        Self.mix(&mark.ground, UInt64(last.first) | UInt64(last.end) << 16 | 1 << 40)
-                    }
-                    ground = color == 0 ? nil : (run.col, run.col + run.columns, color)
+                    if let last = ground { lies(last) }
+                    ground = color == 0 ? nil : (run.col, run.col + run.columns, color, points)
                 }
             }
-            if let last = ground { Self.mix(&mark.ground, UInt64(last.first) | UInt64(last.end) << 16 | 1 << 40) }
+            if let last = ground { lies(last) }
             for (place, image) in images where rect(of: place, size: image.size, scale: 1).intersects(line(row)) {
                 Self.mix(&mark.look, place.serial)
                 Self.mix(&mark.look, UInt64(bitPattern: Int64(row) - Int64(place.row)) << 32 | UInt64(place.offsetX))

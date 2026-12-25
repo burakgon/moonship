@@ -8,11 +8,15 @@ import UIKit
 /// known of it, where it is shown, and what the wheel does for it.
 @MainActor
 struct ReelTests {
-    private func rows(_ words: [String], ground: [Int: UInt64] = [:]) -> [ReelText<Int>.Row] {
+    private func rows(
+        _ words: [String], ground: [Int: UInt64] = [:], middle: [Int: UInt64] = [:]
+    ) -> [ReelText<Int>.Row] {
         words.enumerated().map { index, words in
             // The same number for the same words, 0 for none.
             let mark = words.utf8.reduce(words.isEmpty ? 0 : 7) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
-            return .init(row: .init(words: mark, look: mark, ground: ground[index] ?? 0), ink: index)
+            return .init(
+                row: .init(words: mark, look: mark, ground: ground[index] ?? 0, middle: middle[index] ?? 0),
+                ink: index)
         }
     }
 
@@ -112,6 +116,60 @@ struct ReelTests {
         }
         var few = ReelText(list(1), leaps: true)
         #expect(few.take(list(2), direction: 1, asked: true) == .none && few.band == nil)
+    }
+
+    /// The end of the text of Claude Code, whose last row tells how long it works: `up` rows
+    /// from its end, where it lays its words over the first row and over the last. Below it
+    /// stands what waits, if anything does.
+    private func working(_ newest: Int, up: Int = 0, waits: Int = 0) -> [ReelText<Int>.Row] {
+        let all = (0...newest).map { "row \($0)" } + ["", "works for \(newest)"]
+        let view = 12 - waits
+        var text = Array(all[(all.count - up - view)..<(all.count - up)])
+        // A row of a change is under its words now and then.
+        let under = up % 2 == 0 ? 3 : 0 as UInt64
+        if up > 0 { (text[0], text[view - 1]) = ("a message", "Jump to bottom") }
+        return rows(
+            text + (0..<waits).map { "waits \($0)" } + ["", "prompt"],
+            ground: up > 0 ? [0: 5, view - 1: 9 + under] : [:], middle: up > 0 ? [view - 1: 9] : [:])
+    }
+
+    /// Text that was written tells where most of it is, and not that its last rows are some
+    /// of it. Taken for one that ends before them, it was at its end wherever it stood, and
+    /// went back up as the finger let go.
+    @Test func whereAWrittenTextEndsIsSeenOnceItGoesUp() {
+        for rows in 1...3 {
+            var text = ReelText(working(30), leaps: true)
+            #expect(text.take(working(30 + rows), direction: 1, asked: true) == .moved(-rows))
+            #expect(text.take(working(30 + rows, up: 3), direction: 1, asked: true) == .moved(3))
+            #expect(text.area == 0..<12 && text.band == 1..<11 && text.over.last && text.marked && !text.unsure)
+            #expect(text.reach == -rows...(3 - rows))
+            // Its own drag, or the next one: it is known.
+            text = text.again(working(30 + rows, up: 3))
+            #expect(text.take(working(30 + rows, up: 7), direction: 1, asked: true) == .moved(4))
+            #expect(text.area == 0..<12 && text.over.last)
+            #expect(text.take(working(30 + rows), direction: -1, asked: true) == .moved(-7))
+            #expect(text.area == 0..<12 && !text.over.last && text.place == -rows)
+        }
+    }
+
+    /// A message that waits comes below the text while that is scrolled, and goes again. The
+    /// text has fewer rows then, and more, and the word over its last one goes with that.
+    @Test func theWordOverTheTextGoesWithItsLastRow() {
+        var text = ReelText(working(30), leaps: true)
+        #expect(text.take(working(30, up: 6), direction: 1, asked: true) == .moved(6) && text.marked)
+        func stands(_ grid: [ReelText<Int>.Row], _ end: Int) {
+            // The first row of the text stays where it is.
+            #expect(text.take(grid, direction: 1, asked: true) == .none)
+            #expect(text.area == 0..<end && text.over.last && !text.unsure && text.place == 6)
+        }
+        stands(working(30, up: 8, waits: 2), 10)
+        #expect(text.take(working(30, up: 11, waits: 2), direction: 1, asked: true) == .moved(3))
+        #expect(text.area == 0..<10 && text.over.last)
+        #expect(text.take(working(30, up: 8, waits: 2), direction: -1, asked: true) == .moved(-3))
+        stands(working(30, up: 6), 12)
+        #expect(text.take(working(30, up: 9), direction: 1, asked: true) == .moved(3))
+        #expect(text.area == 0..<12 && text.band == 1..<11 && text.over.last)
+        for row in 21..<31 { #expect(text[row - 21]?.row.words == words(["row \(row)"])[0]) }
     }
 
     /// Claude Code leaps over what it had only guessed the height of. The rows seen
@@ -958,6 +1016,30 @@ struct ReelTests {
             let row = rows([word], at: column)[0]
             #expect(row.bar == 0 && row.words != rows([""])[0].words, "\(word) at \(column)")
         }
+    }
+
+    @Test func wordsOverTheMiddleOfARowAreKnownByTheirColorWhateverIsUnderThem() {
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
+        func middle(_ row: String) -> UInt64 {
+            let screen = Screen(40, 2)
+            screen.feed(Data("\(row)\u{1B}[0m\u{1B}[2;1Hthe next".utf8))
+            return painter.rows(of: screen)[0].row.middle
+        }
+        func color(_ red: Int) -> String { "\u{1B}[48;2;\(red);50;50m" }
+        let word = middle("some words \(color(50)) Jump to bottom ↓ ")
+        #expect(word != 0)
+        // It says something else, and lies over a row of a change, over a message, over nothing.
+        #expect(middle("\u{1B}[7G\(color(50)) 12 new messages (click) ↓ ") == word)
+        #expect(middle("\(color(9)) 12 + was \(color(50)) Jump to bottom ↓ \(color(9))  bytes") == word)
+        #expect(middle("\(color(55))❯ a message\(color(50)) Jump to bottom ↓ \(color(55))\u{1B}[K") == word)
+        #expect(middle("\(color(51))❯ a message\(color(52)) Jump to bottom ↓ \(color(51))\u{1B}[K") != word)
+        // The message has their color: there the arrow tells.
+        #expect(middle("\(color(50))❯ a message Jump to bottom ↓ of more\u{1B}[K") == word)
+        // Words of the text have none.
+        #expect(middle("some words, ↓ 112 tokens and more of them") == 0)
+        #expect(middle("\(color(50))❯ a message of so many words\u{1B}[K") == 0)
+        #expect(middle("\(color(50)) tag \u{1B}[0m some words of the text") == 0)
+        #expect(middle("") == 0)
     }
 
     @Test func aRowIsDrawnOnceHoweverOftenItIsShown() throws {

@@ -1058,11 +1058,9 @@ struct ProgramScrollTests {
             .init(name: "down and flung up", speed: -40, seconds: 0.25, lets: true, turns: 0.1),
         ]
         for finger in fingers {
-            let stage = try Stage(Claude(Self.conversation(600, seed: 9), view: 20))
-            defer { stage.session.fleet.shutdown() }
             // Not at its end, where it could not go down.
-            stage.program.top -= 200
-            for piece in stage.pieces(stage.program.grid) { stage.feed(piece) }
+            let stage = try Stage(Claude(Self.conversation(600, seed: 9), view: 20, from: 380))
+            defer { stage.session.fleet.shutdown() }
             let seen = try drag(finger, stage, trip: trip)
             #expect(seen.wrong == 0, "\(finger.name): \(seen.wrong), \(seen.first)")
             #expect(seen.back < 1.1, "\(finger.name): \(seen.back) rows back")
