@@ -190,8 +190,8 @@ impl Begun {
         assert!(!still_running(&self.program));
         let layout = self.ms.ok(&["layout"]);
         let mut tabs: Vec<&str> = layout.lines().filter_map(|line| line.strip_prefix("tab ")).collect();
-        // Nor is an agent that is back in a Terminal, whose chat is beside it.
-        tabs.retain(|tab| !layout.lines().any(|line| line.strip_prefix("asleep ").or(line.strip_prefix("talks ")) == Some(tab)));
+        // An agent is neither, asleep or back in its Terminal.
+        tabs.retain(|tab| !talks(&layout).contains(tab) && !layout.contains(&format!("asleep {tab}\n")));
         assert_eq!(tabs.len(), 2, "{layout}");
         let there = self.ms.dir.join("folder/server").canonicalize().unwrap();
         self.ms.ok(&["write", tabs[0], "pwd\r"]);
@@ -721,6 +721,11 @@ fn has_two_tabs(scene: &str) -> bool {
     scene.lines().filter(|line| line.starts_with("tab ")).count() == 2
 }
 
+/// The Terminals of `layout` whose agent's conversation can be shown as a chat.
+fn talks(layout: &str) -> Vec<&str> {
+    layout.lines().filter_map(|line| line.strip_prefix("talks ")).flat_map(|ids| ids.split(' ')).collect()
+}
+
 /// What waits in the chat beside an agent's Terminal, as that agent asks.
 const BESIDE: &str = "once it has its answer";
 
@@ -773,7 +778,7 @@ fn after_the_computer_restarted() {
     // there, not sent.
     let beside = wait("the agent in its Terminal", || {
         let layout = ms.ok(&["layout"]);
-        layout.lines().find_map(|line| line.strip_prefix("talks ")).map(str::to_owned).ok_or(layout)
+        talks(&layout).into_iter().find(|id| *id != agent).map(str::to_owned).ok_or(layout)
     });
     let (_, lines) = Client::reach(ms, &beside);
     let shown = told_of(&lines, BESIDE);
