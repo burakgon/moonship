@@ -74,7 +74,7 @@ fn kill(pid: &str) {
 fn lives_in(dir: PathBuf) -> Moonship {
     std::fs::create_dir_all(&dir).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_moonship"), dir.join("moonship")).unwrap();
-    let ms = Moonship { dir, agents: true, shell: None };
+    let ms = Moonship { dir, agents: true, shell: None, updates: Default::default() };
     ms.stand_ins();
     trust_in_records(&ms, &ms.dir.join("folder"));
     asked(ms)
@@ -748,7 +748,7 @@ fn before_the_computer_restarts() {
 #[test]
 #[ignore = "runs in the computer of its own that tools/test-restart.py starts"]
 fn after_the_computer_restarted() {
-    let ms = Moonship { dir: std::env::var_os(PLACE).unwrap().into(), agents: true, shell: None };
+    let ms = Moonship { dir: std::env::var_os(PLACE).unwrap().into(), agents: true, shell: None, updates: Default::default() };
     let mut begun = Begun { ms, app: None, agents: 0, server: String::new(), program: String::new(), chat: String::new() };
     begun.opens();
     shows(begun.app.as_mut().unwrap(), "the tab by its name", |scene| scene.lines().any(|line| line.starts_with("workspace local.server ") && line.ends_with("| Server")));

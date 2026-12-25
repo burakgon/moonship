@@ -1215,6 +1215,8 @@ mod bundle;
 #[path = "harness/patience.rs"]
 #[allow(dead_code)]
 mod patience;
+#[path = "harness/program.rs"]
+mod program;
 #[path = "harness/sealed.rs"]
 mod sealed;
 #[path = "harness/trips.rs"]

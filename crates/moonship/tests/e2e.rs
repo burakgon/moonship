@@ -28,6 +28,8 @@ struct Moonship {
     /// The user's shell where a test needs one that reads its startup
     /// files: else the lab's, which reads none.
     shell: Option<&'static str>,
+    /// How many updates were put beside it.
+    updates: AtomicUsize,
 }
 
 /// Writes a program. On Linux only a short-lived child opens the file for
@@ -68,16 +70,6 @@ fn telling(ms: &Moonship, script: &str) -> String {
 /// started, and lasts as long as the real one would, until the program it
 /// holds for ends (`caffeinate -i -w PID`), or what it runs does
 /// (`systemd-inhibit … cat`).
-/// Copies the binary cargo built, the same way.
-fn copy_build(to: &std::path::Path) {
-    let binary = env!("CARGO_BIN_EXE_moonship");
-    if cfg!(target_os = "linux") {
-        assert!(Command::new("/bin/cp").arg(binary).arg(to).status().unwrap().success());
-    } else {
-        std::fs::copy(binary, to).unwrap();
-    }
-}
-
 const AWAKE: &str = "#!/bin/sh\necho $$ $PPID >> \"$HOME/awake.pids\"\necho \"$@\" >> \"$HOME/awake.args\"\ncase \"$1\" in\n  --*) shift 4; exec \"$@\" ;;\n  *) while [ \"$#\" -gt 0 ] && [ \"$1\" != -w ]; do shift; done; while kill -0 \"$2\" 2>/dev/null; do sleep 0.1; done ;;\nesac\n";
 
 impl Moonship {
@@ -87,8 +79,8 @@ impl Moonship {
         // Short on purpose: a Unix socket path must fit in 104 bytes on macOS.
         let dir = std::env::temp_dir().join(format!("ms-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        copy_build(&dir.join("moonship"));
-        Self { dir, agents: false, shell: None }
+        program::place(&dir.join("moonship"), 0);
+        Self { dir, agents: false, shell: None, updates: AtomicUsize::new(0) }
     }
 
     /// A Moonship whose commands find the stand-in agents on their PATH
@@ -282,11 +274,12 @@ impl Moonship {
         std::fs::rename(&new, self.dir.join("moonship")).unwrap();
     }
 
-    /// Writes that copy beside it, for `install_update` to put in place at
-    /// once. It is hundreds of megabytes: a test in which a program looks
-    /// for it a moment after does this first.
+    /// Puts that copy beside it, for `install_update` to put in place at
+    /// once: a test in which a program looks for it a moment after does this
+    /// first.
     fn fetch_update(&self) {
-        write_program(&self.dir.join("moonship.new"), &std::fs::read(env!("CARGO_BIN_EXE_moonship")).unwrap());
+        // The first two are what is installed, and what a test puts beside it.
+        program::place(&self.dir.join("moonship.new"), 2 + self.updates.fetch_add(1, Ordering::Relaxed));
     }
 
     /// Installs any executable as the next version, the same way.
@@ -866,7 +859,7 @@ fn hand_off_two_writers(ms: &Moonship) {
 
     // A barrier in the new version's check removes the race between
     // the Handoff and the two writers. The normal check still runs.
-    copy_build(&ms.dir.join("moonship.real"));
+    program::place(&ms.dir.join("moonship.real"), 1);
     ms.install(br#"#!/bin/sh
 if [ "$1 $2" = "keeper --check-handoff" ]; then
     cd "$(dirname "$0")" || exit 1
@@ -1166,7 +1159,7 @@ fn a_program_that_exits_while_the_keeper_hands_off_still_reports_its_exit_code()
     // The next version, as seen through a wrapper: while the Keeper waits
     // for it to check the state, the program is told to exit, and does.
     let real = ms.dir.join("moonship.real");
-    copy_build(&real);
+    program::place(&real, 1);
     let wrapper = format!(
         "#!/bin/sh\nif [ \"$1 $2\" = 'keeper --check-handoff' ]; then touch '{}'; sleep 0.3; fi\nexec '{}' \"$@\"\n",
         flag.display(),
@@ -4985,7 +4978,7 @@ fn the_layout_outlives_a_core_that_could_not_follow_its_keeper() {
     // The next version's Core cannot start from the state it is handed:
     // its Keeper, which handed off first, starts one afresh.
     let real = ms.dir.join("moonship.real");
-    copy_build(&real);
+    program::place(&real, 1);
     let wrapper =
         format!("#!/bin/sh\nif [ \"$1\" = core ] && [ -n \"$MOONSHIP_HANDOFF\" ]; then exit 1; fi\nexec '{}' \"$@\"\n", real.display());
     ms.install(wrapper.as_bytes());
@@ -17307,6 +17300,8 @@ mod bundle;
 use bundle::{BUNDLE_ID, make_bundle};
 #[path = "harness/patience.rs"]
 mod patience;
+#[path = "harness/program.rs"]
+mod program;
 #[path = "harness/sealed.rs"]
 #[allow(dead_code)]
 mod sealed;

@@ -27,8 +27,7 @@ impl Home {
         let place = if cfg!(target_os = "macos") { "Moonship.app/Contents/MacOS/moonship" } else { "moonship/bin/moonship" };
         let program = client.lab().join(place);
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-        // By a child of its own: see `write_lab_program`.
-        assert!(Command::new("/bin/cp").arg(env!("CARGO_BIN_EXE_moonship")).arg(&program).status().unwrap().success());
+        super::super::program::place(&program, 0);
         if cfg!(target_os = "linux") {
             std::fs::write(client.lab().join("moonship/VERSION"), env!("CARGO_PKG_VERSION")).unwrap();
         }
