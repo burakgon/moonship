@@ -38,7 +38,7 @@ impl Bar {
     pub fn news_of<'a>(&'a self, n: &'a Read) -> Of<'a> {
         let mark = |id: &str| self.pulls.get(id);
         let Some(ws) = self.projects.row_of(&n.workspace) else { return Of { mark: mark(&n.workspace), ..Of::unknown(n) } };
-        let of = Of { mark: mark(&n.workspace), workspace: &ws.name, project: &ws.project, ..Of::unknown(n) };
+        let of = Of::listed(n, mark(&n.workspace), ws);
         let words = |name: &str| n.body.strip_prefix(name)?.strip_prefix(": ");
         let there = &ws.repositories;
         let own = there.iter().find(|one| one.id == n.workspace && ws.id != one.id);
