@@ -4968,6 +4968,7 @@ final class Flows: XCTestCase {
         let fix = agent("Fix the list"), asks = agent("Release 0.24"), review = agent("Review of render.rs")
         let why = agent("Why do frames drop")
         stands(orbit, fix, asks, review, why)
+        let top = button(orbit).frame.minY
         // Held and let go of where it is, it has its menu, with no steps in it.
         button(review).press(forDuration: 1)
         XCTAssertTrue(app.buttons["Rename Tab…"].waitForExistence(timeout: 5), app.debugDescription)
@@ -4989,7 +4990,17 @@ final class Flows: XCTestCase {
         try hand([(flick, 0.1), ([(point(0.5), 0.3)], 1.5)], on: display(of: list))
         XCTAssertFalse(app.buttons["Rename Tab…"].waitForExistence(timeout: 2), app.debugDescription)
         capture("The list stopped by a finger", fold: false)
-        for _ in 0..<4 where !app.buttons[orbit].firstMatch.isHittable { list.swipeDown() }
+        // Back to its top, or a row that is carried stands at the list's edge, and that goes on under it. The
+        // system's own swipe begins on the bar over the list there.
+        func isBack() -> Bool {
+            let heading = app.buttons[orbit].firstMatch
+            return heading.exists && heading.frame.minY > top - 1
+        }
+        let middle = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))
+        for _ in 0..<4 where !isBack() {
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 200)))
+        }
+        XCTAssertTrue(isBack(), app.debugDescription)
         stands(orbit, fix, asks, review, why)
 
         carry(review, over: asks, at: 0.2)
@@ -8878,7 +8889,8 @@ final class Flows: XCTestCase {
     /// they were left: over a fold, a turn and an end of the app. The Terminal
     /// is told each new size once.
     func testTheListAndTheSidePanelGoWithOnePressAndStayAsTheyWereLeft() throws {
-        try start()
+        // As it is new: the side panel can stand open since the last run.
+        try start(arguments: ["-preferences", "<7b7d>"])
         // The system's own sign, in the list's head or, with that away, in the work's.
         let signs = NSPredicate(format: "label IN %@", ["Hide Sidebar", "Show Sidebar"])
         let list = app.buttons.matching(signs).firstMatch, side = app.buttons["panel-toggle"].firstMatch
