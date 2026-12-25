@@ -11,7 +11,7 @@ enum ProjectCopy {
             {
                 return String(localized: "This account has no permission for it.")
             }
-            return error.localizedDescription
+            return ChatWords.sentences(error.localizedDescription)
         }
         switch issue {
         case .changed:

@@ -80,7 +80,7 @@ internal fun Exception.explanation() = (this as? LinkException)?.detail?.takeIf 
 internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
     val row = page.row
     val seen = page.preview
-    val problem = page.error?.let { said(it) } ?: page.problem?.let { t(it) } ?: if (seen != null && !page.current) t(R.string.space_updated) else null
+    val problem = page.error?.let { saidSentences(it) } ?: page.problem?.let { t(it) } ?: if (seen != null && !page.current) t(R.string.space_updated) else null
     LossQuestion(t(if (row.deletable) R.string.delete_title else R.string.remove_title, visibleText(row.displayName)), t(R.string.delete_looking), seen,
         if (seen == null) emptyList() else lines(page.host, row, seen), problem, t(if (row.deletable) R.string.home_delete else R.string.remove),
         ready = page.current && !page.busy, goes = seen != null && page.busy, fleet::back) { page.confirm(fleet, it) }

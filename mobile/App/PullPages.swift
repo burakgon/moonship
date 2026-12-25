@@ -162,7 +162,7 @@ struct PullFileView: View {
 
     @ViewBuilder private func content(_ book: PullBook) -> some View {
         if let failure {
-            RetryNotice(error: ChatWords.sentences(failure)) {
+            RetryNotice(error: failure) {
                 book.needDiff(again: true)
                 reading = UUID()
             }
@@ -434,7 +434,7 @@ struct PullCheckPage: View {
             .id(log == nil)
             .overlay {
                 if let failure {
-                    RetryNotice(error: ChatWords.sentences(failure)) { reading += 1 }
+                    RetryNotice(error: failure) { reading += 1 }
                 } else if log == nil {
                     ProgressView()
                 } else if log?.isEmpty == true, step.isEmpty {
@@ -661,7 +661,7 @@ private struct PullMoreWaiting: View {
         if book.older {
             ContentUnavailableView(update, systemImage: "arrow.down.circle")
         } else if let failure = book.moreFailure ?? book.failure {
-            RetryNotice(error: ChatWords.sentences(failure)) { book.refresh() }
+            RetryNotice(error: failure) { book.refresh() }
         } else {
             ProgressView()
         }

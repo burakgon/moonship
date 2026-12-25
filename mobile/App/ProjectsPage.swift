@@ -91,7 +91,8 @@ struct ProjectsPage: View {
             if lone == nil || !bare { sentence(Text("Update Moonship there to see its projects here."), Ink.secondary) }
         case .failed(let why):
             NetLine(
-                .failed, text: Text(verbatim: why), actionTitle: Text("Try Again"), actionID: "projects-again"
+                .failed, text: Text(verbatim: ChatWords.sentences(why)), actionTitle: Text("Try Again"),
+                actionID: "projects-again"
             ) {
                 host.projects.retry(on: host)
             }

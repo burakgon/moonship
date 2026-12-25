@@ -367,7 +367,7 @@ private struct BranchesOf: View {
             .overlay {
                 if all == nil {
                     if let failure {
-                        RetryNotice(error: ChatWords.sentences(failure)) { asked += 1 }
+                        RetryNotice(error: failure) { asked += 1 }
                     } else {
                         ProgressView()
                     }

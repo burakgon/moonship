@@ -128,7 +128,7 @@ struct BranchesPage: View {
         .listStyle(.plain)
         .overlay {
             if let failure {
-                RetryNotice(error: ChatWords.sentences(failure)) { reading += 1 }
+                RetryNotice(error: failure) { reading += 1 }
             } else if choice == nil {
                 ProgressView()
             }
@@ -275,7 +275,7 @@ struct CommitPage: View {
         .listStyle(.plain)
         .overlay {
             if let failure {
-                RetryNotice(error: ChatWords.sentences(failure)) { reading += 1 }
+                RetryNotice(error: failure) { reading += 1 }
             } else if repo == nil {
                 ProgressView()
             } else if repo?.changes.isEmpty == true {

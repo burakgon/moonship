@@ -78,7 +78,7 @@ struct AddProject: View {
                     .buttonStyle(.plain).accessibilityIdentifier("project-browse")
                 }
             } footer: {
-                if let error { Text(verbatim: error).foregroundStyle(Ink.failedText) }
+                if let error { Text(verbatim: ChatWords.sentences(error)).foregroundStyle(Ink.failedText) }
             }
         }
         .scrollDismissesKeyboard(.interactively)

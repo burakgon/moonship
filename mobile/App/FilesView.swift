@@ -4,6 +4,7 @@ import QuickLook
 import SwiftUI
 
 struct RetryNotice: View {
+    /// Why, as the computer said it: here it stands in this device's language.
     let error: String
     var retry: () -> Void
 
@@ -11,7 +12,7 @@ struct RetryNotice: View {
         ContentUnavailableView {
             Label("Couldn’t load", systemImage: "exclamationmark.triangle")
         } description: {
-            Text(verbatim: error).textSelection(.enabled).foregroundStyle(Ink.secondary)
+            Text(verbatim: ChatWords.sentences(error)).textSelection(.enabled).foregroundStyle(Ink.secondary)
         } actions: {
             Button("Try Again", action: retry).quietWay()
         }

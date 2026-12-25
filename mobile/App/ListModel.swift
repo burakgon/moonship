@@ -315,7 +315,8 @@ enum WorkspaceState: Int, Comparable {
                 name: ReviewSource.visible(start.name), aside: ReviewSource.visible(source.project),
                 letters: marks[source.root] ?? Computer.letters(source.project), hue: hues[source.root] ?? 0, own: false,
                 closed: false,
-                pinned: false, agents: [], helpers: [], line: start.failure ?? String(localized: "Starting…"), ago: nil,
+                pinned: false, agents: [], helpers: [],
+                line: start.failure.map(words.sentences) ?? String(localized: "Starting…"), ago: nil,
                 state: start.failure == nil ? .working : .failed, inferred: false, wants: nil)
             let last = entries.lastIndex { $0.root == source.root }
             entry.archived = archived.contains(source.root)

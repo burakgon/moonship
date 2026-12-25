@@ -761,6 +761,27 @@ extension NewWorkRules {
                 == "server deposundaki o dal artık yok. Başlamak için başka bir dal seçin.")
     }
 
+    /// What a computer said of a start, that it refused it or what it could
+    /// not do in one of several, stands in the list and over the window in
+    /// this device's language.
+    @Test func whatAComputerSaysOfAStartIsSaidInTurkish() throws {
+        let table = try #require(
+            Bundle.main.path(forResource: "Engine", ofType: "strings", inDirectory: nil, forLocalization: "tr"))
+        let words = ChatWords(try #require(NSDictionary(contentsOfFile: table) as? [String: String]))
+        let (fleet, host) = try window()
+        let refused = start(StartAsk(words: "Fix it"), on: host, in: try item("orbit", on: host))
+        refused.failure = "Make the first commit there to start branches."
+        var list = ListComputer(rows: [], facts: [:], layout: Sidebar(), starts: [refused])
+        list.words = words
+        #expect(list.entries().map(\.line) == ["Dal açmak için orada ilk commit’i yapın."])
+        host.notice = "Its folder is not there."
+        #expect(fleet.told(words) == "Klasörü yerinde değil.")
+        // A notice of the window's own comes before that of a computer.
+        fleet.notice = "No branch was made in server. Its folder is not there."
+        #expect(fleet.told(words) == "server deposunda dal açılmadı. Klasörü yerinde değil.")
+        #expect(fleet.told(ChatWords([:])) == fleet.notice)
+    }
+
     /// A tick, the name beside it and the branch it starts from have their
     /// place at every size of the text, on the narrowest phone too: one line
     /// where there is room for both, else the branch under the name.

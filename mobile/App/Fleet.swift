@@ -198,6 +198,10 @@ final class Fleet {
         panel = nil
     }
     var notice: String?
+    /// What is told over the window until it is put away: a notice of its
+    /// own, else that of the computer in front. What a computer said of it
+    /// stands there in this device's language.
+    func told(_ words: ChatWords = .shared) -> String? { (notice ?? current?.notice).map(words.sentences) }
     var formQuestion: FormQuestion?
     /// The link that was tapped, while it is asked where it opens.
     var link: WebInvitation?

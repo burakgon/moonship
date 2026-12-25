@@ -278,7 +278,7 @@ struct WindowRoot: View {
         ) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(verbatim: fleet.notice ?? fleet.current?.notice ?? "")
+            Text(verbatim: fleet.told() ?? "")
         }
         .modifier(UnsentQuestion(fleet: fleet))
         .environment(fleet)

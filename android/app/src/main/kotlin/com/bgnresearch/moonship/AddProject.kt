@@ -71,7 +71,7 @@ internal fun AddProjectScreen(fleet: Fleet, page: AddProject) {
                     if (page.valid) projects.add(fleet, page)
                 }
             }
-            item { ErrorNote(projects.detail ?: (projects.failure ?: page.problem)?.let { t(it) }) }
+            item { ErrorNote(projects.detail?.let { saidSentences(it) } ?: (projects.failure ?: page.problem)?.let { t(it) }) }
             if (page.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             page.directory?.let { folder ->
                 item {

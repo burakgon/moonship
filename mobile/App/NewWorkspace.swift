@@ -1467,7 +1467,7 @@ extension Fleet {
                     host.projects.given[order.source.root, default: []].insert(called.lowercased())
                 }
                 host.projects.refresh(on: host)
-                if let warning = made.warning, !warning.isEmpty { notice = warning }
+                if let warning = made.warning, !warning.isEmpty { notice = ReviewSource.visible(warning) }
                 enter(start, made.terminal, on: host)
                 if order.byLine {
                     sendFirst(start, to: made.terminal, on: host)
@@ -1668,7 +1668,8 @@ extension Fleet {
                     startDraft.done(start)
                     return
                 }
-                let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                let why = ChatWords.sentences(
+                    (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
                 notice = String(localized: "The first message did not reach the chat: \(why)")
             }
             startDraft.done(start)
@@ -1816,7 +1817,8 @@ extension Fleet {
             do {
                 paths.append(try Shell.pathForPaste(try await session.upload(file.bytes, name: file.name)))
             } catch {
-                let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                let why = ChatWords.sentences(
+                    (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
                 throw BridgeFailure.remote(String(localized: "\(why) Nothing was started. Try again."))
             }
         }

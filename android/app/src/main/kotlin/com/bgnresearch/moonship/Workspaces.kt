@@ -335,7 +335,7 @@ private fun ComputerLine(page: ListPage, list: Listed) {
 private fun Problem(host: Computer) {
     val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth().padding(start = Measure.margin), verticalAlignment = Alignment.CenterVertically) {
-        NameText(host.projects.detail ?: t(host.projects.failure ?: R.string.projects_check), Modifier.weight(1f).padding(vertical = 8.dp),
+        NameText(host.projects.detail?.let { saidSentences(it) } ?: t(host.projects.failure ?: R.string.projects_check), Modifier.weight(1f).padding(vertical = 8.dp),
             color = ink.danger, style = Type.second)
         Word(t(R.string.kit_try_again), "list-again") { scope.launch { host.projects.refresh(explicit = true) } }
     }

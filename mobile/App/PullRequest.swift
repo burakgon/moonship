@@ -493,7 +493,7 @@ struct PullWaiting: View {
             if let known = book.known {
                 PullUnread(known: known, why: ChatWords.sentences(failure)) { book.refresh() }
             } else {
-                RetryNotice(error: ChatWords.sentences(failure)) { book.refresh() }
+                RetryNotice(error: failure) { book.refresh() }
             }
         } else if book.none {
             ContentUnavailableView("This workspace has no open pull request", systemImage: "arrow.triangle.pull")

@@ -408,7 +408,7 @@ struct PatchView: View {
 
     @ViewBuilder private func content(_ book: ChangesBook) -> some View {
         if let failure {
-            RetryNotice(error: ChatWords.sentences(failure)) { reading = UUID() }
+            RetryNotice(error: failure) { reading = UUID() }
         } else if large {
             ContentUnavailableView("This patch is too large to preview", systemImage: "doc.text")
         } else if gone {

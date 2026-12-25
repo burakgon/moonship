@@ -166,7 +166,9 @@ struct WorkspaceDeletion: View {
             } else if problem == nil {
                 ProgressView().frame(maxWidth: .infinity)
             }
-            if let problem { Text(verbatim: problem).font(.subheadline).foregroundStyle(Ink.failedText) }
+            if let problem {
+                Text(verbatim: ChatWords.sentences(problem)).font(.subheadline).foregroundStyle(Ink.failedText)
+            }
             Spacer(minLength: 0)
             HStack(spacing: 12) {
                 Button(kept == nil ? "Cancel" : "Done") { fleet.panel = nil }

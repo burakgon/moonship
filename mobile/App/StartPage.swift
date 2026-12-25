@@ -757,12 +757,14 @@ private struct StartPlane: View {
         case .waits: NetLine(.dialing, text: Text("Waiting for the computer"))
         case .unread(let why):
             NetLine(
-                .failed, text: Text(verbatim: why), actionTitle: Text("Try Again"), actionID: "new-workspace-read"
+                .failed, text: Text(verbatim: ChatWords.sentences(why)), actionTitle: Text("Try Again"),
+                actionID: "new-workspace-read"
             ) {
                 if let computer = now.computer { computer.projects.retry(on: computer) }
             }
         case .failed(let why):
-            NetLine(.failed, text: Text(verbatim: why)).accessibilityIdentifier("new-workspace-problem")
+            NetLine(.failed, text: Text(verbatim: ChatWords.sentences(why)))
+                .accessibilityIdentifier("new-workspace-problem")
         case .stays(let why), .missing(let why), .out(let why): NetLine(.needsYou, text: Text(verbatim: why))
         case .spent(let why): NetLine(.limited, text: Text(verbatim: why))
         case .withheld:
