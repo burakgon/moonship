@@ -385,6 +385,10 @@ pub const TABLE: &[Line] = &[
     // Which conversation a Terminal shows, where its agent does not tell: a
     // message of the person's goes there.
     line(Request::SHOWS_TAG, &[], 0, Need::Person("say what a Terminal shows")),
+    // The far end of a Bridge in the login at the screen, where the person's
+    // keychain is open (ADR-0067): the Core begins one for nobody else, as
+    // whatever the Core begins counts as a person's.
+    line(Request::FAR_END_TAG, &[], 0, Need::Person("have a Bridge served in this login")),
     // Hearing is a person's: their microphone, and models that can fill a
     // disk. Every word of it, listing too.
     line(Request::HEAR_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
@@ -496,6 +500,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
         Request::AgentTab(_) => (AGENT_TAB, Vec::new()),
         Request::Gate { .. } => (Request::GATE_TAG, Vec::new()),
         Request::Shows { .. } => (Request::SHOWS_TAG, Vec::new()),
+        Request::FarEnd { .. } => (Request::FAR_END_TAG, Vec::new()),
         Request::Hear(words) => (Request::HEAR_TAG, strs(words)),
         Request::HearSound(_) => (Request::HEAR_SOUND_TAG, Vec::new()),
         Request::Voice { words, .. } => (Request::VOICE_TAG, strs(words)),
@@ -562,14 +567,22 @@ pub(crate) trait Seen {
     /// (`opening`); or the one showing the conversation a server of
     /// Codex's runs it for.
     fn borrowed(&self, pid: Pid, opening: bool) -> Option<u32>;
+    /// Whom the Core that asks began its child `pid` for, where that is the
+    /// far end of a Bridge (ADR-0067): the process that asked for it, or none
+    /// where that one is gone.
+    fn begun_for(&self, _pid: Pid) -> Option<Option<Pid>> {
+        None
+    }
 }
 
 /// Who process `pid` is, as `seen` tells: a program in a Terminal, by its
 /// parents or its session, or run for a conversation of one; a program
 /// inside tmux or screen, wherever that server began; a person where none
-/// of these is so; and a program where Moonship cannot see.
+/// of these is so; and a program where Moonship cannot see. The far end of a
+/// Bridge that the Core began, and what runs below it, is whoever asked for
+/// it, as that one is now.
 pub(crate) fn judge(pid: Option<u32>, seen: &impl Seen) -> Who {
-    let Some(pid) = pid.and_then(|pid| Pid::try_from(pid).ok()).filter(|pid| *pid > 1) else { return Who::Unseen };
+    let Some(mut pid) = pid.and_then(|pid| Pid::try_from(pid).ok()).filter(|pid| *pid > 1) else { return Who::Unseen };
     let mut at = pid;
     let mut opening = false;
     let mut steps = 0;
@@ -587,7 +600,15 @@ pub(crate) fn judge(pid: Option<u32>, seen: &impl Seen) -> Who {
         if seen.names(at).iter().any(|name| multiplexer(name)) {
             return Who::Multiplexed;
         }
-        match seen.parent(at) {
+        let parent = seen.parent(at);
+        if parent.is_some_and(|parent| seen.core(parent))
+            && let Some(asker) = seen.begun_for(at)
+        {
+            let Some(asker) = asker.filter(|asker| *asker > 1) else { return Who::Unseen };
+            (pid, at) = (asker, asker);
+            continue;
+        }
+        match parent {
             // A Terminal's program the Keeper started a moment ago.
             Some(parent) if seen.keeper(parent) && !seen.core(at) => {
                 opening = true;
@@ -647,11 +668,52 @@ mod tests {
     /// A made-up computer: each process's parent (none where it cannot be
     /// read), name, session and terminal; the Terminals' programs and their
     /// terminals; the Keeper and the Core.
+    #[derive(Clone)]
     struct Made {
         processes: Vec<(Pid, Option<Pid>, &'static str, Pid, u64)>,
         terminals: Vec<(u32, Pid, u64)>,
         keeper: Pid,
         core: Pid,
+    }
+
+    /// The same, with the far ends of Bridges its Core began, each with the
+    /// process that asked for it.
+    struct Begun(Made, Vec<(Pid, Option<Pid>)>);
+
+    impl Seen for Begun {
+        fn terminal(&self, pid: Pid) -> Option<u32> {
+            self.0.terminal(pid)
+        }
+        fn keeper(&self, pid: Pid) -> bool {
+            self.0.keeper(pid)
+        }
+        fn other_keeper(&self, pid: Pid) -> bool {
+            self.0.other_keeper(pid)
+        }
+        fn core(&self, pid: Pid) -> bool {
+            self.0.core(pid)
+        }
+        fn parent(&self, pid: Pid) -> Option<Pid> {
+            self.0.parent(pid)
+        }
+        fn names(&self, pid: Pid) -> Vec<String> {
+            self.0.names(pid)
+        }
+        fn session(&self, pid: Pid) -> Option<Pid> {
+            self.0.session(pid)
+        }
+        fn of_session(&self, pid: Pid) -> Option<u32> {
+            self.0.of_session(pid)
+        }
+        fn ended(&self, session: Pid) -> bool {
+            self.0.ended(session)
+        }
+        fn borrowed(&self, pid: Pid, opening: bool) -> Option<u32> {
+            self.0.borrowed(pid, opening)
+        }
+        fn begun_for(&self, pid: Pid) -> Option<Option<Pid>> {
+            self.1.iter().find(|(far, _)| *far == pid).map(|(_, asker)| *asker)
+        }
     }
 
     impl Made {
@@ -748,6 +810,49 @@ mod tests {
         // Keeper's Core left behind is in the Keeper's.
         assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(1), "moonship", 420, 66)]].concat())), Who::Program(None));
         assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(1), "moonship", 400, 0)]].concat())), Who::Person);
+    }
+
+    /// The Core begins a far end for a person alone; this is the other wall:
+    /// it is never more than whoever is at the other end of its connection.
+    #[test]
+    fn the_far_end_of_a_bridge_that_the_core_began_is_whoever_asked_for_it() {
+        // Terminal 3's shell is 500; the Keeper is 50, the Core 60; the far
+        // end 90 is the Core's child, `git` 91 below it, a hook 92 below that.
+        let made = Made {
+            processes: vec![
+                (500, Some(50), "zsh", 500, 77), (50, Some(1), "moonship keeper", 50, 0), (60, Some(50), "moonship", 50, 0),
+                (90, Some(60), "moonship", 50, 0), (91, Some(90), "git", 50, 0), (92, Some(91), "sh", 50, 0),
+                // In the Terminal; an orphan of it; below sshd; inside tmux.
+                (510, Some(500), "moonship", 500, 77), (511, Some(1), "perl", 500, 77),
+                (520, Some(521), "moonship", 521, 0), (521, None, "sshd-session", 521, 0),
+                (530, Some(531), "moonship", 531, 0), (531, Some(1), "tmux: server", 531, 0),
+            ],
+            terminals: vec![(3, 500, 77)],
+            keeper: 50,
+            core: 60,
+        };
+        let begun_for = |asker: Option<Pid>| Begun(made.clone(), vec![(90, asker)]);
+        for pid in [90, 91, 92] {
+            assert_eq!(judge(Some(pid), &begun_for(Some(510))), Who::Program(Some(3)), "{pid}");
+            assert_eq!(judge(Some(pid), &begun_for(Some(511))), Who::Program(Some(3)), "{pid}");
+            assert_eq!(judge(Some(pid), &begun_for(Some(530))), Who::Multiplexed, "{pid}");
+            assert_eq!(judge(Some(pid), &begun_for(Some(520))), Who::Person, "{pid}");
+            // One that ended, or whose number says nothing, is nobody's.
+            for gone in [None, Some(0), Some(1), Some(599)] {
+                assert_eq!(judge(Some(pid), &begun_for(gone)), Who::Unseen, "{pid} {gone:?}");
+            }
+        }
+        // For what runs below another far end: as that one is.
+        let two = |asker: Pid| {
+            let mut made = made.clone();
+            made.processes.extend([(80, Some(60), "moonship", 50, 0), (81, Some(80), "moonship", 50, 0)]);
+            Begun(made, vec![(90, Some(81)), (80, Some(asker))])
+        };
+        assert_eq!((judge(Some(92), &two(510)), judge(Some(92), &two(520))), (Who::Program(Some(3)), Who::Person));
+        // Round and round is no way up.
+        assert_eq!(judge(Some(90), &begun_for(Some(91))), Who::Unseen);
+        // What the Core began for itself is judged as ever.
+        assert_eq!(judge(Some(90), &Begun(made.clone(), Vec::new())), Who::Person);
     }
 
     #[test]
@@ -895,6 +1000,7 @@ mod tests {
             Request::AgentTab(crate::launch::Tab { parent: 5, folder: "/p".into(), agent: crate::agents::Agent::Claude, options: crate::launch::Options { browser: false, questions: false, review: false }, key: "ab".repeat(16) }),
             Request::Gate { id: 7, pid: 4242, shut: true },
             Request::Shows { id: 7, pid: 4242, session: "0194".into(), folder: "/p".into() },
+            Request::FarEnd { told: Vec::new() },
         ];
         for request in kinds {
             let tag = request.encode()[4];

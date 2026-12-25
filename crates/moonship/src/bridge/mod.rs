@@ -1,5 +1,6 @@
 //! A Bridge is a saved route to another computer's Moonship Core. Only
 //! an explicit selection changes the destination of a process's requests.
+pub(crate) mod carry;
 mod incoming;
 mod measure;
 mod mux;

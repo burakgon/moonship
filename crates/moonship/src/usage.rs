@@ -491,7 +491,7 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     if runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).is_err() {
         // Nowhere to keep it: asked each time.
         let (told, who) = ask();
-        return Ok(answer(now(), &told, &runs.model, &who));
+        return Ok(answer(now(), &locked(runs.agent, &told).map_or(told, Err), &runs.model, &who));
     }
     // A variable may be a key: the file is named by a number of them.
     let login = login(runs.agent, &runs.env, std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()).as_deref());
@@ -543,6 +543,15 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     let (told, who) = ask();
     // Its time is when it was told: who waited for it began before.
     let read = now();
+    // Never written over what was read where the sign-in can be: that is told
+    // again, however old, with its time.
+    if let Some(problem) = locked(runs.agent, &told) {
+        if mine {
+            let _ = std::fs::remove_file(&asking);
+        }
+        let (read, told, who) = kept().filter(|(_, told, _)| told.is_ok()).unwrap_or((read, Err(problem), String::new()));
+        return Ok(answer(read, &told, &runs.model, &who));
+    }
     let text = format!("{read}\n{}\n{}", runs.program, match &told {
         Ok(usage) if !who.is_empty() => usage.to_j().with("account", who.as_str()).text(),
         Ok(usage) => usage.json(),
@@ -556,6 +565,15 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
         let _ = std::fs::remove_file(&asking);
     }
     Ok(answer(read, &told, &runs.model, &who))
+}
+
+/// What is told in place of "signed out" by one that asked in the background
+/// of a Mac, as over SSH while nobody is logged in at its screen (ADR-0067):
+/// the login keychain is locked there, and the agent's own program says so
+/// whether somebody is signed in or not.
+fn locked(agent: Agent, told: &Result<Usage, Problem>) -> Option<Problem> {
+    let asked = matches!(told, Err(Problem::SignedOut)) && crate::login::in_the_background();
+    asked.then(|| Problem::Failed(format!("This Mac’s keychain is locked, so {}’s sign-in cannot be read. Log in at the Mac, then refresh.", agent.title())))
 }
 
 /// Asks `agent`, run as `program` with `env` added to the login environment,

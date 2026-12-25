@@ -26,6 +26,7 @@ file consult/command.rs
 file consult/console.rs
 file conversations/opencode.rs
 file cookies/
+file core/far.rs
 file crash.rs
 file directory.rs
 file forward.rs

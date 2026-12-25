@@ -85,6 +85,10 @@ impl Seen for Facts<'_> {
         self.core.terminals.values().any(|t| t.pid == session && sys::parent(session).is_none())
     }
 
+    fn begun_for(&self, pid: Pid) -> Option<Option<Pid>> {
+        self.core.far_ends.begun_for(pid)
+    }
+
     fn borrowed(&self, pid: Pid, opening: bool) -> Option<u32> {
         let core = self.core;
         // Its Terminal was opened a moment ago and the Keeper's word of

@@ -352,6 +352,13 @@ pub enum Request {
     /// Sound for a hearing: float32 little-endian samples at 16 kHz, one
     /// channel, at most 1 MiB; none is the stop.
     HearSound(Vec<u8>),
+    /// Begin the far end of a Bridge on this very connection, in the login
+    /// this Core is of (0.41.1, ADR-0067): asked by the one that began in the
+    /// background of a Mac, which carries bytes from then on. `told` is what
+    /// it knows of who connects, as `NAME=value` (`bridge::carry::told`).
+    /// Answered by that far end's greeting, or `Failed`, as by a Core before
+    /// 0.41.1. A person's alone.
+    FarEnd { told: Vec<String> },
 }
 
 #[derive(Debug, PartialEq)]
@@ -589,6 +596,7 @@ impl Request {
     pub const CORE_VERSION_TAG: u8 = 69;
     pub const GATE_TAG: u8 = 70;
     pub const SHOWS_TAG: u8 = 71;
+    pub const FAR_END_TAG: u8 = 72;
     pub const VOICE_TAG: u8 = 75;
     pub const HEAR_TAG: u8 = 140;
     pub const HEAR_SOUND_TAG: u8 = 141;
@@ -653,6 +661,7 @@ impl Request {
             Request::WriteFor { id, pid, bytes } => w.tag(Self::WRITE_FOR_TAG).u32(*id).u32(*pid as u32).bytes(bytes),
             Request::Gate { id, pid, shut } => w.tag(Self::GATE_TAG).u32(*id).u32(*pid as u32).u32(u32::from(*shut)),
             Request::Shows { id, pid, session, folder } => w.tag(Self::SHOWS_TAG).u32(*id).u32(*pid as u32).str(session).str(folder),
+            Request::FarEnd { told } => w.tag(Self::FAR_END_TAG).strs(told),
             Request::Who { pid } => w.tag(Self::WHO_TAG).u32(*pid),
             Request::CoreVersion => w.tag(Self::CORE_VERSION_TAG),
             Request::Voice { words, payload } => w.tag(Self::VOICE_TAG).strs(words).bytes(payload),
@@ -812,6 +821,7 @@ impl Request {
             Self::WRITE_FOR_TAG => Request::WriteFor { id: r.u32()?, pid: r.u32()? as i32, bytes: r.bytes()?.to_vec() },
             Self::GATE_TAG => Request::Gate { id: r.u32()?, pid: r.u32()? as i32, shut: r.u32()? != 0 },
             Self::SHOWS_TAG => Request::Shows { id: r.u32()?, pid: r.u32()? as i32, session: r.str()?, folder: r.str()? },
+            Self::FAR_END_TAG => Request::FarEnd { told: r.strs()? },
             Self::WHO_TAG => Request::Who { pid: r.u32()? },
             Self::CORE_VERSION_TAG => Request::CoreVersion,
             Self::VOICE_TAG => Request::Voice { words: r.strs()?, payload: r.bytes()?.to_vec() },
@@ -1331,6 +1341,7 @@ mod tests {
             (67, Request::WriteFor { id: 7, pid: 4242, bytes: b"\x1b[200~hi\x1b[201~".to_vec() }),
             (70, Request::Gate { id: 7, pid: 4242, shut: true }),
             (71, Request::Shows { id: 7, pid: 4242, session: "0194".into(), folder: "/p".into() }),
+            (72, Request::FarEnd { told: vec!["MOONSHIP_BRIDGE_GATES=2".into(), "MOONSHIP_BRIDGE_FROM=192.0.2.7".into()] }),
             (69, Request::CoreVersion),
             (75, Request::Voice { words: vec!["hear".into(), "openai".into(), "gpt-transcribe".into(), "tr".into()], payload: b"RIFF".to_vec() }),
             (140, Request::Hear(vec!["listen".into(), "large-v3-turbo".into(), "auto".into(), "0".into()])),

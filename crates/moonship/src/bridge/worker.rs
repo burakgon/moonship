@@ -93,6 +93,11 @@ pub fn serve() -> io::Result<()> {
     if !matches!(cli::ask(&crate::wire::Request::Layout)?, crate::wire::Reply::Sidebar(_)) {
         return Err(io::Error::other("remote Core did not become ready"));
     }
+    // Over SSH, in the background of a Mac: one in the person's login does
+    // the work, and this one carries what is said.
+    if let Some((far, first)) = super::carry::begun() {
+        return super::carry::carry(far, first);
+    }
     let keeper = Keeper::current().inspect_err(|_| {
         // Distinct from a greeting, even for older readers. No session
         // or terminal number can be accepted on this failed connection.

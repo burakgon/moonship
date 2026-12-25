@@ -23,31 +23,50 @@ struct Login {
 }
 
 /// For tests only: the number of the login a process is taken to be of, by
-/// its environment, on Linux too; with "ended" after it, one that has ended.
+/// its environment, on Linux too; with "ended" after it, one that has ended,
+/// and with "background", one at no screen, as over SSH.
 pub const STAND_IN: &str = "MOONSHIP_TEST_LOGIN";
 
-fn stand_in() -> Option<(u32, bool)> {
+fn stand_in() -> Option<(Login, bool)> {
     given(std::env::var(STAND_IN).ok()?.as_str())
 }
 
-/// The number such a variable gives, and whether that login has ended.
-fn given(told: &str) -> Option<(u32, bool)> {
-    let (number, ended) = told.strip_suffix(" ended").map_or((told, false), |number| (number, true));
-    Some((number.parse().ok()?, ended))
+/// The login such a variable gives, and whether it has ended.
+fn given(told: &str) -> Option<(Login, bool)> {
+    let (number, what) = told.split_once(' ').unwrap_or((told, ""));
+    let (screen, ended) = match what {
+        "" => (true, false),
+        "ended" => (true, true),
+        "background" => (false, false),
+        _ => return None,
+    };
+    Some((Login { number: number.parse().ok()?, screen }, ended))
 }
 
 fn own() -> Option<Login> {
     match stand_in() {
-        Some((number, _)) => Some(Login { number, screen: true }),
+        Some((login, _)) => Some(login),
         None => sys::login().map(|(number, screen)| Login { number, screen }),
     }
+}
+
+/// Whether this process is of a login at a screen of this Mac, where the
+/// person's keychain is open.
+pub fn at_the_screen() -> bool {
+    own().is_some_and(|own| own.screen)
+}
+
+/// Whether it is of one in the background, as what sshd begins on a Mac is:
+/// the login keychain is locked there. Never on Linux.
+pub fn in_the_background() -> bool {
+    own().is_some_and(|own| !own.screen)
 }
 
 /// The number of the login process `pid` is of, where it runs and is this
 /// person's.
 fn of(pid: Pid) -> Option<u32> {
     if stand_in().is_some() {
-        return given(sys::variable(pid, STAND_IN)?.to_str()?).map(|(number, _)| number);
+        return given(sys::variable(pid, STAND_IN)?.to_str()?).map(|(login, _)| login.number);
     }
     sys::login_of(pid)
 }
@@ -101,9 +120,10 @@ mod tests {
 
     #[test]
     fn a_test_says_of_which_login_a_process_is_and_whether_that_has_ended() {
-        assert_eq!(given("7"), Some((7, false)));
-        assert_eq!(given("7 ended"), Some((7, true)));
-        assert_eq!((given(""), given("ended"), given("seven")), (None, None, None));
+        assert_eq!(given("7"), Some((Login { number: 7, screen: true }, false)));
+        assert_eq!(given("7 ended"), Some((Login { number: 7, screen: true }, true)));
+        assert_eq!(given("7 background"), Some((Login { number: 7, screen: false }, false)));
+        assert_eq!((given(""), given("ended"), given("seven"), given("7 so")), (None, None, None, None));
     }
 
     #[cfg(target_os = "macos")]

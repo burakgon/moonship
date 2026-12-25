@@ -491,7 +491,7 @@ set -eu
 echo $$ >> '{local}/connections'
 # What this end judges, as the command it sends says it, or an earlier one.
 gates=$(cat '{local}/gates' 2>/dev/null || printf '%s' "$*" | sed -n 's/.*MOONSHIP_BRIDGE_GATES=\([0-9]*\).*/\1/p')
-{ask}exec /usr/bin/env -i {sealed} MOONSHIP_BRIDGE_GATES="$gates" SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_TASKS_CLOCK="$(cat '{remote}/tasks-clock' 2>/dev/null)" MOONSHIP_TASKS_SETTLE="$(cat '{remote}/tasks-settle' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
+{ask}exec /usr/bin/env -i {sealed} MOONSHIP_BRIDGE_GATES="$gates" MOONSHIP_TEST_LOGIN="$(cat '{remote}/login' 2>/dev/null)" SSH_CONNECTION="$(cat '{remote}/ssh-connection' 2>/dev/null)" SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_TASKS_CLOCK="$(cat '{remote}/tasks-clock' 2>/dev/null)" MOONSHIP_TASKS_SETTLE="$(cat '{remote}/tasks-settle' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display(),sealed=sealed::words(&there.lab(), &there.0))).unwrap();
         crate::stand_ins::ready_to_run(&ssh);
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -2598,6 +2598,7 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
 
 #[path = "agents/desktop.rs"]
 mod agent_environment;
+mod far_end;
 
 /// Review F2: a program in a Terminal of this computer never answers a card
 /// of a chat on a connected computer. The first hop, here, finds it inside a

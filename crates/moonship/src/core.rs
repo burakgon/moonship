@@ -5,6 +5,7 @@
 
 mod agent_tab;
 mod conversations;
+mod far;
 mod files;
 mod gate;
 mod line_editor;
@@ -358,6 +359,8 @@ struct Core {
     /// The connections whose gate opened by itself, with its Terminal, until
     /// they say that they know.
     opened: BTreeSet<(RawFd, u32)>,
+    /// The far ends of Bridges it began in this login, and for whom.
+    far_ends: far::FarEnds,
 }
 
 impl Core {
@@ -1190,6 +1193,7 @@ impl Core {
             runs: BTreeMap::new(),
             gates: BTreeMap::new(),
             opened: BTreeSet::new(),
+            far_ends: far::FarEnds::default(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
@@ -1361,6 +1365,7 @@ impl Core {
                 Some(Request::Wait { id }) => self.wait(fd, id),
                 Some(Request::Attach { id }) => self.attach(fd, id),
                 Some(Request::Sidebar) => self.follow(fd),
+                Some(Request::FarEnd { told }) => self.far_end(fd, &told),
                 Some(Request::ToolCall { terminal, turn, call }) => match self.tool_call(fd, terminal, &turn, call) {
                     Ok(reply) => reply,
                     Err(reason) => Some(Reply::Failed { reason }),
@@ -1836,7 +1841,7 @@ impl Core {
                 Reply::Failed { reason: "previews require an active Bridge".into() },
             Request::List(words) => self.list_request(client, &words),
             Request::Hear(_) | Request::HearSound(_) => Reply::Failed { reason: "hearing is served by the host".into() },
-            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
+            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::FarEnd { .. } | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
         }
@@ -3004,6 +3009,8 @@ impl Core {
         for (_, fd) in std::mem::take(&mut self.listening) {
             self.send(fd, &Reply::Done);
         }
+        let far_ends = self.far_ends.clone();
+        let none_begins = far_ends.none_begins();
         let state = self.state(requester).encode();
         let mut inherited = vec![self.listener.as_raw_fd(), self.keeper.stream.as_raw_fd()];
         inherited.extend(self.clients.keys());
@@ -3011,6 +3018,7 @@ impl Core {
         // holds anew as it finds agents at work.
         self.keeping.end();
         let reason = handoff::hand_over(&self.runtime, &self.exe, "core", HANDOFF_VAR, &state, &inherited);
+        drop(none_begins);
         // Still here: the hold is this Core's again.
         self.keeping.again();
         if let Some(fd) = requester {
@@ -3068,6 +3076,7 @@ impl Core {
             layout: self.layout_held(),
             followers: self.followers.keys().copied().collect(),
             windows: self.windows.clone(),
+            far_ends: self.far_ends.all(),
         }
     }
 
@@ -3085,6 +3094,7 @@ impl Core {
         keeper.outbox = Queue::from(state.keeper_outbox);
         let mut core = Core::new(runtime, listener, keeper, state.next_id)?;
         core.windows = state.windows;
+        core.far_ends.take_over(state.far_ends);
         for t in state.terminals {
             let mut screen = vt::Screen::new(t.cols, t.rows);
             screen.feed(&t.screen);

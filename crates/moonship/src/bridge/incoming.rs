@@ -18,16 +18,16 @@ impl Incoming {
         let path = runtime.dir.join(format!("in-{:08x}", u32::from_le_bytes(nonce)));
         let stop = UnixDatagram::bind(&path)?;
         let incoming = Self { stop, path };
-        // SSH_CONNECTION is set by sshd. It can name the last jump
-        // host, so label it as an address, never as a verified device.
-        let addr = std::env::var("SSH_CONNECTION")
-            .ok()
-            .and_then(|s| s.split_ascii_whitespace().next()?.parse::<IpAddr>().ok())
-            .map(|ip| ip.to_string())
-            .unwrap_or_else(|| "SSH client".into());
+        let addr = from().map(|ip| ip.to_string()).unwrap_or_else(|| "SSH client".into());
         fs::write(incoming.path.with_extension("from"), addr)?;
         Ok(incoming)
     }
+}
+/// Where the connection comes from. SSH_CONNECTION is set by sshd, and is told
+/// to a far end the Core began by the one sshd began (`carry`). It can name
+/// the last jump host, so label it as an address, never as a verified device.
+pub(super) fn from() -> Option<IpAddr> {
+    [super::carry::FROM_VAR, "SSH_CONNECTION"].into_iter().find_map(|name| std::env::var(name).ok()?.split_ascii_whitespace().next()?.parse().ok())
 }
 impl Drop for Incoming {
     fn drop(&mut self) {

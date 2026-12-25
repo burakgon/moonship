@@ -38,10 +38,12 @@ computer without that press.
 
 On a Mac, stay logged in at its screen; the screen may be locked. What you
 start from afar then belongs to your own session there, with your keychain
-open, so Claude Code is signed in as it is when you sit at that Mac. When
-something first wants your Documents, Desktop or Downloads folder, macOS asks
-for it on that Mac's screen. If nobody is logged in, as after a restart, the
-programs run all the same, and Claude Code asks you to sign in.
+open, so Claude Code is signed in as it is when you sit at that Mac. So does
+what a phone or another computer asks of that Mac: GitHub, Git, and what your
+plans have left. When something first wants your Documents, Desktop or
+Downloads folder, macOS asks for it on that Mac's screen. If nobody is logged
+in, as after a restart, the programs run all the same, and Claude Code asks you
+to sign in.
 
 To work in both directions, add each computer on the other one. Neither gets
 into the other by itself.

@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 /// Bumped whenever the Core's encoding changes. A version reads every format
 /// it was released to accept, and refuses the rest before anything is lost.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
@@ -183,6 +183,21 @@ pub struct State {
     pub followers: Vec<RawFd>,
     /// The most recently used window last. Since version 7.
     pub windows: Vec<Window>,
+    /// The far ends of Bridges the Core began, which are its children still.
+    /// Since version 9, written only where there is one: with none, a version
+    /// that knows of none takes over as before.
+    pub far_ends: Vec<FarEnd>,
+}
+
+/// The far end of a Bridge that the Core began (ADR-0067), and the process
+/// that asked for it: each with when it started, as a number alone may be
+/// another's by now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FarEnd {
+    pub pid: i32,
+    pub started: u64,
+    pub asker: i32,
+    pub asker_started: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -240,7 +255,7 @@ pub struct ClientState {
 impl State {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(TAG).u32(VERSION).u32(self.next_id).u32(self.listener as u32);
+        w.tag(TAG).u32(if self.far_ends.is_empty() { 8 } else { VERSION }).u32(self.next_id).u32(self.listener as u32);
         w.u32(self.keeper as u32).bytes(&self.keeper_inbox).bytes(&self.keeper_outbox);
         w.u32(self.requester.map_or(u32::MAX, |fd| fd as u32)).u32(self.terminals.len() as u32);
         for t in &self.terminals {
@@ -275,6 +290,12 @@ impl State {
             for (&id, pane) in &window.panes {
                 pane.size.write(w.u32(id));
                 w.u32(pane.passive.into());
+            }
+        }
+        if !self.far_ends.is_empty() {
+            w.u32(self.far_ends.len() as u32);
+            for far in &self.far_ends {
+                w.u32(far.pid as u32).u64(far.started).u32(far.asker as u32).u64(far.asker_started);
             }
         }
         w.finish()
@@ -371,7 +392,14 @@ impl State {
                 windows.push(Window { client, panes });
             }
         }
+        let mut far_ends = Vec::new();
+        if version >= 9 {
+            for _ in 0..r.u32()? {
+                far_ends.push(FarEnd { pid: r.u32()? as i32, started: r.u64()?, asker: r.u32()? as i32, asker_started: r.u64()? });
+            }
+        }
         Some(State {
+            far_ends,
             windows,
             next_id,
             listener,
@@ -412,5 +440,13 @@ mod tests {
         assert_eq!(current.encode(), frame(8, Some(1)));
         assert!(State::decode(&frame(8, None)).is_err());
         assert!(State::decode(&frame(8, Some(2))).is_err());
+        // The far ends the Core began go along; with none it is told as
+        // before, for a version that knows of none.
+        let mut state = current;
+        state.far_ends = vec![FarEnd { pid: 90, started: 5 << 40, asker: 520, asker_started: 4 << 40 }, FarEnd { pid: 91, started: 7, asker: 521, asker_started: 6 }];
+        let told = state.encode();
+        assert_eq!(told[5..9], 9u32.to_le_bytes());
+        assert_eq!(State::decode(&told).unwrap().far_ends, state.far_ends);
+        assert!(State::decode(&[&(told.len() as u32 - 5).to_le_bytes()[..], &told[4..told.len() - 1]].concat()).is_err());
     }
 }
