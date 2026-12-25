@@ -33,10 +33,12 @@ fn same(app: &mut App, before: &[String]) {
 
 /// What a window shows once nothing moves in it any more. The panel at its
 /// right says nothing of its folder until it has read that, on another
-/// computer after a while, and then that it reads.
+/// computer after a while, and then that it reads; so does the page of New
+/// Work of the project's branches.
 #[track_caller]
 fn at_rest(app: &mut App) -> Vec<String> {
-    let read = |now: &[String]| now.iter().filter(|line| line.starts_with("ship")).count() != 1 && !now.iter().any(|line| line.ends_with(" Reading changes…"));
+    let reads = |line: &String| [" Reading changes…", " Reading…"].iter().any(|end| line.ends_with(end)) || line.starts_with("new-workspace page ") && line.ends_with(" reading");
+    let read = |now: &[String]| now.iter().filter(|line| line.starts_with("ship")).count() != 1 && !now.iter().any(reads);
     let mut before = shows(app);
     until(|| {
         std::thread::sleep(std::time::Duration::from_millis(100));

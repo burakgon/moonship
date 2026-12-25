@@ -71,13 +71,6 @@ fn workspace(host: &Client, name: &str) -> String {
     folder_of(host, name).strip_prefix(&host.0).unwrap().to_str().unwrap().to_owned()
 }
 
-/// Holds the Core of a computer, which answers nothing until this is let go.
-fn held(host: &Client) -> PausedBridge {
-    let core = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
-    assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
-    PausedBridge(Some(core))
-}
-
 fn sized(app: &mut App, (wide, high): (u32, u32)) {
     app.ask(&format!("resize {wide} {high}"));
     app.still();
@@ -279,7 +272,7 @@ fn pictures_of_what_puts_agents_to_sleep() {
     let last = agent(&host, "Orbit", LONG.0, "It is done.", "");
     until(|| agent_row(&mut app, &format!("local.{last}")).is_some_and(|row| row.starts_with("quiet ")));
     app.menu_of(&format!("agent local.{last}"));
-    let _held = held(&host);
+    let _held = pause_core(&host);
     app.choose("Put to Sleep");
     until(|| toasts(&mut app).iter().any(|toast| toast.starts_with("Putting ")));
     pictures.take(&mut app, "toast-putting-long");

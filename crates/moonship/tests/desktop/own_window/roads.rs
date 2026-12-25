@@ -396,7 +396,12 @@ fn a_folder_given_from_outside_opens_in_the_window_that_has_its_project() {
     let shows = app.row("local.Atlas").unwrap().terminal;
     let own = open(&mut app, &project(&host, "Orbit"));
     let folder = host.0.join("Orbit");
-    leads(&mut app, 1, own, "a folder", |app| app.at_once(&[format!("open-path {}", folder.display()), "commit Fix the list".into()]));
+    leads(&mut app, 1, own, "a folder", |app| {
+        // It is on its way for as long as the Core does not answer.
+        let _held = pause_core(&host);
+        app.at_once(&[format!("open-path {}", folder.display()), "commit Fix the list".into()]);
+        see(app, "What you typed goes to Orbit");
+    });
     within(&mut app, own, |app| {
         until(|| app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(" text Fix the list")));
         assert_eq!(writes_for(app).as_deref(), Some("Orbit"));

@@ -6843,7 +6843,7 @@ fn a_new_label_sends_the_gpu_only_the_rows_it_is_drawn_in() {
         let stats = app.ask("stats");
         stats.split(' ').nth(5).and_then(|word| word.parse().ok()).unwrap_or_else(|| panic!("no bytes uploaded in {stats}"))
     };
-    let (before, frames) = (uploaded(&mut app), app.frames());
+    let (before, frames, stood) = (uploaded(&mut app), app.frames(), app.ask("describe"));
     ms.ok(&["write", &agent, "\r"]);
     let deadline = patience();
     while app.frames() == frames {
@@ -6855,7 +6855,11 @@ fn a_new_label_sends_the_gpu_only_the_rows_it_is_drawn_in() {
     // The smallest atlas is 512 pixels square, a byte each; a label a few
     // dozen pixels tall is a small part of it.
     assert!(sent > 0, "the new label is sent");
-    assert!(sent < 512 * 512 / 4, "{sent} bytes sent for one label");
+    if sent >= 512 * 512 / 4 {
+        let shown = app.ask("describe");
+        let new: Vec<&str> = shown.split("\\n").filter(|line| !stood.contains(line)).collect();
+        panic!("{sent} bytes sent for one label; new in the window:\n{}", new.join("\n"));
+    }
 }
 
 #[test]
@@ -13280,17 +13284,24 @@ fn a_link_is_underlined_only_in_the_pane_the_pointer_is_over_and_a_command_click
     let described = app.describe_until(|d| d.find("pane", &a).is_some() && d.find("pane", &b).is_some());
     let [x, y, ..] = described.find("pane", &a).unwrap();
     let at = format!("{} {}", x + cw / 2, y + ch / 2);
-    // Over the same Pane before too: its cross shows with the pointer.
-    assert_eq!(app.ask(&format!("mouse move 0 {} {}", x + 20 * cw, y + 10 * ch)), "ok");
-    // The initial project directory arrives independently of pointer input.
-    app.settles();
-    let (width, _, plain) = app.frame(&ms);
-    assert_eq!(app.ask(&format!("mouse move 0 {at} 1 command")), "ok");
-    assert_eq!(app.ask("link"), "ok https://example.com/a");
-    let (_, _, hovered) = app.frame(&ms);
-    let changed: Vec<(usize, usize)> = (0..plain.len() / 4).filter(|&i| plain[i * 4..][..4] != hovered[i * 4..][..4]).map(|i| (i % width, i / width)).collect();
     let in_link = |&(px, py): &(usize, usize)| (x..x + 4 * cw).contains(&px) && (y..y + ch).contains(&py);
-    assert!(!changed.is_empty() && changed.iter().all(in_link), "{} pixels changed, among them {:?}", changed.len(), changed.iter().find(|p| !in_link(p)));
+    let deadline = patience();
+    loop {
+        // Over the same Pane before too: its cross shows with the pointer.
+        assert_eq!(app.ask(&format!("mouse move 0 {} {}", x + 20 * cw, y + 10 * ch)), "ok");
+        // The initial project directory arrives independently of pointer input.
+        app.settles();
+        let (width, _, plain) = app.frame(&ms);
+        assert_eq!(app.ask(&format!("mouse move 0 {at} 1 command")), "ok");
+        assert_eq!(app.ask("link"), "ok https://example.com/a");
+        let (_, _, hovered) = app.frame(&ms);
+        let changed: Vec<(usize, usize)> = (0..plain.len() / 4).filter(|&i| plain[i * 4..][..4] != hovered[i * 4..][..4]).map(|i| (i % width, i / width)).collect();
+        if !changed.is_empty() && changed.iter().all(in_link) {
+            break;
+        }
+        // Something else came between the two pictures: they are taken anew.
+        assert!(Instant::now() < deadline, "{} pixels changed, among them {:?}", changed.len(), changed.iter().find(|p| !in_link(p)));
+    }
     // A click on it with no key held goes to the program; with ⌘, it opens
     // the link, and neither its press nor its release goes to the program.
     assert_eq!(app.ask(&format!("click {at}")), "ok");

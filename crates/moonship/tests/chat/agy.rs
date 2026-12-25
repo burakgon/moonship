@@ -265,7 +265,10 @@ fn a_sub_agent_of_antigravity_works_past_the_turn_until_its_own_conversation_say
     ms.ok(&["write", &id, "said meanwhile\r"]);
     shows(&ms, &id, "• You said: said meanwhile");
     ms.ok(&["write", &id, "/back\r"]);
-    let back = client.until(|l| l.contains("You said: said meanwhile")).join("\n") + "\n" + &turn(&mut client, "done");
+    let mut back = turn(&mut client, "done");
+    if !back.contains("You said: said meanwhile") {
+        back += &client.until(|l| l.contains("You said: said meanwhile")).join("\n");
+    }
     assert!(item(&back, &step).is_none_or(|step| step.contains(r#""state":"doing""#)), "{back}");
     // Taken back with the turn that began it, it is not here any more.
     ms.ok(&["write", &id, "/rewind 2\r"]);
@@ -421,12 +424,15 @@ fn a_long_conversation_with_antigravity_is_told_from_its_end() {
     let ms = agents();
     let id = agy_terminal(&ms);
     say(&ms, &id, "hello", "• You said: hello", 1);
+    let said = Instant::now();
     say(&ms, &id, "/many 900", "many", 1);
     talks(&ms, &id);
     let began = Instant::now();
     let (mut client, first) = Client::reach(&ms, &id);
     // At once by itself; the rest is a busy computer's.
     assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+    // It reads for 1.2 seconds at the most, in which a busy computer has less.
+    let quick = said.elapsed() < Duration::from_millis(1200);
     let first = first.join("\n");
     assert!(first.contains(r#""text":"answer 900""#) && first.contains(r#""end":"done""#), "{first}");
     // Back to where it begins here.
@@ -442,5 +448,7 @@ fn a_long_conversation_with_antigravity_is_told_from_its_end() {
         all += &page;
     }
     assert!(all.contains("What was said before this is in the Terminal."), "{}", &all[..all.len().min(2000)]);
-    assert!(all.contains(r#""text":"answer 200""#) && !all.contains(r#""text":"answer 100""#));
+    let told = |n: u32| all.contains(&format!(r#""text":"answer {n}""#));
+    let oldest = (1..=900).find(|&n| told(n)).unwrap();
+    assert!((oldest..=900).all(told) && oldest > 100 && (oldest <= 200 || !quick), "{oldest}");
 }

@@ -36,11 +36,20 @@ pub(super) fn logged(ms: &Moonship, wanted: &str) -> String {
 
 pub(super) fn send(client: &mut Client, text: &str) -> String {
     let answer = client.ask(&format!(r#"{{"do":"send","text":{text:?},"when":"now"}}"#));
-    field(&answer, "id").unwrap_or_else(|| panic!("not sent: {answer}"))
+    let id = field(&answer, "id").unwrap_or_else(|| panic!("not sent: {answer}"));
+    client.sent.push(id.clone());
+    id
 }
 
+/// Waits until the agent is quiet and has every message that was sent to go
+/// at once. One that still starts as a message is sent is quiet before it has
+/// that, too.
 pub(super) fn quiet(client: &mut Client) -> String {
-    client.until(|l| l.contains(r#""phase":"quiet""#)).join("\n")
+    let mut came = client.until(|l| l.contains(r#""phase":"quiet""#));
+    while client.sent.iter().any(|id| client.under_way.contains(id)) {
+        came.extend(client.until(|l| l.contains(r#""phase":"quiet""#)));
+    }
+    came.join("\n")
 }
 
 #[test]

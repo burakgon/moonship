@@ -50,6 +50,10 @@ struct Client {
     lines: std::sync::mpsc::Receiver<String>,
     /// Lines that are read once more, before those that come.
     again: std::collections::VecDeque<String>,
+    /// The messages it sent to go at once.
+    sent: Vec<String>,
+    /// The messages the chat told of that its agent does not have yet.
+    under_way: Vec<String>,
 }
 
 impl Drop for Client {
@@ -252,7 +256,7 @@ impl Client {
         let out = BufReader::new(relay.stdout.take().unwrap());
         let (tell, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
-        Client { writer: relay.stdin.take(), relay, lines, again: Default::default() }
+        Client { writer: relay.stdin.take(), relay, lines, again: Default::default(), sent: Vec::new(), under_way: Vec::new() }
     }
 
     fn say(&mut self, line: &str) {
@@ -275,6 +279,14 @@ impl Client {
         };
         if std::env::var_os("CHAT_TRACE").is_some() {
             eprintln!("<< {}", &line[..line.len().min(200)]);
+        }
+        // One line tells of several where they came at once.
+        for told in line.split(r#"{"id":""#).skip(1).filter(|told| told.contains(r#""kind":"user""#)) {
+            let id = told.split('"').next().unwrap();
+            self.under_way.retain(|one| one != id);
+            if [r#""state":"waiting""#, r#""state":"sending""#].iter().any(|state| told.contains(state)) {
+                self.under_way.push(id.to_owned());
+            }
         }
         line.trim_end().to_owned()
     }

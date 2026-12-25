@@ -2439,12 +2439,13 @@ pub(super) fn typed(host: &Client, name: &str, script: &str) -> (String, impl Fn
     let path = format!("{}:/usr/bin:/bin", host.0.display());
     let folder = host.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
-    let out = host.command(&["open", "--", "sh"]).env("PATH", path).current_dir(folder).output().unwrap();
+    let out = host.command(&["open", "--", "sh"]).env("PATH", path).env("PS1", "$ ").current_dir(folder).output().unwrap();
     let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    until_written(host, &id, "$");
     let terminal = id.clone();
     let say = move |words: &str, shown: &str| {
         host.ok(&["write", &terminal, &format!("{words}\r")]);
-        until(|| host.ok(&["read", &terminal]).contains(shown));
+        until_written(host, &terminal, shown);
     };
     (id, say)
 }

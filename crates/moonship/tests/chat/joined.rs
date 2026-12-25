@@ -512,7 +512,10 @@ fn a_codex_that_does_not_tell_has_a_chat_only_where_it_is_certain_what_it_shows(
     say(&ms, &two, "hello", "• You said: hello", 1);
     talks(&ms, &two);
     assert!(listed(&ms, &one));
-    // A Core that finds both at once cannot say which is which.
+    // A Core that finds both at once cannot say which is which, once each
+    // has its name: that is written a moment after the answer.
+    let names = || std::fs::read_to_string(ms.dir.join("home/.codex/session_index.jsonl")).unwrap_or_default();
+    assert!(crate::patience::comes(|| names().lines().count() > 1), "{}", names());
     ms.ok(&["handoff"]);
     silent(&ms, &one);
     silent(&ms, &two);

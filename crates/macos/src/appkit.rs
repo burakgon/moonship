@@ -3501,7 +3501,12 @@ unsafe fn cg_menu_event(class: Id, key: &Key, unmodified: &str) -> Option<Id> {
         }
         let unmod = cf::text(characters_ignoring_modifiers(event));
         let base = cf::text(characters_by_applying_modifiers(event, 0));
-        (unmod == unmodified || base == key.base).then_some(event)
+        // Where Shift is held, and makes another character of the key, that
+        // is what counts: "/" on a Turkish 7, where a U.S. one has "&", and
+        // no other key that has "/" without Shift, as the keypad's.
+        let turned = key.modifiers & modifiers::SHIFT != 0 && key.base != key.shifted;
+        let same = if turned { unmod == unmodified && base != unmod } else { unmod == unmodified || base == key.base };
+        same.then_some(event)
     };
     typed_by(key.code).or_else(|| (0..0x80).filter(|&code| code != key.code).find_map(typed_by))
 }

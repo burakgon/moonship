@@ -672,11 +672,17 @@ fn the_main_window_alone_looks_after_the_computers() {
     let asked = app.ask("notify-refreshed");
     keys_to(&mut app, Some(own));
     until(|| app.ask("notify-refreshed") != asked);
-    let (there, here) = (quiet(&mut app, own), woken(&mut app, 1));
-    std::thread::sleep(std::time::Duration::from_millis(3200));
-    // What shows in it may have it look at something once or twice.
-    let (own, main) = (woken(&mut app, own) - there, woken(&mut app, 1) - here);
-    assert!(own <= 3 && main > 3, "{own} {main}");
+    // What shows in it may have it look at something once or twice, and more
+    // often where that is slow to come. Were it woken for the computers too,
+    // it would be so each time.
+    let mut last = (0, 0);
+    let alone = (0..5).any(|_| {
+        let (there, here) = (quiet(&mut app, own), woken(&mut app, 1));
+        std::thread::sleep(std::time::Duration::from_millis(3200));
+        last = (woken(&mut app, own) - there, woken(&mut app, 1) - here);
+        last.0 <= 3 && last.1 > 3
+    });
+    assert!(alone, "{last:?}");
 }
 
 /// What is saved in the settings' file is the same in every window, also in

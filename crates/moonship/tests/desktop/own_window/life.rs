@@ -652,6 +652,8 @@ fn a_window_whose_workspace_is_gone_closes_and_the_main_one_says_so() {
     delete_elsewhere(&host, "Search");
     let mut app = starts(&host);
     corner_says(&mut app, "“Search” is gone. Its window closed.");
+    // One that still waits for what it holds takes no keys.
+    stand(&mut app, 2);
     let [_, own] = numbers(&mut app)[..] else { panic!("{:?}", windows(&mut app)) };
     keys_to(&mut app, Some(1));
     app.ask(CLOSE);
@@ -697,11 +699,14 @@ fn what_is_gone_is_said_once_more_where_the_window_that_said_it_closes() {
     keys_to(&mut app, Some(1));
     app.ask(CLOSE);
     until(|| windows(&mut app)[0].contains(" away "));
+    // Closed as it is, the main one says each as well, for five seconds: the
+    // next can take longer than that to go.
     delete_elsewhere(&host, "Draw");
+    corner_says(&mut app, "“Draw” is gone. Its window closed.");
     until(|| numbers(&mut app).len() == 2);
     delete_elsewhere(&host, "Search");
+    corner_says(&mut app, "“Search” is gone. Its window closed.");
     until(|| numbers(&mut app) == [1]);
-    until(|| ["Draw", "Search"].iter().all(|name| toasts(&mut app).contains(&format!("“{name}” is gone. Its window closed."))));
     assert!(!windows(&mut app)[0].contains(" away "), "{:?}", windows(&mut app));
 }
 

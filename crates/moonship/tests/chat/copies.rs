@@ -145,12 +145,16 @@ fn a_fork_goes_on_from_the_conversation_its_answer_is_in_and_with_the_reader_gon
     let last = answer(&lines, "Terminal answer to: the last before");
     let before = answer(&lines, "Terminal answer to: begun in the terminal");
     // Nothing was said in the new one yet, and then something.
+    // Each notes what it was begun with some time after its chat is there.
     let (_copy, _) = goes_on(&ms, "chat:claude", &chat, &last, &[]);
+    copy(&ms, 0);
     say(&ms, &id, "after clear", "answered", 3);
     lines += &client.until(|l| l.contains("Terminal answer to: after clear")).join("\n");
     let (_copy, told) = goes_on(&ms, "chat:claude", &chat, &last, &[]);
     assert!(told.contains("the last before") && !told.contains("after clear") && !told.contains("A new conversation began"), "{told}");
+    copy(&ms, 1);
     let (_copy, _) = goes_on(&ms, "chat:claude", &chat, &before, &[]);
+    copy(&ms, 2);
     let after = answer(&lines, "Terminal answer to: after clear");
     let (_copy, _) = goes_on(&ms, "chat:claude", &chat, &after, &[]);
     let begun: Vec<String> = (0..4).map(|n| copy(&ms, n)).collect();

@@ -80,10 +80,14 @@ fn above(told: &str, note: &str, words: &str) {
 /// `answer`: every line of it.
 fn said(client: &mut Client, words: &str, answer: &str) -> String {
     let mut lines = client.ask_lines(&format!(r#"{{"do":"send","text":{words:?},"when":"now"}}"#));
-    if !lines.iter().any(|line| line.contains(answer)) {
-        lines.extend(client.until(|line| line.contains(answer)));
+    // On a busy computer the end can come at once with the answer, or before
+    // it: what was told last counts. A turn that begins and ends at once is
+    // told with no state: it was quiet before and is after.
+    let last = |lines: &[String], what: &str| lines.iter().rposition(|line| line.contains(what));
+    let works = |lines: &[String]| last(lines, r#""phase":"working""#).is_some_and(|began| last(lines, r#""phase":"quiet""#) <= Some(began));
+    while last(&lines, answer).is_none() || last(&lines, r#""end":""#).is_none() || works(&lines) {
+        lines.push(client.line());
     }
-    lines.extend(client.until(|line| line.contains(r#""phase":"quiet""#)));
     lines.join("\n")
 }
 

@@ -1219,6 +1219,13 @@ fn pause_bridge(pair: &Pair) -> PausedBridge {
     PausedBridge(Some(pid))
 }
 
+/// Holds the Core of a computer, which answers nothing until this is let go.
+fn pause_core(host: &Client) -> PausedBridge {
+    let core = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
+    assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
+    PausedBridge(Some(core))
+}
+
 #[path = "project_files/flows.rs"]
 mod project_files;
 #[path = "desktop/flows.rs"]

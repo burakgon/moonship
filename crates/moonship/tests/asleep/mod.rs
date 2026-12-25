@@ -75,10 +75,10 @@ fn has_record(ms: &Moonship, id: &str) -> bool {
 }
 
 /// A connection to the Core, as a window's or a phone's of any version.
-struct Wire(UnixStream);
+pub(super) struct Wire(UnixStream);
 
 impl Wire {
-    fn new(ms: &Moonship) -> Wire {
+    pub(super) fn new(ms: &Moonship) -> Wire {
         let core = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
         core.set_read_timeout(Some(PATIENCE)).unwrap();
         Wire(core)
@@ -96,7 +96,7 @@ impl Wire {
 
     /// Asks the Core itself for one of the words of the Projects page: what
     /// it says, or why not.
-    fn projects(&mut self, words: &[&str]) -> Result<String, String> {
+    pub(super) fn projects(&mut self, words: &[&str]) -> Result<String, String> {
         self.0.write_all(&Wire::of_projects(words)).unwrap();
         self.said()
     }
@@ -825,8 +825,12 @@ fn what_was_typed_after_the_look_keeps_it_awake() {
     claude.types("\x15");
     let looked = look();
     claude.does("status working", "told");
+    // Its words stand on the screen before the Core has told of its Status.
+    until("its Status", || wanted(state(&ms, &claude.id)[0] == "working", || ms.ok(&["status"])));
     assert_eq!(sleeps(&looked), Err("Working".into()));
     claude.does("status idle", "told");
+    // What it told of its work before stands on the screen, too.
+    until("its Status", || wanted(state(&ms, &claude.id)[0] == "idle", || ms.ok(&["status"])));
     assert_eq!(sleeps(&looked), began);
     // A message on its way into its field, which a chat holds others off for.
     let looked = look();
@@ -881,8 +885,10 @@ fn several_at_once_lose_nothing_and_say_who_stays() {
     let before = log(&ms).len();
     let named: Vec<&str> = std::iter::once("wake").chain(all.iter().map(|agent| agent.id.as_str())).collect();
     ms.ok(&named);
-    until("the three", || wanted(files(&ms).is_empty() && starts(&ms).len() == 8, || format!("{:?} {:#?}", files(&ms), starts(&ms))));
-    let mut back: Vec<String> = log(&ms)[before..].iter().filter_map(|line| line.strip_prefix("interactive ")).map(str::to_owned).collect();
+    // Each says in which conversation it is some time after it was started.
+    let back = || -> Vec<String> { log(&ms)[before..].iter().filter_map(|line| line.strip_prefix("interactive ")).map(str::to_owned).collect() };
+    until("the three", || wanted(files(&ms).is_empty() && starts(&ms).len() == 8 && back().len() == 3, || format!("{:?} {:#?} {:?}", files(&ms), starts(&ms), back())));
+    let mut back = back();
     let mut slept = [quiet, front, last].map(|agent| agent.session.clone());
     back.sort();
     slept.sort();

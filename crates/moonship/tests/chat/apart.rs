@@ -60,10 +60,20 @@ fn started_in_notes(ms: &Moonship) {
     assert!(up.status.success(), "{up:?}");
 }
 
-/// A Mac tells nothing of the environment of the system's own programs, as
-/// this stand-in is one: there every name of another project's goes.
-fn on(linux: &'static str, mac: &'static str) -> &'static str {
-    if cfg!(target_os = "macos") { mac } else { linux }
+/// Whether the system tells what is in the environment of its own programs,
+/// as this stand-in is one: Linux does, and a Mac only where its System
+/// Integrity Protection is off.
+fn tells() -> bool {
+    static TELLS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let protection = || Command::new("/usr/bin/csrutil").arg("status").output().unwrap().stdout;
+        !cfg!(target_os = "macos") || String::from_utf8(protection()).unwrap().contains("status: disabled")
+    });
+    *TELLS
+}
+
+/// Where it does not, every name of another project's goes.
+fn on(told: &'static str, kept: &'static str) -> &'static str {
+    if tells() { told } else { kept }
 }
 
 /// The names that the server started in Notes has, for a program in Orbit.
@@ -312,6 +322,9 @@ fn a_chat_with_codex_shows_its_terminal_without_what_its_server_has_of_another_p
     };
     to(&mut client, "terminal");
     assert_eq!(began(&ms, &id), (format!("{} resume {thread}", without(theirs())), String::new()));
+    // The Core looks which one that is within a second of it, or at once
+    // where somebody asks whether it may sleep.
+    crate::asleep::Wire::new(&ms).projects(&["sleep-look", &id]).unwrap();
     to(&mut client, "chat");
     // It tells nothing of the conversation it shows, and is known by it.
     let back = client.until(|line| line.contains(r#""form":"chat""#)).join("\n");
@@ -401,7 +414,10 @@ fn what_is_opened_in_a_terminals_codex_goes_without_what_its_server_has_of_anoth
     let (_, mut client, first) = codex(&ms, &[], &["one", "two"]);
     let (_, answer) = back(&mut client, &message(&first, "two"));
     assert!(answer.contains(r#""ok":true"#), "{answer}");
-    let names = r#" config={"shell_environment_policy.exclude":["STRIPE_KEY"]}"#;
+    // To a Mac the server is whoever answers there, not who listens: here the
+    // Terminal's own program. Where it tells what that has, there is nothing
+    // to go without.
+    let names = if cfg!(target_os = "macos") && tells() { "" } else { r#" config={"shell_environment_policy.exclude":["STRIPE_KEY"]}"# };
     let copied = nth(&ms, "thread/fork ", 1);
     assert!(copied.ends_with(names), "{copied}");
     let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");

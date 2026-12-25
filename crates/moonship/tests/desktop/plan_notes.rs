@@ -33,7 +33,8 @@ fn asked(host: &Client) -> (String, App) {
     (id, app)
 }
 
-/// Writes a note on lines "FROM-TO", as the seam names them, by its key.
+/// Writes a note on lines "FROM-TO", as the seam names them, by its key. It
+/// stands under them then, and those after it have moved.
 #[track_caller]
 fn notes(app: &mut App, lines: &str, words: &str) {
     app.click(&format!("talk-plan-line {lines}"));
@@ -41,6 +42,7 @@ fn notes(app: &mut App, lines: &str, words: &str) {
     app.ask(&format!("commit {words}"));
     press(app, 0x24, ADDS, ["\r"; 3]);
     until(|| !app.scene().contains("\nplan body "));
+    super::own_window::quiet(app, 1);
 }
 
 /// The lines of the scene that begin so, without where they are.

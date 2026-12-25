@@ -214,13 +214,18 @@ impl Both {
         });
     }
 
-    /// Where a file stands in the list, as in "1", or "0.1" for one of the
-    /// repository that is not chosen.
+    /// Where a file stands in the list once that is read, as in "1", or
+    /// "0.1" for one of the repository that is not chosen.
     #[track_caller]
     fn file(&mut self, name: &str) -> String {
-        let panel = panel_of(&mut self.app);
-        let line = panel.iter().find(|line| line.starts_with("file ") && line.split(' ').any(|word| word == name)).unwrap_or_else(|| panic!("no {name} in {panel:#?}"));
-        line.split(' ').nth(1).unwrap().to_owned()
+        let mut at = None;
+        until(|| {
+            let panel = panel_of(&mut self.app);
+            let line = panel.iter().find(|line| line.starts_with("file ") && line.split(' ').any(|word| word == name));
+            at = line.and_then(|line| line.split(' ').nth(1)).map(str::to_owned);
+            at.is_some()
+        });
+        at.unwrap()
     }
 
     /// Another repository than the first is chosen, by itself or by a press.
@@ -1241,8 +1246,10 @@ fn each_repository_has_its_pull_request_with_a_tab_and_a_page_of_its_own() {
     });
     along::give_back(&mut both.app, own, |app| app.back_to("local.web"));
     until(|| pull_tabs(&mut both.app) == ["back web #12 Sign in once", "front server #8 Keep the login"]);
-    // Both come back with the window, each to its own page.
+    // Both come back with the window, each to its own page. Where the other
+    // window was there for a second it was kept, and so is its end.
     let Both { app, host, .. } = both;
+    until(|| super::closing::kept(&host, "windows").is_empty());
     drop(app);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");

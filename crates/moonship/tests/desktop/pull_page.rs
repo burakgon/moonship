@@ -919,7 +919,7 @@ fn the_pull_requests_page_stands_on_one_head_and_esc_clears_its_search_before_it
 
 /// The stand-in's answer to a change, which it refuses while `refuse` is
 /// there.
-const REFUSING: &str = "    *mutation*) [ ! -f \"$HOME/refuse\" ] || { echo 'GitHub refused it.' >&2; exit 1; }; printf";
+const REFUSING: &str = "    *mutation*) [ ! -f \"$HOME/refuse\" ] || { : > \"$HOME/refused\"; echo 'GitHub refused it.' >&2; exit 1; }; printf";
 
 /// The page of #128, at GitHub's stand-in that refuses every change while
 /// `refuse` is there, with its review's card open and words in it.
@@ -1372,7 +1372,10 @@ fn a_quit_asks_before_what_is_written_on_a_pull_requests_page_is_lost() {
     std::fs::write(host.0.join("refuse"), "").unwrap();
     app.at_once(&["click-on pr comment-send".to_owned(), "click-on tab 1".to_owned()]);
     until(|| !app.scene().contains("\npr page "));
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    // A comment on its way is not asked about. Behind its tab the page shows
+    // nothing of what came of it: the window has that once it is quiet.
+    until(|| host.0.join("refused").exists());
+    super::own_window::quiet(&mut app, 1);
     asks(&mut app);
     app.click(&pull);
     see(&mut app, "GitHub did not do it.");

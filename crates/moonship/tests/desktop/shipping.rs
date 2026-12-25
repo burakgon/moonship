@@ -696,8 +696,14 @@ fn what_was_typed_waits_for_its_workspace_and_keys_go_where_they_belong() {
     ship.app.click("ship message");
     ship.app.ask("select-all");
     assert_eq!(ship.app.ask("copy").trim_end(), "ok Half a thought, finished");
-    // Characters a Turkish keyboard has behind Option, or AltGr.
-    ship.app.ask(if cfg!(target_os = "macos") { "key down 1a 80000 7b 37 2f" } else { "commit {" });
+    // Characters a Turkish keyboard has behind Option, or AltGr. On a U.S.
+    // one Option is Alt.
+    if cfg!(target_os = "macos") {
+        ship.app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+        ship.app.ask("key down 1a 80000 7b 37 2f");
+    } else {
+        ship.app.ask("commit {");
+    }
     assert_eq!(ship.message(), "{");
     assert!(!ship.host.ok(&["read", "1"]).contains("thought"));
 }
@@ -1510,12 +1516,23 @@ fn the_letters_in_the_tree_follow_what_happens_in_the_workspace() {
     ship.write("notes.txt", "new\n");
     ship.git(&["commit", "-qm", "Two"]);
     ship.stir();
-    // The tree lists the folder again: a file never added shows as new.
-    until(|| told(&mut ship) == ["notes.txt ?"]);
+    // The tree lists the folder again, less often where that takes long, and
+    // at once as one comes back to the window.
+    let comes_to = |ship: &mut Ship, wanted: &[&str]| until(|| {
+        let there = told(ship) == wanted;
+        if !there {
+            ship.app.ask("focus out");
+            ship.app.ask("focus in");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        there
+    });
+    // A file never added shows as new.
+    comes_to(&mut ship, &["notes.txt ?"]);
     ship.write("src/draw.rs", "two\n");
     ship.stir();
     ship.app.click("explorer-folder src");
-    until(|| told(&mut ship) == ["src/draw.rs M", "notes.txt ?"]);
+    comes_to(&mut ship, &["src/draw.rs M", "notes.txt ?"]);
 }
 
 /// What the card for a pull request says of itself, a line each.

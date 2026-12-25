@@ -231,11 +231,16 @@ fn a_diagram_is_copied_as_its_text() {
 fn a_fence_is_drawn_once_it_is_closed() {
     let host = Client::new();
     let mut script = "{\"agent\":\"claude\",\"name\":\"Claude Code\"}\n{\"after\":0,\"set\":[{\"id\":\"u0\",\"kind\":\"user\",\"text\":\"Go on\",\"files\":[],\"state\":\"sent\"},{\"id\":\"t0\",\"kind\":\"turn\",\"began\":0},{\"id\":\"x0\",\"kind\":\"text\",\"turn\":\"t0\",\"text\":\"\",\"open\":true}]}\n".to_owned();
-    script += "{\"after\":0,\"grow\":{\"id\":\"x0\",\"text\":\"Four:\\n\\n```mermaid\\nflowchart LR\\n  App --> Core\\n\"}}\n{\"after\":1500,\"grow\":{\"id\":\"x0\",\"text\":\"```\\n\\nand then\"}}\n";
-    play(&host, &script);
+    // It goes on once the card is answered.
+    script += "{\"after\":0,\"grow\":{\"id\":\"x0\",\"text\":\"Four:\\n\\n```mermaid\\nflowchart LR\\n  App --> Core\\n\"}}\n";
+    script += "{\"after\":0,\"hold\":true,\"set\":[{\"id\":\"q0\",\"kind\":\"ask\",\"turn\":\"t0\",\"of\":\"allow\",\"title\":\"Go on?\",\"code\":\"true\",\"choices\":[{\"id\":\"allow\",\"name\":\"Allow\",\"main\":true}],\"state\":\"open\"}]}\n";
+    script += "{\"after\":0,\"grow\":{\"id\":\"x0\",\"text\":\"```\\n\\nand then\"}}\n";
+    let id = play(&host, &script);
     let mut app = open(&host);
     see(&mut app, "App --> Core");
+    see(&mut app, "\ntalk-ask q0 ");
     assert!(lines(&mut app, "talk-drawing").is_empty() && asked(&host).is_empty());
+    host.ok(&["chat", "answer", &id, "q0", "allow"]);
     see(&mut app, " flowchart painted Core");
     see(&mut app, "and then");
 }
@@ -452,10 +457,10 @@ fn a_new_theme_draws_it_anew_and_the_old_picture_stays_until_then() {
     assert_eq!(color_of(&mut app, &host, "talk-drawing x0 "), [255; 3]);
     std::fs::write(host.0.join("hold"), "").unwrap();
     app.ask("theme light");
-    until(|| asked(&host).len() == 2);
+    let light = || asked(&host).iter().filter(|line| line.contains(r#""dark":false"#)).count();
+    until(|| light() > 0);
     assert_eq!(color_of(&mut app, &host, "talk-drawing x0 "), [255; 3]);
-    assert!(asked(&host)[1].contains(r#""dark":false"#));
-    until(|| asked(&host).len() == 3);
+    until(|| light() > 1);
     assert_eq!(color_of(&mut app, &host, "talk-drawing x0 "), [255; 3]);
     std::fs::remove_file(host.0.join("hold")).unwrap();
     until(|| color_of(&mut app, &host, "talk-drawing x0 ") == [0; 3]);

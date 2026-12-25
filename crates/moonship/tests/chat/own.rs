@@ -386,10 +386,11 @@ fn a_chat_killed_in_the_middle_of_a_turn_opens_again_with_nothing_twice_and_noth
     assert!(!all.contains(r#""by":"Terminal""#) && all.contains(r#""state":"sent""#), "{all}");
     assert_eq!(all.matches(r#""kind":"turn""#).count(), 1, "{all}");
     assert_eq!(all.matches("Finished.").count(), 1, "{all}");
-    // And it goes on in the same conversation.
+    // And it goes on in the same conversation. The turn of before may be
+    // told once more meanwhile, with what ran in it.
     let thread = thread(&ms);
     send(&mut client, "after that");
-    assert!(turn(&mut client, "done").contains("You said: after that"));
+    client.until(|l| l.contains("You said: after that"));
     assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
     assert!(log(&ms).contains(&format!("thread/resume {thread}")), "{}", log(&ms));
 }
