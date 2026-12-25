@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performTouchInput
@@ -15,6 +16,9 @@ internal fun motion(on: Boolean) {
     for (one in listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale"))
         ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("settings put global $one $scale")).use { it.readBytes() }
 }
+
+/** It stands somewhere. A row that a list has made ready before it comes into sight stands nowhere yet, and gives the window's corner for its place. */
+internal val SemanticsNode.stands get() = layoutInfo.isPlaced
 
 /** A finger that stays down over several steps of a test, on what carries the tag [on]; its places are the window's. While it is down the app's clock goes on only as this says:
  * what follows a finger looks for it in each picture, and is never at rest. */

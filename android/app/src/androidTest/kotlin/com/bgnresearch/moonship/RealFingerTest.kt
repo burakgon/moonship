@@ -91,7 +91,7 @@ internal class RealFingerTest {
         fun roots(view: View): Sequence<ViewRootForTest> = if (view is ViewRootForTest) sequenceOf(view) else (view as? ViewGroup)?.children.orEmpty().flatMap(::roots)
         // One that is only being opened has nothing in it to ask for.
         for (root in WindowInspector.getGlobalWindowViews().asSequence().flatMap(::roots).filter { it.view.isAttachedToWindow }) {
-            val node = root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true).firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag } ?: continue
+            val node = root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true).firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag && it.stands } ?: continue
             val at = IntArray(2).also(root.view::getLocationOnScreen)
             return node.boundsInRoot.translate(at[0].toFloat(), at[1].toFloat())
         }

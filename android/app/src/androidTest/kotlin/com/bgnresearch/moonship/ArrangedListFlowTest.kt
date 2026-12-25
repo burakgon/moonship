@@ -65,12 +65,13 @@ internal class ArrangedListFlowTest : Tour() {
     private fun take(row: String, over: String, share: Float, rests: Boolean = false) {
         see(row)
         finger.hold(bounds(row))
+        fun stands() = exists(over) && node(over).fetchSemanticsNode().stands
         // The first steps show how all of it stands then: what is under a heading went into that. What is not in sight is further down.
-        finger.go(finger.at.y + if (!exists(over) || bounds(over).top > bounds(row).top) 40f else -40f)
+        finger.go(finger.at.y + if (!stands() || bounds(over).top > bounds(row).top) 40f else -40f)
         finger.pass(300)
         // The list goes on by itself at its edge, until that is there.
         val list = bounds("workspace-list")
-        fun seen() = exists(over) && bounds(over).let { it.height > 0 && it.bottom < list.bottom }
+        fun seen() = stands() && bounds(over).let { it.height > 0 && it.bottom < list.bottom }
         if (!seen()) finger.go(list.bottom - 10f)
         repeat(100) { if (!seen()) finger.pass(50) }
         fun there() = bounds(over).let { it.top + it.height * share }

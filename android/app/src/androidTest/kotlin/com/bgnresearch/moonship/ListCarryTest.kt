@@ -60,7 +60,7 @@ internal class ListCarryTest {
     /** The headings of what stands in the list, from the top down as they are seen. */
     private fun seen(): String = ui.onAllNodes(SemanticsMatcher("a heading") { node ->
         node.config.getOrNull(SemanticsProperties.TestTag)?.let { it.startsWith("workspace-") && it != "workspace-list" && it != "workspace-search" || it.startsWith("group-") && !it.startsWith("group-name") } == true
-    }).fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }.joinToString(" ") { it.config[SemanticsProperties.TestTag].substringAfter('-') }
+    }).fetchSemanticsNodes().filter { it.stands }.sortedBy { it.boundsInRoot.top }.joinToString(" ") { it.config[SemanticsProperties.TestTag].substringAfter('-') }
 
     private val finger by lazy { Finger(ui, "window") }
     private fun hold(tag: String) = finger.hold(bounds(tag))

@@ -50,8 +50,10 @@ internal class QueueCarryTest {
     private fun exists(tag: String) = ui.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, tag)).fetchSemanticsNodes().isNotEmpty()
     private fun main(run: () -> Unit) = ui.runOnUiThread(run)
 
-    /** What of that which waits is in sight, from the first on. */
-    private fun seen() = words.keys.filter { exists("waiting-$it") && bounds("waiting-$it").height > 0 }.sortedBy { bounds("waiting-$it").top }.joinToString(" ")
+    /** What of [these] is in sight, from the first on. */
+    private fun inSight(these: Collection<String>) = these.filter { exists("waiting-$it") && ui.onNodeWithTag("waiting-$it").fetchSemanticsNode().stands && bounds("waiting-$it").height > 0 }
+        .sortedBy { bounds("waiting-$it").top }
+    private fun seen() = inSight(words.keys).joinToString(" ")
     private fun moved() = chat.heard("move").map { it.getString("id") to it.getInt("place") }
 
     private val finger by lazy { Finger(ui, "window") }
@@ -133,7 +135,7 @@ internal class QueueCarryTest {
         show(*all)
         ui.onNodeWithTag("queue-all").performClick()
         ui.waitForIdle()
-        fun inSight() = all.filter { exists("waiting-$it") && bounds("waiting-$it").height > 0 }.sortedBy { bounds("waiting-$it").top }
+        fun inSight() = inSight(all.asList())
         assertEquals("w23", inSight().last())
         assertFalse("w0" in inSight())
         hold("w23")
