@@ -199,7 +199,8 @@ struct RowGrip: UIViewRepresentable {
     private var clock: CADisplayLink?
     private let ring = JoinRing()
 
-    /// So far the finger goes on before the row goes along.
+    /// So far the finger goes before the list makes room: a row let go of short
+    /// of that has its menu.
     private static let slop: CGFloat = 10
     /// So near to an end of what is seen of the list it scrolls by itself, and
     /// at most so fast: in points, and in points a second.
@@ -249,9 +250,10 @@ struct RowGrip: UIViewRepresentable {
     /// The finger was held still on something of the window. Of a row that has
     /// something to take hold of it takes the row from here on: the list does
     /// not scroll by it, no button takes it for a tap, and the system opens no
-    /// menu under it.
+    /// menu under it. One that scrolls the list, or stopped it as it came down,
+    /// only does that, however long it stays.
     fileprivate func take() {
-        guard let list, let window = list.window, let finger = watch.finger,
+        guard let list, let window = list.window, let finger = watch.finger, !list.isDragging,
             watch.on?.isDescendant(of: list) == true
         else { return }
         // The one before it may still be on its way to its place.
@@ -284,6 +286,7 @@ struct RowGrip: UIViewRepresentable {
         self.held?.went = true
         moving?.take(held.hold)
         let clock = CADisplayLink(target: self, selector: #selector(tick))
+        clock.hastens(in: window)
         clock.add(to: .main, forMode: .common)
         self.clock = clock
     }
@@ -316,15 +319,20 @@ struct RowGrip: UIViewRepresentable {
         show(ringOf: moving.hold, middle, held)
     }
 
-    /// Near its ends the list goes on by itself, the faster the nearer, but only
-    /// toward the one to which the finger went.
+    /// Near its ends a list goes on by itself, the faster the nearer, but only
+    /// toward the one to which the finger went from where it took a row: so far
+    /// in this time.
+    static func pull(_ finger: CGFloat, from: CGFloat, in seen: CGRect, for time: TimeInterval) -> CGFloat {
+        guard seen.height > 4 * edge else { return 0 }
+        let over = finger < from ? (seen.minY + edge - finger) / edge : 0
+        let under = finger > from ? (finger - seen.maxY + edge) / edge : 0
+        return (over > 0 ? -min(1, over) : max(0, min(1, under))) * speed * time
+    }
+
     private func scroll(_ list: UICollectionView, _ finger: CGPoint, _ held: Held, for time: TimeInterval) {
         let seen = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: nil)
-        guard seen.height > 4 * Self.edge else { return }
-        let over = finger.y < held.finger.y ? (seen.minY + Self.edge - finger.y) / Self.edge : 0
-        let under = finger.y > held.finger.y ? (finger.y - seen.maxY + Self.edge) / Self.edge : 0
-        guard over > 0 || under > 0 else { return }
-        let by = (over > 0 ? -min(1, over) : min(1, under)) * Self.speed * time
+        let by = Self.pull(finger.y, from: held.finger.y, in: seen, for: time)
+        guard by != 0 else { return }
         let first = -list.adjustedContentInset.top
         let last = max(first, list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height)
         list.contentOffset.y = min(last, max(first, list.contentOffset.y + by))
@@ -376,13 +384,8 @@ struct RowGrip: UIViewRepresentable {
     /// row, or from over it where there is more room.
     private func openMenu(of held: Held, tries: Int = 10) {
         guard let window = list?.window, moving?.held == held.place else { return }
-        var doors = [UIControl]()
-        func look(in view: UIView) {
-            if let one = view as? UIControl, one.showsMenuAsPrimaryAction { doors.append(one) }
-            view.subviews.forEach(look)
-        }
-        faces().first { $0.mark.place == held.place }?.mark.cell.map(look)
-        doors.sort { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }
+        let doors = (faces().first { $0.mark.place == held.place }?.mark.cell?.menuButtons ?? [])
+            .sorted { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }
         // The list puts them there as the row is held.
         guard let first = doors.first, let last = doors.last else {
             if tries > 0 {
@@ -437,6 +440,14 @@ struct RowGrip: UIViewRepresentable {
     }
 }
 
+extension UIView {
+    /// What in it opens a menu at a touch.
+    var menuButtons: [UIControl] {
+        let own = (self as? UIControl).flatMap { $0.showsMenuAsPrimaryAction ? $0 : nil }
+        return subviews.flatMap(\.menuButtons) + (own.map { [$0] } ?? [])
+    }
+}
+
 /// Hears the first finger on the window of a list, from when it was held still
 /// for a moment. It never takes the finger from anything by itself, and nothing
 /// takes it from here: a recognizer on the list would hear of a hold only once
@@ -471,8 +482,12 @@ private final class HoldWatch: UIGestureRecognizer {
             view?.removeGestureRecognizer(self)
             return
         }
+        guard finger == nil, let one = touches.first else { return }
         // A pointer's second button opens a menu at once.
-        guard finger == nil, let one = touches.first, !event.buttonMask.contains(.secondary) else { return }
+        guard !event.buttonMask.contains(.secondary) else {
+            state = .failed
+            return
+        }
         (finger, on, from) = (one, one.view, one.location(in: view))
         clock = Task { [weak self] in
             try? await Task.sleep(for: Self.delay)
@@ -532,7 +547,12 @@ private final class HeldRow: UIView {
         shade.layer.shadowRadius = 14
         shade.layer.shadowOffset = CGSize(width: 0, height: 6)
         row.frame = bounds
-        row.backgroundColor = .secondarySystemGroupedBackground
+        // In the dark the sidebar of a wide window is lighter than a card, which would
+        // look like a hole in it.
+        row.backgroundColor = UIColor {
+            let wide = $0.horizontalSizeClass == .regular && $0.userInterfaceStyle == .dark
+            return (wide ? UIColor.systemGray3 : .secondarySystemGroupedBackground).resolvedColor(with: $0)
+        }
         row.layer.cornerRadius = Self.round
         row.layer.cornerCurve = .continuous
         row.clipsToBounds = true
@@ -600,4 +620,12 @@ private final class JoinRing: UIView {
     }
 
     func hide() { removeFromSuperview() }
+}
+
+extension CADisplayLink {
+    /// What a finger carries goes along at the display's full pace.
+    @MainActor func hastens(in window: UIWindow?) {
+        let rate = Float(window?.windowScene?.screen.maximumFramesPerSecond ?? 60)
+        preferredFrameRateRange = CAFrameRateRange(minimum: min(60, rate), maximum: rate, preferred: rate)
+    }
 }
