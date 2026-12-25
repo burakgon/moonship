@@ -55,6 +55,9 @@ mod login;
 mod mcp;
 mod mcp_list;
 mod models;
+// The window, the command and the phones' messages use it as they come.
+#[allow(dead_code)]
+mod network;
 mod notifications;
 mod palette;
 mod phones;

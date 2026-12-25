@@ -1,0 +1,9 @@
+{"network":1,"revision":1798227000041,
+ "here":{"id":"3d9a41f07c2b48e6a15f0e7788c1b2d4","name":"MacBook Pro","kind":"laptop","system":"macOS","moonship":"0.42.4"},
+ "you":{"name":"iPhone 17 Pro","all":true},
+ "computers":[
+  {"name":"studio","id":"b7705c1e94d24fa38e61d0c95a3f1277","title":"studio","kind":"desktop","system":"Linux","moonship":"0.42.3","state":"online","why":"","yours":true},
+  {"name":"mac-mini","id":"0c4f6d2e8a1b4c5d9e7f3a2b1c0d9e8f","title":"mac-mini","kind":"server","system":"macOS","moonship":"0.42.4","state":"away","why":"mac-mini does not answer.","yours":true},
+  {"name":"attic","title":"attic","kind":"desktop","system":"","moonship":"","state":"off","why":"","yours":false}],
+ "asks":[{"id":7,"by":"Claude Code","project":"moonship","phone":"Pixel 10","you":false,"adds":["studio","mac-mini"],"leaves":[],"all":false}],
+ "failed":[]}

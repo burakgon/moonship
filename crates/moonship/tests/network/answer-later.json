@@ -1,0 +1,7 @@
+{"network":2,"revision":41,"weather":"later",
+ "here":{"id":"3d9a41f07c2b48e6a15f0e7788c1b2d4","name":"MacBook Pro","kind":"wall","system":"macOS","moonship":"2.0","rooms":[1,2]},
+ "you":{"name":"iPhone 17 Pro","all":true,"since":1798227000},
+ "computers":[{"name":"studio","id":"b7705c1e94d24fa38e61d0c95a3f1277","title":"studio","kind":"wall","system":"Linux","moonship":"2.0","state":"dreaming","why":"","yours":true,"speed":9}],
+ "asks":[{"id":9,"by":"Claude Code","project":"","phone":"iPhone 17 Pro","you":true,"adds":[],"leaves":["studio"],"all":false,"until":1798227600}],
+ "failed":[{"what":"wave","computer":"","why":"Nobody waves here."}],
+ "between":[["studio","mac-mini"]]}

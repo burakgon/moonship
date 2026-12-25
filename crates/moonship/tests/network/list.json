@@ -1,0 +1,5 @@
+{"version":1,"workspaces":[{"id":"6f0c2a91","project":"orbit","root":"/Users/alex/orbit","name":"orbit","folder":"/Users/alex/orbit","git":true,"branch":"main","stage":"doing","terminals":[],"issue":""}],
+ "bots":[],"agents":[],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,
+ "profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"profileSignIn":true,"agentUpdates":true,"mcpServers":true,
+ "lastStart":{"place":"folder","always":""},"actions":true,"pullRequests":true,
+ "projectOrder":true,"groups":[],"network":1798227000041,"ports":true,"projectRepositories":true,"tempProjects":true,"temps":[]}
