@@ -193,6 +193,11 @@ extension Fleet {
             do {
                 _ = try await bridge.request(close.request)
                 close.dropFiles()
+                // A helper that got a tab of its own meanwhile stays open: its
+                // computer closes those alone that are under this tab. Its list
+                // without the rest is here by now.
+                try? await Task.sleep(for: .seconds(0.5))
+                close.release()
             } catch {
                 close.release()
                 if host.bridge === bridge, host.online {

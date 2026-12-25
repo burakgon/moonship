@@ -84,6 +84,22 @@ final class ClosingTests: XCTestCase {
         XCTAssertNil(stage.fleet.unclosed)
     }
 
+    /// Its computer closes those helpers alone that are under the tab: one that got a tab of its own
+    /// meanwhile is there still, and can be used.
+    func testAHelperThatGotATabOfItsOwnStaysOpen() async throws {
+        let stage = try await stage()
+        defer { stage.close() }
+        let helper = try XCTUnwrap(stage.host.terminals[2])
+        _ = try close(stage, helpers: [2])
+        XCTAssertTrue(helper.isClosing)
+        stage.fleet.finishClose()
+        try await stage.until("Its computer was not asked") { stage.computer.closed == [[1, 2]] }
+        var tabs = Sidebar()
+        tabs.rows = [.terminal(2)]
+        stage.host.accept(tabs)
+        try await stage.until("It cannot be used") { stage.host.terminals[2] === helper && !helper.isClosing }
+    }
+
     func testALostConnectionSaysThatTheTabWasNotClosed() async throws {
         let stage = try await stage()
         defer { stage.close() }
