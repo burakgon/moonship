@@ -52,8 +52,7 @@ impl Question {
     }
 }
 
-/// The answers to what went with a full window on its way, after the last
-/// change: as many as were on their way at the first of them.
+/// What some answers say together.
 struct Round {
     size: usize,
     count: u32,
@@ -70,6 +69,12 @@ impl Round {
         soonest: Duration::MAX,
         latest: Duration::ZERO,
     };
+    fn hear(&mut self, late: Duration) {
+        self.count += 1;
+        self.sum += late;
+        self.soonest = self.soonest.min(late);
+        self.latest = self.latest.max(late);
+    }
 }
 
 pub(super) struct Flight {
@@ -90,7 +95,11 @@ pub(super) struct Flight {
     ask_at: Instant,
     /// Markers on their way that went before the last change.
     before: usize,
+    /// The answers to what went with a full window on its way, after the last
+    /// change: as many as were on their way at the first of them.
     round: Round,
+    /// All answers of a flood since the last change, also to what went before.
+    heard: Round,
 }
 
 /// `bytes` by as much as `to` is of `from`.
@@ -117,6 +126,7 @@ impl Flight {
             ask_at: now + ASK,
             before: 0,
             round: Round::NEW,
+            heard: Round::NEW,
         }
     }
     pub fn full(&self) -> bool {
@@ -169,6 +179,9 @@ impl Flight {
             self.own = if late > self.own { (self.own + late) / 2 } else { self.own - (self.own - late) / 16 };
         }
         self.own = self.own.max(self.floor);
+        if mark.ahead >= self.limit / 2 {
+            self.heard.hear(late);
+        }
         if self.before > 0 {
             self.before -= 1;
             // What went before a cut tells better and better how late it was,
@@ -221,12 +234,8 @@ impl Flight {
             }
             self.round.size = self.marks.len();
         }
-        let round = &mut self.round;
-        round.count += 1;
-        round.sum += late;
-        round.soonest = round.soonest.min(late);
-        round.latest = round.latest.max(late);
-        if round.count as usize > round.size {
+        self.round.hear(late);
+        if self.round.count as usize > self.round.size {
             self.judge(now);
         }
     }
@@ -301,6 +310,13 @@ impl Flight {
         self.limit = whole(limit);
         self.before = self.marks.len();
         self.round = Round::NEW;
+        // All of a round trip was there in less than half the time that the line
+        // took by itself: it is a shorter one now, and what comes on top of that
+        // from here on is a queue.
+        if self.heard.count >= 4 && self.heard.latest < self.own / 2 {
+            self.own = self.heard.latest;
+        }
+        self.heard = Round::NEW;
     }
 }
 
@@ -640,6 +656,17 @@ mod tests {
             let rate = mean(&runs, |run| run.rate(6., 40.));
             let later = mean(&runs, |run| longest(&run.keys, 18., 39.)) - alone;
             assert!(rate > 0.8 * after.2 && later < 100., "{before:?}, then {after:?}: {rate:.0} KB/s, {later:.0} ms");
+        }
+    }
+
+    #[test]
+    fn a_route_that_gets_much_shorter_in_a_flood_leaves_no_queue_of_the_long_one() {
+        let short = even(8., 50.);
+        let alone = mean(&runs(short, &[], 20.), |run| longest(&run.keys, 0., 20.));
+        for before in [even(80., 50.), Line(120., 60., 2400., Uneven::Each)] {
+            let runs = runs(before, &[(2., FLOOD), (2.25, Event::Route(short))], 6.);
+            let later = mean(&runs, |run| longest(&run.keys, 2.25, 5.25)) - alone;
+            assert!(later < 50., "{before:?}: {later:.0} ms");
         }
     }
 
