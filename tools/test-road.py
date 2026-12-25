@@ -62,7 +62,8 @@ def main():
         road, well, said = walk(folder, falling, "publish")
         assert not well and sorted(began) == ["build", "tests"] and "FELL tests: it is not as it must be" in said, (began, said)
         road, well, said = walk(folder, [Step("tests", work("tests"), ("commit",), takes=lambda road: 1) if step.name == "tests" else step for step in falling], "publish")
-        assert well and began == ["tests", "sign", "publish"], began
+        # These two wait for nothing of each other: either can be the first.
+        assert well and sorted(began[:2]) == ["sign", "tests"] and began[2:] == ["publish"], began
 
         # A step done by hand once more takes along all that needs it.
         road.forget("sign")
