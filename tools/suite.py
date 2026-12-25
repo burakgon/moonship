@@ -406,8 +406,10 @@ def write(here, kept, commit, run, parts, began):
 
 # ------------------------------------------------------ the Mac's, on GitHub's Macs: there
 
-# A folder of the run's own, with a short name: the path of a socket has room for 103 letters on a Mac.
-LAB = pathlib.Path("/private/tmp/lab")
+# A folder of the run's own, with a short name: the path of a socket has room for 103 letters on a Mac. No temporary one:
+# macOS takes a program begun from there for odd, and looks into it at the lowest priority there is, which beside our tests
+# took minutes; what begins another program in its place waited for that.
+LAB = pathlib.Path.home() / "ms"
 LEFT = ROOT / "target/part"
 # Tests at a time: a machine has three cores.
 AT_ONCE = 6

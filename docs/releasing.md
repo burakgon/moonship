@@ -41,7 +41,7 @@ The commit goes to a branch of its own for this, `suite/…`, which everybody ca
 
 What fell is told by its name, with its words in the log and how often it was right in five times alone. The run on GitHub never counts as failed, whatever fell: a mail would come for each. These Macs have three slow cores, and in the first minutes after they came up macOS's own work holds their disk. The log has a line every ten seconds of how busy each was, so that you see whether a test fell beside that.
 
-The tests are shared out by how long each took the last time. They have a home of their own there and no network but loopback. One shows nothing under that seal, here as there: `the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it`, for which the release's own build is the proof.
+The tests are shared out by how long each took the last time. They have a home of their own there and no network but loopback. That home is in no temporary folder: macOS looks closely into programs begun from one, and beside our tests it took minutes for that, for which some that a test began had to wait. One shows nothing under that seal, here as there: `the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it`, for which the release's own build is the proof.
 
 ## To try it
 
