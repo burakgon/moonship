@@ -368,6 +368,9 @@ gpointer encode(gpointer raw) {
   if (canvas)
     cairo_surface_destroy(canvas);
   g_mutex_lock(&m->lock);
+  // One that failed on the way says so to who stops it.
+  while (!m->finishing && !m->cancel.load())
+    g_cond_wait(&m->wake, &m->lock);
   auto finished = std::move(m->finished);
   m->finished = nullptr;
   bool wanted = m->finishing && !m->cancel.load();

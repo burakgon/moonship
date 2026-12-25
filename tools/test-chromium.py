@@ -1205,6 +1205,14 @@ def exercise(home, cli, httpd, listener, window_input=False):
         choose(int(tab), "Stop Recording")
         run("record", tab, "stop", str(home / "canceled.mp4"), deny=True)
         assert not state()["recording"]
+        if LINUX:
+            # Its encoder has no place for the clip: who stops it is told.
+            (home / "run").chmod(0o500)
+            run("record", tab, "start")
+            time.sleep(.5)
+            (home / "run").chmod(0o700)
+            assert "Could not finish the recording" in run("record", tab, "stop", str(home / "none.mp4"), deny=True)
+            assert not state()["recording"]
         # Going to another tab ends a recording of the page.
         run("record", tab, "start")
         time.sleep(0.25)
