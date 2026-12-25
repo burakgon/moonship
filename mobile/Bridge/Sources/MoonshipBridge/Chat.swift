@@ -102,6 +102,16 @@ public struct ChatItem: Sendable, Equatable, Identifiable {
     public var state: String? { fields["state"]?.string }
     /// Still streaming.
     public var open: Bool { fields["open"]?.bool ?? false }
+    /// Not over: a question waits for its answer, a message for its turn, or a
+    /// step goes on. What stands over the composer tells of these.
+    public var unsettled: Bool {
+        switch kind {
+        case "ask": state == "open"
+        case "user": state == "waiting"
+        case "step": state == "doing"
+        default: false
+        }
+    }
 
     /// Who sent a message the person did not write, as the computer names
     /// it (`chat::sender`): a scheduled task by its name, else its `by`;
@@ -253,7 +263,13 @@ public final class ChatSession {
     /// The first part after hello has come.
     public private(set) var ready = false
     public private(set) var connected = false
-    /// Older items than the first held may exist.
+    /// The place (`at`) of the first item of the part held without a gap up to
+    /// the end. Before it lie those that came alone: a question still open, the
+    /// turn of items held, the step of a sub-agent they are in. What is between
+    /// them and this part is not held. None until a first part is here whole.
+    public private(set) var floor: Double?
+    /// Something lies before `floor`; taken to be so until a first part or a
+    /// page says.
     public private(set) var more = true
     /// The last words a request was refused with, where the program names
     /// what helps there: "terminal", to show the agent's own Terminal, or
@@ -273,10 +289,14 @@ public final class ChatSession {
     private weak var bridge: Bridge?
     private var stream: UInt32?
     private var buffer = Data()
-    private var requests:
+    private(set) var requests:
         [String: (line: [String: Any], again: Bool, done: CheckedContinuation<[String: ChatValue], Error>)] = [:]
     private var order: [String] = []
     private var refetching = Set<String>()
+    /// Items that grew and are not held: each was asked for whole once.
+    private var passed = Set<String>()
+    /// The first part of this epoch is still coming: the next `ready` ends it.
+    private var beginning = true
 
     public init(terminal: TerminalID, app: String, by: String, last: Int = 40) {
         self.terminal = terminal
@@ -286,6 +306,12 @@ public final class ChatSession {
     }
 
     public func item(_ id: String) -> ChatItem? { items.first { $0.id == id } }
+    /// Whether all that came after it is held, and so all that is in it.
+    public func follows(_ item: ChatItem) -> Bool { floor.map { item.at >= $0 } ?? true }
+    /// The first item held without a gap up to the end: a page is asked for from
+    /// here. From the first held, all between a turn told anew and the last items
+    /// would never come.
+    public var first: ChatItem? { items.first(where: follows) }
 
     /// The keys of requests with no answer yet, in the order they were made:
     /// they go again when the stream opens.
@@ -301,7 +327,9 @@ public final class ChatSession {
         stream = try bridge.openChat(terminal) { [weak self] result in
             self?.received(result)
         }
-        var hello: [String: Any] = ["hello": 1, "app": app, "by": by, "last": last]
+        // With the last items come the turns and the sub-agents' steps they are in
+        // (0.41.1).
+        var hello: [String: Any] = ["hello": 1, "app": app, "by": by, "last": last, "around": true]
         if let epoch { hello["since"] = ["epoch": epoch, "n": n] }
         write(hello)
         for key in order { if let request = requests[key] { write(request.line) } }
@@ -359,14 +387,19 @@ public final class ChatSession {
         return line
     }
 
-    /// Older items before the first held, into place.
+    /// Older items before `first`, into place.
     public func older(count: Int = 40) async throws {
         var line: [String: Any] = ["do": "page", "count": min(200, max(1, count))]
-        if let first = items.first?.id { line["before"] = first }
+        let from = first?.id
+        if let from { line["before"] = from }
         let answer = try await request(line)
+        // Asked again on the next connection it may be of an epoch before: what it
+        // brings does not reach to where this part begins.
+        guard first?.id == from else { return }
         let page = (answer["items"]?.array ?? []).compactMap(ChatItem.init)
-        more = answer["more"]?.bool ?? false
         for item in page where index(of: item.id) == nil { insert(item) }
+        if let least = page.map(\.at).min() { floor = min(least, floor ?? least) }
+        more = answer["more"]?.bool ?? false
         onChange?()
     }
 
@@ -421,7 +454,8 @@ public final class ChatSession {
             if hello.epoch != epoch {
                 items = []
                 n = 0
-                more = true
+                (floor, more, beginning) = (nil, true, true)
+                passed = []
             }
             // Told after every hello by a program that has one.
             draft = nil
@@ -433,7 +467,7 @@ public final class ChatSession {
             items.removeAll { ids.contains($0.id) }
         }
         for value in line["set"]?.array ?? [] {
-            guard let item = ChatItem(value) else { continue }
+            guard let item = ChatItem(value), !passes(item) else { continue }
             if let at = index(of: item.id) { items.remove(at: at) }
             insert(item)
         }
@@ -441,7 +475,17 @@ public final class ChatSession {
         if let draft = line["draft"].flatMap(ChatDraft.init) { self.draft = draft }
         if let state = line["state"]?.object { self.state = ChatState(fields: state) }
         if let number = line["n"]?.int { n = max(n, number) }
-        if line["ready"]?.bool == true { ready = true }
+        if line["ready"]?.bool == true {
+            if beginning {
+                // It brought the last items, and those they came in or the state
+                // names, which can be far older. Fewer than were asked for are all
+                // there are.
+                floor = items.isEmpty ? nil : items[max(0, items.count - last)].at
+                more = items.count >= last
+                beginning = false
+            }
+            ready = true
+        }
         if let key = line["re"]?.string, let request = requests.removeValue(forKey: key) {
             order.removeAll { $0 == key }
             if let words = line["error"]?.string {
@@ -458,16 +502,32 @@ public final class ChatSession {
 
     private func index(of id: String) -> Int? { items.firstIndex { $0.id == id } }
 
+    /// Whether an item told anew is from before the part held without a gap and
+    /// nothing here asks for it: a page brings it as it is then. In front of that
+    /// part it would stand as if nothing lay between.
+    private func passes(_ item: ChatItem) -> Bool {
+        more && !follows(item) && !item.unsettled && index(of: item.id) == nil
+            && !items.contains { $0.turn == item.id || $0["in"]?.string == item.id }
+    }
+
     /// Into place by `at`; equal ones keep the order they came in.
     private func insert(_ item: ChatItem) {
         let at = items.firstIndex { $0.at > item.at } ?? items.endIndex
         items.insert(item, at: at)
+        // Nothing lies before the part held: what is put in at the very front is of it.
+        if !more, let floor { self.floor = min(floor, item.at) }
     }
 
     /// Text appended where this side holds exactly `from` UTF-16 units;
     /// otherwise the whole item is asked for again.
     private func grow(_ grow: [String: ChatValue]) {
-        guard let id = grow["id"]?.string, let at = index(of: id) else { return }
+        guard let id = grow["id"]?.string else { return }
+        guard let at = index(of: id) else {
+            // One from before the part held is looked at once: it goes on, or comes
+            // with its page.
+            if passed.insert(id).inserted { refetch(id) }
+            return
+        }
         let member = grow["out"] != nil ? "out" : "text"
         guard let more = grow[member]?.string else { return }
         let held = items[at].fields[member]?.string ?? ""
@@ -483,7 +543,7 @@ public final class ChatSession {
         Task { [weak self] in
             defer { self?.refetching.remove(id) }
             guard let self, let answer = try? await request(["do": "item", "id": id]),
-                let item = answer["item"].flatMap(ChatItem.init)
+                let item = answer["item"].flatMap(ChatItem.init), !passes(item)
             else { return }
             if let at = index(of: item.id) { items.remove(at: at) }
             insert(item)

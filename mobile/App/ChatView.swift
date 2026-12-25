@@ -346,6 +346,8 @@ struct ChatRowView: View {
             ) { toggle("whole-" + item.id) }
         case .compacted(let item):
             ChatCompacted(item: item)
+        case .between:
+            ChatOlder().accessibilityIdentifier("chat-between")
         case .compacting:
             HStack(spacing: ChatType.gap) {
                 ProgressView().controlSize(.small).frame(width: mark)
@@ -490,7 +492,7 @@ extension ChatFeed.Row {
     /// and a person's words begin a turn.
     var room: EdgeInsets {
         switch self {
-        case .turn, .thought, .steps, .ask, .compacting: EdgeInsets()
+        case .turn, .thought, .steps, .ask, .between, .compacting: EdgeInsets()
         case .user: EdgeInsets(top: 18, leading: 0, bottom: 8, trailing: 0)
         case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
         case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)

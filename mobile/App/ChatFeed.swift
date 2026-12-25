@@ -13,6 +13,13 @@ final class ChatFeed {
     private(set) var hello: ChatHello?
     private(set) var ready = false
     private(set) var more = true
+    /// Where the part held without a gap up to the end begins (`ChatSession.floor`).
+    private(set) var floor: Double?
+    /// Where it began when the conversation was first here whole. Of a turn that ran
+    /// by then, what is older goes in over its cell, in rows of their own.
+    private(set) var began: Double?
+    /// Whether its end is followed, or where somebody reads.
+    @ObservationIgnored let stand = ChatStand()
     /// Why the chat can't be read now, in words.
     private(set) var problem: String?
     /// Turns a person opened, and folded rows of steps they opened.
@@ -122,9 +129,11 @@ final class ChatFeed {
     /// Whether the computer still names the conversation that is followed
     /// here; none for a chat of its own.
     @ObservationIgnored var followed: () -> Bool? = { nil }
-    /// The computer said that there is none, and is asked once more: what
-    /// shows it may only be starting.
-    @ObservationIgnored private var denied = false
+    /// How often in a row the computer said that there is none while its list names it.
+    /// One that has much to do needs longer to begin to follow a conversation than it
+    /// waits for that: said a few times, it is believed.
+    @ObservationIgnored private var denied = 0
+    private static let late = 4
     /// Shows the Terminal in place of a followed conversation: what the feed
     /// can't show is answered there.
     @ObservationIgnored var showTerminal: () -> Void = {}
@@ -184,7 +193,7 @@ final class ChatFeed {
             try session.connect(bridge)
             problem = nil
             gone = false
-            denied = false
+            denied = 0
         } catch { lost(error) }
     }
 
@@ -322,11 +331,14 @@ final class ChatFeed {
         if named != self.named { self.named = named }
         if going != nil || session.state?["going"]?.string != nil { changed = .now }
         state = session.state
+        if session.hello?.epoch != hello?.epoch { began = nil }
         hello = session.hello
         let met = session.ready && !ready
         ready = session.ready
         more = session.more
-        if ready { denied = false }
+        floor = session.floor
+        began = began ?? floor
+        if ready { denied = 0 }
         if let told = session.draft { draftArrived(told) }
         if ready { followQuestion() }
         followPlans()
@@ -342,13 +354,13 @@ final class ChatFeed {
         let none = error as? ChatFailure == ChatFailure.none
         // A chat of its own comes back, as after an update. One that was
         // followed is over.
-        if let named = followed(), !named || none && denied {
+        if let named = followed(), !named || none && denied >= Self.late {
             problem = ChatFailure.none.localizedDescription
             gone = true
             questionsEnd()
             return
         }
-        denied = none
+        denied = none ? denied + 1 : 0
         problem = nil
         // The stream ended under a live Bridge: open it again after a moment.
         retry?.cancel()
@@ -385,6 +397,9 @@ final class ChatFeed {
         case foot(ChatItem, words: ChatItem?, newest: Bool = false)
         /// Where the conversation was compacted: a quiet break.
         case compacted(ChatItem)
+        /// The place of what is on its way: between what is held from long before and
+        /// the part held without a gap up to the end.
+        case between
         /// The end, while it compacts.
         case compacting
 
@@ -396,18 +411,35 @@ final class ChatFeed {
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
                 .compacted(let item):
                 item.turn
-            case .compacting: nil
+            case .between, .compacting: nil
             }
         }
 
+        /// The place of the first of what it shows.
+        var at: Double {
+            switch self {
+            case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
+                .compacted(let item), .turn(let item, _, _, _, _), .foot(let item, _, _):
+                item.at
+            case .steps(_, let folded, let shown, _): min(folded.first?.at ?? .infinity, shown.first?.at ?? .infinity)
+            case .between: -.infinity
+            case .compacting: .infinity
+            }
+        }
+
+        /// What stands where steps are missing.
+        static let gap = "between"
+        /// Before the id of its first step, a run of steps' own.
+        static let run = "steps-"
         var id: String {
             switch self {
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item):
                 item.id
             case .turn(let item, _, _, _, _): "turn-" + item.id
-            case .steps(let id, _, _, _): "steps-" + id
+            case .steps(let id, _, _, _): Self.run + id
             case .foot(let item, _, _): "foot-" + item.id
             case .compacted(let item): item.id
+            case .between: Self.gap
             case .compacting: "compacting"
             }
         }
@@ -417,19 +449,39 @@ final class ChatFeed {
     /// and what it left running in the background; a running one shows what
     /// comes, with steps beyond the last three of a row folded. Messages
     /// waiting in the queue stand above the composer, not here.
-    var rows: [Row] { Self.rows(items, state: state, opened: opened, shows: shows, over: over) }
+    var rows: [Row] {
+        let floor = more ? self.floor : nil
+        return Self.rows(
+            Self.whole(items, more: more, floor: floor), state: state, opened: opened, shows: shows, over: over,
+            floor: floor)
+    }
     /// How much of the work shows: the phone's one choice for every chat.
     var shows = ChatShows.current
 
-    /// What a feed shows of what it holds: while older items may come, a
-    /// turn a page cut in two waits for its head. Shown, its rows would fold
-    /// as the head came, under what is being read. All of it when nothing
-    /// else is held: a turn longer than the pages held.
-    static func whole(_ items: [ChatItem], more: Bool) -> ArraySlice<ChatItem> {
-        guard more, let start = items.firstIndex(where: { $0.turn == nil && $0["in"] == nil }) else {
-            return items[...]
+    /// What a feed shows of what it holds: while older items may come before the
+    /// part held without a gap, which begins at `floor`, a turn a page cut in two
+    /// waits for its head. Shown, its rows would fold as the head came, under
+    /// what is being read. All of it when nothing else is held: a turn longer
+    /// than the pages held. Of what is held from before that part only what its
+    /// rows lie in, and what is not over.
+    static func whole(_ items: [ChatItem], more: Bool, floor: Double? = nil) -> [ChatItem] {
+        guard more else { return items }
+        let at = floor.map { floor in items.firstIndex { $0.at >= floor } ?? items.endIndex } ?? 0
+        let (before, part) = (items[..<at], items[at...])
+        let here = Set(before.lazy.map(\.id))
+        /// Whether it is the tail of what is not here.
+        func cut(_ item: ChatItem) -> Bool {
+            (item.turn ?? item["in"]?.string).map { !here.contains($0) } ?? false
         }
-        return items[start...]
+        let head = part.firstIndex { $0.kind == "turn" } ?? part.startIndex
+        let start = part[..<head].lastIndex(where: cut).map { $0 + 1 } ?? part.startIndex
+        let shown = part[start...]
+        guard !before.isEmpty else { return Array(shown) }
+        var holds = Set<String>()
+        func lies(_ item: ChatItem) { holds.formUnion([item.turn, item["in"]?.string].compactMap(\.self)) }
+        shown.forEach(lies)
+        for item in before.reversed() where holds.contains(item.id) || item.unsettled { lies(item) }
+        return before.filter { holds.contains($0.id) || $0.unsettled } + shown
     }
 
     /// A press on the pictures folded away with a finished turn.
@@ -491,10 +543,15 @@ final class ChatFeed {
         return opened
     }
 
+    /// `floor`: where the part held without a gap begins, while something lies
+    /// before it. `live`: where the cell of the turn at work begins, when that is not
+    /// at its head. No run of steps goes over either place.
     static func rows(
-        _ all: [ChatItem], state: ChatState?, opened: Set<String>, shows: ChatShows = .hide, over: Bool = false
+        _ all: [ChatItem], state: ChatState?, opened: Set<String>, shows: ChatShows = .hide, over: Bool = false,
+        floor: Double? = nil, live: Double? = nil
     ) -> [Row] {
         var rows = [Row]()
+        func held(_ item: ChatItem) -> Bool { floor.map { item.at >= $0 } ?? true }
         // What is inside a step, by that step, apart from the rest.
         var inside = [String: [ChatItem]]()
         var items = [ChatItem]()
@@ -625,7 +682,23 @@ final class ChatFeed {
         }
         /// Whether something a finished turn folds away comes before the item.
         var leftOut = false
+        /// Whether what follows is held without a gap, and is in the cell of the turn at
+        /// work. That there was a gap is said once, where something over it is in sight:
+        /// the head of a turn at work is not.
+        var (whole, within) = (floor == nil, live == nil)
         for item in items where !waits(item) {
+            if !whole, held(item) {
+                whole = true
+                flushSteps(open: false)
+                let seen = rows.contains {
+                    if case .turn(let turn, _, _, _, _) = $0 { turn["end"] != nil } else { true }
+                }
+                if seen { rows.append(.between) }
+            }
+            if !within, let live, item.at >= live {
+                within = true
+                flushSteps(open: false)
+            }
             let turn = item.turn.flatMap { turns[$0] }
             let finished = turn?["end"]?.string != nil
             let folded = finished && !stands(turn?.id ?? "")
@@ -639,14 +712,17 @@ final class ChatFeed {
                 let open = item["end"] == nil || stands(item.id)
                 // One that did nothing but answer has no head; with only
                 // messages shown, one that went well has none either, but
-                // where it was opened, to fold it again.
-                let headed = item["end"]?.string != "done" || worked.contains(item.id) || opened.contains(item.id)
+                // where it was opened, to fold it again. While its beginning is
+                // on its way nobody knows, nor how many steps it holds.
+                let began = held(item)
+                let headed =
+                    item["end"]?.string != "done" || worked.contains(item.id) || opened.contains(item.id) || !began
                 let quiet = shows == .messages && !open && item["end"]?.string == "done"
                 if headed && !quiet {
                     rows.append(
                         .turn(
                             item, open: open, pictures: open || shows == .messages ? [] : pictures[item.id] ?? [],
-                            steps: counted[item.id] ?? 0, folds: folds.contains(item.id)))
+                            steps: began ? counted[item.id] ?? 0 : 0, folds: folds.contains(item.id)))
                 }
                 if item["end"]?.string != nil, lastWords[item.id] == nil, !open { foot(item) }
             case _ where folded:

@@ -170,6 +170,8 @@ extension ChatFeed {
         entry.home = home
         // A compaction is asked for at once, all else waits behind a card.
         if ready, asked != nil, entry.compacts != true { fieldNote = ChatWriting.queued }
+        // What one says is seen to go, wherever in the conversation one was reading.
+        stand.stands(0)
         writing.outbox.append(entry)
         deliver(entry)
     }

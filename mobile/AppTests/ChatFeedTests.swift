@@ -110,6 +110,93 @@ import Testing
         #expect(ChatFeed.whole(Array(finished.dropFirst(2)), more: true).count == 3)
     }
 
+    /// What is told while something lies before the part held without a gap,
+    /// which begins at `floor`.
+    private func parted(
+        _ floor: Double, _ items: [ChatItem], opened: Set<String> = [], working: Bool = false, live: Double? = nil
+    ) -> [String] {
+        let state = working ? ChatState(json: ["phase": "working"]) : nil
+        let whole = ChatFeed.whole(items, more: true, floor: floor)
+        return ChatFeed.rows(whole, state: state, opened: opened, floor: floor, live: live).map { row in
+            switch row {
+            case .turn(let turn, _, _, let steps, _): "\(turn.id), \(steps) steps"
+            case .steps(_, let folded, let shown, _):
+                "\(folded.isEmpty ? "" : "\(folded.count) folded ")[\(shown.map(\.id).joined(separator: " "))]"
+            default: row.id
+            }
+        }
+    }
+
+    /// Steps `from` to `to` of turn `turn`, each at its number.
+    private func steps(_ from: Int, _ to: Int, of turn: String) -> [ChatItem] {
+        (from...to).map {
+            item(["id": "s\($0)", "kind": "step", "at": $0, "turn": turn, "verb": "run", "state": "done"])
+        }
+    }
+
+    @Test func aRunningTurnFoldsThoughItsBeginningIsOnItsWayAndNothingStandsOverTheGap() {
+        let turn = item(["id": "t1", "kind": "turn", "at": 2, "began": 0])
+        // Of before the part only what its rows lie in: neither the message of hours ago
+        // nor a step that was looked at stands over it.
+        let far = [item(["id": "u", "kind": "user", "at": 1, "text": "Go", "state": "sent"]), turn]
+        #expect(
+            parted(11, far + steps(5, 5, of: "t1") + steps(11, 20, of: "t1"), working: true) == [
+                "t1, 0 steps", "10 folded []",
+            ])
+        // An agent asked long before still works, and its last step is of now: it is seen
+        // to, and what lies between is on its way.
+        let agent = item(["id": "a", "kind": "step", "at": 3, "turn": "t1", "verb": "agent", "state": "doing"])
+        let own = item(
+            ["id": "in", "kind": "step", "at": 12.5, "turn": "t1", "in": "a", "verb": "run", "state": "done"])
+        #expect(
+            parted(11, [turn, agent] + steps(11, 12, of: "t1") + [own] + steps(13, 20, of: "t1"), working: true) == [
+                "t1, 0 steps", "[a in]", "between", "10 folded []",
+            ])
+    }
+
+    @Test func aTurnWhoseBeginningIsOnItsWaySaysNoCountAndWhereSomethingIsMissing() {
+        let turn = item(["id": "t1", "kind": "turn", "at": 2, "began": 0, "ms": 9000, "end": "done", "files": 2])
+        let words = item(["id": "w", "kind": "text", "at": 21, "turn": "t1", "text": "It is done"])
+        let next = item(["id": "u2", "kind": "user", "at": 22, "text": "Thanks", "state": "sent"])
+        let work = steps(11, 20, of: "t1")
+        #expect(parted(11, [turn] + work + [words, next]) == ["t1, 0 steps", "between", "w", "foot-t1", "u2"])
+        #expect(
+            parted(11, [turn] + work + [words, next], opened: ["t1"]) == [
+                "t1, 0 steps", "between", "10 folded []", "w", "foot-t1", "u2",
+            ])
+        // Of one whose steps are all on their way nobody knows that it did nothing but answer.
+        #expect(parted(21, [turn, words]) == ["t1, 0 steps", "between", "w", "foot-t1"])
+        // One that is here whole says how many, whatever lies before it.
+        #expect(parted(2, [turn] + work + [words]) == ["t1, 10 steps", "w", "foot-t1"])
+    }
+
+    @Test func ofATurnThatIsNotHereAtAllNothingIsShownUnderOneThatIs() {
+        let far = item(["id": "t0", "kind": "turn", "at": 1, "began": 0, "ms": 5000, "end": "done"])
+        let server = item([
+            "id": "b", "kind": "step", "at": 2, "turn": "t0", "verb": "run", "state": "doing", "background": true,
+        ])
+        let ask = item(["id": "q", "kind": "ask", "at": 3, "turn": "t0", "of": "choose", "state": "open"])
+        let turn = item(["id": "t2", "kind": "turn", "at": 30, "began": 0])
+        // The end of the turn before is not shown until its beginning came. What was
+        // started long before and goes on is, with the turn it lies in.
+        #expect(
+            parted(
+                11, [far, server, ask] + steps(11, 20, of: "t1") + [turn] + steps(31, 31, of: "t2"), working: true)
+                == ["t0, 0 steps", "[b]", "between", "t2, 1 steps", "[s31]"])
+        #expect(ChatFeed.whole([ask] + steps(11, 11, of: "t1"), more: true, floor: 11).map(\.id) == ["q", "s11"])
+    }
+
+    /// The turn at work is one cell of the list. Of one that ran before the
+    /// conversation was here the pages go in over it, as rows of their own.
+    @Test func noRunOfStepsGoesOverTheBeginningOfTheCellAtWork() {
+        let turn = item(["id": "t1", "kind": "turn", "at": 2, "began": 0])
+        let all = [turn] + steps(11, 30, of: "t1")
+        #expect(
+            parted(11, all, working: true, live: 21) == ["t1, 0 steps", "10 folded []", "10 folded []"])
+        let rows = ChatFeed.rows(all, state: nil, opened: [], floor: 11, live: 21)
+        #expect(rows.map(\.at) == [2, 11, 21] && rows.map(\.id) == ["turn-t1", "steps-s11", "steps-s21"])
+    }
+
     @Test func aSubAgentsStepsLieUnderItsLineAndItsWordsAreNotTheTurns() {
         let work: (String, Bool) -> [ChatItem] = { state, ended in
             [
@@ -875,12 +962,12 @@ import Testing
         let own = ChatFeed(terminal: TerminalID(41))
         for _ in 0..<3 { own.session.onFailure?(ChatFailure.none) }
         #expect(!own.gone && own.problem == nil)
-        // Named still: what shows it may only be starting, and is asked again.
+        // Named still: what shows it may only be starting, and is asked again a few times.
         let named = ChatFeed(terminal: TerminalID(42))
         named.followed = { true }
         named.session.onFailure?(ChatFailure.none)
         named.session.onFailure?(BridgeFailure.ended)
-        named.session.onFailure?(ChatFailure.none)
+        for _ in 0..<4 { named.session.onFailure?(ChatFailure.none) }
         #expect(!named.gone)
         named.session.onFailure?(ChatFailure.none)
         #expect(named.gone)

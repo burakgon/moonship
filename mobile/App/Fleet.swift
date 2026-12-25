@@ -107,8 +107,6 @@ final class Fleet {
     var newWork = false {
         didSet { if oldValue != newWork { updateVisibility() } }
     }
-    /// Where the chat last in sight was read, unless at its end.
-    @ObservationIgnored var chatPlace: ChatPlace?
     /// A scheduled task's form as it is being written (0.30), and each
     /// computer's tasks as last read.
     let taskDraft = TaskDraft()

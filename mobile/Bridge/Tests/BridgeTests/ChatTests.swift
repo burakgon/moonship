@@ -91,6 +91,132 @@ private func line(_ json: String) -> [String: ChatValue] {
         chat.apply(line(#"{"ready":true,"n":2}"#))
         #expect(chat.ready)
     }
+
+    /// Items `from` to `to` of a conversation in one turn, which is its first item.
+    private func part(_ from: Int, _ to: Int) -> String {
+        (from...to).map { k in
+            k == 1
+                ? #"{"id":"i1","kind":"turn","at":1,"began":5}"#
+                : #"{"id":"i\#(k)","kind":"step","at":\#(k),"verb":"run","state":"done","turn":"i1"}"#
+        }.joined(separator: ",")
+    }
+
+    private func say(_ lines: String..., to chat: ChatSession) { for one in lines { chat.apply(line(one)) } }
+
+    /// What the chat asks next, once `act` has it ask.
+    private func asked(_ what: String, of chat: ChatSession) async throws -> (key: String, line: [String: Any]) {
+        for _ in 0..<1000 {
+            for key in chat.waiting.reversed() {
+                if let line = chat.requests[key]?.line, line["do"] as? String == what { return (key, line) }
+            }
+            await Task.yield()
+        }
+        throw BridgeFailure.timeout
+    }
+
+    /// A page is asked for and answered; the item it was asked for from.
+    private func page(_ items: String, more: Bool, to chat: ChatSession) async throws -> String? {
+        let older = Task { try await chat.older() }
+        let (key, line) = try await asked("page", of: chat)
+        say(#"{"re":"\#(key)","ok":true,"items":[\#(items)],"more":\#(more)}"#, to: chat)
+        try await older.value
+        return line["before"] as? String
+    }
+
+    @Test func aPageIsAskedForFromThePartHeldWithoutAGapWhateverOlderCame() async throws {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Test")
+        let hello = #"{"hello":1,"chat":"c","epoch":"e1","agent":"claude","name":"Claude Code","folder":"/f"}"#
+        // The last ones, the turn they came in, and a question from before.
+        let ask = #"{"id":"i9","kind":"ask","at":9,"state":"open","turn":"i1"}"#
+        say(hello, #"{"n":8,"set":[\#(part(1, 1)),\#(ask),\#(part(961, 1000))]}"#, to: chat)
+        #expect(chat.floor == nil, "No part is here whole yet.")
+        say(#"{"n":9,"ready":true}"#, to: chat)
+        #expect(chat.first?.id == "i961" && chat.more && chat.items.count == 42)
+        let (turn, last) = (try #require(chat.item("i1")), try #require(chat.item("i961")))
+        #expect(!chat.follows(turn) && chat.follows(last))
+        // Told anew the turn and the question are held, and the part begins where it began.
+        say(
+            #"{"n":10,"set":[{"id":"i1","kind":"turn","at":1,"began":5,"files":3}]}"#,
+            #"{"n":11,"set":[{"id":"i9","kind":"ask","at":9,"state":"answered","turn":"i1"}]}"#, to: chat)
+        #expect(chat.first?.id == "i961" && chat.item("i1")?["files"]?.int == 3)
+        #expect(chat.item("i9")?.state == "answered")
+        // One from between that nothing here lies in comes with its page; what waits or
+        // goes on is held at once.
+        say(#"{"n":12,"set":[\#(part(500, 500))]}"#, to: chat)
+        #expect(chat.item("i500") == nil && chat.n == 12)
+        say(
+            #"{"n":13,"set":[{"id":"i600","kind":"user","at":600,"state":"waiting"},"#
+                + #"{"id":"i601","kind":"step","at":601,"state":"doing","turn":"i1"}]}"#, to: chat)
+        #expect(chat.items.prefix(5).map(\.id) == ["i1", "i9", "i600", "i601", "i961"])
+        #expect(chat.first?.id == "i961")
+        #expect(try await page(part(901, 960), more: true, to: chat) == "i961")
+        #expect(chat.first?.id == "i901" && chat.items.count == 104)
+        // A connection that comes back brings what changed, and the part begins where it did.
+        say(
+            hello, #"{"n":14,"set":[\#(part(1, 1)),\#(part(1001, 1050))]}"#, #"{"n":14,"ready":true}"#, to: chat)
+        #expect(chat.first?.id == "i901" && chat.more)
+        #expect(try await page(part(1, 900), more: false, to: chat) == "i901")
+        #expect(chat.first?.id == "i1" && !chat.more && chat.items.count == 1050)
+        #expect(chat.follows(turn))
+        #expect(zip(chat.items, chat.items.dropFirst()).allSatisfy { $0.at < $1.at })
+        // With nothing left before it what is put in at the very front is held.
+        say(#"{"n":15,"set":[{"id":"i1-task","kind":"note","at":0.5}]}"#, to: chat)
+        #expect(chat.items.first?.id == "i1-task" && chat.first?.id == "i1-task")
+        // Another epoch has a first part of its own: of fewer items than were asked for
+        // there are no others.
+        say(hello.replacing("e1", with: "e2"), to: chat)
+        #expect(chat.floor == nil && chat.more)
+        say(#"{"n":1,"set":[\#(part(1, 39))]}"#, #"{"n":1,"ready":true}"#, to: chat)
+        #expect(chat.first?.id == "i1" && !chat.more)
+        // An older computer leaves the turn out of it: told anew it is held, as what is
+        // here lies in it.
+        say(
+            hello.replacing("e1", with: "e3"), #"{"n":1,"set":[\#(part(961, 1000))]}"#, #"{"n":1,"ready":true}"#,
+            #"{"n":2,"set":[\#(part(1, 1))]}"#, to: chat)
+        #expect(chat.items.first?.id == "i1" && chat.first?.id == "i961")
+    }
+
+    @Test func aPageAskedForInAnEpochBeforeMovesNothing() async throws {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Test")
+        func first(_ epoch: String, _ from: Int, _ to: Int) {
+            say(
+                #"{"hello":1,"chat":"c","epoch":"\#(epoch)"}"#, #"{"n":2,"set":[\#(part(from, to))]}"#,
+                #"{"n":2,"ready":true}"#, to: chat)
+        }
+        first("e1", 101, 140)
+        let older = Task { try await chat.older() }
+        let key = try await asked("page", of: chat).key
+        // The program behind it began anew before it answered, and the page is asked for
+        // again: up to where the part began then.
+        first("e2", 961, 1000)
+        say(#"{"re":"\#(key)","ok":true,"items":[\#(part(41, 100))],"more":true}"#, to: chat)
+        try await older.value
+        #expect(chat.first?.id == "i961" && chat.more && chat.items.count == 40)
+    }
+
+    @Test func whatGrowsFarBeforeIsAskedForOnceAndHeldWhereItGoesOn() async throws {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Test")
+        func answer(_ item: String) async throws {
+            let key = try await asked("item", of: chat).key
+            say(#"{"re":"\#(key)","ok":true,"item":\#(item)}"#, to: chat)
+            for _ in 0..<100 { await Task.yield() }
+        }
+        say(
+            #"{"hello":1,"chat":"c","epoch":"e1"}"#, #"{"n":2,"set":[\#(part(961, 1000))]}"#,
+            #"{"n":2,"ready":true}"#, to: chat)
+        // What a sub-agent writes there comes with its page.
+        say(#"{"n":3,"grow":{"id":"i500","from":3,"text":"more"}}"#, to: chat)
+        try await answer(#"{"id":"i500","kind":"text","at":500,"text":"So more","in":"i400"}"#)
+        say(#"{"n":4,"grow":{"id":"i500","from":7,"text":"!"}}"#, to: chat)
+        for _ in 0..<100 { await Task.yield() }
+        #expect(chat.item("i500") == nil && chat.items.first?.id == "i961" && chat.waiting.isEmpty)
+        // A server that was started there still runs: it is told of over the composer.
+        say(#"{"n":5,"grow":{"id":"i600","from":3,"out":"up"}}"#, to: chat)
+        try await answer(
+            #"{"id":"i600","kind":"step","at":600,"state":"doing","background":true,"out":"It is up"}"#)
+        say(#"{"n":6,"grow":{"id":"i600","from":8,"out":"!"}}"#, to: chat)
+        #expect(chat.item("i600")?["out"]?.string == "It is up!" && chat.first?.id == "i961")
+    }
 }
 
 /// A real `moonship chat --play` on the test computer, over a real Bridge.

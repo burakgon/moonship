@@ -8,6 +8,181 @@ import UIKit
 @MainActor @Suite struct ChatListTests {
     private final class Heights { var of = [String: CGFloat]() }
 
+    // MARK: Where a conversation stands
+
+    @Test func aFingerThatGoesALittleAndComesBackEndsNothingAndWhoGoesUpDoes() {
+        let stand = ChatStand()
+        // The end is as far as somebody went up, and as what came meanwhile is high.
+        for by in [3.0, -3, 30, -30, 30, -20, 20] { stand.moved(by, end: 400) }
+        #expect(stand.follows)
+        stand.moved(19, end: 420)
+        #expect(!stand.follows)
+        // A little back is not its end. The end is.
+        stand.moved(-40, end: 380)
+        #expect(!stand.follows)
+        stand.moved(-340, end: 40)
+        #expect(stand.follows)
+        // Once there it counts from there.
+        stand.moved(5, end: 60)
+        #expect(stand.follows)
+        stand.moved(5, end: 65)
+        #expect(!stand.follows)
+    }
+
+    @Test func whoComesBackWithinMinutesIsWhereTheyReadAndLaterAtItsEnd() {
+        let stand = ChatStand()
+        let now = ContinuousClock.now
+        let row = ChatStand.Place(row: "a", y: -15, ends: 40)
+        func reads() {
+            stand.moved(200, end: 200)
+            stand.place = (row: row, within: nil)
+        }
+        reads()
+        stand.leaves(at: now)
+        stand.comes(at: now + ChatStand.kept - .milliseconds(1))
+        #expect(!stand.follows && stand.place?.row == row)
+        // The time counts from when they left it, however long they read.
+        stand.leaves(at: now + ChatStand.kept * 3)
+        stand.comes(at: now + ChatStand.kept * 4)
+        #expect(stand.follows && stand.place == nil)
+        // Whoever left it at its end has its end.
+        stand.leaves(at: now)
+        stand.comes(at: now)
+        #expect(stand.follows)
+        // The end takes the place away, by a finger or by what one says.
+        reads()
+        stand.stands(0)
+        #expect(stand.follows && stand.place == nil)
+    }
+
+    private func json(_ object: Any) -> String {
+        String(decoding: (try? JSONSerialization.data(withJSONObject: object)) ?? Data(), as: UTF8.self)
+    }
+
+    /// Words of turn "t", a few lines high, each at its number.
+    private func words(_ from: Int, _ to: Int) -> [[String: Any]] {
+        (from...to).map { k in
+            [
+                "id": "i\(k)", "kind": "text", "at": k, "turn": "t",
+                "text": "What is said at \(k).\n\nIt goes on for a line.\n\nAnd it ends there.",
+            ]
+        }
+    }
+
+    private let began: [String: Any] = ["id": "t", "kind": "turn", "at": 1, "began": 5]
+
+    private func list(_ view: UIView?) -> ChatListView? {
+        view as? ChatListView ?? view?.subviews.lazy.compactMap { self.list($0) }.first
+    }
+
+    /// A chat in sight that begins with these, once its list has them.
+    private func chat(_ items: [[String: Any]]) async throws -> (talk: ScriptedChat, list: ChatListView) {
+        let talk = try await ScriptedChat()
+        talk.working = true
+        talk.begin(with: items)
+        try await talk.appear()
+        let list = try #require(self.list(talk.field?.window))
+        try await talk.until { list.shown.last == "running-t" && self.atEnd(list) }
+        return (talk, list)
+    }
+
+    private func end(of list: ChatListView) -> CGFloat {
+        let view = list.collection
+        return view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height
+    }
+
+    private func atEnd(_ list: ChatListView) -> Bool {
+        end(of: list) > 100 && abs(end(of: list) - list.collection.contentOffset.y) < 1
+    }
+
+    /// Somebody moves the list, up to older rows.
+    private func move(_ list: ChatListView, by points: CGFloat) async throws {
+        list.collection.contentOffset.y -= points
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    @Test func aPageGoesInOverTheTurnAtWorkAndWhatIsReadStays() async throws {
+        let (talk, list) = try await chat([began] + words(961, 1000))
+        defer { talk.end() }
+        #expect(list.shown == ["more", "running-t"])
+        #expect(talk.feed.floor == 961 && talk.asked("page").isEmpty)
+        talk.holds = ["page"]
+        try await move(list, by: list.collection.contentOffset.y - 300)
+        try await talk.until { talk.asked("page").count == 1 }
+        #expect(talk.asked("page").first?["before"] as? String == "i961")
+        let read = try #require(talk.frame(saying: "What is said at 965."))
+        talk.answers["page"] = #""items":\#(json(words(921, 960))),"more":true"#
+        talk.reply(to: "page")
+        try await talk.until { list.shown.contains("i921") }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(list.shown.last == "running-t" && list.shown.count == 42)
+        let now = try #require(talk.frame(saying: "What is said at 965."))
+        #expect(abs(now.minY - read.minY) < 1, "\(read) \(now)")
+        // New words come under it, and what is read stays where it is.
+        talk.say(json(["n": 1, "set": words(1001, 1004)]))
+        try await talk.until { talk.feed.items.last?.id == "i1004" }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(abs((talk.frame(saying: "What is said at 965.")?.minY ?? 0) - read.minY) < 1)
+    }
+
+    @Test func aTurnThatEndsWhereSomebodyReadsStaysOpenAndElseItFolds() async throws {
+        // One that only answered would have no head to fold.
+        let step: [String: Any] = [
+            "id": "s", "kind": "step", "at": 2, "turn": "t", "verb": "run", "title": "Ran", "what": "make check",
+            "state": "done",
+        ]
+        for reads in [true, false] {
+            let (talk, list) = try await chat([began, step] + words(3, 30))
+            defer { talk.end() }
+            if reads { try await move(list, by: 900) }
+            let mark = (3...30).first { n in
+                talk.frame(saying: "What is said at \(n).").map { $0.minY > 200 && $0.maxY < 500 } == true
+            }
+            let read = try #require(mark)
+            let place = try #require(talk.frame(saying: "What is said at \(read)."))
+            talk.working = false
+            talk.say(json(["n": 1, "set": [began.merging(["ms": 9000, "end": "done"]) { $1 }]]))
+            try await talk.until { list.shown.contains("turn-t") }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(talk.feed.opened.contains("t") == reads)
+            guard reads else { continue }
+            let now = try #require(talk.frame(saying: "What is said at \(read)."))
+            #expect(abs(now.minY - place.minY) < 1, "\(place) \(now)")
+        }
+    }
+
+    @Test func whoComesBackIsAtTheRowTheyReadAndWhatOneSaysIsSeenToGo() async throws {
+        let (talk, list) = try await chat([began] + words(961, 1000))
+        defer { talk.end() }
+        talk.holds = ["page"]
+        try await move(list, by: 1000)
+        #expect(!talk.feed.stand.follows)
+        let mark = (961...1000).first { n in
+            talk.frame(saying: "What is said at \(n).").map { $0.minY > 200 && $0.maxY < 500 } == true
+        }
+        let read = try #require(mark)
+        let place = try #require(talk.frame(saying: "What is said at \(read)."))
+        try await talk.leave()
+        talk.say(json(["n": 1, "set": words(1001, 1010)]))
+        try await talk.until { talk.feed.items.last?.id == "i1010" }
+        try await talk.appear()
+        try await talk.until { talk.frame(saying: "What is said at \(read).") != nil }
+        try await Task.sleep(for: .milliseconds(200))
+        let now = try #require(talk.frame(saying: "What is said at \(read)."))
+        #expect(abs(now.minY - place.minY) < 1, "\(place) \(now)")
+        // Said from there it is seen to go.
+        let anew = try #require(self.list(talk.field?.window))
+        talk.feed.send("Go on", after: true, chat: talk.chat)
+        try await talk.until { self.atEnd(anew) }
+        // Left, and come back to after longer than is remembered, it stands at its end.
+        try await move(anew, by: 1000)
+        try await talk.leave()
+        talk.feed.stand.leaves(at: .now - ChatStand.kept)
+        try await talk.appear()
+        let last = try #require(self.list(talk.field?.window))
+        try await talk.until { self.atEnd(last) }
+    }
+
     /// "Chats Show" is chosen while a chat is in sight: its list follows.
     @Test func theListShowsAsMuchOfTheWorkAsIsChosen() async throws {
         let talk = try await ScriptedChat()
