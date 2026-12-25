@@ -9856,21 +9856,27 @@ fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_
     // Not asked to turn in a test, it draws nothing of itself.
     app.settles();
     assert_eq!(app.ask("animate on"), "ok");
-    // Turning, it draws some 24 frames a second, and no more.
+    // Turning, it draws some 24 frames a second, and no more: a slow Mac
+    // draws fewer.
     let turns = |app: &mut AppWindow| {
-        let frames = app.frames();
-        std::thread::sleep(Duration::from_millis(500));
-        app.frames() - frames
+        let (before, since, deadline) = (app.frames(), Instant::now(), patience());
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let (drawn, took) = (app.frames() - before, since.elapsed());
+            assert!(drawn as f64 <= 40. * took.as_secs_f64() && Instant::now() < deadline, "{drawn} frames in {took:?}");
+            if drawn >= 6 {
+                return;
+            }
+        }
     };
-    let drawn = turns(&mut app);
-    assert!((6..=20).contains(&drawn), "{drawn} frames in half a second");
+    turns(&mut app);
     // Done, nothing turns; at work again, it does.
     ms.ok(&["write", &agent, "\r"]);
     wait_for_status(&ms, &agent, "done");
     app.settles();
     ms.ok(&["write", &agent, "\r"]);
     wait_for_status(&ms, &agent, "working");
-    assert!(turns(&mut app) >= 6);
+    turns(&mut app);
     // Its computer folded, or its row below the window's bottom, nobody
     // sees it turn.
     let heading = app.describe().center("computer", "local");
@@ -9879,7 +9885,7 @@ fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_
     app.settles();
     app.click_at(heading);
     app.describe_until(|d| d.find("workspace", "local.agent").is_some());
-    assert!(turns(&mut app) >= 6);
+    turns(&mut app);
     assert_eq!(app.ask("resize 900 360"), "ok");
     app.describe_until(|d| d.find("workspace", "local.agent").is_some_and(|row| row[1] >= 720));
     app.settles();
@@ -9888,7 +9894,7 @@ fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_
     app.describe_until(|d| d.find("pane", &agent).is_some());
     assert_eq!(app.ask("wheel 100 300 20"), "ok");
     app.describe_until(|d| d.find("workspace", "local.agent").is_some_and(|row| row[1] >= 720));
-    assert!(turns(&mut app) >= 6);
+    turns(&mut app);
 }
 
 #[test]

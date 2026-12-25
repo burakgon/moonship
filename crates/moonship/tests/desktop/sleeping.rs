@@ -337,6 +337,9 @@ fn return_wakes_it_and_nothing_else_that_is_done_there_does_or_is_typed() {
     agent_reads(&mut app, &format!("local.{login}"), "waking front now Fix the login | Waking…");
     send_key(&mut app, RETURN, 0);
     app.ask("commit leaked");
+    // Words are answered for before the window has them. By the next answer it
+    // has: let go on earlier, the agent could be awake first, on a slow Mac.
+    app.scene();
     let_go_on(&host);
     until(|| !app.scene().contains("\nsleeping-"));
     assert!(!rows_of(&host, &login).contains("heard"), "{}", host.ok(&["read", &login]));
