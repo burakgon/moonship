@@ -48,6 +48,8 @@ struct Client {
     relay: Child,
     writer: Option<std::process::ChildStdin>,
     lines: std::sync::mpsc::Receiver<String>,
+    /// Lines that are read once more, before those that come.
+    again: std::collections::VecDeque<String>,
 }
 
 impl Drop for Client {
@@ -216,7 +218,7 @@ impl Client {
         let out = BufReader::new(relay.stdout.take().unwrap());
         let (tell, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
-        Client { writer: relay.stdin.take(), relay, lines }
+        Client { writer: relay.stdin.take(), relay, lines, again: Default::default() }
     }
 
     fn say(&mut self, line: &str) {
@@ -229,6 +231,9 @@ impl Client {
     }
 
     fn line(&mut self) -> String {
+        if let Some(line) = self.again.pop_front() {
+            return line;
+        }
         let line = match self.lines.recv_timeout(PATIENCE) {
             Ok(line) => line,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("the chat never answered"),

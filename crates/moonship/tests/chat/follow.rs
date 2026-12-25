@@ -51,7 +51,7 @@ impl Client {
         let out = BufReader::new(relay.stdout.take().unwrap());
         let (tell, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
-        let mut client = Client { writer: relay.stdin.take(), relay, lines };
+        let mut client = Client { writer: relay.stdin.take(), relay, lines, again: Default::default() };
         client.say(r#"{"hello":1,"app":"test","last":100}"#);
         let lines = client.until(|l| l.starts_with(r#"{"ready":true"#));
         (client, lines)

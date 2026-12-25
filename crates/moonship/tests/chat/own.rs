@@ -38,7 +38,12 @@ pub(super) fn program(ms: &Moonship, args: &[&str]) -> Vec<String> {
 fn chat_in(ms: &Moonship, folder: &std::path::Path, args: &[&str]) -> (String, Client, Vec<String>) {
     let words: Vec<String> = program(ms, args).iter().map(|word| format!("'{word}'")).collect();
     let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec {}", folder.display(), words.join(" "))]);
-    let (client, lines) = Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
+    let (mut client, lines) = Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
+    // A busy computer may be through with its first words before the client is
+    // there: what came of them is read again, as if it came now.
+    if args.contains(&"--first") {
+        client.again.extend(lines.iter().cloned());
+    }
     (id, client, lines)
 }
 
