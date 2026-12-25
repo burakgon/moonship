@@ -512,6 +512,7 @@ final class GridView: UIView {
     func releaseInput(keepingKeyboard: Bool = false) {
         cancelGlide(settle: true)
         memory = nil
+        terminal?.onAnew = nil
         historyRows.reset()
         surface.clear()
         wantsKeyboard = false
@@ -752,7 +753,8 @@ final class GridView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        stoppedByTouch = clock != nil && !dragging
+        // Text that is at rest is not stopped, though the program is waited for yet.
+        stoppedByTouch = clock != nil && !dragging && program?.isStill != true
         if stoppedByTouch {
             if let program {
                 program.hold()
@@ -782,6 +784,14 @@ final class GridView: UIView {
         letGo()
     }
 
+    /// Text that is at rest is shown as its program has it: what the finger does next
+    /// is not for that text.
+    private func handOver() {
+        guard let program, program.isStill else { return }
+        memory = program.memory
+        cancelGlide(settle: false)
+    }
+
     /// A finger that stopped the text and did not drag it lets it come to rest. A
     /// drag that begins takes the touches away from the view, too.
     private func letGo() {
@@ -792,6 +802,7 @@ final class GridView: UIView {
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        if !stoppedByTouch { handOver() }
         if stoppedByTouch || clock != nil || terminal?.pages.active == true {
             stoppedByTouch = false
             if let program { program.letGo() } else { cancelGlide(settle: true) }
@@ -847,6 +858,7 @@ final class GridView: UIView {
     @objc private func held(_ hold: UILongPressGestureRecognizer) {
         guard let terminal, let p = hit(at: hold.location(in: self))?.cell else { return }
         if hold.state == .began {
+            handOver()
             cancelGlide(settle: true)
             if terminal.pages.parked { terminal.stopMomentum() }
             if !active { activate?() }
@@ -985,6 +997,10 @@ final class GridView: UIView {
                 memory = nil
                 program = scroll
                 terminal.onFrame = { [weak self] in self?.program?.frameEnded() }
+                terminal.onAnew = { [weak self] before, next in
+                    self?.memory?.over(next, in: before)
+                    self?.program?.over(next, in: before)
+                }
                 dragging = true
                 tick()
             } else if !pan.sendsWheel && !screen.alternate && terminal.beginPan() {

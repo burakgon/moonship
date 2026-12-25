@@ -396,7 +396,8 @@ struct ReelTests {
         func sent(_ pace: ReelWheel.Pace) -> (rows: CGFloat, packets: Int) {
             var wheel = ReelWheel(grows: true)
             _ = wheel.notches(for: 1, view: 30, at: 1, exactly: false)
-            #expect(wheel.went(1, at: 1.02, known: true))
+            let heard = wheel.went(1, at: 1.02, known: true)
+            #expect(heard)
             var (rows, packets) = (CGFloat(0), 0)
             for tick in 0..<30 {
                 let time = 1.1 + Double(tick) / 60
@@ -821,12 +822,12 @@ struct ReelTests {
         let (surface, pictures) = (ReelSurface(), RowPictures())
         let view = UIView(frame: CGRect(x: 0, y: 0, width: area.maxX + 8, height: area.maxY + 4))
         view.backgroundColor = .black
-        func shown(_ shift: CGFloat, band: Range<Int>) throws -> [UInt8] {
+        func shown(_ shift: CGFloat, band: Range<Int>, bar: CGFloat? = nil) throws -> [UInt8] {
             pictures.begin(painter, scale: scale, ratio: 1)
             surface.show(
                 on: view, area: area, scale: scale, row: painter.cell.height,
                 background: painter.ground(reversed: false),
-                rows: count, band: band, shift: shift, grid: { pictures.picture(lines[$0]) },
+                rows: count, band: band, shift: shift, bar: bar, grid: { pictures.picture(lines[$0]) },
                 text: { lines.indices.contains($0) ? pictures.picture(lines[$0]) : nil })
             return try pixels(area.size, scale) { context in
                 context.translateBy(x: -area.minX, y: -area.minY)
@@ -862,8 +863,47 @@ struct ReelTests {
         let tall = Int(painter.cell.height * scale)
         #expect(beside[..<(line * tall * 3)].elementsEqual(still[..<(line * tall * 3)]))
         #expect(beside[(line * tall * 9)...].elementsEqual(still[(line * tall * 9)...]))
+        // A scroll bar in the last column, too, and comes back with the rest of its row.
+        let last = CGFloat(columns - 1) * painter.cell.width
+        let split = Int((last * scale).rounded()) * 4
+        let barred = try shown(-part, band: 3..<9, bar: last)
+        for start in stride(from: 0, to: line * height, by: line) {
+            let text = start..<(start + split)
+            let bar = (start + split)..<(start + line)
+            #expect(barred[text].elementsEqual(beside[text]) && barred[bar].elementsEqual(still[bar]))
+        }
+        #expect(barred != beside)
+        #expect(try shown(-part, band: 3..<9) == beside)
         surface.clear()
         #expect(!surface.shows && view.layer.sublayers?.isEmpty != false)
+    }
+
+    /// A scroll bar at the right edge comes and goes, and has a way of its own: what a
+    /// row says does not tell of it, and how it looks does.
+    @Test func aScrollBarIsNoWordOfItsRow() {
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
+        func rows(_ bars: [String], at column: Int = 30) -> [ReelRow] {
+            let screen = Screen(30, UInt16(bars.count))
+            for (row, bar) in bars.enumerated() {
+                let words = row % 2 == 0 ? "  some words" : ""
+                screen.feed(Data("\u{1B}[\(row + 1);1H\(words)\u{1B}[\(column)G\(bar)".utf8))
+            }
+            return painter.rows(of: screen).map(\.row)
+        }
+        let bars = ["│", "┃", "\u{1B}[90m│\u{1B}[0m", "█", "▐", "|", "░", "▲", "▼"]
+        for bar in bars {
+            let (bare, barred) = (rows(["", ""]), rows([bar, bar]))
+            for (bare, barred) in zip(bare, barred) {
+                #expect(bare.bar == 0 && barred.bar != 0, "\(bar)")
+                #expect(bare.words == barred.words && bare.look != barred.look, "\(bar)")
+            }
+        }
+        #expect(Set(rows(["│", "", "┃"]).map(\.bar)).count == 3)
+        // Words are words there, and a line further to the left is one of them.
+        for (word, column) in [("s", 30), ("─", 30), ("│", 29), ("┃", 12)] {
+            let row = rows([word], at: column)[0]
+            #expect(row.bar == 0 && row.words != rows([""])[0].words, "\(word) at \(column)")
+        }
     }
 
     @Test func aRowIsDrawnOnceHoweverOftenItIsShown() throws {

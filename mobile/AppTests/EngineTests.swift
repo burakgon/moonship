@@ -922,6 +922,40 @@ struct EngineTests {
         #expect(terminal.previousPrompt(before: 5_002) == nil)
     }
 
+    /// The computer sends a Terminal's screen anew where the phone has come behind what
+    /// its program draws. Who scrolls that goes on over the new one, but not where it is
+    /// of another size, another screen of the program, or of a new connection.
+    @Test func aScreenThatComesAnewIsToldOf() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        defer { fleet.shutdown() }
+        let host = fleet.add(Profile(name: "Demo", endpoint: .init(host: "test.invalid", user: "fixture")))
+        let terminal = Terminal(id: 10, host: host)
+        var told = [(before: Screen, next: Screen)]()
+        terminal.onAnew = { told.append(($0, $1)) }
+        let program = "\u{1b}[?1049h\u{1b}[?1002h\u{1b}[?1006h"
+        func comes(_ text: String, rows: UInt16 = 6) {
+            let bytes = Data(text.utf8)
+            terminal.ingest(.attached(20, rows, UInt64(bytes.count)))
+            terminal.ingest(.output(bytes))
+        }
+        comes(program + "one")
+        #expect(told.isEmpty)
+        let first = try #require(terminal.live)
+        comes(program + "two")
+        #expect(told.count == 1 && told.last?.before === first && told.last?.next === terminal.live)
+        #expect(terminal.live !== first)
+        comes(program + "lower", rows: 5)
+        comes(program + "as before")
+        comes("without a mouse")
+        comes(program + "with it")
+        #expect(told.count == 1)
+        comes(program + "again")
+        #expect(told.count == 2)
+        terminal.detach()
+        comes(program + "a new connection")
+        #expect(told.count == 2)
+    }
+
     @Test func movingThroughHistoryNeverSendsKeysToTheActiveProgram() throws {
         let fleet = Fleet(windows: ProfileWindows())
         fleet.started = true
@@ -2079,16 +2113,16 @@ struct EngineTests {
         let fleet = Fleet(windows: ProfileWindows())
         let terminal: Terminal
         let pipe = CapturePipe()
-        let screen: Screen
+        var screen: Screen
         let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
         let area: CGRect
         let canvas = UIView()
         let surface = ReelSurface()
         let pictures = RowPictures()
 
-        init(columns: UInt16 = 24, rows: UInt16 = 6, height: CGFloat = 132) throws {
+        init(columns: UInt16 = 24, rows: UInt16 = 6, width: CGFloat = 280, height: CGFloat = 132) throws {
             screen = Screen(columns, rows)
-            area = CGRect(x: 8, y: 4, width: 280, height: height)
+            area = CGRect(x: 8, y: 4, width: width, height: height)
             fleet.started = true
             fleet.locked = false
             let host = fleet.add(

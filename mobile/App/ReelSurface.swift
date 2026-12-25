@@ -173,6 +173,9 @@ final class ReelSurface {
     private let standing = Rows()
     private let window = CALayer()
     private let strip = Rows()
+    /// Beside the window the grid stands, too, where a scroll bar is there.
+    private let beside = CALayer()
+    private let edge = Rows()
     /// The row of the text that the strip's own first one is. It is not far from
     /// what is shown: layers that are a long way from their parent lose precision.
     private var anchor = 0
@@ -180,14 +183,14 @@ final class ReelSurface {
     private var density: CGFloat = 0
 
     init() {
-        for layer in [base, window] {
+        for layer in [base, window, beside] {
             layer.anchorPoint = .zero
             layer.masksToBounds = true
             layer.isOpaque = true
         }
-        base.addSublayer(standing.layer)
-        base.addSublayer(window)
+        for layer in [standing.layer, beside, window] { base.addSublayer(layer) }
         window.addSublayer(strip.layer)
+        beside.addSublayer(edge.layer)
     }
 
     var shows: Bool { base.superlayer != nil }
@@ -205,14 +208,17 @@ final class ReelSurface {
             base.removeFromSuperlayer()
             standing.keep { _ in false }
             strip.keep { _ in false }
+            edge.keep { _ in false }
         }
     }
 
     /// Row `n` of the text is shown `shift` points under where row `n` of the
-    /// grid stands, within the rows of `band`. The others show the grid.
+    /// grid stands, within the rows of `band`. The others show the grid, and so do
+    /// these from `bar` on: a scroll bar beside the text stands still while that goes.
     func show(
         on view: UIView, area: CGRect, scale: CGFloat, row height: CGFloat, background: CGColor,
-        rows: Int, band: Range<Int>, shift: CGFloat, grid: (Int) -> CGImage?, text: (Int) -> CGImage?
+        rows: Int, band: Range<Int>, shift: CGFloat, bar: CGFloat? = nil, grid: (Int) -> CGImage?,
+        text: (Int) -> CGImage?
     ) {
         guard height > 0, scale > 0, shift.isFinite else { return }
         func pixel(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
@@ -222,25 +228,37 @@ final class ReelSurface {
             if base.backgroundColor != background {
                 base.backgroundColor = background
                 window.backgroundColor = background
+                beside.backgroundColor = background
             }
             if pitch != height || density != scale {
                 standing.keep { _ in false }
                 strip.keep { _ in false }
+                edge.keep { _ in false }
                 (pitch, density) = (height, scale)
             }
             standing.keep { $0 < rows && !band.contains($0) }
             for row in 0..<rows where !band.contains(row) {
                 standing.set(row, grid(row), y: pixel(CGFloat(row) * height), scale: scale)
             }
+            let width = min(area.width, bar.map { max(0, pixel($0)) } ?? area.width)
             window.isHidden = band.isEmpty
+            beside.isHidden = band.isEmpty || width == area.width
+            if beside.isHidden { edge.keep { _ in false } }
             guard !band.isEmpty else {
                 strip.keep { _ in false }
                 return
             }
             let top = pixel(CGFloat(band.lowerBound) * height)
             let bottom = pixel(CGFloat(band.upperBound) * height)
-            let frame = CGRect(x: 0, y: top, width: area.width, height: bottom - top)
+            let frame = CGRect(x: 0, y: top, width: width, height: bottom - top)
             if window.frame != frame { window.frame = frame }
+            if !beside.isHidden {
+                let rest = CGRect(x: width, y: top, width: area.width - width, height: bottom - top)
+                if beside.frame != rest { beside.frame = rest }
+                edge.layer.position = CGPoint(x: -width, y: -top)
+                edge.keep { band.contains($0) }
+                for row in band { edge.set(row, grid(row), y: pixel(CGFloat(row) * height), scale: scale) }
+            }
             let down = pixel(shift)
             let first = Int(((top - down) / height + 0.001).rounded(.down))
             let last = Int(((bottom - down) / height - 0.001).rounded(.up)) - 1
@@ -259,6 +277,11 @@ final class ReelSurface {
 }
 
 extension ProgramScroll {
+    /// Where a scroll bar stands beside the text, if one ever did: in the last column.
+    private var bar: CGFloat? {
+        text.hasBar ? CGFloat(max(1, columns) - 1) * painter.cell.width * height / painter.cell.height : nil
+    }
+
     /// Shows the text where it is now. What time of the frame is left gives
     /// pictures to the rows that come next.
     func show(
@@ -272,7 +295,7 @@ extension ProgramScroll {
             surface.show(
                 on: view, area: area, scale: scale, row: height,
                 background: painter.ground(reversed: text.grid.first?.ink.grid.reverse == true),
-                rows: face.grid.count, band: face.band, shift: place * height,
+                rows: face.grid.count, band: face.band, shift: place * height, bar: bar,
                 grid: { pictures.picture(face.grid[$0], caret: caret) },
                 text: { text[$0].flatMap { pictures.picture($0) } })
         } else {

@@ -33,6 +33,11 @@ final class Screen {
         fed &+= 1
         data.borrowed { ms_feed(handle, $0) }
     }
+    /// Whether this is the `earlier` one, sent anew. Images have other numbers in each.
+    func repeats(_ earlier: Screen) -> Bool {
+        columns == earlier.columns && rows == earlier.rows && alternate == earlier.alternate
+            && tracksMouse == earlier.tracksMouse && frame.imageCount == 0 && earlier.frame.imageCount == 0
+    }
     func number(_ first: UInt64) { ms_number(handle, first) }
     var first: UInt64 { ms_first(handle) }
     var start: UInt64 { ms_start(handle) }
@@ -763,6 +768,10 @@ final class Terminal: Identifiable {
     /// scrolls it: one piece of output can hold several, and by the last alone it
     /// would seem to leap.
     @ObservationIgnored var onFrame: (() -> Void)?
+    /// Told as the computer sent the same screen anew, which has taken the place of the
+    /// one before: this phone had come behind what the program draws. A finger that has
+    /// its text goes on.
+    @ObservationIgnored var onAnew: ((_ before: Screen, _ next: Screen) -> Void)?
     private static let frameEnd = Data("\u{1b}[?2026l".utf8)
 
     private func take(_ bytes: Data, into live: Screen) {
@@ -777,6 +786,7 @@ final class Terminal: Identifiable {
     }
 
     private func publish() {
+        let before = resizingLiveStream ? live : nil
         if resizingLiveStream, let live, let next, live.columns == next.columns {
             next.restorePrompts(from: live)
         } else {
@@ -797,6 +807,7 @@ final class Terminal: Identifiable {
                 next?.place(selection, of: live)
             } else { nil }
         live = next
+        if let before, let live, live.repeats(before) { onAnew?(before, live) }
         readPasteMode(soon: false)
         let mouse = live?.tracksMouse == true
         if takesTaps != mouse { takesTaps = mouse }

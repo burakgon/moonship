@@ -259,6 +259,21 @@ final class GridPainter {
         hash ^= hash >> 29
     }
 
+    /// How many bytes at the end of this text, which goes to the right edge, are a
+    /// piece of a scroll bar: programs draw one with lines from top to bottom, with
+    /// blocks, and with an arrow at either end.
+    private static func bar(_ text: ArraySlice<UInt8>) -> Int {
+        if text.last == 0x7C { return 1 }
+        let sign = Array(text.suffix(3))
+        guard sign.count == 3, sign[0] == 0xE2 else { return 0 }
+        switch 0x2000 | UInt32(sign[1] & 0x3F) << 6 | UInt32(sign[2] & 0x3F) {
+        case 0x2502, 0x2503, 0x2506, 0x2507, 0x250A, 0x250B, 0x254E, 0x254F, 0x2551, 0x2575, 0x2577, 0x2579, 0x257B,
+            0x257D, 0x257F, 0x2580...0x259F, 0x25AE, 0x25AF, 0x25B2, 0x25BC:
+            return 3
+        default: return 0
+        }
+    }
+
     /// The rows of the grid, to be drawn one by one while the text glides.
     func rows(of screen: Screen) -> [DrawnRow] {
         let frame = screen.frame
@@ -288,13 +303,19 @@ final class GridPainter {
                     UInt64(run.underlineColor) | UInt64(run.attrs) << 32 | UInt64(run.underline) << 40
                         | UInt64(run.col) << 48)
                 let start = Int(run.offset)
-                let single = Int(run.length) == Int(run.columns)
-                for index in 0..<Int(run.length) {
+                let length = Int(run.length)
+                let single = length == Int(run.columns)
+                let atEdge = Int(run.col) + Int(run.columns) == Int(frame.columns)
+                let words = length - (atEdge ? Self.bar(text[start..<start + length]) : 0)
+                if words < length { Self.mix(&mark.bar, UInt64(run.fg)) }
+                for index in 0..<length {
                     let byte = UInt64(text[start + index])
                     Self.mix(&mark.look, byte)
                     // The same words are the same however they are colored, and
                     // wherever that divides them.
-                    if byte != 0x20, run.attrs & 32 == 0 {
+                    if index >= words {
+                        Self.mix(&mark.bar, byte)
+                    } else if byte != 0x20, run.attrs & 32 == 0 {
                         Self.mix(&mark.words, byte | UInt64(Int(run.col) + (single ? index : 0) + 1) << 8)
                     }
                 }

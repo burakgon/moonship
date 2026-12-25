@@ -266,6 +266,34 @@ struct ProgramScrollTests {
         }
     }
 
+    /// Three rows for each notch, as Pi: a scroll bar stands beside its text while the
+    /// wheel is turned, and half a second longer.
+    final class Barred: Program {
+        private lazy var target = top
+        private var asked = Double.infinity
+        private var bare = Double.infinity
+        override func wheel(_ notches: Int, at time: Double) {
+            target = max(0, min(count - view, target - notches * 3))
+            asked = min(asked, time + 0.006)
+        }
+        override var due: Double { min(asked, bare) }
+        override func draw() {
+            bare = asked <= bare ? asked + 0.5 : .infinity
+            asked = .infinity
+            top = target
+        }
+        override var grid: [Row] {
+            var rows = super.grid
+            guard bare < .infinity else { return rows }
+            let thumb = top * view / count
+            for row in 0..<view {
+                rows[row].words = rows[row].words.padding(toLength: 45, withPad: " ", startingAt: 0)
+                rows[row].words += (thumb...thumb + 2).contains(row) ? "┃" : "│"
+            }
+            return rows
+        }
+    }
+
     /// Each notch moves its mark, and its rows stay.
     final class Menu: Program {
         private var mark = 5
@@ -330,6 +358,8 @@ struct ProgramScrollTests {
         /// When the finger came down, and how far it went, in rows.
         var began = 0.0
         var pulled = 0.0
+        /// How many whole screens came.
+        var anew = 0
         /// How far the text went in all, and as the finger let it go.
         var way = 0.0
         var left = 0.0
@@ -339,7 +369,8 @@ struct ProgramScrollTests {
 
     @MainActor final class Stage {
         static let row: CGFloat = 18
-        let session: EngineTests.WheelSession
+        private static let modes = "\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006h"
+        private(set) var session: EngineTests.WheelSession
         let program: Program
         /// When the last drag was over.
         var time = 1.0
@@ -349,12 +380,29 @@ struct ProgramScrollTests {
         init(_ program: Program, app: String = "claude-code") throws {
             self.program = program
             let rows = program.view + 5
-            session = try .init(columns: 46, rows: UInt16(rows), height: CGFloat(rows) * Self.row)
+            session = try .init(columns: 46, rows: UInt16(rows), width: 480, height: CGFloat(rows) * Self.row)
             var facts = Facts(id: session.terminal.id)
             facts.app = app
             session.terminal.host?.facts[session.terminal.id] = facts
-            session.screen.feed(Data("\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006h".utf8))
+            feed(Self.modes)
             for piece in pieces(program.grid) { feed(piece) }
+        }
+
+        /// The computer sends the same screen anew, as the program has it by then: some
+        /// of what that drew never comes. Who has the one before is `told`.
+        func anew(_ grid: [Row], _ told: (_ next: Screen, _ place: Screen) -> Void) {
+            let place = session.screen
+            session.screen = Screen(place.columns, place.rows)
+            feed(Self.modes)
+            for piece in pieces(grid) { feed(piece) }
+            session.terminal.live = session.screen
+            told(session.screen, place)
+        }
+
+        /// Every notch is a report of its own: 64 is up, 65 down.
+        static func notches(_ packet: Data) -> Int {
+            let text = String(decoding: packet, as: UTF8.self)
+            return text.count { $0 == "M" } * (text.contains("<64;") ? 1 : -1)
         }
 
         /// What the program writes for a frame: in two pieces where it is `cut`.
@@ -375,6 +423,8 @@ struct ProgramScrollTests {
                 line += String(
                     decoding: grid.text[Int(run.offset)..<(Int(run.offset) + Int(run.length))], as: UTF8.self)
             }
+            // A scroll bar in the last column is none of them.
+            if line.count == grid.columns, let last = line.last, "│┃".contains(last) { line.removeLast() }
             return trimmed(line)
         }
 
@@ -402,22 +452,39 @@ struct ProgramScrollTests {
                 seen.wrong += 1
                 if seen.first.isEmpty { seen.first = what }
             }
-            guard let base = session.canvas.layer.sublayers?.last, let window = base.sublayers?.last,
-                let strip = window.sublayers?.first
+            guard let base = session.canvas.layer.sublayers?.last, let layers = base.sublayers, layers.count == 3,
+                let strip = layers[2].sublayers?.first
             else { return fault("nothing is shown") }
-            for (y, words) in cells(base.sublayers?.first) {
-                let row = Int((y / Self.row).rounded())
-                if y != CGFloat(row) * Self.row || band.contains(row) || words != Self.words(text.grid[row]) {
-                    return fault("“\(words)” of the program's own at \(y)")
+            let (standing, beside, window) = (layers[0], layers[1], layers[2])
+            /// The rows of the program's own screen, within the band or outside of it.
+            func stand(_ layer: CALayer?, inside: Bool) -> Bool {
+                for (y, words) in cells(layer) {
+                    let row = Int((y / Self.row).rounded())
+                    if y == CGFloat(row) * Self.row, band.contains(row) == inside, words == Self.words(text.grid[row]) {
+                        continue
+                    }
+                    fault("“\(words)” of the program's own at \(y)")
+                    return false
                 }
+                return true
             }
-            guard !band.isEmpty else { return }
-            if window.frame
-                != CGRect(
-                    x: 0, y: CGFloat(band.lowerBound) * Self.row, width: base.frame.width,
-                    height: CGFloat(band.count) * Self.row)
-            {
+            guard stand(standing, inside: false), !band.isEmpty else { return }
+            let cell = session.painter.cell
+            let wide = text.hasBar ? (45 * cell.width * Self.row / cell.height * 2).rounded() / 2 : base.frame.width
+            let (above, tall) = (CGFloat(band.lowerBound) * Self.row, CGFloat(band.count) * Self.row)
+            if window.frame != CGRect(x: 0, y: above, width: wide, height: tall) {
                 return fault("the window is \(window.frame)")
+            }
+            // A scroll bar stands beside the text, as the program shows it.
+            if text.hasBar {
+                let rest = CGRect(x: wide, y: above, width: base.frame.width - wide, height: tall)
+                let edge = beside.sublayers?.first
+                if beside.isHidden || beside.frame != rest || edge?.position != CGPoint(x: -wide, y: -above) {
+                    return fault("the scroll bar is at \(beside.frame)")
+                }
+                guard stand(edge, inside: true) else { return }
+            } else if !beside.isHidden {
+                return fault("there is a scroll bar")
             }
             var found = Set<Int>()
             for (y, words) in cells(strip) {
@@ -442,19 +509,25 @@ struct ProgramScrollTests {
 
     /// One drag, 60 frames a second, and `others` while its text still goes. `trip`
     /// is how long the way to the computer and back takes, and `cut` how often a frame
-    /// of the program comes in two pieces, so many seconds `apart`. It is over soon
-    /// after the last finger was `lifted`.
+    /// of the program comes in two pieces, so many seconds `apart`. So often as `behind`
+    /// says the phone does not come after one: nothing is sent to it for a while then,
+    /// and after that the whole screen. It is over soon after the last finger was
+    /// `lifted`.
     private func drag(
         _ finger: Finger, then others: [Finger] = [], _ stage: Stage, trip: Double, cut: Double = 0,
-        apart: ClosedRange<Double> = 0...0.012, memory: ProgramScroll.Memory? = nil, lifted: Double = 4.8
+        apart: ClosedRange<Double> = 0...0.012, behind: Double = 0, memory: ProgramScroll.Memory? = nil,
+        lifted: Double = 4.8
     ) throws -> Seen {
         let (program, session) = (stage.program, stage.session)
         session.terminal.host?.latency = trip * 1000
         let wheel = try #require(session.start(memory))
         var seen = Seen()
         var out = [(time: Double, notches: Int)]()
-        var back = [(time: Double, piece: String)]()
+        // What is on its way back: pieces of its output, and whole screens.
+        var back = [(time: Double, piece: String, whole: [Row]?)]()
         var dice = Dice(state: 11)
+        // Until when the phone is behind.
+        var deaf = Double.infinity
         var way = 0.0
         var place = wheel.place
         let begin = place
@@ -477,24 +550,34 @@ struct ProgramScrollTests {
             }
             if finger.seconds + down > seen.seconds { up = nil }
             let gone = seen.seconds - down
-            while let at = [out.first?.time ?? .infinity, program.due].min(), at <= time {
-                if let packet = out.first, packet.time <= program.due {
+            while let at = [out.first?.time ?? .infinity, program.due, deaf].min(), at <= time {
+                var comes = max(at + trip / 2, back.last?.time ?? 0)
+                if at == deaf {
+                    deaf = .infinity
+                    seen.anew += 1
+                    back.append((comes, "", program.grid))
+                } else if let packet = out.first, packet.time <= program.due {
                     program.wheel(packet.notches, at: packet.time)
                     out.removeFirst()
                 } else {
                     program.draw()
+                    if deaf == .infinity, behind > 0, dice.next() < behind { deaf = at + 0.05 + dice.next() * 0.4 }
+                    guard deaf == .infinity else { continue }
                     let grid = program.grid
-                    var comes = max(at + trip / 2, back.last?.time ?? 0)
                     for piece in stage.pieces(grid, cut: dice.next() < cut ? 1 + dice.next(grid.count - 1) : nil) {
-                        back.append((comes, piece))
+                        back.append((comes, piece, nil))
                         comes += apart.lowerBound + dice.next() * (apart.upperBound - apart.lowerBound)
                     }
                 }
             }
             while let next = back.first, next.time <= time {
-                stage.feed(next.piece)
                 back.removeFirst()
-                if program.says, !session.screen.synchronized { wheel.frameEnded(now: time) }
+                if let whole = next.whole {
+                    stage.anew(whole) { wheel.over($0, in: $1, now: time) }
+                    continue
+                }
+                stage.feed(next.piece)
+                if program.says, !stage.session.screen.synchronized { wheel.frameEnded(now: time) }
                 wheel.outputChanged(now: time)
             }
             let sign: Double = finger.turns.map { gone > $0 } == true ? -1 : 1
@@ -510,9 +593,7 @@ struct ProgramScrollTests {
             }
             let running = session.display(wheel, at: time)
             for packet in session.pipe.received {
-                // Every notch is a report of its own: 64 is up, 65 down.
-                let text = String(decoding: packet, as: UTF8.self)
-                let notches = text.count { $0 == "M" } * (text.contains("<64;") ? 1 : -1)
+                let notches = Stage.notches(packet)
                 out.append((time + trip / 2, notches))
                 seen.packets.append((time, notches))
             }
@@ -529,7 +610,14 @@ struct ProgramScrollTests {
                     #expect(abs(wheel.place - wheel.place.rounded()) < 0.006)
                 }
                 // What is on its way yet comes to the program's own screen.
-                for next in back { stage.feed(next.piece) }
+                if deaf < .infinity { back.append((deaf, "", program.grid)) }
+                for next in back {
+                    if let whole = next.whole {
+                        stage.anew(whole) { seen.memory?.over($0, in: $1) }
+                    } else {
+                        stage.feed(next.piece)
+                    }
+                }
                 break
             }
             seen.frames += 1
@@ -1007,6 +1095,96 @@ struct ProgramScrollTests {
                 memory = seen.memory
             }
         }
+    }
+
+    /// Over a line that is too narrow for all that the program draws the computer lets
+    /// go of some of it, and sends its screen anew. The text goes on under the finger,
+    /// and never goes back by itself.
+    @Test(arguments: 1...12, [0.012, 0.09, 0.18])
+    func aScreenThatComesAnewTakesNoTextAway(_ seed: Int, trip: Double) throws {
+        var dice = Dice(state: UInt64(seed) &* 9_176 &+ 9)
+        func finger() -> Finger {
+            let seconds = 0.1 + dice.next() * 0.7
+            let speed = [8.0, 25, 60, 120][dice.next(4)] * (dice.next(10) < 6 ? 1 : -1)
+            return Finger(
+                name: "", speed: speed, seconds: seconds, lets: dice.next(2) == 0,
+                turns: dice.next(3) == 0 ? seconds * 0.6 : nil, after: 0.05 + dice.next() * 0.6)
+        }
+        let claude = Claude(Self.conversation(700, seed: UInt64(seed)), view: 33, from: 300, seed: UInt64(seed))
+        let stage = try Stage(claude)
+        defer { stage.session.fleet.shutdown() }
+        var memory: ProgramScroll.Memory?
+        var anew = 0
+        for _ in 0..<3 {
+            let seen = try drag(
+                finger(), then: [finger(), finger()], stage, trip: trip, behind: 0.08, memory: memory, lifted: 9)
+            #expect(seen.wrong == 0, "\(seen.wrong) of \(seen.frames) frames: \(seen.first)")
+            #expect(seen.back < 1.1, "\(seen.back) rows back")
+            (memory, anew) = (seen.memory, anew + seen.anew)
+        }
+        #expect(anew > 0)
+        // One between two drags: the next knows at once what of it is text all the same.
+        stage.anew(claude.grid) { memory?.over($0, in: $1) }
+        let session = stage.session
+        #expect(session.start(memory)?.text.band != nil && session.start()?.text.band == nil)
+    }
+
+    /// Pi has a scroll bar beside its text while that goes, and a moment longer. Its rows
+    /// say the same with it and without, and it stands still.
+    @Test(arguments: Finger.all, [0.012, 0.09])
+    func aScrollBarIsNoPartOfTheText(_ finger: Finger, trip: Double) throws {
+        let pi = Barred(Self.conversation(700, seed: 5), view: 33)
+        pi.top -= 200
+        let stage = try Stage(pi, app: "pi")
+        defer { stage.session.fleet.shutdown() }
+        var back = finger
+        back.speed = -finger.speed
+        var memory: ProgramScroll.Memory?
+        for finger in [finger, back, finger] {
+            let seen = try drag(finger, stage, trip: trip, memory: memory)
+            #expect(seen.wrong == 0, "\(seen.wrong) of \(seen.frames) frames: \(seen.first)")
+            // It comes to rest on a row that the program can show, which goes three with
+            // each notch.
+            #expect(seen.back < 1.6, "\(seen.back) rows back")
+            memory = try #require(seen.memory)
+        }
+    }
+
+    /// Claude Code can be asked for rows and be silent for a while: the line stands
+    /// still, or it has no more that way. The next finger finds the text held for so
+    /// long, but a tap is the program's as soon as the text is at rest.
+    @Test func aLineThatIsSilentHoldsNoTapBack() throws {
+        let claude = Claude(Self.conversation(600, seed: 5), view: 33, from: 400)
+        let stage = try Stage(claude)
+        let session = stage.session
+        defer { session.fleet.shutdown() }
+        session.terminal.host?.latency = 20
+        let wheel = try #require(session.start(nil))
+        var (time, hears) = (1.0, true)
+        func goesOn() -> Bool {
+            time += 1.0 / 60
+            while hears, claude.due <= time {
+                claude.draw()
+                stage.feed(stage.pieces(claude.grid)[0])
+                wheel.frameEnded(now: time)
+                wheel.outputChanged(now: time)
+            }
+            let runs = session.display(wheel, at: time)
+            for packet in session.pipe.received { claude.wheel(Stage.notches(packet), at: time) }
+            session.pipe.received = []
+            return runs
+        }
+        for frame in 1...90 {
+            if frame == 60 { hears = false }
+            wheel.move(0.2 * Stage.row)
+            #expect(goesOn() && !wheel.isStill)
+        }
+        wheel.release(speed: 0, now: time)
+        let lifted = time
+        var still = Double.infinity
+        while goesOn(), time < lifted + 4 { if wheel.isStill { still = min(still, time - lifted) } }
+        #expect(still < 1.2, "\(still) s")
+        #expect((2.0...3.0).contains(time - lifted), "\(time - lifted) s")
     }
 
     @Test(arguments: Finger.all) func anyOtherProgramScrollsTheSameWay(_ finger: Finger) throws {
