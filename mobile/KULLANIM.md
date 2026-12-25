@@ -281,15 +281,17 @@ deposunda bekler. Değişiklik olmayan depolar üçten çoksa tek satırda durur
 **…** seçili deponun adımlarını, en sonda da hepsi için olanları tutar: **web
 ve server: 4 Dosyayı Commit Et…** ve **web ve server: Gönder**. Yazdığınız
 mesaj hepsine gider; boş bırakırsanız her biri kendi mesajını alır. İlk
-reddeden depo işi durdurur; düğmenin üstündeki satır hangilerinin gittiğini ve
-neden durduğunu söyler.
+reddeden depo işi durdurur; düğmenin üstündeki satır hangilerinin gittiğini,
+neden durduğunu ve sırası gelmeyenleri söyler. Birkaç deponun satırlarına
+yazdığınız notlar bir ajana tek mesajda gider.
 
 Her deponun kendi pull request’i vardır, listelerde “server #8” diye geçer;
 sayfası birlikte gittiği pull request’e götürür. Listedeki bir satır, önce
 bakılması gerekenin işaretini taşır. **Dosyalar**’ın en üstünde depolar durur,
 arama hepsinin içinde arar. Sohbette bir yanıtın altındaki düğme her birinde
-neyin değiştiğini sayar: “web ve server: 6 dosya”. Geri alınan bir mesaj,
-dosyaları ya hepsinde geri alır ya hiçbirinde.
+neyin değiştiğini sayar: “web ve server: 6 dosya”. **Neler Çalıştı** bir
+komutun hangi depoda çalıştığını yazar. Geri alınan bir mesaj, dosyaları ya
+hepsinde geri alır ya hiçbirinde.
 
 **Yeni Dal** dalı bunların birkaçında birden açar; her biri ötekilerin yanında
 kendi klasöründedir ve ajan hepsinde çalışır. **Depolar** için ona bir kez

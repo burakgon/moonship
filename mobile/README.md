@@ -266,14 +266,17 @@ than three without changes stand in one row, “5 more without changes”.
 **…** has the steps of the chosen one and, at its end, those for all of them:
 **Commit 4 Files in web and server…** and **Push web and server**. One message
 goes to each; left empty, each gets one of its own. The first that refuses
-ends it, and the line over the button says which went and why it stopped.
+ends it, and the line over the button says which went, why it stopped and
+which it did not come to. Notes you write on lines in several of them go to an
+agent in one message.
 
 Each repository has its own pull request, “server #8” in the lists, and its
 page leads to the one it goes with. A row of the list has the mark of the one
 that needs a look first. **Files** has the repositories at its top, and its
 search looks through all of them. In a chat the button under an answer counts
-what changed in each, “6 files in web and server”, and a message taken back
-takes the files back in all of them or in none.
+what changed in each, “6 files in web and server”, **What Ran** names the
+repository of a command, and a message taken back takes the files back in all
+of them or in none.
 
 **New Branch** makes the branch in several of them, each in a folder beside
 the others, and the agent works in all. Tap it once more for **Repositories**:
