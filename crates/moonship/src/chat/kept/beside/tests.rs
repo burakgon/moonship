@@ -1,6 +1,7 @@
 use super::*;
 use crate::chat::checkpoint::tests::{Lab, READING};
-use crate::chat::kept::{Record, path};
+use crate::chat::kept::{HOLD_REST, Record, hold, hold_within, path};
+use crate::patience::{PATIENCE, comes};
 
 /// A folder with agents at work in it, told as the Core tells of them.
 struct At {
@@ -32,6 +33,12 @@ impl At {
 
     fn rest(&self, terminal: u32, at: f64) -> Ask {
         Ask::Rests { terminal, at, agent: "codex".into(), session: self.session.clone(), open: None }
+    }
+
+    /// The files kept for a message to come, however long that takes on a busy
+    /// computer: a person's own message waits no longer than `HOLD_MOST`.
+    fn keeps_ahead(&self) {
+        hold_within("codex", &self.session, &self.lab.dir, PATIENCE);
     }
 
     fn record(&self) -> Record {
@@ -469,7 +476,7 @@ fn a_message_has_the_files_of_every_repository_kept_before_it() {
     project(&[&at.lab, &server, &gone]);
     std::fs::rename(gone.dir.join(".git"), gone.dir.join("git")).unwrap();
     rested();
-    crate::chat::kept::hold("codex", &at.session, &at.lab.dir);
+    at.keeps_ahead();
     let held = at.record().held;
     let folders: Vec<&str> = held.iter().map(|held| held.folder.as_str()).collect();
     assert_eq!(folders, [at.folder.folder.clone(), real(&server.dir).unwrap()]);
@@ -510,7 +517,7 @@ fn a_folder_with_no_repository_is_left_alone_and_one_too_large_says_so() {
 fn files_an_agent_waited_for_are_those_before_its_work_whenever_they_are_looked_at() {
     let mut at = At::new("kept-held");
     rested();
-    crate::chat::kept::hold("codex", &at.session, &at.lab.dir);
+    at.keeps_ahead();
     let held = at.record().held.pop().unwrap();
     assert_eq!((held.folder.as_str(), held.tree.as_str()), (at.folder.folder.as_str(), at.lab.git(&["rev-parse", "HEAD^{tree}"]).as_str()));
     // Saved by the person just before the message went, and then the first
@@ -533,7 +540,7 @@ fn files_an_agent_waited_for_are_those_before_its_work_whenever_they_are_looked_
 #[test]
 fn files_kept_for_another_message_are_not_taken_for_those_before_this_one() {
     let mut at = At::new("kept-held-else");
-    crate::chat::kept::hold("codex", &at.session, &at.lab.dir);
+    at.keeps_ahead();
     let held = at.record().held.pop().unwrap();
     at.lab.write("src/a.rs", "as it is now\n");
     let from = rested();
@@ -558,7 +565,6 @@ fn files_kept_for_another_message_are_not_taken_for_those_before_this_one() {
 /// too long no message waits for a while.
 #[test]
 fn a_message_waits_for_its_files_only_where_they_are_kept_and_never_long() {
-    use crate::chat::kept::{HOLD_REST, hold, hold_within};
     let at = At::new("kept-hold");
     let held = |at: &At| !at.record().held.is_empty();
     hold("codex", &at.session, at.lab.dir.parent().unwrap());
@@ -574,13 +580,14 @@ fn a_message_waits_for_its_files_only_where_they_are_kept_and_never_long() {
     hold_within("codex", &at.session, &at.lab.dir, Duration::ZERO);
     let rest = at.record().rest;
     assert!(rest >= before + HOLD_REST && rest <= now_ms() + HOLD_REST, "{rest}");
-    std::thread::sleep(Duration::from_millis(500));
+    // That look goes on, and is over before the next is asked for.
+    assert!(comes(|| held(&at)));
     change("codex", &at.session, |record| record.held = Vec::new()).unwrap();
     hold("codex", &at.session, &at.lab.dir);
     assert!(!held(&at) && at.record().rest == rest);
     // And again once that is over.
     change("codex", &at.session, |record| record.rest = now_ms() - 1.0).unwrap();
-    hold("codex", &at.session, &at.lab.dir);
+    at.keeps_ahead();
     assert!(held(&at));
 }
 
