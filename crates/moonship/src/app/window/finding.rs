@@ -396,7 +396,7 @@ impl Viewer {
 impl Viewer {
     /// Whether a computer Search listed answers now. Of one that is not its
     /// own the main window says it, where a choice of that leads.
-    fn answers(&self, computer: &str) -> bool {
+    pub(super) fn answers(&self, computer: &str) -> bool {
         if computer == self.connection.name() { !self.connection.stale() } else { !self.main() || self.fleet.ready_bars().any(|(name, _)| name == computer) }
     }
 

@@ -8,6 +8,7 @@ use crate::app::question::{Question, Tone, Words};
 use crate::app::sidebar::{parts::TabPlace, task_lines::TaskLine, Action, Group, Holds};
 use crate::app::windows::Reach;
 use crate::bridge::{self, Computer, Step};
+use crate::notifications::Read;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
@@ -107,13 +108,25 @@ pub(super) enum Then {
     Temp,
     /// The page of a folder of this computer that came from outside.
     Given(String),
+    /// A Terminal pressed while the way to its computer was being renewed, by
+    /// the number that the Keeper named here gave it; where another runs
+    /// there since, the workspace it was in. Shown `as_left`, what was over
+    /// it comes with it, as at a press on the row of its workspace.
+    Terminal { id: u32, keeper: String, workspace: Option<String>, as_left: bool },
+    /// What a notification tells of that was pressed then.
+    Told { notice: Box<Read>, keeper: String },
 }
 
 impl Then {
     /// Whether it leads to one of the projects: that is known once the
     /// computer has told them.
     fn asks_projects(&self) -> bool {
-        matches!(self, Then::StartIn(_) | Then::Resume(_) | Then::Work(_))
+        matches!(self, Then::StartIn(_) | Then::Resume(_) | Then::Work(_) | Then::Terminal { workspace: Some(_), .. } | Then::Told { .. })
+    }
+
+    /// Whether it waits for a computer that was connected as it was asked.
+    fn kept(&self) -> bool {
+        matches!(self, Then::Terminal { .. } | Then::Told { .. })
     }
 
     /// Whether it leads to the page of new work, or may.
@@ -160,6 +173,11 @@ impl Parked {
         self.told && !self.connection.stale()
     }
 
+    /// Whether it answered before and does not for the moment.
+    fn lost(&self) -> bool {
+        self.told && lost(&self.connection)
+    }
+
     /// Takes what its Core told. Whether that is of its tabs, where there is
     /// something new.
     fn take_told(&mut self, view: View) -> Option<bool> {
@@ -168,6 +186,12 @@ impl Parked {
         let listed = self.told && self.bar.sync_projects(&self.connection, view);
         (changed || listed).then_some(changed)
     }
+}
+
+/// Whether the way to a computer that was heard is broken, and the Keeper it
+/// leads to runs on as far as is known.
+fn lost(route: &Connection) -> bool {
+    route.stale() && !route.ended() && !route.retired()
 }
 
 // File systems, process checks and Unix listeners can stall. A slow
@@ -321,7 +345,7 @@ impl Fleet {
     }
 
     pub(super) fn waiting(&self) -> usize {
-        self.others.values().filter(|p| p.ready()).map(|p| p.bar.waiting()).sum()
+        self.others.iter().filter(|(name, p)| self.listed(name, p)).map(|(_, p)| p.bar.waiting()).sum()
     }
 
     fn ready(&self, name: &str) -> bool {
@@ -331,6 +355,13 @@ impl Fleet {
     /// Whether a saved computer is one to connect to, or to disconnect.
     pub(super) fn connected(&self, name: &str) -> Option<bool> {
         self.hosts.iter().find(|host| host.name == name).map(|host| host.state != "offline")
+    }
+
+    /// Whether a way to a computer that breaks is renewed by itself: it is
+    /// connected, and nobody has that ended just now.
+    fn renews(&self, name: &str) -> bool {
+        let ends = self.jobs.get(name).is_some_and(|job| matches!(job.doing, Doing::Disconnect | Doing::Remove));
+        !ends && (name == "local" || self.connected(name) == Some(true))
     }
 
     /// Whether what is lost of the computer in front, or of the one of a
@@ -653,10 +684,18 @@ impl Fleet {
         dirty
     }
 
+    /// Whether the rows of a computer that is not in front are in the list.
+    /// Those of one whose way breaks stay for as long as a press on them is
+    /// kept for it: most ways are renewed by then, and what stands under them
+    /// does not jump up and down.
+    fn listed(&self, name: &str, parked: &Parked) -> bool {
+        parked.ready() || parked.lost() && !parked.connection.stale_for(VISIT) && self.renews(name)
+    }
+
     /// Every computer's heading and rows, this one first. The one in front
     /// fills in its own rows.
     pub(super) fn groups(&self, active: &Connection) -> Vec<Group> {
-        let group = |name: &str, status: &str, detail: &str| match self.others.get(name).filter(|p| p.ready()) {
+        let group = |name: &str, status: &str, detail: &str| match self.others.get(name).filter(|p| self.listed(name, p)) {
             Some(parked) => parked.bar.group(name, status, detail),
             None => Group { name: name.into(), status: status.into(), detail: detail.into(), ..Group::local() },
         };
@@ -1075,6 +1114,10 @@ impl Viewer {
             if Instant::now() > until {
                 self.fleet.after = None;
                 self.opening_failed(view, "Connection timed out · input paused");
+            } else if then.kept() && !self.answers(&name) && !self.fleet.jobs.contains_key(&name) && !self.fleet.renews(&name) {
+                // The way was given up, or somebody disconnected it.
+                self.fleet.after = None;
+                self.opening_failed(view, "Could not connect · input paused");
             } else if !untold && !self.fleet.jobs.contains_key(&name) && self.activate(view, &name, None) && !self.awaits_projects(&then) {
                 self.fleet.after = None;
                 self.once_there(view, then);
@@ -1091,7 +1134,7 @@ impl Viewer {
     }
 
     /// The agent that waits first of all that do, on every computer that
-    /// answers here.
+    /// answers here or comes back.
     pub(super) fn waits_first(&self) -> Option<(Connection, u32)> {
         let next = |route: &Connection, bar: &Bar| {
             let id = bar.attention().first().copied()?;
@@ -1105,7 +1148,7 @@ impl Viewer {
         let others = std::iter::once("local")
             .chain(self.fleet.hosts.iter().map(|h| h.name.as_str()))
             .filter_map(|name| {
-                let p = self.fleet.others.get(name).filter(|p| p.ready())?;
+                let p = self.fleet.others.get(name).filter(|p| self.fleet.listed(name, p))?;
                 next(&p.connection, &p.bar)
             });
         current.into_iter().chain(others).min_by_key(|e| e.0).map(|(_, route, id)| (route, id))
@@ -1121,7 +1164,7 @@ impl Viewer {
     }
 
     pub(super) fn visit_terminal(&mut self, view: View, route: &Connection, id: u32) {
-        if self.machine_blocked() || route.stale() {
+        if self.machine_blocked() || route.stale() && self.bar_at(route).is_none() {
             return;
         }
         if let Some(there) = self.window_with(route.name(), id) {
@@ -1129,6 +1172,10 @@ impl Viewer {
                 let route = there.connection.clone();
                 there.visit_terminal(view, &route, id);
             });
+        }
+        if route.stale() {
+            self.show_once_there(view, route.name(), id, false);
+            return;
         }
         self.page_gives_way(view);
         if self.connection.same(route) {
@@ -1342,6 +1389,8 @@ impl Viewer {
             Action::Open { computer, terminal: Some(id), .. } => {
                 if self.show_on(view, &computer, id) {
                     self.restore_workspace(view, id);
+                } else {
+                    self.show_once_there(view, &computer, id, true);
                 }
             }
             Action::Open { computer, workspace, terminal: None } => self.visit_saved(view, &computer, &workspace),
@@ -1352,7 +1401,9 @@ impl Viewer {
                 }
             }
             Action::Agent { computer, terminal } | Action::Helper { computer, terminal } => {
-                self.show_on(view, &computer, terminal);
+                if !self.show_on(view, &computer, terminal) {
+                    self.show_once_there(view, &computer, terminal, false);
+                }
             }
             Action::Starting(id) => self.open_start(view, id),
             Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu => {}
@@ -1370,6 +1421,48 @@ impl Viewer {
             return there;
         }
         self.activate(view, computer, Some(id))
+    }
+
+    /// Whether a computer that does not answer for the moment does so again
+    /// by itself: the way to it is being renewed, as after a change of the
+    /// network. The main window looks after the ways.
+    fn comes_back(&self, computer: &str) -> bool {
+        let away = match computer == self.connection.name() {
+            true => self.told && lost(&self.connection),
+            false => self.fleet.others.get(computer).is_some_and(Parked::lost),
+        };
+        self.main() && away && self.fleet.renews(computer)
+    }
+
+    /// Shows a Terminal of a computer that comes back, once it is there. A
+    /// press on it counts as one on a computer that is yet to be connected:
+    /// the window says meanwhile that it connects, and whatever is pressed
+    /// next takes it back.
+    fn show_once_there(&mut self, view: View, computer: &str, id: u32, as_left: bool) {
+        let Some((route, bar)) = self.route_of(computer).zip(self.list_named(computer)).filter(|_| self.comes_back(computer)) else { return };
+        let workspace = bar.workspace_of(id).map(|ws| ws.id.clone());
+        self.go_to_computer(view, computer.to_owned(), Then::Terminal { id, keeper: route.numbered_by(), workspace, as_left });
+    }
+
+    /// Goes to what a notification of a computer tells of, which was pressed
+    /// outside the window: once that answers, where it comes back.
+    pub(super) fn go_to_told(&mut self, view: View, computer: &str, notice: &Read) {
+        if self.machine_blocked() {
+            return;
+        }
+        if self.go_to(view, computer) {
+            self.go_to_notice(view, notice);
+        } else {
+            self.told_once_there(view, computer, notice);
+        }
+    }
+
+    /// Goes to what a notification of a computer that comes back tells of,
+    /// once it is there. Whether it is one.
+    pub(super) fn told_once_there(&mut self, view: View, computer: &str, notice: &Read) -> bool {
+        let Some(route) = self.route_of(computer).filter(|_| self.comes_back(computer)) else { return false };
+        self.go_to_computer(view, computer.to_owned(), Then::Told { notice: Box::new(notice.clone()), keeper: route.numbered_by() });
+        true
     }
 
     /// Shows a computer that is connected.
@@ -1420,7 +1513,7 @@ impl Viewer {
         if there && !self.awaits_projects(&then) {
             return self.once_there(view, then);
         }
-        if !there && (name == "local" || self.fleet.connected(&name) == Some(false)) {
+        if !there && !then.kept() && (name == "local" || self.fleet.connected(&name) == Some(false)) {
             self.fleet.run(view, name.clone(), Doing::Connect);
         }
         self.fleet.due = None;
@@ -1435,6 +1528,11 @@ impl Viewer {
         then.asks_projects() && self.bar.as_ref().is_some_and(|bar| bar.projects.untold())
     }
 
+    /// Whether the Terminals in front have their numbers from this Keeper.
+    fn numbers_of(&self, keeper: &str) -> bool {
+        self.connection.numbered_by() == keeper
+    }
+
     fn once_there(&mut self, view: View, then: Then) {
         match then {
             Then::Show => {}
@@ -1446,6 +1544,25 @@ impl Viewer {
             Then::AddProject => self.open_projects(view, crate::app::projects_page::Pick::Add, None),
             Then::Temp => self.new_temp_project(view),
             Then::Given(folder) => self.open_folder(view, &folder),
+            Then::Terminal { id, keeper, workspace, as_left } => {
+                let there = self.numbers_of(&keeper) && self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id));
+                match workspace {
+                    _ if there => {
+                        self.look_at(view, id);
+                        if as_left {
+                            self.restore_workspace(view, id);
+                        }
+                    }
+                    Some(workspace) => self.resume_workspace(view, &workspace),
+                    None => {}
+                }
+            }
+            Then::Told { mut notice, keeper } => {
+                if !self.numbers_of(&keeper) {
+                    notice.terminal = 0;
+                }
+                self.go_to_notice(view, &notice);
+            }
         }
         self.arrived();
     }

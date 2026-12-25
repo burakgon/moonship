@@ -193,6 +193,196 @@ fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
     works_in(&mut app, &pair, "studio.Atlas", "2", "-again");
 }
 
+/// Breaks the way to studio, which nobody disconnected, and holds the next
+/// one up until the file told here is there. Returns once the window knows.
+#[track_caller]
+fn cut_off(app: &mut App, pair: &Pair) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let (ssh, next, gate) = (pair.here.0.join("ssh"), pair.here.0.join("ssh.next"), pair.here.0.join("proceed"));
+    let waits = format!("until test -f '{}'; do sleep 0.02; done\nexec /usr/bin", gate.display());
+    std::fs::write(&next, std::fs::read_to_string(&ssh).unwrap().replace("exec /usr/bin", &waits)).unwrap();
+    std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::stand_ins::ready_to_run(&next);
+    std::fs::rename(next, ssh).unwrap();
+    pause_bridge(pair).disconnect();
+    until(|| heading(app).contains(" retrying "));
+    gate
+}
+
+/// What the heading of studio tells, after its place.
+fn heading(app: &mut App) -> String {
+    let scene = app.scene();
+    scene.lines().find_map(|line| line.strip_prefix("computer studio ")).map(|line| format!(" {} ", line.splitn(5, ' ').nth(4).unwrap())).unwrap_or_default()
+}
+
+/// A press while the way to a computer is renewed did nothing and said
+/// nothing, and a moment later its rows were gone from under the pointer.
+#[test]
+fn a_press_on_a_row_of_a_computer_whose_way_is_being_renewed_goes_there_once_it_answers() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    let agent = agent_in(&pair.there, "Orbit", &[("blocked:kind=question", "Which port?", "Fix the list")]);
+    let row = format!("agent studio.{agent}");
+    until(|| app.scene().contains(&format!("\n{row} ")) && app.ask("badge").trim() == "ok 1");
+    // By its number, by the key that leads to who waits, and by the row of
+    // that agent.
+    for (way, id) in [("number", "1"), ("waiting", agent.as_str()), ("agent", agent.as_str())] {
+        app.back_to("local.Atlas");
+        works_in(&mut app, &pair, "local.Atlas", "2", "here");
+        // Its rows stay where they were, and what waits there is counted.
+        let before = (rows(&mut app), app.ask("badge"));
+        let gate = cut_off(&mut app, &pair);
+        assert_eq!((rows(&mut app), app.ask("badge")), before);
+        match way {
+            "number" => drop(app.ask("command 29")),
+            "agent" => app.click(&row),
+            _ => drop(app.ask("show-waiting-agent")),
+        }
+        see(&mut app, " Connecting to studio…\n");
+        assert!(app.scene().contains("active-computer local "), "{way}: {}", app.scene());
+        std::fs::write(&gate, []).unwrap();
+        see(&mut app, "active-computer studio ");
+        until(|| app.scene().contains(&format!("\npane {id} ")) && !app.scene().contains("\nopening "));
+        until(|| heading(&mut app).contains(" online "));
+        std::fs::remove_file(gate).unwrap();
+        // The next cut is that of the way there is now.
+        let journal = pair.here.0.join("connections");
+        let ways = std::fs::read_to_string(&journal).unwrap();
+        std::fs::write(journal, format!("{}\n", ways.lines().last().unwrap())).unwrap();
+    }
+}
+
+/// The first thing pressed once a laptop wakes is often what the system tells
+/// of an agent there, or of a row: the window came forward and showed nothing.
+#[test]
+fn a_notification_pressed_while_the_way_to_its_computer_is_being_renewed_leads_there_once_it_answers() {
+    for asks in [true, false] {
+        let pair = Pair::new();
+        let there = terminal_in(&pair.there, "Orbit", "Shell");
+        let agent = agent_in(&pair.there, "Orbit", &[("working", "Reading", "Fix the list"), ("blocked:kind=question", "Which port?", "Fix the list")]);
+        // What is in front there is none of the two.
+        let front = terminal_in(&pair.there, "Atlas", "Front");
+        pair.there.ok(&["focus", &front]);
+        let beside = terminal_in(&pair.here, "Atlas", "Notes");
+        let mut app = super::own_window::main_window(&pair.here, &beside);
+        app.ask("notify-auth granted");
+        until(|| app.row("studio.Atlas").is_some());
+        app.back_to("studio.Atlas");
+        see(&mut app, "active-computer studio ");
+        see(&mut app, &format!("\npane {front} "));
+        app.ask("focus out");
+        // An agent asks there, or its computer tells something of a Terminal.
+        let (said, id) = if asks { ("Which port?", &agent) } else { ("Built in 4 s", &there) };
+        if asks {
+            pair.there.ok(&["write", &agent, "\r"]);
+        } else {
+            let row = super::own_window::listed(&pair.there, "Orbit", "id");
+            pair.there.ok(&["list", "notify", "checks", "Built", said, &row, &there, "", "built"]);
+        }
+        until(|| app.ask("notifications").contains(said));
+        let posted = app.ask("notifications").trim_start_matches("ok ").replace("\\n", "\n");
+        let token = posted.lines().find(|line| line.contains(said)).and_then(|line| line.split('\t').nth(1)).unwrap().to_owned();
+        app.ask("focus in");
+        app.back_to("local.Atlas");
+        works_in(&mut app, &pair, "local.Atlas", &beside, "here");
+        let gate = cut_off(&mut app, &pair);
+        app.ask(&format!("notify-click {token}"));
+        see(&mut app, " Connecting to studio…\n");
+        std::fs::write(gate, []).unwrap();
+        see(&mut app, "active-computer studio ");
+        see(&mut app, &format!("\npane {id} "));
+        until(|| !app.scene().contains("\nopening "));
+    }
+}
+
+/// The same on the computer in front: another row of it, or what its bell
+/// tells of another.
+#[test]
+fn a_press_counts_as_well_while_the_computer_in_front_is_the_one_that_comes_back() {
+    for bell in [false, true] {
+        let pair = Pair::new();
+        let mut app = both(&pair);
+        app.back_to("studio.Atlas");
+        works_in(&mut app, &pair, "studio.Atlas", "2", "before");
+        if bell {
+            let row = super::own_window::listed(&pair.there, "Orbit", "id");
+            pair.there.ok(&["list", "notify", "checks", "Built", "Built in 4 s", &row, "1", "", "built"]);
+            until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
+        }
+        let gate = cut_off(&mut app, &pair);
+        if bell {
+            app.click("button bell");
+            see(&mut app, "\nbell-row 0 ");
+            app.click("bell-row 0");
+        } else {
+            app.back_to("studio.Orbit");
+        }
+        see(&mut app, " Connecting to studio…\n");
+        std::fs::write(gate, []).unwrap();
+        works_in(&mut app, &pair, "studio.Orbit", "1", "after");
+        assert!(!app.scene().contains("\nopening "), "{}", app.scene());
+    }
+}
+
+#[test]
+fn a_press_kept_for_a_computer_is_taken_back_by_the_next_and_by_escape() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.back_to("local.Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "2", "here");
+    let gate = cut_off(&mut app, &pair);
+    app.back_to("studio.Orbit");
+    see(&mut app, " Connecting to studio…\n");
+    app.back_to("local.Orbit");
+    works_in(&mut app, &pair, "local.Orbit", "1", "instead");
+    assert!(!app.scene().contains("\nopening "), "{}", app.scene());
+    app.back_to("studio.Orbit");
+    see(&mut app, " Connecting to studio…\n");
+    send_key(&mut app, 0x35, 0);
+    assert!(!app.scene().contains("\nopening "), "{}", app.scene());
+    // The computer that answers again changes nothing of that.
+    std::fs::write(gate, []).unwrap();
+    until(|| heading(&mut app).contains(" online "));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    works_in(&mut app, &pair, "local.Orbit", "1", "still-here");
+}
+
+/// One that is given up is no longer waited for: its heading says so, as of
+/// any that is not connected.
+#[test]
+fn a_press_kept_for_a_computer_that_is_disconnected_meanwhile_says_so() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.back_to("local.Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "2", "here");
+    let _gate = cut_off(&mut app, &pair);
+    app.back_to("studio.Orbit");
+    see(&mut app, " Connecting to studio…\n");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    see(&mut app, " Could not connect · input paused\n");
+    assert!(offline(&mut app));
+    assert_eq!(rows(&mut app), ["local.Orbit", "local.Atlas"]);
+    send_key(&mut app, 0x35, 0);
+    works_in(&mut app, &pair, "local.Atlas", "2", "still-here");
+}
+
+/// Under another Keeper the number a row had is another Terminal's.
+#[test]
+fn a_press_kept_for_a_computer_that_began_anew_goes_to_the_workspace_and_not_to_the_number() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.back_to("local.Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "2", "here");
+    let gate = cut_off(&mut app, &pair);
+    app.back_to("studio.Orbit");
+    see(&mut app, " Connecting to studio…\n");
+    super::keeper_ended::goes_down(&pair.there);
+    assert_eq!(terminal_in(&pair.there, "Atlas", "Another shell"), "1");
+    std::fs::write(gate, []).unwrap();
+    see(&mut app, "active-computer studio ");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+}
+
 #[test]
 fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
     let pair = Pair::new();

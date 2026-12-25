@@ -913,8 +913,14 @@ impl Viewer {
             let computer = self.connection.name().to_owned();
             return self.lead(view, there, &computer, move |there, view| there.press_notice(view, notice));
         }
-        // Its page, if it has one on the web, opens as every link.
-        if !self.go_to_notice(view, &notice) && web_link(&notice.link) {
+        // Its page, if it has one on the web, opens as every link. All else
+        // is on its computer.
+        let web = web_link(&notice.link);
+        let front = self.connection.name().to_owned();
+        if (!web || crate::app::pull_marks::at(&notice.link).is_some()) && self.told_once_there(view, &front, &notice) {
+            return;
+        }
+        if !self.go_to_notice(view, &notice) && web {
             self.open_link(view, None, &notice.link);
         }
     }
@@ -980,9 +986,7 @@ impl Viewer {
     /// computer; whether it is one of these.
     pub(super) fn go_to_shown(&mut self, view: View, number: u32) -> bool {
         let Some((computer, notice)) = self.tidying.told_as(number).map(|(computer, notice)| (computer.to_owned(), notice.clone())) else { return false };
-        if !self.machine_blocked() && self.go_to(view, &computer) {
-            self.go_to_notice(view, &notice);
-        }
+        self.go_to_told(view, &computer, &notice);
         true
     }
 

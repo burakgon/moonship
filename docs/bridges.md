@@ -76,6 +76,12 @@ grey. Moonship connects again by itself, or with the **Connect** button at
 the foot of the screen. Nothing you type in between is sent. If a command was
 on its way when it broke, look whether it ran before you repeat it.
 
+The rows of another computer stay in the list for 20 seconds after its
+connection breaks, while Moonship connects again. Press one, or a notification
+from there, and it opens as soon as that computer answers: until then the window
+says that it is connecting. The next thing you press takes that back. If it does
+not answer in that time, the rows go until it is back.
+
 A Mac keeps its connections when you quit Moonship, and also when you log out.
 But once you have logged out, ssh no longer knows your account there. When you
 log in again and open Moonship, it connects those computers again by itself,

@@ -100,9 +100,7 @@ impl Viewer {
                 }
                 Word::Told(computer, notice) => {
                     self.asked_for(view);
-                    if !self.machine_blocked() && self.go_to(view, &computer) {
-                        self.go_to_notice(view, &notice);
-                    }
+                    self.go_to_told(view, &computer, &notice);
                 }
                 Word::Settings => {
                     self.apply(view, windows::settings());
