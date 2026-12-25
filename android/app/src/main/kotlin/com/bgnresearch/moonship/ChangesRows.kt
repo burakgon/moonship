@@ -382,8 +382,9 @@ internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settli
                 outcome()
             }
         }
+        // Under each other the finger's room keeps them apart, but for the largest text, which fills it.
         if (ways.isNotEmpty()) FlowRow(Modifier.padding(start = ChangesRow.words, end = Measure.margin, bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(Measure.gap), verticalArrangement = Arrangement.spacedBy(Measure.gap)) {
+            horizontalArrangement = Arrangement.spacedBy(Measure.gap), verticalArrangement = Arrangement.spacedBy(if (largeText) Measure.gap else 0.dp)) {
             for ((words, how) in ways) SideWay(words, "settle-$how-$tag", enabled && !settling) { settle(how) }
         }
     }
