@@ -1519,7 +1519,7 @@ fn the_letters_in_the_tree_follow_what_happens_in_the_workspace() {
 }
 
 /// What the card for a pull request says of itself, a line each.
-fn request(app: &mut App) -> Vec<String> {
+pub(super) fn request(app: &mut App) -> Vec<String> {
     let scene = app.scene();
     scene.lines().filter_map(|line| line.strip_prefix("request ")).map(|line| {
         let words: Vec<_> = line.split(' ').collect();

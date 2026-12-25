@@ -64,6 +64,12 @@ impl Both {
         Self { app, host, web, server }
     }
 
+    /// Takes server out of the project, or puts it in, as from elsewhere.
+    fn server_is(&self, what: &str) {
+        let [web, server] = [&self.web, &self.server].map(|folder| folder.to_str().unwrap());
+        self.host.ok(&["projects", "repositories", web, what, server]);
+    }
+
     /// A line of the panel, as it says itself.
     #[track_caller]
     fn says(&mut self, line: &str) {
@@ -206,23 +212,25 @@ impl Both {
     /// request, and notes.txt, typed in and in front: what that says.
     #[track_caller]
     pub(super) fn with_words_in_server() -> (Self, String) {
-        let mut both = Self::with(|host, web, server| {
-            at_github(host, web, server);
-            std::fs::write(server.join("notes.txt"), "new\n").unwrap();
-        });
-        both.is_chosen("server");
-        both.write_message("Keep the login");
+        Self::with(with_one_file).words_in_server()
+    }
+
+    /// The same where that pull request and that file are there.
+    #[track_caller]
+    fn words_in_server(mut self) -> (Self, String) {
+        self.is_chosen("server");
+        self.write_message("Keep the login");
         std::thread::sleep(std::time::Duration::from_millis(600));
-        both.app.click("ship pull");
-        see(&mut both.app, "\npr tab-conversation ");
-        both.app.click("pr tab-conversation");
-        see(&mut both.app, "\npr reply-0 ");
-        both.app.click("pr reply-0");
-        both.app.ask("paste Because of the rows.");
-        see(&mut both.app, " text Because of the rows.\n");
-        let typed = both.typed_in_notes();
-        assert_eq!((labels(&mut both.app), pull_tabs(&mut both.app)), (vec!["notes.txt".to_owned()], vec!["back server #8 Keep the login".to_owned()]));
-        (both, typed)
+        self.app.click("ship pull");
+        see(&mut self.app, "\npr tab-conversation ");
+        self.app.click("pr tab-conversation");
+        see(&mut self.app, "\npr reply-0 ");
+        self.app.click("pr reply-0");
+        self.app.ask("paste Because of the rows.");
+        see(&mut self.app, " text Because of the rows.\n");
+        let typed = self.typed_in_notes();
+        assert_eq!((labels(&mut self.app), pull_tabs(&mut self.app)), (vec!["notes.txt".to_owned()], vec!["back server #8 Keep the login".to_owned()]));
+        (self, typed)
     }
 
     /// Opens notes.txt of server, which is chosen, and types in it: what the
@@ -319,6 +327,24 @@ fn pull_of(host: &Client, folder: &Path, name: &str, number: u64, title: &str, c
     let note = host.0.join(format!("state/restore.projects.{}.pull", &list[at - 32..at]));
     std::fs::write(&note, format!(r#"{{"version":1,"repo":"acme/{name}","branch":"topic","number":{number},"title":"{title}","url":"https://github.com/acme/{name}/pull/{number}","state":"open","checks":"{checks}","failed":[],"conflict":false,"review":"","open":0,"head":"abc","said":[],"seen":1,"watch":false,"told":[],"event":1,"what":"","news":"","streak":0}}"#)).unwrap();
     std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// Each with its pull request, and a new file in server.
+fn with_one_file(host: &Client, web: &Path, server: &Path) {
+    at_github(host, web, server);
+    std::fs::write(server.join("notes.txt"), "new\n").unwrap();
+}
+
+/// Nobody opened a pull request yet for what server has on its branch.
+fn nothing_open_for_server(host: &Client) {
+    let reply = host.0.join("server.reply");
+    let told = std::fs::read_to_string(&reply).unwrap();
+    let (before, open) = told.split_once(r#""pullRequests":{"nodes":["#).unwrap();
+    let (_, after) = open.split_once(r#"],"pageInfo""#).unwrap();
+    std::fs::write(&reply, format!(r#"{before}"pullRequests":{{"nodes":[],"pageInfo"{after}"#)).unwrap();
+    let mut notes = std::fs::read_dir(host.0.join("state")).unwrap().map(|note| note.unwrap().path());
+    let of_server = |note: &PathBuf| note.extension().is_some_and(|of| of == "pull") && std::fs::read_to_string(note).unwrap().contains("acme/server");
+    std::fs::remove_file(notes.find(of_server).unwrap()).unwrap();
 }
 
 /// The names on the tabs of files, from the left.
@@ -1588,6 +1614,98 @@ fn a_repository_is_taken_out_with_what_is_open_of_it_in_another_window() {
         see(app, "\nfiles-lines ");
         assert_eq!(super::along::text(app), typed);
     });
+}
+
+/// What is open of a repository that is out goes along with its project, as a
+/// window of its own opens for that and as it closes: a file and a reply have
+/// their tabs there once the repository is back, with what was written.
+#[test]
+fn what_is_open_of_a_repository_that_is_out_goes_along_with_its_project() {
+    let (mut both, typed) = Both::with_words_in_server();
+    terminal_in(&both.host, "Atlas", "Notes");
+    let nothing_of_it = |app: &mut App| labels(app).is_empty() && pull_tabs(app).is_empty();
+    let is_back = |both: &mut Both| {
+        until(|| labels(&mut both.app) == ["notes.txt"] && pull_tabs(&mut both.app) == ["back server #8 Keep the login"]);
+        both.is_chosen("server");
+        until(|| both.message().contains("Keep the login"));
+        both.app.click("pull-tab pull1");
+        see(&mut both.app, " text Because of the rows.\n");
+        both.app.click("file-tab server/notes.txt");
+        see(&mut both.app, "\nfiles-lines ");
+        assert_eq!(super::along::text(&mut both.app), typed);
+    };
+    both.server_is("remove");
+    until(|| nothing_of_it(&mut both.app));
+    let own = own_window::open(&mut both.app, &own_window::project(&both.host, "web"));
+    both.server_is("add");
+    let main = std::mem::replace(&mut both.app.window, own);
+    is_back(&mut both);
+    assert!(own_window::within(&mut both.app, main, nothing_of_it));
+    // The same way back to the main window, which did not see it taken out
+    // this time.
+    both.server_is("remove");
+    until(|| nothing_of_it(&mut both.app));
+    assert_eq!(both.app.ask("quit").trim(), "ok");
+    both.app.window = main;
+    until(|| own_window::numbers(&mut both.app) == [main]);
+    both.server_is("add");
+    both.host.ok(&["focus", "1"]);
+    is_back(&mut both);
+}
+
+/// The same of what is written for a pull request that is not open yet.
+#[test]
+fn a_pull_request_begun_in_a_repository_that_is_out_goes_along_with_its_project() {
+    let mut both = Both::with(|host, web, server| {
+        at_github(host, web, server);
+        nothing_open_for_server(host);
+        terminal_in(host, "Atlas", "Notes");
+    });
+    let card = |both: &mut Both| {
+        both.app.click("ship-repository 1");
+        both.is_chosen("server");
+        both.press("Open Pull Request in server…");
+        see(&mut both.app, " focus text Keep the login");
+        super::shipping::request(&mut both.app)
+    };
+    let begun = "title focus text Keep the login open".to_owned();
+    card(&mut both);
+    both.app.ask("commit  open");
+    let says = super::shipping::request(&mut both.app);
+    assert!(says.contains(&begun), "{says:?}");
+    press(&mut both.app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !both.app.scene().contains("\nrequest "));
+    let gone = |app: &mut App| !panel_of(app).iter().any(|line| line.starts_with("repository 1 "));
+    both.server_is("remove");
+    until(|| gone(&mut both.app));
+    let own = own_window::open(&mut both.app, &own_window::project(&both.host, "web"));
+    both.server_is("add");
+    both.app.window = own;
+    both.app.ask("focus in");
+    let says = card(&mut both);
+    assert!(says.contains(&begun), "{says:?}");
+}
+
+/// A window goes over to the next background program of its computer, whose
+/// list of projects does not say what was taken out before: what is open of
+/// that waits all the same.
+#[test]
+fn what_is_written_for_a_repository_that_is_out_outlives_the_background_program() {
+    let (mut both, typed) = Both::with_words_in_server();
+    both.server_is("remove");
+    until(|| labels(&mut both.app).is_empty() && pull_tabs(&mut both.app).is_empty());
+    super::keeper_ended::kill_keeper(&both.host);
+    see(&mut both.app, "\nended card ");
+    both.app.click("ended ok");
+    until(|| !both.app.scene().contains("\nended card ") && both.app.row("local.web").is_some_and(|row| row.terminal != "0"));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    both.server_is("add");
+    until(|| labels(&mut both.app) == ["notes.txt"] && pull_tabs(&mut both.app) == ["back server #8 Keep the login"]);
+    both.app.click("pull-tab pull1");
+    see(&mut both.app, " text Because of the rows.\n");
+    both.app.click("file-tab server/notes.txt");
+    see(&mut both.app, "\nfiles-lines ");
+    assert_eq!(super::along::text(&mut both.app), typed);
 }
 
 /// A repository that was taken out can be a project by itself: a file of it

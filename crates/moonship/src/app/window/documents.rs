@@ -429,7 +429,7 @@ impl Viewer {
             }
             review
         }));
-        self.pull_pages.splice(0..0, pages);
+        PullPage::join(&mut self.pull_pages, pages);
         self.recent_files.join(recent);
         if here {
             self.editors.set_behind(behind);

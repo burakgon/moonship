@@ -37,6 +37,14 @@ pub struct Repository {
     pub missing: bool,
 }
 
+/// A repository that was taken out of a project which is there still.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Out {
+    pub id: String,
+    /// The row it was one of, by the id of that.
+    row: String,
+}
+
 impl Repository {
     /// Words for an agent about this one: it may have started in another, or
     /// above it. As its computer says it of what it hands over itself.
@@ -205,19 +213,29 @@ impl Projects {
     /// the list from now on, and which are back.
     pub(super) fn note_taken_out(&mut self, rows: &[Workspace]) {
         let there = |id: &str| rows.iter().any(|row| row.holds(id));
-        self.out.retain(|id| !there(id));
+        self.out.retain(|out| !there(&out.id));
         let stay = self.workspaces.iter().filter(|ws| rows.iter().any(|row| row.id == ws.id));
-        for one in stay.flat_map(|ws| &ws.repositories).filter(|one| !there(&one.id)) {
-            if !self.out.contains(&one.id) {
-                self.out.push(one.id.clone());
-            }
-        }
+        let gone = stay.flat_map(|ws| ws.repositories.iter().filter(|one| !there(&one.id)).map(|one| Out { id: one.id.clone(), row: ws.id.clone() }));
+        self.out.extend(gone.filter(|gone| !self.taken_out(&gone.id)).collect::<Vec<_>>());
     }
 
     /// Whether a repository was taken out of its project, and is not back:
     /// nothing of it shows, and what was open of it waits.
     pub fn taken_out(&self, id: &str) -> bool {
-        self.out.iter().any(|out| out == id)
+        self.out.iter().any(|out| out.id == id)
+    }
+
+    /// Those that were taken out of the rows that are `of` it: what is open
+    /// of them goes wherever its row does.
+    pub fn out_of(&self, of: impl Fn(&str) -> bool) -> Vec<Out> {
+        self.out.iter().filter(|out| of(&out.row)).cloned().collect()
+    }
+
+    /// Another list of the same computer saw these being taken out: this one
+    /// knows it too, unless they are back by now.
+    pub fn were_taken_out(&mut self, out: Vec<Out>) {
+        let news = out.into_iter().filter(|out| !self.taken_out(&out.id) && self.row_of(&out.id).is_none()).collect::<Vec<_>>();
+        self.out.extend(news);
     }
 }
 
@@ -332,6 +350,33 @@ mod tests {
         assert_eq!(list(&[&alone, &all[1]]), [true, false]);
         assert_eq!(list(&[&alone]), [true, false]);
         assert_eq!(list(&[&all[0]]), [false, false]);
+    }
+
+    /// A window that opens for a project never saw what was taken out of it
+    /// before: it is told, and knows it until that is back.
+    #[test]
+    fn another_list_is_told_which_repositories_are_out_of_the_rows_it_gets() {
+        let mut projects = listed("beside");
+        let [web, fix] = [0, 1].map(|row| projects.workspaces[row].clone());
+        let [server, of_the_work] = [&web, &fix].map(|ws| ws.repositories[1].id.clone());
+        let without = |ws: &Workspace| Workspace { repositories: vec![], ..ws.clone() };
+        projects.note_taken_out(&[without(&web), without(&fix)]);
+        projects.workspaces = vec![without(&web), without(&fix)];
+        let out_of = |row: &Workspace| projects.out_of(|id| id == row.id);
+        assert_eq!([out_of(&web).len(), out_of(&fix).len()], [1, 1]);
+        // It hears of them before its own first list, which has one of them.
+        let mut other = Projects::default();
+        other.were_taken_out(projects.out_of(|_| true));
+        other.were_taken_out(out_of(&web));
+        assert_eq!(other.out.len(), 2);
+        assert!(other.taken_out(&server));
+        let rows = vec![without(&web), fix.clone()];
+        other.note_taken_out(&rows);
+        other.workspaces = rows;
+        assert!(other.taken_out(&server) && !other.taken_out(&of_the_work));
+        // One that is there is not out, whatever an older list saw.
+        other.were_taken_out(out_of(&fix));
+        assert!(!other.taken_out(&of_the_work));
     }
 
     /// What the window hands an agent ends as what the computer hands it.

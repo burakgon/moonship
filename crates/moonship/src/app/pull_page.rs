@@ -993,6 +993,16 @@ impl PullPage {
         self.told.take().map(Outcome::Tell)
     }
 
+    /// Puts the pages another window had before those of this one. A pull
+    /// request has one page: of two that were read in each of them the one
+    /// with words that are not sent.
+    pub fn join(own: &mut Vec<PullPage>, mut came: Vec<PullPage>) {
+        let alike = |one: &PullPage, other: &PullPage| one.id == other.id && one.number == other.number && one.connection.same(&other.connection);
+        came.retain(|page| page.unsent() || !own.iter().any(|own| own.unsent() && alike(own, page)));
+        own.retain(|page| page.unsent() || !came.iter().any(|came| alike(came, page)));
+        own.splice(0..0, came);
+    }
+
     /// Whether words written on it are not sent.
     pub fn unsent(&self) -> bool {
         !self.written().is_empty()
@@ -2788,6 +2798,28 @@ mod tests {
         assert_eq!(page.not_sent().as_deref(), Some("A reply not sent on #8."));
         (page.comment, page.number) = (Editor::commit("One more.".into()), 0);
         assert_eq!(page.not_sent().as_deref(), Some("A reply and a comment not sent on its pull request."));
+    }
+
+    /// A window that gets what another had can have read the same pull
+    /// request: what is written there stands on the page it shows.
+    #[test]
+    fn of_a_pull_request_read_in_two_windows_the_page_with_words_stays() {
+        let route = Connection::default();
+        let page = |number: u64, words: &str| {
+            let mut page = PullPage::new(route.clone(), "ws".into(), number, String::new());
+            page.comment = Editor::commit(words.into());
+            page
+        };
+        let joined = |mut own: Vec<PullPage>, came: Vec<PullPage>| {
+            PullPage::join(&mut own, came);
+            own.iter().map(|page| (page.number, page.comment.field.value.clone())).collect::<Vec<_>>()
+        };
+        let said = |number: u64, words: &str| (number, words.to_owned());
+        assert_eq!(joined(vec![page(8, "Mine.")], vec![page(8, ""), page(9, "")]), [said(9, ""), said(8, "Mine.")]);
+        assert_eq!(joined(vec![page(8, ""), page(7, "")], vec![page(8, "Theirs.")]), [said(8, "Theirs."), said(7, "")]);
+        // Words in both are both kept, and of two without any one is enough.
+        assert_eq!(joined(vec![page(8, "Mine.")], vec![page(8, "Theirs.")]), [said(8, "Theirs."), said(8, "Mine.")]);
+        assert_eq!(joined(vec![page(8, "")], vec![page(8, "")]), [said(8, "")]);
     }
 
     /// A review's card put away keeps what is in it for the next open, also

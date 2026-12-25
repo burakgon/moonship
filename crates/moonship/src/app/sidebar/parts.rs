@@ -5,7 +5,7 @@
 use super::*;
 use crate::app::browser_pane;
 use crate::app::windows::InFront;
-use crate::app::projects::Workspace;
+use crate::app::projects::{Out, Workspace};
 
 /// What goes to another window, as the list of the one it leaves has it.
 #[derive(Debug, Clone, Default)]
@@ -13,7 +13,9 @@ pub struct Goes {
     /// All there is, also what belongs to nothing that is listed: its window
     /// closes.
     all: bool,
-    /// By their ids, and by those of their repositories.
+    /// By their ids, and by those of their repositories, also of the ones
+    /// that were taken out of them and are not back: what is open of these
+    /// waits for them where their workspace is.
     workspaces: HashSet<String>,
     /// The projects that go whole, by their folders: what is written for a
     /// new workspace of one is of the project.
@@ -79,6 +81,8 @@ pub struct Part {
     /// Where its Terminals were read that are not shown.
     reading: HashMap<u32, u64>,
     left_on: HashMap<String, u32>,
+    /// The repositories taken out of what goes, which are not back.
+    out: Vec<Out>,
     /// Those closed a moment ago.
     closing: Vec<u32>,
     /// Those keys went to, the last one last.
@@ -103,11 +107,16 @@ impl Part {
         self.pages.numbers()
     }
 
+    /// Whether there is nothing in it.
+    pub fn is_empty(&self) -> bool {
+        self.pages.numbers().is_empty() && self.out.is_empty()
+    }
+
     /// What is left of it once its Terminals are gone and their numbers are
-    /// others': the pages, each a tab.
+    /// others': the pages, each a tab, and which repositories are out.
     pub fn without_terminals(mut self) -> Part {
         self.pages.stand_alone();
-        Part { pages: self.pages, ..Part::default() }
+        Part { pages: self.pages, out: self.out, ..Part::default() }
     }
 }
 
@@ -127,7 +136,8 @@ impl Bar {
         let before = std::mem::replace(&mut self.windows, windows);
         let goes = |workspace: &str| *self.window_of(workspace) == *holds;
         let its = |ws: &Workspace| std::iter::once(ws.id.clone()).chain(ws.repositories.iter().map(|of| of.id.clone())).collect::<Vec<_>>();
-        let workspaces: HashSet<String> = self.projects.workspaces.iter().filter(|ws| goes(&ws.id)).flat_map(its).collect();
+        let mut workspaces: HashSet<String> = self.projects.workspaces.iter().filter(|ws| goes(&ws.id)).flat_map(its).collect();
+        workspaces.extend(self.projects.out_of(goes).into_iter().map(|out| out.id));
         // One of its repositories can be a project of its own.
         let folders = self.projects.workspaces.iter().flat_map(|ws| ws.folders().map(|folder| (folder.to_owned(), ws.own && folder == ws.folder, workspaces.contains(&ws.id))));
         let folders = folders.collect();
@@ -161,6 +171,7 @@ impl Bar {
             pages: self.browsers.part(goes),
             reading: self.reading.extract_if(|&id, _| goes.has(id)).collect(),
             left_on: self.left_on.extract_if(|workspace, _| goes.workspace(workspace)).collect(),
+            out: self.projects.out_of(|row| goes.workspace(row)),
             closing,
             used,
             front,
@@ -170,12 +181,13 @@ impl Bar {
     /// Puts it in: which of the row keys of its pages are others here, and
     /// what was in front of it.
     pub fn join(&mut self, part: Part) -> (Vec<(u32, u32)>, Option<Front>) {
-        let Part { pages, reading, left_on, closing, used, front } = part;
+        let Part { pages, reading, left_on, out, closing, used, front } = part;
         let sidebar = &self.sidebar;
         let turned = self.browsers.join(pages, |id| sidebar.contains(id));
         let now = |key: u32| turned.iter().find(|(was, _)| *was == key).map_or(key, |(_, now)| *now);
         self.reading.extend(reading);
         self.left_on.extend(left_on);
+        self.projects.were_taken_out(out);
         self.conceal(&closing);
         used.into_iter().for_each(|id| self.projects.remember(id));
         let zoomed = |(id, members): (u32, Vec<u32>)| (now(id), members.into_iter().map(now).collect());

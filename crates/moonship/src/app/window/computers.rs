@@ -253,7 +253,7 @@ impl Fleet {
     /// same computer, or keeps it until that is there.
     pub(super) fn join_next(&mut self, name: &str, part: sidebar::parts::Part) {
         let part = part.without_terminals();
-        if part.pages().is_empty() {
+        if part.is_empty() {
             return;
         }
         match self.others.get_mut(name) {
@@ -1225,6 +1225,9 @@ impl Viewer {
             // they stood beside are gone, and their numbers others'.
             current.browsers.retain(|_| false);
             std::mem::swap(&mut next.bar.browsers, &mut current.browsers);
+            // Which repositories are out is not told: what is open of them
+            // waits for them here still.
+            next.bar.projects.were_taken_out(current.projects.out_of(|_| true));
         }
         std::mem::swap(&mut self.connection, &mut next.connection);
         std::mem::swap(current, &mut next.bar);

@@ -10,7 +10,7 @@ use std::sync::{mpsc, Arc, Weak};
 mod arranged;
 mod several;
 pub use arranged::{not_there, older_there, ProjectGroup, NAMING};
-pub use several::{GONE, Repository, plain, way};
+pub use several::{GONE, Out, Repository, plain, way};
 #[cfg(test)]
 pub(crate) use several::told;
 
@@ -549,8 +549,8 @@ pub struct Projects {
     pub several: bool,
     pub repositories_unread: bool,
     /// The repositories that were taken out of a project which is there
-    /// still, by their ids, until each is back.
-    out: Vec<String>,
+    /// still, until each is back.
+    out: Vec<Out>,
     /// What is changed of those here, until the computer has it.
     changes: arranged::Changes,
     /// A listing brought a workspace, or one is gone: until this is taken.
