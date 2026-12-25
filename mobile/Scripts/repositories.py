@@ -228,10 +228,11 @@ request("web", 12, "Sign in once", "Asks for the password once a month.\n\nGoes 
         "APPROVED")
 request("server", 8, "Keep the login", "A token lasts thirty days.\n\nGoes with acme/web#12.", False, "BLOCKED",
         "REVIEW_REQUIRED")
-# Told in the words of the computer's watch: of which of several it is stands before what is said.
+# Told as the computer's watch tells it: by the repository's own id, which of several it is before what is said.
+own_ids = {one["name"]: one["id"] for one in signs["repositories"]}
 for name, number, title, said in (("web", 12, "A review came", "ada approved it."),
                                   ("server", 8, "Checks failed", "test failed.")):
-    run(moonship, "list", "notify", "checks", title, f"{name}: {said}", signs["id"], signs["terminal"],
+    run(moonship, "list", "notify", "checks", title, f"{name}: {said}", own_ids[name], signs["terminal"],
         f"https://github.com/acme/{name}/pull/{number}", f"pr-{name}")
 
 if "chats" in sys.argv[1:]:
