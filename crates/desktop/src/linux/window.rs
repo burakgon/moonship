@@ -208,7 +208,7 @@ struct State {
     // Zero means idle. A late reply can only finish its own paste.
     pasting: Cell<usize>,
     opening_paste: Cell<bool>,
-    after_paste: RefCell<VecDeque<Event>>,
+    after_paste: RefCell<VecDeque<Held>>,
     menus: RefCell<Vec<(&'static str, &'static [MenuItem])>>,
     dock: Cell<&'static [MenuItem]>,
     /// The commands the window says are ticked, and those it calls otherwise
@@ -298,7 +298,7 @@ fn emit(event: Event) {
             Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Command(_)
         )
     {
-        s.after_paste.borrow_mut().push_back(event);
+        s.after_paste.borrow_mut().push_back(Held::Event(event));
         return;
     }
     s.queue.borrow_mut().push_back(event);
@@ -1217,7 +1217,7 @@ impl View {
                 told(one, text.clone());
             }
             if current().is_some() && s.pasting.get() != 0 {
-                pasted(text);
+                pasted(text.map(Event::Paste));
             }
             0
         }
@@ -1262,6 +1262,8 @@ impl View {
             return;
         }
         if s.pasting.get() != 0 {
+            // Its turn comes after what was typed since the one before.
+            s.after_paste.borrow_mut().push_back(Held::Paste);
             return;
         }
         let ticket = ticket();
@@ -1277,12 +1279,11 @@ impl View {
         let clipboard = unsafe { gtk_widget_get_clipboard(s.area) };
         if !holds_a_picture_alone(clipboard) {
             unsafe { gdk_clipboard_read_text_async(clipboard, ptr::null_mut(), answered, ticket as Ptr) };
-        } else {
+        } else if s.opening_paste.get() {
             // Only words are for a Terminal that opens.
-            if !s.opening_paste.get() {
-                unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, Here::data()) };
-            }
             pasted(None);
+        } else {
+            unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, ticket as Ptr) };
         }
     }
     /// Asks what text the clipboard holds, for all else than Paste. The
@@ -1341,10 +1342,31 @@ extern "C" fn answered(clipboard: Ptr, result: Ptr, ticket: Ptr) {
         told(ticket, content);
     } else if let Some(_here) = Here::find(|_, s| s.pasting.get() == ticket) {
         if content.is_none() && !state().opening_paste.get() {
-            // No text: a picture, if there is one.
-            unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, Here::data()) };
+            // No text: a picture, if there is one. What was typed waits on.
+            unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, ticket as Ptr) };
+        } else {
+            pasted(content.map(Event::Paste));
         }
-        pasted(content);
+    }
+}
+
+/// What waits until the clipboard answered.
+enum Held {
+    /// What came of the keyboard meanwhile.
+    Event(Event),
+    /// Another paste.
+    Paste,
+}
+
+/// What waited for the clipboard goes on, up to the next paste.
+fn go_on() {
+    while let Some(s) = current().filter(|s| s.pasting.get() == 0) {
+        let next = s.after_paste.borrow_mut().pop_front();
+        match next {
+            Some(Held::Event(event)) => emit(event),
+            Some(Held::Paste) => here().read_paste(),
+            None => return,
+        }
     }
 }
 
@@ -1358,27 +1380,23 @@ fn told(asked: usize, text: Option<String>) {
     }
     emit(Event::Pasteboard { asked, text });
     if first {
-        for event in s.after_paste.take() {
-            emit(event);
-        }
+        go_on();
     }
 }
 
-/// Pastes in the window at hand, which waited for it: none if there is no
-/// text.
-fn pasted(content: Option<String>) {
+/// Tells the window at hand of the paste it waited for: none where there is
+/// nothing to paste.
+fn pasted(paste: Option<Event>) {
     let Some(s) = current() else { return };
     s.pasting.set(0);
     let opening = s.opening_paste.get();
-    if opening && content.as_ref().is_none_or(String::is_empty) {
+    if opening && paste.as_ref().is_none_or(|paste| *paste == Event::Paste(String::new())) {
         // A queued Return must not run by itself if this read failed.
         s.after_paste.borrow_mut().clear();
-    } else if let Some(text) = content {
-        emit(Event::Paste(text));
+    } else if let Some(paste) = paste {
+        emit(paste);
     }
-    for event in s.after_paste.take() {
-        emit(event);
-    }
+    go_on();
     // Settle an opening even if the provider returned no text. A
     // queued shortcut may have replaced the launch in the meantime.
     if opening {
@@ -1386,17 +1404,18 @@ fn pasted(content: Option<String>) {
     }
 }
 
-extern "C" fn pasted_picture(clipboard: Ptr, result: Ptr, window: Ptr) {
+extern "C" fn pasted_picture(clipboard: Ptr, result: Ptr, ticket: Ptr) {
     let texture = unsafe { gdk_clipboard_read_texture_finish(clipboard, result, ptr::null_mut()) };
-    if texture.is_null() {
-        return;
+    let here = Here::find(|_, s| s.pasting.get() == ticket as usize);
+    // Only words are for a Terminal that opens.
+    let wanted = !texture.is_null() && here.is_some() && !state().opening_paste.get();
+    let path = wanted.then(picture_path).flatten().map(|path| path.display().to_string());
+    let saved = path.filter(|path| unsafe { gdk_texture_save_to_png(texture, name(path).as_ptr()) != 0 });
+    if !texture.is_null() {
+        unsafe { g_object_unref(texture) };
     }
-    let here = Here::of(window);
-    let path = here.as_ref().and_then(|_| picture_path());
-    let saved = path.as_ref().is_some_and(|path| unsafe { gdk_texture_save_to_png(texture, name(&path.display().to_string()).as_ptr()) != 0 });
-    unsafe { g_object_unref(texture) };
-    if let (true, Some(path)) = (saved, path) {
-        emit(Event::Picture(path.display().to_string()));
+    if here.is_some() {
+        pasted(saved.map(Event::Picture));
     }
 }
 

@@ -131,6 +131,40 @@ pub(super) fn clipboard_answers(app: &mut App) {
     }
 }
 
+/// Presses the key of Paste and types, by turns and faster than the
+/// clipboard of Linux answers. In a field it is Ctrl+V there. On a Mac the
+/// menu bar has the key, and no part in a window that is not shown: there
+/// Paste is chosen as that does, with the same words.
+pub(super) fn paste_and_type_by_turns(app: &mut App, field: bool) {
+    use super::talking::{CONTROL, SHIFT, press};
+    clipboard_waits(app);
+    for typed in ["a,", "b,"] {
+        if cfg!(target_os = "linux") {
+            press(app, 0x9, if field { CONTROL } else { CONTROL | SHIFT }, ["\u{16}", "v", "V"]);
+        } else {
+            app.ask("paste paste,");
+        }
+        app.ask(&format!("commit {typed}"));
+    }
+    clipboard_answers(app);
+    clipboard_answers(app);
+}
+
+/// On Linux the second was gone where the clipboard had not answered the
+/// first yet.
+#[test]
+fn pastes_and_what_is_typed_between_them_come_into_a_terminal_in_their_order() {
+    let host = Client::new();
+    assert_eq!(terminal_in(&host, "Orbit", "Here"), "1");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\npane 1 ");
+    app.ask("paste paste,");
+    until_written(&host, "1", "paste,");
+    paste_and_type_by_turns(&mut app, false);
+    until_written(&host, "1", "paste,paste,a,paste,b,");
+}
+
 /// The clipboard of Linux answers later than it is asked: Paste in a menu
 /// there found nothing on it. A Mac's found no picture.
 #[test]

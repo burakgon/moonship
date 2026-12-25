@@ -3,8 +3,10 @@
 Run with python3 -I tools/test-linux-desktop.py path/to/moonship [image-dir].
 All windows, shortcuts, settings and sessions belong to the virtual display.
 """
+from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import select
 import shlex
 import signal
@@ -118,6 +120,17 @@ def a_picture(width, height):
     return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows, 1)) + part(b"IEND", b"")
 
 
+# A program that has copied files, as a file manager does.
+COPIER = """
+import gi, sys
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk
+Gtk.init()
+copied = Gdk.FileList.new_from_list([Gio.File.new_for_commandline_arg(a) for a in sys.argv[1:]])
+Gdk.Display.get_default().get_clipboard().set_content(Gdk.ContentProvider.new_for_value(copied))
+GLib.MainLoop().run()
+"""
+
 
 def exercise(cli, home, output):
     env = dict(os.environ, HOME=str(home), GDK_SCALE="1", MOONSHIP_SETTINGS=str(home / "settings"),
@@ -161,6 +174,19 @@ def exercise(cli, home, output):
     def copied(text, *how):
         sp.run(["xclip", "-selection", "clipboard", "-i", *map(str, how)], cwd=home, env=env, text=True, input=text, check=True, timeout=5, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 
+    @contextmanager
+    def slow_to_tell(text):
+        """Another program copied it, and tells it only once this is over."""
+        owner = sp.Popen(["xclip", "-selection", "clipboard", "-in", "-quiet"], env=env, cwd=home, stdin=sp.PIPE, stderr=sp.DEVNULL, text=True)
+        owner.stdin.write(text)
+        owner.stdin.close()
+        wait_for(lambda: run("xclip", "-selection", "clipboard", "-o") == text)
+        owner.send_signal(signal.SIGSTOP)
+        try:
+            yield
+        finally:
+            owner.send_signal(signal.SIGCONT)
+
     ident = ms("open", "--", "cat")
     win = Window(cli, project, env, asked=False)
     try:
@@ -178,15 +204,42 @@ def exercise(cli, home, output):
         wait_for(lambda: "Local terminal" in run("xclip", "-selection", "clipboard", "-o"))
         win.key("Escape")
 
-        # A picture is written as the path of a file with it, also where the
-        # program that copied it gives it to whoever asks for words, as xclip.
+        # Pasted, typed and pasted again, before the program that copied it
+        # has told it once: all of it comes in that order.
+        def pasted_and_typed():
+            for typed in ("a,", "b,"):
+                win.key("ctrl+shift+v")
+                win.type(typed)
+
+        def written():
+            return ms("read", ident).replace("\n", "")
+
+        with slow_to_tell("paste,"):
+            pasted_and_typed()
+            assert "paste," not in written()
+        wait_for(lambda: "paste,a,paste,b," in written())
+        win.key("Return")
+        # A picture is written as the path of a file with it, and what is
+        # typed next comes after it, long as such a one takes to be read.
         (home / "picture.png").write_bytes(a_picture(1200, 800))
         copied(None, "-t", "image/png", home / "picture.png")
-        # The window hears of it a moment later.
+        # The window hears of it a moment later. xclip gives the picture to
+        # whoever asks for words.
         time.sleep(.3)
-        win.key("ctrl+shift+v")
-        wait_for(lambda: "Picture\\ 1.png" in ms("read", ident).replace("\n", ""))
+        pasted_and_typed()
+        wait_for(lambda: re.search(r"Picture\\ 1\.png ?a,.*Picture\\ 2\.png ?b,", written()))
         win.key("Return")
+        # So is a file that was copied in a file manager.
+        copier = sp.Popen([sys.executable, "-I", "-c", COPIER, home / "picture.png"], cwd=home, env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        try:
+            wait_for(lambda: copier.poll() is not None or "picture.png" in run("xclip", "-selection", "clipboard", "-o"))
+            if copier.poll() is None:
+                pasted_and_typed()
+                wait_for(lambda: f"{home}/picture.pnga,{home}/picture.pngb," in written())
+                win.key("Return")
+        finally:
+            copier.terminate()
+            copier.wait(timeout=5)
 
         # A new tab and a paste right after it. The clipboard is made slower
         # than the tab, without touching another process.

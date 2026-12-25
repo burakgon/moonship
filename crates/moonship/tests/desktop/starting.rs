@@ -1913,6 +1913,17 @@ fn a_first_message_that_does_not_reach_its_chat_waits_in_its_field() {
 }
 
 #[test]
+fn pastes_and_what_is_typed_between_them_come_into_the_words_in_their_order() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    new_card(&mut app);
+    app.ask("paste paste,");
+    until(|| words(&mut app) == "paste,");
+    super::dropping::paste_and_type_by_turns(&mut app, true);
+    until(|| words(&mut app) == "paste,paste,a,paste,b,");
+}
+
+#[test]
 fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_before() {
     let host = Client::new();
     let mut app = orbit(&host);

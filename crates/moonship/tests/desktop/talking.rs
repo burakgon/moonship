@@ -2038,6 +2038,19 @@ fn a_pasted_text_the_message_has_no_room_for_stays_a_file() {
     assert!(app.scene().contains("| files Pasted text"));
 }
 
+#[test]
+fn pastes_and_what_is_typed_between_them_come_into_a_message_in_their_order() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("paste paste,");
+    until(|| composer(&mut app) == "paste,");
+    super::dropping::paste_and_type_by_turns(&mut app, true);
+    until(|| composer(&mut app) == "paste,paste,a,paste,b,");
+}
+
 /// ⌘⇧V, on Linux Ctrl+Alt+V, pastes a long text as the words it is. The
 /// clipboard may answer late: what is typed by then comes after them.
 #[test]

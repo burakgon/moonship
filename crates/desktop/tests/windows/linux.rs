@@ -33,6 +33,7 @@ pub const SHOWN: &[(&str, fn())] = &[
     ("a_window_goes_on_while_a_menu_of_another_is_open", a_window_goes_on_while_a_menu_of_another_is_open),
     ("a_folder_is_for_the_window_that_asked", a_folder_is_for_the_window_that_asked),
     ("a_paste_is_for_the_window_that_asked", a_paste_is_for_the_window_that_asked),
+    ("pastes_keep_their_order_with_what_is_typed_between_them", pastes_keep_their_order_with_what_is_typed_between_them),
     ("a_question_to_the_clipboard_is_answered_by_its_number", a_question_to_the_clipboard_is_answered_by_its_number),
     ("a_picture_is_for_the_window_that_asked", a_picture_is_for_the_window_that_asked),
     ("the_keyboard_and_the_pointer_are_of_the_window_they_are_in", the_keyboard_and_the_pointer_are_of_the_window_they_are_in),
@@ -881,6 +882,26 @@ fn a_paste_is_for_the_window_that_asked() {
     assert_eq!((heard.of("one"), heard.of("other")), (vec!["wake".to_owned()], vec![]));
 }
 
+fn pastes_keep_their_order_with_what_is_typed_between_them() {
+    let heard = Heard::default();
+    let one = open("one", &heard);
+    one.view().set_pasteboard_text("words").unwrap();
+    for typed in ["a", "b", "c"] {
+        one.view().read_paste();
+        one.view().key(&letter(typed)).unwrap();
+    }
+    let pasted = "paste(\"words\")";
+    assert_eq!(heard.once("one", "key c"), ["wake", pasted, "key a", "wake", pasted, "key b", "wake", pasted, "key c"]);
+    // One that is given up takes with it what waited.
+    one.view().read_paste();
+    one.view().key(&letter("a")).unwrap();
+    one.view().read_paste();
+    one.view().cancel_paste();
+    one.view().key(&letter("b")).unwrap();
+    turn(Duration::from_millis(50));
+    assert_eq!(heard.of("one"), ["wake", "key b"]);
+}
+
 fn a_question_to_the_clipboard_is_answered_by_its_number() {
     let heard = Heard::default();
     let (one, other) = (open("one", &heard), open("other", &heard));
@@ -920,19 +941,27 @@ fn a_picture_is_for_the_window_that_asked() {
     let came = |name| heard.0.borrow().iter().any(|(of, _, event)| *of == name && matches!(event, Event::Picture(_)));
     other.view().read_paste();
     assert!(until(|| came("other")) && !came("one"));
-    // One that closes once it is known that there is no text.
-    let pictures = || std::fs::read_dir(pictures()).unwrap().count();
-    let before = pictures();
+    // What is typed meanwhile comes after it too.
     one.view().read_paste();
-    let end = Instant::now() + super::PATIENCE;
-    while one.view().pending_paste().is_some() && Instant::now() < end {
-        // SAFETY: the main thread's own loop, a step of it.
-        unsafe { g_main_context_iteration(null_mut(), 0) };
-    }
-    assert_eq!(one.view().pending_paste(), None);
+    one.view().key(&letter("a")).unwrap();
+    let order = heard.once("one", "key a");
+    assert!(matches!(&order[..], [wake, picture, _] if wake == "wake" && picture.starts_with("picture(")), "{order:?}");
+    // One that closes before it is there, however far it has come.
+    let pictures = || std::fs::read_dir(pictures()).unwrap().count();
     drop(one);
-    turn(Duration::from_millis(100));
-    assert!(!came("one") && pictures() == before);
+    for steps in 0..20 {
+        let closes = open("closes", &heard);
+        closes.view().read_paste();
+        for _ in 0..steps {
+            // SAFETY: the main thread's own loop, a step of it.
+            unsafe { g_main_context_iteration(null_mut(), 0) };
+        }
+        let (waits, before) = (closes.view().pending_paste().is_some(), pictures());
+        drop(closes);
+        turn(Duration::from_millis(20));
+        assert!(!waits || !came("closes") && pictures() == before, "{steps}");
+        heard.0.borrow_mut().clear();
+    }
 }
 
 fn run(program: &str, words: &[&str]) {
