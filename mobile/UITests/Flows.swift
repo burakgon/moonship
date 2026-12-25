@@ -7747,7 +7747,8 @@ final class Flows: XCTestCase {
     /// hook of another refused its commit meanwhile is told after it, with
     /// that one's name.
     func testAQuestionStandsUntilItIsAnswered() throws {
-        try rowOfSeveral("store").tap()
+        _ = try rowOfSeveral("store")
+        sessionOfSeveral("store", folder: true)
         run("touch ../stock/.git/slow")
         XCTAssertTrue(openChanges(), app.debugDescription)
         let (store, stock) = (element("changes-repository-store"), element("changes-repository-stock"))
