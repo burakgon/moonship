@@ -370,7 +370,7 @@ class ChatGrowthTest {
         assertTrue(line.follows(line.item("i1")!!) && line.items.zipWithNext().all { (a, b) -> a.at < b.at })
         // With nothing left before it what is put in at the very front is held.
         say("""{"n":15,"set":[{"id":"i1-task","kind":"note","at":0.5}]}""")
-        assertEquals("i1-task", line.items.first().id)
+        assertEquals(listOf("i1-task", "i1-task"), listOf(line.items.first().id, line.first?.id))
         // Another epoch has a first part of its own: of fewer items than were asked for there are no others.
         connect()
         say(hello.replace("e1", "e2"))

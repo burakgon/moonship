@@ -542,6 +542,8 @@ class ChatLine(
     private fun put(item: ChatItem) {
         byId.put(item.id, item)?.let { order.remove(it) }
         insert(item)
+        // Nothing lies before the part held: what is put in at the very front is of it.
+        if (!more) floor = floor?.let { minOf(it, item.at) }
     }
 
     /** Keeps [order] by `at`; an equal one goes after those before it. */
