@@ -64,6 +64,8 @@ enum Told {
     var hooks = Set<String>()
     /// The questions that are not answered for now: "ship web", "commit web".
     var holds = Set<String>()
+    /// Those whose next commit goes, and whose answer cannot be read.
+    var loses = Set<String>()
     /// What was committed and pushed there, in its order: "commit web: Fix".
     private(set) var did = [String]()
     /// The page that shows them.
@@ -258,6 +260,7 @@ enum Told {
         repositories[at].files.removeAll { named.contains($0.path) }
         repositories[at].ahead += 1
         did.append("commit \(one.name): \(words[3])")
+        if loses.remove(one.name) != nil { return #"{"version":1"# }
         return #"{"version":1,"message":"Committed."}"#
     }
 

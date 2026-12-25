@@ -37,6 +37,8 @@
         <item quantity="other">%1$d commits to push</item>
     </plurals>
     <string name="repository_waits">Waits for your Allow</string>
+    <string name="repository_waits_it">it waits for your Allow</string>
+    <string name="repository_waits_named">%1$s waits for your Allow</string>
     <!-- The rows for all of them. -->
     <string name="repository_calm">No changes since the last commit.</string>
     <plurals name="repository_more">
@@ -57,8 +59,13 @@
     <string name="repository_hooks">Hooks run on %1$s before anything goes to a remote.</string>
     <string name="repository_committed">Committed in %1$s.</string>
     <string name="repository_pushed">Pushed %1$s.</string>
+    <string name="repository_uncommitted">%1$s was not committed.</string>
+    <string name="repository_uncommitted_all">%1$s were not committed.</string>
+    <string name="repository_uncommitted_why">%1$s was not committed: %2$s</string>
+    <string name="repository_uncommitted_all_why">%1$s were not committed: %2$s</string>
     <string name="repository_unpushed">%1$s was not pushed.</string>
     <string name="repository_unpushed_all">%1$s were not pushed.</string>
+    <string name="repository_unpushed_why">%1$s was not pushed: %2$s</string>
     <!-- What is said of one of them, by its name. -->
     <string name="repository_says">%1$s: %2$s</string>
     <!-- On the page of a pull request: "Goes with server #8". -->

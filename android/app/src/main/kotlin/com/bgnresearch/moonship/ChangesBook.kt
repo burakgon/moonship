@@ -166,7 +166,13 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
 
         /** There was nothing to do in it. */
         data object Nothing : Ended
+
+        /** Git waits there by now, or its programs do for an Allow. */
+        data class Waits(val waits: RepositoryWords.Waiting) : Ended
         data class Refused(val why: Say) : Ended
+
+        /** Its answer never came: nobody knows whether it went. */
+        data class Unknown(val why: Say) : Ended
     }
 
     /** The workspace's id on its computer; empty for a folder that the computer names no workspace of. */
@@ -196,6 +202,10 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     /** The step is this one's part of one for several repositories, which tells what [kept] it. */
     private var partly = false
     private var kept: Say? = null
+
+    /** What the step is for went out to the computer. [unknown]: and its answer never came. */
+    private var asked = false
+    private var unknown = false
 
     /** The message of the commit that is being made. */
     private var making = ""
@@ -480,7 +490,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         ended()
         desk.failure(id)?.let { return Ended.Refused(it) }
         val ship = ship ?: return Ended.Refused(desk.words(LinkException(Failure.Offline)))
-        RepositoryWords.waiting(RepositoryLook.of(ship))?.takeIf { it.held }?.let { return Ended.Refused(Say.all(it.words, ".")) }
+        RepositoryWords.waiting(RepositoryLook.of(ship))?.takeIf { it.held }?.let { return Ended.Waits(it) }
         if (choice.taken.isEmpty()) return Ended.Nothing
         return part(Step.Committing) { item ->
             val own = message.text.takeIf { message.written && (common.isEmpty() || it.trim() == common) }
@@ -507,6 +517,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
                 if (partly) kept = moved else result = moved
                 return false
             }
+            asked = true
             result = Say.theirs(api.commit(preview, text, (names as? CommitNames.Files)?.paths))
             writing = null
             none = false
@@ -558,6 +569,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
             null
         }
         kept = desk.words(error)
+        unknown = asked && error.remoteWords() == null
         if (output == null) {
             // The step for several says it, with this one's name.
             if (partly) return
@@ -595,6 +607,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
 
     private suspend fun send(preview: PushPreview, open: Boolean) {
         try {
+            asked = true
             result = Say.theirs(api.push(preview))
             if (open) next = { propose() }
         } finally {
@@ -835,7 +848,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         try {
             if (!run(next, work)) return Ended.Refused(desk.words(LinkException(Failure.Offline)))
             ended()
-            return kept?.let { Ended.Refused(it) } ?: Ended.Done
+            return kept?.let { if (unknown) Ended.Unknown(it) else Ended.Refused(it) } ?: Ended.Done
         } finally {
             partly = false
         }
@@ -851,6 +864,8 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         result = null
         stash = null
         kept = null
+        asked = false
+        unknown = false
         val clock = desk.scope.launch {
             delay(SLOW)
             slow = true

@@ -510,8 +510,8 @@ final class Repositories {
         var words: String { push ? String(localized: "Pushing…") : String(localized: "Committing…") }
     }
 
-    /// The one that refused, and why.
-    private typealias Stop = (key: Data, why: String)
+    /// The one it stopped at, and how it ended there.
+    private typealias Stop = (key: Data, ended: ChangesBook.Ended)
 
     /// The message to several of them, until they were committed.
     var message: CommitWords {
@@ -603,7 +603,7 @@ final class Repositories {
                 switch await book.commit(choice, among: common) {
                 case .done: went.append(name(of: key))
                 case .nothing: break
-                case .refused(let why): stop = (key, why)
+                case let ended: stop = (key, ended)
                 }
             }
             round = nil
@@ -633,7 +633,7 @@ final class Repositories {
                 guard let book = book(key) else { continue }
                 switch await book.planPush() {
                 case .success(let preview): plans.append(Plan(key: key, book: book, preview: preview))
-                case .failure(let refusal): stop = (key, refusal.words)
+                case .failure(let refusal): stop = (key, .refused(refusal.words))
                 }
             }
             guard plans.contains(where: \.preview.hooks) else { return await push(step, plans, stop) }
@@ -667,26 +667,24 @@ final class Repositories {
             switch await plan.book.push(plan.preview) {
             case .done: went.append(name(of: plan.key))
             case .nothing: break
-            case .refused(let why): stop = (plan.key, why)
+            case let ended: stop = (plan.key, ended)
             }
         }
         round = nil
         end(step, went, stop ?? refused)
     }
 
-    /// Says how far it got: where it went, which refused, and which a push did
-    /// not come to. Those that a commit did not come to are named over its
-    /// field, which stays for them. The one that refused is chosen.
+    /// Says how far it got: where it went, and where it did not. The one it
+    /// stopped at is chosen.
     private func end(_ step: Together, _ went: [String], _ stop: Stop?) {
-        if let stop { go(to: stop.key) }
-        let first = went.isEmpty ? [] : [RepositoryWords.done(step.push ? .pushed : .committed, went)]
-        let last = stop.map { [RepositoryWords.of(name(of: $0.key), ChatWords.sentences($0.why))] } ?? []
-        var said = (first + last).joined(separator: " ")
-        if step.push, let stop {
-            let left = step.keys.drop { $0 != stop.key }.dropFirst().map { name(of: $0) }
-            if !left.isEmpty { said += "\n" + RepositoryWords.notPushed(left) }
+        let did: RepositoryWords.Done = step.push ? .pushed : .committed
+        var said = went.isEmpty ? [] : [RepositoryWords.done(did, went)]
+        if let stop {
+            go(to: stop.key)
+            let left = step.keys.drop { $0 != stop.key }.map { name(of: $0) }
+            said.append(RepositoryWords.stopped(did, left, stop.ended))
         }
-        tell(said.nilIfEmpty)
+        tell(said.joined(separator: " ").nilIfEmpty)
     }
 
     /// What was thrown away in the others, with the way back: it is told
@@ -807,8 +805,8 @@ enum RepositoryWords {
     }
 
     /// What one waits for.
-    struct Waiting {
-        enum Kind { case conflict, held, push }
+    struct Waiting: Equatable {
+        enum Kind { case conflict, held, allow, push }
         let words: String
         let kind: Kind
 
@@ -819,7 +817,7 @@ enum RepositoryWords {
         var ink: Color {
             switch kind {
             case .conflict: Ink.failedText
-            case .held: Ink.waitingText
+            case .held, .allow: Ink.waitingText
             case .push: Ink.secondary
             }
         }
@@ -842,7 +840,7 @@ enum RepositoryWords {
         default: return Waiting(words: String(localized: "Merging"), kind: .held)
         }
         if look.waits, look.files > 0 {
-            return Waiting(words: String(localized: "Waits for your Allow"), kind: .held)
+            return Waiting(words: String(localized: "Waits for your Allow"), kind: .allow)
         }
         guard look.ahead > 0 else { return nil }
         let words =
@@ -896,12 +894,54 @@ enum RepositoryWords {
         }
     }
 
-    /// What a push for several says of those it did not come to: "server and
-    /// docs were not pushed."
-    static func notPushed(_ names: [String]) -> String {
+    /// What a step for several says of those that are `left`, from the one on
+    /// that it stopped at: "server was not committed: Merging.", "server and
+    /// docs were not committed: Merging in server." A reason that is a
+    /// sentence of its own stands behind them all, with that one's name.
+    static func stopped(_ what: Done, _ left: [String], _ ended: ChangesBook.Ended) -> String {
+        let alone = left.count == 1
+        let first = left.first ?? ""
+        let names = listed(left)
+        switch ended {
+        case .waits(let waits):
+            let why = holds(waits, alone ? nil : first) + "."
+            return alone
+                ? String(localized: "\(names) was not committed: \(why)")
+                : String(localized: "\(names) were not committed: \(why)")
+        case .refused(let words):
+            let why = ChatWords.sentences(words)
+            guard alone else { return not(what, left) + " " + of(first, why) }
+            return switch what {
+            case .committed: String(localized: "\(names) was not committed: \(why)")
+            case .pushed: String(localized: "\(names) was not pushed: \(why)")
+            }
+        case .unknown(let words):
+            // It is said of the others alone that it did not go there.
+            let said = of(first, ChatWords.sentences(words))
+            return alone ? said : said + " " + not(what, Array(left.dropFirst()))
+        case .done, .nothing: return not(what, left)
+        }
+    }
+
+    private static func not(_ what: Done, _ names: [String]) -> String {
         let listed = listed(names)
-        return names.count > 1
-            ? String(localized: "\(listed) were not pushed.") : String(localized: "\(listed) was not pushed.")
+        return switch what {
+        case .committed:
+            names.count > 1
+                ? String(localized: "\(listed) were not committed.") : String(localized: "\(listed) was not committed.")
+        case .pushed:
+            names.count > 1
+                ? String(localized: "\(listed) were not pushed.") : String(localized: "\(listed) was not pushed.")
+        }
+    }
+
+    /// What holds one up, in a sentence about it, or by its name in one about
+    /// more.
+    private static func holds(_ waits: Waiting, _ name: String?) -> String {
+        guard let name = name.map(ReviewSource.visible) else {
+            return waits.kind == .allow ? String(localized: "it waits for your Allow") : waits.words
+        }
+        return waits.kind == .allow ? String(localized: "\(name) waits for your Allow") : step(waits.words, in: name)
     }
 
     /// What a search says of those whose files it could not list: "The files

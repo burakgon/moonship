@@ -102,15 +102,10 @@ private fun OneFoot(book: ChangesBook, several: Repositories?, aside: Boolean, a
 }
 
 /** The line over the field for one message to several repositories: which they are and how many files go in, as the button in the field has no name in
- * sight. After one refused what was said of that stands over those that are left. */
+ * sight. Where it stopped, what was said of that: it names those that are left. */
 internal fun togetherLine(several: Repositories, step: Repositories.Together): Say {
     val which = Say.all(RepositoryWords.together(step.names), " · ", Say.some(R.plurals.file_count, step.files))
-    val said = several.said
-    return when {
-        said != null -> Say.all(said, "\n", which)
-        several.message.text.isEmpty() -> Say.all(which, "\n", Say.of(R.string.repository_own_words))
-        else -> which
-    }
+    return several.said ?: if (several.message.text.isEmpty()) Say.all(which, "\n", Say.of(R.string.repository_own_words)) else which
 }
 
 /** One message to several repositories. Left empty it is no less a step: each gets a message of its own. After one refused it stays for those that

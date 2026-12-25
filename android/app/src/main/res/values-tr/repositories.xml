@@ -37,6 +37,8 @@
         <item quantity="other">Gönderilecek %1$d commit</item>
     </plurals>
     <string name="repository_waits">İzninizi bekliyor</string>
+    <string name="repository_waits_it">izninizi bekliyor</string>
+    <string name="repository_waits_named">%1$s izninizi bekliyor</string>
     <!-- The rows for all of them. -->
     <string name="repository_calm">Son commit’ten beri değişiklik yok.</string>
     <plurals name="repository_more">
@@ -57,8 +59,13 @@
     <string name="repository_hooks">Uzak depolara bir şey gitmeden önce %1$s üzerinde kancalar çalışır.</string>
     <string name="repository_committed">%1$s commit edildi.</string>
     <string name="repository_pushed">%1$s gönderildi.</string>
+    <string name="repository_uncommitted">%1$s commit edilmedi.</string>
+    <string name="repository_uncommitted_all">%1$s commit edilmedi.</string>
+    <string name="repository_uncommitted_why">%1$s commit edilmedi: %2$s</string>
+    <string name="repository_uncommitted_all_why">%1$s commit edilmedi. %2$s</string>
     <string name="repository_unpushed">%1$s gönderilmedi.</string>
     <string name="repository_unpushed_all">%1$s gönderilmedi.</string>
+    <string name="repository_unpushed_why">%1$s gönderilmedi: %2$s</string>
     <!-- What is said of one of them, by its name. -->
     <string name="repository_says">%1$s: %2$s</string>
     <!-- On the page of a pull request: "Goes with server #8". -->

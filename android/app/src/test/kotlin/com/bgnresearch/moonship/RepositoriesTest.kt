@@ -2,11 +2,13 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import com.bgnresearch.moonship.AppWords.Companion.says
+import com.bgnresearch.moonship.ChangesBook.Ended
 import com.bgnresearch.moonship.ChangesBook.Writing
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectRepository
+import com.bgnresearch.moonship.bridge.RepositoryLook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -417,8 +419,8 @@ class RepositoriesTest {
         assertTrue(several.round != null && several.together(push = false) == null)
         until { several.round == null }
         assertEquals(listOf("commit web: Both") to "server", did to chosen)
-        assertEquals("Committed in web. server: A hook stopped the commit.", says(several.said).first)
-        assertTrue(checkNotNull(says(several.said).second).startsWith("web commit edildi. server: "))
+        assertEquals("Committed in web. server was not committed: A hook stopped the commit.", says(several.said).first)
+        assertTrue(checkNotNull(says(several.said).second).startsWith("web commit edildi. server commit edilmedi: "))
         // The message stands where it was written, for the one that is left, and in no field of one alone.
         val left = checkNotNull(several.field)
         assertEquals("Commit 2 Files in server…" to "server: 2 Dosyayı Commit Et…", says(RepositoryWords.title(left)))
@@ -536,7 +538,7 @@ class RepositoriesTest {
         open()
         commitAll("Both")
         assertEquals(listOf("commit web: Both") to "server", did to chosen)
-        assertEquals("Committed in web. server: Git did not answer in time.", says(several.said).first)
+        assertEquals("Committed in web. server was not committed: Git did not answer in time.", says(several.said).first)
         assertEquals("Both" to listOf("server"), several.message.text to several.field?.names)
         // As soon as it is read again it goes there too.
         answers["ship"] = answer
@@ -560,8 +562,41 @@ class RepositoriesTest {
         answerAll()
         until { several.round == null }
         assertEquals(listOf("commit web: Both") to "server", did to chosen)
-        assertEquals("Committed in web. server: Merging." to "web commit edildi. server: Birleştiriliyor.", says(several.said))
+        assertEquals("Committed in web. server was not committed: Merging." to "web commit edildi. server commit edilmedi: Birleştiriliyor.", says(several.said))
         assertEquals("Both", several.message.text)
+    }
+
+    /** Where no answer came nobody knows whether it went: it is not said that it did not. */
+    @Test fun aCommitWithoutAnAnswerIsNotSaidToHaveFailed() = withRepositories("beside", 1, listOf("docs"), {
+        for (one in it) one.files = listOf("x.md" to true)
+    }) {
+        open()
+        loses += "server"
+        commitAll("All")
+        assertEquals(listOf("commit web: All", "commit server: All") to "server", did to chosen)
+        val said = checkNotNull(says(several.said).first)
+        assertTrue(said, said.startsWith("Committed in web. server: ") && said.endsWith(" docs was not committed."))
+        assertFalse(said, "server was not" in said)
+    }
+
+    /** What stands where a step for several stopped: all that are left, and why, by the name of the one it stopped at where there are more. */
+    @Test fun whatIsLeftIsNamedWithTheReason() {
+        fun waits(look: RepositoryLook) = Ended.Waits(checkNotNull(RepositoryWords.waiting(look)))
+        fun left(ended: Ended, vararg names: String, push: Boolean = false) = says(RepositoryWords.stopped(push, names.toList(), ended))
+        val merging = waits(RepositoryLook("topic", paused = "merge"))
+        assertEquals("server was not committed: Merging." to "server commit edilmedi: Birleştiriliyor.", left(merging, "server"))
+        assertEquals("server and docs were not committed: Merging in server." to "server ve docs commit edilmedi. server: Birleştiriliyor.", left(merging, "server", "docs"))
+        val conflicts = waits(RepositoryLook("topic", files = 2, conflicts = 2, paused = "merge"))
+        assertEquals("server and docs were not committed: 2 conflicts in server." to "server ve docs commit edilmedi. server: 2 çakışma.", left(conflicts, "server", "docs"))
+        val allow = waits(RepositoryLook("topic", files = 1, waits = true))
+        assertEquals("server was not committed: it waits for your Allow." to "server commit edilmedi: izninizi bekliyor.", left(allow, "server"))
+        assertEquals("server, docs and api were not committed: server waits for your Allow." to "server, docs ve api commit edilmedi. server izninizi bekliyor.",
+            left(allow, "server", "docs", "api"))
+        val refused = Ended.Refused(Say.of(R.string.repository_amend_first))
+        assertEquals("server was not pushed: Finish or cancel the amend first." to "server gönderilmedi: Önce son commit’i düzeltmeyi bitirin ya da vazgeçin.",
+            left(refused, "server", push = true))
+        assertEquals("server and docs were not pushed. server: Finish or cancel the amend first." to
+            "server ve docs gönderilmedi. server: Önce son commit’i düzeltmeyi bitirin ya da vazgeçin.", left(refused, "server", "docs", push = true))
     }
 
     /** An agent at work in a folded one changes files while one message is written for all: the field follows, and its button takes a press. */
@@ -652,18 +687,18 @@ class RepositoriesTest {
         several.commit()
         until { several.round == null }
         assertEquals(listOf("commit web: All") to 1, did to this["docs"].files.size)
-        // Which ones the field is for from now on stands under that: the button in it has no name in sight.
+        // The line over the field names those it is for from now on: the button in it has no name in sight.
         val left = checkNotNull(several.field)
-        assertEquals("Committed in web. server: A hook stopped the commit.\nserver and docs · 2 files", says(togetherLine(several, left)).first)
-        assertTrue(checkNotNull(says(togetherLine(several, left)).second).endsWith("\nserver ve docs · 2 dosya"))
+        assertEquals(listOf("server", "docs"), left.names)
+        assertEquals("Committed in web. server and docs were not committed. server: A hook stopped the commit.", says(togetherLine(several, left)).first)
+        assertTrue(checkNotNull(says(togetherLine(several, left)).second).startsWith("web commit edildi. server ve docs commit edilmedi. server: "))
         idle()
         refuses["server"] = "The remote has other commits."
         several.push(checkNotNull(several.together(push = true)))
         until { several.round == null && did.size == 2 }
         assertEquals("push web" to 1, did.last() to this["docs"].ahead)
-        assertEquals("Pushed web. server: The remote has other commits.\ndocs was not pushed." to "server", says(several.said).first to chosen)
-        assertTrue(checkNotNull(says(several.said).second).endsWith("\ndocs gönderilmedi."))
-        assertEquals("server and docs were not pushed." to "server ve docs gönderilmedi.", says(RepositoryWords.notPushed(listOf("server", "docs"))))
+        assertEquals("Pushed web. server and docs were not pushed. server: The remote has other commits." to "server", says(several.said).first to chosen)
+        assertTrue(checkNotNull(says(several.said).second).startsWith("web gönderildi. server ve docs gönderilmedi. server: "))
     }
 
     @Test fun aPushOfAllAsksOnceWhereHooksRun() = withRepositories("beside", 1, change = { it[0].ahead = 2 }) {

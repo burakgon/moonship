@@ -497,8 +497,8 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     /** What a step for several takes: those it goes through, by their ids and by their names as a button says them. */
     data class Together(val push: Boolean, val ids: List<String>, val names: List<String>, val files: Int)
 
-    /** The one that refused, and why. */
-    private class Stop(val id: String, val why: Say)
+    /** The one it stopped at, and how it ended there. */
+    private class Stop(val id: String, val ended: ChangesBook.Ended)
 
     /** It is read whole, and says what the computer saw last: what goes in is what its marks show. */
     private fun isRead(id: String): Boolean = looks[id]?.let { whole(id, it)?.counts(it) } == true
@@ -567,9 +567,8 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
             for ((id, book, choice) in parts) {
                 round = Round(push = false, at = id)
                 val ended = book.commit(choice, common)
-                if (ended == ChangesBook.Ended.Done) went += name(id)
-                if (ended is ChangesBook.Ended.Refused) {
-                    stop = Stop(id, ended.why)
+                if (ended == ChangesBook.Ended.Done) went += name(id) else if (ended != ChangesBook.Ended.Nothing) {
+                    stop = Stop(id, ended)
                     break
                 }
             }
@@ -595,7 +594,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    stop = Stop(id, desk.words(error))
+                    stop = Stop(id, ChangesBook.Ended.Refused(desk.words(error)))
                     break
                 }
             }
@@ -615,9 +614,8 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         for (plan in plans) {
             round = Round(push = true, at = plan.id)
             val ended = plan.book.push(plan.preview)
-            if (ended == ChangesBook.Ended.Done) went += name(plan.id)
-            if (ended is ChangesBook.Ended.Refused) {
-                stop = Stop(plan.id, ended.why)
+            if (ended == ChangesBook.Ended.Done) went += name(plan.id) else if (ended != ChangesBook.Ended.Nothing) {
+                stop = Stop(plan.id, ended)
                 break
             }
         }
@@ -638,15 +636,12 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         }
     }
 
-    /** Says how far it got: where it went, which refused, and which a push did not come to. Those that a commit did not come to are named over its
-     * field, which stays for them. The one that refused is chosen. */
+    /** Says how far it got: where it went, and where it did not. The one it stopped at is chosen. */
     private fun end(step: Together, went: List<String>, stop: Stop?) {
         if (stop != null) goTo(stop.id)
         val first = if (went.isEmpty()) null else RepositoryWords.done(step.push, went)
-        val last = stop?.let { RepositoryWords.of(name(it.id), it.why) }
-        val said = if (first != null && last != null) Say.all(first, " ", last) else first ?: last
-        val left = if (stop == null || !step.push) emptyList() else step.ids.dropWhile { it != stop.id }.drop(1).map(::name)
-        tell(if (said == null || left.isEmpty()) said else Say.all(said, "\n", RepositoryWords.notPushed(left)))
+        val last = stop?.let { at -> RepositoryWords.stopped(step.push, step.ids.dropWhile { it != at.id }.map(::name), at.ended) }
+        tell(if (first != null && last != null) Say.all(first, " ", last) else first ?: last)
     }
 
     /** What such a step does in this one now, as its heading says it. */
@@ -736,6 +731,8 @@ internal object RepositoryWords {
     fun together(names: List<String>, title: Boolean = false): Say = if (names.size < 3) listed(names) else
         Say.some(if (title) R.plurals.repository_count_title else R.plurals.repository_count, names.size)
 
+    private val ALLOW = Say.of(R.string.repository_waits)
+
     /** What one waits for, and whether that holds a commit up. */
     data class Waiting(val words: Say, val held: Boolean, val conflict: Boolean = false) {
         /** Red for a conflict, as the files in it are, and amber for what else holds a commit up. */
@@ -751,7 +748,7 @@ internal object RepositoryWords {
             "revert" -> R.string.changes_reverting_bare
             else -> R.string.changes_merging_bare
         }), true)
-        look.waits && look.files > 0 -> Waiting(Say.of(R.string.repository_waits), true)
+        look.waits && look.files > 0 -> Waiting(ALLOW, true)
         look.ahead > 0 -> Waiting(Say.some(R.plurals.repository_to_push, look.ahead), false)
         else -> null
     }
@@ -784,8 +781,33 @@ internal object RepositoryWords {
     /** What a step did in some: "Committed in web and server." */
     fun done(pushed: Boolean, names: List<String>): Say = Say.of(if (pushed) R.string.repository_pushed else R.string.repository_committed, together(names))
 
-    /** What a push for several says of those it did not come to: "server and docs were not pushed." */
-    fun notPushed(names: List<String>): Say = Say.of(if (names.size > 1) R.string.repository_unpushed_all else R.string.repository_unpushed, listed(names))
+    /** What a step for several says of those that are [left], from the one on that it stopped at: "server was not committed: Merging.", "server and docs were
+     * not committed: Merging in server." A reason that is a sentence of its own stands behind them all, with that one's name. */
+    fun stopped(push: Boolean, left: List<String>, ended: ChangesBook.Ended): Say {
+        val first = left.first()
+        val alone = left.size == 1
+        return when (ended) {
+            is ChangesBook.Ended.Waits -> Say.of(if (alone) R.string.repository_uncommitted_why else R.string.repository_uncommitted_all_why, listed(left),
+                Say.all(holds(ended.waits, first.takeUnless { alone }), "."))
+            is ChangesBook.Ended.Refused -> if (!alone) Say.all(not(push, left), " ", of(first, ended.why)) else
+                Say.of(if (push) R.string.repository_unpushed_why else R.string.repository_uncommitted_why, listed(left), ended.why)
+            // It is said of the others alone that it did not go there.
+            is ChangesBook.Ended.Unknown -> of(first, ended.why).let { if (alone) it else Say.all(it, " ", not(push, left.drop(1))) }
+            else -> not(push, left)
+        }
+    }
+
+    private fun not(push: Boolean, names: List<String>): Say = Say.of(when {
+        push -> if (names.size > 1) R.string.repository_unpushed_all else R.string.repository_unpushed
+        else -> if (names.size > 1) R.string.repository_uncommitted_all else R.string.repository_uncommitted
+    }, listed(names))
+
+    /** What holds one up, in a sentence about it, or by its [name] in one about more. */
+    private fun holds(waits: Waiting, name: String?): Say = when {
+        waits.words != ALLOW -> waits.words.within(name?.let(::visibleText))
+        name == null -> Say.of(R.string.repository_waits_it)
+        else -> Say.of(R.string.repository_waits_named, visibleText(name))
+    }
 
     /** What a search says of those whose files it could not list: "The files of server and docs were not searched." */
     fun notSearched(names: List<String>): Say = Say.of(if (names.size > 1) R.string.repository_missed_all else R.string.repository_missed, listed(names))

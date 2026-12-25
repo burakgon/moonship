@@ -203,6 +203,10 @@ final class ChangesBook {
     /// tells what kept it.
     @ObservationIgnored private var partly = false
     @ObservationIgnored private var kept: String?
+    /// What the step is for went out to the computer. `unknown`: and its
+    /// answer never came.
+    @ObservationIgnored private var asked = false
+    @ObservationIgnored private var unknown = false
     /// The message of the commit that is being made.
     @ObservationIgnored private var making = ""
     /// The step has been at work for some seconds: Git may merge, rebase or
@@ -609,7 +613,7 @@ final class ChangesBook {
         if let why = host?.projects.troubles[key] { return .refused(why) }
         guard let ship, let item else { return .refused(Self.away.words) }
         if let waits = RepositoryWords.waiting(RepositoryLook(ship, of: item.id)), waits.held {
-            return .refused(waits.words + ".")
+            return .waits(waits)
         }
         guard !choice.taken.isEmpty else { return .nothing }
         return await part(.committing) { [self] item, host in
@@ -649,6 +653,7 @@ final class ChangesBook {
             if !partly { result = kept }
             return false
         }
+        asked = true
         result = try await bridge.commit(item.id, preview, message: text, paths: paths).message
         writing = nil
         none = false
@@ -773,6 +778,7 @@ final class ChangesBook {
 
     private func push(_ preview: PushPreview, _ item: ProjectWorkspace, _ bridge: Bridge) async throws {
         defer { refresh(github: true) }
+        asked = true
         result = try await bridge.push(item.id, preview).message
     }
 
@@ -1068,7 +1074,11 @@ final class ChangesBook {
     /// How this one's part of a step for several repositories ended.
     enum Ended: Equatable {
         case done, nothing
+        /// Git waits there by now, or its programs do for an Allow.
+        case waits(RepositoryWords.Waiting)
         case refused(String)
+        /// Its answer never came: nobody knows whether it went.
+        case unknown(String)
     }
 
     private static var away: Refusal {
@@ -1086,7 +1096,7 @@ final class ChangesBook {
         defer { partly = false }
         guard run(next, work) else { return .refused(Self.away.words) }
         await ended()
-        return kept.map { .refused($0) } ?? .done
+        return kept.map { unknown ? .unknown($0) : .refused($0) } ?? .done
     }
 
     /// Takes one step at a time: nothing starts while another is at work.
@@ -1100,12 +1110,17 @@ final class ChangesBook {
         result = nil
         stash = nil
         kept = nil
+        asked = false
+        unknown = false
         let clock = Task { [weak self] in
             try await Task.sleep(for: .seconds(4))
             self?.slow = true
         }
         working = Task {
-            do { try await work(item, host) } catch { await fail(error.localizedDescription, on: host) }
+            do { try await work(item, host) } catch {
+                unknown = asked && Refusal(error).unanswered
+                await fail(error.localizedDescription, on: host)
+            }
             // It is over once the page can show what came of it. What only
             // asks or opens a field changed nothing: an answer is taken at once.
             if next != .preparing, question == nil { await host.projects.looked(key) }

@@ -620,8 +620,15 @@
 "Push %@" = "%@: Gönder";
 "Push %@?" = "%@ gönderilsin mi?";
 "Pushed %@." = "%@ gönderildi.";
+"%@ was not committed." = "%@ commit edilmedi.";
+"%@ were not committed." = "%@ commit edilmedi.";
+"%@ was not committed: %@" = "%@ commit edilmedi: %@";
+"%@ were not committed: %@" = "%@ commit edilmedi. %@";
 "%@ was not pushed." = "%@ gönderilmedi.";
 "%@ were not pushed." = "%@ gönderilmedi.";
+"%@ was not pushed: %@" = "%@ gönderilmedi: %@";
+"it waits for your Allow" = "izninizi bekliyor";
+"%@ waits for your Allow" = "%@ izninizi bekliyor";
 "Hooks run on %@ before anything goes to a remote." = "Uzak depolara bir şey gitmeden önce %@ üzerinde kancalar çalışır.";
 "Repositories" = "Depolar";
 "%lld files in %lld repositories" = "%2$lld depoda %1$lld dosya";

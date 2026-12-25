@@ -372,11 +372,11 @@ struct TogetherFoot: View {
     }
 
     /// "web and server · 4 files", as the button in the field has no name in
-    /// sight, and what comes of a field left empty. After one refused what was
-    /// said of that stands over those that are left.
+    /// sight, and what comes of a field left empty. Where it stopped, what was
+    /// said of that: it names those that are left.
     static func line(_ several: Repositories, _ step: Repositories.Together) -> String {
+        if let said = several.said { return said }
         let which = RepositoryWords.together(step.names) + " · " + RepositoryWords.files(step.files)
-        if let said = several.said { return said + "\n" + which }
         guard several.message.text.isEmpty else { return which }
         return which + "\n" + String(localized: "Left empty, each gets a message of its own.")
     }

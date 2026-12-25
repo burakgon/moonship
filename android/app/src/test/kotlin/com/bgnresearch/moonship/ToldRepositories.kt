@@ -1,5 +1,7 @@
 package com.bgnresearch.moonship
 
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.Reply
 import java.io.File
@@ -65,6 +67,9 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
 
     /** Why the next commit or push of one is refused, by its name. */
     val refuses = HashMap<String, String>()
+
+    /** Those whose next commit or push goes, and whose answer never comes. */
+    val loses = HashSet<String>()
 
     /** Those whose push runs hooks. */
     val hooks = HashSet<String>()
@@ -171,6 +176,7 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
         one.files = one.files.filter { it.first !in named }
         one.ahead++
         did += "commit ${one.name}: ${words[3]}"
+        if (loses.remove(one.name)) throw LinkException(Failure.Timeout)
         return """{"version":1,"message":"Committed."}"""
     }
 

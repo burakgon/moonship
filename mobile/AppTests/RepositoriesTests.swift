@@ -19,6 +19,10 @@ import Testing
 
     private func either(_ english: String, _ turkish: String) -> [String] { [english, turkish] }
 
+    private func begins(_ said: String?, _ english: String, _ turkish: String) -> Bool {
+        either(english, turkish).contains { said?.hasPrefix($0) == true }
+    }
+
     /// Commits in the chosen one as the page's button and field do.
     private func commit(_ words: String, _ there: ToldRepositories, _ several: Repositories) async throws {
         let book = there.host.projects.changes(of: there.terminal, on: there.host, in: several.chosen)
@@ -489,8 +493,10 @@ import Testing
         #expect(several.round != nil && several.together(push: false) == nil)
         try await there.computer.until { several.round == nil }
         #expect(there.did == ["commit web: Both"] && several.chosen == there.key("server"))
-        #expect(several.said?.hasPrefix("web") == true || several.said?.hasPrefix("Committed in web.") == true)
-        #expect(several.said?.contains("server: ") == true)
+        #expect(
+            begins(
+                several.said, "Committed in web. server was not committed: ",
+                "web commit edildi. server commit edilmedi: "))
         // The message stands where it was written, for the one that is left,
         // and in no field of one alone.
         let left = try #require(several.field)
@@ -639,7 +645,10 @@ import Testing
         let several = try await there.open()
         try await commitAll("Both", there, several)
         #expect(there.did == ["commit web: Both"] && there.names([several.chosen]) == ["server"])
-        #expect(several.said?.contains("server: ") == true)
+        #expect(
+            begins(
+                several.said, "Committed in web. server was not committed: ",
+                "web commit edildi. server commit edilmedi: "))
         #expect(several.message.text == "Both" && several.field?.names == ["server"])
         // As soon as it is read again it goes there too.
         there.computer.answers["ship"] = answer
@@ -667,7 +676,66 @@ import Testing
         there.release()
         try await there.computer.until { several.round == nil }
         #expect(there.did == ["commit web: Both"] && there.names([several.chosen]) == ["server"])
-        #expect(several.said?.contains("server: ") == true && several.message.text == "Both")
+        #expect(
+            either(
+                "Committed in web. server was not committed: Merging.",
+                "web commit edildi. server commit edilmedi: Birleştiriliyor."
+            ).contains(several.said ?? ""))
+        #expect(several.message.text == "Both")
+    }
+
+    /// Where no answer came nobody knows whether it went: it is not said that
+    /// it did not.
+    @Test func aCommitWithoutAnAnswerIsNotSaidToHaveFailed() async throws {
+        let there = try await ToldRepositories("beside", row: 1, more: ["docs"]) { all in
+            for at in all.indices { all[at].files = [("x.md", true)] }
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        there.loses = ["server"]
+        try await commitAll("All", there, several)
+        #expect(there.did == ["commit web: All", "commit server: All"])
+        #expect(there.names([several.chosen]) == ["server"])
+        #expect(begins(several.said, "Committed in web. server: ", "web commit edildi. server: "))
+        #expect(
+            either(" docs was not committed.", " docs commit edilmedi.").contains {
+                several.said?.hasSuffix($0) == true
+            })
+    }
+
+    /// What stands where a step for several stopped: all that are left, and
+    /// why, by the name of the one it stopped at where there are more.
+    @Test func whatIsLeftIsNamedWithTheReason() throws {
+        func left(_ look: RepositoryLook, _ names: String...) throws -> String {
+            RepositoryWords.stopped(.committed, names, .waits(try #require(RepositoryWords.waiting(look))))
+        }
+        let merging = RepositoryLook(branch: "topic", paused: "merge")
+        #expect(
+            either("server was not committed: Merging.", "server commit edilmedi: Birleştiriliyor.")
+                .contains(try left(merging, "server")))
+        #expect(
+            either(
+                "server and docs were not committed: Merging in server.",
+                "server ve docs commit edilmedi. server: Birleştiriliyor."
+            ).contains(try left(merging, "server", "docs")))
+        let allow = RepositoryLook(branch: "topic", files: 1, waits: true)
+        #expect(
+            either("server was not committed: it waits for your Allow.", "server commit edilmedi: izninizi bekliyor.")
+                .contains(try left(allow, "server")))
+        #expect(
+            either(
+                "server, docs and api were not committed: server waits for your Allow.",
+                "server, docs ve api commit edilmedi. server izninizi bekliyor."
+            ).contains(try left(allow, "server", "docs", "api")))
+        let refused = ChangesBook.Ended.refused("The remote has other commits.")
+        #expect(
+            begins(
+                RepositoryWords.stopped(.pushed, ["server"], refused), "server was not pushed: ",
+                "server gönderilmedi: "))
+        #expect(
+            begins(
+                RepositoryWords.stopped(.pushed, ["server", "docs"], refused),
+                "server and docs were not pushed. server: ", "server ve docs gönderilmedi. server: "))
     }
 
     /// An agent at work in a folded one changes files while one message is
@@ -773,22 +841,25 @@ import Testing
         try await there.computer.until { several.round == nil }
         #expect(there.did == ["commit web: All"] && there.repositories[2].files.count == 1)
         #expect(there.names([several.chosen]) == ["server"])
-        // Which ones the field is for from now on stands under that: the
+        // The line over the field names those it is for from now on: the
         // button in it has no name in sight.
-        let left = TogetherFoot.line(several, try #require(several.field))
-        #expect(left.contains("server: "))
-        #expect(either("\nserver and docs · 2 files", "\nserver ve docs · 2 dosya").contains { left.hasSuffix($0) })
+        let left = try #require(several.field)
+        #expect(left.names == ["server", "docs"])
+        #expect(
+            begins(
+                TogetherFoot.line(several, left),
+                "Committed in web. server and docs were not committed. server: ",
+                "web commit edildi. server ve docs commit edilmedi. server: "))
         there.refuses["server"] = "The remote has other commits."
         try await there.computer.until { several.together(push: true) != nil && several.takesPress }
         several.push(try #require(several.together(push: true)))
         try await there.computer.until { several.round == nil && there.did.count == 2 }
         #expect(there.did.last == "push web" && there.repositories[2].ahead == 1)
-        #expect(several.said?.contains("server: ") == true && there.names([several.chosen]) == ["server"])
         #expect(
-            either("\ndocs was not pushed.", "\ndocs gönderilmedi.").contains { several.said?.hasSuffix($0) == true })
-        #expect(
-            either("server and docs were not pushed.", "server ve docs gönderilmedi.").contains(
-                RepositoryWords.notPushed(["server", "docs"])))
+            begins(
+                several.said, "Pushed web. server and docs were not pushed. server: ",
+                "web gönderildi. server ve docs gönderilmedi. server: "))
+        #expect(there.names([several.chosen]) == ["server"])
     }
 
     @Test func aPushOfAllAsksOnceWhereHooksRun() async throws {
