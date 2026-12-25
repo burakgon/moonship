@@ -87,6 +87,15 @@ enum PageNews {
 // The address row replaces the toolbar Chrome draws in its own windows.
 enum { kToolbar = 38, kDefaultWidth = 1024, kDefaultHeight = 720, kMaxPages = 100 };
 
+// A site, or a proxy before it, that lets nobody in without a name and a
+// password: where that is, as its person reads it, and whether others on the
+// way there can read them too.
+struct SignIn {
+  struct _cef_auth_callback_t *callback;
+  std::string place;
+  bool proxy, open;
+};
+
 struct Capture;
 struct Page : std::enable_shared_from_this<Page> {
   cef_browser_t *browser = nullptr;
@@ -139,6 +148,8 @@ struct Page : std::enable_shared_from_this<Page> {
   unsigned long generation = 0;
   std::unique_ptr<Capture> capture;
   int found = 0, foundAt = 0;
+  // Who waits for a name and a password, the first the one that is asked for.
+  std::deque<SignIn> signIns;
 
   Page();
   ~Page();
@@ -226,6 +237,8 @@ std::string tabName(const P &page);
 double monotonic();
 // The window a page is in, or else the main one.
 GtkWidget *browserOverlay(const P &page);
+// Gives the place that is asked for a name and a password, or none of either.
+void answerSignIn(const P &page, bool given, const std::string &name, const std::string &password);
 std::string uuid();
 void exportSelection(const P &page);
 void pasteClipboard(const P &page);
@@ -263,6 +276,10 @@ void showScriptDialog(const P &page, int kind, const std::string &message, const
                       struct _cef_jsdialog_callback_t *callback);
 void closeScriptDialog(const P &page);
 void moveScriptDialog(const P &page);
+// The window that asks for a page's first one of `signIns`, once.
+void showSignIn(const P &page);
+void closeSignIn(const P &page);
+void moveSignIn(const P &page);
 void showFileDialog(const P &page, int mode, const std::string &title, const std::string &path,
                     struct _cef_file_dialog_callback_t *callback);
 void imeRange(const P &page);

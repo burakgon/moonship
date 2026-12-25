@@ -3,6 +3,7 @@
 Set MOONSHIP_TEST_BROWSER_IDLE=1 to check for a spinning GTK loop after
 closing the last tab. Run this optional check with a CPU available.
 """
+import base64
 import http.server
 import json
 import os
@@ -27,6 +28,8 @@ class SlowPage(fixture["Server"]):
         # The first response arrives after the browser's startup work.
         if self.path == "/input":
             time.sleep(1.5)
+        elif self.path.startswith("/members"):
+            return self.members()
         elif self.path == "/frame":
             return self.reply(b"""<!doctype html><meta charset=utf-8>
 <input id=field autocomplete=off style="position:fixed;inset:0;width:100%;height:100%">
@@ -35,6 +38,20 @@ for (const type of ['keydown', 'keypress', 'keyup', 'input'])
     addEventListener(type, e => parent.postMessage([origin, type, e.key || '', field.value], '*'), true);
 </script>""", "text/html")
         super().do_GET()
+
+    def members(self):
+        """Lets in who gives the name and the password, as a site that is
+        still being built does. Each address is a door of its own."""
+        self.server.knocks.append(self.path)
+        given = self.headers.get("Authorization") == "Basic " + base64.b64encode(b"ada:countess").decode()
+        page = b"<!doctype html><title>Members</title>" if given else b"<!doctype html><title>Not let in</title>"
+        self.send_response(200 if given else 401)
+        if not given:
+            self.send_header("WWW-Authenticate", f'Basic realm="{self.path}"')
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(page)))
+        self.end_headers()
+        self.wfile.write(page)
 
     def send_header(self, name, value):
         # The page may hold a frame of another site.
@@ -204,6 +221,59 @@ def check_frame(web, page, xdo, out, port, click):
     assert told == heard and not log and not field, (told, log, field)
 
 
+def check_sign_in(web, xdo, server, app, named, windows):
+    """A site that wants a name and a password asks its person in a window
+    over its page, and only while that is shown. A page that closes while its
+    site asks takes the question along, and not the App."""
+    door = f"http://127.0.0.1:{server.server_port}/members"
+
+    def knock(path, *how):
+        before = len(server.knocks)
+        page = str(web("open", *how, door + path))
+        retry(lambda: len(server.knocks) > before)
+        return page
+
+    def answer(*keys):
+        window = retry(lambda: named("Sign In"))
+        xdo("windowfocus", "--sync", window)
+        xdo("key", *keys)
+        retry(lambda: window not in windows())
+
+    def shows(page, title):
+        retry(lambda: web("eval", page, "document.title") == title)
+
+    page = knock("/closed")
+    time.sleep(1)
+    web("close", page)
+    time.sleep(1)
+    assert app.poll() is None, ("the App ended with the page", app.returncode)
+    retry(lambda: not web("list") and not named("Sign In"))
+
+    page = knock("/cancelled")
+    answer("Escape")
+    shows(page, "Not let in")
+    behind = knock("/behind", "--background")
+    time.sleep(1)
+    assert not named("Sign In"), "a page that nobody sees asked for a password"
+    web("show", behind)
+    answer(*"ada", "Tab", *"countess", "Return")
+    shows(behind, "Members")
+    web("close", behind)
+    web("close", page)
+
+    # The last, for from then on Chromium gives the same answer by itself to
+    # all that lies beside it and below.
+    page = knock("")
+    answer(*"ada", "Tab", *"wrong", "Return")
+    answer(*"ada", "Tab", *"countess", "Return")
+    shows(page, "Members")
+    web("reload", page)
+    time.sleep(.5)
+    shows(page, "Members")
+    assert not named("Sign In"), "it asked again for what it was given"
+    web("close", page)
+
+
 def exercise(cli, home, server, listener):
     env = dict(os.environ, HOME=str(home), MOONSHIP_RUNTIME_DIR=str(home / "run"),
                MOONSHIP_RESTORE=str(home / "restore"), MOONSHIP_SETTINGS=str(home / "settings"),
@@ -352,6 +422,8 @@ def exercise(cli, home, server, listener):
             retry(lambda: not rect("browser-pane", page))
             if quiet:
                 check_idle(app.pid)
+            check_sign_in(web, xdo, server, app, named, windows)
+            print("A site's question for a name and a password was answered, dismissed, and closed with its page")
             reopened = str(web("open", url))
             assert reopened != page
             retry(lambda: any(p["title"] == "Mouse input" for p in web("list")))
@@ -442,6 +514,7 @@ if __name__ == "__main__":
             http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowPage) as server, \
             socket.socket(socket.AF_UNIX) as listener:
         server.received = []
+        server.knocks = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             exercise(str(Path(sys.argv[1]).resolve()), Path(tmp), server, listener)

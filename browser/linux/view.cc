@@ -1841,6 +1841,44 @@ gboolean promptClosed(GtkWindow *, gpointer data) {
   answerScript((Script *)data, false, nullptr);
   return TRUE;
 }
+// A question with something to type, over the window its page is in: the words,
+// the fields, Cancel, and what Return does. Which was pressed is the button's
+// "moonship-ok".
+GtkWidget *askInWindow(const P &page, const std::string &title, const std::string &words,
+                       const std::vector<GtkWidget *> &fields, const char *does,
+                       GCallback pressed, GCallback closed, gpointer data) {
+  GtkWidget *window = gtk_window_new();
+  gtk_window_set_title(GTK_WINDOW(window), title.c_str());
+  gtk_window_set_transient_for(GTK_WINDOW(window), browserWindow(page));
+  gtk_window_set_modal(GTK_WINDOW(window), TRUE);
+  gtk_window_set_default_size(GTK_WINDOW(window), 420, -1);
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  for (auto side : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
+                    gtk_widget_set_margin_start, gtk_widget_set_margin_end})
+    side(box, 18);
+  GtkWidget *label = gtk_label_new(words.c_str());
+  gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+  gtk_label_set_xalign(GTK_LABEL(label), 0);
+  gtk_box_append(GTK_BOX(box), label);
+  for (GtkWidget *field : fields) {
+    g_object_set(field, "activates-default", TRUE, nullptr);
+    gtk_box_append(GTK_BOX(box), field);
+  }
+  GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_set_halign(row, GTK_ALIGN_END);
+  GtkWidget *cancel = gtk_button_new_with_label("Cancel"), *ok = gtk_button_new_with_label(does);
+  g_object_set_data(G_OBJECT(ok), "moonship-ok", ok);
+  g_signal_connect(cancel, "clicked", pressed, data);
+  g_signal_connect(ok, "clicked", pressed, data);
+  g_signal_connect(window, "close-request", closed, data);
+  gtk_box_append(GTK_BOX(row), cancel);
+  gtk_box_append(GTK_BOX(row), ok);
+  gtk_box_append(GTK_BOX(box), row);
+  gtk_window_set_child(GTK_WINDOW(window), box);
+  gtk_window_set_default_widget(GTK_WINDOW(window), ok);
+  gtk_window_present(GTK_WINDOW(window));
+  return window;
+}
 std::string whoAsks(const P &page) {
   std::string host = hostName(page->address);
   return host.empty() ? "This page says" : host + " says";
@@ -1894,37 +1932,10 @@ void showScriptDialog(const P &page, int kind, const std::string &message, const
   retainCEF(callback);
   scripts[page->number] = script;
   if (kind == 2) {
-    GtkWidget *window = gtk_window_new();
-    script->window = window;
-    gtk_window_set_title(GTK_WINDOW(window), whoAsks(page).c_str());
-    gtk_window_set_transient_for(GTK_WINDOW(window), browserWindow(page));
-    gtk_window_set_modal(GTK_WINDOW(window), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(window), 420, -1);
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    for (auto side : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
-                      gtk_widget_set_margin_start, gtk_widget_set_margin_end})
-      side(box, 18);
-    GtkWidget *words = gtk_label_new(message.c_str());
-    gtk_label_set_wrap(GTK_LABEL(words), TRUE);
-    gtk_label_set_xalign(GTK_LABEL(words), 0);
     script->field = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(script->field), value.c_str());
-    gtk_entry_set_activates_default(GTK_ENTRY(script->field), TRUE);
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_halign(row, GTK_ALIGN_END);
-    GtkWidget *cancel = gtk_button_new_with_label("Cancel"), *ok = gtk_button_new_with_label("OK");
-    g_object_set_data(G_OBJECT(ok), "moonship-ok", ok);
-    g_signal_connect(cancel, "clicked", G_CALLBACK(promptAnswered), script);
-    g_signal_connect(ok, "clicked", G_CALLBACK(promptAnswered), script);
-    g_signal_connect(window, "close-request", G_CALLBACK(promptClosed), script);
-    gtk_box_append(GTK_BOX(row), cancel);
-    gtk_box_append(GTK_BOX(row), ok);
-    gtk_box_append(GTK_BOX(box), words);
-    gtk_box_append(GTK_BOX(box), script->field);
-    gtk_box_append(GTK_BOX(box), row);
-    gtk_window_set_child(GTK_WINDOW(window), box);
-    gtk_window_set_default_widget(GTK_WINDOW(window), ok);
-    gtk_window_present(GTK_WINDOW(window));
+    script->window = askInWindow(page, whoAsks(page), message, {script->field}, "OK",
+                                 G_CALLBACK(promptAnswered), G_CALLBACK(promptClosed), script);
     return;
   }
   askScript(page, script);
@@ -1957,6 +1968,75 @@ void closeScriptDialog(const P &page) {
   else
     g_cancellable_cancel(cancel);
   g_object_unref(cancel);
+}
+
+namespace {
+// The one window that asks for a page's name and password.
+struct Asking {
+  int page;
+  GtkWidget *window, *name, *password;
+};
+std::map<int, Asking> asking;
+void signInAnswered(int number, bool ok) {
+  auto found = asking.find(number);
+  if (found == asking.end())
+    return;
+  Asking asked = found->second;
+  asking.erase(found);
+  std::string name = gtk_editable_get_text(GTK_EDITABLE(asked.name)),
+              password = gtk_editable_get_text(GTK_EDITABLE(asked.password));
+  gtk_window_destroy(GTK_WINDOW(asked.window));
+  for (auto &page : allPages())
+    if (page->number == number)
+      return answerSignIn(P(page), ok, name, password);
+}
+void signInPressed(GtkWidget *button, gpointer data) {
+  signInAnswered(GPOINTER_TO_INT(data), g_object_get_data(G_OBJECT(button), "moonship-ok"));
+}
+gboolean signInClosed(GtkWindow *, gpointer data) {
+  signInAnswered(GPOINTER_TO_INT(data), false);
+  return TRUE;
+}
+gboolean signInKey(GtkEventControllerKey *, guint key, guint, GdkModifierType, gpointer data) {
+  if (key == GDK_KEY_Escape)
+    signInAnswered(GPOINTER_TO_INT(data), false);
+  return key == GDK_KEY_Escape;
+}
+} // namespace
+
+void showSignIn(const P &page) {
+  if (page->signIns.empty() || !page->attached || asking.count(page->number))
+    return;
+  const SignIn &asks = page->signIns.front();
+  std::string words = asks.proxy ? "The proxy " + asks.place + " asks for a name and a password."
+                                 : asks.place + " asks for a name and a password.";
+  if (asks.open)
+    words += "\nThe connection to it is not private.";
+  GtkWidget *name = gtk_entry_new(), *password = gtk_password_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(name), "Name");
+  g_object_set(password, "placeholder-text", "Password", "show-peek-icon", TRUE, nullptr);
+  gpointer number = GINT_TO_POINTER(page->number);
+  GtkWidget *window =
+      askInWindow(page, "Sign In", words, {name, password}, "Sign In", G_CALLBACK(signInPressed),
+                  G_CALLBACK(signInClosed), number);
+  GtkEventController *keys = gtk_event_controller_key_new();
+  gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+  g_signal_connect(keys, "key-pressed", G_CALLBACK(signInKey), number);
+  gtk_widget_add_controller(window, keys);
+  asking[page->number] = Asking{page->number, window, name, password};
+}
+void closeSignIn(const P &page) {
+  auto found = asking.find(page->number);
+  if (found == asking.end())
+    return;
+  GtkWidget *window = found->second.window;
+  asking.erase(found);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+void moveSignIn(const P &page) {
+  auto found = asking.find(page->number);
+  if (found != asking.end())
+    gtk_window_set_transient_for(GTK_WINDOW(found->second.window), browserWindow(page));
 }
 
 void showFileDialog(const P &page, int mode, const std::string &title, const std::string &path,

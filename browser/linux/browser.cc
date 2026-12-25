@@ -299,6 +299,7 @@ static void present(const P &page) {
   if (page->focusWhenShown && !testing)
     focusPane(page, page->address.empty() || page->address == "about:blank");
   page->focusWhenShown = false;
+  showSignIn(page);
   captureReattach(page);
   if (page->markWhenShown) {
     soon([page] {
@@ -359,6 +360,7 @@ static void take(const P &page, GtkWidget *overlay) {
   if (shown)
     page->settle();
   moveScriptDialog(page);
+  moveSignIn(page);
 }
 // A window closes, and leaves the pages it had to the main one.
 static void unbind(GtkWidget *overlay) {
@@ -419,6 +421,74 @@ static bool prefixed(const std::string &s, const char *prefix) {
 bool webDocument(const std::string &url) {
   return prefixed(url, "https://") || prefixed(url, "http://") || prefixed(url, "blob:https://") ||
          prefixed(url, "blob:http://") || url == "about:blank";
+}
+
+// ---- Names and passwords ------------------------------------------------
+
+// Parts of a page that lie behind one door each ask for it: one answer opens
+// it for all of them.
+void answerSignIn(const P &page, bool given, const std::string &name, const std::string &password) {
+  if (page->signIns.empty())
+    return;
+  std::deque<SignIn> all;
+  all.swap(page->signIns);
+  const std::string place = all.front().place;
+  const bool proxy = all.front().proxy;
+  for (auto &one : all) {
+    if (one.place != place || one.proxy != proxy) {
+      page->signIns.push_back(one);
+      continue;
+    }
+    if (given)
+      one.callback->cont(one.callback, Wide(name), Wide(password));
+    else
+      one.callback->cancel(one.callback);
+    releaseCEF(one.callback);
+  }
+  showSignIn(page);
+}
+// The page goes elsewhere, or closes: who asked is not waited for any more.
+static void forgetSignIns(const P &page) {
+  closeSignIn(page);
+  std::deque<SignIn> all;
+  all.swap(page->signIns);
+  for (auto &one : all) {
+    one.callback->cancel(one.callback);
+    releaseCEF(one.callback);
+  }
+}
+// Told on a thread of Chromium's own. A page that is not shown asks once it
+// is; until then it loads.
+static int CEF_CALLBACK credentialsWanted(cef_request_handler_t *, cef_browser_t *browser,
+                                          const cef_string_t *origin, int proxy,
+                                          const cef_string_t *host, int port, const cef_string_t *,
+                                          const cef_string_t *, cef_auth_callback_t *callback) {
+  int identifier = browser ? browser->get_identifier(browser) : -1;
+  releaseCEF(browser);
+  if (identifier < 0 || testing) {
+    releaseCEF(callback);
+    return 0;
+  }
+  SignIn asks{callback, text(host) + ":" + std::to_string(port), proxy != 0, false};
+  std::string url = text(origin);
+  if (!proxy && webURL(url)) {
+    size_t from = url.find("://") + 3;
+    asks.place = url.substr(from, url.find('/', from) - from);
+    std::string name = hostName(url);
+    asks.open = prefixed(url, "http://") && name != "localhost" && name != "::1" &&
+                !prefixed(name, "127.");
+  }
+  soon([asks, identifier] {
+    for (auto &page : pages)
+      if (page->identifier == identifier && page->host && !browserQuitting) {
+        page->signIns.push_back(asks);
+        showSignIn(page);
+        return;
+      }
+    asks.callback->cancel(asks.callback);
+    releaseCEF(asks.callback);
+  });
+  return 1;
 }
 
 // ---- Chromium callbacks -------------------------------------------------
@@ -547,6 +617,7 @@ static void CEF_CALLBACK beforeClose(cef_life_span_handler_t *, cef_browser_t *b
     rememberTab(page);
   captureRevoke(page);
   closeScriptDialog(page);
+  forgetSignIns(page);
   detach(page);
   page->cancel("The page closed");
   bool enrolled = std::find(pages.begin(), pages.end(), page) != pages.end();
@@ -690,6 +761,8 @@ static void CEF_CALLBACK loadFailed(cef_load_handler_t *, cef_browser_t *browser
                                     const cef_string_t *reason, const cef_string_t *url) {
   Ref a{browser}, b{frame};
   P page = pageFor(browser);
+  if (page && frame->is_main(frame) && code == ERR_ABORTED)
+    forgetSignIns(page);
   if (!page || !frame->is_main(frame) || code == ERR_ABORTED)
     return;
   std::string why = text(reason);
@@ -713,6 +786,8 @@ static int CEF_CALLBACK beforeBrowse(cef_request_handler_t *, cef_browser_t *bro
   bool typed = page && page->internal;
   if (page && !redirect)
     page->internal = false;
+  if (page)
+    forgetSignIns(page);
   bool allowed = webURL(url) || url == "about:blank" || prefixed(url, "blob:") || inspector ||
                  (internal && (gesture || fromChrome || typed));
   if (page && allowed)
@@ -1260,6 +1335,7 @@ static std::string startChromium() {
   navigation.value.on_before_browse = beforeBrowse;
   navigation.value.on_open_urlfrom_tab = openFromTab;
   navigation.value.on_render_process_terminated = processEnded;
+  navigation.value.get_auth_credentials = credentialsWanted;
   render.value.get_view_rect = viewRect;
   render.value.get_screen_info = screenInfo;
   render.value.on_popup_show = popupShow;
@@ -1296,18 +1372,21 @@ static std::string startChromium() {
   std::string platform = "--ozone-platform=" + ozone;
   char *exe = realpath("/proc/self/exe", nullptr);
   // Never the App's own arguments. Chromium must load the toolkit the App
-  // already uses. The key ring keeps the cookies' key where the desktop opens
-  // it. Both test modes use a private profile and no key ring.
+  // already uses, and leave the question for a name and a password to us: its
+  // own wants a window of Chrome's, and ends the App with a page that has none.
+  // The key ring keeps the cookies' key where the desktop opens it. Both test
+  // modes use a private profile and no key ring.
   char *args[] = {exe ? exe : (char *)"moonship",
                   (char *)"--no-first-run",
                   (char *)"--no-default-browser-check",
                   (char *)"--disable-background-networking",
+                  (char *)"--disable-chrome-login-prompt",
                   (char *)"--gtk-version=4",
                   (char *)platform.c_str(),
                   (char *)"--password-store=basic",
                   (char *)"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
                   nullptr};
-  cef_main_args_t argv = {isolatedProfile ? 8 : keyRing() ? 6 : 7, args};
+  cef_main_args_t argv = {isolatedProfile ? 9 : keyRing() ? 7 : 8, args};
   cef_settings_t options = {};
   options.size = sizeof(options);
   options.no_sandbox = 0;
