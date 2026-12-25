@@ -61,6 +61,8 @@ library!(c"libgtk-4.so.1",
     gtk_widget_add_tick_callback(widget:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr)->i32,data:Ptr,free:Ptr) -> u32;
     gtk_widget_get_clipboard(widget:Ptr) -> Ptr;
     gdk_clipboard_set_text(clipboard:Ptr,s:*const c_char);
+    gdk_clipboard_get_formats(clipboard:Ptr) -> Ptr;
+    gdk_content_formats_get_mime_types(formats:Ptr,count:*mut usize) -> *const *const c_char;
     gdk_clipboard_read_text_async(clipboard:Ptr,cancel:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr),data:Ptr);
     gdk_clipboard_read_text_finish(clipboard:Ptr,result:Ptr,error:Ptr) -> *mut c_char;
     gdk_clipboard_read_texture_async(clipboard:Ptr,cancel:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr),data:Ptr);
@@ -1269,8 +1271,18 @@ impl View {
         // responds, even when the request produces no more GTK input.
         emit(Event::Wake);
         // A test says when its own pasteboard answers.
-        if s.pasting.get() == ticket && !private {
-            unsafe { gdk_clipboard_read_text_async(gtk_widget_get_clipboard(s.area), ptr::null_mut(), answered, ticket as Ptr) };
+        if s.pasting.get() != ticket || private {
+            return;
+        }
+        let clipboard = unsafe { gtk_widget_get_clipboard(s.area) };
+        if !holds_a_picture_alone(clipboard) {
+            unsafe { gdk_clipboard_read_text_async(clipboard, ptr::null_mut(), answered, ticket as Ptr) };
+        } else {
+            // Only words are for a Terminal that opens.
+            if !s.opening_paste.get() {
+                unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, Here::data()) };
+            }
+            pasted(None);
         }
     }
     /// Asks what text the clipboard holds, for all else than Paste. The
@@ -1286,13 +1298,31 @@ impl View {
             s.opening_paste.set(false);
         }
         let own = s.clipboard.borrow().clone();
-        if own.is_none() {
-            unsafe { gdk_clipboard_read_text_async(gtk_widget_get_clipboard(s.area), ptr::null_mut(), answered, asked as Ptr) };
-        } else if !s.clipboard_waits.get() {
+        let clipboard = unsafe { gtk_widget_get_clipboard(s.area) };
+        if own.is_none() && !holds_a_picture_alone(clipboard) {
+            unsafe { gdk_clipboard_read_text_async(clipboard, ptr::null_mut(), answered, asked as Ptr) };
+        } else if own.is_none() || !s.clipboard_waits.get() {
             told(asked, own);
         }
         asked
     }
+}
+
+/// Whether the clipboard offers a picture and no words. On X11, GTK asks for
+/// words whether they are offered or not, and a program that gives what it
+/// has to whoever asks, as xclip does, answers with the bytes of its picture.
+fn holds_a_picture_alone(clipboard: Ptr) -> bool {
+    let mut count = 0;
+    // SAFETY: a live clipboard. The list is its own, and read before anything
+    // else can be copied.
+    let offered: Vec<String> = unsafe {
+        let kinds = gdk_content_formats_get_mime_types(gdk_clipboard_get_formats(clipboard), &raw mut count);
+        if kinds.is_null() {
+            return false;
+        }
+        std::slice::from_raw_parts(kinds, count).iter().map(|kind| text(*kind)).collect()
+    };
+    offered.iter().any(|kind| kind.starts_with("image/")) && !offered.iter().any(|kind| kind.starts_with("text/plain"))
 }
 
 /// A number for what is asked of the clipboard: one window's, once.

@@ -8,10 +8,12 @@ from pathlib import Path
 import select
 import shlex
 import signal
+import struct
 import subprocess as sp
 import sys
 import tempfile
 import time
+import zlib
 
 
 def wait_for(probe):
@@ -108,6 +110,15 @@ GLib.MainLoop().run()
 """
 
 
+def a_picture(width, height):
+    """A PNG of colors by chance, as large as its pixels."""
+    def part(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + os.urandom(3 * width) for _ in range(height))
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows, 1)) + part(b"IEND", b"")
+
+
+
 def exercise(cli, home, output):
     env = dict(os.environ, HOME=str(home), GDK_SCALE="1", MOONSHIP_SETTINGS=str(home / "settings"),
                MOONSHIP_RESTORE=str(home / "restore"), MOONSHIP_RUNTIME_DIR=str(home / "run"),
@@ -135,7 +146,8 @@ def exercise(cli, home, output):
     (project / "README.md").write_text("# Orbit\n")
 
     def run(*args, data=None):
-        return sp.run(list(map(str, args)), cwd=project, env=env, input=data, text=True, check=True, timeout=10, stdout=sp.PIPE).stdout.strip()
+        # xclip gives a picture's bytes to whoever asks for words.
+        return sp.run(list(map(str, args)), cwd=project, env=env, input=data, text=True, errors="replace", check=True, timeout=10, stdout=sp.PIPE).stdout.strip()
 
     def ms(*args):
         return run(cli, *args)
@@ -146,8 +158,8 @@ def exercise(cli, home, output):
             output.mkdir(parents=True, exist_ok=True)
             run("import", "-window", "root", output / f"{name}.png")
 
-    def copied(text):
-        sp.run(["xclip", "-selection", "clipboard", "-i"], cwd=home, env=env, text=True, input=text, check=True, timeout=5, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    def copied(text, *how):
+        sp.run(["xclip", "-selection", "clipboard", "-i", *map(str, how)], cwd=home, env=env, text=True, input=text, check=True, timeout=5, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 
     ident = ms("open", "--", "cat")
     win = Window(cli, project, env, asked=False)
@@ -165,6 +177,16 @@ def exercise(cli, home, output):
         win.key("ctrl+shift+c")
         wait_for(lambda: "Local terminal" in run("xclip", "-selection", "clipboard", "-o"))
         win.key("Escape")
+
+        # A picture is written as the path of a file with it, also where the
+        # program that copied it gives it to whoever asks for words, as xclip.
+        (home / "picture.png").write_bytes(a_picture(1200, 800))
+        copied(None, "-t", "image/png", home / "picture.png")
+        # The window hears of it a moment later.
+        time.sleep(.3)
+        win.key("ctrl+shift+v")
+        wait_for(lambda: "Picture\\ 1.png" in ms("read", ident).replace("\n", ""))
+        win.key("Return")
 
         # A new tab and a paste right after it. The clipboard is made slower
         # than the tab, without touching another process.
