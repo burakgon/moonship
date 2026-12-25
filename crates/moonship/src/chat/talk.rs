@@ -893,7 +893,7 @@ impl Talk {
         }
         if state == Some("sent") && !self.doubts.is_empty() {
             let doubts = std::mem::take(&mut self.doubts);
-            let (went, left): (Vec<_>, Vec<_>) = doubts.into_iter().partition(|(id, said)| self.item(id).is_some_and(|item| self.said(&item, false) > *said));
+            let (went, left): (Vec<_>, Vec<_>) = doubts.into_iter().partition(|(id, said)| self.item(id).is_some_and(|item| self.said(&item) > *said));
             self.doubts = left;
             self.remove(&went.into_iter().map(|(id, _)| id).collect::<Vec<_>>());
         }
@@ -906,25 +906,23 @@ impl Talk {
         id.starts_with(&self.own) || id.ends_with(WITH) || self.taken.iter().any(|taken| taken == id)
     }
 
-    /// How many other messages say what `item` does and went to the agent;
-    /// with those before it that may have, where they count too (`unsure`).
-    fn said(&self, item: &J, unsure: bool) -> usize {
+    /// The other messages that say what `item` does: where each stands among
+    /// all, before it or after, and its state.
+    fn same(&self, item: &J) -> Vec<(std::cmp::Ordering, String)> {
         // Files are named after the words where the agent has both as one.
         let (id, files) = (item.str("id"), !item.arr("files").is_empty());
-        let same = |other: &J| {
+        let says = |other: &J| {
             let mut other = other.str("text").unwrap_or_default().split_whitespace();
             item.str("text").unwrap_or_default().split_whitespace().all(|word| other.next() == Some(word)) && (files || other.next().is_none())
         };
         let place = id.and_then(|id| self.ids.get(id)).copied().unwrap_or(usize::MAX);
         let others = self.entries.iter().enumerate().filter(|(_, e)| e.kind == "user" && Some(e.id.as_str()) != id);
-        let went = |(at, e): &(usize, &Entry)| {
-            self.item(&e.id).is_some_and(|other| match other.str("state") {
-                Some("sent") => same(&other),
-                Some("sending" | "unsure") => unsure && *at < place && same(&other),
-                _ => false,
-            })
-        };
-        others.filter(went).count()
+        others.filter_map(|(at, e)| self.item(&e.id).filter(says).map(|other| (at.cmp(&place), other.str("state").unwrap_or_default().to_owned()))).collect()
+    }
+
+    /// How many other messages say what `item` does and went to the agent.
+    fn said(&self, item: &J) -> usize {
+        self.same(item).iter().filter(|(_, state)| state == "sent").count()
     }
 
     /// An answer that names pictures' files shows them (0.31), and so does a
@@ -2389,13 +2387,16 @@ impl Talk {
             .filter_map(|item| {
                 let untyped = item.str("id").is_some_and(|id| self.untyped.iter().any(|untyped| untyped == id));
                 let mut item = match item.str("state") {
+                    // The person sent its words again, and they went.
+                    Some("failed") if self.same(&item).iter().any(|(at, state)| at.is_gt() && state == "sent") => return None,
                     Some("failed") => item,
                     // One that waits for a Helper waits on in the record.
                     Some("waiting" | "sending" | "unsure") if self.helper => return None,
                     Some("waiting") => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
                     Some("sending") if untyped => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
                     Some("sending" | "unsure") => {
-                        let said = self.said(&item, true);
+                        // Those before it that may have gone, too, count as said.
+                        let said = self.same(&item).iter().filter(|(at, state)| state == "sent" || at.is_lt() && matches!(state.as_str(), "sending" | "unsure")).count();
                         item.with("state", "unsure").with("why", MAY_HAVE).with(SAID, said as f64)
                     }
                     _ => return None,
@@ -2423,7 +2424,7 @@ impl Talk {
         for mut item in items.into_iter().filter(|item| item.get("task").is_none()) {
             let said = item.remove(SAID).and_then(|said| said.as_num()).unwrap_or(0.0) as usize;
             let doubt = item.str("state") == Some("unsure");
-            if doubt && self.said(&item, false) > said {
+            if doubt && self.said(&item) > said {
                 continue;
             }
             if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
@@ -3084,11 +3085,19 @@ mod tests {
             assert_eq!(on_the_disk("waits").len(), 1);
             cut_off(next);
         }
-        // Taken away there, it is gone.
+        // Its words sent again, and gone, it is not told of any more.
         let mut next = beside("waits", &[]);
-        let id = next.entries[0].id.clone();
-        next.remove(&[id]);
+        let id = send(&mut next, &mut types, "after the tests", "now");
+        next.apply(Event::Sent(id), &mut types);
         assert!(on_the_disk("waits").is_empty());
+        // Nor is one that was taken away as it waited.
+        let mut talk = beside("waits", &[]);
+        talk.put(request(r#"{"id":"t1","kind":"turn","began":1}"#));
+        let id = send(&mut talk, &mut types, "after the tests", "after");
+        assert_eq!(on_the_disk("waits").len(), 1);
+        talk.remove(&[id]);
+        assert!(on_the_disk("waits").is_empty());
+        types.sent.clear();
 
         // Given to the program that types, which has not typed it.
         let mut talk = beside("typed", &[]);
