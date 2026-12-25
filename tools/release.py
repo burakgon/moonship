@@ -763,7 +763,14 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     release = Release(conf, folder, wanted)
     if asked.what == "look":
-        return print(release.road.table(release.road.upto(wanted["until"])))
+        print(release.road.table(release.road.upto(wanted["until"])))
+        running, said = {}, (folder / "said.txt").read_text() if (folder / "said.txt").exists() else ""
+        for at, what in re.findall(r"^(\d\d:\d\d:\d\d) (.*)$", said, re.M):
+            if what.endswith(" begins"):
+                running[what[:-len(" begins")]] = at
+            elif " done in " in what or what.startswith("FELL "):
+                running.pop(what.removeprefix("FELL ").split()[0].rstrip(":"), None)
+        return print("now: " + ", ".join(f"{name} since {at}" for name, at in running.items()) if running and not (folder / "ended").exists() else "nothing runs now")
     wanted["stands"].update(one.split(": ", 1) for one in asked.stands)
     wanted["until"] = asked.until or wanted["until"]
     if wanted["trial"] and "main" in release.road.upto(wanted["until"]):
