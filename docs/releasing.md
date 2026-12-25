@@ -31,17 +31,18 @@ As a branch lands, this Mac runs those of its tests that open no window. The oth
 
 The version's commit goes onto main first. Others may land on top of it while the release is still being made: it stays the commit that was tried. The files lie in a draft that nobody sees until the last step. That step compares every size and sum with GitHub's, sets the tag and opens the release.
 
-## The Mac's suite on GitHub's Macs
+## The suites on GitHub's machines
 
+    tools/suite.py linux
     tools/suite.py mac
 
-has five of GitHub's own Macs run every test of the Mac for the commit you are on, each a part of them, and writes down here what came of it. A release takes that result as it takes one of your own Mac, which is free meanwhile. With `tools/suite.py mac` as `mac` in `here.json` a release asks for it itself.
+have GitHub's own machines run every test for the commit you are on, each a part of them, and write down here what came of it: ten Linux machines all that the workspace has, with clippy for Linux and for Windows beside it, and five Macs what a release tries on a Mac. A landing and a release take such a result as they take one of your own computers, which are free meanwhile. With these commands as `linux` and `mac` in `here.json` they ask for it themselves. Where GitHub is out of reach, `linux-else` there names what runs Linux's in its place.
 
 The commit goes to a branch of its own for this, `suite/…`, which everybody can read until the result is here. What is not public yet must be fit for that: `range` says so, or you do with `--checked`. Ended before its time, the command takes the branch away, and the machines end too.
 
-What fell is told by its name, with its words in the log and how often it was right in five times alone. The run on GitHub never counts as failed, whatever fell: a mail would come for each. These Macs have three slow cores, and in the first minutes after they came up macOS's own work holds their disk. The log has a line every ten seconds of how busy each was, so that you see whether a test fell beside that.
+The first words of the answer are how many of the test programs answered with each of their tests; where one did not, the result is no good one, whatever passed. What fell is told by its name, with its words in the log and how often it was right in five times alone. The run on GitHub never counts as failed, whatever fell: a mail would come for each. The log has a line every ten seconds of how busy each machine was, so that you see whether a test fell beside that. The Macs have three slow cores, and in the first minutes after they came up macOS's own work holds their disk.
 
-The tests are shared out by how long each took the last time. They have a home of their own there and no network but loopback. That home is in no temporary folder: macOS looks closely into programs begun from one, and beside our tests it took minutes for that, for which some that a test began had to wait. One shows nothing under that seal, here as there: `the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it`, for which the release's own build is the proof.
+The tests are shared out by how long each took the last time. They have a home of their own there and no network but loopback. On Linux they have a screen in memory and a bus besides, what Ubuntu has of GTK, and GNU's tools and today's letters in the place of Ubuntu's own. On a Mac that home is in no temporary folder: macOS looks closely into programs begun from one, and beside our tests it took minutes for that, for which some that a test began had to wait. One test of the Mac's shows nothing under that seal, here as there: `the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it`, for which the release's own build is the proof.
 
 ## To try it
 
@@ -58,7 +59,8 @@ An Apple silicon Mac with the Developer ID in its keychain, `notarytool`'s login
 | `home`, `build`, `public` | the checkout of main, the tree that releases are built in, and everybody's repository |
 | `there` | a program that runs the building steps on the Linux computer |
 | `place` | a file that is locked while something compiles or measures time on this Mac |
-| `linux`, `mac`, `mac-units`, `clippy-mac`, `again` | what runs a suite, those tests of the Mac's that open no window, clippy for Macs, or one test five times; `mac` can be `tools/suite.py mac` |
+| `linux`, `mac`, `mac-units`, `clippy-mac`, `again` | what runs a suite, those tests of the Mac's that open no window, clippy for Macs, or one test five times; `linux` and `mac` can be `tools/suite.py linux` and `tools/suite.py mac` |
+| `linux-else`, `rust-linux` | what runs Linux's suite where GitHub is out of reach, and the compiler for it there, such as that of the Linux computer, where it is not to be this one's |
 | `range` | what looks over the version's commit before others see it |
 | `update-mac`, `update-linux`, `computers` | the proofs: the last release takes this one, and other computers take their program from it |
 | `long` | the longer proofs, such as two versions side by side: each with the paths it is about, and a release runs it only where it changes one of them |

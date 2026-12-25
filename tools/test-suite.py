@@ -1,4 +1,4 @@
-"""Tries tools/suite.py: what counts again, and what never may; and the way over GitHub's Macs, without one.
+"""Tries tools/suite.py: what counts again, and what never may; and the way over GitHub's machines, without one.
 
     python3 -I tools/test-suite.py
 
@@ -6,6 +6,7 @@ Cargo is a stand-in that hands out small scripts as test programs; the tree they
 is one too, beside a repository in a folder, and what a machine over there does is tried here with a program that plays
 the tests.
 """
+import functools
 import json
 import os
 import pathlib
@@ -189,8 +190,8 @@ def what_counts():
     shutil.rmtree(lab.folder.parent)
 
 
-# GitHub, as `gh` gives it: a run for the branch, its five jobs, and what each left. The last one of them left nothing the
-# first time it is asked for.
+# GitHub, as `gh` gives it: a run for the branch, its jobs, and what each left. The fifth of them left nothing the first
+# time it is asked for.
 GH = """#!{python} -I
 import json, os, pathlib, subprocess, sys
 folder, asked = pathlib.Path({folder!r}), sys.argv[1:]
@@ -202,7 +203,7 @@ if asked[0] == "api" and "/runs?branch=" in asked[1]:
     (folder / "plan.json").write_text(plan)
     print(json.dumps({{"workflow_runs": [{{"id": 7, "html_url": "https://github.com/somebody/thing/actions/runs/7"}}]}}))
 elif asked[0] == "api":
-    print(json.dumps({{"jobs": [{{"name": f"part {{n}}", "status": "completed"}} for n in range(1, 6)]}}))
+    print(json.dumps({{"jobs": [{{"name": f"part {{n}}", "status": "completed"}} for n in range(1, len(list(folder.glob("part-*.json"))) + 1)]}}))
 elif asked[:2] == ["run", "download"]:
     number, to, late = asked[asked.index("-n") + 1].split("-")[1], pathlib.Path(asked[asked.index("-D") + 1]), folder / "late"
     if number == "5" and not late.exists():
@@ -232,6 +233,13 @@ says(type="suite", event="ok", passed=len(names))
 """
 
 
+TELLS = """
+import sys
+if "--list" in sys.argv: print("opens: test\\nfalls: test"); sys.exit()
+print("\\nrunning 2 tests\\ntest opens ... ok\\ntest falls ... FAILED\\n\\nfailures:\\n    falls\\n\\ntest result: FAILED. 1 passed; 1 failed; 0 ignored")
+"""
+
+
 def left(every, ran, asleep="", **fell):
     """What a machine left of a program that has `every` test, of which it `ran` these."""
     return {"every": every.split(), "asleep": asleep.split(), "came": {name: ["failed" if name in fell else "ok", 1.5] for name in ran.split()},
@@ -241,13 +249,18 @@ def left(every, ran, asleep="", **fell):
 def shares():
     """Each test runs on one machine and once, also one that nobody knew of, and none does that is gone."""
     times = {"moonship": {"a": 0.1}, "bridges": {f"b{n}": float(n % 13) for n in range(90)}, "e2e": {f"e{n}": float(n % 7) for n in range(70)} | {"long": 60.0}}
-    parts = suite.plan(times)
+    way = suite.WAYS["mac"]
+    parts = suite.plan(way, times)
     load = [sum(times[of][name] for of, names in part.items() for name in names) for part in parts[1:]]
     assert max(load) - min(load) <= 12 and parts[0]["moonship"] == ["a"], load
     for of, gone in (("moonship", "a"), ("bridges", "b7"), ("e2e", "e3")):
         every = [name for name in times[of] if name != gone] + [f"new{n}" for n in range(9)]
-        ran = [name for number, names in enumerate(suite.MACHINES) if of in names for name in suite.share(of, every, parts, number)]
+        ran = [name for number, names in enumerate(way.machines) if of in names for name in suite.share(way, of, every, parts, number)]
         assert sorted(ran) == sorted(every), (of, ran)
+    # What a machine is given is something it can run, and nothing is given to none.
+    for way in suite.WAYS.values():
+        assert {name for names in way.machines for name in names} == {*way.programs, *way.checks}, way.name
+        assert all(set(part) <= set(way.programs) for part in suite.plan(way, {})), way.name
 
 
 def the_whole_way(folder):
@@ -263,7 +276,8 @@ def the_whole_way(folder):
     git("commit", "-qm", "What is public")
     git("push", "-q", str(folder / "public.git"), "HEAD:main")
     (folder / "tree/.github/workflows").mkdir(parents=True)
-    (folder / "tree/.github/workflows/mac.yml").write_text("on: push\n")
+    for name in ("mac", "linux"):
+        (folder / f"tree/.github/workflows/{name}.yml").write_text("on: push\n")
     git("add", ".")
     git("commit", "-qm", "What is not public yet")
     commit, passed = git("rev-parse", "HEAD"), folder / "home/target/parity/passed"
@@ -276,16 +290,18 @@ def the_whole_way(folder):
         (folder / "bin" / name).chmod(0o755)
     env = {**os.environ, "PATH": f"{folder / 'bin'}:{os.environ['PATH']}", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{folder / 'public.git'}.insteadOf", "GIT_CONFIG_VALUE_0": "https://github.com/somebody/thing.git"}
 
-    def mac(*words):
-        done = subprocess.run([sys.executable, "-I", str(folder / "tree/tools/suite.py"), "mac", "--here", str(folder / "here.json"), *words], env=env, capture_output=True, text=True)
+    def tried(way, *words, **more):
+        done = subprocess.run([sys.executable, "-I", str(folder / "tree/tools/suite.py"), way, "--here", str(folder / "here.json"), *words], env={**env, **more}, capture_output=True, text=True)
         return done.returncode, done.stdout + done.stderr
+
+    mac = functools.partial(tried, "mac")
 
     first = {"moonship": left("u1 u2", "u1 u2", "asked"), "macos": left("m", "m"), "projects": left("p", "p")}
     others = lambda two, **fell: [{"bridges": left("b1 b2 b3 b4", one, **({} if one != two else fell)), "e2e": left("short waits", also)} for one, also in (("b1", "short"), ("b2", "waits"), ("b3", ""), ("b4", ""))]
 
-    def leaves(*parts):
+    def leaves(*parts, checks=()):
         for n, programs in enumerate(parts, 1):
-            (folder / f"part-{n}.json").write_text(json.dumps({"programs": programs, "steps": {"build": 90, "whole": 300}, "said": "error: as it was built\n"}))
+            (folder / f"part-{n}.json").write_text(json.dumps({"programs": programs, "checks": dict(checks) if n == 1 else {}, "steps": {"build": 90, "whole": 300}, "said": "error: as it was built\n"}))
 
     leaves(first, *others("b2", b2="4 of 5 right alone"))
 
@@ -305,6 +321,7 @@ def the_whole_way(folder):
     # land.py reads the same from the log.
     assert read(pathlib.Path(known["log"]).read_text()) == (9, ["b2"], [])
     assert "b2" not in json.loads((passed / "times-mac.json").read_text())["bridges"]
+    assert "5 of 5 programs answered: 9 passed" in said and list(known["programs"].values()) == [True] * 5, (said, known)
 
     # It is tried again, since one fell; what then passed is known from there on.
     leaves(first, *others(""))
@@ -318,7 +335,31 @@ def the_whole_way(folder):
     code, said = mac("--checked", "--anew", "all")
     known = json.loads((passed / f"{content(folder / 'tree', commit, 'linux')}-mac.json").read_text())
     assert code == 1 and known["fell"] == dict.fromkeys(["macos, whole", "projects, whole", "b4"], "did not run"), known["fell"]
+    assert "2 of 5 programs answered, not projects, not bridges, not macos: 7 passed" in said, said
     assert len(read(pathlib.Path(known["log"]).read_text())[2]) == 3
+
+    # Linux's has a result of its own, and what clippy finds counts as a test that fell. A program that no machine was given
+    # did not run.
+    every = {name: left(name, name) for name in suite.WAYS["linux"].programs}
+    fine = {"clippy": ["ok", "    Finished `dev` profile"], "clippy-windows": ["ok", ""], "docs": ["ok", "test result: ok. 0 passed; 0 failed"]}
+    leaves(every, *[{}] * 9, checks=fine)
+    code, said = tried("linux", "--checked")
+    known = json.loads((passed / f"{content(folder / 'tree', commit, 'linux')}-linux.json").read_text())
+    assert code == 0 and known["part"] == "linux" and known["passed"] == len(every) and pathlib.Path(known["log"]).name.startswith("linux-"), (said, known)
+    assert read(pathlib.Path(known["log"]).read_text()) == (len(every), [], [])
+    leaves({**every, "another": left("", "")}, *[{}] * 9, checks={**fine, "clippy": ["failed", "error: this can be shorter\nerror: could not compile `moonship` (lib)"], "docs": ["ok", ""]})
+    code, said = tried("linux", "--checked", "--anew", "all")
+    known = json.loads((passed / f"{content(folder / 'tree', commit, 'linux')}-linux.json").read_text())
+    assert code == 1 and known["fell"] == {"clippy": "failed", "another, whole": "did not run"} and len(read(pathlib.Path(known["log"]).read_text())[2]) == 4, (said, known)
+
+    # Where GitHub is out of reach, the computer that here.json names has the tree in its place; and nothing does where it
+    # names none, nor for another commit than the one that is there.
+    gone, there = {"GIT_CONFIG_KEY_0": f"url.{folder / 'nothing.git'}.insteadOf"}, json.loads((folder / "here.json").read_text())
+    assert tried("linux", "--checked", "--anew", "all", **gone)[0] == 2
+    (folder / "here.json").write_text(json.dumps({**there, "linux-else": ["sh", "-c", "echo {tree} is run here; exit 3"]}))
+    code, said = tried("linux", "--checked", "--anew", "all", **gone)
+    assert code == 3 and f"{folder / 'tree'} is run here" in said, said
+    assert tried("linux", commit, "--checked", "--anew", "all", **gone)[0] == 2
 
 
 def a_machine(folder):
@@ -339,6 +380,13 @@ def a_machine(folder):
         assert came["falls"][1:] == (0.5, "not as it must be\n") and came["a"][1] == 0.25, came
         assert machine.alone("e2e", "falls", time.monotonic() + 60) == "0 of 5 right alone"
         assert machine.alone("e2e", "a", time.monotonic() + 60) == "5 of 5 right alone"
+        # One with a runner of its own says the same in words.
+        (folder / "tells.py").write_text(TELLS)
+        machine.starts = lambda program, *words, seal=True: ([sys.executable, "-I", str(folder / "tells.py"), *words], {})
+        assert machine.listed("windows") == (["opens", "falls"], []) and machine.plain == {"windows"}
+        came = machine.tests("windows", ["opens", "falls"], 6, time.monotonic() + 60)
+        assert {name: how for name, (how, _, _) in came.items()} == {"opens": "ok", "falls": "failed"}, came
+        machine.starts = starts
         # One that takes no seal runs without it and by itself, also where it is tried again.
         suite.OUTSIDE = {"bare", "falls bare"}
         came = suite.once(machine, "e2e", ["a", "bare", "long", "falls bare"], ["long"], time.monotonic() + 60)
@@ -369,7 +417,7 @@ def a_part(folder):
         return [suite.Program({"executable": str(folder / "plays"), "manifest_path": str(folder / "Cargo.toml"), "target": {"name": name, "kind": ["test"], "src_path": f"{folder}/tests/{name}.rs"}})
                 for name in words[3::2]], {}
 
-    class Played(suite.Machine):
+    class Played(suite.Mac):
         def run(self, *words, env=None):
             ran.append(" ".join(words))
             return True
@@ -388,8 +436,8 @@ def a_part(folder):
 
     os.environ.update({"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_REF": "refs/heads/main", "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "somebody/thing",
                        "GITHUB_STEP_SUMMARY": str(folder / "page"), "USER": "somebody"})
-    suite.Machine, suite.built, suite.LAB, suite.LEFT = Played, builds, folder / "lab", folder / "left"
-    suite.part(2)
+    suite.MACHINES["mac"], suite.built, suite.LAB, suite.LEFT = Played, builds, folder / "lab", folder / "left"
+    suite.part(suite.WAYS["mac"], 2)
     came = json.loads((folder / "left/result.json").read_text())
     assert "why" not in came and set(came["steps"]) == {"prepare", "build", "settle", "bridges", "e2e", "whole"}, came
     # Its own of those that somebody is given, and of the others every fourth.
@@ -408,7 +456,7 @@ def main():
     for tried in (the_whole_way, a_machine, a_part):
         with tempfile.TemporaryDirectory() as folder:
             tried(pathlib.Path(folder).resolve())
-    print("tools/suite.py: what stands on the same counts, and nothing else; and GitHub's Macs are asked and heard as they must be")
+    print("tools/suite.py: what stands on the same counts, and nothing else; and GitHub's machines are asked and heard as they must be")
 
 
 if __name__ == "__main__":

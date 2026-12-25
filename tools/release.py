@@ -142,8 +142,8 @@ class Release:
     def steps(self):
         return [
             Step("version", self.make_version, (), 20, lambda road: [self.version, self.asked["base"], self.asked["notes"] and sha(self.asked["notes"]), self.trial]),
-            Step("linux-tests", self.tests("linux"), ("version",), 540),
-            Step("mac-tests", self.tests("mac"), ("version",), 1200 if self.away() else 720),
+            Step("linux-tests", self.tests("linux"), ("version",), 780 if self.away("linux") else 540),
+            Step("mac-tests", self.tests("mac"), ("version",), 1200 if self.away("mac") else 720),
             Step("mac-clippy", self.tests("clippy-mac"), ("version",), 120),
             Step("linux-room", lambda hand: self.there(hand, "new", self.tree, self.commit), ("version",), 15),
             Step("linux-programs", self.linux_programs, ("linux-room",), 240),
@@ -336,9 +336,9 @@ class Release:
         hand.run("openssl", "pkey", "-in", key, "-pubout", "-out", self.tree / "tools/linux-release.pem")
         git(self.tree, "commit", "-q", "-am", f"A trial of {self.version}, with a key of its own")
 
-    def away(self):
-        """Whether GitHub's Macs run the Mac's suite (tools/suite.py). It takes nothing of this one then, which may sleep meanwhile."""
-        return re.search(r"tools/suite\.py mac\b", " ".join(self.conf.get("mac", []))) is not None
+    def away(self, part):
+        """Whether GitHub's machines run this suite (tools/suite.py). It takes nothing of this Mac then, which may sleep meanwhile."""
+        return re.search(rf"tools/suite\.py {part}\b", " ".join(self.conf.get(part, []))) is not None
 
     def tests(self, part):
         """A whole suite. What it said of the same files counts, whenever and wherever it was run; a test that fell holds the release until a word stands beside it."""
@@ -357,7 +357,7 @@ class Release:
                     hand.say("known:", known)
                     return f"{known['passed']} passed at {known['commit'][:9]}, {known['at']}" + "".join(f"; {name} stands: {why}" for name, why in words.items())
             suite.head = self.commit
-            if part == "mac" and self.away():
+            if self.away(part):
                 return suite.trial(part, env=self.login)(hand)
             before = slept()
             said = suite.trial(part)(hand) if part != "mac" else self.in_place(hand, lambda: suite.trial(part)(hand))

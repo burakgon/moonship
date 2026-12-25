@@ -1,0 +1,36 @@
+# The whole test suite on ten of GitHub's own Linux machines, a part on each, and clippy beside it. tools/suite.py begins it,
+# as it does the Macs' (mac.yml): every job ends well here too, whatever fell.
+name: The suite on Linux
+on:
+  push:
+    branches: ['suite/linux-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  part:
+    name: part ${{ matrix.part }}
+    runs-on: ubuntu-26.04
+    continue-on-error: true
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: Run a part of the tests
+        continue-on-error: true
+        timeout-minutes: 30
+        run: /usr/bin/python3 -I tools/suite.py part linux ${{ matrix.part }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: part-${{ matrix.part }}
+          path: target/part
+          if-no-files-found: ignore
+          retention-days: 1
