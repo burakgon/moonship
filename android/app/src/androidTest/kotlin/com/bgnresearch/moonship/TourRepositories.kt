@@ -442,11 +442,14 @@ internal class TourRepositories : SceneTour() {
             settle(14)
             shot("repos-setup-list", 500)
             waitFor("the second failed", 60_000) { host.facts[id]?.message?.contains("failed") == true }
-            shot("repos-setup-failed-list", 900)
             main { fleet.show(host, id) }
             wait("chat-field")
             settle(14)
             shot("repos-setup-failed", 900)
+            main { fleet.home() }
+            settle(14)
+            // A row says a failure once it is sure that no plan stopped it.
+            shot("repos-setup-failed-list", 3_500)
         }
     }
 }
