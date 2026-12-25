@@ -1,0 +1,131 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatLine
+import com.bgnresearch.moonship.bridge.ChatPipe
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Where a conversation stands in sight, from what a list of rows of forty pixels says of itself. */
+class ChatStandTest {
+    private var time = 0L
+    private val stand = ChatStand { time }
+
+    /** The rows there are, the newest first, and the list as it stands: its lowest row and how much of that lies under its edge. */
+    private var rows = (20 downTo 1).map { "s$it" }
+    private var lowest = 0
+    private var under = 0
+
+    private fun sees(wide: Int = 400) {
+        val sight = rows.drop(lowest).take(5).mapIndexed { n, key -> ChatStand.Row(key, n * HIGH - under, HIGH) }
+        stand.sees(sight, under.takeIf { lowest == 0 }, SLACK, wide) { it in rows }
+    }
+
+    /** Somebody moves it by so many pixels, up to older ones. */
+    private fun moves(by: Int) {
+        val to = (lowest * HIGH + under + by).coerceAtLeast(0)
+        lowest = to / HIGH
+        under = to % HIGH
+        sees()
+    }
+
+    /** Rows come under what is in sight, which stays as it is. */
+    private fun come(count: Int) {
+        repeat(count) { rows = listOf("s${rows.size + 1}") + rows; lowest++ }
+        sees()
+    }
+
+    @Test fun aFingerThatRestsAtTheEndOrGoesALittleAndComesBackEndsNothingWhileRowsCome() {
+        sees()
+        come(3)
+        assertTrue("rows that come end nothing", stand.follows)
+        // It rests, and trembles.
+        repeat(20) { moves(if (it % 2 == 0) 3 else -3); come(1) }
+        assertTrue(stand.follows)
+        moves(30); come(2); moves(-30); come(2); moves(30); come(1)
+        assertTrue("thirty pixels are not on the way up", stand.follows)
+        assertNull("it stands at its end", stand.place)
+    }
+
+    @Test fun whoGoesUpEndsItAndWhoIsBackAtTheEndHasItAgain() {
+        sees()
+        repeat(3) { moves(20); come(1) }
+        assertTrue(stand.follows)
+        // As far with rows that come between as without.
+        moves(20)
+        assertFalse(stand.follows)
+        assertEquals(rows[lowest], stand.place)
+        come(4); moves(10); moves(-10)
+        assertFalse("a little back is not its end", stand.follows)
+        moves(-lowest * HIGH)
+        assertTrue(stand.follows)
+        // Of what reads the screen out it goes a screen at a time, and none of what was in sight is.
+        moves(HIGH * 9)
+        assertFalse(stand.follows)
+        moves(-HIGH * 30)
+        assertTrue(stand.follows)
+    }
+
+    @Test fun whoComesBackWithinMinutesIsAtTheRowTheyReadAndLaterAtItsEnd() {
+        sees()
+        moves(HIGH * 6 + 15)
+        val read = rows[6]
+        assertEquals(listOf(read, 15, HIGH, 400), listOf(stand.place, stand.under, stand.high, stand.wide))
+        stand.leaves()
+        come(30)
+        time += ChatStand.KEPT - 1
+        assertEquals(listOf(rows[lowest], 15), listOf(stand.place, stand.under))
+        stand.comes()
+        assertFalse(stand.follows)
+        // The time counts from when they left it, however long they read.
+        time += ChatStand.KEPT * 3
+        assertFalse(stand.follows)
+        stand.leaves()
+        time += ChatStand.KEPT
+        assertNull(stand.place)
+        stand.comes()
+        assertTrue(stand.follows)
+        // Who left it at its end has its end.
+        lowest = 0; under = 0; sees()
+        stand.leaves()
+        come(3)
+        stand.comes()
+        assertTrue(stand.follows)
+        assertNull(stand.place)
+    }
+
+    /** Over the end what waits is in sight too: what is read is a row of the conversation. */
+    @Test fun whatWaitsUnderTheRowsIsNotWhatIsRead() {
+        stand.sees(listOf(ChatStand.Row("s1", 0, HIGH)), 0, SLACK, 400) { true }
+        stand.sees(listOf(ChatStand.Row("waits", -10, HIGH), ChatStand.Row("s1", 30, HIGH), ChatStand.Row("s0", 70, HIGH)), null, 5, 400) { it != "waits" }
+        stand.follows = false
+        assertEquals(listOf("s1", 0), listOf(stand.place, stand.under))
+    }
+
+    @Test fun aRowThatALineFoldsIsWhereThatLineIs() {
+        lateinit var said: (ByteArray) -> Unit
+        val line = ChatLine(1, "test", "Ada")
+        line.connect { _, receive, _ ->
+            object : ChatPipe {
+                override fun write(bytes: ByteArray) = true
+                override fun close() = Unit
+            }.also { said = receive }
+        }
+        val steps = (2..12).joinToString(",") { """{"id":"i$it","kind":"step","at":$it,"verb":"run","state":"done","turn":"i1"}""" }
+        said("""{"hello":1,"chat":"9f","epoch":"k"}
+{"n":1,"set":[{"id":"i1","kind":"turn","at":1},$steps]}
+""".toByteArray())
+        val items: List<ChatItem> = line.items
+        val rows = chatRows(items, emptyMap(), working = true).asReversed()
+        assertEquals(listOf("si12", "si11", "si10", "ri2"), rows.map { it.key })
+        assertEquals(listOf(1, 3, 3, 3, -1), listOf("si11", "si9", "ri2", "ri5", "si40").map(rows::holding))
+    }
+
+    private companion object {
+        const val HIGH = 40
+        const val SLACK = 70
+    }
+}

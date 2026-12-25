@@ -9,14 +9,13 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +39,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Measure
@@ -55,7 +55,9 @@ import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.foot
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.rememberHand
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** The reading column: lines of about seventy characters, centred on a wide screen; it grows with the text. */
 internal val chatColumn: Dp
@@ -69,33 +71,72 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val working = room.state?.working == true
     val compacting = room.state?.phase == "compacting"
     val shows = prefs.chatSteps
+    val stand = room.stand
     val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows) {
-        chatRows(begun(room.items, room.more, room.floor), room.opened, working, shows, room.floor.takeIf { room.more }).asReversed()
+        fun rows() = chatRows(begun(room.items, room.more, room.floor), room.opened, working, shows, room.floor.takeIf { room.more }).asReversed()
+        val rows = rows()
+        // A turn folds as it ends. Where somebody reads in it, it stays open until they fold it.
+        val folds = stand.place?.takeIf { rows.holding(it) < 0 }?.let { room.line.item(it.drop(1))?.turn }?.takeIf { room.line.item(it)?.json?.has("end") == true }
+        if (folds == null || folds in room.opened) rows else {
+            room.opened[folds] = true
+            rows()
+        }
     }
-    val list = rememberLazyListState()
+    // What waits stands at the end: the next few of it, and the next alone where there is little room.
+    val waiting = room.waitRows(if (keyboardUp() || shortWindow()) 1 else 3)
+    val list = remember(stand) {
+        val at = stand.place?.let(rows::holding) ?: -1
+        if (at < 0) stand.follows = true
+        if (at < 0) LazyListState() else LazyListState(at + waiting.size + if (compacting) 1 else 0, stand.under)
+    }
     val hand = rememberHand(list)
     val held = hand.load != null
     val queue = rememberQueue(room, hand)
-    // What waits stands at the end: the next few of it, and the next alone where there is little room.
-    val waiting = room.waitRows(if (keyboardUp() || shortWindow()) 1 else 3)
     val waits = queue.shown(waiting)
     SideEffect { queue.composed(waiting, waits) }
+    val ahead = waits.size + if (compacting) 1 else 0
     val density = LocalDensity.current
     val slack = with(density) { 48.dp.roundToPx() }
     val atEnd by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= slack } }
     // What waits for the end is in sight there: the way to it would lie over that, and lead nowhere else.
     val nearEnd by remember(waits.size) { derivedStateOf { list.firstVisibleItemIndex < waits.size } }
-    // The end is followed until someone scrolls up, and again once they are back at it.
-    var follow by rememberSaveable(room) { mutableStateOf(true) }
-    LaunchedEffect(atEnd, list.isScrollInProgress, held) { if (list.isScrollInProgress || atEnd || held) follow = atEnd }
+    // The end is followed until someone scrolls up, and again once they are back at it. Rows that come end nothing.
+    LifecycleStartEffect(stand) {
+        stand.comes()
+        onStopOrDispose { stand.leaves() }
+    }
+    val names by rememberUpdatedState(remember(rows) { rows.mapTo(HashSet()) { it.key } })
+    LaunchedEffect(list) {
+        // Folded or turned meanwhile, the screen has the row in other lines: as much of it as before lies under the edge.
+        val first = snapshotFlow { list.layoutInfo }.first { it.viewportSize.width > 0 }
+        val row = first.visibleItemsInfo.firstOrNull { it.key == stand.place }
+        if (row != null && first.viewportSize.width != stand.wide && stand.high > 0) list.requestScrollToItem(row.index, stand.under * row.size / stand.high)
+        snapshotFlow {
+            val from = list.firstVisibleItemIndex
+            Triple(list.layoutInfo.visibleItemsInfo.filter { it.index >= from }.map { ChatStand.Row(it.key.toString(), it.offset, it.size) },
+                if (from == 0) list.firstVisibleItemScrollOffset else null, list.layoutInfo.viewportSize.width)
+        }.collect { (sight, end, wide) -> stand.sees(sight, end, slack, wide) { it in names } }
+    }
     // Under a finger that holds a message nothing moves but what that makes room.
-    LaunchedEffect(room.revision, waits.size) { if (follow && !held && (rows.isNotEmpty() || waits.isNotEmpty())) list.scrollToItem(0) }
+    LaunchedEffect(room.revision, waits.size) { if (stand.follows && !held && (rows.isNotEmpty() || waits.isNotEmpty())) list.scrollToItem(0) }
+    // What came while a finger lay on the list, or held a message, is gone to once that is lifted.
+    LaunchedEffect(list) {
+        snapshotFlow { stand.follows && hand.load == null && !list.isScrollInProgress && list.firstVisibleItemIndex > 0 }.collect { if (it) launch { list.scrollToItem(0) } }
+    }
+    // What is read stays where it is: also where it is one of those a line folds by now, and where the list itself looks no further for it.
+    DisposableEffect(rows) {
+        val key = stand.place
+        val at = if (key == null) -1 else rows.holding(key)
+        if (at >= 0 && (rows[at].key != key || abs(at + ahead - list.firstVisibleItemIndex) > 60))
+            list.requestScrollToItem(at + ahead, if (rows[at].key == key) stand.under else 0)
+        onDispose {}
+    }
     // What one says is seen to go, wherever in the conversation one was reading.
     val seen = remember(room) { intArrayOf(room.writing.sayings) }
     LaunchedEffect(room.writing.sayings) {
         if (seen[0] == room.writing.sayings) return@LaunchedEffect
         seen[0] = room.writing.sayings
-        follow = true
+        stand.follows = true
         list.scrollToItem(0)
     }
     // Older items come before the top of the part that is here is reached; what is in view stays where it is. A turn that is longer than what came of it is read up to its beginning,
@@ -109,19 +150,19 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         val key = room.goTo ?: return@LaunchedEffect
         val at = rows.indexOfFirst { it.key == key }
         if (at >= 0) {
-            follow = false
-            list.animateScrollToItem(at + waits.size + if (compacting) 1 else 0)
+            stand.follows = false
+            list.animateScrollToItem(at + ahead)
             room.goTo = null
         }
     }
-    val draws = remember(room, list) { ChatDraws(ChatDrawings.shared, ListHold(list) { follow }) { room.drawing = it } }
+    val draws = remember(room, list) { ChatDraws(ChatDrawings.shared, ListHold(list) { stand.follows }) { room.drawing = it } }
     // A turn whose commands were asked for has its line at the top, and them under it.
     LaunchedEffect(room.sought, rows) {
         val key = room.sought ?: return@LaunchedEffect
         val at = rows.indexOfFirst { it.key == key }
         if (at >= 0) {
-            follow = false
-            list.scrollToItem(at + waits.size + if (compacting) 1 else 0)
+            stand.follows = false
+            list.scrollToItem(at + ahead)
             val seen = list.layoutInfo
             seen.visibleItemsInfo.firstOrNull { it.key == key }?.let { list.scrollBy(it.offset + it.size - (seen.viewportEndOffset - seen.afterContentPadding).toFloat()) }
             room.sought = null
@@ -150,7 +191,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
     }
     Box(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
-        OverFoot(list, { follow }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } }) {
+        OverFoot(list, { stand.follows }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } }) {
             Box(Modifier.fillMaxSize().then(hand.touch)) {
                 LazyColumn(
                     Modifier.fillMaxSize().onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
@@ -165,8 +206,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 }
                 if (room.items.isEmpty() && waits.isEmpty()) NothingSaid(room, session)
                 // Not over the one line a phone held sideways keeps while one writes.
-                if (!atEnd && !nearEnd && rows.isNotEmpty() && !crowdedWhileWriting()) ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
-                    follow = true
+                if (!stand.follows && !atEnd && !nearEnd && rows.isNotEmpty() && !crowdedWhileWriting()) ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
+                    stand.follows = true
                     scope.launch { list.animateScrollToItem(0) }
                 }
                 InHand(room, hand, SIDES)

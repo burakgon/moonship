@@ -77,6 +77,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         private set
     var loadingOlder by mutableStateOf(false)
         private set
+    /** Whether its end is followed, or which row somebody reads. */
+    val stand = ChatStand()
     /** Bumps on every change, for whoever follows the end. */
     var revision by mutableIntStateOf(0)
         private set
