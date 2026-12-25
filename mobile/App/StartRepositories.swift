@@ -285,6 +285,7 @@ private struct RepositoryPicker: View {
     /// The branches of the first that gets one.
     let bases: [WorkspaceBase]
     @Environment(Fleet.self) private var fleet
+    @Environment(\.theme) private var theme
     /// The one whose branches are looked through.
     @State private var opened: Data?
 
@@ -318,7 +319,9 @@ private struct RepositoryPicker: View {
                     choose(several.starting(one, from: base))
                     opened = nil
                 }
-                .sheetPage()
+                // On the ground of the first page, not on the grey the system
+                // gives one over it.
+                .containerBackground(theme.raisedSheet, for: .navigation)
             }
         }
         .sheetTitle("Repositories")
