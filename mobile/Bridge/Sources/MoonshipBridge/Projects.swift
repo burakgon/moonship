@@ -54,6 +54,12 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     public var branches: [String] { repos.isEmpty ? [branch] : repos.map(\.branch) }
     /// Other workspaces use the same folder, and so the same files.
     public var sharesFolder: Bool { shared == true }
+    /// Outside the list it goes by its project's name: the project's own
+    /// folder, which the computer calls by its branch, unless it was given a
+    /// name. As Android's `displayName`.
+    public var goesByProject: Bool {
+        folder.utf8.elementsEqual(root.utf8) && !sharesFolder && (name == branch || name == project || branch.isEmpty)
+    }
     /// On the row of a project's own folder (0.27): what the project was
     /// last started with.
     public let lastStart: LastStart?

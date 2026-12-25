@@ -458,7 +458,8 @@ struct InboxComputer {
         again: Bool = true, _ goes: InboxRow.Goes
     ) -> InboxRow {
         InboxRow(
-            id: key, computer: id, mark: mark, title: title, apart: apart, place: place, line: line, sign: sign,
+            id: key, computer: id, mark: mark, title: title, apart: apart, place: place == title ? "" : place,
+            line: line, sign: sign,
             past: past, ago: ago(item.newest.second), unread: item.unread, again: again ? item.newest.number : nil,
             muted: mutes(item.newest), waits: waits, goes: goes)
     }
@@ -539,8 +540,12 @@ struct InboxComputer {
         // The only one goes without its name.
         let several = there.count > 1 ? one : nil
         let short = several.map { RepositoryWords.short($0.key, among: Array(there.keys)) }
+        // Without its own title it goes by the name of its work. The project is
+        // no title of a request of one of its repositories: in "server #8 web"
+        // web would be read as that, or as another one of them.
+        let untitled = short != nil && workspace?.name == workspace?.project
         let title = ReviewSource.visible(note?.title ?? "")
-        let called = title.isEmpty ? workspace?.name ?? notice.about : title
+        let called = !title.isEmpty ? title : untitled ? "" : workspace?.name ?? notice.about
         let name = [short, number.map { "#\($0)" }, called].compactMap(\.self).filter { !$0.isEmpty }
         let project = workspace?.project ?? ""
         // Of a workspace, or of a repository in it, that is no more: its page
@@ -682,9 +687,8 @@ extension Computer {
                 let named = item.repos.map { ($0.name, $0.id) }
                 repositories[item.id.word] = Dictionary(named, uniquingKeysWith: { first, _ in first })
             }
-            workspaces[item.id.word] = (
-                ReviewSource.visible(projects.projectName(row)), ReviewSource.visible(item.name)
-            )
+            let project = ReviewSource.visible(projects.projectName(row))
+            workspaces[item.id.word] = (project, item.goesByProject ? project : ReviewSource.visible(item.name))
         }
         var names = [String: String]()
         for group in projects.groups { names[String(decoding: group.id, as: UTF8.self)] = projects.projectName(group) }

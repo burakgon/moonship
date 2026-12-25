@@ -318,9 +318,12 @@ internal class InboxComputer(
         val why = notice.title.endsWith(untold) && said.isNotEmpty()
         val came = if (said.startsWith("The agent was not told")) notice.title.removeSuffix(untold) else notice.title
         val told = words.sentences(said).summaryLine().ifEmpty { title(notice) }
-        val called = note?.title?.let(::visibleText).orEmpty().ifEmpty { workspace?.name ?: notice.about }
         // The only one goes without its name.
         val several = one?.key?.takeIf { there.size > 1 }?.let { RepositoryWords.short(it, there.keys.toList()) }.orEmpty()
+        // Without its own title it goes by the name of its work. The project is no title of a request of one of its repositories: in "server #8 web" web would
+        // be read as that, or as another one of them.
+        val called = note?.title?.let(::visibleText).orEmpty()
+            .ifEmpty { (workspace?.name ?: notice.about).takeUnless { several.isNotEmpty() && it == workspace?.project }.orEmpty() }
         val name = listOf(several, number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
         return row(item, "pull-$link", InboxRow.Mark.Icon(G.GitPullRequest), name.ifEmpty { title(notice) },
             // The project's own folder is called as the project is: that once.

@@ -45,6 +45,11 @@ internal fun WorkspaceInfo.short(id: String): String? = if (hasSeveral) reposito
 /** What a pull request of the repository with this [id] is called: "#8", and where the workspace has several "server #8". */
 internal fun WorkspaceInfo.called(number: Long, id: String): String = listOfNotNull(short(id), "#$number").joinToString(" ")
 
+/** The same with the name of its work behind it, for a row that has the project under it. In the project's own folder that is no title of a request of one of
+ * its repositories: in "server #8 web" web would be read as that, or as another one of them. */
+internal fun WorkspaceInfo.headed(number: Long, id: String): String =
+    listOfNotNull(called(number, id), name.takeUnless { short(id) != null && displayName == project }).joinToString(" ")
+
 /** What a button and a row call [one] of them. */
 internal fun List<ProjectRepository>.short(one: ProjectRepository): String = RepositoryWords.short(one.name, map { it.name })
 

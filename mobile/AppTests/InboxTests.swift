@@ -485,6 +485,36 @@ extension Refusal {
         #expect(alone.goes == .pull(workspace: row, repository: nil, page: URL(string: eight)))
     }
 
+    /// The project is no title of a request of one of its repositories: it
+    /// stands beside "server #8" where the news is of its own folder. A work
+    /// goes by its own name there, and with one repository the project's
+    /// folder by the project's, once.
+    @Test func theProjectIsNoTitleOfARequestOfOneOfItsRepositories() throws {
+        func row(_ list: String, _ at: Int, _ one: Int) throws -> [String] {
+            let host = Computer(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+            let told = try Told.repositories("lists", list)
+            host.projects.take(try ProjectCatalog(reading: Data(Told.text(told).utf8)), on: host)
+            let item = try #require(host.projects.catalog?.workspaces[at])
+            let of = item.repos.indices.contains(one) ? item.repos[one] : nil
+            let body = [of?.name, "lint failed."].compactMap(\.self).joined(separator: ": ")
+            let asked = host.inbox.ask()
+            host.inbox.take(
+                try notices(
+                    notice(
+                        4, "checks", "Checks failed",
+                        #""body":"\#(body)","workspace":"\#((of?.id ?? item.id).word)","link":"https://github.com/acme/server/pull/8""#
+                    )), asked: asked)
+            let its = try #require(host.inboxRows(tasks: nil).first)
+            #expect(its.line == "lint failed.")
+            return [its.title, its.place]
+        }
+        #expect(try row("beside", 0, 1) == ["server #8", "web"])
+        #expect(try row("beside", 0, 0) == ["web #8", "web"])
+        #expect(try row("beside", 1, 1) == ["server #8 ms/fix", "web"])
+        #expect(try row("inside a folder", 0, 0) == ["api #8", "acme"])
+        #expect(try row("one", 0, 0)[0] == "#8 orbit")
+    }
+
     /// A long name of a repository is cut in what its pull request is
     /// called, in the bell as in every other row and on its pages: as on a
     /// button, and so that two of a project are told apart.

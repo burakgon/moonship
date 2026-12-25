@@ -279,6 +279,28 @@ class InboxTest {
         assertEquals(listOf("customer-not…rvice #8 Fix", "lint failed.", Goes.Pull(item.id, 8, eight, server.id)), listOf(row.title, row.line.text, row.goes))
     }
 
+    /** The project is no title of a request of one of its repositories: it stands beside "server #8" where the news is of its own folder. A work goes by its own
+     * name there, and with one repository the project's folder by the project's. */
+    @Test fun theProjectIsNoTitleOfARequestOfOneOfItsRepositories() {
+        fun row(list: String, at: Int, one: Int): Pair<String, String> {
+            val item = Examples.list(Examples.repositories("lists", list)).workspaces[at]
+            val of = item.repositories.getOrNull(one)
+            val body = listOfNotNull(of?.name, "lint failed.").joinToString(": ")
+            val told = news(notice(4, "checks", "Checks failed", """"body":"$body","workspace":"${of?.id ?: item.id}","link":"https://github.com/acme/server/pull/8"""", at = 1500))
+            val place = InboxComputer.Place(item.project, item.displayName, repositories = item.repositories.associate { it.name to it.id })
+            return computer(told, workspaces = mapOf(item.id to place)).single().also { assertEquals("lint failed.", it.line.text) }.let { it.title to it.place }
+        }
+        assertEquals("server #8" to "web", row("beside", 0, 1))
+        assertEquals("web #8" to "web", row("beside", 0, 0))
+        assertEquals("server #8 ms/fix" to "web", row("beside", 1, 1))
+        assertEquals("api #8" to "acme", row("inside a folder", 0, 0))
+        assertEquals("#8 orbit", row("one", 0, 0).first)
+        // The page of all requests has the project under each.
+        val (own, work) = Examples.list(Examples.repositories("lists", "beside")).workspaces
+        assertEquals(listOf("server #8", "server #8 ms/fix"), listOf(own, work).map { it.headed(8, it.repositories[1].id) })
+        assertEquals("#8 main", Examples.list(Examples.repositories("lists", "one")).workspaces.first().let { it.headed(8, it.id) })
+    }
+
     /** The only repository in a folder without Git is not named, and its request has a note by an id of its own. */
     @Test fun theOnlyRepositoryOfAFolderHasItsOwnNote() {
         for (said in listOf("lint failed.", "web: lint failed.")) {
