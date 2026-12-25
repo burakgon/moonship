@@ -1550,6 +1550,8 @@ fn the_button_beside_one_comment_from_outside_says_it_and_not_them() {
     let list = host.ok(&["projects", "list"]);
     let id = list.split_once(r#""id":""#).and_then(|(_, rest)| rest.split_once('"')).unwrap().0.to_owned();
     let note = host.0.join(format!("state/restore.projects.{id}.pull"));
+    // The page has just shown that one, and says so: it would go into what is written here meanwhile.
+    until(|| std::fs::read_to_string(&note).is_ok_and(|kept| kept.contains(r#""shown":[""#)));
     std::fs::write(&note, r#"{"version":1,"repo":"team/Orbit","branch":"topic","number":128,"title":"Draw less","url":"https://github.com/team/Orbit/pull/128","state":"open","checks":"failing","failed":[],"conflict":false,"review":"","open":0,"head":"abc","said":[],"seen":1,"watch":true,"told":[],"event":1,"what":"","news":"","streak":0}"#).unwrap();
     std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
     let anew = |app: &mut App| {
