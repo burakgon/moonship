@@ -14,18 +14,28 @@ stand is for a person to say, and that is kept with the result.
 The commands that try are this computer's own: target/parity/release/here.json has them, in the
 repository's own checkout or where --here says.
 """
-import argparse, json, pathlib, re, subprocess, sys, time
+import argparse, hashlib, json, pathlib, re, subprocess, sys, time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from road import Road, Step, Stop
 
 HERE = "target/parity/release/here.json"
-PARTS = {  # what a change to these is tried with
-    "linux": ("crates/", "mobile/Engine/", "Cargo", "vendor/", "docs/", "README", "CHANGELOG", "GLOSSARY", "tools/", "draw/"),
-    "clippy-mac": ("crates/", "Cargo", "mobile/Engine/"),
-    "android": ("android/", "mobile/Engine/", "tools/phone-words"),
-    "iphone": ("mobile/", "tools/phone-words"),
+PHONES = tuple(f"mobile/{part}" for part in ("App", "Bridge", "Host", "Pictures", "Scripts", "Screens", "Shared", "UITests", "Info", "project", "README", "KULLANIM"))
+RELEASING = ("tools/land.py", "tools/release.py", "tools/road.py", "tools/test-road.py", "tools/version.py", "docs/releasing.md", ".github/")
+CODE = ("crates/", "Cargo", "mobile/Engine/")
+# What a result is made from, by the paths of the files: one that changes asks for a new one.
+PARTS = {
+    "linux": lambda path: not path.startswith((*PHONES, *RELEASING, "android/", "tools/phone-words")),
+    "clippy-mac": lambda path: path.startswith(CODE),
+    "android": lambda path: path.startswith((*CODE, "android/", "docs/cases/", "tools/phone-words")),
+    "iphone": lambda path: path.startswith((*PHONES, "docs/cases/")),
 }
+
+
+def content(tree, commit, part):
+    """The name of all that a part's result is made from in a commit: the same for two commits that differ elsewhere."""
+    files = [line for line in git(tree, "ls-tree", "-r", commit).split("\n") if PARTS[part](line.split("\t", 1)[1])]
+    return hashlib.sha256("\n".join(files).encode()).hexdigest()[:16]
 
 
 def git(tree, *words, may_fail=False):
@@ -71,7 +81,6 @@ class Land:
                 git(self.tree, "rebase", "--abort", may_fail=True)
                 raise Stop("meets main in: " + where.replace("\n", ", "))
         self.main, self.head = git(self.tree, "rev-parse", "refs/land/main"), git(self.tree, "rev-parse", "HEAD")
-        self.content = git(self.tree, "rev-parse", "HEAD^{tree}")
         if self.main == self.head:
             raise Stop("nothing is there that main has not")
         words = git(self.tree, "log", "--format=%s", f"{self.main}..{self.head}").split("\n")
@@ -82,10 +91,10 @@ class Land:
         return len(words)
 
     def wanted(self):
-        return [part for part, places in PARTS.items() if any(file.startswith(places) for file in self.files)]
+        return [part for part, made_of in PARTS.items() if any(made_of(file) for file in self.files)]
 
     def kept(self, part):
-        return self.passed / f"{self.content[:16]}-{part}.json"
+        return self.passed / f"{content(self.tree, self.head, part)}-{part}.json"
 
     def trial(self, part):
         def work(hand):
@@ -109,7 +118,7 @@ class Land:
             again = {name: self.again(hand, name) for name in fell[:12]} if part == "linux" else {}
             self.passed.mkdir(parents=True, exist_ok=True)
             left = [name for name in fell if name not in stand]
-            kept.write_text(json.dumps({"tree": self.content, "commit": self.head, "suite": part, "passed": passed, "fell": left, "stand": stand,
+            kept.write_text(json.dumps({"commit": self.head, "suite": part, "passed": passed, "fell": left, "stand": stand,
                                         "again": again, "log": log[-1] if log else str(hand.log.name), "at": time.strftime("%Y-%m-%d %H:%M"), "where": part}, indent=1))
             if left:
                 raise Stop(f"{passed} passed, fell: " + ", ".join(f"{name} ({again.get(name, 'not run again')})" for name in left))
@@ -157,7 +166,7 @@ def main():
     checks = [Step("range", land.range, budget=20), Step("words", land.words, budget=10)]
     last = Step("push", land.push, needs=tuple(step.name for step in [*checks, *trials])) if asked.push else \
         Step("ready", lambda hand: land.head, needs=tuple(step.name for step in [*checks, *trials]))
-    road = Road(land.home / "target/parity/land" / land.content[:16], [*checks, *trials, last], root=land.tree, tell=lambda *words: print(*words, flush=True))
+    road = Road(land.home / "target/parity/land" / land.head[:12], [*checks, *trials, last], root=land.tree, tell=lambda *words: print(*words, flush=True))
     there = road.walk(last.name)
     print(f"{land.head} {'is on main' if asked.push else 'may go onto main'}" if there else f"{land.head} is not on main", flush=True)
     sys.exit(0 if there else 1)
