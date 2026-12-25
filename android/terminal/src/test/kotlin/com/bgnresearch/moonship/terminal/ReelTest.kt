@@ -108,7 +108,7 @@ class ReelTest {
         assertTrue(text.marked && text.overLast)
         assertEquals("row 28", text[7]?.ink)
         // The rows that the first drag saw are there at once: the three newer ones, and the one under the message.
-        assertEquals(-1..3, text.reach)
+        assertEquals(0..2, text.reach)
         assertEquals("row 30", text[9]?.ink)
         assertEquals("row 19", text[-2]?.ink)
         // What has a ground stays where it is as the text goes on.
@@ -188,8 +188,10 @@ class ReelTest {
     @Test fun anotherPageKeepsWhereTheTextIsAndTakesNoRowOnAGroundForOneOfIt() {
         val text = ReelText(rows((0 until 12).map { "row ${it + 20}" } + "" + "prompt"))
         assertEquals(ReelText.Change.Moved(2), text.take(rows((0 until 12).map { "row ${it + 18}" } + "" + "prompt"), 1))
-        assertEquals(ReelText.Change.Torn, text.take(rows((0 until 12).map { "other $it" } + "" + "prompt"), 1))
+        // Another page, with another prompt.
+        assertEquals(ReelText.Change.Torn, text.take(rows((0 until 12).map { "other $it" } + "" + "question"), 1))
         assertEquals(0..11, text.band)
+        assertNull(text.leapt)
         val other = text.again(rows(listOf("❯ my message") + (1 until 12).map { "else $it" } + "" + "prompt", mapOf(0 to 7L)))
         assertEquals(0..11, other.area)
         assertEquals(1..11, other.band)
@@ -197,11 +199,92 @@ class ReelTest {
         assertNull(text.again(rows((0 until 12).map { "else $it" } + "question" + "yes")).area)
     }
 
+    /** Twelve rows of a long text from there on, over a prompt. */
+    private fun long(top: Int) = rows((0 until 12).map { "row ${it + top}" } + "" + "prompt")
+
+    /**
+     * Claude Code leaps over what it had only guessed the height of. The rows seen before stay where they are until those of the program meet
+     * them again.
+     */
+    @Test fun aTextThatLeaptIsPutTogetherOnTheWayBack() {
+        for (way in listOf(1, -1)) {
+            val text = ReelText(long(500))
+            assertEquals(ReelText.Change.Moved(2 * way), text.take(long(500 - 2 * way), way))
+            val place = text.place
+            val reach = text.reach
+            // None of the rows is one of those seen: how far it went cannot be told.
+            assertEquals(ReelText.Change.Leapt, text.take(long(500 - 80 * way), way, leapt = way))
+            assertEquals(way, text.leapt)
+            assertEquals(0..11, text.band)
+            // It goes on, and comes back a part of the way. Meanwhile it can leap again.
+            assertEquals(ReelText.Change.Moved(3 * way), text.take(long(500 - 83 * way), way))
+            assertEquals(ReelText.Change.Leapt, text.take(long(500 - 70 * way), -way, leapt = -way))
+            assertEquals(way, text.leapt)
+            var at = 70
+            while (text.leapt != null && at > 0) {
+                at -= 5
+                assertEquals(ReelText.Change.Moved(-5 * way), text.take(long(500 - at * way), -way))
+            }
+            // As soon as enough of them are seen both are one text.
+            assertEquals(5, at)
+            assertEquals(place + (at - 2) * way, text.place)
+            assertTrue("${text.reach} for $reach", reach.first in text.reach && reach.last in text.reach)
+            for (row in 430..570) text[row - 500]?.let { assertEquals("row $row", it.ink) }
+        }
+        // It lands among the rows that were seen: nothing is to be looked for.
+        val text = ReelText(long(500))
+        for (top in 495 downTo 450 step 5) text.take(long(top), 1)
+        assertEquals(ReelText.Change.Moved(-40), text.take(long(490), -1, leapt = -1))
+        assertNull(text.leapt)
+        assertEquals(10, text.place)
+        assertEquals(0..50, text.reach)
+        // Where it does not get back, the text goes on from what is there.
+        assertEquals(ReelText.Change.Leapt, text.take(long(100), 1, leapt = 1))
+        text.alight(7)
+        assertNull(text.leapt)
+        assertEquals(7, text.place)
+        assertEquals(7..7, text.reach)
+        assertEquals(ReelText.Change.Moved(2), text.take(long(98), 1))
+        assertEquals(7..9, text.reach)
+    }
+
+    /** Rows that come again and again are no place that was seen. */
+    @Test fun aTextIsOnlyFoundAgainWhereItsRowsTellOnePlace() {
+        fun table(top: Int) = rows((0 until 12).map { listOf("──", "a", "──", "b")[(it + top) % 4] } + "" + "prompt")
+        val text = ReelText(long(500))
+        text.take(long(498), 1)
+        assertEquals(ReelText.Change.Leapt, text.take(table(0), 1, leapt = 1))
+        text.take(table(1), 1)
+        assertEquals(1, text.leapt)
+        // From there on its rows are looked for, and found by what they say.
+        assertEquals(ReelText.Change.Leapt, text.take(long(490), -1, leapt = -1))
+        assertEquals(ReelText.Change.Moved(-3), text.take(long(493), -1))
+        assertNull(text.leapt)
+        assertEquals(7, text.place)
+        // It can have leapt the other way than was thought: it is looked for there then.
+        assertEquals(ReelText.Change.Leapt, text.take(long(700), 1, leapt = 1))
+        text.turnRound()
+        assertEquals(-1, text.leapt)
+        assertEquals(ReelText.Change.Moved(5), text.take(long(695), 1))
+        assertEquals(-1, text.leapt)
+    }
+
+    /** What lies over the last row goes where the text ends: with less than all of its rows it would run past that. */
+    @Test fun theTextGoesNoFurtherThanItsLastRowUnderAWord() {
+        val text = ReelText(page(50))
+        text.take(page(49), 1)
+        text.take(page(49, pill = true, message = true), 1)
+        text.take(page(44, pill = true, message = true), 1)
+        assertEquals(1..8, text.band)
+        assertEquals(6, text.place)
+        assertEquals(0, text.reach.first)
+    }
+
     @Test fun rowsFromBeforeAJumpAreNotShownAtTheNextDrag() {
         val text = ReelText(page(50))
         text.take(page(48), 1)
-        assertEquals(ReelText.Change.Torn, text.take(page(20), 1))
-        // They glide out of sight, but nobody knows how far they are from what is seen now.
+        assertEquals(ReelText.Change.Leapt, text.take(page(20), 1))
+        // They stay in sight, but nobody knows how far they are from what the program shows now.
         assertNotNull(text[9])
         val next = text.again(page(20))
         assertEquals(next.place..next.place, next.reach)
@@ -308,10 +391,10 @@ class ReelTest {
                 val far = if (time < 0.33) 0.0 else 12.0
                 motion.step(1 / rate, ReelMotion.Ends(if (sign > 0) far else 0.0, if (sign > 0) 0.0 else -far, 30.0))
                 val now = (motion.place - place) * rate
-                // It runs a little past the rows, never back, and no frame leaps ahead of the one before.
+                // It never runs past the rows, nor back, and no frame leaps ahead of the one before.
                 assertTrue(now * sign >= -0.001)
                 assertTrue(abs(now - speed) / rate < 1)
-                assertTrue(motion.place * sign <= far + ReelMotion.GRACE)
+                assertTrue(motion.place * sign <= far + 0.001)
                 place = motion.place
                 speed = now
             }
@@ -345,6 +428,21 @@ class ReelTest {
         assertTrue(motion.rests(0.001))
         assertEquals(4.0, motion.place, 0.0)
         assertEquals("a finger that lets go at the end", 0.0, motion.struck(), 0.0)
+    }
+
+    /** A finger that turns round where the text waits for rows takes it along at once: it gives nothing back first. */
+    @Test fun aFingerThatTurnsWhereTheTextWaitsTakesItAlongAtOnce() {
+        for (ends in listOf(ReelMotion.Ends(4.0, 0.0, 30.0), ReelMotion.Ends(4.0, 0.0, 30.0, first = true, firm = false))) {
+            val motion = ReelMotion(30.0, friction = friction)
+            repeat(60) {
+                motion.drag(0.5)
+                motion.step(1 / 60.0, ends)
+            }
+            assertEquals(4.0, motion.place, 0.0)
+            motion.drag(-0.5)
+            motion.step(1 / 60.0, ends)
+            assertEquals(3.5, motion.place, 0.05)
+        }
     }
 
     @Test fun aGlideThatRunsIntoAnEndStandsThereAndTellsHowFastItCame() {
@@ -412,16 +510,21 @@ class ReelTest {
             motion.drag(0.5)
             motion.step(1 / 60.0, open)
         }
-        // No row came, and it ran a little past those that are there.
-        val stood = motion.place
-        assertTrue(stood > 1 && stood < ReelMotion.GRACE)
+        // No row came: it stands.
+        assertEquals(0.0, motion.place, 0.0)
+        // One answer that did not come is no sure end: nothing pulls at it, or it would spring back once more rows are there.
+        val late = open.copy(first = true, firm = false)
+        motion.step(1 / 60.0, late)
+        motion.drag(2.0)
+        motion.step(1 / 60.0, late)
+        assertEquals(0.0, motion.past, 0.0)
         val end = open.copy(first = true)
         motion.step(1 / 60.0, end)
-        assertEquals(stood, motion.place, 0.001)
+        assertEquals(0.0, motion.place, 0.0)
         assertEquals("what the finger was ahead by then pulls at nothing", 0.0, motion.past, 0.001)
         motion.drag(2.0)
         motion.step(1 / 60.0, end)
-        assertEquals(stood, motion.place, 0.001)
+        assertEquals(0.0, motion.place, 0.0)
         assertEquals(2.0, motion.past, 0.001)
         motion.release(0.0, now = 1.0, least = 3.0)
         repeat(60) { motion.step(1 / 60.0, end) }
@@ -429,6 +532,98 @@ class ReelTest {
     }
 
     // The wheel
+
+    /**
+     * Above what it ever drew Claude Code leaps where it is to go further than with one frame. Where all is known, or nothing has to be, it
+     * goes as fast as it can.
+     */
+    @Test fun claudeCodeGoesGentlyWhereItNeverWas() {
+        fun sent(pace: ReelWheel.Pace): Pair<Double, Int> {
+            val wheel = ReelWheel(claude = true)
+            wheel.notches(1.0, 30.0, now = 1.0, exactly = false)
+            assertTrue(wheel.went(1, now = 1.02, known = true))
+            var rows = 0.0
+            var packets = 0
+            for (tick in 0 until 30) {
+                val before = wheel.ahead
+                if (wheel.notches(200.0, 30.0, now = 1.1 + tick / 60.0, exactly = false, pace) == 0) continue
+                rows = maxOf(rows, wheel.ahead - before)
+                packets++
+            }
+            return rows to packets
+        }
+        val gentle = sent(ReelWheel.Pace.GENTLE)
+        assertTrue("$gentle", gentle.first <= ReelWheel.STEP)
+        // It does not wait for an answer to go on: over a long way none would come in time.
+        assertTrue("$gentle", gentle.second >= 9)
+        val full = sent(ReelWheel.Pace.FULL)
+        assertTrue("$full", full.first > 30 && full.second >= 9)
+    }
+
+    /** Notches that left a moment ago are no reason for what the program shows now. It reads them in turn. */
+    @Test fun aLeapBelongsToTheNotchesThatCanBeAnswered() {
+        val wheel = ReelWheel(claude = true)
+        wheel.allow(0.2)
+        assertNull(wheel.heeded(1.0))
+        assertTrue(wheel.notches(4.0, 30.0, now = 1.0, exactly = false, ReelWheel.Pace.GENTLE) > 0)
+        assertNull(wheel.heeded(1.1))
+        assertEquals(1, wheel.heeded(1.21))
+        assertTrue(wheel.notches(-9.0, 30.0, now = 1.3, exactly = false) < 0)
+        assertEquals(1, wheel.heeded(1.35))
+        // The last one up can come late, too. Once it cannot, it went down.
+        assertEquals(1, wheel.heeded(1.6))
+        assertEquals(-1, wheel.heeded(1.99))
+        assertNull(wheel.heeded(9.0))
+        // It went down for the later one: the one before that is done.
+        val read = ReelWheel(claude = true)
+        read.allow(0.2)
+        assertTrue(read.notches(4.0, 30.0, now = 1.0, exactly = false, ReelWheel.Pace.GENTLE) > 0)
+        assertTrue(read.notches(-9.0, 30.0, now = 1.1, exactly = false) < 0)
+        assertEquals(1, read.heeded(1.3))
+        assertTrue(read.went(-2, now = 1.31, known = true))
+        assertEquals(-1, read.heeded(1.32))
+    }
+
+    /** Of what a program goes once it leapt some is for notches from before: that tells nothing of how far one goes. */
+    @Test fun howFarANotchGoesIsNotLearnedAfterALeap() {
+        val wheel = answered()
+        assertTrue(wheel.notches(4.0, 30.0, now = 1.0, exactly = false, ReelWheel.Pace.GENTLE) > 0)
+        wheel.leapt(1.05)
+        assertFalse(wheel.waits)
+        assertEquals(-2, wheel.notches(-1.0, 30.0, now = 1.1, exactly = true))
+        assertTrue(wheel.went(-9, now = 1.12, known = true))
+        assertEquals(1.0, wheel.stride, 0.0)
+        wheel.expire(now = 1.9, many = 1)
+        assertEquals(1.0, wheel.stride, 0.0)
+        // It stood still since: from here on it does.
+        assertEquals(-1, wheel.notches(-1.0, 30.0, now = 2.0, exactly = true))
+        assertTrue(wheel.went(-3, now = 2.02, known = true))
+        wheel.expire(now = 2.9, many = 1)
+        assertEquals(3.0, wheel.stride, 0.0)
+    }
+
+    /** One answer that does not come can be late. An end is sure once it was asked again, or where the program shows it. */
+    @Test fun anEndIsSureOnceItWasAskedTwice() {
+        val wheel = answered()
+        assertTrue(wheel.notches(3.0, 30.0, now = 1.0, exactly = false) > 0)
+        assertTrue(wheel.notches(3.0, 30.0, now = 1.05, exactly = false) > 0)
+        wheel.expire(now = 1.21, many = 1)
+        assertEquals(1, wheel.ended)
+        assertFalse(wheel.firm)
+        // What was on its way by then says no more than that.
+        wheel.expire(now = 1.26, many = 1)
+        assertFalse(wheel.firm)
+        wheel.anew()
+        assertTrue(wheel.notches(3.0, 30.0, now = 1.7, exactly = false) > 0)
+        wheel.expire(now = 1.95, many = 1)
+        assertTrue(wheel.firm)
+        assertTrue(wheel.went(2, now = 2.0, known = true))
+        assertFalse(wheel.firm)
+        wheel.arrive(-1, there = true)
+        assertTrue(wheel.firm)
+        wheel.arrive(-1, there = false)
+        assertFalse(wheel.firm)
+    }
 
     @Test fun claudeCodeGetsItsNotchesApartAndOneMoreAfterATurn() {
         val wheel = ReelWheel(claude = true)

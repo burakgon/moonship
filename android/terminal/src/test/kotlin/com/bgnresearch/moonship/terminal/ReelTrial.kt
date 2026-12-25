@@ -80,16 +80,17 @@ internal class ReelTrial(
     }
 
     /**
-     * Claude Code in full screen, as measured (2.1.357): how far a notch goes, in how many frames, and what it lays over its text. Its user
-     * can have it go [pace] times as far. Of the [text] it has [begun] so many rows, and one more [every] so many seconds: who reads at its
-     * end goes on with it, who reads further up stays. Another one like it does not [skip] the first notch after a turn. In a long
-     * conversation, or on a busy computer, a frame [takes] it about so many seconds, now less and now more: what the wheel brings meanwhile
-     * it reads in one go, after it.
+     * Claude Code in full screen, as measured (2.1.358): how far a notch goes, in how many frames, and what it lays over its text. How high
+     * the messages are above the first row that it ever drew it only [guesses]: where the way up to there takes more than one frame it leaps
+     * far beyond. Its user can have it go [pace] times as far. Of the [text] it has [begun] so many rows, and one more [every] so many
+     * seconds: who reads at its end goes on with it, who reads further up stays. Another one like it does not [skip] the first notch after a
+     * turn. In a long conversation, or on a busy computer, a frame [takes] it about so many seconds, now less and now more: what the wheel
+     * brings meanwhile it reads in one go, after it. As often as [slips] says its text goes some rows up by itself a moment after it went down.
      */
     class Claude(
         private val text: List<String>, override val view: Int, from: Int? = null, private val pace: Double = 1.0,
         private val skips: Boolean = true, private val every: Double? = null, begun: Int = text.size, private val takes: Double = 0.0,
-        seed: Long = 1,
+        private val guesses: Boolean = true, seed: Long = 1, private val slips: Double = 0.0,
     ) : Program {
         override var many = begun
             private set
@@ -99,6 +100,9 @@ internal class ReelTrial(
         override var top = from ?: (begun - view)
             private set
         private var target = top
+        private var drawn = top
+        var leaps = 0
+            private set
         /** When its words come over the text again: 0 where they are not needed, less while they stand there. */
         private var laid = if (from != null) -1.0 else 0.0
         private var reach = 1.0
@@ -165,17 +169,34 @@ internal class ReelTrial(
                 if (top == target) next = if (takes > 0) maxOf(next, at) else at
                 return grid()
             }
-            if (top == target) return null
+            if (top == target && !slides) return null
+            if (slides) {
+                slides = false
+                top = maxOf(0, top - 5 - dice.next(view - 11.0))
+                target = top
+                next += 0.0045
+                return grid()
+            }
             if (laid == 0.0) laid = next + 0.015
             // It glides: three quarters of the way with every frame.
             val left = abs(target - top)
-            top += (if (target > top) 1 else -1) * min(left, maxOf(4, left * 3 shr 2))
+            if (guesses && target < drawn && left > 4) {
+                leaps++
+                top = maxOf(0, top - 38 - dice.next(119.0))
+                target = top
+            } else {
+                top += (if (target > top) 1 else -1) * min(left, maxOf(4, left * 3 shr 2))
+                if (direction > 0 && top == target && slips > 0 && dice.next() < slips) slides = true
+            }
+            drawn = min(drawn, top)
             if (takes == 0.0) next += 0.0045
             return grid()
         }
 
         override val due get() = min(line, glides)
+        private var slides = false
         private val glides get() = when {
+            slides -> next + 0.005
             takes > 0 -> busy + if (top != target || laid > 0) next else came.firstOrNull()?.let { maxOf(next, it.second) } ?: Double.POSITIVE_INFINITY
             top != target -> if (laid > 0) min(laid, next) else next
             laid > 0 -> laid
@@ -338,12 +359,13 @@ internal class ReelTrial(
         var gaps = 0
         var why = ""
 
+        private val face = drag.text.face(drag.place)
+
         init {
-            val grid = drag.text.grid
-            val band = drag.text.band
-            val shift = if (band == null) 0 else nearest(drag.place * PIXELS).toInt()
+            val grid = face.grid
+            val shift = if (face.band.isEmpty()) 0 else nearest(drag.place * PIXELS).toInt()
             for (y in rows.indices) {
-                val at = if (band != null && y / PIXELS in band) y - shift else null
+                val at = if (y / PIXELS in face.band) y - shift else null
                 if (at == null) {
                     rows[y] = grid[y / PIXELS].ink
                     lines[y] = y % PIXELS
@@ -386,7 +408,7 @@ internal class ReelTrial(
                 val then = lines[y + 1]
                 if (then == line + 1 && next == row || row.pinned || next.pinned) continue
                 // A message in the first row is what Claude Code would lay there itself.
-                if (y == PIXELS - 1 && line == y && row.text.startsWith("❯") && drag.text.band?.first != 0) continue
+                if (y == PIXELS - 1 && line == y && row.text.startsWith("❯") && face.band.first != 0) continue
                 if (lenient && (mayLie(y / PIXELS) || mayLie((y + 1) / PIXELS))) continue
                 val whole = line == PIXELS - 1 && then == 0
                 if (whole && next.number != row.number + 1 && next.text != "" && row.text != "") {
@@ -420,6 +442,8 @@ internal class ReelTrial(
     private val seen = Seen()
     /** From when on nothing may be asked for, as the finger rests. */
     private var resting = Double.POSITIVE_INFINITY
+    /** How often the program had leapt as the drag began. */
+    private var leapt: Int? = null
     /** What the drag before this one leaves to the next. */
     private var memory: ReelDrag.Memory<Line>? = null
 
@@ -440,7 +464,8 @@ internal class ReelTrial(
             up += lastUp to notches
             seen.notches += abs(notches)
             seen.older += maxOf(0, notches)
-            if (now > resting) seen.restless += abs(notches)
+            // What the program leapt over is come back for, also while the finger rests.
+            if (now > resting && (program as? Claude)?.leaps == leapt) seen.restless += abs(notches)
             return true
         }
     }
@@ -487,6 +512,7 @@ internal class ReelTrial(
     /** From the finger at [index] until the program's own screen is back. Which one comes next. */
     private fun drag(index: Int): Int {
         begun = false
+        leapt = (program as? Claude)?.leaps
         val drag = ReelDrag(port, touched, claude, friction, latency, memory, notch)
         begun = true
         var number = index
@@ -544,9 +570,7 @@ internal class ReelTrial(
             val sight = Sight(drag, screen.size).judge()
             if (released) sight.first?.let { at ->
                 val all = 0.0..(program.many - program.view).toDouble()
-                // Beyond the rows that it has it gives way, and comes back.
-                val reach = drag.text.reach
-                val row = (at - maxOf(0.0, reach.first - drag.place) + maxOf(0.0, drag.place - reach.last)).coerceIn(all)
+                val row = at.coerceIn(all)
                 // Where it was behind the finger it goes to where that had it, whichever way that went last.
                 val most = farthest ?: row.also { aim = ((first ?: at) - travelled).coerceIn(all).takeIf { (it - (place ?: at)) * last > 1 } }
                 if ((most - row) * last >= 0) farthest = row
@@ -644,14 +668,14 @@ internal class ReelTrial(
         val WORDS = ("closing reason record window service connection limit measure after before first step hour written phone screen part " +
             "copy version trial open quick small whole").split(' ')
 
-        /** Messages, paragraphs, lists, changes and tables: many rows are empty or like their neighbors. */
+        /** A message first, then more of them, paragraphs, lists, changes and tables: many rows are empty or like their neighbors. */
         fun document(count: Int, seed: Long, words: List<String> = WORDS): List<String> {
             val dice = Dice(seed)
             val rows = mutableListOf<String>()
             fun line(start: String, count: Int) = start + (0 until count).joinToString(" ") { words[dice.next(words.size.toDouble())] }
             fun some(least: Int, more: Double) = (least + dice.next() * more).toInt()
             while (rows.size < count) {
-                val kind = dice.next(7.0)
+                val kind = if (rows.isEmpty()) 6 else dice.next(7.0)
                 when {
                     kind == 6 -> repeat(some(1, 4.0)) { rows += line(if (it == 0) "❯ " else "▏ ", 5) }
                     kind < 3 -> repeat(some(2, 4.0)) { rows += line("  ", 5) }

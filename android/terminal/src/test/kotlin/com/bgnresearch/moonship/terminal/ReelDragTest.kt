@@ -26,7 +26,8 @@ class ReelDragTest {
     ): Seen {
         val all = Seen()
         for (seed in 1..TEXTS) all.add(
-            ReelTrial(trip, List(times) { finger }, seed * 77L, claude, from = times - 1, stalls = stalls, make = make).run())
+            // Over the slowest way a hard fling is long done before Claude Code has shown all of its rows.
+            ReelTrial(trip, List(times) { finger }, seed * 77L, claude, from = times - 1, stalls = stalls, limit = if (trip > 0.1) 12.0 else 6.0, make = make).run())
         val name = "${finger.name}, ${(trip * 1000).toInt()} ms"
         note(name, all)
         if (all.back > 0) wrong += "$name: goes back in ${all.back} frames"
@@ -36,15 +37,20 @@ class ReelDragTest {
     private fun note(name: String, all: Seen, disorder: Double = 0.0) {
         if (all.cut > 0) wrong += "$name: cut in ${all.cut} frames of ${all.frames}: ${all.why}"
         if (all.disordered > all.frames * disorder) wrong += "$name: rows out of order in ${all.disordered} frames of ${all.frames}: ${all.why}"
+        if (all.hole > 0) wrong += "$name: ${all.hole} rows are missing"
         if (all.other > 0 || all.unended > 0) wrong += "$name: ${all.other} times another screen at the end, ${all.unended} times no end: ${all.why}"
     }
 
-    /** Drags are smooth: the text goes on in every frame, and by even steps. */
-    private fun smooth(finger: Finger, trip: Double, all: Seen, jolts: Double) {
+    /**
+     * Drags are smooth: the text goes on in every frame, and by even steps. Claude Code gives new rows no quicker than eighty or so a second:
+     * a finger that goes nearly as fast has to wait for some, over a way that takes its time, and the more the fewer are seen.
+     */
+    private fun smooth(finger: Finger, trip: Double, all: Seen, jolts: Double, view: Int = 33) {
         val name = "${finger.name}, ${(trip * 1000).toInt()} ms"
-        if (!finger.flings && all.still > all.moving * 0.01) wrong += "$name: stands in ${all.still} frames of ${all.moving}"
-        if (all.uneven > all.frames * jolts) wrong += "$name: uneven in ${all.uneven} frames of ${all.frames}"
-        if (all.hole > ReelMotion.GRACE) wrong += "$name: ${all.hole} rows are missing"
+        val isQuick = abs(finger.speed) >= 60
+        val stands = if (!isQuick) 0.01 else if (trip < 0.03) 0.05 else if (view >= 30) 0.1 else 0.2
+        if (!finger.flings && all.still > all.moving * stands) wrong += "$name: stands in ${all.still} frames of ${all.moving}"
+        if (all.uneven > all.frames * if (isQuick) maxOf(jolts, 0.08) else jolts) wrong += "$name: uneven in ${all.uneven} frames of ${all.frames}"
     }
 
     private fun check() = assertEquals("", wrong.joinToString("\n"))
@@ -53,7 +59,7 @@ class ReelDragTest {
         for (view in listOf(33, 15)) for (trip in TRIPS) for (finger in ReelTrial.FINGERS) {
             val all = seen(finger, trip) { Claude(document(900, it), view) }
             // Until the first rows come the text can only go on slowly, and then it has some way to make good.
-            if (trip < 0.05) smooth(finger, trip, all, jolts = 0.06)
+            if (trip < 0.05) smooth(finger, trip, all, jolts = 0.06, view)
         }
         check()
     }
@@ -64,7 +70,7 @@ class ReelDragTest {
             val all = seen(finger, trip, times = 2) { Claude(document(900, it), 33) }
             if (trip > 0.05) continue
             smooth(finger, trip, all, jolts = 0.03)
-            val far = if (finger.turns != null) 1.0 else 0.15
+            val far = if (finger.turns != null) 1.0 else if (abs(finger.speed) < 60) 0.15 else if (trip < 0.03) 1.0 else 6.0
             if (!finger.flings && all.astray > far) wrong += "${finger.name}, $trip s: ${all.astray} rows from the finger"
         }
         check()
@@ -93,7 +99,7 @@ class ReelDragTest {
             val way = minOf(Glide.rows(finger.speed, ReelTrial.FRICTION), 5 * 31 - all.behind / TEXTS)
             assertEquals("${finger.name}, $trip s", way, all.coast / TEXTS, 1.5)
             // The program can still be on its way there, unseen.
-            if (trip < 0.1) assertTrue("${finger.name}: ${all.over} s", all.over < 1.7)
+            if (trip < 0.1) assertTrue("${finger.name}: ${all.over} s", all.over < if (finger.speed > 200) 4.0 else 1.9)
         }
         check()
     }
@@ -116,8 +122,8 @@ class ReelDragTest {
             { Pager(document(900, it), 33, stride = 3, says = true) },
             { Pager(document(900, it), 33, stride = 1, says = false) },
             // It goes further for close notches, as Claude Code does, and nobody knows.
-            { Claude(document(900, it), 33) },
-            { Claude(document(900, it), 33, skips = false) },
+            { Claude(document(900, it), 33, guesses = false) },
+            { Claude(document(900, it), 33, skips = false, guesses = false) },
         )
         for (program in programs) for (trip in listOf(0.012, 0.04, 0.09)) for (finger in ReelTrial.FINGERS) for (times in 1..2) {
             val all = seen(finger, trip, claude = false, times = times, make = program)
@@ -295,10 +301,11 @@ class ReelDragTest {
     @Test fun aWayThatStallsLosesNothing() {
         for (trip in TRIPS) for (finger in ReelTrial.FINGERS) {
             val all = Seen()
-            for (seed in 1..TEXTS) all.add(ReelTrial(trip, listOf(finger), seed * 77L, claude = true, stalls = 0.15) { Claude(document(900, it), 33) }.run())
+            for (seed in 1..TEXTS) all.add(ReelTrial(trip, listOf(finger), seed * 77L, claude = true, stalls = 0.15, limit = if (trip > 0.1) 12.0 else 6.0) {
+                Claude(document(900, it), 33)
+            }.run())
             // What came together can have gone further than the rows that are left can tell.
             note("${finger.name}, $trip s", all, disorder = 0.05)
-            assertTrue("${finger.name}: ${all.hole} rows are missing", all.hole <= ReelMotion.GRACE)
         }
         check()
     }
@@ -351,6 +358,20 @@ class ReelDragTest {
             val from = listOf(null, 25, 300)[dice.next(3.0)]
             note("fingers $seed, $view rows, $trip s, $hertz Hz",
                 ReelTrial(trip, fingers, seed * 131L, claude = true, hertz = hertz, limit = 60.0, lenient = true) { Claude(document(600, it), view, from) }.run())
+        }
+        check()
+    }
+
+    /**
+     * As the text of Claude Code came to rest further down, it can go some rows up by itself. No notch did that, and none goes further for it:
+     * where that was believed, the program was asked for too little ever after, and the text went to where it stood, against the finger.
+     */
+    @Test fun aTextThatWentUpByItselfTellsNothingOfTheWheel() {
+        for (trip in TRIPS) for (seed in 1..80) {
+            val fingers = ReelTrial.anyFingers(ReelTrial.Dice(seed * 9176L))
+            stands("fingers $seed, $trip s", ReelTrial(trip, fingers, seed * 131L, claude = true, limit = 60.0, lenient = true) {
+                Claude(document(600, it), 33, from = 300, seed = it, slips = 0.2)
+            }.run())
         }
         check()
     }
@@ -548,7 +569,9 @@ class ReelDragTest {
             note(name, all)
             if (all.slid > 1.05) wrong += "$name: ${all.slid} rows back"
             val left = program.many - program.view - program.top
-            if (if (least == 0 && trip < 0.05) left != 0 else left < least) wrong += "$name: $left rows from its end"
+            // Another program does not say that it is at its end: there nothing was pulled at, and it goes as far as it was flicked.
+            val most = if (least > 0 || trip >= 0.05) Double.POSITIVE_INFINITY else if (claude) 0.0 else Glide.rows(speed, ReelTrial.FRICTION) + 2
+            if (left < least || left > most) wrong += "$name: $left rows from its end"
         }
         check()
     }

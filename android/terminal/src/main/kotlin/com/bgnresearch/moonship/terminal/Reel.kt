@@ -42,8 +42,11 @@ internal data class RowTranslation(
         /**
          * [known] are the rows that moved last: of those it is known that they do. An answer to notches from before a turn still moves the
          * other way.
+         *
+         * A program that [leaps] can show a page with none of its rows: a few that say the same by chance, as the lines of two tables, are
+         * no move there.
          */
-        fun measure(before: LongArray, after: LongArray, direction: Int, known: IntRange? = null): RowTranslation? {
+        fun measure(before: LongArray, after: LongArray, direction: Int, known: IntRange? = null, leaps: Boolean = false): RowTranslation? {
             if (before.size != after.size || before.size < 3 || direction == 0) return null
             var start = (known ?: before.indices).firstOrNull { before[it] != after[it] } ?: return null
             var last = before.indices.last { before[it] != after[it] }
@@ -53,6 +56,9 @@ internal data class RowTranslation(
                 last = known.last
             } else if (last - start < 2) return null
             val sign = if (direction < 0) -1 else 1
+            val view = last - start + 1
+            // Up to three that differ.
+            val words = LongArray(3)
             var distance = 0
             var top = 0
             var bottom = 0
@@ -63,20 +69,23 @@ internal data class RowTranslation(
                 var end = 0
                 var hits = 0
                 var misses = 0
-                var varied = false
+                var different = 0
                 for (row in start + maxOf(0, -shift)..last - maxOf(0, shift)) {
                     if (before[row] != after[row + shift]) misses++
                     else if (before[row] != 0L && before[row] != after[row]) {
-                        if (first < 0) first = row else if (before[first] != before[row]) varied = true
+                        if (first < 0) first = row
+                        if (different < 3 && (0 until different).none { words[it] == before[row] }) words[different++] = before[row]
                         end = row
                         hits++
                     }
                 }
                 // A blinking cursor, a menu of completions or a separator that comes again is no evidence of a document that scrolls. Of a few
                 // rows that are known to scroll, one can be all that has words.
-                val scrolls = hits >= 2 && misses <= hits / 2 + 1 && (varied || hits >= 4)
-                if (hits == 0 || !scrolls && (known == null || misses > 0)) continue
-                val score = hits * 3 - misses
+                val both = view - step
+                val told = if (leaps && view > 8) both * 4 >= view && misses <= maxOf(2, hits / 4) && different >= min(3, maxOf(1, both / 4))
+                    else hits >= 2 && misses <= hits / 2 + 1 && (different > 1 || hits >= 4) || known != null && misses == 0
+                if (hits == 0 || !told) continue
+                val score = hits * 3 - misses * if (leaps && view > 8) 3 else 1
                 if (score <= highest) continue
                 highest = score
                 distance = shift
@@ -117,7 +126,11 @@ internal data class RowTranslation(
  * stands in row n + [place] of the grid; the first grid's rows are 0, 1, 2 and so on, older ones are below 0. [Ink] is what a row is drawn
  * with.
  */
-internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
+internal class ReelText<Ink>(
+    grid: List<Row<Ink>>, area: IntRange? = null,
+    /** The program can leap over rows, as Claude Code does. That one lays its words over both ends of the text, or over none. */
+    private val leaps: Boolean = false,
+) {
     class Row<Ink>(val row: ReelRow, val ink: Ink)
 
     sealed interface Change {
@@ -125,9 +138,17 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
         data object None : Change
         /** It went down by so many [rows], or up. */
         data class Moved(val rows: Int) : Change
-        /** It is a place that the rows seen do not lead to. */
+        /** It leapt over rows that it did not show: how many is known once it has come back to those that were seen. */
+        data object Leapt : Change
+        /** It is another page altogether. */
         data object Torn : Change
     }
+
+    /**
+     * Rows that the program shows since it leapt. They are numbered by themselves, far away from the others, until they meet those. The [way]
+     * is the one that it leapt: 1 to older rows, -1 to newer ones.
+     */
+    private class Isle(val rows: IntRange?, val way: Int)
 
     var grid = grid
         private set
@@ -143,9 +164,15 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
     /** It was seen to move here, not only in an earlier drag. */
     private var moves = false
     private var rows = HashMap<Int, Row<Ink>>()
+    /** Those of them that follow each other without a gap: only they are shown. */
     private var seen: IntRange? = null
-    /** Those of them that were seen since it went further than its rows could tell. The others are not where they belong. */
-    private var sure: IntRange? = null
+    /** Between which places the program stood: there it showed the text itself, but for the rows that it lays its words over. */
+    private var been = 0..0
+    private var isle: Isle? = null
+    /** The oldest row that the program ever showed of this text. Claude Code only guesses how high what is above it is, and can leap there. */
+    private var oldest: Int? = null
+    /** Which way the program leapt, while it is not known by how many rows. */
+    val leapt: Int? get() = isle?.way
     /**
      * Whether the program lays something over the first row of the text, and over the last (Claude Code the message that the text belongs
      * to, and its “Jump to bottom”). That has a ground, but so have the lines of a change, and a message in the text has the very same one:
@@ -154,6 +181,9 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
     private var overFirst = false
     var overLast = false
         private set
+    /** What Claude Code laid over the first row last, and over the last one. */
+    private var lid: Row<Ink>? = null
+    private var foot: Row<Ink>? = null
     /** Something was seen to lie over the last row. */
     var marked = false
         private set
@@ -170,8 +200,7 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
     init {
         if (area != null && area.count > 3 && area.last < grid.size) {
             this.area = area
-            overFirst = stands(grid, area.first)
-            overLast = stands(grid, area.last)
+            covers(area)
             unsure = overLast
             lay()
         }
@@ -179,6 +208,14 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
 
     /** Whether a row has a ground: something can lie over it. */
     private fun stands(grid: List<Row<Ink>>, row: Int) = row in grid.indices && grid[row].row.ground != 0L
+
+    /** What can lie over the ends of the text in [area], where nothing was seen of it yet. */
+    private fun covers(area: IntRange) {
+        val first = stands(grid, area.first)
+        val last = stands(grid, area.last)
+        overFirst = first && (last || !leaps)
+        overLast = last && (first || !leaps)
+    }
 
     /**
      * Whether something lies over that row of the grid. Where the row of the text was seen, it tells; otherwise what lay there [before]
@@ -193,37 +230,62 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
     /** Row [n] of the text, if it was seen. */
     operator fun get(n: Int): Row<Ink>? = rows[n]
 
+    /** What stands on the display: the rows of the grid, and which of them show the text in their place. */
+    class Face<Ink>(val grid: List<Row<Ink>>, val band: IntRange)
+
+    /**
+     * How it is where the text is shown at [shown]. What cannot be told from a row of the text does not stand still where that one is known.
+     * The program is at its end before its text is there: what it laid over a row stays as long as the one under that was never seen.
+     */
+    fun face(shown: Double): Face<Ink> {
+        val area = area ?: return Face(grid, IntRange.EMPTY)
+        var band = band ?: return Face(grid, IntRange.EMPTY)
+        val above = rows[floor(area.first - shown + 0.001).toInt()]
+        val below = rows[ceil(area.last - shown - 0.001).toInt()]
+        if (unsure) band = (if (above != null && rows[area.first - place] == null) area.first else band.first)..
+            (if (below != null) area.last else band.last)
+        val top = lid.takeIf { band.first == area.first && above == null }
+        val bottom = foot.takeIf { band.last == area.last && below == null }
+        if (top == null && bottom == null) return Face(grid, band)
+        val face = grid.toMutableList()
+        top?.let { face[area.first] = it }
+        bottom?.let { face[area.last] = it }
+        return Face(face, band.first + (if (top != null) 1 else 0)..band.last - (if (bottom != null) 1 else 0))
+    }
+
     /** The same text once more, at the next drag. What was seen of it counts as long as the grid says what it said. */
     fun again(now: List<Row<Ink>>): ReelText<Ink> {
         val area = area
-        if (area == null || now.size != grid.size) return ReelText(now)
+        if (area == null || now.size != grid.size) return ReelText(now, leaps = leaps)
         // What the program lays over the text comes a moment after that stands: it can have been too late for the drag before.
         val inner = if (area.count > 3) area.first + 1 until area.last else area
         if (inner.any { now[it].row.words != grid[it].row.words }) {
             val under = area.last + 1
             val same = under >= now.size || now[under].row.words == grid[under].row.words
-            return ReelText(now, area.takeIf { same }).also {
+            return ReelText(now, area.takeIf { same }, leaps).also {
                 it.marked = marked
                 it.word = word
                 it.unsure = it.overLast && now[area.last].row.ground != word
             }
         }
-        val text = ReelText(grid)
+        val text = ReelText(grid, leaps = leaps)
         text.place = place
         text.area = area
         text.band = band
         text.moves = moves
         text.rows = HashMap(rows)
         text.seen = seen
-        sure?.let {
-            text.rows.keys.retainAll { n -> n in it }
-            text.seen = it
-        }
+        text.been = been
+        text.isle = isle
+        text.oldest = oldest
+        text.lid = lid
+        text.foot = foot
         text.overFirst = overFirst
         text.overLast = overLast
         text.marked = marked
         text.unsure = unsure
         text.word = word
+        if (isle != null) text.alight(0)
         text.stay(now)
         return text
     }
@@ -232,46 +294,81 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
     val reach: IntRange
         get() {
             val band = band
+            val area = area
             val seen = seen
-            if (band == null || seen == null) return place..place
-            val older = band.first - seen.first
-            val newer = band.last - seen.last
-            return minOf(newer, older)..maxOf(newer, older)
+            if (band == null || area == null || seen == null) return place..place
+            // What lies over the first and the last row goes where the text ends: there is no place that shows it all only with those.
+            return minOf(been.first, area.last - seen.last)..maxOf(been.last, area.first - seen.first)
         }
 
-    /** The program shows [next]. It was asked to go in that direction, and where the finger has [turned] in the other, too. */
-    fun take(next: List<Row<Ink>>, direction: Int, turned: Boolean = false): Change {
+    /** Up to which place Claude Code knows how high its text is. */
+    val measured: Int get() = band?.let { band -> oldest?.let { band.first - it } } ?: place
+
+    /**
+     * The program shows [next]. It was asked to go in that direction, and where the finger has [turned] in the other, too. Where it shows none
+     * of the rows that it showed, it [leapt] that way.
+     */
+    fun take(next: List<Row<Ink>>, direction: Int, turned: Boolean = false, leapt: Int? = null): Change {
         if (next.size != grid.size) return Change.Torn
         val before = LongArray(grid.size) { grid[it].row.words }
         val after = LongArray(next.size) { next[it].row.words }
         val same = before.contentEquals(after)
         val old = area
-        val found = if (same) null else RowTranslation.measure(before, after, direction, band.takeIf { moves })
+        val found = if (same) null else RowTranslation.measure(before, after, direction, band.takeIf { moves }, leaps)
+        if (leaps && moves && found != null && old != null && abs(found.distance) * 2 > old.count) {
+            // Few rows tell of so long a way. Where all of them were seen before, that tells more.
+            val there = found(next)
+            if (there != null && there != place + found.distance) return lose(next, leapt ?: direction)
+        }
         // The first answer goes the way that the finger went. Text that moves the other way before it is the program's own: new output at its
         // end.
         if (found != null && (moves || turned || found.distance * direction > 0)) {
             // A part of the text that made room for something is no scroll of all of it.
-            if (moves && old != null && found.most.count * 2 < old.count) return tear(next, direction)
+            if (moves && old != null && found.most.count * 2 < old.count) return lose(next, leapt ?: direction)
             val new = spread(found, before, after, next)
             val was = grid
             area = new
             if (old == null) {
                 // Of the grid before it cannot be told yet what lay over its text.
-                overFirst = stands(was, new.first)
-                overLast = stands(was, new.last)
+                covers(new)
                 lay()
             }
             grid = next
+            if (old != null && isle == null) {
+                // More of the grid than was thought is text: those rows showed it until now, too.
+                for (row in (old.last + 1..new.last) + (old.first - 1 downTo new.first)) for (at in listOf(been.first, been.last, place)) {
+                    val n = row - at
+                    if (was[row].row.ground != 0L || n in rows) continue
+                    rows[n] = was[row]
+                    seen = seen?.let { minOf(it.first, if (n == it.first - 1) n else it.first)..maxOf(it.last, if (n == it.last + 1) n else it.last) }
+                }
+            }
             place += found.distance
+            if (isle == null) been = minOf(been.first, place)..maxOf(been.last, place)
             fun covered(row: Int, newest: Boolean): Boolean {
                 // Where new rows come in, the one that was there went on with the text. At the other end, one from the text came there.
                 val from = if (newest) row else row - found.distance
                 val to = if (newest) row + found.distance else row
                 return from in new && to in new && before[from] != after[to]
             }
+            val lidded = old != null && overFirst
             overLast = lies(new.last) { covered(new.last, newest = found.distance < 0) }
             // Both words are there, or none.
             overFirst = lies(new.first) { overLast || covered(new.first, newest = found.distance > 0) }
+            if (leaps && found.distance < 0) {
+                // The one above went as the text came to its end: so did the one below, and what stands there is the last row of the text. It
+                // goes as well where the message that it tells of comes to the first row itself.
+                if (lidded && !overFirst && overLast && rows[new.last - place] == null && next[new.last].row.ground != word &&
+                    next[new.first].row.ground != lid?.row?.ground) overLast = false
+                // Its last row went on with the text: no word lay there, and so none lay over the first. Or the word below is there and the one
+                // above is not: here it has none.
+                if (old == null && !overFirst &&
+                    (!covered(new.last, newest = true) || overLast && was[new.first].row.ground != next[new.first].row.ground)) {
+                    val start = new.first - place + found.distance
+                    rows[start] = was[new.first]
+                    seen = seen?.let { min(it.first, start)..it.last }
+                }
+            }
             if (old == null && found.distance > 0 && !overLast) {
                 // The word below does not go while the text leaves its end: none was there.
                 val end = new.last - place + found.distance
@@ -285,16 +382,29 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
             moves = true
             widen(was)
             lay()
+            meet()
             return Change.Moved(found.distance)
         }
+        if (leaps && !same && found == null && old == null) {
+            val changed = before.indices.first { before[it] != after[it] }..before.indices.last { before[it] != after[it] }
+            if (changed.count > 8 && !RowTranslation.stays(before, after, changed)) {
+                // It leapt with its very first answer: what changed is its text.
+                area = changed
+                covers(changed)
+                lay()
+                return lose(next, leapt ?: direction)
+            }
+        }
         if (!same && old != null && !RowTranslation.stays(before, after, old)) {
-            if (moves) return tear(next, direction)
+            if (moves || isSame(next, old)) return lose(next, leapt ?: direction)
             // Not the page that the earlier drag was on.
             area = null
             band = null
             rows = HashMap()
             seen = null
-            sure = null
+            been = place..place
+            isle = null
+            oldest = null
         }
         stay(next)
         return Change.None
@@ -340,31 +450,144 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
         this.area = area.first - (if (first) 1 else 0)..area.last + if (last) 1 else 0
     }
 
-    /** The program went further than its rows can tell: what it shows now is taken to follow what it showed. */
-    private fun tear(next: List<Row<Ink>>, direction: Int): Change {
-        place += (if (direction < 0) -1 else 1) * (area?.count ?: 0)
+    /** Whether the rows beside the text say what they said: it is the same page. */
+    private fun isSame(next: List<Row<Ink>>, area: IntRange): Boolean {
+        val beside = grid.indices.filter { it !in area && grid[it].row.words != 0L }
+        return beside.isNotEmpty() && beside.count { next[it].row.words == grid[it].row.words } * 2 > beside.size
+    }
+
+    /**
+     * The grid shows none of the rows that it showed. They can be among those that were seen; otherwise the program leapt over some, or this is
+     * another page.
+     */
+    private fun lose(next: List<Row<Ink>>, direction: Int): Change {
+        val area = area ?: return Change.Torn
+        val stood = place
+        val was = isle
+        val same = isSame(next, area)
         grid = next
-        area?.let {
-            overFirst = overFirst && stands(grid, it.first)
-            overLast = overLast && stands(grid, it.last)
-            unsure = overLast && grid[it.last].row.ground != word
+        // Where it leapt to is not its end: its words are there.
+        overFirst = (overFirst || leaps) && stands(grid, area.first)
+        overLast = (overLast || leaps) && stands(grid, area.last)
+        unsure = overLast && grid[area.last].row.ground != word
+        moves = true
+        was?.rows?.let { far -> rows.keys.removeAll { it in far } }
+        isle = null
+        found(grid)?.let { there ->
+            place = there
+            overLast = lies(area.last) { overLast }
+            overFirst = lies(area.first) { overFirst }
+            tells(area)
+            lay()
+            return if (was == null) Change.Moved(there - stood) else Change.Leapt
         }
-        sure = null
+        if (!same) {
+            rows = HashMap()
+            seen = null
+            been = place..place
+            oldest = null
+            lid = null
+            foot = null
+            lay()
+            return Change.Torn
+        }
+        // What it leaps over on its way back lies on the same side.
+        val way = was?.way ?: if (direction < 0) -1 else 1
+        if (was == null) place += way * FAR
+        isle = Isle(null, way)
         lay()
-        sure = band?.let { it.first - place..it.last - place }
-        return Change.Torn
+        return Change.Leapt
+    }
+
+    /** Where the rows of that [grid] were seen before, as [place], if that can be told. */
+    private fun found(grid: List<Row<Ink>>): Int? {
+        val area = area ?: return null
+        val seen = seen ?: return null
+        // What the program lays over the first row and the last is none of the text.
+        val inner = if (area.count > 3) area.first + 1 until area.last else area
+        val known = HashMap<Long, MutableList<Int>>()
+        for (n in seen) rows[n]?.row?.words?.let { if (it != 0L) known.getOrPut(it) { mutableListOf() } += n }
+        val votes = HashMap<Int, Int>()
+        for (row in inner) known[grid[row].row.words]?.forEach { votes.merge(row - it, 1, Int::plus) }
+        var best: Int? = null
+        var highest = 0
+        var isOne = true
+        for ((place, count) in votes) {
+            if (count < 4 || count * 3 < highest) continue
+            var hits = 0
+            var misses = 0
+            var both = 0
+            val words = HashSet<Long>()
+            for (row in inner) {
+                if (row - place !in seen) continue
+                val there = rows[row - place]?.row?.words ?: continue
+                both++
+                if (there != grid[row].row.words) misses++
+                else if (there != 0L) {
+                    hits++
+                    words += there
+                }
+            }
+            val score = hits * 3 - misses * 6
+            if (both * 3 < inner.count || words.size < 3 || misses * 4 > hits || score < maxOf(1, highest)) continue
+            isOne = score != highest
+            best = place
+            highest = score
+        }
+        return if (isOne) best else null
+    }
+
+    /** The program came back over what it had leapt: its rows meet those that were seen, and all follow each other. */
+    private fun meet() {
+        val far = isle?.rows ?: return
+        val there = found(grid) ?: return
+        val shift = place - there
+        for (n in far) rows.remove(n)?.let { rows[n + shift] = it }
+        isle = null
+        place = there
+        seen = seen?.let { minOf(it.first, far.first + shift)..maxOf(it.last, far.last + shift) }
+        lay()
+    }
+
+    /**
+     * The text goes on from what the program shows now, which stands at [there]: it does not come back to the rows seen before, or this is
+     * another page.
+     */
+    fun alight(there: Int) {
+        isle?.rows?.let { far ->
+            rows.keys.retainAll { it in far }
+            isle = null
+            seen = far
+            been = place..place
+            oldest = far.first
+        }
+        val shift = place - there
+        been = been.first - shift..been.last - shift
+        val moved = HashMap<Int, Row<Ink>>()
+        for ((n, row) in rows) moved[n + shift] = row
+        rows = moved
+        seen = seen?.let { it.first + shift..it.last + shift }
+        oldest = oldest?.let { it + shift }
+        place = there
+    }
+
+    /** It is not on the side where it was looked for: the program leapt the other way, or over all that was seen as it came back. */
+    fun turnRound() {
+        isle = isle?.let { Isle(it.rows, -it.way) }
     }
 
     /** Only the rows of the text from [first] to [last], and those of the grid, are still needed. */
     fun keep(first: Int, last: Int) {
+        if (isle != null) return
         val band = band ?: return
         val seen = seen ?: return
         val low = maxOf(seen.first, minOf(first, band.first - place))
         val high = minOf(seen.last, maxOf(last, band.last - place))
-        if (low > high || low <= seen.first && high >= seen.last) return
+        // Not one by one, with every frame.
+        if (low > high || maxOf(low - seen.first, seen.last - high) <= band.count) return
         rows.keys.retainAll { it in low..high }
         this.seen = low..high
-        sure = sure?.let { maxOf(it.first, low)..minOf(it.last, high) }
+        been = maxOf(been.first, band.last - high)..minOf(been.last, band.first - low)
     }
 
     /** Where the text is, after it moved: wherever it was seen to, less the rows at its ends that did not though the text beside them did. */
@@ -396,10 +619,24 @@ internal class ReelText<Ink>(grid: List<Row<Ink>>, area: IntRange? = null) {
         val covered = area.count > 3
         val band = area.first + (if (covered && overFirst) 1 else 0)..area.last - (if (covered && overLast) 1 else 0)
         this.band = band
+        if (leaps && overFirst && overLast && !unsure) {
+            lid = grid[area.first]
+            foot = grid[area.last]
+        }
         for (row in band) rows[row - place] = grid[row]
         val now = band.first - place..band.last - place
-        seen = seen?.let { minOf(it.first, now.first)..maxOf(it.last, now.last) } ?: now
-        sure = sure?.let { minOf(it.first, now.first)..maxOf(it.last, now.last) }
+        fun with(known: IntRange?) = known?.let { minOf(it.first, now.first)..maxOf(it.last, now.last) } ?: now
+        val isle = isle
+        if (isle != null) {
+            this.isle = Isle(with(isle.rows), isle.way)
+        } else {
+            seen = with(seen)
+            oldest = minOf(oldest ?: now.first, now.first)
+        }
+    }
+
+    private companion object {
+        const val FAR = 1_000_000
     }
 }
 
@@ -503,16 +740,16 @@ internal class Coast {
 
 /**
  * Where the text is shown, in rows: more where it has gone down. It is under the finger, glides on after it and comes to rest on a whole
- * row, by the numbers of every other list on Android. It never waits for the program: where rows are still on their way, it runs a little
- * past them. At an end of the text it stands, and tells how far the finger pulls there and how fast it ran into it, for the effect that
- * every list shows. [friction] is as in [Glide].
+ * row, by the numbers of every other list on Android. It shows only rows that are known, and stands where the next are still on their way.
+ * At an end of the text it stands as well, and tells how far the finger pulls there and how fast it ran into it, for the effect that every
+ * list shows. [friction] is as in [Glide].
  */
 internal class ReelMotion(view: Double, place: Double = 0.0, private val friction: Double) {
     /** Between which places the rows are known, how many rows show the text ([view]), and whether it ends there. */
     data class Ends(
         val older: Double, val newer: Double, val view: Double, val first: Boolean = false, val last: Boolean = false,
-        /** It is not known yet which rows move. */
-        val fast: Boolean = false,
+        /** That it ends there was seen, and is not only taken from an answer that did not come: only there it is pulled at. */
+        val firm: Boolean = true,
     )
 
     enum class Phase { HELD, GLIDING, LANDING }
@@ -532,11 +769,7 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
         private set
     /** How fast it glided into an end of the text, in rows a second: told once. */
     private var blow = 0.0
-    /**
-     * The finger can be ahead of rows that will not come once an end is known. The text stays where it had run to by then ([slack] rows past
-     * its end) until the finger lets go, and the rest ([waived]) counts for nothing, unless they come after all.
-     */
-    private var slack = 0.0
+    /** The finger can be ahead of rows that will not come once an end is known: so many rows count for nothing, unless they come after all. */
     private var waived = 0.0
     /** The way still to be made good where rows came late, and how fast it is. */
     private var debt = 0.0
@@ -559,7 +792,7 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
     val past: Double
         get() {
             val over = over(ends)
-            return if (phase == Phase.HELD && beyond(ends)) maxOf(0.0, abs(over) - slack - waived).withSign(over) else 0.0
+            return if (phase == Phase.HELD && pulled(ends)) maxOf(0.0, abs(over) - waived).withSign(over) else 0.0
         }
 
     /** Which end the text was pulled at when the finger let go, or glided into: 1 at its first row, -1 at its last, 0 if at none. */
@@ -572,25 +805,16 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
     /** How far it is wanted past the rows that are known: more than 0 above the first of them. */
     private fun over(ends: Ends) = if (wanted > ends.older) wanted - ends.older else min(0.0, wanted - ends.newer)
     /** Whether that is past an end of the text. */
-    private fun beyond(ends: Ends) = !ends.fast && (ends.first && wanted > ends.older || ends.last && wanted < ends.newer)
+    private fun beyond(ends: Ends) = ends.first && wanted > ends.older || ends.last && wanted < ends.newer
+    /** And whether the finger pulls at it there. */
+    private fun pulled(ends: Ends) = ends.firm && beyond(ends)
 
-    private fun shown(at: Double, ends: Ends): Double {
-        fun past(over: Double, end: Boolean): Double {
-            if (ends.fast || ends.view <= 0) return 0.0
-            if (end) return min(over, slack)
-            val grace = min(GRACE, ends.view / 8)
-            return grace * -expm1(-over / grace)
-        }
-        if (at > ends.older) return ends.older + past(at - ends.older, ends.first)
-        if (at < ends.newer) return ends.newer - past(ends.newer - at, ends.last)
-        return at
-    }
+    private fun shown(at: Double, ends: Ends) = maxOf(ends.newer, min(ends.older, at))
 
     /** Goes on from where the text is shown. */
     private fun start(row: Double) {
         wanted = row
-        slack = 0.0
-        waived = if (beyond(ends)) abs(over(ends)) else 0.0
+        waived = if (pulled(ends)) abs(over(ends)) else 0.0
         debt = shown(row, ends) - place
         easing = 0.0
     }
@@ -599,8 +823,8 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
     fun drag(rows: Double) {
         if (rows == 0.0 || !rows.isFinite()) return
         if (rows * heading < 0) {
-            // It turns round while the text waits: what it was ahead is let go.
-            if (beyond(ends)) wanted -= waived.withSign(heading) else if (over(ends) != 0.0) start(place)
+            // It turns round while the text stands: what it was ahead is let go. What it pulled at an end it gives back first.
+            if (pulled(ends)) wanted -= waived.withSign(heading) else if (over(ends) != 0.0) start(place)
             waived = 0.0
         }
         heading = if (rows < 0) -1 else 1
@@ -692,11 +916,7 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
         val before = place
         if (next != ends) {
             val stood = shown(wanted, ends)
-            if (phase == Phase.HELD && beyond(next) != beyond(ends)) {
-                val over = if (beyond(next)) over(next) else 0.0
-                slack = ((stood - (wanted - over)) * sign(over)).coerceIn(0.0, abs(over))
-                waived = abs(over) - slack
-            }
+            if (phase == Phase.HELD && pulled(next) != pulled(ends)) waived = if (pulled(next)) abs(over(next)) else 0.0
             debt += shown(wanted, next) - stood
             // Only now it shows how little of the text is seen.
             val most = next.view * FAR
@@ -716,7 +936,7 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
                 meant = goal
                 wanted -= over(ends)
                 goal = wanted
-                blow = speed
+                if (ends.firm) blow = speed
                 phase = Phase.LANDING
             }
         } else if (phase == Phase.LANDING) {
@@ -732,13 +952,18 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
         val done = rest * debt < 0 || abs(rest) < 0.002 && abs(easing) < 0.1
         debt = if (done) 0.0 else rest
         if (done) easing = 0.0
-        place = shown(wanted, ends) - debt
+        val aim = shown(wanted, ends)
+        place = aim - debt
+        // And not to where no rows are known, as after a finger that turned round. Where they are gone it comes back the same way.
+        if (place > ends.older && place > before || place < ends.newer && place < before) {
+            place = if (place > before) maxOf(before, ends.older) else min(before, ends.newer)
+            debt = aim - place
+            easing = 0.0
+        }
         speed = (place - before) / dt
     }
 
     companion object {
-        /** How many rows the text runs past those that have arrived, at most. Of a few rows only a part of one. */
-        const val GRACE = 3.0
         /**
          * A flick takes it no further than so many times what is seen of it: where a question leaves a few rows, a short one would run to
          * the very top.
@@ -755,15 +980,31 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
  * they do not, and none for the first after a turn.
  */
 internal class ReelWheel(private val claude: Boolean) {
-    /** [notches] that left together, to have the program go so many [rows]. It reads them in turn. */
-    private class Packet(val time: Double, val notches: Int, var rows: Double) {
+    /**
+     * [notches] that left together, to have the program go so many [rows], by so many [gaits]. It reads them in turn. Those that left so long
+     * after the last that they cannot follow them closely are [apart].
+     */
+    private class Packet(val time: Double, val notches: Int, var rows: Double, val gaits: Double, val apart: Boolean) {
         /** Since when it is waited for: the program had others to read before. */
         var since = time
         /** It had its time. An answer can come yet. */
         var isLate = false
     }
 
+    /** How much goes at once. */
+    enum class Pace {
+        /** So few that they tell how far it goes for one. */
+        FEW,
+        /** No more than what Claude Code goes with one frame. */
+        GENTLE,
+        EVEN,
+        /** As much as leaves rows to know. */
+        FULL,
+    }
+
     private class Began(val time: Double, val way: Int)
+    /** A packet that left, and which [way] it went. */
+    private class Left(val time: Double, val way: Int)
 
     /** So many [notches] bring the program so many [rows] on. The next one goes on from that [gait], and [gaits] is their sum. */
     private class Way(val notches: Int, val rows: Double, val gait: Double, val gaits: Double)
@@ -820,6 +1061,11 @@ internal class ReelWheel(private val claude: Boolean) {
     /** When the text last went on, and when it did for notches. */
     private var moved = Double.NEGATIVE_INFINITY
     private var heeded = Double.NEGATIVE_INFINITY
+    /** How many rows it went for them then. */
+    private var stepped = 0
+    /** Since when it is asked to go on and does not, and how many times it was, each once the one before had its time. */
+    private var asking = 0.0
+    private var asked = 0
     /** When the way to the computer let go of notches that it had held up: those sent now would follow them closely. */
     private var held = Double.NEGATIVE_INFINITY
     /** Which way the program went last. */
@@ -827,11 +1073,38 @@ internal class ReelWheel(private val claude: Boolean) {
     /** When the last notches for older rows left, and those for newer ones. */
     private var askedOlder = Double.NEGATIVE_INFINITY
     private var askedNewer = Double.NEGATIVE_INFINITY
+    /** The packets of the last few seconds that can be read yet. */
+    private val left = mutableListOf<Left>()
     private var unanswered = 0
+    /** Since when it is taken to have ended, as an answer did not come, and whether none came either to notches that left after that. */
+    private var doubted: Double? = null
+    private var isSilent = false
+    /** Whether the program shows itself that it stands at the end where it goes no further. */
+    private var arrived = false
+    /** Whether that is as good as seen. One answer that does not come can be late. */
+    val firm get() = ended != 0 && (arrived || isSilent)
     /** Notches sent, how far those go by themselves, and how many rows the program went for them, since it last stood still. */
     private var notchesSent = 0
     private var gaitsSent = 0.0
     private var rowsGone = 0
+    /** When the first of those left. */
+    private var counted = 0.0
+    /**
+     * Whether that tells how far it goes for one: not from where it leapt or began anew until it stands still, as some of what it goes is for
+     * notches from before.
+     */
+    private var tells = true
+    val knows get() = tells
+    /** Whether it was seen at all how far it goes for one. */
+    var isProven = false
+        private set
+    /** Whether a few notches alone told that, or one was asked to. */
+    private var isExact = false
+    /** How often in a row it went further than that all the same. */
+    private var beyond = 0
+    /** How often it went further than it was meant to. */
+    var misled = 0
+        private set
     /** What the last time that it stood still told, if that was less. */
     private var lessStride = 0.0
     private var lessGain = false
@@ -849,7 +1122,7 @@ internal class ReelWheel(private val claude: Boolean) {
         wheel.patience = patience
         wheel.pause = pause
         wheel.began = began
-        wheel.sent = sent.mapTo(mutableListOf()) { Packet(it.time, it.notches, it.rows) }
+        wheel.sent = sent.mapTo(mutableListOf()) { Packet(it.time, it.notches, it.rows, it.gaits, it.apart) }
         wheel.most = most
         wheel.odd = odd
         wheel.gait = gait
@@ -860,9 +1133,14 @@ internal class ReelWheel(private val claude: Boolean) {
         wheel.gone = gone
         wheel.askedOlder = askedOlder
         wheel.askedNewer = askedNewer
+        wheel.left += left
         wheel.lessStride = lessStride
         wheel.lessGain = lessGain
         wheel.sure = sure && known
+        wheel.isProven = isProven
+        wheel.isExact = isExact
+        wheel.beyond = beyond
+        wheel.misled = misled
         wheel.forget()
         return wheel
     }
@@ -879,7 +1157,7 @@ internal class ReelWheel(private val claude: Boolean) {
     /** The way that the program is still to go for notches on their way. */
     val ahead: Double get() = rest + sent.sumOf { if (it.isLate) 0.0 else it.rows }
     /** When the first of those left. */
-    val asked: Double? get() = sent.firstOrNull { !it.isLate }?.time
+    val oldest: Double? get() = sent.firstOrNull { !it.isLate }?.time
     val waits: Boolean get() = rest != 0.0 || sent.any { !it.isLate }
     /** Notches that way can still be answered, also those that had their time. */
     fun asks(way: Int) = rest * way > 0 || sent.any { it.rows * way > 0 }
@@ -891,13 +1169,26 @@ internal class ReelWheel(private val claude: Boolean) {
      */
     fun settled(now: Double) = rest == 0.0 && sent.all { it.isLate && !isDue(it, now) } && now - heeded > min(0.3, maxOf(0.02, pause * 1.5))
     /** Whether an answer to one that had its time can still come. */
-    private fun isDue(packet: Packet, now: Double) = now - packet.time < maxOf(0.4, patience * 2.5)
+    private fun isDue(packet: Packet, now: Double) = now - packet.time < span
+    private val span get() = maxOf(0.4, patience * 2.5)
+    /**
+     * Which way the program went where it shows now what nobody saw yet, as far as notches can tell: those that left a moment ago are still on
+     * their way. It can be both after a turn: then it is to older rows (1), as those below were shown before. Null if it went by itself.
+     */
+    fun heeded(now: Double): Int? {
+        val can = left.filter { now - it.time >= least * 0.8 && now - it.time < span }
+        return if (can.any { it.way > 0 }) 1 else if (can.isEmpty()) null else -1
+    }
     /**
      * Notches that follow each other closely add up, on the way too, and those that the program reads in one go. What it has not read in time
      * it would read with all that came since.
+     *
+     * Claude Code is not waited for where it draws what it never showed: there it goes a few rows at a time, however long the way to it is, and
+     * what it leaps over because some came together is come back for.
      */
-    fun rests(now: Double) = if (gain == Gain.EVEN) now - last < 0.012
-        else now - last < 0.045 || now - held < 0.045 - least || sent.any { if (it.isLate) isDue(it, now) else isSlow }
+    fun rests(now: Double, pace: Pace = Pace.EVEN) = if (gain == Gain.EVEN) now - last < 0.012
+        else now - last < 0.045 || now - held < 0.045 - least ||
+            sent.any { if (it.isLate) isDue(it, now) else isSlow && pace == Pace.EVEN }
     /** It takes so long that what comes one after the other is read in one go. */
     private val isSlow get() = pause > 0.03 || latency - least > 0.06
     /** How long after one frame the next can come, with what the program lays over its text. */
@@ -905,8 +1196,38 @@ internal class ReelWheel(private val claude: Boolean) {
     /** How long ago the last notches left, for older rows (1) or newer ones (-1). */
     fun since(way: Int, now: Double) = now - if (way > 0) askedOlder else askedNewer
 
-    /** How long ago the program last went on for notches. */
-    fun stood(now: Double) = now - heeded
+    /**
+     * How long the program has not gone on. Where the text of Claude Code went elsewhere by itself, that is one it was called back from: it did
+     * not come only once it was asked again.
+     */
+    fun stood(now: Double) = if (!claude) now - heeded else if (asked > 1) now - asking else 0.0
+
+    /** Its text stood for a while: once it came to rest further down, Claude Code can have it go some rows up by itself. */
+    fun quiet(now: Double) = !claude || now - moved > min(0.3, maxOf(0.12, latency - least))
+
+    /**
+     * The program leapt: how far it went for what it had read cannot be told. What left since then is still on its way. Where it was to stay
+     * among rows that are [known], a notch goes further than was thought.
+     */
+    fun leapt(now: Double, known: Boolean = false) {
+        if (known) {
+            isProven = false
+            misled++
+        }
+        val soon = now - least * 0.8
+        sent.removeAll { it.time <= soon }
+        rest = 0.0
+        most = 0.0
+        clear()
+        tells = false
+        unanswered = 0
+        hears()
+        ended = 0
+        began = null
+        asked = 0
+        moved = now
+        heeded = now
+    }
 
     /** How far the notch goes that follows so many closely. */
     private fun furthest(notch: Int, stride: Double) = if (gain == Gain.EVEN) stride else floor(min(6.0, 1 + notch * 0.3) * stride)
@@ -915,17 +1236,18 @@ internal class ReelWheel(private val claude: Boolean) {
      * How many notches bring the program [need] rows further, or not beyond that, how far they do, and how it goes on from there. Of the
      * [view] rows that show its text some have to stay, or it cannot be told how far it went.
      */
-    private fun count(need: Double, view: Double, now: Double, exactly: Boolean): Way {
+    private fun count(need: Double, view: Double, now: Double, exactly: Boolean, pace: Pace): Way {
         val sign = if (need < 0) -1 else 1
         // One that takes its time gets more at once: it reads them in one go anyway.
-        val most = maxOf(3.0, view * if (isSlow) 0.8 else 0.4)
+        val most = if (pace == Pace.FEW) 2.0 else if (pace == Pace.GENTLE) STEP else maxOf(3.0, view * if (pace == Pace.FULL) 2.0 else if (isSlow) 0.8 else 0.4)
         val way = min(abs(need), maxOf(if (sure) most else min(most, 2.0), stride))
         // The way to the computer can bring what was sent of late together: then it is one long run, and its longest frame must leave rows to
         // know. Claude Code goes four rows in a frame, or three quarters of what is left if that is more. Before the first answer it is not
         // known how many rows the text has.
         var run = sent.sumOf { if (it.rows * need > 0 && (!it.isLate || isDue(it, now))) it.notches else 0 }
         var worst = maxOf(0.0, rest * sign) + (0 until run).sumOf { furthest(it, stride) }
-        val room = min(if (sure) Double.POSITIVE_INFINITY else 3.0, maxOf(1.0, view - 4) / if (claude && view >= 8) 0.75 else 1.0)
+        val leaves = if (pace == Pace.FEW) 3.0 else if (pace == Pace.FULL || pace == Pace.GENTLE && view >= 10) Double.POSITIVE_INFINITY else maxOf(1.0, view - 4) / if (claude && view >= 8) 0.75 else 1.0
+        val room = min(if (sure) Double.POSITIVE_INFINITY else 3.0, leaves)
         var gait = gait
         var gaits = 0.0
         var rows = 0.0
@@ -954,11 +1276,11 @@ internal class ReelWheel(private val claude: Boolean) {
     }
 
     /** The notches to send now to have the program [need] rows further than those on their way bring it, more than none for older rows. */
-    fun notches(need: Double, view: Double, now: Double, exactly: Boolean): Int {
-        if (need == 0.0 || rests(now)) return 0
+    fun notches(need: Double, view: Double, now: Double, exactly: Boolean, pace: Pace = Pace.EVEN): Int {
+        if (need == 0.0 || rests(now, pace)) return 0
         val sign = if (need < 0) -1 else 1
         if (ended == sign) return 0
-        val way = count(need, view, now, exactly)
+        val way = count(need, view, now, exactly, pace)
         if (way.notches <= 0) return 0
         send(way.notches * sign, way.rows * sign, way.gaits * sign, now)
         gait = way.gait
@@ -968,20 +1290,42 @@ internal class ReelWheel(private val claude: Boolean) {
     /** A menu gets a notch for each row of the finger. Should it scroll after all, that is an answer as any other. */
     fun turn(notches: Int, now: Double) = send(notches, notches * stride, notches.toDouble(), now)
 
+    /**
+     * The program is not where it is to go, [need] rows on, and for each notch it goes further than that, as far as was seen. One alone tells
+     * whether it does, where none did yet.
+     */
+    fun tries(need: Double, now: Double): Int {
+        val sign = if (need < 0) -1 else 1
+        if (!claude || isExact || stride == 1.0 || ended == sign) return 0
+        isExact = true
+        val notches = if (turned != sign) 2 else 1
+        send(notches * sign, stride * sign, sign.toDouble(), now)
+        gait = 1.0
+        return notches * sign
+    }
+
     private fun send(notches: Int, rows: Double, gaits: Double, now: Double) {
         val sign = if (notches < 0) -1 else 1
         if (sign != turned) {
             unanswered = 0
+            hears()
             clear()
         }
         // Those that leave while the program stands tell how long it takes.
         if (!waits && began.let { it == null || it.way != sign || now - it.time >= 2 })
             began = if (now - heeded > patience) Began(now, sign) else null
-        sent += Packet(now, abs(notches), rows)
+        if (sent.all { it.isLate }) {
+            asking = now
+            asked++
+        }
+        sent += Packet(now, abs(notches), rows, abs(gaits), apart = now - last > 0.045 + latency - least)
+        if (notchesSent == 0) counted = now
         notchesSent += notches
         gaitsSent += gaits
         turned = sign
         last = now
+        left.removeAll { now - it.time > 5 }
+        left += Left(now, sign)
         if (sign > 0) askedOlder = now else askedNewer = now
     }
 
@@ -991,19 +1335,36 @@ internal class ReelWheel(private val claude: Boolean) {
         rowsGone = 0
     }
 
+    /** It answers, or is asked for something else: nothing tells of an end any more. */
+    private fun hears() {
+        doubted = null
+        isSilent = false
+        arrived = false
+    }
+
+    /**
+     * Whether notches can have had it go so many [rows]: some that it can have read, or those before, of whose way each frame goes a part of
+     * what is left.
+     */
+    fun heeds(rows: Int, now: Double) = rest * rows > 0 || sent.any { it.rows * rows > 0 && it.time <= now - least * 0.8 } ||
+        stepped * rows > 0 && abs(rows) <= abs(stepped) && now - heeded <= maxOf(0.05, pause * 3)
+
     /**
      * The text went on by so many [rows]. Whether notches had it go: new output has it go to newer rows, where the program is not [known] to
      * have more of them.
      */
     fun went(rows: Int, now: Double, known: Boolean): Boolean {
-        val oldest = sent.firstOrNull()
-        if (oldest != null && now - oldest.time > least + 0.025) held = now
+        if (sent.isNotEmpty() && now - sent[0].time > least + 0.025) held = now
         // What had its time can be answered yet.
         val spare = sent.sumOf { if (it.isLate && it.rows * rows > 0) abs(it.rows) else 0.0 }
         unanswered = 0
+        hears()
         moved = now
         gone = if (rows < 0) -1 else 1
         ended = 0
+        // It reads them in turn: those the other way that left before the ones that it goes on for are done.
+        val read = left.indexOfFirst { it.way == gone && now - it.time >= least * 0.8 }
+        if (read > 0) left.subList(0, read).clear()
         // An answer can take its time, and the program go further for the last notches than was thought. But not so long after them, once
         // none is left that it could still answer.
         if (if (rows > 0) askedOlder == Double.NEGATIVE_INFINITY else !known && !asks(-1) && now - askedNewer >= maxOf(0.8, patience * 2)) {
@@ -1014,13 +1375,21 @@ internal class ReelWheel(private val claude: Boolean) {
         val soon = now - least * 0.8
         fun answered(packet: Packet) = packet.rows * rows > 0 && packet.time <= soon
         val way = if (rows < 0) -1 else 1
+        val alone = sent.filter { !it.isLate || isDue(it, now) }.singleOrNull()?.takeIf { it.apart && rest == 0.0 && answered(it) }
         // What is long past its time never had an answer, or had one that was not understood: this one is for those after it.
         while (sent.size > 1 && sent[0].isLate && !isDue(sent[0], now) && answered(sent[1])) sent.removeAt(0)
         val went = abs(rows).toDouble()
         // How far it was to go before this frame: from so many rows to so many.
         val whole = if (eases) eased(went) else went..went
         val before = maxOf(0.0, rest * way)
-        time(rows, goesOn = before > 0 && went <= before + 1, now)
+        if (claude && !heeds(rows, now)) {
+            // No more comes of it.
+            rest = 0.0
+            most = 0.0
+            return rows < 0
+        }
+        // What comes long after the last frame, and as late as an answer, is that answer.
+        time(rows, goesOn = before > 0 && went <= before + 1 && !(now - heeded > least && sent.any(::answered)), now)
         // It reads them in turn: what left before those that it goes on for is done, and what left after them is still on its way, as long as
         // they took.
         var told = if (before > 0) maxOf(before, min(most, whole.start)) else 0.0
@@ -1045,6 +1414,8 @@ internal class ReelWheel(private val claude: Boolean) {
             packet.isLate = false
             packet.since = now
         }
+        asked = 0
+        stepped = rows
         // Where answer after answer finds one that is older than they take, with another behind it, that one was answered without being
         // understood, or never. The way to the computer only holds some up for a moment. A slow program can go a part of its way with each
         // frame: it only did not come to that one yet.
@@ -1060,16 +1431,32 @@ internal class ReelWheel(private val claude: Boolean) {
         most = whole.endInclusive - went
         if (!sure && gain != Gain.GROWS && run > 0) {
             // The first answer tells how far it goes for one, before it stands still.
-            raise(floor(went / run))
+            goes(maxOf(stride, floor(went / run)))
         }
-        if (notchesSent * rows > 0) rowsGone += rows
-        pace?.let { raise(it) }
-        if (gain != Gain.GROWS && abs(notchesSent) == 1) {
+        if (notchesSent * rows > 0 && counted <= soon) rowsGone += rows
+        val exact = if (claude && tells && went < STEP) alone?.let { told(it, went) } else null
+        val pace = pace
+        if (exact != null) {
+            goes(exact)
+            isExact = true
+            isProven = true
+            beyond = 0
+        } else if (pace != null && pace > stride && isExact && ++beyond < 2) {
+            // Its text went on by itself as well.
+            tells = false
+        } else if (pace != null) {
+            if (pace > stride) goes(pace)
+            isProven = true
+            // Answer after answer brings less than it should.
+            val due = abs(gaitsSent) - sent.sumOf { if (it.rows * rows > 0) it.gaits else 0.0 } - abs(rest) / stride
+            if (claude && due >= 4 && abs(rowsGone) < due * stride * 0.6) goes(min(stride, maxOf(1.0, nearest(abs(rowsGone) / due))))
+        }
+        if (tells && gain != Gain.GROWS && abs(notchesSent) == 1) {
             // One notch alone tells how far it goes for one.
             stride = maxOf(stride, abs(rowsGone.toDouble()))
             rest = 0.0
         }
-        if (gain == Gain.UNKNOWN && went - told > spare + 0.5 && abs(notchesSent) > 2) gain = Gain.GROWS
+        if (tells && gain == Gain.UNKNOWN && went - told > spare + 0.5 && abs(notchesSent) > 2) gain = Gain.GROWS
         if (!waits || abs(rowsGone) >= 3) sure = true
         return true
     }
@@ -1098,12 +1485,19 @@ internal class ReelWheel(private val claude: Boolean) {
         heeded = now
     }
 
-    /** It goes further for a notch than was thought, and so for those on their way. */
-    private fun raise(each: Double) {
-        if (each <= stride) return
+    /** How far Claude Code goes for one notch if it [went] so few rows for that packet: they are all of its way, as they come with one frame. */
+    private fun told(packet: Packet, went: Double): Double? {
+        val notches = packet.notches - if (packet.gaits < packet.notches) 1 else 0
+        return (1..3).firstOrNull { each -> (0 until notches).sumOf { furthest(it, each.toDouble()) } == went }?.toDouble()
+    }
+
+    /** It goes so far for a notch, other than was thought, and so for those on their way. */
+    private fun goes(each: Double) {
+        if (each == stride) return
         for (packet in sent) packet.rows *= each / stride
         if (!eases) rest *= each / stride
         stride = each
+        isExact = false
     }
 
     /**
@@ -1116,7 +1510,7 @@ internal class ReelWheel(private val claude: Boolean) {
         val long = if (many == null) 1.5 else 0.8
         // The program goes all of a way in one go. Where it stands for a while, what is left of it was reckoned wrong. One that goes a part
         // with each frame takes as long for the next as for an answer; how Claude Code goes on is known.
-        val still = if (isSlow) maxOf(0.5, pause * 6, if (eases) 0.0 else patience) else maxOf(0.1, pause * 4)
+        val still = if (isSlow) min(1.5, maxOf(0.5, pause * 6, if (eases) 0.0 else patience)) else maxOf(0.1, pause * 4)
         if (rest != 0.0 && now - heeded > if (many == null && seen(if (rest < 0) -1 else 1)) maxOf(still, long) else still) {
             rest = 0.0
             odd++
@@ -1132,12 +1526,16 @@ internal class ReelWheel(private val claude: Boolean) {
             if (now - moved <= time || many == null) continue
             unanswered++
             // The first after a turn can be one for which a program goes no row.
-            if (unanswered >= many + (if (!claude && gone == -way) 1 else 0) + if (goesOn) 3 else 0) ended = way
+            if (unanswered < many + (if (!claude && gone == -way) 1 else 0) + if (goesOn) 3 else 0) continue
+            val since = doubted
+            if (since == null) doubted = now else if (first.time > since) isSilent = true
+            ended = way
         }
         // A late answer tells as much of how far it goes for a notch.
-        if (!waits && now - last > patience && notchesSent != 0 && sent.none { isDue(it, now) }) {
-            if (ended == 0) learn()
+        if (!waits && now - last > patience && (notchesSent != 0 || !tells) && sent.none { isDue(it, now) }) {
+            if (tells && ended == 0) learn()
             clear()
+            tells = true
         }
     }
 
@@ -1150,6 +1548,7 @@ internal class ReelWheel(private val claude: Boolean) {
         val gaits = abs(gaitsSent)
         val rows = abs(rowsGone).toDouble()
         if (rows == 0.0) return
+        beyond = 0
         if (!claude && notches >= 4 && rows > notches * stride * 1.25) {
             gain = Gain.GROWS
         } else if (!claude && gaits >= notches * 2 && rows < notches * stride * 1.1) {
@@ -1171,7 +1570,7 @@ internal class ReelWheel(private val claude: Boolean) {
         get() {
             val rows = abs(rowsGone).toDouble()
             val gaits = abs(gaitsSent)
-            if (gain != Gain.GROWS || rows < 3 && gaits < 3 || gaits < 1) return null
+            if (!tells || gain != Gain.GROWS || rows < 3 && gaits < 3 || gaits < 1) return null
             if (rows < gaits * stride * 0.6) return maxOf(1.0, nearest(rows / gaits))
             var each = stride
             while (each < 20 && rows > (0 until min(60, abs(notchesSent))).sumOf { furthest(it, each) } + 0.5) each++
@@ -1183,6 +1582,7 @@ internal class ReelWheel(private val claude: Boolean) {
         for (packet in sent) packet.isLate = true
         rest = 0.0
         clear()
+        tells = false
     }
 
     /**
@@ -1193,10 +1593,12 @@ internal class ReelWheel(private val claude: Boolean) {
             if (ended == way) {
                 ended = 0
                 unanswered = 0
+                hears()
             }
             return
         }
         ended = way
+        arrived = true
         sent.removeAll { it.rows * way > 0 }
         if (rest * way > 0) rest = 0.0
     }
@@ -1205,10 +1607,16 @@ internal class ReelWheel(private val claude: Boolean) {
     fun anew() {
         ended = 0
         unanswered = 0
+        arrived = false
     }
 
     companion object {
         /** Notches that go in one piece. */
         const val MOST = 16
+        /**
+         * Claude Code goes so many rows with one frame. Where it takes two for a way, it leaps over a message above that it had only guessed the
+         * height of (2.1.358).
+         */
+        const val STEP = 4.0
     }
 }

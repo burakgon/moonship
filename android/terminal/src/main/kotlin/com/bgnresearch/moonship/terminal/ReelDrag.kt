@@ -90,6 +90,15 @@ internal class ReelDrag<Ink>(
     private var follows: Double? = null
     /** When the finger let go. */
     private var released: Double? = null
+    /** Since when the program is where no row leads to those that are known, and how often that came about. */
+    private var lost: Double? = null
+    private var leaps = 0
+    /** The last notches were not to take the program beyond the rows that are known. */
+    private var stayed = false
+    /** It is looked for on the other side now. */
+    private var looksBack = false
+    /** Over how many rows it is brought back at once. */
+    private var span = 0.0
 
     /** How many rows the text is shown down from where it was at first. */
     val place get() = motion.place
@@ -103,8 +112,8 @@ internal class ReelDrag<Ink>(
 
     init {
         val rows = program.rows()
-        var text = memory?.text?.again(rows) ?: ReelText(rows)
-        if (text.area?.contains(touched) == false) text = ReelText(rows)
+        var text = memory?.takeIf { it.claude == claude }?.text?.again(rows) ?: ReelText(rows, leaps = claude)
+        if (text.area?.contains(touched) == false) text = ReelText(rows, leaps = claude)
         this.text = text
         motion = ReelMotion((text.area?.count ?: rows.size).toDouble(), text.place.toDouble(), friction)
         wheel = memory?.takeIf { it.claude == claude && (claude || text.area != null) }?.wheel?.again(known = text.area != null) ?: ReelWheel(claude)
@@ -240,7 +249,9 @@ internal class ReelDrag<Ink>(
         changed = changed || differs
         val way = if ((if (wheel.ahead != 0.0) wheel.ahead else wheel.turned.toDouble()) < 0) -1 else 1
         val atBottom = atBottom(now)
-        when (val change = text.take(rows, way, turned = wheel.asks(-way))) {
+        val leapt = wheel.heeded(now)
+        val ahead = abs(wheel.ahead)
+        when (val change = text.take(rows, way, turned = wheel.asks(-way), leapt)) {
             // Its mark went on, and the text did not.
             ReelText.Change.None -> if (differs && asks && !trusted && !answered) isMenu = true
             is ReelText.Change.Moved -> {
@@ -258,9 +269,10 @@ internal class ReelDrag<Ink>(
                 val grows = wheel.ended < 0 && (motion.ran < 0 || change.rows >= -2 && wheel.since(-1, now) > 0.3)
                 if (change.rows < 0 && (if (shows) atBottom else grows)) ownMoves += change.rows
                 else {
-                    if (!answered) wheel.asked?.let { wheel.allow(now - it) }
+                    if (!answered && (!claude || wheel.heeds(change.rows, now))) wheel.oldest?.let { wheel.allow(now - it) }
                     val answers = wheel.went(change.rows, now, known = shows)
-                    ownMoves = if (answers) 0 else ownMoves + change.rows
+                    // The text of Claude Code goes some rows up by itself now and then. It is not to be seen there.
+                    ownMoves = if (answers || claude && change.rows > 0) 0 else ownMoves + change.rows
                     // It shows that the text had not ended there. Claude Code says so itself, but as long as it never did, new output looks
                     // the same.
                     if (answers && (!claude || text.marked || change.rows < -2)) {
@@ -274,13 +286,30 @@ internal class ReelDrag<Ink>(
                 answered = true
                 trusted = true
             }
+            ReelText.Change.Leapt -> {
+                if (rose == null || leapt == 1) rose = now
+                wheel.leapt(now, known = leapt != null && stayed)
+                leaps++
+                answered = true
+                trusted = true
+                ownMoves = 0
+                // Not for the finger: it is what the program shows now.
+                if (leapt == null) text.alight(nearest(motion.place).toInt()) else begins = false
+            }
             ReelText.Change.Torn -> {
                 wheel.forget()
                 answered = true
-                val first = text.band?.let { it.first - motion.place } ?: 0.0
-                text.keep(floor(first).toInt(), ceil(first).toInt() + rows.size)
+                text.alight(nearest(motion.place).toInt())
             }
         }
+        if (text.leapt == null) {
+            lost = null
+            looksBack = false
+        } else if (lost == null) {
+            lost = now
+            // Notches that came together can have taken another program no further than they go.
+            span = if (claude) LEAP else ahead + view
+        } else span = min(span * 1.5, grid.size * 3.0)
     }
 
     /** The next frame of the display, [dt] after the last. False once the program's own screen can be shown in place of it. */
@@ -306,7 +335,7 @@ internal class ReelDrag<Ink>(
             guessed = false
         }
         val isSeen = atBottom(now)
-        val isThere = ends(-1) || isSeen
+        val isThere = text.leapt == null && (ends(-1) || isSeen)
         if (isThere && (motion.wanted < text.place - 0.3 || motion.ran < 0 && ran == 0)) {
             guessed = !isSeen && (guessed || !stays)
             stays = true
@@ -314,12 +343,12 @@ internal class ReelDrag<Ink>(
         if (!drive(now)) return false
         val band = text.band
         // A late answer moves nothing that is shown where the program never gave one.
-        val done = if (answered || trusted) wheel.settled(now) else !wheel.waits
+        val done = if (answered || trusted) wheel.settled(now) && wheel.quiet(now) else !wheel.waits
         if (done && motion.rests(0.005) && (motion.goal == text.place.toDouble() || band == null)) return false
         if (band != null) {
-            // Two screens of rows on either side are enough to come back over.
+            // Some screens of rows on either side: they are come back over, and what a program shows after it leapt is found among them.
             val top = band.first - motion.place
-            val around = band.count * 3.0
+            val around = band.count * 20.0
             text.keep(floor(top - around).toInt(), ceil(top + band.count + around).toInt())
         }
         return true
@@ -331,13 +360,48 @@ internal class ReelDrag<Ink>(
             val known = text.reach
             val band = text.band
             return ReelMotion.Ends(
-                known.last.toDouble(), known.first.toDouble(), (band?.count ?: text.grid.size).toDouble(), ends(1), ends(-1), fast = band == null)
+                known.last.toDouble(), known.first.toDouble(), (band?.count ?: text.grid.size).toDouble(), ends(1), ends(-1),
+                firm = band != null && wheel.firm)
         }
 
     /** Whether the text has no more rows that way. A program that did not scroll at all, as far as is known, has none on either side. */
     private fun ends(way: Int) = wheel.ended == way || wheel.ended != 0 && !answered && !trusted
 
+    /**
+     * The program leapt over rows, as Claude Code does where a long message comes in sight. It comes back over them until those that it shows
+     * follow the known ones: so no row of the text is missing, and each stands where it belongs. One that turns whole pages does not get there.
+     *
+     * Where the text stays at its end, the program goes there from wherever it leapt. Until then nothing of what it shows on its way is seen.
+     */
+    private fun bringBack(way: Int, now: Double): Boolean {
+        val back = if (stays) -1 else -way
+        if (now - (lost ?: now) > maxOf(1.5, wheel.latency * 6) || ends(back) || !claude && leaps > 2) {
+            if (claude && !looksBack && !stays) {
+                // It is not on that side: then it is on the other one.
+                text.turnRound()
+                lost = now
+                looksBack = true
+                wheel.anew()
+            } else {
+                wheel.forget()
+                text.alight(nearest(motion.place).toInt())
+                lost = null
+                looksBack = false
+            }
+            return true
+        }
+        // It can go too far: there its rows are known. Too little would take as long again.
+        val need = back * span - wheel.ahead
+        if (need * back <= 0) return true
+        val notches = wheel.notches(need, view, now, exactly = false, ReelWheel.Pace.FULL)
+        return notches == 0 || send(notches)
+    }
+
+    /** How many rows show the text at least. What Claude Code lays over the first and the last of them can come at any moment, and takes them away. */
+    private val view get() = (text.area?.let { it.count - if (claude) 2 else 0 } ?: text.grid.size).toDouble()
+
     private fun drive(now: Double): Boolean {
+        text.leapt?.let { return bringBack(it, now) }
         val there = text.place + wheel.ahead
         var need = 0.0
         var exactly = false
@@ -371,6 +435,8 @@ internal class ReelDrag<Ink>(
             need = motion.wanted + sign * lead - there
             // It is not called back for a finger that only rests.
             if (need * sign <= 0) return true
+            // An end where only an answer was late is none: it is asked once more.
+            if (wheel.ended == sign && !wheel.firm && abs(pull) > 0.5) wheel.anew()
         } else if (isHeld) {
             // A finger that only holds the text finds the program where it is shown, once it selects a word there.
             if (!answered) return true
@@ -411,17 +477,43 @@ internal class ReelDrag<Ink>(
                 need = motion.goal - there
             }
             exactly = true
-            // The last of the way goes one answer at a time.
+            // The last of the way goes one answer at a time. Where the program went too far, a notch goes further than was thought: the next
+            // ones tell how far once it stood still.
             if (need == 0.0 || wheel.waits(need) || abs(need) < 10 && !wheel.settled(now)) return true
+            if (!isGliding && need * wheel.turned < 0 && !wheel.knows) return true
         }
         val lands = exactly && !isHeld
-        // What Claude Code lays over the first and the last row of its text can come at any moment, and takes them away.
-        val seen = text.area?.let { it.count - if (claude) 2 else 0 } ?: text.grid.size
-        val notches = wheel.notches(need, seen.toDouble(), now, exactly)
+        var pace = ReelWheel.Pace.EVEN
+        if (claude && leaps > 0 && !wheel.isProven) {
+            // A notch can go further than was thought: a few tell, once the program stands still.
+            if (!wheel.knows) return true
+            pace = ReelWheel.Pace.FEW
+        } else if (claude) {
+            // Where the rows that lie between are known, no frame needs one of the last: it is found by what it says. But once it went too
+            // far there, each has to follow the last.
+            val known = text.reach
+            val far = (if (need > 0) known.last else known.first) - there
+            val sure = text.measured - there
+            if (view >= 10 && abs(need) >= view && far * need > 0 && abs(far) >= view) {
+                need = if (need > 0) min(need, far) else maxOf(need, far)
+                pace = if (wheel.misled > 0) ReelWheel.Pace.EVEN else ReelWheel.Pace.FULL
+            } else if (need > 0 && sure >= ReelWheel.STEP) {
+                need = min(need, sure)
+            } else if (need > 0) {
+                // Above what it ever showed it goes so little at once that it does not leap.
+                pace = ReelWheel.Pace.GENTLE
+            }
+        }
+        val notches = wheel.notches(need, view, now, exactly, pace)
+        if (notches != 0) stayed = text.reach.let { (if (need > 0) it.last else it.first) - there }.let { it * need > 0 && abs(it) >= abs(need) }
         if (notches == 0) {
             // A glide runs into the end of the text by itself.
             val runs = isGliding && wheel.ended != 0
-            if (lands && !runs && wheel.settled(now) && !wheel.rests(now)) motion.land(text.place.toDouble())
+            if (lands && !runs && wheel.settled(now) && !wheel.rests(now)) {
+                val one = if (abs(need) >= 1) wheel.tries(need, now) else 0
+                if (one != 0) return send(one)
+                motion.land(text.place.toDouble())
+            }
             return true
         }
         if (exactly && !lands) {
@@ -443,6 +535,9 @@ internal class ReelDrag<Ink>(
     }
 
     private companion object {
+        /** Claude Code leaps some forty to a hundred and sixty rows. */
+        const val LEAP = 50.0
+
         /** A finger that went less than this, in rows, only holds the text. */
         const val LEAST = 0.15
         /** What sends for longer than this, in seconds, without an end to its frame never ends one. */

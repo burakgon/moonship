@@ -81,8 +81,9 @@ internal class ProgramScroll(
 
     fun draw(canvas: Canvas, pictures: RowPictures) {
         val text = drag.text
+        val face = text.face(drag.place)
         pictures.begin(painter)
-        pictures.show(canvas, text.grid, band, drag.place, projection?.scale ?: 1f) { text[it] }
+        pictures.show(canvas, face.grid, face.band, drag.place, projection?.scale ?: 1f) { text[it] }
     }
 
     /** The rows that come next get their pictures in what is left of the frame, until [deadline]. */
