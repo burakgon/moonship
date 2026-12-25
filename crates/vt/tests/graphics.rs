@@ -623,6 +623,26 @@ fn a_snapshot_without_images_keeps_none_and_lets_the_rest_of_an_image_coming_in_
 }
 
 #[test]
+fn a_snapshot_with_room_for_some_images_has_the_last_ones_put_somewhere() {
+    let mut s = Screen::new(12, 6);
+    let held = |id: u32, side: u32| g(&format!("a=T,U=1,q=2,f=24,s={side},v={side},i={id},c=2,r=1"), &xs(3 * (side * side) as usize));
+    // One too large, two that fit, one put nowhere, and one put at the
+    // cursor as other programs do.
+    s.feed([held(1, 20), held(2, 5), held(3, 5), g("a=t,q=2,f=24,s=5,v=5,i=4", &xs(75)), g("a=T,q=2,f=24,s=1,v=1,i=5,c=1,r=1", "AAAA")].concat().as_bytes());
+    s.feed(format!("\x1b[2;1H\x1b[38;5;1m{0}\x1b[38;5;2m{0}\x1b[38;5;3m{0}", held_row(0, 0..2)).as_bytes());
+    let brought = |room: usize| {
+        let (mut out, mut copy) = (Vec::new(), Screen::new(12, 6));
+        s.append_snapshot_with_images_of(&mut out, room);
+        copy.feed(&out);
+        assert_eq!(copy.rows(), s.rows());
+        (copy.images().iter().map(|image| image.id).collect::<Vec<_>>(), parts(&copy).iter().map(|part| part.0).collect::<Vec<_>>(), copy.placements().len())
+    };
+    assert_eq!(brought(1000), (vec![2, 3, 5], vec![2, 3], 1));
+    assert_eq!(brought(100), (vec![3, 5], vec![3], 1));
+    assert_eq!(brought(0), (vec![], vec![], 0));
+}
+
+#[test]
 fn records_a_program_writes_itself_change_no_more_than_its_commands_could() {
     let mut s = screen_with_an_image();
     let unchanged = pictures(&s);
@@ -699,14 +719,101 @@ fn a_screen_rebuilt_from_a_snapshot_writes_the_same_snapshot() {
 #[test]
 fn places_this_screen_cannot_show_where_they_belong_are_refused_rather_than_put_at_the_cursor() {
     let mut s = screen_with_an_image();
-    // A virtual place, shown where a program prints placeholders, and one
-    // relative to another place: refused, and the cursor stays.
-    assert_eq!(answers(&mut s, &g("a=p,i=1,U=1,c=2,r=1", "")), "\x1b_Gi=1;EINVAL:Unicode placeholders are not supported\x1b\\");
+    // Relative to another place: refused, and the cursor stays.
     assert_eq!(answers(&mut s, &g("a=p,i=1,P=1,Q=2,H=1,V=1", "")), "\x1b_Gi=1;EINVAL:relative placements are not supported\x1b\\");
     assert_eq!((places(&s), s.cursor()), (vec![], vt::Cursor { row: 0, col: 0 }));
     // Sent and put at once: the image is kept, its place refused.
-    assert_eq!(answers(&mut s, &g("a=T,i=2,f=24,s=1,v=1,U=1,c=1,r=1", "AAAA")), "\x1b_Gi=2;EINVAL:Unicode placeholders are not supported\x1b\\");
+    assert_eq!(answers(&mut s, &g("a=T,i=2,f=24,s=1,v=1,P=1,c=1,r=1", "AAAA")), "\x1b_Gi=2;EINVAL:relative placements are not supported\x1b\\");
     assert_eq!((s.images().len(), places(&s)), (2, vec![]));
+}
+
+/// The parts of images shown by placeholders: the image's id, the row and
+/// column of the first cell, the rows and columns of them, and which column
+/// and row of its box that cell is.
+type Part = (u32, (usize, usize), (usize, usize), (u32, u32));
+
+fn parts(s: &Screen) -> Vec<Part> {
+    s.held(s).iter().map(|held| (held.image.id, (held.row, held.col), (held.rows, held.cols), held.at)).collect()
+}
+
+/// Marks 0 to 7 of kitty's table.
+const MARKS: [char; 8] = ['\u{305}', '\u{30d}', '\u{30e}', '\u{310}', '\u{312}', '\u{33d}', '\u{33e}', '\u{33f}'];
+
+/// Row `row` of a box as wide as `cols`, each cell with both its marks, as
+/// Claude Code prints it.
+fn held_row(row: usize, cols: std::ops::Range<usize>) -> String {
+    cols.map(|col| format!("{}{}{}", vt::PLACEHOLDER, MARKS[row], MARKS[col])).collect()
+}
+
+#[test]
+fn an_image_is_shown_where_a_program_prints_its_placeholders_and_goes_with_them() {
+    let mut s = Screen::new(12, 6);
+    s.set_cell_pixels(Some((10, 20)));
+    // As Claude Code sends one: no answer, and the cursor stays.
+    s.feed(b"ab");
+    assert_eq!(answers(&mut s, &g("a=T,U=1,q=2,f=24,s=40,v=40,i=4985676,c=4,r=2,p=1", &"AAAA".repeat(1600))), "");
+    assert_eq!((s.cursor(), places(&s), parts(&s)), (vt::Cursor { row: 0, col: 2 }, vec![], vec![]));
+    // The color of the text names the image: 0x4c134c.
+    s.feed(format!("\x1b[2;4H\x1b[38;2;76;19;76m{}\x1b[3;4H{}\x1b[m cd", held_row(0, 0..4), held_row(1, 0..4)).as_bytes());
+    assert_eq!(parts(&s), [(4985676, (1, 3), (2, 4), (0, 0))], "one part, drawn at once");
+    // Nothing of it is text to read, find or copy.
+    assert_eq!(s.rows()[..3], ["ab", "", "        cd"]);
+    assert_eq!((s.all_text().as_str(), s.text_between((1, 3), (2, 9))), ("ab\n\n        cd", "\n        cd".to_owned()));
+    // It is fit in its box with its proportions kept, in the middle.
+    let shown = |s: &Screen| s.held(s)[0].lies((10., 20.)).unwrap();
+    assert_eq!(shown(&s), ([0., 0., 40., 40.], [0., 0., 40., 40.]));
+    assert_eq!(s.held(&s)[0].lies((20., 20.)), Some(([20., 0., 40., 40.], [0., 0., 40., 40.])));
+    // It scrolls with the text, cut where that is.
+    s.feed(b"\x1b[6;1H\n\n");
+    assert_eq!(parts(&s), [(4985676, (0, 3), (1, 4), (0, 1))]);
+    assert_eq!(shown(&s), ([0., 0., 40., 20.], [0., 20., 40., 20.]));
+    // What is written over it takes its cells from it.
+    s.feed(b"\x1b[1;5Hx");
+    assert_eq!(parts(&s), [(4985676, (0, 3), (1, 1), (0, 1)), (4985676, (0, 5), (1, 2), (2, 1))]);
+    s.feed(b"\x1b[2J");
+    assert_eq!((parts(&s), s.images().len()), (vec![], 1), "the image stays, to be shown again");
+}
+
+#[test]
+fn what_a_placeholders_marks_leave_out_goes_on_from_the_one_left_of_it() {
+    let mut s = Screen::new(12, 4);
+    let image = |id: u32, more: &str| g(&format!("a=T,U=1,q=2,f=24,s=1,v=1,i={id},c=4,r=2{more}"), "AAAA");
+    s.feed([image(7, ""), image(0x0300_0007, ""), image(9, ",p=5")].concat().as_bytes());
+    let holder = vt::PLACEHOLDER;
+    // The row alone, then nothing at all: columns 0 to 3 of row 1.
+    s.feed(format!("\x1b[38;5;7m{holder}{}{holder}{holder}{holder}", MARKS[1]).as_bytes());
+    assert_eq!(parts(&s), [(7, (0, 0), (1, 4), (0, 1))]);
+    // The last byte of the id is a third mark, said once.
+    s.feed(format!("\x1b[2;1H{holder}{}{}{}{holder}{holder}{}", MARKS[0], MARKS[0], MARKS[3], MARKS[0]).as_bytes());
+    assert_eq!(parts(&s)[1..], [(0x0300_0007, (1, 0), (1, 3), (0, 0))]);
+    // Another color is another image; an underline's color names a place,
+    // and one the image does not have shows nothing.
+    s.feed(format!("\x1b[3;1H{holder}\x1b[38;5;9m{holder}\x1b[58;5;5m{holder}\x1b[58;5;6m{holder}").as_bytes());
+    assert_eq!(parts(&s)[2..], [(7, (2, 0), (1, 1), (0, 0)), (9, (2, 1), (1, 1), (0, 0)), (9, (2, 2), (1, 1), (0, 0))]);
+}
+
+#[test]
+fn a_placeholders_image_goes_when_it_is_deleted_by_its_id_alone_and_comes_back_with_a_snapshot() {
+    let mut s = Screen::new(12, 4);
+    s.feed(g("a=T,U=1,q=2,f=24,s=1,v=1,i=7,c=2,r=2,p=1", "AAAA").as_bytes());
+    s.feed(format!("\x1b[38;5;7m{}\r\n{}", held_row(0, 0..2), held_row(1, 0..2)).as_bytes());
+    let shown = [(7, (0, 0), (2, 2), (0, 0))];
+    // Everything on the screen, a cell, a row: where the text is, the
+    // image is.
+    for d in ["a", "A", "c", "x,x=1", "y,y=1", "z,z=0"] {
+        s.feed(g(&format!("a=d,d={d}"), "").as_bytes());
+        assert_eq!(parts(&s), shown, "{d}");
+    }
+    let mut copy = Screen::new(12, 4);
+    copy.feed(&s.snapshot());
+    assert_eq!((parts(&copy), copy.held(&copy)[0].fit), (shown.to_vec(), (2, 2)));
+    assert_eq!(copy.snapshot(), s.snapshot());
+    s.feed(g("a=d,d=i,i=7,p=2", "").as_bytes());
+    assert_eq!(parts(&s), shown, "another place of it");
+    s.feed(g("a=d,d=I,i=7,p=1", "").as_bytes());
+    assert_eq!((parts(&s), s.images().len()), (vec![], 0));
+    // Its cells are blank then, not signs no font has.
+    assert_eq!(s.rows()[0], "");
 }
 
 /// Base64 as the protocol's payloads are read: padded or not, a last

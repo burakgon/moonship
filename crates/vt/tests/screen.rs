@@ -529,8 +529,9 @@ fn queries_are_answered_as_events_the_way_xterm_answers_them() {
         (b"\x1b[1;1Habcdefghij\x1b[6n", b"\x1b[1;10R"),
         // Two queries, two answers, in order.
         (b"\x1b[5n\x1b[6n", b"\x1b[0n\x1b[1;1R"),
-        // XTVERSION.
-        (b"\x1b[>q", concat!("\x1bP>|Moonship ", env!("CARGO_PKG_VERSION"), "\x1b\\").as_bytes()),
+        // XTVERSION: programs draw images only on terminals they know by
+        // the first word.
+        (b"\x1b[>q", concat!("\x1bP>|ghostty (Moonship ", env!("CARGO_PKG_VERSION"), ")\x1b\\").as_bytes()),
     ];
     for (bytes, reply) in cases {
         let mut s = screen(10, 5, bytes);

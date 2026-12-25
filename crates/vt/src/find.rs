@@ -373,7 +373,7 @@ impl Finder {
                 self.at.pop();
             }
             for (col, cell) in cells.iter().enumerate().filter(|(_, cell)| cell.width() > 0) {
-                for c in grid.text(cell).chars() {
+                for c in grid.said(cell).chars() {
                     self.chars.push(c);
                     self.at.push((n, col, cell.width()));
                 }

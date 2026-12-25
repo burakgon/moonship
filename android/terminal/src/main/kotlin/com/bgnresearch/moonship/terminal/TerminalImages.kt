@@ -57,8 +57,12 @@ internal class TerminalImages(private val redraw: () -> Unit) {
             val height = p[i + 2].toInt()
             if (width !in 1..10000 || height !in 1..10000 || width * height > 16 shl 20) continue
             val key = Key(frame.identity, p[i], frame.imageSample)
-            val bitmap = cache.get(key) ?: load(screen, key, width, height, p[i + 3].toInt(), p[i + 17],
+            val bitmap = cache.get(key) ?: load(screen, key, width, height, p[i + 3].toInt(), p[i + TerminalFrame.BYTES],
                 immediate = frame.imageCount <= 8) ?: continue
+            if (p[i + TerminalFrame.BOX_COLUMNS] > 0 && p[i + TerminalFrame.BOX_ROWS] > 0) {
+                drawHeld(canvas, bitmap, p, i, width, height, cw, ch)
+                continue
+            }
             val x = p[i + 9].coerceIn(0, width.toLong())
             val y = p[i + 10].coerceIn(0, height.toLong())
             val w = p[i + 11].coerceIn(0, width - x)
@@ -77,6 +81,23 @@ internal class TerminalImages(private val redraw: () -> Unit) {
             dst.set(left, top, left + drawWidth, top + drawHeight)
             canvas.drawBitmap(bitmap, src, dst, paint)
         }
+    }
+
+    /** On the cells a program printed for it: the whole image fit in the middle of its box, of which only these cells are seen. */
+    private fun drawHeld(canvas: Canvas, bitmap: Bitmap, p: LongArray, i: Int, width: Int, height: Int, cw: Int, ch: Int) {
+        val left = p[i + 5].toFloat() * cw
+        val top = p[i + 4].toFloat() * ch
+        val across = p[i + TerminalFrame.BOX_COLUMNS].toFloat() * cw
+        val down = p[i + TerminalFrame.BOX_ROWS].toFloat() * ch
+        val by = minOf(across / width, down / height)
+        val x = left - p[i + TerminalFrame.BOX_COL] * cw + (across - width * by) / 2
+        val y = top - p[i + TerminalFrame.BOX_ROW] * ch + (down - height * by) / 2
+        src.set(0, 0, bitmap.width, bitmap.height)
+        dst.set(x, y, x + width * by, y + height * by)
+        canvas.save()
+        canvas.clipRect(left, top, left + p[i + 7] * cw, top + p[i + 8] * ch)
+        canvas.drawBitmap(bitmap, src, dst, paint)
+        canvas.restore()
     }
 
     private fun load(

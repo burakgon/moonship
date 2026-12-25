@@ -2195,6 +2195,38 @@ fn render_draws_an_image_of_negative_z_under_the_text_and_others_over_it() {
     assert!(picture.cells(2, 0, 2).all(|p| picture.pixel(p) == red), "an image over the text hides it");
 }
 
+/// Claude Code draws its pictures so: the image goes wherever the text goes.
+#[test]
+fn render_draws_an_image_on_the_cells_a_program_prints_for_it_and_after_a_crash_too() {
+    let ms = Moonship::new();
+    let (r, g, b, w) = ([255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]);
+    let pixels: Vec<u8> = [[r, r, g, g], [r, r, g, g], [b, b, w, w], [b, b, w, w]].iter().flatten().flatten().copied().collect();
+    // Fit in a box of four columns and two rows, of which the second row is
+    // printed first, from its second column on, and then the first.
+    let cell = |row: usize, col: usize| format!("\u{10eeee}{}{}", ['\u{305}', '\u{30d}'][row], ['\u{305}', '\u{30d}', '\u{30e}', '\u{310}'][col]);
+    let row = |row: usize, from: usize| (from..4).map(|col| cell(row, col)).collect::<String>();
+    let text = format!("\x1b[38;5;7m\x1b[1;1H{}\x1b[3;1H{}\x1b[m", row(1, 1), row(0, 0));
+    let id = showing(&ms, &[kitty("a=T,U=1,i=7,f=24,s=4,v=4,c=4,r=2,q=2", &pixels), text.into_bytes()].concat(), 10, 5);
+    let shown = Picture::render(&ms, &id, 10, 5);
+    let (cw, ch) = shown.cell;
+    // Its proportions kept, it stands in the middle of the box, from edge to
+    // edge the shorter way.
+    let side = (4 * cw).min(2 * ch);
+    let (left, top) = ((4 * cw - side) / 2, (2 * ch - side) / 2);
+    let at = |x: usize, y: usize| shown.pixel((x, y));
+    assert_eq!(at(left + side / 4, 2 * ch + top + (ch - top) / 2), [255, 0, 0, 255], "the row above, printed below");
+    assert_eq!(at(left + 3 * side / 4, 2 * ch + top + (ch - top) / 2), [0, 255, 0, 255]);
+    assert_eq!(at(left + 3 * side / 4 - cw, (ch - top) / 2), [255, 255, 255, 255], "the row below, its first column left out");
+    let background = at(9 * cw + cw / 2, ch / 2);
+    assert!(shown.cells(4, 2, 6).chain(shown.cells(0, 1, 10)).chain(shown.cells(0, 3, 10)).all(|p| shown.pixel(p) == background), "nothing but the image is drawn there");
+    assert_eq!(ms.ok(&["read", &id]).trim(), "done", "nothing to read where it is");
+    // A resize has the Keeper take the screen as it is, with small images.
+    ms.ok(&["resize", &id, "11", "5"]);
+    ms.crash_core();
+    let after = Picture::render(&ms, &id, 11, 5);
+    assert_eq!(after.pixel((left + side / 4, 2 * ch + top + (ch - top) / 2)), [255, 0, 0, 255], "it is there again");
+}
+
 #[test]
 fn render_lays_an_image_with_alpha_over_what_is_under_it() {
     let ms = Moonship::new();
@@ -9517,7 +9549,7 @@ fn image_in_chunks(cols: usize, rows: usize, bytes: usize) -> Vec<u8> {
 fn text_after_an_image_stays_where_it_was_through_a_core_crash() {
     let ms = Moonship::new();
     // More than the output a Core checkpoints after: a checkpoint, which
-    // holds no image, would come while the image comes; and after it, so
+    // holds no image as large, would come while the image comes; and after it, so
     // much output that none comes again before the crash, nor goes quiet.
     let image = ms.dir.join("image");
     std::fs::write(&image, image_in_chunks(4, 5, 1_536_000)).unwrap();
@@ -9543,8 +9575,8 @@ fn an_image_sent_before_the_last_checkpoint_is_gone_after_a_crash_and_a_program_
     let id = ms.open(&["sh", "-c", script]);
     ms.ok(&["write", &id, "go\r"]);
     wait_for_line(&ms, &id, "sent");
-    // A resize checkpoints the screen: a checkpoint holds no image, so as
-    // to stay small, and the Core rebuilt from it has none.
+    // A resize checkpoints the screen: a checkpoint holds no image that was
+    // put nowhere, so as to stay small, and the Core rebuilt from it has none.
     ms.ok(&["resize", &id, "81", "24"]);
     ms.crash_core();
     ms.ok(&["write", &id, "put\r"]);

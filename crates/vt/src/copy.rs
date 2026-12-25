@@ -115,7 +115,7 @@ impl Screen {
             LineStart => (row, 0),
             FirstNonBlank | LineEnd => {
                 let (cells, grid) = read.row(row);
-                let has_text = |cell: &Cell| !grid.text(cell).trim().is_empty();
+                let has_text = |cell: &Cell| !grid.said(cell).trim().is_empty();
                 let col = if motion == LineEnd { cells.iter().rposition(has_text) } else { cells.iter().position(has_text) };
                 (row, col.unwrap_or(0))
             }
@@ -153,7 +153,7 @@ impl Screen {
                 text.pop();
             }
             for cell in &cells[head(cells, first)..=last] {
-                text.push_str(grid.text(cell));
+                text.push_str(grid.said(cell));
             }
             spacer = join && cells[cols - 1].unwrapped() == Cell::BLANK;
             if !join {
@@ -276,7 +276,7 @@ impl<'a> Reader<'a> {
                 }
             }
             let (cells, grid) = self.row(row);
-            if cells.iter().all(|cell| grid.text(cell).trim().is_empty()) {
+            if cells.iter().all(|cell| grid.said(cell).trim().is_empty()) {
                 at = (row, from.1);
                 count -= 1;
                 if count == 0 { break }
@@ -300,7 +300,7 @@ impl<'a> Reader<'a> {
             // Padding cannot match a space, but T from the padding may
             // stop just after the last character.
             let written = if one_line && !wrapped {
-                cells.iter().rposition(|c| !grid.text(c).trim().is_empty()).map_or(0, |i| i + cells[i].width())
+                cells.iter().rposition(|c| !grid.said(c).trim().is_empty()).map_or(0, |i| i + cells[i].width())
             } else {
                 end
             };
@@ -310,7 +310,7 @@ impl<'a> Reader<'a> {
             }
             for i in start..end {
                 let col = if forward { i } else { end - 1 - i };
-                let text = if col < written { grid.text(&cells[col]) } else { "" };
+                let text = if col < written { grid.said(&cells[col]) } else { "" };
                 if cells[col].width() != 0 && visit((row, col), text) {
                     return;
                 }
@@ -442,7 +442,7 @@ fn paragraphs_go_to_the_same_rows_as_decoding_every_cell() {
         let mut blanks = Vec::new();
         for row in 0..65 {
             let (cells, grid) = read.row(row);
-            let blank = cells.iter().all(|cell| grid.text(cell).trim().is_empty());
+            let blank = cells.iter().all(|cell| grid.said(cell).trim().is_empty());
             if blank {
                 blanks.push(row);
             }

@@ -143,6 +143,30 @@ class RowInkTest {
         assertNotEquals(row.row.look, shown.rows()[1].row.look)
     }
 
+    /** One shown on cells of the text is cut where that is: what is left of it looks as it did. */
+    @Test fun theRowsOfAnImageOnTheTextStayTheSameAsItIsCut() {
+        fun image(row: Long, rows: Long, from: Long) = LongArray(TerminalFrame.IMAGE).also {
+            it[0] = 7
+            it[1] = 30
+            it[2] = 50
+            it[4] = row
+            it[7] = 4
+            it[8] = rows
+            it[11] = 30
+            it[12] = 50
+            it[15] = 4
+            it[16] = rows
+            it[TerminalFrame.BOX_COLUMNS] = 4
+            it[TerminalFrame.BOX_ROWS] = 3
+            it[TerminalFrame.BOX_ROW] = from
+        }
+        val whole = frame(6, images = listOf(image(2, 3, 0))).rows()
+        assertEquals(listOf(false, false, true, true, true, false), whole.map { it.ink.pictured })
+        assertEquals(3, whole.subList(2, 5).map { it.row.look }.toSet().size)
+        val cut = frame(6, images = listOf(image(0, 2, 1))).rows()
+        assertEquals(listOf(whole[3].row, whole[4].row), cut.take(2).map { it.row })
+    }
+
     /** An image goes with the text: each row of it has another part. */
     @Test fun theRowsUnderAnImageShowTheirPartOfIt() {
         fun image(row: Long, serial: Long = 7) = LongArray(TerminalFrame.IMAGE).also {

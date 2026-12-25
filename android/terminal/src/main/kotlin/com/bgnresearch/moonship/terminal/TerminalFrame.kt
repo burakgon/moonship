@@ -114,6 +114,14 @@ internal class TerminalFrame(
         const val HIDDEN = 32
         const val STRIKE = 64
         const val OVERLINE = 128
-        const val IMAGE = 18
+        const val IMAGE = 22
+
+        /** The box of columns and rows an image is fit in, where a program's placeholders show a part of it on
+         * cells of its text, and which column and row of that box the first of them is; 0 for one in a place of its own. */
+        const val BOX_COLUMNS = 17
+        const val BOX_ROWS = 18
+        const val BOX_COL = 19
+        const val BOX_ROW = 20
+        const val BYTES = 21
     }
 }

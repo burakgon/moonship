@@ -696,9 +696,26 @@ impl Renderer {
         Ok(slot.frame.insert(frame))
     }
 
+    /// The key of an image `view` draws in this frame, read into a texture
+    /// the first time it is drawn.
+    fn image(&mut self, view: &View<'_>, image: &vt::Image) -> Key {
+        let key = (view.id, view.connection, image.serial);
+        let (frames, device, reader) = (self.frames, &self.device, &self.reader);
+        // A PNG is read aside, if it may be, and drawn once it is; the
+        // rest are as quick to take as to copy.
+        let kept = self.kept.entry(key).or_insert_with(|| match (reader, image.format) {
+            (Some(reader), vt::ImageFormat::Png) => {
+                let _ = reader.ask.send((key, image.data.clone()));
+                Kept { texture: None, drawn: frames }
+            }
+            _ => Kept { texture: picture_texture(device, pixels(image)), drawn: frames },
+        });
+        kept.drawn = frames;
+        key
+    }
+
     /// The pictures a view shows, added to `pictures`, as runs of each
-    /// layer: under the text, over it. An image is read into a texture the
-    /// first time it is drawn.
+    /// layer: under the text, over it.
     fn pictures(
         &mut self,
         view: &View<'_>,
@@ -706,6 +723,14 @@ impl Renderer {
         pictures: &mut Vec<Picture>,
     ) -> [Vec<Run>; 2] {
         let mut layers: [Vec<Run>; 2] = [Vec::new(), Vec::new()];
+        let mut lay = |layer: usize, image: Key, picture: Picture| {
+            let runs = &mut layers[layer];
+            match runs.last_mut() {
+                Some(run) if run.image == image && run.first + run.count == pictures.len() => run.count += 1,
+                _ => runs.push(Run { image, first: pictures.len(), count: 1 }),
+            }
+            pictures.push(picture);
+        };
         let [sx_grid, sy_grid] = view.grid.origin;
         let (screen, first) = view.pictures;
         // Kitty dimensions and offsets are in the pixels reported to
@@ -717,18 +742,7 @@ impl Renderer {
         let (cw, ch) = (cw as f32, ch as f32);
         let (zx, zy) = (view.grid.cell[0] / cw, view.grid.cell[1] / ch);
         for placed in screen.placements_from(first) {
-            let key = (view.id, view.connection, placed.image.serial);
-            let (frames, device, reader) = (self.frames, &self.device, &self.reader);
-            // A PNG is read aside, if it may be, and drawn once it is; the
-            // rest are as quick to take as to copy.
-            let kept = self.kept.entry(key).or_insert_with(|| match (reader, placed.image.format) {
-                (Some(reader), vt::ImageFormat::Png) => {
-                    let _ = reader.ask.send((key, placed.image.data.clone()));
-                    Kept { texture: None, drawn: frames }
-                }
-                _ => Kept { texture: picture_texture(device, pixels(placed.image)), drawn: frames },
-            });
-            kept.drawn = frames;
+            let key = self.image(view, placed.image);
             let [sx, sy, sw, sh] = placed.source.map(|n| n as f32);
             let (dx, dy) = (placed.offset.0 as f32, placed.offset.1 as f32);
             // As big as its pixels, or as the cells it was asked to fit in,
@@ -747,15 +761,15 @@ impl Renderer {
             };
             let x = sx_grid + placed.col as f32 * view.grid.cell[0] + dx * zx;
             let y = sy_grid + placed.row as f32 * view.grid.cell[1] + dy * zy;
-            let runs = &mut layers[usize::from(placed.z >= 0)];
-            match runs.last_mut() {
-                Some(run) if run.image == key && run.first + run.count == pictures.len() => run.count += 1,
-                _ => runs.push(Run { image: key, first: pictures.len(), count: 1 }),
-            }
-            pictures.push(Picture {
-                dest: [x, y, width * zx, height * zy],
-                source: [sx, sy, sw, sh],
-            });
+            lay(usize::from(placed.z >= 0), key, Picture { dest: [x, y, width * zx, height * zy], source: [sx, sy, sw, sh] });
+        }
+        // And those shown on the cells the program printed for them, which
+        // have no text of their own.
+        let [cw, ch] = view.grid.cell;
+        for held in screen.held(view.screen) {
+            let Some(([x, y, width, height], source)) = held.lies((cw, ch)) else { continue };
+            let key = self.image(view, held.image);
+            lay(0, key, Picture { dest: [sx_grid + held.col as f32 * cw + x, sy_grid + held.row as f32 * ch + y, width, height], source });
         }
         layers
     }
@@ -896,7 +910,7 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             // The second half of a wide character has no text: its first
             // half draws it.
             let text = screen.text(&cell);
-            if !matches!(text, "" | " ") && !style.attrs.contains(Attrs::HIDDEN) {
+            if !matches!(text, "" | " ") && !vt::is_placeholder(text) && !style.attrs.contains(Attrs::HIDDEN) {
                 let (bold, italic) = (style.attrs.contains(Attrs::BOLD), style.attrs.contains(Attrs::ITALIC));
                 // A symbol wider than its cell may go on into a blank after it
                 // (a wide character's second half is one, so it has its two).

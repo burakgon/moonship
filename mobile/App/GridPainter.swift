@@ -355,7 +355,10 @@ final class GridPainter {
             if let last = ground { lies(last) }
             for (place, image) in images where rect(of: place, size: image.size, scale: 1).intersects(line(row)) {
                 Self.mix(&mark.look, place.serial)
-                Self.mix(&mark.look, UInt64(bitPattern: Int64(row) - Int64(place.row)) << 32 | UInt64(place.offsetX))
+                Self.mix(
+                    &mark.look,
+                    UInt64(bitPattern: Int64(row) - Int64(place.row) + Int64(place.atY)) << 32
+                        | UInt64(place.offsetX &+ place.atX))
                 Self.mix(&mark.look, UInt64(place.x) | UInt64(place.y) << 32)
             }
             marks.append(mark)
@@ -496,7 +499,26 @@ final class GridPainter {
             y: CGFloat(p.row) * cell.height + CGFloat(p.offsetY) / scale, width: w, height: h)
     }
 
+    /// An image shown on the cells a program printed for it: the whole of it
+    /// fit in the middle of its box, of which only these cells are seen.
+    private func draw(_ image: UIImage, on p: MSImage) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        let cells = CGRect(
+            x: CGFloat(p.col) * cell.width, y: CGFloat(p.row) * cell.height,
+            width: CGFloat(p.columns) * cell.width, height: CGFloat(p.rows) * cell.height)
+        let box = CGRect(
+            x: cells.minX - CGFloat(p.atX) * cell.width, y: cells.minY - CGFloat(p.atY) * cell.height,
+            width: CGFloat(p.boxX) * cell.width, height: CGFloat(p.boxY) * cell.height)
+        let by = min(box.width / image.size.width, box.height / image.size.height)
+        let (width, height) = (image.size.width * by, image.size.height * by)
+        context.saveGState()
+        context.clip(to: cells)
+        image.draw(in: CGRect(x: box.midX - width / 2, y: box.midY - height / 2, width: width, height: height))
+        context.restoreGState()
+    }
+
     private func draw(_ image: UIImage, as p: MSImage, scale: CGFloat) {
+        if p.boxX > 0, p.boxY > 0 { return draw(image, on: p) }
         let part = cropped(image, p)
         part.draw(in: rect(of: p, size: part.size, scale: scale))
     }

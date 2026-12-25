@@ -214,7 +214,7 @@ And the engine underneath, by itself, was 1.3× to 2.5× as fast as Ghostty's ow
 - **Snapshots exact to the byte.** One taken between any two bytes continues exactly as the original does, proven over millions of random inputs: that is what lets an update hand every screen over without a seam.
 - **History kept as the bytes that draw it.** 10,000 lines in at most 8 MiB: a full history costs 2 MB, where cells would take 40.
 - **Reflow** of the screen and its history when a pane changes width, the cursor keeping its place. One line wrapped over 48,000 rows goes from 4 columns to 80 and back in 8 ms.
-- **The kitty keyboard protocol**, tested against assertions taken from kitty's and Ghostty's own sources, and **kitty graphics**: images that survive scrolling, reflow, crashes and updates.
+- **The kitty keyboard protocol**, tested against assertions taken from kitty's and Ghostty's own sources, and **kitty graphics**: images that survive scrolling, reflow, crashes and updates, and the pictures Claude Code and Pi show among their lines.
 - **What programs ask of a modern terminal**: synchronized output, truecolor, OSC 8 hyperlinks, bracketed paste, focus events and the mouse in every encoding.
 - **Check a paste before it runs.** On desktop, if the program hasn’t enabled bracketed paste, Moonship asks before pasting text with a line break. This includes a single command with a trailing newline. Check the terminal and computer, then choose **Paste** or press Escape to cancel.
 - **Lines that meet.** Box drawing and block elements are drawn by Moonship, not taken from the font, so they join without a gap.

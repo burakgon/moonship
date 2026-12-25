@@ -5,6 +5,7 @@ mod cell;
 mod copy;
 mod find;
 mod graphics;
+mod held;
 mod inflate;
 mod reflow;
 mod input;
@@ -20,6 +21,7 @@ pub use cell::{Attrs, Cell, Color, ColorKind, Link, Style, Underline};
 pub use copy::{Motion, Shape};
 pub use find::Finder;
 pub use graphics::{IMAGE_BYTES, IMAGES_MAX, Image, ImageFormat, PLACES_MAX, Placed};
+pub use held::{Held, PLACEHOLDER, is_placeholder};
 pub use inflate::inflate;
 pub use input::{Key, KeyAction, KeyEvent, Keypad, Modifiers, Mouse, MouseButton, MouseEvent, Wheel};
 pub use paint::Painter;
@@ -395,6 +397,18 @@ impl Screen {
         self.grid.images.placements(first, self.grid.cells.len())
     }
 
+    /// The parts of images shown on the cells of `shown`, this screen or one
+    /// rows of its history were read back into, where a program printed
+    /// placeholders for them.
+    pub fn held(&self, shown: &Screen) -> Vec<Held<'_>> {
+        if !self.grid.images.boxed() {
+            return Vec::new();
+        }
+        let g = &shown.grid;
+        let pieces = held::pieces(g.cells.iter().map(|row| &row[..]), |cell| g.text(cell));
+        self.grid.images.held(&pieces, self.grid.cell_pixels)
+    }
+
     /// Whether an image is coming in chunks.
     pub fn image_loading(&self) -> bool {
         self.grid.images.loading()
@@ -410,7 +424,7 @@ impl Screen {
     }
 
     fn row_text(&self, row: &[Cell]) -> String {
-        row.iter().map(|cell| self.text(cell)).collect::<String>().trim_end().to_owned()
+        row.iter().map(|cell| self.grid.said(cell)).collect::<String>().trim_end().to_owned()
     }
 
     /// What the program calls its terminal; empty until it says.
@@ -686,7 +700,7 @@ impl Screen {
         (from.0..=to.0.min(g.cells.len() - 1)).all(|row| {
             let first = if row == from.0 { from.1 } else { 0 };
             let last = if row == to.0 { to.1 + 1 } else { g.cols() };
-            g.cells[row].iter().take(last).skip(first).all(|cell| g.text(cell).trim().is_empty())
+            g.cells[row].iter().take(last).skip(first).all(|cell| g.said(cell).trim().is_empty())
         })
     }
 
@@ -705,7 +719,7 @@ impl Screen {
             let spacer = goes_on && cells.last().is_some_and(|end| end.spacer_before(g.cells[row + 1].first()));
             let first = if row == from.0 { from.1 } else { 0 };
             let last = if row == to.0 { to.1 + 1 } else { g.cols() - usize::from(spacer) };
-            let part: String = cells.iter().take(last).skip(first).map(|cell| g.text(cell)).collect();
+            let part: String = cells.iter().take(last).skip(first).map(|cell| g.said(cell)).collect();
             match goes_on {
                 true => text.push_str(&part),
                 false => {
@@ -738,7 +752,7 @@ impl Screen {
         // A wide character's second half goes with its first.
         let head = |col: usize| if line[col].width() == 0 && col > 0 { col - 1 } else { col };
         let in_word = |col: usize| {
-            let text = g.text(&line[head(col)]);
+            let text = g.said(&line[head(col)]);
             !text.trim().is_empty() && !text.chars().any(|c| BREAKS.contains(c))
         };
         let col = head(col.min(line.len() - 1));
@@ -879,7 +893,7 @@ impl Screen {
             if spacer && cells.first().is_some_and(|cell| cell.width() == 2) {
                 line.pop();
             }
-            cells.iter().filter(|cell| cell.width() > 0).for_each(|cell| line.push_str(grid.text(cell)));
+            cells.iter().filter(|cell| cell.width() > 0).for_each(|cell| line.push_str(grid.said(cell)));
             spacer = wrapped && cells.last().is_some_and(|cell| cell.unwrapped() == Cell::BLANK);
             if !wrapped {
                 text.push_str(line.trim_end());
@@ -894,14 +908,14 @@ impl Screen {
 
     /// The text of each row that has scrolled off the top, oldest first.
     pub fn history(&self) -> Vec<String> {
-        (0..self.grid.history.len()).map(|i| self.grid.history.text(i)).collect()
+        (0..self.grid.history.len()).map(|i| held::said(self.grid.history.text(i))).collect()
     }
 
     /// Bytes that bring a new screen of the same size to this one's state.
     /// They are ordinary terminal output, so every later version of the
     /// engine can read them.
     pub fn snapshot(&self) -> Vec<u8> {
-        self.write_snapshot(true, true)
+        self.write_snapshot(true, usize::MAX)
     }
 
     /// A snapshot but for the images and their places, which a screen
@@ -911,13 +925,15 @@ impl Screen {
     /// for as long as the terminal lasts; it lets go the rest of an image
     /// coming in chunks.
     pub fn snapshot_without_images(&self) -> Vec<u8> {
-        self.write_snapshot(true, false)
+        self.write_snapshot(true, 0)
     }
 
     /// The same, written after `out`, as a Keeper's checkpoint is: with no
-    /// copy of it to make.
-    pub fn append_snapshot_without_images(&self, out: &mut Vec<u8>) {
-        self.write_snapshot_into(out, true, false);
+    /// copy of it to make; and with the last images put somewhere, as many as
+    /// have no more than `room` bytes of data together, the small ones an
+    /// agent shows among its lines.
+    pub fn append_snapshot_with_images_of(&self, out: &mut Vec<u8>, room: usize) {
+        self.write_snapshot_into(out, true, room);
     }
 
     /// The same as a snapshot but for the history: what shows the screen
@@ -925,16 +941,16 @@ impl Screen {
     /// continues exactly as this one does but for a resize, which brings
     /// rows back from the history it lacks.
     pub fn snapshot_without_history(&self) -> Vec<u8> {
-        self.write_snapshot(false, true)
+        self.write_snapshot(false, usize::MAX)
     }
 
-    fn write_snapshot(&self, with_history: bool, with_images: bool) -> Vec<u8> {
+    fn write_snapshot(&self, with_history: bool, image_room: usize) -> Vec<u8> {
         let mut out = Vec::new();
-        self.write_snapshot_into(&mut out, with_history, with_images);
+        self.write_snapshot_into(&mut out, with_history, image_room);
         out
     }
 
-    fn write_snapshot_into(&self, out: &mut Vec<u8>, with_history: bool, with_images: bool) {
+    fn write_snapshot_into(&self, out: &mut Vec<u8>, with_history: bool, image_room: usize) {
         let g = &self.grid;
         let mut style = Style::DEFAULT;
         // The size of cells, which no terminal output carries, first: what
@@ -1003,7 +1019,7 @@ impl Screen {
         }
         // The main screen's images, once its rows are in place: nothing
         // that follows scrolls them.
-        g.underneath.as_deref().map_or(&g.images, |main| &main.images).write(out, with_images);
+        g.underneath.as_deref().map_or(&g.images, |main| &main.images).write(out, image_room);
         let default_tabs = g.tabs.iter().enumerate().all(|(col, &stop)| stop == (col % 8 == 0));
         if !default_tabs {
             out.extend_from_slice(b"\x1b[3g");
@@ -1044,7 +1060,7 @@ impl Screen {
                     g.write_row(out, row, &mut style);
                 }
             }
-            g.images.write(out, with_images);
+            g.images.write(out, image_room);
         }
         if let Some(saved) = g.saved {
             g.write_place(out, &mut style, &mut origin, saved.origin, &g.cells, saved.row, saved.col);
@@ -2103,7 +2119,7 @@ impl Grid {
     fn put(&mut self, serial: u64, command: &graphics::Command) -> Result<(), (&'static str, String)> {
         let col = self.col.min(self.cols() - 1);
         let (cols, rows) = self.images.place(serial, command, (self.row, col), self.cell_pixels)?;
-        if command.stay {
+        if command.stay || command.virtual_place {
             return Ok(());
         }
         let (mut x, mut y) = (col.saturating_add(cols as usize), self.row.saturating_add((rows as usize).saturating_sub(1)));
@@ -2207,6 +2223,15 @@ impl Grid {
         match cell.index() {
             Some(index) => self.clusters.texts.get(index as usize).map_or("", |text| text),
             None => cell.inline_text(),
+        }
+    }
+
+    /// What a cell says to a reader: its text, but a blank where it shows a
+    /// part of an image.
+    fn said<'a>(&'a self, cell: &'a Cell) -> &'a str {
+        match self.text(cell) {
+            text if is_placeholder(text) => " ",
+            text => text,
         }
     }
 
@@ -3233,7 +3258,7 @@ impl Actions for Grid {
                 _ => {}
             },
             (Some(b'>'), None, b'q') if seq.get(0) == 0 => {
-                self.reply(concat!("\x1bP>|Moonship ", env!("CARGO_PKG_VERSION"), "\x1b\\").as_bytes());
+                self.reply(concat!("\x1bP>|", "ghostty (Moonship ", env!("CARGO_PKG_VERSION"), ")", "\x1b\\").as_bytes());
             }
             (None, None, b'I') => self.tab_forward(n),
             (None, None, b'Z') => self.tab_back(n),

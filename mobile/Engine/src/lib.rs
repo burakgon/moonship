@@ -119,6 +119,12 @@ struct Picture {
     source: [u32; 4],
     offset: [u32; 2],
     fit: [u32; 2],
+    /// The columns and rows of the box the whole image is fit in, its
+    /// proportions kept, where a program's placeholders show a part of it
+    /// on these cells, and which column and row of that box the first of
+    /// them is; 0 for an image put in a place of its own.
+    held: [u32; 2],
+    at: [u32; 2],
 }
 
 #[repr(C)]
@@ -457,6 +463,11 @@ extern "C" fn ms_frame(v: &mut Viewer) -> Frame {
     v.runs.clear();
     v.text.clear();
     v.images.clear();
+    // Where an image is shown on a program's text, nothing is to be read.
+    let said = |cell| match s.text(cell) {
+        text if vt::is_placeholder(text) => " ",
+        text => text,
+    };
     for row in 0..rows {
         let cells = s.line(row.into());
         let mut i = 0;
@@ -469,14 +480,14 @@ extern "C" fn ms_frame(v: &mut Viewer) -> Frame {
             }
             let start = i;
             let offset = v.text.len();
-            let text = s.text(cell);
+            let text = said(cell);
             v.text.extend(text.as_bytes());
             i += cell.width();
             // ASCII with the same pen can be drawn in a single CoreText call.
             // Place non-ASCII clusters at their own column even with fallback fonts.
             if text.is_ascii() && cell.width() == 1 {
                 while let Some(next) = cells.get(i) {
-                    let t = s.text(next);
+                    let t = said(next);
                     if next.style != style || next.width() != 1 || !t.is_ascii() {
                         break;
                     }
@@ -498,18 +509,29 @@ extern "C" fn ms_frame(v: &mut Viewer) -> Frame {
             });
         }
     }
+    let picture = |img: &vt::Image| Picture {
+        bytes: Bytes::of(&img.data),
+        serial: img.serial,
+        width: img.width,
+        height: img.height,
+        format: match img.format {
+            vt::ImageFormat::Rgb => 0,
+            vt::ImageFormat::Rgba => 1,
+            vt::ImageFormat::Png => 2,
+        },
+        row: 0,
+        col: 0,
+        z: -1,
+        columns: 0,
+        rows: 0,
+        source: [0, 0, img.width, img.height],
+        offset: [0; 2],
+        fit: [0; 2],
+        held: [0; 2],
+        at: [0; 2],
+    };
     for p in s.placements() {
-        let img = p.image;
         v.images.push(Picture {
-            bytes: Bytes::of(&img.data),
-            serial: img.serial,
-            width: img.width,
-            height: img.height,
-            format: match img.format {
-                vt::ImageFormat::Rgb => 0,
-                vt::ImageFormat::Rgba => 1,
-                vt::ImageFormat::Png => 2,
-            },
             row: p.row as i32,
             col: p.col as i32,
             z: p.z,
@@ -518,6 +540,20 @@ extern "C" fn ms_frame(v: &mut Viewer) -> Frame {
             source: p.source,
             offset: [p.offset.0, p.offset.1],
             fit: [p.fit.0, p.fit.1],
+            ..picture(p.image)
+        });
+    }
+    for p in s.held(s) {
+        let (columns, rows) = (p.cols as u32, p.rows as u32);
+        v.images.push(Picture {
+            row: p.row as i32,
+            col: p.col as i32,
+            columns,
+            rows,
+            fit: [columns, rows],
+            held: [p.fit.0, p.fit.1],
+            at: [p.at.0, p.at.1],
+            ..picture(p.image)
         });
     }
     Frame {

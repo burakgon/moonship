@@ -3288,18 +3288,23 @@ impl Core {
     }
 }
 
-/// What the Keeper keeps of a screen: its snapshot but for its images,
-/// which is terminal output, preceded by a NUL, which never begins one,
-/// and the number of the history's first row, which no terminal output can
-/// say. Images would make every checkpoint up to tens of megabytes: a
-/// screen rebuilt after a crash has only those sent since.
+/// What the Keeper keeps of a screen: its snapshot, which is terminal
+/// output, preceded by a NUL, which never begins one, and the number of the
+/// history's first row, which no terminal output can say. All its images
+/// would make every checkpoint up to tens of megabytes: it has the last of
+/// them, `IMAGES_KEPT` bytes at most, as those an agent shows small among its
+/// lines, which it does not send again. A screen rebuilt has no others but
+/// those sent since.
 fn checkpoint(screen: &vt::Screen, hint: usize) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(hint.saturating_add(4096));
     bytes.push(0);
     bytes.extend_from_slice(&screen.history_start().to_le_bytes());
-    screen.append_snapshot_without_images(&mut bytes);
+    screen.append_snapshot_with_images_of(&mut bytes, IMAGES_KEPT);
     bytes
 }
+
+/// The most bytes of images a checkpoint carries: some twenty small ones.
+const IMAGES_KEPT: usize = 1 << 20;
 
 /// A Terminal's screen rebuilt exactly: the Keeper's checkpoint, then every
 /// byte of output since.
@@ -3579,6 +3584,15 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "Moonship".into()));
     env.push(("TERM_PROGRAM_VERSION".into(), env!("CARGO_PKG_VERSION").into()));
+    // Agents that draw pictures among their lines, where a terminal shows
+    // them: Pi asks no terminal and knows those it does by their names;
+    // Claude Code has them off here and there. What the person says goes
+    // before.
+    for (name, value) in [("PI_IMAGE_PROTOCOL", "kitty"), ("CLAUDE_CODE_IMAGE_THUMBNAILS", "1")] {
+        if !env.iter().any(|(k, _)| k == name) {
+            env.push((name.into(), value.into()));
+        }
+    }
     env.push(("MOONSHIP_RUNTIME_DIR".into(), runtime.dir.display().to_string()));
     env.push(("MOONSHIP_TERMINAL".into(), id.to_string()));
     env.push(("MOONSHIP_GUIDE".into(), "moonship capabilities --json".into()));

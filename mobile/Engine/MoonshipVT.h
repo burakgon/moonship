@@ -20,6 +20,10 @@ typedef struct {
     uint32_t width, height, format;
     int32_t row, col, z;
     uint32_t columns, rows, x, y, w, h, offsetX, offsetY, fitX, fitY;
+    // Where a program's placeholders show a part of the image on these cells:
+    // the box of columns and rows the whole of it is fit in, and which of them
+    // the first cell is. 0 for one put in a place of its own.
+    uint32_t boxX, boxY, atX, atY;
 } MSImage;
 typedef struct {
     MSBytes text;

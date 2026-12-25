@@ -106,13 +106,19 @@ internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHe
         for (row in maxOf(0, covers.first)..minOf(rows - 1, covers.last)) {
             val pictured = grid.pictured ?: BooleanArray(rows).also { grid.pictured = it }
             pictured[row] = true
-            // Which image it is, and which part of it stands here.
-            look[row] = mix(mix(look[row], kept.images[at]), row - kept.images[at + 4])
-            for (field in 5 until TerminalFrame.IMAGE - 1) look[row] = mix(look[row], kept.images[at + field])
+            // Which image it is, and which part of it stands here: of one shown on cells of the text, a row of
+            // its box, which is the same however much of the box is in sight.
+            val held = kept.images[at + TerminalFrame.BOX_ROWS] > 0
+            look[row] = mix(mix(look[row], kept.images[at]), row - kept.images[at + 4] + kept.images[at + TerminalFrame.BOX_ROW])
+            for (field in if (held) HELD else PLACED) look[row] = mix(look[row], kept.images[at + field])
         }
     }
     return List(rows) { ReelText.Row(ReelRow(words[it], look[it], ground[it], bar[it], middle[it], arrows[it]), RowInk(grid, it)) }
 }
+
+/** What tells a row of an image from another: all that places it, and of one shown on cells its columns and its box. */
+private val PLACED = 5 until TerminalFrame.BOX_COLUMNS
+private val HELD = listOf(5, 7, TerminalFrame.BOX_COLUMNS, TerminalFrame.BOX_ROWS, TerminalFrame.BOX_COL)
 
 /** How the words end that Claude Code lays over the last row of its text. */
 private const val ARROW = ") ↓ "

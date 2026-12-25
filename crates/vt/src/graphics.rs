@@ -8,8 +8,11 @@
 //! the research note on the protocol; the choices here are noted where
 //! they are made.
 
-use crate::inflate::inflate;
-use std::collections::HashMap;
+use crate::{
+    held::{Held, Piece},
+    inflate::inflate,
+};
+use std::collections::{BTreeMap, HashMap};
 
 /// The most bytes of pixels a screen keeps, counted four a pixel as a
 /// window draws them: kitty keeps 320 MB; this is some five full screens
@@ -26,10 +29,11 @@ pub const SIDE_MAX: u32 = 10_000;
 
 /// What opens each record a snapshot writes of a screen's images, in an
 /// APC as the size of cells is: an image, a piece of its data, a place,
-/// and the count. Private to this engine, which other terminals ignore.
+/// a box placeholders show an image in, and the count. Private to this engine, which other terminals ignore.
 const IMAGE_RECORD: &[u8] = b"moonship:image=";
 const DATA_RECORD: &[u8] = b"moonship:data;";
 const PLACE_RECORD: &[u8] = b"moonship:place=";
+const BOX_RECORD: &[u8] = b"moonship:box=";
 const CLOCK_RECORD: &[u8] = b"moonship:clock=";
 
 /// The most bytes of data one record or chunk a snapshot writes carries:
@@ -69,9 +73,9 @@ pub(crate) struct Command {
     pub cells: (u32, u32),
     /// `C=1`: the cursor stays.
     pub stay: bool,
-    /// `U=1`, `P`, `Q`: placed by Unicode placeholders, or relative to
-    /// another: refused here.
+    /// `U=1`: shown where the program prints placeholders.
     pub virtual_place: bool,
+    /// `P`, `Q`: relative to another place: refused here.
     pub parent: u32,
     pub z: i32,
     pub delete: u8,
@@ -323,6 +327,10 @@ pub struct Placed<'a> {
 pub(crate) struct Images {
     images: HashMap<u64, Image>,
     placements: Vec<Placement>,
+    /// The columns and rows an image is fit in where placeholders show it,
+    /// `c` and `r`, by its serial and the program's id for the place: 0 for
+    /// one not given, which the image's own size makes.
+    boxes: BTreeMap<(u64, u32), (u32, u32)>,
     /// How many rows the screen has scrolled up, whole: a place's row is
     /// its `line` less this.
     pub scrolls: i64,
@@ -538,7 +546,13 @@ impl Images {
                 self.ids.remove(&image.id);
             }
             self.placements.retain(|p| p.image != serial);
+            self.boxes.retain(|&(image, _), _| image != serial);
         }
+    }
+
+    /// Whether the image is put anywhere, or may be shown by placeholders.
+    fn placed(&self, serial: u64) -> bool {
+        self.boxes.range((serial, 0)..=(serial, u32::MAX)).next().is_some() || self.placements.iter().any(|p| p.image == serial)
     }
 
     /// The image a command names: by its id, or the newest with its
@@ -560,13 +574,20 @@ impl Images {
     /// again under its id, a place moves.
     pub fn place(&mut self, serial: u64, command: &Command, (row, col): (usize, usize), cell: Option<(u16, u16)>) -> Result<(u32, u32), Error> {
         let Some(image) = self.images.get_mut(&serial) else { return Err(("ENOENT", "no such image".into())) };
-        // Places shown elsewhere than at the cursor are not made here:
-        // refused, rather than drawn where they do not belong.
-        if command.virtual_place {
-            return Err(("EINVAL", "Unicode placeholders are not supported".into()));
-        }
+        // Relative to another place, which none is here: refused, rather
+        // than drawn where it does not belong.
         if command.parent != 0 {
             return Err(("EINVAL", "relative placements are not supported".into()));
+        }
+        // Shown where the program prints placeholders, wherever that is.
+        if command.virtual_place {
+            self.clock += 1;
+            image.used = self.clock;
+            if self.boxes.len() >= PLACES_MAX {
+                self.boxes.pop_first();
+            }
+            self.boxes.insert((serial, command.placement), command.cells);
+            return Ok((0, 0));
         }
         let Some([x, y, width, height]) = shown(image, command.source) else { return Err(("EINVAL", "nothing of the image is shown".into())) };
         // The cells it covers: as many as its pixels take, or as many as
@@ -622,6 +643,31 @@ impl Images {
             .collect();
         placed.sort_by_key(|p| (p.z, p.image.id, p.serial));
         placed
+    }
+
+    /// What of the images placeholders show on `pieces` of a screen, whose
+    /// cells are of `cell` pixels: those kept, and sent with a box.
+    pub fn held(&self, pieces: &[Piece], cell: Option<(u16, u16)>) -> Vec<Held<'_>> {
+        // As big as its pixels where no box was said, as kitty has it.
+        let (cw, ch) = cell.map_or((8, 16), |(w, h)| (u32::from(w).max(1), u32::from(h).max(1)));
+        let shown = |piece: &Piece| {
+            let image = self.images.get(self.ids.get(&piece.image)?)?;
+            // Any place of the image, unless one is named: the first of
+            // those with an id, or the one without.
+            let places = |from: u32| self.boxes.range((image.serial, from)..=(image.serial, u32::MAX)).next();
+            let (_, &(c, r)) = match piece.place {
+                0 => places(1).or_else(|| places(0))?,
+                id => self.boxes.get_key_value(&(image.serial, id))?,
+            };
+            let fit = (if c == 0 { image.width.div_ceil(cw) } else { c }, if r == 0 { image.height.div_ceil(ch) } else { r });
+            Some(Held { image, row: piece.row, col: piece.col, rows: piece.rows, cols: piece.cols, fit, at: piece.at })
+        };
+        pieces.iter().filter_map(shown).collect()
+    }
+
+    /// Whether any image may be shown by placeholders.
+    pub fn boxed(&self) -> bool {
+        !self.boxes.is_empty()
     }
 
     /// Moves the places put on rows `top..=bottom` by `by` rows, as a region
@@ -720,6 +766,16 @@ impl Images {
         }
         let mut touched: Vec<u64> = self.placements.iter().filter(|p| which(p)).map(|p| p.image).collect();
         self.placements.retain(|p| !which(p));
+        // Those placeholders show go by the image alone, as kitty has it:
+        // where they are shown is the text's matter.
+        let place = if command.delete.eq_ignore_ascii_case(&b'r') { 0 } else { command.placement };
+        self.boxes.retain(|&(image, id), _| {
+            let goes = images.contains(&image) && (place == 0 || id == place);
+            if goes {
+                touched.push(image);
+            }
+            !goes
+        });
         if command.delete.is_ascii_uppercase() {
             // Images never put go with a delete by image, unless it named one
             // place that was not there.
@@ -730,8 +786,7 @@ impl Images {
             touched.sort_unstable();
             touched.dedup();
             for serial in touched {
-                let placed = self.placements.iter().any(|p| p.image == serial);
-                if !placed || command.delete == b'F' {
+                if !self.placed(serial) || command.delete == b'F' {
                     self.forget(serial);
                 }
             }
@@ -752,13 +807,31 @@ impl Images {
     }
 
     /// Writes what a snapshot carries of these images, as commands and
-    /// records that bring a new screen's to the same. With `pixels`, all
-    /// of it: an image coming in chunks, its chunks so far; every image,
-    /// with its numbers; every place, by its row from the top, which may be
-    /// above it; the count; an image of records still coming. Without, the
-    /// count alone, and the rest of an image coming in chunks let go: a
-    /// snapshot for a Keeper holds no image, so as to stay small.
-    pub fn write(&self, out: &mut Vec<u8>, pixels: bool) {
+    /// records that bring a new screen's to the same. With `room` for all
+    /// there is, `usize::MAX`, all of it: an image coming in chunks, its
+    /// chunks so far; every image, with its numbers; every place, by its row
+    /// from the top, which may be above it; the count; an image of records
+    /// still coming. With less, the last images put somewhere whose data
+    /// fits in so many bytes, their places and the count, and the rest of an
+    /// image coming in chunks let go: a snapshot for a Keeper is to stay
+    /// small.
+    pub fn write(&self, out: &mut Vec<u8>, room: usize) {
+        let pixels = room == usize::MAX;
+        let mut left = room;
+        let mut images = self.images();
+        if !pixels {
+            images.reverse();
+            images.retain(|image| {
+                let fits = image.data.len() <= left && self.placed(image.serial);
+                if fits {
+                    left -= image.data.len();
+                }
+                fits
+            });
+            images.reverse();
+        }
+        let kept: Vec<u64> = images.iter().map(|image| image.serial).collect();
+        let kept = |image: u64| kept.binary_search(&image).is_ok();
         // Commands first, while the new screen holds no image: each prunes.
         if pixels && let Some(Loading { command, data }) = &self.loading {
             let mut pieces = data.chunks(PIECE);
@@ -774,19 +847,22 @@ impl Images {
         if self.swallowing || !pixels && self.loading.is_some() {
             out.extend_from_slice(b"\x1b_Ga=f,m=1\x1b\\");
         }
-        if pixels {
-            for image in self.images() {
-                write_image(out, image, image.data.len());
-            }
-            for p in &self.placements {
-                let [x, y, w, h] = p.source;
-                let row = p.line - self.scrolls;
-                out.extend_from_slice(b"\x1b_");
-                out.extend_from_slice(PLACE_RECORD);
-                let fields = format!("{},{},{row},{},{},{},{x},{y},{w},{h},{},{},{},{},{},{}", p.image, p.id, p.col, p.cols, p.rows, p.offset.0, p.offset.1, p.fit.0, p.fit.1, p.z, p.serial);
-                out.extend_from_slice(fields.as_bytes());
-                out.extend_from_slice(b"\x1b\\");
-            }
+        for image in images {
+            write_image(out, image, image.data.len());
+        }
+        for p in self.placements.iter().filter(|p| kept(p.image)) {
+            let [x, y, w, h] = p.source;
+            let row = p.line - self.scrolls;
+            out.extend_from_slice(b"\x1b_");
+            out.extend_from_slice(PLACE_RECORD);
+            let fields = format!("{},{},{row},{},{},{},{x},{y},{w},{h},{},{},{},{},{},{}", p.image, p.id, p.col, p.cols, p.rows, p.offset.0, p.offset.1, p.fit.0, p.fit.1, p.z, p.serial);
+            out.extend_from_slice(fields.as_bytes());
+            out.extend_from_slice(b"\x1b\\");
+        }
+        for (&(image, id), &(c, r)) in self.boxes.iter().filter(|&(&(image, _), _)| kept(image)) {
+            out.extend_from_slice(b"\x1b_");
+            out.extend_from_slice(BOX_RECORD);
+            out.extend_from_slice(format!("{image},{id},{c},{r}\x1b\\").as_bytes());
         }
         if self.clock > 0 {
             out.extend_from_slice(b"\x1b_");
@@ -822,6 +898,14 @@ impl Images {
                     self.placements.remove(0);
                 }
                 self.placements.push(place);
+            }
+        } else if let Some(fields) = record.strip_prefix(BOX_RECORD) {
+            if let Some([image, id, c, r]) = numbers(fields)
+                && let (Ok(image), Ok(id), Ok(c), Ok(r)) = (u64::try_from(image), u32::try_from(id), u32::try_from(c), u32::try_from(r))
+                && self.images.contains_key(&image)
+                && self.boxes.len() < PLACES_MAX
+            {
+                self.boxes.insert((image, id), (c, r));
             }
         } else if let Some(fields) = record.strip_prefix(CLOCK_RECORD)
             && let Some([clock]) = numbers(fields)

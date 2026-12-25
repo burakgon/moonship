@@ -165,7 +165,7 @@ NATIVE(jboolean, frame)(VIEW, jlongArray header, jintArray runs, jcharArray char
     if ((*env)->ExceptionCheck(env) ||
         f.runCount > (size_t)(*env)->GetArrayLength(env, runs) / 9 ||
         f.text.count > (size_t)(*env)->GetArrayLength(env, chars) ||
-        f.imageCount > (size_t)(*env)->GetArrayLength(env, images) / 18) return JNI_FALSE;
+        f.imageCount > (size_t)(*env)->GetArrayLength(env, images) / 22) return JNI_FALSE;
 
     if (f.runCount) {
         // JNI permits nested critical arrays. Only transcode and copy while
@@ -201,14 +201,16 @@ NATIVE(jboolean, frame)(VIEW, jlongArray header, jintArray runs, jcharArray char
         if (!p) return JNI_FALSE;
         for (size_t i = 0; i < f.imageCount; ++i) {
             const MSImage *img = f.images + i;
-            jlong *v = p + i * 18;
+            jlong *v = p + i * 22;
             v[0] = (jlong)img->serial;
             v[1] = img->width; v[2] = img->height; v[3] = img->format;
             v[4] = img->row; v[5] = img->col; v[6] = img->z;
             v[7] = img->columns; v[8] = img->rows;
             v[9] = img->x; v[10] = img->y; v[11] = img->w; v[12] = img->h;
             v[13] = img->offsetX; v[14] = img->offsetY;
-            v[15] = img->fitX; v[16] = img->fitY; v[17] = (jlong)img->bytes.count;
+            v[15] = img->fitX; v[16] = img->fitY;
+            v[17] = img->boxX; v[18] = img->boxY; v[19] = img->atX; v[20] = img->atY;
+            v[21] = (jlong)img->bytes.count;
         }
         (*env)->ReleasePrimitiveArrayCritical(env, images, p, 0);
     }
