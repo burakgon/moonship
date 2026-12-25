@@ -17,9 +17,12 @@
 //! of such a chat (`Talk::take_draft`).
 
 use super::js::J;
+use std::fs::File;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
 
 /// Why a message still on its way to the Terminal was not typed there.
 pub const NOT_TYPED: &str = "The chat of its Terminal ended before it was typed there.";
@@ -28,7 +31,9 @@ pub const NOT_TYPED: &str = "The chat of its Terminal ended before it was typed 
 const MOST: usize = 50;
 /// How long they are kept for a conversation never shown again, as a
 /// journal is after its tab closed.
-const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long the lines of a claim may grow before those that no longer count go.
+const LARGE: usize = 1 << 20;
 
 /// Where what outlives a chat of a Terminal is kept of `session` of `agent`:
 /// `<state>/chats/<kind>/<agent>-<session>.json`; nothing for a name that is
@@ -106,7 +111,7 @@ pub(super) fn place_whole(path: &std::path::Path, text: &str) -> Result<(), Stri
         .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
         // Its name is the folder's, and flushed with it.
         .and_then(|()| std::fs::rename(&beside, path))
-        .and_then(|()| path.parent().map_or(Ok(()), |folder| std::fs::File::open(folder)?.sync_all()));
+        .and_then(|()| flushed(path.parent()));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&beside);
         return Err(e.to_string());
@@ -114,13 +119,16 @@ pub(super) fn place_whole(path: &std::path::Path, text: &str) -> Result<(), Stri
     Ok(())
 }
 
-/// What is kept at `path`: nothing where there is no list.
+/// What is kept at `path`, by its last whole line: nothing where there is no
+/// list.
 fn read(path: &std::path::Path) -> Vec<J> {
-    let text = std::fs::read(path).ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
-    match J::parse(&text) {
-        Some(J::Arr(items)) => items.into_iter().filter(|item| item.str("id").is_some() && item.str("kind") == Some("user")).collect(),
-        _ => Vec::new(),
-    }
+    let kept = std::fs::read(path).unwrap_or_default();
+    let list = |line: &[u8]| match J::parse(std::str::from_utf8(line).ok()?) {
+        Some(J::Arr(items)) => Some(items),
+        _ => None,
+    };
+    let items = kept.split(|&byte| byte == b'\n').rev().find_map(list).unwrap_or_default();
+    items.into_iter().filter(|item| item.str("id").is_some() && item.str("kind") == Some("user")).collect()
 }
 
 /// Keeps `items` for the conversation `session` of `agent`, after what is
@@ -139,16 +147,28 @@ pub fn keep(agent: &str, session: &str, items: Vec<J>) -> Result<(), String> {
 
 /// What a chat that follows has of the person's while it runs, as the next
 /// chat of the conversation is to have it if this one ends without a word:
-/// a claim of its own on what is kept there.
+/// a claim of its own on what is kept there. Each change is a line behind the
+/// one before, and the last whole line counts.
+///
+/// So the next chat has it from the moment it is written, whatever ended this
+/// program, and no message waits for the disk, which a thread of its own sees
+/// to: what the person sends is to reach the agent in the turn it was meant
+/// for, however long the disk takes.
 #[derive(Debug, Default)]
 pub struct Holds(Option<Held>);
 
 #[derive(Debug)]
 struct Held {
-    /// Where the conversation's are kept, the claim on it, and what is there.
+    /// Where the conversation's are kept, the claim on it, and how long that
+    /// has grown.
     of: PathBuf,
     at: PathBuf,
-    text: String,
+    file: File,
+    size: usize,
+    /// The last line there.
+    line: String,
+    /// Has the file it is given flushed to the disk.
+    flushes: mpsc::Sender<File>,
 }
 
 impl Holds {
@@ -161,21 +181,69 @@ impl Holds {
             self.0.take().map(|held| std::fs::remove_file(held.at));
             return Ok(());
         };
-        let text = J::Arr(items).text();
+        let line = J::Arr(items).text();
         match self.0.as_mut().filter(|held| held.of == of) {
-            Some(held) if held.text == text => {}
-            Some(held) => {
-                write(&held.at, &text)?;
-                held.text = text;
-            }
+            Some(held) if held.line == line => {}
+            Some(held) => held.goes_on(line)?,
             None => {
-                let at = claim(&of);
-                write(&at, &text)?;
-                self.0.replace(Held { of, at, text }).map(|held| std::fs::remove_file(held.at));
+                let held = Held::begins(of, line)?;
+                if let Some(before) = self.0.replace(held) {
+                    self.settle();
+                    let _ = std::fs::remove_file(before.at);
+                }
             }
         }
         Ok(())
     }
+
+    /// Waits until what is kept is on the disk. Whether it is.
+    pub fn settle(&self) -> bool {
+        self.0.as_ref().is_none_or(|held| held.file.sync_all().and_then(|()| flushed(held.at.parent())).is_ok())
+    }
+}
+
+impl Held {
+    fn begins(of: PathBuf, line: String) -> Result<Held, String> {
+        let at = claim(&of);
+        let folder = at.parent().ok_or("no folder to keep it in")?.to_owned();
+        self::folder(&folder)?;
+        forget_old(&folder);
+        let file = File::options().append(true).create_new(true).mode(0o600).open(&at).map_err(|e| e.to_string())?;
+        let (flushes, asked) = mpsc::channel::<File>();
+        let _ = std::thread::Builder::new().name("unsent".into()).spawn(move || {
+            let mut named = false;
+            while let Ok(file) = asked.recv() {
+                let _ = asked.try_iter().last().unwrap_or(file).sync_all();
+                named = named || flushed(Some(&folder)).is_ok();
+            }
+        });
+        let mut held = Held { of, at, file, size: 0, line: String::new(), flushes };
+        held.goes_on(line).inspect_err(|_| {
+            let _ = std::fs::remove_file(&held.at);
+        })?;
+        Ok(held)
+    }
+
+    /// One line more, on a line of its own also behind one that a full disk cut
+    /// short. Those before it go once they are too many.
+    fn goes_on(&mut self, line: String) -> Result<(), String> {
+        if self.size > LARGE {
+            write(&self.at, &line)?;
+            self.file = File::options().append(true).open(&self.at).map_err(|e| e.to_string())?;
+            self.size = 0;
+        } else {
+            self.file.write_all(format!("\n{line}").as_bytes()).map_err(|e| e.to_string())?;
+            let _ = self.file.try_clone().map(|file| self.flushes.send(file));
+        }
+        self.size += line.len();
+        self.line = line;
+        Ok(())
+    }
+}
+
+/// Has the names in `folder` on the disk.
+fn flushed(folder: Option<&std::path::Path>) -> std::io::Result<()> {
+    folder.map_or(Ok(()), |folder| File::open(folder)?.sync_all())
 }
 
 /// A name for a claim of this program on what is kept at `path`: none that
@@ -246,5 +314,38 @@ fn forget_old(folder: &std::path::Path) {
         if old {
             let _ = std::fs::remove_file(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever cut one behind it short, a full disk or the power, the last
+    /// whole line counts. Those that no longer do go once they are too many.
+    #[test]
+    fn the_last_whole_line_of_a_claim_counts() {
+        let mut holds = Holds::default();
+        let mut keeps = |words: &str| holds.keep("claude", "lines", vec![J::obj().with("id", "i1").with("kind", "user").with("text", words)]).unwrap();
+        let folder = state().unwrap().join("chats/unsent");
+        let at = || std::fs::read_dir(&folder).unwrap().flatten().map(|file| file.path()).find(|path| path.file_name().unwrap().to_str().unwrap().starts_with("claude-lines."));
+        let kept = || read(&at().unwrap()).iter().map(|item| item.str("text").unwrap().to_owned()).collect::<Vec<_>>();
+        keeps("one");
+        assert_eq!(kept(), ["one"]);
+        keeps("two");
+        assert_eq!(kept(), ["two"]);
+        File::options().append(true).open(at().unwrap()).unwrap().write_all(b"\n[{\"id\":\"i1\",\"kind\":\"us").unwrap();
+        assert_eq!(kept(), ["two"]);
+        keeps("three");
+        assert_eq!(kept(), ["three"]);
+        keeps(&"long ".repeat(LARGE / 5));
+        for words in ["four", "five"] {
+            keeps(words);
+            assert_eq!(kept(), [words]);
+            assert!(std::fs::metadata(at().unwrap()).unwrap().len() < 1000);
+        }
+        assert!(holds.settle());
+        holds.keep("claude", "lines", Vec::new()).unwrap();
+        assert!(at().is_none());
     }
 }

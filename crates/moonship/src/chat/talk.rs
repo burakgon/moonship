@@ -2437,7 +2437,7 @@ impl Talk {
         }
         self.claims.extend(claims);
         // A chat that follows has them kept with its own from here on.
-        if self.files.is_some() && self.hold_unsent() {
+        if self.files.is_some() && self.hold_unsent() && self.holds.settle() {
             self.let_go_unsent();
         }
         self.take_draft(&before);
