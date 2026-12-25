@@ -34,6 +34,11 @@ read line
 fn install(home: &Path, name: &str, script: &str) {
     use std::os::unix::fs::PermissionsExt;
     let path = home.join(name);
+    // One that is there already may be starting in a Terminal just now, and
+    // is not written then.
+    if fs::read_to_string(&path).is_ok_and(|had| had == script) {
+        return;
+    }
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, script).unwrap();
     crate::stand_ins::ready_to_run(&path);
