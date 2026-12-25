@@ -12,6 +12,8 @@ From 0.26 a computer tells which version of each profile's agent it has, which i
 - **What Moonship cannot do itself it hands over.** An update that would need a password, or an install it does not know the way of, gives the command to copy.
 - **Each program once**: two accounts of one agent are one program and one update.
 
+From 0.42.2 the Terminal is not in front any more: how an update goes is told on the page, and its Terminal is shown when it asks something (ADR-0069). The rest holds.
+
 ## Considered options
 
 - **Updating by itself**, when a newer version is found: an agent would change under a conversation that runs, and a broken release would reach every computer at once.
@@ -34,5 +36,7 @@ From 0.26 a computer tells which version of each profile's agent it has, which i
 - **With its makers' own line, shown before it runs**: the page shows the line with Copy, and the Terminal prints it again first. Each line is one a peer runs too, checked against its source; Pi's is npm's, from the package its updates already come from. A line that neither peer nor Moonship's own code runs has no place in the table.
 - **In a Terminal on this computer that they watch**, named after what it installs, as Install Claude Code: everything it prints is in sight, what it asks can be answered, and Ctrl+C stops it. When it ends it says where the agent is, and the page lists it. Another computer's agents are not installed from this window.
 - **An agent that is there is still updated only when asked**, as above; installing changes nothing of that.
+
+From 0.42.2 the page tells how an install goes, as the Agents page does an update, and the Terminal is shown when it asks something (ADR-0069).
 
 The Terminal runs `moonship agents install --here -- NAME`, which prints the line and runs it. It is not meant to be typed. A Terminal restored after a quit under the install's name is not taken for an install, so its agent is offered again.

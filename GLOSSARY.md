@@ -75,7 +75,7 @@ A window for one **Project**, with a list of all its workspaces, or for one work
 _Avoid_: second window, detached window, pop-out
 
 **Bar at the bottom**:
-One quiet line along the **Main window**'s bottom edge, on the window's own ground, about the whole computer in front: Computers, the bell of **Notifications** and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Agent updates Update All would bring there, how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; those buttons then stand at the Sidebar's foot.
+One quiet line along the **Main window**'s bottom edge, on the window's own ground, about the whole computer in front: Computers, the bell of **Notifications** and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Agent updates there are on all connected computers or how those that go on stand, how many Development servers the computer in front runs, and a cup while it is Kept awake. A setting turns it off; those buttons then stand at the Sidebar's foot.
 _Avoid_: status bar, footer
 
 **Kept awake**:
@@ -533,7 +533,7 @@ A newer version of Moonship that BGN Research signed, fetched from the feed of i
 _Avoid_: upgrade, patch, OTA
 
 **Agent update**:
-A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings of the computer that runs the agent say `agent-updates = off`: each computer's setting governs what that computer asks of the network, whichever window shows its agents. A missing agent is installed only from the **Welcome page**, at the user's press, with its makers' own line in a Terminal they watch (ADR-0027).
+A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, and the Agents page tells how it goes: it waits for agents at work whose files it would replace, runs in a Terminal on that computer that is shown only when it asks something, and says why where it fails (ADR-0069). It is only shown where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings of the computer that runs the agent say `agent-updates = off`: each computer's setting governs what that computer asks of the network, whichever window shows its agents. A missing agent is installed only from the **Welcome page**, at the user's press, with its makers' own line, and goes the same way (ADR-0027, ADR-0069).
 _Avoid_: upgrade; auto-update (Moonship never updates an agent by itself); **Update** (Moonship's own)
 
 **Restore**:

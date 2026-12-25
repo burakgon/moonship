@@ -167,21 +167,39 @@ Codex in a terminal asks before it changes files in the others in two cases: whe
 
 ### Keep them current
 
-The Agents page shows under each profile the version of its agent. One that is behind shows the newest beside it, `0.178.0 → 0.179.0`, and **Update** when it is chosen. That opens a tab named for it, such as “Update Codex”, in front, on the computer that runs the agent. While it runs, the row says **Updating…**, and then the version that is there: the new one, or the one before with **Update** again where it failed. If agents of that program are at work when you press it, Moonship asks first and tells how many. Where the command is yours to run, **Copy Command** copies it. Where the agent is updated by its app or by Nix, the row shows its versions alone. **Update 2 Agents** at the top, with as many as are behind, updates on the computer shown every agent Moonship can, each program once, one after another in one tab. The page asks when it opens and keeps the newest of each for an hour; **Check Again** asks again. A computer with a Moonship older than 0.26 shows no versions, and one with no agent says so.
+The Agents page shows under each profile the version of its agent. One that is behind shows the newest beside it, `0.178.0 → 0.179.0`, and **Update** when it is chosen. **Update 5 Agents on 3 Computers** at the top updates every one that is behind, on this computer and on each that is connected; the arrow beside it offers one computer alone, “On studio · 3”. Computers work side by side, and on each one agent after another, each program once. You can go on working, leave the page or close the window: it goes on, and the page tells how it stands when you come back.
+
+What goes on stands above the list, and in the row of each agent:
+
+| It says | What it means, and what you can do |
+|---|---|
+| Updating to 0.179.0… | It runs. |
+| Waits for 2 agents at work | The update replaces the files these agents run from, so it begins once they are quiet. **Update Now** does not wait, **Don’t Update** takes it out. |
+| It asks “Password:” | **Answer…** opens its terminal, with everything it printed. |
+| Nothing from it for 2 minutes | It may ask somewhere else, as in your browser. **Open Terminal** shows it. |
+| Homebrew is busy with something else. Try again once it is done. | It failed, and why. **Show Output** shows on the page what it printed, **Try Again** starts it once more. |
+| Does not answer. Its updates go on there. | That computer is away. The page tells how they went once it is back. |
+| Not finished: the computer restarted | Nothing starts by itself after a restart. **Try Again** does. |
+| Updated | The new version is there. Agents that run keep the old one until they start again: “2 running agents have it from their next start”. |
+
+When all went well one line says so and goes by itself. Anything else stays until you close it. Claude Code’s own installer and Codex’s put the new version beside the old one, so these wait for nobody.
+
+Where the command is yours to run, **Copy Command** copies it. Where the agent is updated by its app or by Nix, the row shows its versions alone. The page asks for versions when it opens and keeps the newest of each for an hour; **Check Again** asks again. A computer that is not connected is left out and named. One with a Moonship older than 0.42.2 is left out too: on its own tab, **Update** opens a terminal there. A computer with a Moonship older than 0.26 shows no versions, and one with no agent says so.
 
 `moonship agents versions` tells, for each agent on the computer, the version installed, the newest that the way it was installed brings, and the command that brings it. It asks the agent's own program for its version, and the one place that tells the newest for that way: the agent's own channel, npm or Homebrew. Nothing else is sent. `agent-updates = off` in a computer's settings stops it there and only there: another computer asks as its own settings say, also when its agents show in this computer's window. A Codex chat starts Codex’s own background server, which may update Codex by itself whatever this setting says. `"updater": { "autoUpdateEnabled": false }` in `app-server-daemon/settings.json` of the Codex home it runs in (`~/.codex`, unless its profile has a home of its own) turns that off from the server’s next start.
 
-`moonship agents update codex` runs that command in a new Terminal on that computer, where you see all of it and answer what it asks. When it ends, the Terminal says which version is there now. `--all` updates every agent that is behind, each program once. An agent at work is left alone unless you add `--anyway`. Moonship does not run an update that would need a password, such as npm in a folder only the system may write, or that belongs to mise: it shows the command for you to run. Nix and an app update their own.
+`moonship agents update codex` does the same from a shell and prints a line for each step, as the page tells it. Stopping the command does not stop the update. `--all` updates every agent that is behind, each program once, and `--everywhere` does it on this computer and on every one that is connected. An agent at work is waited for unless you add `--anyway`. Moonship does not run an update that would need a password, such as npm in a folder only the system may write, or that belongs to mise: it shows the command for you to run. Nix and an app update their own.
 
 | To | Run |
 |---|---|
 | See which agents are behind | `moonship agents versions` |
 | Update one, or all | `moonship agents update codex`, `moonship agents update --all` |
 | On another computer | `moonship --on studio agents update --all` |
+| On every connected computer | `moonship agents update --all --everywhere` |
 
 ### What is left, all the time
 
-A quiet bar along the window’s bottom says how things stand on the computer in front, in words. It shows the account of the session in front and its plan: each limit with a ring, what is left and, beside a clock, when it renews, “6d 1h”; with no agent in front, the account that new work and **+** open on, “New work starts with Work”, or none where that is **Terminal only**. Under a tenth left a limit turns amber. A plan used up says which other account can work, “Personal can work”, and leads to **Continue with Another Agent…**; a banked reset in its last day adds a red ↻ with its time. Then “2 agents to update”, “3 servers” and the cup. Rest the pointer on the account to see every limit; a press on it opens **Usage**, the card of every account.
+A quiet bar along the window’s bottom says how things stand on the computer in front, in words. It shows the account of the session in front and its plan: each limit with a ring, what is left and, beside a clock, when it renews, “6d 1h”; with no agent in front, the account that new work and **+** open on, “New work starts with Work”, or none where that is **Terminal only**. Under a tenth left a limit turns amber. A plan used up says which other account can work, “Personal can work”, and leads to **Continue with Another Agent…**; a banked reset in its last day adds a red ↻ with its time. Then what can be updated on all connected computers together, “8 agents to update”, or how that goes, “Updating 3 of 8…”, “1 update waits”, “An update asks something”; and of the computer in front “3 servers” and the cup. Rest the pointer on the account to see every limit; a press on it opens **Usage**, the card of every account.
 
 The card names the computer in its head, with a menu of your other computers, and **Left** or **Used** for every percent. Under each account’s limits it says “runs out in 1h 44m” where the pace says so, **Extra usage** (“$31.60 left of $50.00”), **Credits** and **Resets**, how many resets are banked and when the next ends. An account that is signed out has **Sign In…**; one that tells no limits, or runs on its own key, says so. A reading that failed stays, dimmed, “Last reading · retrying in 10m”. **Agents…** there, or a press on the agents to update, opens Agents in Settings.
 

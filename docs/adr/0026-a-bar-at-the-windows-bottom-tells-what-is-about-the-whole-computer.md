@@ -4,7 +4,7 @@
 
 From 0.26 the window has one quiet line along its bottom edge, on the window's own ground.
 
-- **It says only what is about the whole computer in front and has no row in the list.** At its start Computers and Settings. After the Sidebar's edge what each plan of that computer has left, one chip for each account, in the tone the start card uses. At its end how many of its agents can be updated, how many development servers it runs, and a cup while it is kept awake.
+- **It says only what is about the whole computer in front and has no row in the list.** At its start Computers and Settings. After the Sidebar's edge what each plan of that computer has left, one chip for each account, in the tone the start card uses. At its end how many of its agents can be updated (from 0.42.2 on every connected computer, ADR-0069), how many development servers it runs, and a cup while it is kept awake.
 - **A piece with nothing to say is not there.** A computer with no plan to read shows no chips, one with no servers no count. A narrow window puts the plans with most left into a last chip, `+N`, and a still narrower one shows none.
 - **Each piece is a press away from the place that explains it**: a plan and the agents to update open the Agents card, the cup's menu is its setting.
 - **Nothing is asked for it that would not be asked anyway.** Plans and versions are read as the start card reads them, kept as long, and only while the window is the key window. With `bar = off` nothing is asked for it at all.
