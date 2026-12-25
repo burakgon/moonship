@@ -1020,7 +1020,7 @@ internal class ReelWheel(private val claude: Boolean) {
      * [notches] that left together, to have the program go so many [rows], by so many [gaits]. It reads them in turn. Those that left so long
      * after the last that they cannot follow them closely are [apart].
      */
-    private class Packet(val time: Double, val notches: Int, var rows: Double, val gaits: Double, val apart: Boolean) {
+    private class Packet(val time: Double, val notches: Int, var rows: Double, val gaits: Double, val apart: Boolean, val idle: Int) {
         /** Since when it is waited for: the program had others to read before. */
         var since = time
         /** It had its time. An answer can come yet. */
@@ -1159,7 +1159,7 @@ internal class ReelWheel(private val claude: Boolean) {
         wheel.patience = patience
         wheel.pause = pause
         wheel.began = began
-        wheel.sent = sent.mapTo(mutableListOf()) { Packet(it.time, it.notches, it.rows, it.gaits, it.apart) }
+        wheel.sent = sent.mapTo(mutableListOf()) { Packet(it.time, it.notches, it.rows, it.gaits, it.apart, it.idle) }
         wheel.most = most
         wheel.odd = odd
         wheel.gait = gait
@@ -1369,7 +1369,9 @@ internal class ReelWheel(private val claude: Boolean) {
             asking = now
             asked++
         }
-        sent += Packet(now, abs(notches), rows, abs(gaits), apart = now - last > 0.045 + latency - least)
+        // The first after a turn only turns Claude Code round.
+        val idle = if (claude && turned == -sign) 1 else 0
+        sent += Packet(now, abs(notches), rows, abs(gaits), apart = now - last > 0.045 + latency - least, idle)
         if (notchesSent == 0) counted = now
         notchesSent += notches
         gaitsSent += gaits
@@ -1455,7 +1457,7 @@ internal class ReelWheel(private val claude: Boolean) {
                 told = 0.0
                 run = 0
             }
-            run += sent[next].notches
+            run += sent[next].notches - sent[next].idle
             told += abs(sent[next].rows)
             if (isSlow && gain == Gain.GROWS) told = maxOf(told, (0 until run).sumOf { furthest(it, stride) })
             sent.subList(0, next + 1).clear()

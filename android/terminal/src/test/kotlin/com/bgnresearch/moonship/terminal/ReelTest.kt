@@ -854,6 +854,23 @@ class ReelTest {
         assertEquals(ReelWheel.Gain.GROWS, other.gain)
     }
 
+    /** The first notch after a turn only turns Claude Code round. Once the others are answered nothing is waited for, over a slow line either. */
+    @Test fun aTurnThatIsAnsweredLeavesNothingToCome() {
+        val wheel = ReelWheel(claude = true)
+        assertEquals(3, wheel.notches(3.0, 31.0, now = 0.5, exactly = true))
+        assertTrue(wheel.went(2, now = 0.52, known = true))
+        wheel.allow(0.02)
+        wheel.allow(0.3)
+        assertTrue(wheel.isSlow)
+        assertEquals(-5, wheel.notches(-4.0, 31.0, now = 1.4, exactly = true))
+        assertTrue(wheel.went(-4, now = 1.7, known = true))
+        assertEquals(0.0, wheel.ahead, 0.0)
+        // Without a turn as many can go further, and the rest of it comes with the next frame.
+        assertEquals(-5, wheel.notches(-6.0, 31.0, now = 1.8, exactly = true))
+        assertTrue(wheel.went(-4, now = 2.1, known = true))
+        assertEquals(-2.0, wheel.ahead, 0.0)
+    }
+
     @Test fun rowsThatCameTogetherAreNoAnswerToNotchesThatHaveOnlyJustLeft() {
         val wheel = answered(after = 0.18)
         assertTrue(wheel.notches(4.0, 31.0, now = 1.0, exactly = false) > 0)
