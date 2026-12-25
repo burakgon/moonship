@@ -98,3 +98,39 @@ selects a computer and a Terminal together because numbers repeat across
 Keepers. Clipboard replies, notifications and pending actions also need
 that association. Never reuse a retired route for a new Keeper. Only a
 deliberate action on the heading can select a replacement session.
+
+## Addendum, 2026-12-25 (0.41.1): a line that is late by itself
+
+Comparing each receipt with the fastest round trip took an uneven line
+for a full one. Wi-Fi that saves power, a mobile network and a relay
+answer now sooner and now later by themselves. Nothing overtakes what was
+held up, so in a flood nearly every receipt comes as late as that line
+ever is. The window shrank to 4 KiB a round trip, which is some 40 KiB a
+second on a line that carries 1000.
+
+Now each cut of the window asks whether the delay was a queue's. With
+less in flight a queue gets shorter by as much. An uneven line answers as
+late as before and has only delivered less.
+
+- Receipts come sooner: keep what the line delivered in the time it takes
+  by itself.
+- They come as late: that delay is the line's own. Go back to the window
+  before the cut and grow from there.
+- During a flood only less in flight shows that a route became shorter.
+  Halve the window for a round trip every five seconds to find out. When
+  a whole round trip of receipts takes less than half the time the line
+  did, believe that at once.
+- When several streams flood, the one whose last turn was longest ago
+  goes first. A narrow line has room for one at a time, and the same one
+  used to take nearly all of it.
+
+The two known ways do not fit here. The smallest delay of a recent while,
+as Copa uses it, is late as well, because a flood hardly ever sees the
+soonest answer of an uneven line. The fastest round trip times the
+delivery rate, as in BBR, is less than such a line holds.
+
+Filling an uneven line delays a key beside the flood by some 60 ms, and
+by more than 100 ms in some runs. We accept that for ten times the rate.
+[The measurements](../benchmarks/bridges.md#uneven-lines) list both. The
+packets are the same as before, and the side that sends does the pacing,
+so an older phone or computer gets this from a newer one too.
