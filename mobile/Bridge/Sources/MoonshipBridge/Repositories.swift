@@ -134,13 +134,16 @@ public struct RepositoryLook: Sendable, Equatable {
             func count(_ key: String) -> Int { max(0, one[key]?.int ?? 0) }
             func text(_ key: String) -> String { String((one[key]?.string ?? "").prefix(2000)) }
             let paused = text("paused")
+            let waits = one["allow"]?.bool == true
             looks[Data(id.utf8)] = RepositoryLook(
                 branch: text("branch"), files: count("files"), staged: count("staged"), added: count("added"),
                 removed: count("removed"), complete: one["complete"]?.bool ?? false, ahead: count("ahead"),
                 behind: count("behind"), conflicts: count("conflicts"),
                 paused: ["merge", "rebase", "cherry-pick", "revert"].contains(paused) ? paused : "",
-                pull: one["pull"].flatMap { PullNote($0, of: id) }, problem: text("problem"),
-                waits: one["allow"]?.bool == true)
+                pull: one["pull"].flatMap { PullNote($0, of: id) },
+                // That its programs wait for a yes is no problem of what is
+                // read, and has words of its own.
+                problem: waits ? "" : text("problem"), waits: waits)
         }
         return looks
     }

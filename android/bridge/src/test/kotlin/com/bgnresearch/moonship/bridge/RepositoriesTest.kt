@@ -135,9 +135,10 @@ class RepositoriesTest {
         // The answer for another row says nothing of this one.
         val other = runCatching { looks("beside", project.id) }.exceptionOrNull() as LinkException
         assertEquals(Failure.Invalid, other.failure)
-        // One of its own programs that waits for a yes, a word nobody knows, a count that is none, and a request without a page.
+        // One of its own programs that waits for a yes, which is no problem of it, a word nobody knows, a count that is none, and a request without a page.
         val odd = looks("beside", work.id) { all ->
             all.put("repositories", JSONArray().put(JSONObject().put("id", work.id).put("branch", "main").put("allow", true).put("paused", "sleep").put("files", -3)
+                .put("problem", "This repository’s own Git settings run programs.")
                 .put("pull", JSONObject().put("number", 3).put("state", "open"))).put(JSONObject().put("id", "")).put(7))
         }
         assertEquals(RepositoryLook("main", complete = false, waits = true), odd.getValue(work.id))

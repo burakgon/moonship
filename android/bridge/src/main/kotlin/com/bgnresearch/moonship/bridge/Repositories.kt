@@ -175,11 +175,13 @@ data class RepositoryLook(
             return (0 until minOf(rows.length(), MOST)).mapNotNull { rows.opt(it) as? JSONObject }.mapNotNull { row ->
                 val id = (row.opt("id") as? String)?.takeIf { it.safeLabel() } ?: return@mapNotNull null
                 fun words(name: String) = (row.opt(name) as? String).orEmpty().take(2000)
+                val waits = row.opt("allow") == true
                 id to RepositoryLook(
                     words("branch"), row.optCount("files"), row.optCount("staged"), row.optCount("added"), row.optCount("removed"),
                     row.opt("complete") == true, row.optCount("ahead"), row.optCount("behind"), row.optCount("conflicts"),
                     words("paused").takeIf { it in OPERATIONS }.orEmpty(), (row.opt("pull") as? JSONObject)?.let { runCatching { it.pull() }.getOrNull() },
-                    words("problem"), row.opt("allow") == true,
+                    // That its programs wait for a yes is no problem of what is read, and has words of its own.
+                    if (waits) "" else words("problem"), waits,
                 )
             }.toMap()
         }

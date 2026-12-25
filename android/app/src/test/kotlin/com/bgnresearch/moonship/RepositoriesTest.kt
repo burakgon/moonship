@@ -259,6 +259,23 @@ class RepositoriesTest {
         assertEquals(0 to listOf("server", "a", "b", "c", "d", "e"), several.order.let { it.folded to it.quiet.names() })
     }
 
+    /** One whose own programs wait for a yes is as any other until there is something to commit in it: that waits, and its name says so. */
+    @Test fun oneWhoseProgramsWaitSaysSoWithItsFiles() = withRepositories("beside", 1, listOf("a", "b", "c"), {
+        for (one in it.drop(1)) one.ahead = 0
+        it[1].look.put("allow", true).put("problem", "This repository’s own Git settings run programs. Moonship runs none of them until you allow it.").remove("pull")
+    }) {
+        open()
+        val quiet = checkNotNull(several.looks[id("server")])
+        assertEquals(Triple(true, "", null), Triple(quiet.waits, quiet.problem, RepositoryWords.waiting(quiet)))
+        assertEquals(4, several.order.folded)
+        this["server"].files = listOf("db.rs" to true)
+        several.look()
+        until { several.looks[id("server")]?.files == 1 && changes("server").ship != null }
+        val changed = checkNotNull(several.looks[id("server")])
+        assertEquals("Waits for your Allow" to "İzninizi bekliyor", says(checkNotNull(RepositoryWords.waiting(changed)).words))
+        assertEquals("", changed.problem)
+    }
+
     /** The names stay where they are as one of them is pushed: the next press must not find another there. */
     @Test fun aPushMovesNoName() = withRepositories("beside", 1, listOf("a", "b", "c"), { it.last().ahead = 1 }) {
         open()

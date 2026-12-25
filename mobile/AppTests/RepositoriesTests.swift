@@ -328,6 +328,29 @@ import Testing
         #expect(several.order.folded == 0 && several.order.quiet.map(\.name) == ["server", "a", "b", "c", "d", "e"])
     }
 
+    /// One whose own programs wait for a yes is as any other until there is
+    /// something to commit in it: that waits, and its name says so.
+    @Test func oneWhoseProgramsWaitSaysSoWithItsFiles() async throws {
+        let there = try await ToldRepositories("beside", row: 1, more: ["a", "b", "c"]) { all in
+            all[1].ahead = 0
+            all[1].look["pull"] = nil
+            all[1].look["allow"] = true
+            all[1].look["problem"] = "This repository’s own Git settings run programs."
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        let server = there.key("server")
+        let quiet = try #require(several.looks[server])
+        #expect(quiet.waits && quiet.problem.isEmpty && RepositoryWords.waiting(quiet) == nil)
+        #expect(several.order.folded == 4)
+        there.repositories[1].files = [("db.rs", true)]
+        several.look()
+        try await there.computer.until { several.looks[server]?.files == 1 && there.book("server").ship != nil }
+        let changed = try #require(several.looks[server])
+        let words = RepositoryWords.waiting(changed)?.words ?? ""
+        #expect(either("Waits for your Allow", "İzninizi bekliyor").contains(words) && changed.problem.isEmpty)
+    }
+
     /// The names stay where they are as one of them is pushed: the next press
     /// must not find another there.
     @Test func aPushMovesNoName() async throws {

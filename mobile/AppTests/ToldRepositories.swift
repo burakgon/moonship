@@ -211,7 +211,8 @@ enum Told {
                 "why": "Open a Git checkout or initialize this folder with git init.",
             ])
         }
-        if let problem = one.look["problem"] as? String, !problem.isEmpty { return problem }
+        let waits = one.look["allow"] as? Bool == true
+        if let problem = one.look["problem"] as? String, !problem.isEmpty, !waits { return problem }
         let conflicts = one.look["conflicts"] as? Int ?? 0
         var ship: [String: Any] = [
             "version": 1, "workspace": one.id, "branch": one.branch, "head": String(repeating: "a", count: 40),
@@ -226,6 +227,7 @@ enum Told {
                 ]
             },
         ]
+        if waits { ship["programs"] = ["allowed": false, "list": [["key": "pre-commit", "hook": true]]] }
         if let why = one.look["why"] as? String { ship["why"] = why }
         if let pull = one.look["pull"] as? [String: Any] {
             ship["pr"] = pull.merging(["title": "Fix", "base": "main"]) { $1 }

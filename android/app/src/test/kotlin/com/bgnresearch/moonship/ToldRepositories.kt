@@ -146,7 +146,8 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
         if (one.gone) return "This workspace folder moved or is unavailable. Check the folder on this computer."
         if (one.bare) return JSONObject(told()).put("workspace", one.id).put("git", false).put("branch", "").put("head", "").put("base", "").put("target", "").put("repo", "")
             .put("why", "Open a Git checkout or initialize this folder with git init.").toString()
-        one.look.optString("problem").let { if (it.isNotEmpty()) return it }
+        val waits = one.look.optBoolean("allow")
+        one.look.optString("problem").let { if (it.isNotEmpty() && !waits) return it }
         val conflicts = one.look.optInt("conflicts")
         val step = if (conflicts > 0) "resolve" else if (one.files.isNotEmpty()) "commit" else if (one.ahead > 0) "push" else "none"
         val ship = JSONObject(told()).put("workspace", one.id).put("branch", one.branch).put("target", one.branch).put("repo", "acme/" + one.name).put("step", step)
@@ -154,6 +155,7 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
             .put("behind", one.look.optInt("behind")).put("changes", JSONArray(one.files.mapIndexed { at, (path, staged) ->
                 JSONObject(changed(path, staged, status = if (at < conflicts) "U" else "M"))
             }))
+        if (waits) ship.put("programs", JSONObject("""{"allowed":false,"list":[{"key":"pre-commit","hook":true}]}"""))
         one.look.optString("why").takeIf { it.isNotEmpty() }?.let { ship.put("why", it) }
         one.look.optJSONObject("pull")?.let { ship.put("pr", JSONObject(it.toString()).put("title", "Fix").put("base", "main")) }
         one.look.optString("paused").takeIf { it.isNotEmpty() }?.let {

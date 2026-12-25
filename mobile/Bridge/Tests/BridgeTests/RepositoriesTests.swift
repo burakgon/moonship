@@ -174,15 +174,20 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         // The answer for another row says nothing of this one.
         let other = try list("beside").workspaces[0]
         #expect(RepositoryLook.all(ChatValue(try told("changes", "beside")), of: other.id) == nil)
-        // One of its own programs that waits for a yes, a word nobody knows, and a count that is none.
+        // One of its own programs that waits for a yes, which is no problem of
+        // it, a word nobody knows, and a count that is none.
         let odd = ChatValue([
             "workspace": other.id.word,
             "repositories": [
-                ["id": other.id.word, "branch": "main", "allow": true, "paused": "sleep", "files": -3], ["id": ""],
+                [
+                    "id": other.id.word, "branch": "main", "allow": true, "paused": "sleep", "files": -3,
+                    "problem": "This repository’s own Git settings run programs.",
+                ], ["id": ""],
             ],
         ])
         let look = try #require(RepositoryLook.all(odd, of: other.id)?[other.id.key])
-        #expect(look.waits && look.paused.isEmpty && look.files == 0 && !look.complete)
+        #expect(look.waits && look.problem.isEmpty)
+        #expect(look.paused.isEmpty && look.files == 0 && !look.complete)
     }
 
     @Test func aRepositoryReadWholeSaysTheSameAsTheLook() throws {
@@ -204,7 +209,7 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         #expect(plain.pull?.number == 8 && plain.conflicts == 0 && !plain.waits)
         #expect(try look("", before: "main").pull == nil && look(#","checked":true"#).pull == nil)
         let told = try look(
-            #","remoteless":true,"programs":{"allowed":false,"names":["pre-commit"]},"pr":{"number":9,"title":"Fix","url":"https://x.dev/9","state":"draft","checks":"running"},"paused":{"operation":"rebase","onto":"main","branch":"ms/fix","conflicts":["a","b"],"unresolved":["b"]}"#
+            #","remoteless":true,"programs":{"allowed":false,"list":[{"key":"pre-commit","hook":true}]},"pr":{"number":9,"title":"Fix","url":"https://x.dev/9","state":"draft","checks":"running"},"paused":{"operation":"rebase","onto":"main","branch":"ms/fix","conflicts":["a","b"],"unresolved":["b"]}"#
         )
         #expect(told.ahead == 0 && told.waits && told.conflicts == 1 && told.paused == "rebase")
         #expect(told.pull?.number == 9 && told.pull?.state == "draft" && told.pull?.checks == "running")
