@@ -13,7 +13,7 @@ use super::look::{self as the, Float, Kind as Look, State};
 use super::connection::Connection;
 use super::glyphs::Style;
 use super::icons::Icon;
-use super::pull_marks::{self, Marks};
+use super::pull_marks;
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::theme::Theme;
@@ -594,10 +594,27 @@ pub struct Said {
     pub line: String,
 }
 
+/// What the list knows of the workspace that news of a pull request are of.
+pub struct Of<'a> {
+    /// The pull request there, as its computer last saw it.
+    pub mark: Option<&'a pull_marks::Mark>,
+    /// What the list calls the workspace, and the project it is in.
+    pub workspace: &'a str,
+    pub project: &'a str,
+}
+
+impl<'a> Of<'a> {
+    /// Of one the list does not have: what its computer said it is about.
+    pub fn unknown(n: &'a Read) -> Self {
+        Of { mark: None, workspace: &n.about, project: &n.about }
+    }
+}
+
 /// News of a pull request is headed by the pull request, by its number and,
 /// where the computer's list has it, its title: what happened to it alone,
-/// "It conflicts with its base", leaves a person guessing which one.
-pub fn said(n: &Read, pulls: &Marks) -> Said {
+/// "It conflicts with its base", leaves a person guessing which one. The
+/// project is where it is of, as on the phones, and not the tab of an agent.
+pub fn said(n: &Read, of: &Of<'_>) -> Said {
     let first = n.body.lines().next().unwrap_or_default();
     let plain = || Said { title: n.title.clone(), place: n.about.clone(), line: first.to_owned() };
     if n.kind != Kind::Checks || crate::notifications::from_program(&n.about) {
@@ -612,20 +629,20 @@ pub fn said(n: &Read, pulls: &Marks) -> Said {
         (first, Some(_)) => format!("{}. {first}", n.title),
         (first, None) => first.to_owned(),
     };
-    let named = pulls.get(&n.workspace).filter(|mark| mark.number == number && !mark.title.is_empty() && pull_marks::at(&mark.url).is_some_and(|(of, _)| of == repository));
-    match named {
-        Some(mark) => Said { title: format!("#{number} {}", mark.title), place: n.about.clone(), line },
-        None => Said { title: format!("#{number} {}", n.about).trim_end().to_owned(), place: String::new(), line },
-    }
+    let named = of.mark.filter(|mark| mark.number == number && !mark.title.is_empty() && pull_marks::at(&mark.url).is_some_and(|(of, _)| of == repository));
+    let called = named.map_or(of.workspace, |mark| &mark.title);
+    // The project's own folder is called as the project is: that once.
+    let place = if of.project == called { String::new() } else { of.project.to_owned() };
+    Said { title: format!("#{number} {called}").trim_end().to_owned(), place, line }
 }
 
-/// The bell's rows, with the pull requests of the workspaces it is of.
-pub fn bell_lines(list: &[Read], pulls: &Marks, theme: &Theme) -> Vec<Line> {
+/// The bell's rows, with what `of` knows of the pull requests in them.
+pub fn bell_lines<'a>(list: &'a [Read], of: impl Fn(&'a Read) -> Of<'a>, theme: &Theme) -> Vec<Line> {
     let now = crate::core::seconds();
     list.iter()
         .map(|n| {
             let (icon, ink) = kind_icon(n.kind, theme);
-            let Said { title, place, line } = said(n, pulls);
+            let Said { title, place, line } = said(n, &of(n));
             let under = [place, line].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
             Line { icon, ink, title, end: crate::notifications::age(now, n.at), under, unread: !n.read, buttons: Vec::new() }
         })
@@ -1013,16 +1030,26 @@ mod tests {
             at: 1,
             read: false,
         };
-        let says = |n: &Read| {
-            let Said { title, place, line } = said(n, &pulls);
+        let of = |workspace, project, n: &Read| {
+            let Said { title, place, line } = said(n, &Of { mark: pulls.get(&n.workspace), workspace, project });
             (title, place, line)
         };
+        let says = |n: &Read| of("Draw faster", "orbit", n);
         let three = |title: &str, place: &str, line: &str| (title.to_owned(), place.to_owned(), line.to_owned());
         let conflict = "It conflicts with main and cannot be merged.";
         assert_eq!(says(&read("It conflicts with its base", conflict, "w1", 12, "orbit")), three("#12 Draw less", "orbit", conflict));
         // One the list does not hold, or no more: its workspace says which.
-        assert_eq!(says(&read("Merged", "Merged into main.", "w1", 11, "orbit")), three("#11 orbit", "", "Merged into main."));
-        assert_eq!(says(&read("Merged", "Merged into main.", "w2", 12, "")), three("#12", "", "Merged into main."));
+        let merged = |workspace: &str, number: u64| read("Merged", "Merged into main.", workspace, number, "Measuring");
+        assert_eq!(says(&merged("w1", 11)), three("#11 Draw faster", "orbit", "Merged into main."));
+        assert_eq!(of("orbit", "orbit", &merged("w2", 12)), three("#12 orbit", "", "Merged into main."));
+        // A workspace that the list does not have: what its computer said.
+        let gone = |about: &str| {
+            let n = Read { about: about.into(), ..merged("w3", 12) };
+            let Said { title, place, line } = said(&n, &Of::unknown(&n));
+            (title, place, line)
+        };
+        assert_eq!(gone("orbit"), three("#12 orbit", "", "Merged into main."));
+        assert_eq!(gone(""), three("#12", "", "Merged into main."));
         // That the agent was not told is said, and why.
         let untold = read("Checks failed, and the agent was not told", "Terminal 4 holds no conversation.", "w1", 12, "orbit");
         assert_eq!(says(&untold).2, "Checks failed, and the agent was not told. Terminal 4 holds no conversation.");
