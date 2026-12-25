@@ -5,6 +5,7 @@
 Git, main, the tags and the commit are real, in clones of this repository; GitHub's releases are a stand-in
 that keeps them in a file. What takes minutes (compilers, Apple, the suites) leaves small files in its place.
 """
+import fcntl
 import json
 import pathlib
 import re
@@ -218,6 +219,31 @@ def known_from_below(world):
     assert world.go(until="proofs") and "5001 passed" in world.last.left("linux-tests") and world.main != world.last.commit and world.there is None, world.said
 
 
+def on_githubs_macs(world):
+    """The Mac's suite that GitHub's Macs run takes nothing of this one, has its login, and what it wrote down itself of a test
+    that fell is kept."""
+    tool, log = world.folder / "tools/suite.py", world.folder / "mac.log"
+    tool.parent.mkdir()
+    tool.write_text(f"""import json, os, pathlib, subprocess, sys
+sys.path.insert(0, {str(pathlib.Path(__file__).parent)!r})
+from land import content
+tree, passed = sys.argv[2], pathlib.Path({str(world.home / "target/parity/passed")!r})
+assert os.environ["HOME"] == {str(release.ME)!r}
+passed.mkdir(parents=True, exist_ok=True)
+pathlib.Path({str(log)!r}).write_text("     Running a (b)\\ntest far::away ... FAILED\\ntest result: FAILED. 4800 passed; 1 failed\\n")
+(passed / f"{{content(tree, 'HEAD', 'mac')}}-mac.json").write_text(json.dumps({{"fell": {{"far::away": "3 of 5 right alone"}}, "log": {str(log)!r}, "run": "https://github.com/x/actions/runs/7"}}))
+print("log: {log}")
+sys.exit(1)
+""")
+    world.conf["mac"] = [sys.executable, "-I", str(tool), "mac", "{tree}"]
+    with open(world.conf["place"], "a") as place:
+        fcntl.flock(place, fcntl.LOCK_EX)
+        assert not world.go(until="mac-tests") and world.told("far::away (3 of 5 right alone)"), world.said
+        assert world.go(until="mac-tests", stands={"far::away": "it wants a clock that this computer has not"}), world.said
+    known = json.loads(next((world.home / "target/parity/passed").glob("*-mac.json")).read_text())
+    assert known["run"].endswith("/7") and known["passed"] == 4800 and known["commit"], known
+
+
 def a_longer_proof(world):
     """It is asked for only by what changes what it proves, and holds the release as every other."""
     world.conf["long"] = {"boats": {"after": "app", "touches": "^boats/", "may": 60, "run": ["/usr/bin/false"]}, "notes": {"after": "linux-package", "touches": "^CHANGELOG", "may": 60, "run": ["/bin/sh", "-c", "echo {old} to {new}; exit 1"]}}
@@ -295,7 +321,7 @@ def something_is_missing(world):
 
 
 def main():
-    cases = [whole, a_proof_falls, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, another_key, the_range_is_not_fit, something_is_missing]
+    cases = [whole, a_proof_falls, a_test_falls, known_from_below, on_githubs_macs, a_longer_proof, main_moves_before, main_moves_after, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, another_key, the_range_is_not_fit, something_is_missing]
     named = [case for case in cases if case.__name__ in sys.argv[1:]] or cases
     for case in named:
         began = time.time()

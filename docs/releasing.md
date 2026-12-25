@@ -31,6 +31,18 @@ As a branch lands, this Mac runs those of its tests that open no window. The oth
 
 The version's commit goes onto main first. Others may land on top of it while the release is still being made: it stays the commit that was tried. The files lie in a draft that nobody sees until the last step. That step compares every size and sum with GitHub's, sets the tag and opens the release.
 
+## The Mac's suite on GitHub's Macs
+
+    tools/suite.py mac
+
+has five of GitHub's own Macs run every test of the Mac for the commit you are on, each a part of them, and writes down here what came of it. A release takes that result as it takes one of your own Mac, which is free meanwhile. With `tools/suite.py mac` as `mac` in `here.json` a release asks for it itself.
+
+The commit goes to a branch of its own for this, `suite/…`, which everybody can read until the result is here. What is not public yet must be fit for that: `range` says so, or you do with `--checked`. Ended before its time, the command takes the branch away, and the machines end too.
+
+What fell is told by its name, with its words in the log and how often it was right in five times alone. The run on GitHub never counts as failed, whatever fell: a mail would come for each. These Macs have three slow cores, and in the first minutes after they came up macOS's own work holds their disk. The log has a line every ten seconds of how busy each was, so that you see whether a test fell beside that.
+
+The tests are shared out by how long each took the last time. They have a home of their own there and no network but loopback. One shows nothing under that seal, here as there: `the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it`, for which the release's own build is the proof.
+
 ## To try it
 
     tools/release.py 0.42.0 --trial look --notes notes.txt
@@ -46,7 +58,7 @@ An Apple silicon Mac with the Developer ID in its keychain, `notarytool`'s login
 | `home`, `build`, `public` | the checkout of main, the tree that releases are built in, and everybody's repository |
 | `there` | a program that runs the building steps on the Linux computer |
 | `place` | a file that is locked while something compiles or measures time on this Mac |
-| `linux`, `mac`, `mac-units`, `clippy-mac`, `again` | what runs a suite, those tests of the Mac's that open no window, clippy for Macs, or one test five times |
+| `linux`, `mac`, `mac-units`, `clippy-mac`, `again` | what runs a suite, those tests of the Mac's that open no window, clippy for Macs, or one test five times; `mac` can be `tools/suite.py mac` |
 | `range` | what looks over the version's commit before others see it |
 | `update-mac`, `update-linux`, `computers` | the proofs: the last release takes this one, and other computers take their program from it |
 | `long` | the longer proofs, such as two versions side by side: each with the paths it is about, and a release runs it only where it changes one of them |

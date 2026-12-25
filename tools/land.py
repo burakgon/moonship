@@ -108,7 +108,7 @@ class Land:
     def kept(self, part):
         return self.passed / f"{content(self.tree, self.head, part)}-{part}.json"
 
-    def trial(self, part):
+    def trial(self, part, **how):
         def work(hand):
             kept = self.kept(part)
             if kept.exists() and not (known := json.loads(kept.read_text()))["fell"]:
@@ -118,7 +118,7 @@ class Land:
                 raise Stop(f"{HERE} does not say how {part} is tried")
             words = [word.format(tree=self.tree, name=self.tree.name) for word in self.conf[part]]
             try:
-                said = hand.run(*words)
+                said = hand.run(*words, **how)
             except Stop as why:
                 said = f"{why}\n"
             if why := re.search(r"^NOT TRIED: (.*)$", said, re.M):
@@ -137,11 +137,15 @@ class Land:
         passed, fell, broken = read(said)
         if broken or not (passed or fell or re.search(r"^ *Finished |exit 0, 0 errors", said, re.M)):
             raise Stop("; ".join(broken[:4]) or f"no result in what it said: {said[-300:]}")
+        file = self.passed / f"{content(self.tree, commit, part)}-{part}.json"
+        # tools/suite.py wrote down more of the same run itself: how each that fell does alone, its words, the minutes.
+        known = json.loads(file.read_text()) if file.exists() else {}
+        known = known if known.get("log") == log else {}
         stand = {name: self.stands[name].strip() for name in fell if name in self.stands}
-        left = {name: again(name) for name in fell if name not in stand}
+        left = {name: known.get("fell", {}).get(name) or again(name) for name in fell if name not in stand}
         self.passed.mkdir(parents=True, exist_ok=True)
-        (self.passed / f"{content(self.tree, commit, part)}-{part}.json").write_text(json.dumps(
-            {"part": part, "commit": commit, "passed": passed, "fell": left, "stand": stand, "log": log, "at": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
+        file.write_text(json.dumps(
+            {**known, "part": part, "commit": commit, "passed": passed, "fell": left, "stand": stand, "log": log, "at": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
         return passed, left, stand
 
     def again(self, hand, part, name):
