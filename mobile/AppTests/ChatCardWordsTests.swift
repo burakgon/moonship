@@ -534,6 +534,26 @@ import Testing
         #expect(talk.asked("answer").isEmpty && talk.feed.asked != nil)
     }
 
+    /// Whether a folder was trusted or not, the answer leaves its line, with who
+    /// gave it: the same as in the window and on Android.
+    @Test(arguments: ["yes", "no"])
+    func theAnswerToAQuestionOfTrustLeavesItsLine(_ choice: String) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask([
+            "id": "t1", "of": "allow", "trust": true, "title": "Do you trust this folder?", "what": "/work/shop",
+            "choices": [
+                ["id": "yes", "name": "Trust and Go On", "main": true],
+                ["id": "no", "name": "Don’t Trust", "no": true],
+            ],
+        ])
+        talk.withdraw("t1", as: "answered", ["by": "MacBook", "choice": choice])
+        try await talk.until { talk.shows("ask-line-t1") }
+        let said = choice == "yes" ? String(localized: "Trusted \("shop")") : String(localized: "Not trusted: \("shop")")
+        #expect(talk.reads(said + " · MacBook"))
+    }
+
     @Test func aQuestionThatTakesNoWordsGetsNone() async throws {
         let talk = try await ScriptedChat()
         defer { talk.end() }

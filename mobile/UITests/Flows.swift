@@ -5568,8 +5568,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(allow.waitForNonExistence(timeout: 10), app.debugDescription)
         // The first words go as the first message; the answer streams in.
         XCTAssertTrue(said("You said: Hello from the phone").waitForExistence(timeout: 30), app.debugDescription)
-        // A folder trusted says nothing in the chat; only one not trusted leaves a line.
-        XCTAssertFalse(said("Trusted ").exists, app.debugDescription)
+        // Who trusted the folder stands over them, as it does for one that was not trusted.
+        XCTAssertTrue(said("Trusted ").exists, app.debugDescription)
         let message = element("chat-field")
         XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
         capture("Answered", fold: false)
