@@ -5,7 +5,8 @@
     --build                             builds them, and ends
     --cargo "-p moonship --test e2e"    what cargo builds, in the place of the whole workspace
     --round "moonship=14 projects=6"    these beside each other, each with so many tests at a time, and the next round
-                                        after them; what no round names comes last, one after the other
+                                        after them; what no round names comes last, one after the other. Where one does
+                                        not run, the others of its round have its places too
     --anew PROGRAM                      whatever is known of it; "all" of every one
     --known FOLDER                      where the words of each are kept (suite, in cargo's own folder)
 
@@ -154,11 +155,14 @@ class Suite:
         words += [f"files {hashlib.sha256(json.dumps(read).encode()).hexdigest()[:20]}", *(f"{name}={value}" for name, value in sorted(os.environ.items()) if name.startswith("MOONSHIP_TEST"))]
         return ", ".join([*words, f"on {platform.platform()}"])
 
+    def kept(self, program):
+        """Where its words are for all that it stands on now, and whether they count."""
+        kept = self.known / f"{program.name}-{hashlib.sha256(self.stood[program.name].encode()).hexdigest()[:20]}.txt"
+        return kept, kept.exists() and not {"all", program.name} & set(self.asked.anew)
+
     def run(self, program, threads):
-        on = self.stood[program.name]
-        kept = self.known / f"{program.name}-{hashlib.sha256(on.encode()).hexdigest()[:20]}.txt"
-        anew = {"all", program.name} & set(self.asked.anew)
-        if kept.exists() and not anew:
+        on, (kept, counts) = self.stood[program.name], self.kept(program)
+        if counts:
             said = kept.read_text(encoding="utf-8")
             at = time.strftime("%d.%m. %H:%M", time.localtime(kept.stat().st_mtime))
             os.utime(kept, (time.time(), kept.stat().st_mtime))
@@ -210,6 +214,8 @@ class Suite:
         self.stood = {name: self.stands_on(one, starts, all) for name, one in wanted.items()}
         for words in [*rounds, *[[(name, 0)] for name in names if name not in said]]:
             beside = [(wanted[name], threads) for name, threads in words if name in wanted]
+            places, taken = (sum(threads for _, threads in of) for of in (words, [one for one in beside if not self.kept(one[0])[1]]))
+            beside = [(one, threads * places // taken if taken else threads) for one, threads in beside]
             if beside:
                 with concurrent.futures.ThreadPoolExecutor(len(beside)) as pool:
                     for one in [pool.submit(self.run, *one) for one in beside]:

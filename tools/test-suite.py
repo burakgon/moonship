@@ -168,6 +168,10 @@ def what_counts():
     first, second, rest = lab.order[:4], lab.order[4:8], lab.order[8:]
     assert {line.split()[1] for line in first} == {"moonship", "screen"} and {line.split()[1] for line in second} == {"e2e", "bridges"} and rest == ["begins vt  vt vt", "ends vt"], lab.order
     assert first[0].startswith("begins") and first[1].startswith("begins") and "begins e2e 6 moonship moonship" in second, lab.order
+    # What counts from before, or is not asked for, leaves its places to the others of its round.
+    for words in (["--anew", "e2e"], ["--anew", "all", "e2e"]):
+        said, ran = lab.run(*words, "--round", "moonship=3 screen=2", "--round", "e2e=6 bridges=5", code=1 if len(words) < 3 else 0)
+        assert ran == ["e2e"] and "begins e2e 11 moonship moonship" in lab.order and "e2e begins, 11 at a time" in said, (said, lab.order)
     said, ran = lab.run("--anew", "all", "e2e", "vt")
     assert ran == ["e2e", "vt"] and "Doc-tests" not in said and "2 of 2 programs run now" in said, said
     assert "no such program" in lab.run("e3e", code=1)[0]
