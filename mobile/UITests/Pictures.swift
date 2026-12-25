@@ -19,7 +19,8 @@ import XCTest
 ///   let go of after a rest there),
 ///   `type:TEXT`, `back`, `wait:SECONDS`,
 ///   `scroll` (one swipe up of what is in front), `down` (one swipe down).
-///   `turn:left`, `turn:right`, `turn:up` (the device, which stays so).
+///   `turn:left`, `turn:right`, `turn:up` (the device, which stays so),
+///   `home` (out of the app), `app` (back into it).
 ///   ID is an accessibility identifier; one that ends in `*` is a prefix.
 @MainActor
 final class Pictures: XCTestCase {
@@ -106,6 +107,8 @@ final class Pictures: XCTestCase {
             ]
             guard let way = ways[value] else { throw XCTSkip("No turn \(value)") }
             XCUIDevice.shared.orientation = way
+        case "home": XCUIDevice.shared.press(.home)
+        case "app": app.activate()
         case "back": app.navigationBars.buttons.element(boundBy: 0).tap()
         case "scroll": app.swipeUp()
         case "down": app.swipeDown(velocity: .fast)
