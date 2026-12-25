@@ -260,7 +260,7 @@ class EngineWordsTest {
             "Setting up server: uv sync" to "server kuruluyor: uv sync",
             "Setting up: pnpm install: twice" to "Kuruluyor: pnpm install: twice",
             "Setting up server" to "server kuruluyor",
-            "Set up acme/server" to "acme/server kuruldu",
+            "Set up acme/server" to "acme/server kurulumu",
             "Setup of server failed" to "server kurulumu başarısız oldu",
             "Setup of server ended with 4." to "server kurulumu 4 koduyla bitti.",
             "Setup of server was stopped." to "server kurulumu durduruldu.",
@@ -314,7 +314,7 @@ class EngineWordsTest {
         )) assertEquals(turkish, words.sentences(english))
         // The title of a setup's step names it, whatever its verb would say.
         assertEquals("server kuruluyor", words.step("Setting up server", "run", "doing"))
-        assertEquals("server kuruldu", words.step("Set up server", "run", "failed"))
+        assertEquals("server kurulumu", words.step("Set up server", "run", "failed"))
     }
 
     /** A repository that joined, a branch made in each of several, a fork over them and their deletion. */

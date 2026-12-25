@@ -372,7 +372,7 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
             ("Setting up server: uv sync", "server kuruluyor: uv sync"),
             ("Setting up: pnpm install: twice", "Kuruluyor: pnpm install: twice"),
             ("Setting up server", "server kuruluyor"),
-            ("Set up acme/server", "acme/server kuruldu"),
+            ("Set up acme/server", "acme/server kurulumu"),
             ("Setup of server failed", "server kurulumu başarısız oldu"),
             ("Setup of server ended with 4.", "server kurulumu 4 koduyla bitti."),
             ("Setup of server was stopped.", "server kurulumu durduruldu."),
