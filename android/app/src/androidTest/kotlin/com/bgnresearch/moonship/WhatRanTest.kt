@@ -254,6 +254,17 @@ internal class WhatRanTest {
         ui.onNodeWithTag("ran-command", useUnmergedTree = true).assertTextEquals("cd ../server && cargo test")
     }
 
+    /** A command's letters stand as close as those of the other rows, with a repository's name beside it or without one. */
+    @Test fun aCommandIsSetAsTheOtherRowsAre() {
+        open(turn("t", 1, """$PLACES,"others":4"""), run("s1", "cargo test", "42 passed"), answer("x", "t", 20))
+        fun apart(row: String, words: String) = mutableListOf<TextLayoutResult>().also {
+            val _ = ui.onNode(hasText(words) and hasAnyAncestor(hasTestTag("ran-row-$row")), useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it)
+        }.single().layoutInput.style.letterSpacing
+        val row = apart("others", "4 other commands")
+        assertEquals(row, apart("run-s4 cd /home/dev && npm run build", "cd /home/dev && npm run build"))
+        assertEquals(row, apart("run-s1 cargo test", "cargo test"))
+    }
+
     /** The rows of What Ran, from top to bottom. */
     private fun rows() = places().filterKeys { it.startsWith("ran-row-") }.entries.sortedBy { it.value.top }.map { it.key.removePrefix("ran-row-") }
 

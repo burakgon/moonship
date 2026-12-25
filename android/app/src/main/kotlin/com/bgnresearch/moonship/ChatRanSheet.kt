@@ -37,7 +37,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
@@ -339,14 +338,14 @@ private fun RanEnd(room: ChatRoom, run: ChatRan.Run, before: String? = null) =
  * ended: no name is cut, and a long command keeps the whole width. */
 @Composable
 private fun ColumnScope.RanWhat(room: ChatRoom, run: ChatRan.Run) {
-    val style = LocalTextStyle.current.merge(Type.row.copy(fontFamily = FontFamily.Monospace))
+    val style = Type.row.copy(fontFamily = FontFamily.Monospace)
     @Composable fun command(modifier: Modifier = Modifier) = Text(run.what, modifier, style = style, maxLines = if (largeText) 6 else 3, overflow = TextOverflow.Ellipsis)
     val place = run.place ?: return run {
         command()
         RanEnd(room, run)
     }
     val measurer = rememberTextMeasurer(2)
-    val quiet = LocalTextStyle.current.merge(Type.second)
+    val quiet = Type.second.merge(FIGURES)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val wide = listOf(run.what to style, place.after to quiet).sumOf { (words, style) -> measurer.measure(words, style, softWrap = false, maxLines = 1).size.width }
         val beside = wide + with(LocalDensity.current) { RAN_PLACE.roundToPx() } <= constraints.maxWidth
