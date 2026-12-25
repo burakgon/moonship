@@ -288,6 +288,56 @@ fn a_file_is_dragged_into_a_repository_and_put_back() {
     assert_eq!(std::fs::read_to_string(acme.join("server/README.md")).unwrap(), "one\n");
 }
 
+/// A save holds up nobody: its file can go to another place before that is
+/// answered, and come back with Undo, as on a slow disk or a far computer. The
+/// words it wrote are those of this window all the same, and where it was
+/// refused it is done where the file lies by then, with what was typed since.
+#[test]
+fn a_file_dragged_while_it_is_saved_is_saved_where_it_goes() {
+    for (refused, back) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (pair, held) = Pair::holding();
+        let acme = acme(&pair.there, &["web"]);
+        shell_in(&pair.there, &acme);
+        let mut app = window(&pair.here, &["--on", "studio"]);
+        unfolded(&mut app, "web");
+        app.click("explorer-file drawing.md");
+        in_front(&mut app, "of the folder", &["drawing.md"]);
+        app.ask("commit Mine ");
+        let (inside, outside) = (acme.join("web/drawing.md"), acme.join("drawing.md"));
+        let words = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
+        // Another program that writes to it has it locked meanwhile.
+        let file = std::fs::File::open(&outside).unwrap();
+        if refused {
+            file.lock().unwrap();
+        }
+        held.hold(&["file"]);
+        save(&mut app);
+        held.holds_a("file");
+        until(|| words(&outside) == if refused { "of the folder\n" } else { "Mine " });
+        assert!(dragged(&mut app, "explorer-file drawing.md", "explorer-folder web"));
+        until(|| tree(&mut app).contains(&"web/drawing.md".to_owned()));
+        if back {
+            app.click("files tree-undo");
+            until(|| tree(&mut app).contains(&"drawing.md".to_owned()));
+        }
+        let (lies, left, tab) = if back { (&outside, &inside, "drawing.md") } else { (&inside, &outside, "web/drawing.md") };
+        app.click("file code");
+        app.ask("commit More ");
+        drop(file);
+        held.release(&["file"]);
+        until(|| {
+            if !refused {
+                save(&mut app);
+            }
+            words(lies).contains("More ") && words(lies).contains("Mine ")
+        });
+        let saved = format!("file-tab {tab} ");
+        until(|| app.scene().lines().any(|line| line.starts_with(&saved) && line.ends_with(" false")));
+        assert!(!app.scene().contains("\nfile keep "), "{}", app.scene());
+        assert!(!left.exists());
+    }
+}
+
 /// Words not saved and a note on a line were kept while a folder of a project
 /// was none of its repositories. They are at the file once it is one.
 #[test]

@@ -346,16 +346,17 @@ fn a_narrow_window_still_opens_another_tab_and_leads_to_the_list() {
 /// `DIR` says so, as a slow connection would: `hold-answers` what is
 /// answered to requests and the screens of Terminals, `hold-screen` these
 /// alone, `hold-listing` the lists of projects, `hold-sidebar` the Sidebar
-/// and what it tells of Terminals. What one channel says keeps its order;
-/// what is held goes on, in order, once its file is gone. A list held leaves
-/// `held-listing` behind.
+/// and what it tells of Terminals, `hold-file` a file as it was read or
+/// saved, or why it was not. What one channel says keeps its order; what is
+/// held goes on, in order, once its file is gone. A list or a file held
+/// leaves `held-listing` or `held-file` behind.
 const HOLDING: &str = r#"
 use strict; my $dir = shift; binmode STDIN; binmode STDOUT;
 my ($in, $greeting, @held, %kind, %head, %left, %first) = ("", 36);
 sub put { my $data = shift; while (length $data) { my $n = syswrite(STDOUT, $data); defined $n or exit; substr($data, 0, $n) = "" } }
 sub holds { my $what = shift; -e "$dir/hold-$what" || $what eq "screen" && -e "$dir/hold-answers" }
-# Which channels carry the Sidebar: those whose replies 13 and 14 come; and
-# a Terminal's screen: reply 8.
+# Which channels carry the Sidebar: those whose replies 13 and 14 come; a
+# Terminal's screen: reply 8; and a file: reply 2, or 0 where that failed.
 sub follow {
     my ($c, $data) = @_; my $i = 0;
     while ($i < length $data) {
@@ -364,7 +365,7 @@ sub follow {
             if (length $head{$c} == 4) { $left{$c} = unpack "V", $head{$c}; $head{$c} = ""; $first{$c} = 1 }
             next;
         }
-        if ($first{$c}) { my $tag = ord substr($data, $i, 1); $kind{$c} = "sidebar" if $tag == 13 || $tag == 14; $kind{$c} = "screen" if $tag == 8; $first{$c} = 0 }
+        if ($first{$c}) { my $tag = ord substr($data, $i, 1); $kind{$c} = "sidebar" if $tag == 13 || $tag == 14; $kind{$c} = "screen" if $tag == 8; $kind{$c} = "file" if $tag == 2 || !$tag; $first{$c} = 0 }
         my $k = $left{$c}; $k = length($data) - $i if $k > length($data) - $i;
         $i += $k; $left{$c} -= $k;
     }
@@ -397,7 +398,7 @@ while (1) {
         my $what = $kind{$c} // "answers";
         if (holds($what) || grep { $_->[0] == $c } @held) {
             push @held, [$c, $what, $bytes];
-            if ($what eq "listing") { open(my $note, ">", "$dir/held-listing"); close $note }
+            if ($what eq "listing" || $what eq "file") { open(my $note, ">", "$dir/held-$what"); close $note }
         } else {
             put($bytes);
         }
@@ -407,30 +408,30 @@ while (1) {
 "#;
 
 /// What the Bridge of a `Pair::holding` holds back.
-struct Held(std::path::PathBuf);
+pub(super) struct Held(std::path::PathBuf);
 
 impl Held {
-    fn hold(&self, what: &[&str]) {
+    pub(super) fn hold(&self, what: &[&str]) {
         for what in what {
             std::fs::write(self.0.join(format!("hold-{what}")), "").unwrap();
         }
     }
-    fn release(&self, what: &[&str]) {
+    pub(super) fn release(&self, what: &[&str]) {
         for what in what {
             let _ = std::fs::remove_file(self.0.join(format!("hold-{what}")));
         }
     }
-    /// Waits until a list of projects is held.
+    /// Waits until a list of projects is held, or a file.
     #[track_caller]
-    fn holds_a_listing(&self) {
-        until(|| self.0.join("held-listing").exists());
+    pub(super) fn holds_a(&self, what: &str) {
+        until(|| self.0.join(format!("held-{what}")).exists());
     }
 }
 
 impl Pair {
     /// A window here on a computer there whose Bridge holds back what
     /// `Held` says, and else lets everything through.
-    fn holding() -> (Self, Held) {
+    pub(super) fn holding() -> (Self, Held) {
         let there = Client::new();
         let dir = there.0.join("held");
         std::fs::create_dir(&dir).unwrap();
@@ -650,7 +651,7 @@ fn a_list_of_projects_asked_before_a_new_tab_was_there_does_not_take_it_from_its
     let atlas = pair.there.0.join("Atlas");
     std::fs::create_dir(&atlas).unwrap();
     pair.there.ok(&["projects", "add", atlas.to_str().unwrap()]);
-    held.holds_a_listing();
+    held.holds_a("listing");
     // The new tab's number comes; the Sidebar that shows it does not yet.
     // The window asks for it to be in front once it read the number.
     held.hold(&["sidebar"]);

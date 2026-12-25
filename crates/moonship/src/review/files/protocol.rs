@@ -66,6 +66,16 @@ impl Call {
         self.update = Some((revision, text));
         self
     }
+    /// The same save, over the file as it is by `now`.
+    pub fn over(mut self, now: Key) -> Self {
+        if let Some((revision, _)) = &mut self.update {
+            *revision = now;
+        }
+        if let Some((_, manage::Act::Save { revision, .. })) = &mut self.act {
+            *revision = now;
+        }
+        self
+    }
     pub fn write(&self, w: &mut Writer) {
         match &self.place {
             Place::Terminal(id, folder) => w.u32(*id).bytes(folder),

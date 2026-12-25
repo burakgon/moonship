@@ -236,6 +236,12 @@ pub struct Files {
     call: Call,
     catalog: Option<Arc<Catalog>>,
     pending: Option<Pending>,
+    /// It was moved and not read since: by what revision it can be saved
+    /// where it lies now is not known.
+    moved: bool,
+    /// Where it lay as the save under way was asked for, if it was moved
+    /// since: the answer is of it there.
+    moved_from: Option<String>,
     issue: Option<Issue>,
     check_before_save: bool,
     /// The next look at the disk says nothing when it finds the same.
@@ -358,6 +364,8 @@ impl Files {
             call,
             catalog: None,
             pending: None,
+            moved: false,
+            moved_from: None,
             issue: None,
             check_before_save: false,
             quiet_check: false,
@@ -461,6 +469,7 @@ impl Files {
         previous.outside=self.outside.take();
         previous.on_disk=self.on_disk;
         previous.check_before_save=self.check_before_save;
+        previous.moved = std::mem::take(&mut self.moved);
         previous.shelve();
         Some(previous)
     }
@@ -805,7 +814,18 @@ impl Files {
             seen.pictures = seen.pictures.iter().filter_map(|path| again(path)).collect();
             return;
         }
+        self.moved = true;
+        // A save under way is not let go of: what it wrote would be taken
+        // for words of others. The file is looked at once that is answered.
+        if self.saving() {
+            self.moved_from.get_or_insert(was);
+            return;
+        }
         self.pending = None;
+        self.look(view);
+    }
+    /// Looks at the file on the disk, and says nothing where it is as it was.
+    fn look(&mut self, view: View) {
         self.quiet_check = true;
         self.request(view, Job::Check);
     }
@@ -826,6 +846,7 @@ impl Files {
             return;
         }
         let mut call = self.call.clone();
+        let mut first = None;
         if let Some(c) = &self.catalog {
             // A 0.29 computer is asked by path, as it opens any file of
             // the project.
@@ -850,11 +871,12 @@ impl Files {
                         return;
                     }
                     let path = e.doc.path.clone();
+                    let look = if wide { call.clone().act(c.project, files::Act::Open { path: path.clone() }) } else { call.clone().open(c.project, &path) };
+                    first = (saving && self.moved).then(|| (look.clone(), e.doc.text.clone()));
                     call = match (wide, saving) {
                         (true, true) => call.act(c.project, files::Act::Save { path, revision: e.doc.revision, text: e.field.value.clone() }),
-                        (true, false) => call.act(c.project, files::Act::Open { path }),
-                        (false, true) => call.open(c.project, &path).save(e.doc.revision, e.field.value.clone()),
-                        (false, false) => call.open(c.project, &path),
+                        (false, true) => look.save(e.doc.revision, e.field.value.clone()),
+                        (_, false) => look,
                     };
                 }
             }
@@ -884,10 +906,16 @@ impl Files {
                         call,
                     )
                 };
-                // An older computer lists its files alone.
-                let answer = match whole.map(ask) {
-                    None | Some(Err(Issue::Update)) => ask(call),
-                    Some(answer) => answer,
+                let answer = match (first, whole.map(ask)) {
+                    // A moved file is saved over the words it had here.
+                    (Some((look, had)), _) => match ask(look) {
+                        Ok(Answer::File(now)) if now.text == had => ask(call.over(now.revision)),
+                        Ok(_) => Err(Issue::Conflict),
+                        Err(why) => Err(why),
+                    },
+                    // An older computer lists its files alone.
+                    (None, None | Some(Err(Issue::Update))) => ask(call),
+                    (None, Some(answer)) => answer,
                 };
                 if tx.send(answer).is_ok() {
                     waker.wake()
@@ -1192,6 +1220,7 @@ impl Files {
             };
             if let Some(reply) = reply {
                 self.pending = None;
+                let moved_from = self.moved_from.take();
                 self.pressed = None;
                 self.hover = None;
                 view.request_frame();
@@ -1204,6 +1233,9 @@ impl Files {
                             self.recheck(view);
                         }
                     }
+                    // Moved before it was written: it is saved where it
+                    // lies now. Only what may have been written is not.
+                    Err(why) if moved_from.is_some() && why != Issue::Unknown => self.request(view, job),
                     Err(Issue::Changed) if self.list_again(view, job) => {}
                     // A PDF written in text alone is still seen as a PDF.
                     Ok(Answer::File(d))
@@ -1216,11 +1248,20 @@ impl Files {
                     {
                         self.seeing = Some((loading, false));
                     }
-                    Ok(Answer::File(d)) => {
+                    Ok(Answer::File(mut d)) => {
                         self.relisted = false;
+                        if let Some(e) = self.editor.as_ref().filter(|_| moved_from.as_ref() == Some(&d.path)) {
+                            d.path.clone_from(&e.doc.path);
+                        }
+                        if !matches!(job, Job::Read(..)) {
+                            self.moved = moved_from.is_some();
+                        }
                         let action = self.received(job, d, recent);
                         if !matches!(action, Outcome::Stay) {
                             return action;
+                        }
+                        if moved_from.is_some() {
+                            self.look(view);
                         }
                     }
                     // Of a 0.29 computer, a file that is not text to edit
