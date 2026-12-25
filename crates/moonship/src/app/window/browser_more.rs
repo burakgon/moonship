@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use crate::app::browser_elements::{self, Destination, ElementsCard};
 use crate::app::browser_page::{self, BrowserPage, Facts, Step};
 use crate::app::browser_pane::number_there;
-use crate::app::browser_profiles::{DEFAULT, PRIVATE, Profiles};
+use crate::app::browser_profiles::{DEFAULT, PRIVATE, Profiles, computer_of};
 use crate::app::question::{Question, Tone, Words};
 use crate::app::sidebar::{Button, Opening};
 use crate::app::talk::{Fill, Quote};
@@ -347,7 +347,7 @@ impl Viewer {
     fn profile_in_front(&mut self) -> Option<String> {
         let bar = self.bar.as_ref()?;
         let key = bar.selection()?;
-        if let Some(state) = bar.browsers.state(key).filter(|state| !state.profile.is_empty() && state.profile != PRIVATE) {
+        if let Some(state) = bar.browsers.state(key).filter(|state| !state.profile.is_empty() && state.profile != PRIVATE && computer_of(&state.profile).is_none()) {
             return Some(state.profile.clone());
         }
         let root = bar.workspace_of(key).map(|ws| ws.root.clone());
@@ -361,7 +361,8 @@ impl Viewer {
         if !self.main() {
             return self.have_main(view, false, move |main, view| main.open_browser_page(view, profile, import));
         }
-        if !self.browser_knows(view, "profiles") {
+        let own = self.browser_knows(view, "profiles");
+        if !own && !self.browser_keeps_some() {
             return;
         }
         self.sync_browser_profiles(view);
@@ -373,7 +374,7 @@ impl Viewer {
         self.finding = None;
         self.browser_more.elements = None;
         let profiles = self.browser_profiles();
-        let mut page = BrowserPage::new(profiles, profile.as_deref());
+        let mut page = BrowserPage::new(profiles, own, profile.as_deref());
         let outcome = if import { page.start_import() } else { browser_page::Outcome::Stay };
         self.browser_more.page = Some(page);
         self.pressed = None;
@@ -386,11 +387,15 @@ impl Viewer {
     /// The page in Settings' Browser section: made where it shows, kept in
     /// its place, put away where Settings shows another.
     pub(super) fn tend_browser_in_settings(&mut self, view: View, wanted: bool, place: Option<crate::app::settings_screen::Place>) {
+        // The last computer with a browser may go while Settings is open.
+        self.browser_in_settings();
         match (self.browser_more.page.as_ref().map(|page| page.inside.is_some()), wanted) {
             (None, true) => self.open_browser_page(view, None, false),
             (Some(_), true) => {
-                if let Some(page) = &mut self.browser_more.page {
+                if let Some(mut page) = self.browser_more.page.take() {
                     page.inside = place;
+                    page.settle(self.browser_profiles());
+                    self.browser_more.page = Some(page);
                 }
             }
             (Some(true), false) => {
@@ -406,6 +411,18 @@ impl Viewer {
             }
             _ => {}
         }
+    }
+
+    /// Whether the browser of another computer keeps something here.
+    fn browser_keeps_some(&mut self) -> bool {
+        self.browser_there() && !self.browser_profiles().computers.is_empty()
+    }
+
+    /// Has Settings list the section Browser where it has something to show:
+    /// on a Mac its profiles.
+    pub(super) fn browser_in_settings(&mut self) {
+        let shows = cfg!(target_os = "macos") && self.browser_there() || self.browser_keeps_some();
+        crate::app::settings_screen::BROWSER.store(shows, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether a card of this part is over the window: pages hide under it.
@@ -641,11 +658,20 @@ impl Viewer {
     fn ask_clear(&mut self, view: View, id: String) {
         let name = self.browser_profiles().name(&id);
         let open = self.page_lists().1.iter().find(|(of, _)| *of == id).map_or(0, |(_, n)| *n);
-        let mut lines = vec![(Tone::Lost, format!("Its cookies, storage and cache go: every site signs {name} out."))];
+        let there = computer_of(&id).is_some();
+        let (title, lost) = if there {
+            (format!("Clear the data of {name}’s browser?"), "Its cookies, storage and cache go: every site signs you out there.".to_owned())
+        } else {
+            (format!("Clear the data of {name}?"), format!("Its cookies, storage and cache go: every site signs {name} out."))
+        };
+        let mut lines = vec![(Tone::Lost, lost)];
         if open > 0 {
             lines.push((Tone::Plain, if open == 1 { "Its page stays open, signed out.".to_owned() } else { format!("Its {open} pages stay open, signed out.") }));
         }
-        let question = Question::new(Words { card: "browser-clear", cancel: "cancel", accept: "clear" }, format!("Clear the data of {name}?"), lines, "Clear Data");
+        if there {
+            lines.push((Tone::Plain, format!("Sign-ins of a browser on {name} itself stay.")));
+        }
+        let question = Question::new(Words { card: "browser-clear", cancel: "cancel", accept: "clear" }, title, lines, "Clear Data");
         self.ask(view, Matter::Browser(Asked::Clear(id)), question);
     }
 
@@ -665,8 +691,13 @@ impl Viewer {
     pub(super) fn browser_go_on(&mut self, view: View, asked: Asked) {
         match asked {
             Asked::Clear(id) => {
-                self.browser_profiles().clear(&id);
+                let profiles = self.browser_profiles();
+                match computer_of(&id) {
+                    Some(computer) => profiles.sign_out(computer),
+                    None => profiles.clear(&id),
+                }
                 self.keep_profiles(view);
+                self.sync_computers(view);
                 // Its pages open again in its new folder, as they were.
                 self.with_pages_in(view, &id, Viewer::move_page);
             }
@@ -690,7 +721,7 @@ impl Viewer {
     fn move_page(&mut self, view: View, page: u32, profile: &str) {
         let Ok(number) = self.browser(view, &format!("move {page} {profile}")) else { return };
         let Ok(number) = number.trim().parse::<u32>() else { return };
-        if let Some(bar) = &mut self.bar {
+        if let Some(bar) = self.page_bar(page) {
             bar.browsers.renumber(page, number);
         }
         self.ask_page_state(view, number);

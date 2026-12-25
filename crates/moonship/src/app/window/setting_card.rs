@@ -127,7 +127,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.cancel_drag();
         }
-        crate::app::settings_screen::BROWSER.store(self.browser_there(), std::sync::atomic::Ordering::Relaxed);
+        self.browser_in_settings();
         self.over_settings = None;
         let mut card = SettingsScreen::new();
         card.problems(&self.problems);

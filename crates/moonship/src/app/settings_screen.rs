@@ -373,14 +373,15 @@ const SECTIONS: [(Section, Option<&str>); 14] = [
 ];
 
 /// The sections this computer has: talking only where this Mac can hear,
-/// the browser's profiles only on a Mac. One it has not is absent, not
-/// empty.
+/// Browser where the browser keeps something to look at. One it has not is
+/// absent, not empty.
 fn listed() -> Vec<(Section, Option<&'static str>)> {
     SECTIONS.into_iter().filter(|(section, _)| section.here()).collect()
 }
 
-/// Whether this copy of Moonship has its browser: the window says so as
-/// Settings opens. Without it the Browser section is absent, not empty.
+/// Whether there is something for the section Browser: the profiles of a
+/// Mac's, and on every system what the browser of another computer keeps
+/// here. The window says so as Settings opens.
 pub static BROWSER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// The section shown last, for Settings to open on again.
@@ -480,7 +481,7 @@ impl Section {
     fn here(self) -> bool {
         match self {
             Section::Voice => crate::app::voice::known().possible,
-            Section::Browser => cfg!(target_os = "macos") && BROWSER.load(Ordering::Relaxed),
+            Section::Browser => BROWSER.load(Ordering::Relaxed),
             _ => true,
         }
     }
@@ -545,7 +546,7 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Browser, "Projects", "each profile, under Pages: the projects whose pages open in it", "project pages agent open in"),
     (Row::Browser, "New Private Page", "the private profile, under Pages", "private incognito page window"),
     (Row::Browser, "Import Cookies…", "each profile, under Cookies: from Chrome, Safari or Firefox", "cookies import sign-ins login chrome safari firefox arc brave edge"),
-    (Row::Browser, "Clear Data…", "the head of each profile", "clear data cookies cache storage forget"),
+    (Row::Browser, "Clear Data…", "the head of each profile, and of the browser of another computer", "clear data cookies cache storage forget sign out"),
     (Row::Browser, "Delete Profile…", "the head of each profile", "delete remove profile"),
     (Row::Shortcuts, "Find a command or keys", "the field in the head of the page: a command by its name, or Record Keys for who has them", "find search command record keys who has"),
     (Row::Shortcuts, "Changed", "the tabs at the top: the keys the settings file changed", "changed custom own keybind"),
@@ -672,6 +673,7 @@ impl Row {
             },
             Row::Microphone => "Microphone",
             Row::Tidy => "Tidy the text",
+            Row::Browser if cfg!(not(target_os = "macos")) => "Browsers of other computers",
             Row::Browser => "Profiles and cookies",
             Row::Projects => "Projects and workspaces",
             Row::Computers => "Computers and phones",
@@ -726,6 +728,7 @@ impl Row {
             Row::Hears(_) => "voice speech transcribe transcription model provider whisper openai openrouter groq mistral elevenlabs grok server key api dictation who hears",
             Row::Microphone => "microphone mic input device test level headset",
             Row::Tidy => "tidy clean cleanup filler words punctuation rewrite format model",
+            Row::Browser if cfg!(not(target_os = "macos")) => "browser cookies data sign in out login web",
             Row::Browser => "browser profiles cookies chrome safari firefox sign in login web",
             Row::Projects => "projects workspaces folders branches cleanup worktrees",
             Row::Writer => "writer commit message pull request generate sparkle text agent model",
@@ -793,6 +796,7 @@ impl Row {
             Row::HeardBy => return Some(heard_by::state(&crate::app::voice::known(), &settings.voice).0.unwrap_or_else(|| format!("{HERE_HEARS}, another of your computers, a service by your key, or your own server."))),
             Row::Advanced => return None,
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
+            Row::Browser if cfg!(not(target_os = "macos")) => "What you sign in to there is kept on this computer, for each of them apart.".into(),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
             Row::Writer => "When the message is left empty, or you press the star beside it. By default the workspace's own agent.".into(),
@@ -843,7 +847,9 @@ impl Row {
         if query.len() < 3 {
             return None;
         }
-        INSIDE.iter().filter(|(row, ..)| *row == self).find(|(_, field, _, words)| {
+        // Profiles, and what is imported into them, are a Mac's.
+        let here = |field: &str| self != Row::Browser || cfg!(target_os = "macos") || field == "Clear Data…";
+        INSIDE.iter().filter(|(row, field, ..)| *row == self && here(field)).find(|(_, field, _, words)| {
             let all = format!("{} {words}", folded(field));
             all.contains(&query) || query.split_whitespace().all(|word| all.split(|c: char| !c.is_alphanumeric()).any(|said| said.starts_with(word)))
         }).map(|(_, field, place, _)| (*field, *place))

@@ -2,10 +2,12 @@
 //! profiles of the browser in a list on the left, the chosen one on the
 //! right under a head of its own with Clear Data… and Delete Profile…, and
 //! the import of cookies from the person's own browsers in its place while
-//! that is under way. Drawn, said and pressed here; the window keeps the
-//! profiles, runs what reads other browsers and tells the browser.
+//! that is under way. Under the profiles are the browsers of the other
+//! computers, for what is kept of them here. Drawn, said and pressed here; the
+//! window keeps the profiles, runs what reads other browsers and tells the
+//! browser.
 use super::{
-    browser_profiles::{COLOURS, DEFAULT, LONGEST, MOST, PRIVATE, Profiles},
+    browser_profiles::{COLOURS, DEFAULT, LONGEST, MOST, PRIVATE, Profiles, computer_of},
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
@@ -27,6 +29,8 @@ const HIGH: f64 = 660.;
 const HEAD: f64 = 56.;
 const LIST: f64 = 292.;
 const ROW: f64 = 46.;
+/// The caption over the browsers of other computers.
+const OTHERS: f64 = 34.;
 const SITE: f64 = 34.;
 const LABEL: f64 = 152.;
 /// A profile's tile in the list, and in the head of its detail.
@@ -197,6 +201,8 @@ impl Facts<'_> {
 pub struct BrowserPage {
     /// Where Settings shows it (0.30): its crumb's row is the head.
     pub inside: Option<super::settings_screen::Place>,
+    /// Whether the browser of this computer has profiles.
+    own: bool,
     pub chosen: String,
     name: TextField,
     focus: Option<Spot>,
@@ -217,6 +223,8 @@ pub struct BrowserPage {
 /// Where everything is.
 struct Layout {
     sheet: Rect,
+    /// The caption over the browsers of other computers.
+    others: Option<Rect>,
     /// The page's part of Settings' head, and an import's title in it.
     page_head: page::HeadLaid,
     title: Rect,
@@ -230,6 +238,8 @@ struct Layout {
     words: Vec<(Rect, String, u8)>,
     field: Option<(Spot, Rect)>,
     rows: Rect,
+    /// How far the list scrolls, and an import's sites.
+    rows_most: i32,
     sites: Rect,
     most: i32,
     scale: f64,
@@ -266,16 +276,39 @@ fn wide(style: Style, text: &str, scale: f64) -> i32 {
 }
 
 impl BrowserPage {
-    pub fn new(profiles: &Profiles, chosen: Option<&str>) -> Self {
-        let chosen = chosen.filter(|id| profiles.known(id)).unwrap_or(DEFAULT).to_owned();
-        let mut page = BrowserPage { inside: None, chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0, detail_top: 0, tip: None };
-        page.choose(profiles, &chosen);
+    pub fn new(profiles: &Profiles, own: bool, chosen: Option<&str>) -> Self {
+        let mut page = BrowserPage { inside: None, own, chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0, detail_top: 0, tip: None };
+        if let Some(id) = chosen {
+            page.choose(profiles, id);
+        }
+        page.settle(profiles);
         page
     }
 
-    /// Chooses a profile in the list: its name in the field.
+    /// The rows of the list: the profiles, then the browsers of other
+    /// computers by their names.
+    fn rows(&self, profiles: &Profiles) -> Vec<String> {
+        let mut others: Vec<String> = profiles.computers.iter().map(|computer| format!("@{}", computer.name)).collect();
+        others.sort_by_key(|id| id.to_lowercase());
+        let own = if self.own { profiles.ids() } else { Vec::new() };
+        own.into_iter().chain(others).collect()
+    }
+
+    /// What is chosen went, as a computer that was removed: the first of the
+    /// list comes in its place.
+    pub fn settle(&mut self, profiles: &Profiles) {
+        let rows = self.rows(profiles);
+        if !rows.contains(&self.chosen)
+            && let Some(first) = rows.first()
+        {
+            self.choose(profiles, first);
+        }
+    }
+
+    /// Chooses a row of the list: a profile, its name in the field, or the
+    /// browser of another computer.
     pub fn choose(&mut self, profiles: &Profiles, id: &str) {
-        if !profiles.known(id) {
+        if !self.rows(profiles).iter().any(|row| row == id) {
             return;
         }
         self.chosen = id.to_owned();
@@ -289,7 +322,7 @@ impl BrowserPage {
 
     /// The import, into the profile chosen, from its first step.
     pub fn start_import(&mut self) -> Outcome {
-        if self.chosen == PRIVATE {
+        if self.chosen == PRIVATE || computer_of(&self.chosen).is_some() {
             return Outcome::Stay;
         }
         self.import = Some(Import { profile: self.chosen.clone(), sources: Vec::new(), step: Step::Finding, search: TextField::default(), ticked: BTreeSet::new(), top: 0 });
@@ -354,7 +387,7 @@ impl BrowserPage {
         let at_most = facts.profiles.list.len() >= MOST;
         let tip = at_most_words();
         let buttons = head_buttons(at_most, &tip);
-        let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &page_head(&buttons), scale);
+        let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &page_head(self.jobs(&buttons)), scale);
         for (part, r) in &page_head.spots.parts {
             match part {
                 page::Part::Plain(0) if !at_most => spots.push((Spot::Add, *r)),
@@ -370,14 +403,21 @@ impl BrowserPage {
         let list_w = if sheet.width < px(640.) { px(190.) } else { px(LIST) };
         let list = Rect { width: list_w, ..body };
         let rows = Rect { x: list.x + px(8.), y: list.y + px(8.), width: list.width - px(16.), height: (list.height - px(16.)).max(0) };
-        let ids = facts.profiles.ids();
-        for (at, id) in ids.iter().enumerate() {
-            let r = Rect { y: rows.y + at as i32 * px(ROW) - self.list_top, height: px(ROW), ..rows };
-            spots.push((Spot::Row(id.clone()), r));
+        let ids = self.rows(facts.profiles);
+        let captioned = ids.iter().any(|id| computer_of(id).is_some());
+        let rows_most = (ids.len() as i32 * px(ROW) + if captioned { px(OTHERS) } else { 0 } - rows.height).max(0);
+        let mut others = None;
+        let mut y = rows.y - self.list_top.min(rows_most);
+        for id in &ids {
+            if others.is_none() && computer_of(id).is_some() {
+                others = Some(Rect { x: rows.x + px(9.), y: y + px(12.), width: rows.width - px(18.), height: px(16.) });
+                y += px(OTHERS);
+            }
+            spots.push((Spot::Row(id.clone()), Rect { y, height: px(ROW), ..rows }));
+            y += px(ROW);
         }
-        let most = ((ids.len() as i32) * px(ROW) - rows.height).max(0);
         let detail = Rect { x: list.x + list.width + px(24.), y: body.y + px(18.), width: (body.x + body.width - list.x - list.width - px(48.)).max(0), height: body.height - px(18.) };
-        let mut layout = Layout { sheet, page_head, title, item_tile: None, list, body, spots, words, field: None, rows, sites: Rect::default(), most, scale, detail: Rect { x: detail.x - px(6.), y: body.y + 1, width: sheet.x + sheet.width - detail.x, height: body.height - 2 }, detail_most: 0, head_words: 0..0 };
+        let mut layout = Layout { sheet, others, page_head, title, item_tile: None, list, body, spots, words, field: None, rows, rows_most, sites: Rect::default(), most: 0, scale, detail: Rect { x: detail.x - px(6.), y: body.y + 1, width: sheet.x + sheet.width - detail.x, height: body.height - 2 }, detail_most: 0, head_words: 0..0 };
         match &self.import {
             Some(import) => self.lay_out_import(import, facts, detail, scale, &mut layout),
             None => self.lay_out_profile(facts, detail, scale, &mut layout),
@@ -444,6 +484,32 @@ impl BrowserPage {
             *y += px(28.);
         };
         let label = |layout: &mut Layout, y: i32, text: &str| layout.words.push((Rect { x, y, width: control_x - x - px(8.), height: px(CONTROL) }, text.into(), 0));
+        // The browser of another computer: whose network its pages use, who
+        // uses them, and where its sign-ins are.
+        if let Some(name) = computer_of(id) {
+            let says = |layout: &mut Layout, y: &mut i32, title: &str, text: &str| {
+                label(layout, *y, title);
+                for (n, line) in wrap_in(Style::Entry, text, room, scale).into_iter().enumerate() {
+                    *y += if n == 0 { 0 } else { px(20.) };
+                    layout.words.push((Rect { x: control_x, y: *y, width: room, height: px(CONTROL) }, line, 0));
+                }
+                *y += px(CONTROL + 8.);
+            };
+            caption(layout, &mut y, "Pages");
+            let open = match facts.pages(id) {
+                0 => "None now".to_owned(),
+                1 => "1 page".to_owned(),
+                n => format!("{n} pages"),
+            };
+            says(layout, &mut y, "Open", &open);
+            says(layout, &mut y, "Network", &format!("{name}’s own, with its localhost and its VPN."));
+            says(layout, &mut y, "Used by", &format!("You and {name}’s agents, which reach no other page of yours."));
+            y += px(8.);
+            note(layout, &mut y, format!("Its sign-ins are kept on {} and shared with no profile. They go as you remove {name}.", super::agents::this_place()), 1, 0.);
+            let bottom = layout.body.y + layout.body.height;
+            layout.detail_most = (y + self.detail_top + px(20.) - bottom).max(0);
+            return;
+        }
         // A row's sentence is its control's tip; what is said under a row
         // is what the person needs to see: why a name was not kept, and of
         // the built-in profiles what they are.
@@ -531,6 +597,11 @@ impl BrowserPage {
             Spot::Import => "From Chrome, Safari or Firefox, for the sites you choose.".into(),
             _ => return None,
         })
+    }
+
+    /// The buttons of its head: New Profile, where there are profiles.
+    fn jobs<'a>(&self, buttons: &'a [page::Button<'a>]) -> &'a [page::Button<'a>] {
+        if self.own { buttons } else { &[] }
     }
 
     /// The head's parts lit as the pointer, the press and the keys are.
@@ -741,7 +812,7 @@ impl BrowserPage {
                 {
                     import.top = (import.top - by.round() as i32).clamp(0, layout.most);
                 } else if layout.rows.contains(scroll.x, scroll.y) {
-                    let most = layout.most_rows(facts, scale);
+                    let most = layout.rows_most;
                     self.list_top = (self.list_top - by.round() as i32).clamp(0, most);
                 }
                 Outcome::Stay
@@ -943,7 +1014,7 @@ impl BrowserPage {
             }
             // Up and down the profiles, where no field has the keys.
             0x7e | 0x7d if self.import.is_none() => {
-                let ids = profiles.ids();
+                let ids = self.rows(profiles);
                 let at = ids.iter().position(|id| *id == self.chosen).unwrap_or(0);
                 let next = if key.code == 0x7e { at.saturating_sub(1) } else { (at + 1).min(ids.len().saturating_sub(1)) };
                 if let Some(id) = ids.get(next) {
@@ -1121,7 +1192,7 @@ impl BrowserPage {
         // cookies are imported, into which profile.
         let tip = at_most_words();
         let buttons = head_buttons(profiles.list.len() >= MOST, &tip);
-        page::head(&mut p, &layout.page_head, &page_head(&buttons), self.lit(), theme, &mut |_, _, _| {});
+        page::head(&mut p, &layout.page_head, &page_head(self.jobs(&buttons)), self.lit(), theme, &mut |_, _, _| {});
         if let Some(import) = &self.import {
             p.text(layout.title, &format!("Import Cookies into {}", profiles.name(&import.profile)), Style::Quiet, Align::Start, c.secondary);
         }
@@ -1132,6 +1203,9 @@ impl BrowserPage {
         // The list.
         let edge = p.px(2.);
         p.marks.push(Mark::Clip(Some(Rect { y: layout.rows.y - edge, height: layout.rows.height + 2 * edge, ..layout.rows })));
+        if let Some(r) = layout.others {
+            p.text(r, OTHER_COMPUTERS, Style::Caption, Align::Start, c.tertiary);
+        }
         for (spot, r) in &layout.spots {
             let Spot::Row(id) = spot else { continue };
             let chosen = *id == self.chosen;
@@ -1144,7 +1218,13 @@ impl BrowserPage {
             let text = Rect { x, width: (r.x + r.width - p.px(8.) - x).max(0), ..*r };
             let name = if chosen && self.focus == Some(Spot::Name) { visible(self.name.value.trim()) } else { profiles.name(id) };
             p.text(Rect { y: r.y + p.px(6.), height: p.px(18.), ..text }, &name, Style::Quiet, Align::Start, c.label);
-            let under = if *id == profiles.new_pages {
+            let under = if computer_of(id).is_some() {
+                match facts.pages(id) {
+                    0 => "No page is open".to_owned(),
+                    1 => "1 page is open".to_owned(),
+                    n => format!("{n} pages are open"),
+                }
+            } else if *id == profiles.new_pages {
                 "New pages open here".to_owned()
             } else if id == PRIVATE {
                 "Keeps nothing".to_owned()
@@ -1326,6 +1406,9 @@ impl BrowserPage {
             }),
             None => String::new(),
         });
+        if let Some(r) = layout.others {
+            let _ = writeln!(out, "browser-caption {r} {OTHER_COMPUTERS}");
+        }
         for (spot, r) in &layout.spots {
             let focus = if self.focus.as_ref() == Some(spot) { " focus" } else { "" };
             let _ = writeln!(out, "browser-button {} {r}{focus}", spot.word());
@@ -1357,12 +1440,8 @@ impl BrowserPage {
     }
 }
 
-impl Layout {
-    /// How far the list of profiles scrolls.
-    fn most_rows(&self, facts: &Facts, scale: f64) -> i32 {
-        ((facts.profiles.ids().len() as f64 * ROW * scale).round() as i32 - self.rows.height).max(0)
-    }
-}
+/// What stands over the browsers of other computers in the list.
+const OTHER_COMPUTERS: &str = "Other Computers";
 
 /// Why New Profile is off.
 fn at_most_words() -> String {
@@ -1383,6 +1462,9 @@ fn page_head<'a>(buttons: &'a [page::Button<'a>]) -> page::Head<'a> {
 /// list says it, with where new pages open and its projects.
 fn item_line(facts: &Facts, id: &str) -> String {
     let profiles = facts.profiles;
+    if computer_of(id).is_some() {
+        return "Another computer".to_owned();
+    }
     let mut line = if profiles.find(id).is_some() {
         "Its own cookies".to_owned()
     } else if id == PRIVATE {
@@ -1456,7 +1538,8 @@ fn draw_button(p: &mut Paint<'_, '_>, r: Rect, text: &str, look: Look, over: boo
 }
 
 /// A profile's tile: its colour and first letter, the globe of Default,
-/// the glasses of Private.
+/// the glasses of Private, and of another computer's browser what stands for
+/// a computer.
 fn draw_tile(p: &mut Paint<'_, '_>, tile: Rect, profiles: &Profiles, id: &str, theme: &Theme) {
     let c = &theme.chrome;
     let radius = f64::from(tile.width) / p.scale * 0.27;
@@ -1469,7 +1552,11 @@ fn draw_tile(p: &mut Paint<'_, '_>, tile: Rect, profiles: &Profiles, id: &str, t
         }
         None => {
             p.fill(tile, radius, c.tile);
-            let icon = if id == PRIVATE { Icon::Private } else { Icon::Browser };
+            let icon = match id {
+                PRIVATE => Icon::Private,
+                id if computer_of(id).is_some() => Icon::Computers,
+                _ => Icon::Browser,
+            };
             p.sized(tile, icon, if tile.width > p.px(34.) { 20. } else { 16. }, c.secondary);
         }
     }
@@ -1491,7 +1578,7 @@ mod tests {
         let projects = [("/p/orbit".to_owned(), "orbit".to_owned())];
         let facts = Facts { profiles: &profiles, computer: "local", projects: &projects, pages: &[], imports: true };
         for chosen in [work.as_str(), DEFAULT, PRIVATE] {
-            let mut page = BrowserPage::new(&profiles, Some(chosen));
+            let mut page = BrowserPage::new(&profiles, true, Some(chosen));
             for scale in [1., 2.] {
                 for (width, height) in [(1360., 850.), (1100., 760.), (700., 600.), (480., 600.)] {
                     let size = ((width * scale) as usize, (height * scale) as usize);
@@ -1541,14 +1628,67 @@ mod tests {
         let kept = Profiles::read(&profiles.text());
         let facts = Facts { profiles: &kept, computer: "local", projects: &[], pages: &[], imports: true };
         let size = (1360, 850);
-        let jobs = |chosen: &str| BrowserPage::new(&kept, Some(chosen)).row_jobs(&facts, size, 1.).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        let jobs = |chosen: &str| BrowserPage::new(&kept, true, Some(chosen)).row_jobs(&facts, size, 1.).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
         assert_eq!(jobs(&work), ["Import Cookies…", "Clear Data…", "Delete Profile…"]);
         assert_eq!(jobs(DEFAULT), ["Import Cookies…", "Clear Data…"]);
         assert_eq!(jobs(PRIVATE), ["New Private Page"]);
-        let mut page = BrowserPage::new(&kept, Some(DEFAULT));
+        let mut page = BrowserPage::new(&kept, true, Some(DEFAULT));
         assert_eq!(page.row_chosen(Spot::Clear, &mut profiles, &facts, size, 1.), Outcome::Clear(DEFAULT.into()));
         // The one that is built in is not deleted.
         assert_eq!(page.row_chosen(Spot::Delete, &mut profiles, &facts, size, 1.), Outcome::Stay);
+    }
+
+    #[test]
+    fn the_browsers_of_other_computers_stand_under_the_profiles_and_only_their_data_is_cleared() {
+        let mut profiles = Profiles::read("");
+        let work = profiles.add("Work").unwrap();
+        for name in ["studio", "Attic PC"] {
+            profiles.computer(name);
+        }
+        let mut kept = Profiles::read(&profiles.text());
+        let pages = [("@studio".to_owned(), 2)];
+        let facts = Facts { profiles: &profiles, computer: "local", projects: &[], pages: &pages, imports: true };
+        for (own, chosen, listed) in [(true, "@studio", vec![DEFAULT, PRIVATE, &work, "@Attic PC", "@studio"]), (false, "@Attic PC", vec!["@Attic PC", "@studio"])] {
+            // One of no such computer: the first of the list.
+            let mut page = BrowserPage::new(&profiles, own, Some("@nobody"));
+            assert_eq!(page.chosen, listed[0]);
+            page.choose(&profiles, chosen);
+            for (width, height, scale) in [(1360., 850., 1.), (1100., 760., 2.), (700., 600., 1.), (480., 600., 2.)] {
+                let size = ((width * scale) as usize, (height * scale) as usize);
+                let place = Place::of(Section::Browser, size, scale);
+                page.inside = Some(place);
+                let layout = page.lay_out(&facts, size, scale);
+                let said = format!("{chosen} {width}×{height}@{scale}");
+                let rows: Vec<(String, Rect)> = layout.spots.iter().filter_map(|(spot, r)| if let Spot::Row(id) = spot { Some((id.clone(), *r)) } else { None }).collect();
+                assert!(rows.iter().map(|(id, _)| id.as_str()).eq(listed.iter().copied()), "{said}: {rows:?}");
+                // What they are stands over the first of them.
+                let caption = layout.others.unwrap();
+                assert!(rows.iter().all(|(id, r)| apart(r, &caption) && (r.y > caption.y) == id.starts_with('@')), "{said}: {caption:?} {rows:?}");
+                // Nothing of a profile's: no name to change, no import, and
+                // where this computer has no profiles no New Profile.
+                let others: Vec<Spot> = layout.spots.iter().map(|(spot, _)| spot.clone()).filter(|spot| !matches!(spot, Spot::Row(_) | Spot::Add | Spot::HeadMore)).collect();
+                assert_eq!(others, [Spot::Clear], "{said}");
+                assert_eq!(layout.rect(&Spot::Add).or_else(|| layout.rect(&Spot::HeadMore)).is_some(), own, "{said}");
+                // Its words stay within their column.
+                for (r, text, _) in &layout.words {
+                    assert!(r.x + r.width <= layout.sheet.x + layout.sheet.width, "{said}: {text} {r:?}");
+                }
+            }
+            let size = (1360, 850);
+            assert_eq!(page.row_jobs(&facts, size, 1.).into_iter().map(|(words, _)| words).collect::<Vec<_>>(), ["Clear Data…"]);
+            assert_eq!(page.row_chosen(Spot::Clear, &mut kept, &facts, size, 1.), Outcome::Clear(chosen.into()));
+            assert_eq!(page.start_import(), Outcome::Stay);
+        }
+        let page = BrowserPage::new(&profiles, true, Some("@studio"));
+        // One line after another, wherever these letters end each.
+        let said = page.describe(&facts, (2720, 1700), 2.);
+        let told = said.lines().filter_map(|line| line.strip_prefix("browser-says ")?.splitn(6, ' ').nth(5)).collect::<Vec<_>>().join(" ");
+        assert!(told.contains(" 2 pages ") && told.contains("studio’s own, with its localhost and its VPN."), "{said}");
+        // It is removed while the page shows it.
+        let mut page = page;
+        profiles.forget_computer("studio");
+        page.settle(&profiles);
+        assert_eq!(page.chosen, DEFAULT);
     }
 
     #[test]
@@ -1556,7 +1696,7 @@ mod tests {
         let mut profiles = Profiles::read("");
         let (work, _) = (profiles.add("Work").unwrap(), profiles.add("Home").unwrap());
         let mut left = |typed: &str, focus: Option<Spot>| {
-            let mut page = BrowserPage::new(&profiles, Some(&work));
+            let mut page = BrowserPage::new(&profiles, true, Some(&work));
             (page.name, page.focus) = (TextField::new(typed.into(), false), focus);
             (page.leave(&mut profiles), profiles.name(&work))
         };
@@ -1575,7 +1715,7 @@ mod tests {
         assert_eq!(item_line(&facts, &work), "Its own cookies");
         assert_eq!(item_line(&facts, DEFAULT), "Built in · New pages open here");
         assert_eq!(item_line(&facts, PRIVATE), "Keeps nothing");
-        let page = BrowserPage::new(&profiles, Some(&work));
+        let page = BrowserPage::new(&profiles, true, Some(&work));
         assert_eq!(page.tip(&Spot::NewPages).as_deref(), Some("Unless their project names another profile."));
         let said = page.describe(&facts, (2720, 1700), 2.);
         assert!(!said.contains("Unless their project names another profile."), "{said}");
