@@ -260,6 +260,8 @@ fn an_answer_from_elsewhere_leaves_the_notes_in_the_field() {
     app.click("talk-plan-line 7-7");
     see(&mut app, "\nplan body ");
     app.ask("commit Not the bodies.");
+    // The note has the words before the answer comes, and not the field.
+    see(&mut app, "\nplan save ");
     host.ok(&["chat", "answer", &id, "i3", "allow"]);
     until(|| composer(&mut app).contains("Not the bodies."));
     let written = composer(&mut app).replace('⏎', "\n");

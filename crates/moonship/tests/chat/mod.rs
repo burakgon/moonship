@@ -278,7 +278,7 @@ impl Client {
             Err(_) => panic!("the chat ended the connection"),
         };
         if std::env::var_os("CHAT_TRACE").is_some() {
-            eprintln!("<< {}", &line[..line.len().min(200)]);
+            eprintln!("<< {}", &line[..line.floor_char_boundary(400)]);
         }
         // One line tells of several where they came at once.
         for told in line.split(r#"{"id":""#).skip(1).filter(|told| told.contains(r#""kind":"user""#)) {

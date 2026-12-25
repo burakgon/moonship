@@ -281,7 +281,7 @@ impl<'a> Claude<'a> {
         self.does("box", "boxed");
         self.says("the first words");
         self.does("status idle", "told");
-        until("its Status", || wanted(state(self.ms, &self.id)[0] == "idle", || self.ms.ok(&["status"])));
+        until("its Status and its name", || wanted(state(self.ms, &self.id)[..2] == ["idle", "claude-code"], || self.ms.ok(&["status"])));
     }
 
     fn types(&self, words: &str) {
