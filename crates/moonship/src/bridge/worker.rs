@@ -574,6 +574,10 @@ impl Destination {
     }
 }
 
+/// What ssh says, over its last line, of a computer that shows another host
+/// key than the one known of it.
+const CHANGED: &str = "REMOTE HOST IDENTIFICATION HAS CHANGED";
+
 // Consume stderr concurrently so that an SSH diagnostic cannot block the
 // transport. Keep the bounded tail in memory, including host key failures.
 // The Moonship there says its version here before it serves.
@@ -593,14 +597,12 @@ fn diagnostic(mut pipe: impl Read, told: impl Fn(Version)) -> String {
             told(version);
         }
     }
-    String::from_utf8_lossy(&last)
-        .lines()
-        .rfind(|line| version(line).is_none())
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(220)
-        .collect()
+    let last = String::from_utf8_lossy(&last);
+    // Its last line is the same for a key that changed as for one that is
+    // not known yet, which a person takes for the harmless one.
+    let changed = if last.contains(CHANGED) { format!("{CHANGED}. ") } else { String::new() };
+    let said = last.lines().rfind(|line| version(line).is_none()).unwrap_or_default();
+    changed.chars().chain(said.chars().filter(|c| !c.is_control()).take(220)).collect()
 }
 
 /// What the other side runs to serve a Bridge. The only user-controlled
@@ -709,7 +711,7 @@ impl Ssh {
             let kind = if [
                 "Host key verification failed",
                 "Permission denied",
-                "REMOTE HOST IDENTIFICATION HAS CHANGED",
+                CHANGED,
                 "no matching host key type",
                 "Too many authentication failures",
             ]
@@ -1018,6 +1020,15 @@ mod tests {
         // Away again, it has its time anew.
         assert!(!at(9_000, "offline") && !at(10_900, "offline") && at(11_000, "offline"));
         assert!(at(12_000, "restarted"));
+    }
+
+    #[test]
+    fn a_host_key_that_changed_is_told_from_one_that_is_not_known() {
+        let said = |ssh: &str| diagnostic(ssh.as_bytes(), |_| {});
+        assert_eq!(said("No ED25519 host key is known for studio and you have requested strict checking.\r\nHost key verification failed.\r\n"), "Host key verification failed.");
+        let line = "@".repeat(59);
+        let changed = format!("{line}\r\n@    WARNING: {CHANGED}!     @\r\n{line}\r\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\r\nHost key verification failed.\r\n");
+        assert_eq!(said(&changed), format!("{CHANGED}. Host key verification failed."));
     }
 
     #[test]

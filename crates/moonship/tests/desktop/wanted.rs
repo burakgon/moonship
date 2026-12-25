@@ -225,8 +225,7 @@ fn a_computer_that_shows_another_key_waits_for_the_person_and_says_so() {
     lab.kill(None);
     until(|| lab.dialed("studio") == 2);
     app.ask("computers");
-    says(&mut app, "computers-row studio", "failed | studio | ");
-    assert!(line(&mut app, "computers-row studio").contains(" key "), "{}", app.scene());
+    says(&mut app, "computers-row studio", "failed | studio | Its host key changed. Check ~/.ssh/known_hosts, then try again.");
     lab.dials_no_more("studio");
     drop(app);
     let mut app = lab.window();

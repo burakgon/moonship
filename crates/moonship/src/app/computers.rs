@@ -1950,6 +1950,10 @@ mod tests {
         assert_eq!(plain(silent, "dev@studio.local --port 22"), "studio.local did not answer. Is it on, and can you reach it with ssh?");
         let missing = "SSH ended before the remote Moonship answered. sh: 1: /opt/moonship: not found";
         assert_eq!(plain(missing, "dev@box"), "Moonship is not installed on box. Install it there, then try again.");
+        let unknown = "SSH ended before the remote Moonship answered. Host key verification failed.";
+        assert_eq!(plain(unknown, "dev@box"), "Its host key is not known here. Run ssh dev@box once in a Terminal, then try again.");
+        let changed = "SSH ended before the remote Moonship answered. REMOTE HOST IDENTIFICATION HAS CHANGED. Host key verification failed.";
+        assert_eq!(plain(changed, "dev@box"), "Its host key changed. Check ~/.ssh/known_hosts, then try again.");
         let odd = "studio unavailable. offline something new happened.";
         assert_eq!(plain(odd, "dev@studio"), "Something new happened. Try again.");
         let left = "studio unavailable. offline the login it was connected in has ended";
