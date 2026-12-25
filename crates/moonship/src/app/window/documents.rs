@@ -688,11 +688,7 @@ impl Viewer {
                 i += 1;
                 continue;
             }
-            let saves = file.saving();
-            let (key, (outcome, mut trouble)) = (file.tab, file.hear(view, &mut self.recent_files));
-            if out && let Some(words) = file.waits_out() {
-                trouble = saves.then_some(words);
-            }
+            let (key, (outcome, trouble)) = (file.tab, file.hear(view, &mut self.recent_files, out));
             let saved = std::mem::take(&mut file.saved).then(|| (file.connection.clone(), file.stand()));
             let asks = file.asks();
             if let Some((connection, at)) = saved {

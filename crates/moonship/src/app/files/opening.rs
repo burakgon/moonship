@@ -416,8 +416,14 @@ mod tests {
         assert_eq!((files.waits_out(), files.issue, files.pending.is_none()), (None, None, true));
         files.editor.as_mut().unwrap().field.value.push_str("three\n");
         files.issue = Some(Issue::Changed);
-        assert_eq!(files.waits_out().as_deref(), Some("draw.rs is not saved. Its repository was taken out of the project."));
         assert_eq!((files.waits_out(), files.issue), (None, None));
+        // Of a save that came too late, or whose answer was lost, it is said
+        // once, whatever the file was asked for since.
+        for (lost, words) in [(false, "is not"), (true, "may not be")] {
+            (files.untold, files.check_before_save) = (true, lost);
+            let words = format!("draw.rs {words} saved. Its repository was taken out of the project.");
+            assert_eq!((files.waits_out(), files.waits_out()), (Some(words), None));
+        }
         // Any other trouble is the file's own.
         files.issue = Some(Issue::Access);
         assert_eq!((files.waits_out(), files.issue), (None, Some(Issue::Access)));

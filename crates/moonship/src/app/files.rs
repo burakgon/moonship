@@ -249,6 +249,9 @@ pub struct Files {
     /// The picture beside the one in front that was asked for and cut off so.
     beside: Option<String>,
     check_before_save: bool,
+    /// What was to be saved is not, as far as is known, and only the file
+    /// itself tells so. It may go from sight before anybody read that.
+    untold: bool,
     /// The next look at the disk says nothing when it finds the same.
     quiet_check: bool,
     /// The next look at the disk goes to the conflict it finds.
@@ -375,6 +378,7 @@ impl Files {
             retry: Retry::default(),
             beside: None,
             check_before_save: false,
+            untold: false,
             quiet_check: false,
             seeks_conflict: false,
             relisted: false,
@@ -476,6 +480,7 @@ impl Files {
         previous.outside=self.outside.take();
         previous.on_disk=self.on_disk;
         previous.check_before_save=self.check_before_save;
+        previous.untold = std::mem::take(&mut self.untold);
         previous.moved = std::mem::take(&mut self.moved);
         previous.shelve();
         Some(previous)
@@ -513,10 +518,13 @@ impl Files {
     }
     /// Hears what came for it behind its tab, and what there is to say of
     /// words that could not be saved: of a conflict once the file is there
-    /// as it is on disk.
-    pub fn hear(&mut self, view: View, recent: &mut Recent) -> (Outcome, Option<String>) {
+    /// as it is on disk. `out`: it waits for its repository.
+    pub fn hear(&mut self, view: View, recent: &mut Recent, out: bool) -> (Outcome, Option<String>) {
         let outcome = self.wake(view, recent);
-        (outcome, self.not_saved().filter(|_| !self.listens()))
+        let words = if out { self.waits_out() } else { None };
+        let words = words.or_else(|| self.not_saved().filter(|_| !self.listens()));
+        self.untold &= words.is_none();
+        (outcome, words)
     }
     fn not_saved(&self) -> Option<String> {
         let path = self.editor_path().filter(|_| self.dirty())?;
@@ -535,14 +543,16 @@ impl Files {
     }
     /// It waits for its repository, which was taken out of its project: that
     /// nothing could be read or saved there meanwhile is no fault of the file
-    /// any more once that is back. What there is to say of a save that came
-    /// too late.
+    /// any more once that is back. What there is to say, once, of a save that
+    /// came too late or whose answer was lost: nothing in sight tells of it.
     pub fn waits_out(&mut self) -> Option<String> {
         // Nor is it one that its project's list was asked for just then.
         self.pending.take_if(|work| work.job == Job::Catalog && self.opening.is_none());
-        self.issue.take_if(|issue| *issue == Issue::Changed)?;
-        let path = self.editor_path().filter(|_| self.dirty())?;
-        Some(format!("{} is not saved. Its repository was taken out of the project.", path.rsplit('/').next().unwrap_or(path)))
+        self.issue.take_if(|issue| *issue == Issue::Changed);
+        let untold = std::mem::take(&mut self.untold);
+        let path = self.editor_path().filter(|_| untold && self.dirty())?;
+        let saved = if self.check_before_save { "may not be" } else { "is not" };
+        Some(format!("{} {saved} saved. Its repository was taken out of the project.", path.rsplit('/').next().unwrap_or(path)))
     }
     /// A look for changes on disk, which nobody waits for.
     fn checking(&self) -> bool {
@@ -886,6 +896,8 @@ impl Files {
             return;
         }
         if matches!(job, Job::Save(_)) && self.check_before_save {
+            // Who pressed it hears what came of that.
+            (self.quiet_check, self.untold) = (false, true);
             self.request(view, Job::Check);
             return;
         }
@@ -893,7 +905,7 @@ impl Files {
         self.beside = None;
         if !self.attached || self.folder.is_empty() {
             if matches!(job, Job::Save(_)) {
-                self.issue = Some(Issue::Changed);
+                (self.issue, self.untold) = (Some(Issue::Changed), true);
             } else {
                 self.stands_no_more();
             }
@@ -1152,7 +1164,7 @@ impl Files {
                 return Outcome::Opened(previous,line);
             }
             Job::Save(next) => {
-                self.saved = true;
+                (self.saved, self.untold) = (true, false);
                 if let Some(e) = &mut self.editor {
                     if e.doc.path != d.path {
                         self.issue = Some(Issue::Unknown);
@@ -1179,6 +1191,7 @@ impl Files {
                 };
                 if e.field.value == d.text || e.doc.text == d.text {
                     e.doc = d;
+                    self.untold &= e.dirty();
                     let said = if e.dirty() { "Your changes are still here." } else { "Up to date" };
                     if !std::mem::take(&mut self.quiet_check) {
                         self.say(said);
@@ -1340,6 +1353,7 @@ impl Files {
                         self.issue = Some(err);
                         self.seeks_conflict = false;
                         if matches!(job, Job::Save(_)) {
+                            self.untold = true;
                             self.check_before_save =
                                 matches!(err, Issue::Unknown | Issue::Conflict);
                             // Changed on disk: both are shown at once.
@@ -1497,7 +1511,7 @@ impl Files {
         }
         self.notice = None;
         if self.check_before_save && a == Save {
-            self.request(view, Job::Check);
+            self.request(view, Job::Save(None));
             return Outcome::Stay;
         }
         match a {

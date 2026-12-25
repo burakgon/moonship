@@ -1799,6 +1799,17 @@ fn a_reply_on_a_repository_that_is_out_holds_a_restart_up_and_a_quit_asks() {
 /// back: the file has its words, and nothing is wrong with it.
 #[test]
 fn a_file_of_a_repository_that_goes_while_it_is_saved_is_back_as_it_was_typed() {
+    it_goes_while_it_is_saved(false);
+}
+
+/// The same where the line broke the save off: whether that was made is not
+/// known then, and is not passed over as the file goes from sight.
+#[test]
+fn a_file_of_a_repository_that_goes_while_its_save_is_lost_is_said_to_be_maybe_not_saved() {
+    it_goes_while_it_is_saved(true);
+}
+
+fn it_goes_while_it_is_saved(lost: bool) {
     let pair = Pair::new();
     let there = &pair.there;
     let [web, server] = ["web", "server"].map(|name| {
@@ -1825,12 +1836,29 @@ fn a_file_of_a_repository_that_goes_while_it_is_saved_is_back_as_it_was_typed() 
     app.ask("commit and more");
     until(|| app.scene().lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" true")));
     let typed = super::along::text(&mut app);
+    let lines = || std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().count();
+    let before = lines();
     let slow = pause_bridge(&pair);
     app.ask("key down 1 100000 73 73 53");
     see(&mut app, "\nfiles-busy");
     server_is("remove");
+    // A line that says nothing for some seconds is given up. Where that was
+    // before the repository went, the file may have been looked at on a new
+    // one, and seen not to be saved.
+    let early = lines() > before;
+    until(|| !lost || lines() > before);
     drop(slow);
-    until(|| closing::toasts(&mut app).iter().any(|words| words == "notes.txt is not saved. Its repository was taken out of the project."));
+    let mut said = None;
+    until(|| {
+        said = closing::toasts(&mut app).into_iter().find(|words| words.starts_with("notes.txt "));
+        said.is_some()
+    });
+    let unsure = said.as_deref() == Some("notes.txt may not be saved. Its repository was taken out of the project.");
+    if unsure {
+        assert!(lines() > before, "the line was not lost");
+    } else {
+        assert_eq!((said.as_deref(), lost && !early), (Some("notes.txt is not saved. Its repository was taken out of the project."), false));
+    }
     until(|| labels(&mut app).is_empty());
     assert_eq!(std::fs::read_to_string(server.join("notes.txt")).unwrap(), "new\n");
     server_is("add");
@@ -1839,11 +1867,20 @@ fn a_file_of_a_repository_that_goes_while_it_is_saved_is_back_as_it_was_typed() 
     see(&mut app, "\nfiles-lines ");
     assert_eq!(super::along::text(&mut app), typed);
     std::thread::sleep(std::time::Duration::from_millis(400));
+    // It can be saved again once it has been looked at.
+    see(&mut app, "\nfile save ");
     let scene = app.scene();
-    assert!(!scene.contains("\nfiles-error ") && scene.contains("\nfile save "), "{scene}");
-    // And it can be saved.
+    let wrong: Vec<&str> = scene.lines().filter(|line| line.starts_with("files-error ")).collect();
+    assert!(wrong.is_empty() || unsure && wrong == ["files-error Unknown"], "{scene}");
+    // And it can be saved. Of one that was lost the first press may look at
+    // the file, and says so.
+    let saved = || std::fs::read_to_string(server.join("notes.txt")).unwrap().contains("and more");
     app.click("file save");
-    until(|| std::fs::read_to_string(server.join("notes.txt")).unwrap().contains("and more"));
+    until(|| saved() || unsure && app.scene().contains("\nfiles-notice Your changes are still here.\n"));
+    if !saved() {
+        app.click("file save");
+    }
+    until(saved);
 }
 
 /// A repository that was taken out can be a project by itself: a file of it
