@@ -128,6 +128,9 @@ pub(in super::super) struct Opening {
     /// A run was closed for it: where the focus went with that is nobody's
     /// choice.
     closed: bool,
+    /// Its Terminal was in the list. Where that is there no more, it was
+    /// closed before it took anything.
+    listed: bool,
     /// Where Search found what was said in the conversation it opens: its
     /// find bar opens there once it is in front, unless something was typed
     /// for it by then.
@@ -162,6 +165,7 @@ impl Opening {
             into: None,
             instead_of: None,
             closed: false,
+            listed: false,
             place: None,
         }
     }
@@ -1233,19 +1237,31 @@ impl Viewer {
                 }
             },
         };
-        // Its program is over already, as an action's that fails at once:
-        // nothing is waited for, and nothing takes what was typed.
-        if self.panes.get(self.focused).is_some_and(|p| p.id == target && lock(&p.live).over()) {
+        // Its program is over already, as an action's that fails at once, or
+        // its tab was closed before it came: nothing is waited for, and
+        // nothing takes what was typed. What is typed next is for the
+        // Terminal in front.
+        // While its computer is away there is no list to say either.
+        let there = self.bar.as_ref().map(|bar| bar.has_terminal(target) && !bar.closes(target));
+        let over = if self.panes.get(self.focused).is_some_and(|p| p.id == target && lock(&p.live).over()) {
+            Some("Program ended · input discarded")
+        } else if job.listed && there == Some(false) {
+            Some("Terminal closed · input discarded")
+        } else {
+            None
+        };
+        if let Some(why) = over {
             let nothing = job.loses_nothing();
             let job = self.aside(view, job);
             if nothing {
                 view.request_frame();
             } else {
-                let says = job.not_sent(view, "Program ended · input discarded");
+                let says = job.not_sent(view, why);
                 self.opening_failed(view, &says);
             }
             return;
         }
+        job.listed |= there == Some(true);
         if self
             .panes
             .get(self.focused)

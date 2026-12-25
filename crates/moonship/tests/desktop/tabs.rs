@@ -344,16 +344,18 @@ fn a_narrow_window_still_opens_another_tab_and_leads_to_the_list() {
 
 /// Reads what comes back over a Bridge and holds some of it while a file in
 /// `DIR` says so, as a slow connection would: `hold-answers` what is
-/// answered to requests, `hold-listing` the lists of projects, `hold-sidebar`
-/// the Sidebar and what it tells of Terminals. What one channel says keeps
-/// its order; what is held goes on, in order, once its file is gone. A list
-/// held leaves `held-listing` behind.
+/// answered to requests and the screens of Terminals, `hold-screen` these
+/// alone, `hold-listing` the lists of projects, `hold-sidebar` the Sidebar
+/// and what it tells of Terminals. What one channel says keeps its order;
+/// what is held goes on, in order, once its file is gone. A list held leaves
+/// `held-listing` behind.
 const HOLDING: &str = r#"
 use strict; my $dir = shift; binmode STDIN; binmode STDOUT;
 my ($in, $greeting, @held, %kind, %head, %left, %first) = ("", 36);
 sub put { my $data = shift; while (length $data) { my $n = syswrite(STDOUT, $data); defined $n or exit; substr($data, 0, $n) = "" } }
-sub holds { -e "$dir/hold-$_[0]" }
-# Which channels carry the Sidebar: those whose replies 13 and 14 come.
+sub holds { my $what = shift; -e "$dir/hold-$what" || $what eq "screen" && -e "$dir/hold-answers" }
+# Which channels carry the Sidebar: those whose replies 13 and 14 come; and
+# a Terminal's screen: reply 8.
 sub follow {
     my ($c, $data) = @_; my $i = 0;
     while ($i < length $data) {
@@ -362,7 +364,7 @@ sub follow {
             if (length $head{$c} == 4) { $left{$c} = unpack "V", $head{$c}; $head{$c} = ""; $first{$c} = 1 }
             next;
         }
-        if ($first{$c}) { my $tag = ord substr($data, $i, 1); $kind{$c} = "sidebar" if $tag == 13 || $tag == 14; $first{$c} = 0 }
+        if ($first{$c}) { my $tag = ord substr($data, $i, 1); $kind{$c} = "sidebar" if $tag == 13 || $tag == 14; $kind{$c} = "screen" if $tag == 8; $first{$c} = 0 }
         my $k = $left{$c}; $k = length($data) - $i if $k > length($data) - $i;
         $i += $k; $left{$c} -= $k;
     }
@@ -549,6 +551,32 @@ fn a_new_tab_left_for_another_says_that_words_were_lost_only_where_some_were_typ
         });
         assert_eq!(app.scene().contains("\nopening failed "), typed, "{}", app.scene());
         assert!(!["1", "2", "3"].iter().any(|id| pair.there.ok(&["read", id]).contains("lost")));
+    }
+}
+
+/// Closed before its screen came, by its button or on another computer: what
+/// is typed next was kept for it, for a quarter of a minute, and then lost.
+#[test]
+fn what_is_typed_after_a_new_tab_closed_before_it_came_is_for_the_terminal_in_front() {
+    for here in [true, false] {
+        let (pair, held) = Pair::holding();
+        terminal_in(&pair.there, "Orbit", "Editor");
+        let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+        app.ask("resize 1340 800");
+        until(|| panes(&mut app) == ["1"] && app.scene().contains("\nprojects-ready\n"));
+        held.hold(&["screen"]);
+        app.ask("new-terminal");
+        until(|| panes(&mut app) == ["2"]);
+        if here {
+            app.click("button 2.close");
+        } else {
+            pair.there.ok(&["close", "2"]);
+        }
+        until(|| panes(&mut app) == ["1"]);
+        held.release(&["screen"]);
+        app.ask("commit typed-on");
+        until(|| pair.there.ok(&["read", "1"]).contains("typed-on"));
+        assert!(!app.scene().contains("\nopening "), "{}", app.scene());
     }
 }
 
