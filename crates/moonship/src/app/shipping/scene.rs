@@ -389,7 +389,7 @@ impl Shipping {
             longest: None,
         };
         let area = look.area;
-        let _ = writeln!(d.words, "ship panel {area}");
+        let _ = writeln!(d.words, "ship panel {area}{}", if self.takes_press() { "" } else { " rests" });
         let Some(work) = self.work() else { return scene };
         if let Some(several) = self.several() {
             let under = self.scene_of(&mut d, look, several, work);

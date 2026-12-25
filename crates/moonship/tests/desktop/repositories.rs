@@ -103,11 +103,18 @@ impl Both {
         }
     }
 
+    /// Waits until the button takes a press: not before what it names was
+    /// drawn, nor for half a second after it was another repository's.
+    #[track_caller]
+    fn takes_a_press(&mut self) {
+        until(|| self.app.scene().lines().any(|line| line.starts_with("ship panel ") && !line.ends_with(" rests")));
+    }
+
     /// Presses the button once it says this, and has said so for a moment.
     #[track_caller]
     fn press(&mut self, says: &str) {
         self.says(&format!("next {says}"));
-        std::thread::sleep(std::time::Duration::from_millis(600));
+        self.takes_a_press();
         self.says(&format!("next {says}"));
         self.app.click("ship next");
     }
@@ -170,7 +177,7 @@ impl Both {
     /// Chooses a row of the menu under the button, once that takes a press.
     #[track_caller]
     fn choose(&mut self, row: &str) {
-        std::thread::sleep(std::time::Duration::from_millis(600));
+        self.takes_a_press();
         self.app.menu_from("ship more");
         self.app.choose(row);
     }
@@ -179,7 +186,7 @@ impl Both {
     #[track_caller]
     fn allow(&mut self, name: &str) {
         see(&mut self.app, "\nship allow ");
-        std::thread::sleep(std::time::Duration::from_millis(600));
+        self.takes_a_press();
         self.app.click("ship allow");
         see(&mut self.app, "\nship question ");
         self.app.click("ship confirm");
@@ -246,7 +253,7 @@ impl Both {
     fn words_in_server(mut self) -> (Self, String) {
         self.is_chosen("server");
         self.write_message("Keep the login");
-        std::thread::sleep(std::time::Duration::from_millis(600));
+        self.takes_a_press();
         self.app.click("ship pull");
         see(&mut self.app, "\npr tab-conversation ");
         self.app.click("pr tab-conversation");
@@ -642,7 +649,7 @@ fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
     both.app.click("ship-repository 1");
     see(&mut both.app, "\nship allow ");
     // As the button, it takes no press just as its name is another.
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    both.takes_a_press();
     // What would run is shown first, and the yes is to that one.
     both.app.click("ship allow");
     see(&mut both.app, "\nship question ");
@@ -657,7 +664,7 @@ fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
     both.app.click("ship-box 0.0");
     both.says("next Commit 1 File in web");
     both.write_message("Two of a kind");
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    both.takes_a_press();
     let menu = both.app.menu_from("ship more");
     assert_eq!(menu.last().map(String::as_str), Some("Commit 3 Files in web and server"), "{menu:?}");
     both.app.choose("Commit 3 Files in web and server");
@@ -766,7 +773,7 @@ fn a_commit_in_both_writes_for_the_one_that_is_looked_at_in_its_turn() {
     both.says("busy Committing…");
     both.app.click("ship-repository 1");
     both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    both.takes_a_press();
     if both.app.scene().contains("\nship write ") {
         both.app.click("ship write");
     }
@@ -974,7 +981,7 @@ fn what_is_done_in_the_other_from_a_menu_chooses_it() {
     for (item, next) in [("Stage", "Commit 1 File in server"), ("Unstage", "Commit in server off"), ("Discard Changes…", "Commit in server off"), ("Undo", "Commit in server off")] {
         if item == "Undo" {
             // Over the list no press counts just as the name is another.
-            std::thread::sleep(std::time::Duration::from_millis(600));
+            both.takes_a_press();
             both.app.click("ship undo");
         } else {
             both.app.menu_of(&format!("ship-file {row}"));
@@ -1009,7 +1016,7 @@ fn return_goes_on_with_the_merge_that_was_settled_last() {
             both.app.click("ship confirm");
         }
         both.goes_on("server");
-        std::thread::sleep(std::time::Duration::from_millis(600));
+        both.takes_a_press();
         both.app.ask(&RETURN.replace(" 100000 ", " 0 "));
         until(|| !merging(&both.server));
         std::thread::sleep(std::time::Duration::from_millis(300));
