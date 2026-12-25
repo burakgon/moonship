@@ -60,6 +60,7 @@ func whatIsNoFileIsLeftToTheSystem(target: String) {
 
 /// Where an agent works in one repository of a project and another lies beside it.
 private let both = CodeFiles(from: "/home/dev/web", folders: ["/home/dev/web", "/home/dev/server"])
+private typealias Underline = AttributeScopes.SwiftUIAttributes.UnderlineStyleAttribute
 
 @Test(arguments: [
     "src/draw.rs", "draw.rs:12", "../server/src/draw.rs:12", "../server/README.md", "/home/dev/server/src/draw.rs",
@@ -77,12 +78,11 @@ func codeThatNamesAFileOfTheProjectOpensIt(code: String) throws {
     func run(_ text: String) throws -> AttributedString.Runs.Run {
         try #require(words.runs.first { String(words[$0.range].characters) == text })
     }
-    typealias Line = AttributeScopes.SwiftUIAttributes.UnderlineStyleAttribute
     #expect(try run(code).link.flatMap(ChatLink.init(url:)) == ChatLink(code))
-    #expect(try run(code)[Line.self] == nil)
+    #expect(try run(code)[Underline.self] == nil)
     #expect(try run(code)[AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] == .red)
     #expect(try run("cargo test").link == nil)
-    #expect(try run("this")[Line.self] == .single)
+    #expect(try run("this")[Underline.self] == .single)
     // Outside of a conversation nothing says where it would be.
     let elsewhere = ChatSpans.attributed(spans, theme: .dark)
     #expect(elsewhere.runs.compactMap(\.link).count == 1)
