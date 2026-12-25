@@ -61,14 +61,18 @@ fn person(stream: &UnixStream, remote: bool) -> Result<(), String> {
 }
 
 /// The project a folder named in a request is: its main checkout, or the
-/// folder as it was where it is gone.
-pub(super) fn root(folder: &str) -> Result<String, String> {
+/// folder as it was where it is gone. Where a link was left in the place of
+/// one that moved, that is still what the project is called, until somebody
+/// says where it is now.
+pub(super) fn root(core: &mut UnixStream, folder: &str) -> Result<String, String> {
     if !folder.starts_with('/') || folder.chars().any(char::is_control) {
         return Err("Name a project by its folder on that computer.".into());
     }
+    let named = folder.trim_end_matches('/');
     match real(folder) {
+        Some(real) if real != named && making::listed(core, &settings::load())?.iter().any(|(kept, _)| kept == named) => Ok(named.to_owned()),
         Some(real) => super::setup_root(&real),
-        None => Ok(folder.trim_end_matches('/').to_owned()),
+        None => Ok(named.to_owned()),
     }
 }
 
@@ -97,7 +101,7 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
     }
     Some(match args {
         ["settings", "all", rest @ ..] => settings::command(&[&["all"], rest].concat()),
-        ["settings", folder, rest @ ..] => root(folder).and_then(|root| settings::command(&[&[root.as_str()], rest].concat())).inspect(|_| {
+        ["settings", folder, rest @ ..] => root(stream, folder).and_then(|root| settings::command(&[&[root.as_str()], rest].concat())).inspect(|_| {
             // What the list shows of a project: this computer's Core tells
             // every window and phone to read it again. One of before knows
             // no such word, and they read it when something else changes.
@@ -105,24 +109,24 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
                 let _ = super::exchange(stream, false, &["list-changed"]);
             }
         }),
-        ["value", folder, name] => root(folder).and_then(|root| settings::value(&settings::read()?, &root, name)),
-        ["about", folder] => root(folder).and_then(|root| making::about(stream, &root)),
+        ["value", folder, name] => root(stream, folder).and_then(|root| settings::value(&settings::read()?, &root, name)),
+        ["about", folder] => root(stream, folder).and_then(|root| making::about(stream, &root)),
         ["cleanup", "all"] => cleanup::propose(stream, "all"),
-        ["cleanup", folder] => root(folder).and_then(|root| cleanup::propose(stream, &root)),
+        ["cleanup", folder] => root(stream, folder).and_then(|root| cleanup::propose(stream, &root)),
         ["cleanup-auto"] => cleanup::by_itself(stream),
         ["clone", address, parent, options @ ..] => clone(stream, address, parent, options),
         ["clones"] => Ok(cloning::list(stream)),
         ["clone-stop", id] => cloning::stop(stream, id),
         ["clone-dismiss", id] => cloning::dismiss(stream, id),
         ["repositories"] => cloning::repositories(),
-        ["repositories", folder, change @ ..] => root(folder).and_then(|root| repositories::answer(stream, &root, change)),
+        ["repositories", folder, change @ ..] => root(stream, folder).and_then(|root| repositories::answer(stream, &root, change)),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
-        ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
-        ["locate", folder] => root(folder).and_then(|root| Ok(format!(r#"{{"version":1,{}}}"#, making::find(stream, &root, &settings::load())?.json()))),
-        ["relocate", folder, to, anyway @ ..] if matches!(anyway, [] | ["--anyway"]) => making::relocate(stream, folder.trim_end_matches('/'), to.trim_end_matches('/'), !anyway.is_empty()),
-        ["remove", folder] => root(folder).and_then(|root| leaving::leave_unseen(stream, &root)),
-        ["remove", folder, "--look"] => root(folder).and_then(|root| leaving::look(stream, &root)),
-        ["remove", folder, key] => root(folder).and_then(|root| leaving::leave(stream, &root, key)),
+        ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(stream, folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
+        ["locate", folder] => root(stream, folder).and_then(|root| Ok(format!(r#"{{"version":1,{}}}"#, making::find(stream, &root, &settings::load())?.json()))),
+        ["relocate", folder, to, anyway @ ..] if matches!(anyway, [] | ["--anyway"]) => root(stream, folder).and_then(|root| making::relocate(stream, &root, to.trim_end_matches('/'), !anyway.is_empty())),
+        ["remove", folder] => root(stream, folder).and_then(|root| leaving::leave_unseen(stream, &root)),
+        ["remove", folder, "--look"] => root(stream, folder).and_then(|root| leaving::look(stream, &root)),
+        ["remove", folder, key] => root(stream, folder).and_then(|root| leaving::leave(stream, &root, key)),
         _ => Err(USAGE.into()),
     })
 }

@@ -4,6 +4,7 @@
 //! of it: its remote, branches and the folders it could bring along. And a
 //! project whose folder moved, found again by its first commit. As T3
 //! Code makes one (MIT): `ManagedProjectFolders.ts`.
+use super::catalog::gone;
 use super::tools::{expand, gh, git, git_said, tilde};
 use crate::json::quoted;
 use std::fs;
@@ -162,7 +163,7 @@ pub(super) fn publish(root: &str, visibility: &str, name: Option<&str>) -> Resul
 pub(super) fn about(core: &mut std::os::unix::net::UnixStream, root: &str) -> Result<String, String> {
     let folder = Path::new(root);
     let store = super::settings::load();
-    if !folder.is_dir() {
+    if gone(root) || !folder.is_dir() {
         return Ok(format!(r#"{{"version":1,"root":{},"missing":true,{}}}"#, quoted(root), find(core, root, &store)?.json()));
     }
     let limit = Duration::from_secs(8);
@@ -268,15 +269,16 @@ impl Found {
 }
 
 /// The folders that are a project in Moonship already, or have settings of
-/// one: never where another project moved.
-pub(super) fn listed(core: &mut std::os::unix::net::UnixStream, store: &super::settings::Store) -> Result<Vec<String>, String> {
+/// one: never where another project moved. With each, whether it is in the
+/// list itself, and not by a workspace alone that Git says is of it.
+pub(super) fn listed(core: &mut std::os::unix::net::UnixStream, store: &super::settings::Store) -> Result<Vec<(String, bool)>, String> {
     let listing = super::exchange(core, false, &["list"])?;
     let value = crate::json::parse(&listing).ok_or(super::UPDATE)?;
     let Some(crate::json::Value { kind: crate::json::Kind::Array(items), .. }) = value.get("workspaces") else { return Err(super::UPDATE.into()) };
-    let mut all: Vec<String> = store.projects.keys().filter(|root| store.says_of(root)).cloned().collect();
+    let mut all: Vec<(String, bool)> = store.projects.keys().filter(|root| store.says_of(root)).map(|root| (root.clone(), false)).collect();
     for item in items {
-        for key in ["root", "folder"] {
-            all.extend(item.get(key).and_then(crate::json::Value::as_str).map(str::to_owned));
+        for (key, own) in [("root", false), ("folder", true)] {
+            all.extend(item.get(key).and_then(crate::json::Value::as_str).map(|folder| (folder.to_owned(), own)));
         }
     }
     Ok(all)
@@ -306,17 +308,39 @@ fn same(known: &super::settings::Identity, found: &Path) -> Option<bool> {
     Some(moved)
 }
 
-/// Where the folder of a project that moved is now: the one folder with
-/// the same first commit and origin around where it was and where projects
-/// go, a few deep; never one that is a project already, and never one by
-/// its name alone.
+/// Where a link that was left in the place of the project at `root` leads,
+/// which is where its folder is now.
+fn led(root: &str) -> Option<String> {
+    super::asked::real(root).filter(|now| now != root)
+}
+
+/// Whether the folder at `to` has the repository that the project at `root`
+/// had, by the first commit; where that was never noted, any repository of
+/// its own, or one of those that the project has inside it.
+fn may_be(known: &super::settings::Identity, root: &str, to: &Path) -> bool {
+    if known.first.is_empty() {
+        return to.join(".git").is_dir() || super::repositories::inside(root).iter().any(|way| to.join(way).join(".git").exists());
+    }
+    git(to, &["rev-list", "--max-parents=0", "HEAD"], Duration::from_secs(5)).is_some_and(|roots| roots.lines().any(|line| line.trim() == known.first))
+}
+
+/// Where the folder of a project that moved is now: where a link in its
+/// place leads; else the one folder with the same first commit and origin
+/// around where it was and where projects go, a few deep; never one that is a
+/// project already, and never one by its name alone.
 pub(super) fn find(core: &mut std::os::unix::net::UnixStream, root: &str, store: &super::settings::Store) -> Result<Found, String> {
     let old = Path::new(root);
     let known = super::settings::identity_of(store, root);
-    if known.first.is_empty() {
+    let led = led(root).filter(|now| may_be(&known, root, Path::new(now)));
+    if known.first.is_empty() && led.is_none() {
         return Ok(Found::Nothing);
     }
     let listed = listed(core, store)?;
+    // Its own workspaces say already that it is there: Git goes by the link.
+    if let Some(now) = led.filter(|now| !store.says_of(now) && !listed.iter().any(|(kept, own)| *own && kept == now)) {
+        return Ok(Found::One(now, true));
+    }
+    let listed: Vec<String> = listed.into_iter().map(|(folder, _)| folder).collect();
     let mut places: Vec<PathBuf> = old.ancestors().skip(1).take(2).map(Path::to_path_buf).collect();
     places.extend(expand(&store.projects_place()));
     places.extend(expand("~"));
@@ -379,8 +403,13 @@ pub(super) fn is_copy(known: &super::settings::Identity, from: &Path, to: &Path)
 
 /// How the repository at `to` differs from the one the project had, as a
 /// person reads it before joining its workspaces to it; none where nothing
-/// says it is another.
-fn difference(known: &super::settings::Identity, to: &Path) -> Option<String> {
+/// says it is another. Where the project's own name leads there by a link, as
+/// it does after a move to another disk, all that was done by that name since
+/// was done there: then only another origin says so.
+fn difference(known: &super::settings::Identity, to: &Path, led: bool) -> Option<String> {
+    if led && known.first.is_empty() {
+        return None;
+    }
     if known.first.is_empty() {
         return Some("Moonship never noted this project’s first commit, so it cannot tell whether that folder holds the same repository.".into());
     }
@@ -388,6 +417,9 @@ fn difference(known: &super::settings::Identity, to: &Path) -> Option<String> {
     let shown = |remote: &str| if remote.is_empty() { "none".to_owned() } else { remote.to_owned() };
     if here.remote != known.remote {
         return Some(format!("Its origin is {}; the project’s was {}.", shown(&here.remote), shown(&known.remote)));
+    }
+    if led {
+        return None;
     }
     // A move keeps Git's folder; a copy, or a move to another disk, not.
     if known.inode != 0 && (here.inode != known.inode || here.device != known.device) {
@@ -437,13 +469,13 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     if !to.starts_with('/') || !whole && !inside.iter().any(|way| has(way)) {
         return Err(if inside.is_empty() { none } else { "That folder holds none of the project’s repositories." }.into());
     }
-    if Path::new(root).is_dir() {
+    if !gone(root) {
         return Err("The project’s folder is still where it was.".into());
     }
     if store.says_of(to) {
         return Err(super::settings::TAKEN.into());
     }
-    if !known.first.is_empty() && !git(to_path, &["rev-list", "--max-parents=0", "HEAD"], Duration::from_secs(5)).is_some_and(|roots| roots.lines().any(|line| line.trim() == known.first)) {
+    if !known.first.is_empty() && !may_be(&known, root, to_path) {
         return Err("That folder holds another repository: its first commit is not this project’s.".into());
     }
     // Git joins the workspaces to the folder where it is now, each worktree
@@ -452,13 +484,15 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     let mut linked: std::collections::BTreeMap<PathBuf, Vec<String>> = std::collections::BTreeMap::new();
     let mut ids = Vec::new();
     let mut open = 0;
+    let by_link = led(root).as_deref() == Some(to);
     if let Some(value) = crate::json::parse(&listing)
         && let Some(crate::json::Value { kind: crate::json::Kind::Array(items), .. }) = value.get("workspaces")
     {
         for item in items {
             let text = |of: &crate::json::Value, key: &str| of.get(key).and_then(crate::json::Value::as_str).unwrap_or_default().to_owned();
             let folder = text(item, "folder");
-            if folder == to || text(item, "root") == to {
+            // Where a link in its old place leads there, its own workspaces say so.
+            if folder == to || !by_link && text(item, "root") == to {
                 return Err("That folder is a project in Moonship already. Remove it from Moonship first, if it is the same.".into());
             }
             if folder == root {
@@ -485,7 +519,7 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
         }
     }
     let differs = if whole {
-        difference(&known, to_path)
+        difference(&known, to_path, by_link)
     } else {
         let gone: Vec<&str> = inside.iter().filter(|way| !has(way)).filter_map(|way| way.to_str()).collect();
         (!gone.is_empty()).then(|| format!("Not in that folder: {}.", gone.join(", ")))

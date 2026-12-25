@@ -121,6 +121,103 @@ fn a_copy_of_the_repository_never_takes_the_workspaces_of_the_one_that_moved() {
     assert_eq!(std::fs::read_to_string(workspace.join(".git")).unwrap(), link);
 }
 
+/// Gives `repo` a first commit that no other test's has: a search looks in the
+/// folder beside this test's own as well.
+fn of_its_own(repo: &std::path::Path) {
+    git(repo, &["commit", "--quiet", "--amend", "--allow-empty", "-m", repo.to_str().unwrap()]);
+}
+
+/// A folder is kept by its real path, so one that only a link leads to has
+/// moved. It is told so, the link says where to, and what was kept of it goes
+/// along, also where it is a copy on another disk that the link leads to: all
+/// that was done by the old name since was done there.
+#[test]
+fn a_project_that_left_a_link_in_its_place_is_where_that_leads() {
+    let host = Host::new();
+    let (repo, main) = host.saved_repo();
+    of_its_own(&repo);
+    host.ok(&["projects", "settings", repo.to_str().unwrap(), "name", "Rocket"]);
+    host.ok(&["projects", "create", &main, "Feature"]);
+    host.ok(&["projects", "about", repo.to_str().unwrap()]);
+    let list = || host.ok(&["projects", "list"]);
+    let workspace = PathBuf::from(field(row(&list(), "Feature"), "folder"));
+    let mut from = repo;
+    for (n, place) in ["a/b/c/d/Orbit", "disk/a/b/c/Orbit"].into_iter().enumerate() {
+        // Out of reach of a search.
+        let to = host.0.join(place);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        if n == 0 {
+            std::fs::rename(&from, &to).unwrap();
+        } else {
+            assert!(Command::new("/bin/cp").arg("-R").arg(&from).arg(&to).status().unwrap().success());
+            std::fs::remove_dir_all(&from).unwrap();
+        }
+        std::os::unix::fs::symlink(&to, &from).unwrap();
+        let (root, now) = (from.to_str().unwrap(), to.to_str().unwrap());
+        assert!(list().contains(r#""missing":true"#), "{}", list());
+        let found = format!(r#""found":"{now}","moved":true,"copies":[]"#);
+        let about = host.ok(&["projects", "about", root]);
+        assert!(about.contains(&format!(r#""root":"{root}","missing":true,{found}"#)), "{about}");
+        assert!(host.ok(&["projects", "locate", root]).contains(&found));
+        let said = host.ok(&["projects", "relocate", root, now]);
+        assert!(!said.contains("differs") && said.contains(r#""joined":1"#), "{said}");
+        let told = list();
+        assert!(!told.contains("missing") && !told.contains(&format!(r#""folder":"{root}""#)) && told.contains(&format!(r#""folder":"{now}""#)), "{told}");
+        assert!(host.ok(&["projects", "settings", now]).contains("Rocket"));
+        assert_eq!(field(row(&told, "Feature"), "root"), now, "{told}");
+        // Its workspace is of the folder it is in now, and needs no link.
+        std::fs::remove_file(&from).unwrap();
+        git(&workspace, &["status", "--short"]);
+        assert!(std::fs::read_to_string(workspace.join(".git")).unwrap().contains(now));
+        from = to;
+    }
+}
+
+/// The folder is gone, and nothing offers a place that is not there, nor one
+/// that holds something else.
+#[test]
+fn a_link_that_leads_nowhere_or_to_another_repository_names_no_place() {
+    let host = Host::new();
+    let (repo, _) = host.saved_repo();
+    of_its_own(&repo);
+    let (root, there) = (repo.to_str().unwrap().to_owned(), host.0.join("a/b/c/d/Orbit"));
+    host.ok(&["projects", "about", &root]);
+    std::fs::remove_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&there).unwrap();
+    std::os::unix::fs::symlink(&there, &repo).unwrap();
+    git(&there, &["init", "--quiet", "-b", "main"]);
+    git(&there, &["commit", "--quiet", "--allow-empty", "-m", "Another"]);
+    for why in ["another repository", "no Git repository"] {
+        assert!(host.ok(&["projects", "list"]).contains(r#""missing":true"#));
+        let found = host.ok(&["projects", "locate", &root]);
+        assert!(found.contains(r#""found":null,"moved":false,"copies":[]"#), "{found}");
+        let said = host.fails(&["projects", "relocate", &root, there.to_str().unwrap()]);
+        assert!(said.contains(why), "{said}");
+        let _ = std::fs::remove_dir_all(&there);
+    }
+}
+
+/// As `/tmp/orbit` on a Mac: the project is kept by its real path, and
+/// whoever names it by the link means that one.
+#[test]
+fn a_project_that_was_added_by_way_of_a_link_has_not_moved() {
+    let host = Host::new();
+    let (repo, link) = (host.repo(), host.0.join("Short"));
+    std::os::unix::fs::symlink(&repo, &link).unwrap();
+    let (root, short) = (repo.to_str().unwrap(), link.to_str().unwrap());
+    host.ok(&["projects", "add", short]);
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.contains(&format!(r#""folder":"{root}""#)) && !list.contains(short) && !list.contains("missing"), "{list}");
+    let about = host.ok(&["projects", "about", short]);
+    assert!(about.contains(&format!(r#""root":"{root}""#)) && about.contains(r#""missing":false"#), "{about}");
+    host.ok(&["projects", "settings", short, "name", "Rocket"]);
+    assert!(host.ok(&["projects", "settings", root]).contains("Rocket"));
+    let backup = host.0.join("Backup");
+    assert!(Command::new("/bin/cp").arg("-R").arg(&repo).arg(&backup).status().unwrap().success());
+    let said = host.fails(&["projects", "relocate", short, backup.to_str().unwrap()]);
+    assert!(said.contains("still where it was"), "{said}");
+}
+
 #[test]
 fn a_link_brought_along_only_ever_adds_its_line_to_the_exclude_file() {
     let host = Host::new();

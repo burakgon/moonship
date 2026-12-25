@@ -455,8 +455,10 @@ impl Snapshot {
                         flags += &format!(r#","formerly":[{}]"#, names.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(","));
                     }
                 }
-                // Since 0.29: its folder is gone, moved or deleted.
-                if of.titles && !checkout.git && !Path::new(&w.folder).exists() {
+                // Since 0.29: its folder is gone, moved or deleted. A piece of
+                // work may stand below a link, as where all are on another disk.
+                let lost = |folder: &str| if w.additional { !Path::new(folder).exists() } else { gone(folder) };
+                if of.titles && !checkout.git && lost(&w.folder) {
                     flags += r#","missing":true"#;
                 }
                 // Since 0.29: the colour and the mark its project chose.
@@ -1824,8 +1826,15 @@ fn rows<'a>(data: &'a Data, roots: &'a BTreeMap<String, String>) -> Vec<Row<'a>>
 
 /// `folder`, where it is there and not by way of a link.
 fn there(folder: &str) -> Option<&str> {
+    (Path::new(folder).is_dir() && !gone(folder)).then_some(folder)
+}
+
+/// Whether the folder kept as `folder` is not there any more. A folder is
+/// kept by its real path, so one that only a link leads to was moved, and
+/// the link was left in its place.
+pub(super) fn gone(folder: &str) -> bool {
     let path = Path::new(folder);
-    (path.is_dir() && path.canonicalize().as_deref().ok() == Some(path)).then_some(folder)
+    path.canonicalize().as_deref().ok() != Some(path)
 }
 
 /// Whether Git, in the repository at `root`, says that `branch` was made

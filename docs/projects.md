@@ -942,7 +942,9 @@ moonship projects remove FOLDER [--look | KEY]
   merged only by commits of its own, after where Moonship noted its branch
   began: one made before 0.29 never does. One a chat made at a turn of
   before began at the commit that turn stood on.
-- `locate` looks for a moved project's folder around where it was, in the
+- `locate` tells where a moved project's folder is: where a link leads that
+  was left in its place, on another disk too, if the repository there has the
+  same first commit. Else it looks around where it was, in the
   folder for projects and in the home folder: only one with the same first
   commit and the same origin (without an origin, the same branch tips, or
   Git's own folder that moved with it), never one that is a project or

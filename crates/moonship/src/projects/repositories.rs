@@ -12,7 +12,7 @@
 //! Which project a folder is of, where its agents start and which other
 //! repositories they have is asked here ([`of`], [`root_of`]), by what is
 //! kept, never by a mark inside a folder.
-use super::catalog::{FULL, STORAGE, UNREADABLE, path_ok, read_private};
+use super::catalog::{FULL, STORAGE, UNREADABLE, gone, path_ok, read_private};
 use super::checkout::{self, describe};
 use super::valid_id;
 use crate::json::quoted;
@@ -654,7 +654,7 @@ impl Of {
         // was one where others stand elsewhere: of one without Git, they
         // were all inside.
         let elsewhere = || others.iter().any(|(_, folder, _)| !holds(start, folder));
-        let git = describe(start).is_some() || if place.is_empty() { !Path::new(start).exists() && elsewhere() } else { start != place || elsewhere() };
+        let git = describe(start).is_some() || if place.is_empty() { gone(start) && elsewhere() } else { start != place || elsewhere() };
         let own = own.filter(|_| git).map(|(id, source)| (id.to_owned(), start.to_owned(), source.to_owned()));
         let all: Vec<_> = own.into_iter().chain(others).collect();
         let names = names(&all.iter().map(|(_, _, source)| source.as_str()).collect::<Vec<_>>());
@@ -699,7 +699,10 @@ impl Of {
 impl Repository {
     fn json(&self) -> String {
         let branch = describe(&self.folder).map(|(_, branch)| branch).unwrap_or_default();
-        let missing = if Path::new(&self.folder).exists() { "" } else { r#","missing":true"# };
+        // One of a piece of work may stand below a link, as where all are on
+        // another disk. A project's own is kept by its real path.
+        let missing = if self.folder == self.source { gone(&self.folder) } else { !Path::new(&self.folder).exists() };
+        let missing = if missing { r#","missing":true"# } else { "" };
         format!(
             r#"{{"id":{},"name":{},"at":{},"folder":{},"source":{},"branch":{}{missing}}}"#,
             quoted(&self.id), quoted(&self.name), quoted(&self.at), quoted(&self.folder), quoted(&self.source), quoted(&branch)

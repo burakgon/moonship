@@ -614,7 +614,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         let mut words: Vec<String> = args.iter().map(|word| (*word).to_owned()).collect();
         for at in named {
             if words[at].starts_with('/') {
-                words[at] = asked::root(&words[at])?;
+                words[at] = asked::root(&mut stream, &words[at])?;
             }
         }
         return transact(&mut stream, route, &words.iter().map(String::as_str).collect::<Vec<_>>());

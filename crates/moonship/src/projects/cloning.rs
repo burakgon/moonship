@@ -341,7 +341,7 @@ fn listed(core: &mut UnixStream, folder: &Path) -> Option<bool> {
     let all = super::making::listed(core, &super::settings::read().ok()?).ok()?;
     // By its real path too, as the list has its folders.
     let real = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
-    Some(all.iter().map(Path::new).any(|other| [folder, real.as_path()].into_iter().any(|here| other.starts_with(here) || here.starts_with(other))))
+    Some(all.iter().map(|(other, _)| Path::new(other)).any(|other| [folder, real.as_path()].into_iter().any(|here| other.starts_with(here) || here.starts_with(other))))
 }
 
 /// What is said of a folder at the clone's place that is not Git's.
