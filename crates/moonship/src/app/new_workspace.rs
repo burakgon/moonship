@@ -43,7 +43,7 @@ mod place;
 pub use page::Room;
 mod rows;
 mod several;
-pub(crate) use several::{is_taken, named_beside, project_of, said_key, starts_from, takes_of};
+pub(crate) use several::{named_beside, project_of, said_key, starts_from, takes_of};
 pub use several::{Each, Takes};
 use several::{Kept, Several, Told as ToldOfEach};
 use desktop::window::{self, Dropped, Event, Key, KeyKind, MouseKind, Pointer, View, Waker, modifiers};

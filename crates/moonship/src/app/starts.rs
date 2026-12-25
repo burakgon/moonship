@@ -324,7 +324,7 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
                 first_message(&mut made);
                 return Ok(made);
             }
-            Err(why) if why == NAME_USED || why == Issue::Conflict.message() || order.branch.is_none() && new_workspace::is_taken(&why) => reason = why,
+            Err(why) if why == NAME_USED || why == Issue::Conflict.message() || order.branch.is_none() && crate::projects::is_taken(&why) => reason = why,
             Err(why) => return Err(why),
         }
     }

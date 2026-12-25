@@ -605,7 +605,7 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
         args.extend(&chosen);
         match ask(&args) {
             // Of several repositories one that has the branch is named.
-            Err(why) if why.contains("already exists") || why.contains(" already. Write another name") => tried = format!("{name} ({n})"),
+            Err(why) if why.contains("already exists") || crate::projects::is_taken(&why) => tried = format!("{name} ({n})"),
             said => return made(said?),
         }
     }

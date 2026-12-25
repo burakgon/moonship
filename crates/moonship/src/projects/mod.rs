@@ -42,6 +42,7 @@ pub(crate) use deletion::{Facts, untouched};
 pub(crate) use making::folder_name;
 pub(crate) use shipping::{CHANGED, ONLY_HERE, TEXT, UNPUSHED, UNSURE};
 pub(crate) use names::first_line;
+pub(crate) use together::is_taken;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 

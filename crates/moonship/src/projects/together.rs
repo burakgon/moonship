@@ -219,6 +219,13 @@ fn has(name: &str, branch: &str, can_leave: bool) -> String {
     format!("{name} has a branch {branch} already. Write another name{or}.")
 }
 
+/// Whether a start was refused for such a name, and nothing was made: another
+/// one can be tried. Where a branch of it is left behind in one of the others
+/// ([`making::after`]), all that was said is to be read.
+pub(crate) fn is_taken(why: &str) -> bool {
+    why.contains(" already. Write another name") && !why.contains(" is still in ")
+}
+
 /// The Core on this computer knows such a piece of work: asked before
 /// anything is made.
 fn known(core: &mut UnixStream) -> Result<(), String> {
@@ -613,6 +620,19 @@ mod tests {
         let folders = ["/w/acme/api", "/x/api", "/x/docs"];
         let ways = ways(Some(Path::new("/w/acme")), &folders, vec!["api".into(), "docs".into()]);
         assert_eq!(ways, [Path::new("api"), Path::new("api-2"), Path::new("docs-2")]);
+    }
+
+    /// Where a branch is left behind that has to be seen: another name would
+    /// be made beside it, and nobody told.
+    #[test]
+    fn another_name_is_tried_only_where_nothing_was_left() {
+        let nowhere = Path::new("/nowhere/fix");
+        for can_leave in [true, false] {
+            let why = has("server", "ms/fix", can_leave);
+            assert!(is_taken(&format!("{why} {}", making::after(nowhere, "ms/fix", &[]))), "{why}");
+            assert!(!is_taken(&format!("{why} {}", making::after(nowhere, "ms/fix", &["web"]))), "{why}");
+        }
+        assert!(!is_taken("server: No space left on the disk. Nothing was made."));
     }
 
     #[test]

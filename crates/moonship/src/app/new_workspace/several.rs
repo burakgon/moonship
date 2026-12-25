@@ -219,12 +219,6 @@ pub(crate) fn starts_from(connection: &Connection, takes: &[Takes]) -> Result<Ve
     Ok(said)
 }
 
-/// Whether a start was refused for a name one of the repositories has a
-/// branch of already: nothing was made then.
-pub(crate) fn is_taken(why: &str) -> bool {
-    why.contains(" already. Write another name")
-}
-
 /// The repositories to name so that new work is made in the one of `id` too,
 /// beside those that are ticked, as `projects bases` tells them: none where
 /// it is one of these, which need no naming.
@@ -695,13 +689,5 @@ pub(super) mod tests {
         assert_eq!(named_beside(bases, &id(2)), None);
         assert_eq!(named_beside(bases, &id(3)), Some([id(1), id(2), id(3)].join(",")));
         assert_eq!(named_beside("{}", &id(2)), None);
-    }
-
-    #[test]
-    fn a_name_that_is_taken_is_told_from_what_else_can_be_wrong() {
-        for why in ["server has a branch ms/fix already. Write another name, or untick server.", "web has a branch ms/fix already. Write another name."] {
-            assert!(is_taken(why), "{why}");
-        }
-        assert!(!is_taken("server: No space left on the disk. Nothing was made."));
     }
 }
