@@ -1970,6 +1970,10 @@ impl App {
     /// thing once it was told of it, and that is another program's to tell.
     #[track_caller]
     fn click(&mut self, what: &str) {
+        // As the usage card grows a press still counts for what stood there.
+        if what.contains("usage-") {
+            until(|| !self.scene().contains("\nusage-settling\n"));
+        }
         let (command, deadline) = (format!("click-on {what}"), patience());
         loop {
             let answer = self.answer(&command);
@@ -2021,6 +2025,9 @@ impl App {
         // The card takes no press just as its rows move.
         if what.starts_with("pick ") {
             self.settling();
+        }
+        if what.contains("usage-") {
+            until(|| !self.scene().contains("\nusage-settling\n"));
         }
         let (x, y) = self.center_of(what);
         self.ask(&format!("mouse down 1 {x} {y}"));

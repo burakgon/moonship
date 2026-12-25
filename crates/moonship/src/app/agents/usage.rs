@@ -155,6 +155,13 @@ struct Layout {
     menu: Option<(Rect, Vec<Rect>)>,
 }
 
+impl Layout {
+    /// Whether what a press can be on stands elsewhere now.
+    fn moved(&self, now: &Layout) -> bool {
+        self.card != now.card || self.blocks != now.blocks || self.out != now.out
+    }
+}
+
 /// An amount in a currency, as people write it: `$31.60`, `31.60 CHF`.
 fn money(amount: f64, currency: &str) -> String {
     match currency {
@@ -296,7 +303,7 @@ impl Popover {
         self.before.retain(|(until, _)| until.elapsed() < AIMED);
         if let Some((of, old)) = self.drawn.take()
             && of == size
-            && (old.card != layout.card || old.blocks != layout.blocks || old.out != layout.out)
+            && old.moved(&layout)
         {
             self.before.push((Instant::now(), old));
         }
@@ -309,12 +316,18 @@ impl Popover {
         self.drawn = None;
     }
 
+    /// Whether a press may still count for what stood at its place before.
+    fn settling(&self, layout: &Layout) -> bool {
+        self.before.iter().any(|(until, _)| until.elapsed() < AIMED) || self.drawn.as_ref().is_some_and(|(_, old)| old.moved(layout))
+    }
+
     /// What a press is on, and whether it is on the card at all. The card
     /// stands on the bar and grows upward as readings come: a press just then
-    /// is on what stood at its place a moment ago.
+    /// is on what stood at its place a moment ago, and one before the next
+    /// frame on what was drawn there last.
     fn pressed_on(&self, layout: &Layout, x: f64, y: f64) -> (Option<Spot>, bool) {
         let on = |layout: &Layout| layout.card.contains(x, y) || layout.menu.as_ref().is_some_and(|(menu, _)| menu.contains(x, y));
-        let recent = || self.before.iter().filter(|(until, _)| until.elapsed() < AIMED).map(|(_, layout)| layout);
+        let recent = || self.before.iter().filter(|(until, _)| until.elapsed() < AIMED).map(|(_, layout)| layout).chain(self.drawn.iter().map(|(_, layout)| layout));
         let spot = recent().find_map(|layout| self.at(layout, x, y)).or_else(|| self.at(layout, x, y));
         (spot, on(layout) || recent().any(on))
     }
@@ -775,6 +788,9 @@ impl Popover {
         let computer = self.computer();
         let now = limits::now();
         let _ = writeln!(out, "usage popover {} | {}", layout.card, self.place().title);
+        if self.settling(&layout) {
+            out.push_str("usage-settling\n");
+        }
         let _ = writeln!(out, "button usage-picker {}{} | {}", layout.picker, if self.menu { " open" } else { "" }, self.place().title);
         if let Some((_, each)) = &layout.shows {
             for (n, word) in ["left", "used"].iter().enumerate() {
@@ -898,6 +914,9 @@ mod tests {
         for id in &ids[1..] {
             connection.keep(id, left(), None);
         }
+        // Before that is drawn, too: nobody has seen it yet.
+        assert!(on(&popover, aimed) == (Some(Spot::Refresh), true));
+        assert!(popover.describe(size, scale).contains("\nusage-settling\n"));
         popover.keep(size, scale);
         let layout = popover.lay_out(size, scale);
         assert!(matches!(popover.at(&layout, aimed.0, aimed.1), Some(Spot::Block(_))));
@@ -908,6 +927,7 @@ mod tests {
             *until = Instant::now().checked_sub(AIMED).unwrap();
         }
         assert!(matches!(on(&popover, aimed), (Some(Spot::Block(_)), true)));
+        assert!(!popover.describe(size, scale).contains("\nusage-settling\n"));
         // What the person moved is as it stands, at once.
         connection.keep("claude@b", Some(Told::Problem(Problem::SignedOut)), None);
         popover.keep(size, scale);
