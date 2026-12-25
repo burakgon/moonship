@@ -11,7 +11,9 @@
     <string name="release_ahead">The GitHub release is newer than your installed %1$s build.</string>
     <string name="release_equal">The version number matches your installed %1$s build.</string>
     <string name="release_behind">Your installed %1$s build is newer than the GitHub release.</string>
-    <string name="release_computer">Several repositories need Moonship 0.42 on the computer too, sleep and MCP servers 0.40, what ran 0.39, and groups and going back 0.38.</string>
+    <string name="release_computer">Add All needs Moonship 0.43 on the computer your phone is connected with; several repositories need 0.42 there, sleep and MCP servers 0.40, what ran 0.39, and groups and going back 0.38.</string>
+    <string name="release_computers">All your computers on your phone</string>
+    <string name="release_computers_hint">Connect it with one and press Add All: the others that this one is connected with are here too, without a password.</string>
     <string name="release_repositories">Several repositories in one project</string>
     <string name="release_repositories_hint">Put a website and its server into one project on the computer: one agent, one new branch and one Changes page for both.</string>
     <string name="release_sleep">An agent can sleep</string>

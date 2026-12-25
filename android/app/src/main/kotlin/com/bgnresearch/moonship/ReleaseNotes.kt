@@ -62,6 +62,9 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
                 fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
         }
         Group {
+            Detail(t(R.string.release_computers), Modifier.testTag("release-computers"),
+                subtitle = t(R.string.release_computers_hint), icon = icon(G.Network))
+            Rule(inset)
             Detail(t(R.string.release_repositories), Modifier.testTag("release-repositories"),
                 subtitle = t(R.string.release_repositories_hint), icon = icon(G.FolderPlus))
             Rule(inset)
