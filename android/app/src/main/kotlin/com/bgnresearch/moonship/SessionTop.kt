@@ -175,7 +175,7 @@ internal fun NoTab(state: WorkspaceState, modifier: Modifier = Modifier) {
             else PlaceWords(t(R.string.session_no_tab), action = t(R.string.session_new_terminal)) { state.stateNewTab() }
         Failure.Keeper -> PlaceWords(host.profile.name, t(away.message()), t(R.string.session_review)) { restarted = true }
         Failure.Authentication, Failure.BadKey -> PlaceWords(host.profile.name, t(away.message()), t(R.string.session_sign_in)) { fleet.signIn(first) }
-        Failure.Expired, Failure.Forgotten -> PlaceWords(host.profile.name, why(host), t(R.string.net_again)) { fleet.network.again(first) }
+        Failure.Expired, Failure.Forgotten -> PlaceWords(host.profile.name, why(host, under = true), t(R.string.net_again)) { fleet.network.again(first) }
         Failure.Installation, Failure.Identity, Failure.HostKey -> PlaceWords(host.profile.name, why(host), t(R.string.home_computer_settings)) { fleet.open(Panel.Manage(first)) }
         else -> PlaceWords(host.profile.name, why(host), t(R.string.kit_try_again)) { connect(host) }
     }

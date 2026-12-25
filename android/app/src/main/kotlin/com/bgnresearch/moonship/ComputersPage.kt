@@ -162,17 +162,18 @@ private fun devices(fleet: Fleet): List<MapDevice> {
     return remember { MapPlaces() }.order(own + more)
 }
 
-/** How it stands to this phone. While nothing can reach for it, for want of a network or of the computer in between, it is away, and so is one that does not answer. */
+/** How it stands to this phone. While nothing can reach for it, for want of a network or of the computer in between, it is away, and so is one that does not answer. One that
+ * knows this phone no more is away with those behind it, also where it still lets it sign in. */
 internal val Computer.reach: Reach get() = when {
     neighbours.joining || connecting && !silent && phase != Phase.Waiting -> Reach.Coming
-    online -> Reach.Connected
+    online && !forgot -> Reach.Connected
     else -> Reach.Away
 }
 
 /** What a computer waits for from the person, where connecting it once more would not mend that. */
 @Composable
 private fun asks(host: Computer): String? = when {
-    host.forgot -> t(here(R.string.net_forgot, R.string.net_forgot_tablet), visibleText(host.profile.name))
+    host.forgot -> t(here(R.string.net_forgot_under, R.string.net_forgot_under_tablet))
     host.online || host.connecting || host.first !== host -> null
     else -> when (host.wayBack) {
         WayBack.SignIn -> t(R.string.line_sign_in_needed)

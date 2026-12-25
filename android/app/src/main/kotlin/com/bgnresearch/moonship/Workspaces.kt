@@ -340,7 +340,7 @@ private fun ComputerLine(page: ListPage, list: Listed) {
             MenuPopup(open, { open = false }) { computerRows(page.fleet, host, page.connect) }
         }
         // That it cannot be reached is said by the line; what it asks of the person is not.
-        if (list.away) (if (host.wayBack != WayBack.Connect) why(host) else page.fleet.behind(host))?.let {
+        if (list.away) (if (host.wayBack != WayBack.Connect) why(host, under = true) else page.fleet.behind(host))?.let {
             NameText(it, Modifier.padding(horizontal = Measure.margin).padding(bottom = 6.dp), color = ink.muted, style = Type.second)
         }
     }
@@ -485,16 +485,17 @@ internal fun WayBackFoot(host: Computer, back: (Computer) -> Unit) = PageFoot(li
 
 /** The whole of a page whose one computer is away, where nothing is known of it: why, and the way back. */
 @Composable
-internal fun awayWords(host: Computer, back: (Computer) -> Unit) = PlaceWords(t(R.string.kit_offline, visibleText(host.profile.name)), why(host),
+internal fun awayWords(host: Computer, back: (Computer) -> Unit) = PlaceWords(t(R.string.kit_offline, visibleText(host.profile.name)), why(host, under = true),
     t(host.wayBack.words), G.WifiOff) { back(host) }
 
-/** Why a computer is away, where that is known. */
+/** Why a computer is away, where that is known. [under] its name that is not said once more. */
 @Composable
-internal fun why(host: Computer): String? {
+internal fun why(host: Computer, under: Boolean = false): String? {
     val first = host.first
     val refusal = host.refusal
     return when {
         host.connecting -> null
+        first.forgot && under && first === host -> t(here(R.string.net_forgot_under, R.string.net_forgot_under_tablet))
         first.forgot -> t(here(R.string.net_forgot, R.string.net_forgot_tablet), visibleText(first.profile.name))
         host.failure == Failure.Refused && refusal != null -> saidSentences(refusal)
         first.wayBack == WayBack.Look -> t(R.string.net_other, first.profile.endpoint.networkHost)

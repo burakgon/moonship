@@ -128,7 +128,7 @@ internal class ComputersGalleryTest(private val look: Look) {
             "asleep" to page(listOf(MAC.copy(reach = Reach.Away, says = said(R.string.net_silent_more, 3), helps = WayBack.Connect)) +
                 BEHIND.now(Reach.Away, over)),
             "one-away" to page(listOf(MAC, BEHIND[0].copy(through = over), BEHIND[1].copy(reach = Reach.Away, through = over, helps = WayBack.Connect), BEHIND[2])),
-            "forgotten" to page(listOf(MAC.copy(says = said(R.string.net_forgot, over), helps = WayBack.Again, asks = true)) + BEHIND.now(Reach.Away, over)),
+            "forgotten" to page(listOf(MAC.copy(reach = Reach.Away, says = said(R.string.net_forgot_under), helps = WayBack.Again, asks = true)) + BEHIND.now(Reach.Away, over)),
             // Each waits for something else from the person.
             "waiting" to page(listOf(MAC, BEHIND[0].copy(reach = Reach.Away, says = said(R.string.line_sign_in_needed), helps = WayBack.SignIn, asks = true),
                 BEHIND[1].copy(reach = Reach.Away, says = said(R.string.line_another, "mac-mini.local"), helps = WayBack.Look, asks = true),

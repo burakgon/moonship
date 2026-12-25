@@ -49,6 +49,8 @@
     <string name="net_gone_more_tablet">%1$s are no longer on this tablet</string>
     <string name="net_forgot">%1$s no longer knows this phone</string>
     <string name="net_forgot_tablet">%1$s no longer knows this tablet</string>
+    <string name="net_forgot_under">No longer knows this phone</string>
+    <string name="net_forgot_under_tablet">No longer knows this tablet</string>
     <string name="net_other">Another computer answers at %1$s, or it was set up anew. If you set it up anew, remove it here and add it again.</string>
     <string name="net_again">Connect Again</string>
     <string name="net_restarted">Moonship restarted</string>
