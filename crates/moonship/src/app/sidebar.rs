@@ -1840,6 +1840,14 @@ impl Bar {
         shown.chain(self.closing.marks().map(|(id, marks)| Heard { id, marks, status: "" }))
     }
 
+    /// How many Terminals the window knows no more of than that they are
+    /// there: what each runs is told a moment later.
+    pub fn untold(&self) -> usize {
+        let mut ids = Vec::new();
+        self.sidebar.rows.iter().for_each(|row| row.terminals(&mut ids));
+        ids.iter().filter(|id| !self.facts.contains_key(id)).count()
+    }
+
     /// The user looks at Terminal `id`, or at none: whether that changes
     /// what the Sidebar shows.
     pub fn look(&mut self, id: Option<u32>) -> bool {

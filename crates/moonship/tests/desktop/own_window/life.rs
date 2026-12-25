@@ -621,7 +621,11 @@ fn a_second_app_opens_none_of_the_windows_that_the_first_has() {
     assert_eq!(numbers(&mut second), [1]);
     open(&mut second, &format!("workspace {search}"));
     ends(second, 1, QUIT);
-    assert_eq!(kept(&host), before);
+    // Which windows there are, and what each is for. What the first App's
+    // shows may be another tab: the computer tells it of the one that the
+    // second App went to.
+    let windows = |kept: &str| kept.lines().map(|line| line.split(',').take(3).collect::<Vec<_>>().join(",")).collect::<Vec<_>>();
+    assert_eq!(windows(&kept(&host)), windows(&before));
 }
 
 /// What a window of its own is for goes, here or on another screen: that

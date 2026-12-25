@@ -2089,7 +2089,7 @@ impl App {
             let answer = self.answer(&command);
             if answer.starts_with("ok") {
                 // The card takes no press just as its rows move: again then.
-                if what.contains("picker-") && self.settling() {
+                if (what.contains("picker-") || what.starts_with("pick named ")) && self.settling() {
                     continue;
                 }
                 return;
@@ -2282,32 +2282,30 @@ impl App {
     /// presses it.
     #[track_caller]
     fn pick(&mut self, reads: &str) {
-        loop {
-            let press = self.press_on_pick(reads);
-            self.ask(&press);
-            // The card takes no press just as its rows move: again then.
-            if !self.settling() {
-                return;
-            }
-        }
+        self.settling();
+        // Found and pressed in one go: more rows may come between the two.
+        self.click(&format!("pick named {reads}"));
     }
     /// The line that presses the row that reads so, once it is there.
     #[track_caller]
     fn press_on_pick(&mut self, reads: &str) -> String {
         let deadline = patience();
         self.settling();
-        let wanted = |row: &String| row.trim_start_matches('*').strip_prefix(reads).is_some_and(|rest| rest.is_empty() || rest.starts_with(" | "));
-        let at = loop {
-            if let Some(at) = self.picks().iter().filter(|row| !row.starts_with('[')).position(wanted) {
-                break at;
+        let place = |line: &str| {
+            let row = line.strip_prefix("pick ")?.split_once(' ')?.1;
+            let words = row.splitn(5, ' ').nth(4)?;
+            let rest = words.strip_prefix("chosen ").unwrap_or(words).strip_prefix(reads)?;
+            let place: Vec<i32> = row.split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+            (rest.is_empty() || rest.starts_with(" | ")).then_some(place)
+        };
+        loop {
+            let scene = self.scene();
+            if let Some(r) = scene.lines().find_map(&place) {
+                return format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2);
             }
             assert!(std::time::Instant::now() < deadline, "no {reads:?} in {:?}", self.picks());
             std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        let scene = self.scene();
-        let line = scene.lines().filter_map(|line| line.strip_prefix("pick ")).nth(at).unwrap();
-        let r: Vec<i32> = line.split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
-        format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2)
+        }
     }
     /// A workspace in the list, by its computer and its name.
     fn row(&mut self, name: &str) -> Option<Row> {

@@ -4857,7 +4857,14 @@ impl Viewer {
                 let (what, scene) = (what.join(" "), self.describe());
                 super::page::seen();
                 self.talks.seen();
-                let place = scene.lines().find_map(|line| line.strip_prefix(&what)?.strip_prefix(' ')).map(|line| line.split(' ').map_while(|n| n.parse().ok()).collect::<Vec<i32>>());
+                // A row to choose from goes by its words too: its number is
+                // another as soon as more rows come.
+                let words = what.strip_prefix("pick named ");
+                let place = scene.lines().find_map(|line| match words {
+                    Some(words) => row_named(line, words),
+                    None => line.strip_prefix(&what)?.strip_prefix(' '),
+                });
+                let place = place.map(|line| line.split(' ').map_while(|n| n.parse().ok()).collect::<Vec<i32>>());
                 reply(match place.as_deref() {
                     Some(&[x, y, width, height, ..]) => {
                         for kind in [MouseKind::Down, MouseKind::Up] {
@@ -5161,6 +5168,7 @@ impl Viewer {
                 Err(_) => reply(Err(format!("not a terminal id: {id}"))),
             },
             ["forwarded"] => reply_text(&self.forwarded.to_string()),
+            ["untold"] => reply_text(&self.bar.as_ref().map_or("all".into(), |bar| bar.untold().to_string())),
             ["notify-refreshed"] => match &self.notifications {
                 Notifications::Control { refreshed, .. } => reply_text(&refreshed.to_string()),
                 _ => reply(Err("notifications are unavailable".into())),
@@ -5231,6 +5239,15 @@ impl Viewer {
             _ => reply(Err(format!("unknown control: {line}"))),
         }
     }
+}
+
+/// Where a row to choose from stands, and its words after that, if this line
+/// tells of the one that reads so or begins with this name.
+fn row_named<'a>(line: &'a str, words: &str) -> Option<&'a str> {
+    let row = line.strip_prefix("pick ")?.split_once(' ')?.1;
+    let reads = row.splitn(5, ' ').nth(4)?;
+    let rest = reads.strip_prefix("chosen ").unwrap_or(reads).strip_prefix(words)?;
+    (rest.is_empty() || rest.starts_with(" | ")).then_some(row)
 }
 
 /// A press and a release of a button: `button` 0 (the default) for the

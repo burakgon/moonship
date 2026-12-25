@@ -465,6 +465,18 @@ impl AppWindow {
         }
     }
 
+    /// Waits until the App has heard of what runs in each Terminal, which
+    /// it is told a moment after that they are there. What an agent came to
+    /// before that is no news to it, as what it came to before the App
+    /// opened.
+    fn hears_of_all(&mut self) {
+        let deadline = patience();
+        while self.ask("untold") != "ok 0" {
+            assert!(Instant::now() < deadline, "the App never heard of all: {}", self.ask("untold"));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn click_at(&mut self, (x, y): (usize, usize)) {
         assert_eq!(self.ask(&format!("click {x} {y}")), "ok");
     }
@@ -7450,6 +7462,7 @@ fn an_alert_sounds_when_an_agent_comes_to_need_you_unless_you_see_it() {
     wait_for_status(&ms, &early, "blocked");
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("tab", &early).is_some() && d.find("pane", &b).is_some());
+    app.hears_of_all();
     assert_eq!(app.ask("focus in"), "ok");
     // Out of sight, an Agent that comes to need you sounds.
     ms.ok(&["write", &off, "\r"]);
@@ -7481,6 +7494,7 @@ fn alerts_that_come_together_sound_once_as_the_most_urgent() {
     let b = ms.open(&["sh", "-c", BLOCKS]);
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("tab", &b).is_some());
+    app.hears_of_all();
     let (deadline, mut before, mut together, mut soon) = (patience(), 0, 0, false);
     while together < 2 || !soon {
         wait_for_status(&ms, &a, "working");
@@ -7519,6 +7533,7 @@ fn an_alert_sounds_once_across_a_handoff_and_a_core_crash() {
     let a = ms.open(&["sh", "-c", BLOCKS]);
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("tab", &a).is_some());
+    app.hears_of_all();
     wait_for_status(&ms, &a, "working");
     let needs_you = |app: &mut AppWindow, count: usize| {
         ms.ok(&["write", &a, "\r"]);
@@ -16834,6 +16849,7 @@ fn a_terminal_shown_while_the_window_is_off_screen_is_not_seen() {
     #[cfg(target_os = "linux")]
     let mut app = AppWindow::open_app_from(&ms, &ms.dir.join("moonship"), &[("DBUS_SESSION_BUS_ADDRESS", "disabled-in-control".into())]);
     app.describe_until(|d| d.find("pane", &a).is_some());
+    app.hears_of_all();
     assert_eq!(app.ask("notify-auth granted"), "ok");
     // Shown, with the keys, but not on screen, as when the screen is
     // locked: the Agent that comes to wait is not seen, so it is posted.
@@ -16925,6 +16941,7 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
     {
         let mut unbundled = AppWindow::open_app(&ms);
         unbundled.describe_until(|d| d.find("pane", &shell).is_some());
+        unbundled.hears_of_all();
         assert_eq!(unbundled.ask("notify-auth"), "ok unavailable");
         assert_eq!(unbundled.ask("focus out"), "ok");
         ms.ok(&["write", &a, "\r"]);
@@ -16941,6 +16958,7 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
         make_bundle(&wrong, env!("CARGO_PKG_VERSION"), ident);
         let mut other = AppWindow::open_app_from(&ms, &wrong.join("Contents/MacOS/moonship"), &[]);
         other.describe_until(|d| d.find("pane", &shell).is_some());
+        other.hears_of_all();
         assert_eq!(other.ask("notify-auth"), "ok unavailable", "{dir_name}");
         assert_eq!(other.ask("focus out"), "ok");
         ms.ok(&["write", &a, "\r"]);
@@ -16963,6 +16981,7 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
     let binary = bundle.join("Contents/MacOS/moonship");
     let mut app = AppWindow::open_app_from(&ms, &binary, &[]);
     app.describe_until(|d| d.find("pane", &shell).is_some());
+    app.hears_of_all();
     assert_eq!(app.ask("bundle"), "ok com.bgnresearch.moonship");
 
     // Authorization is never asked at launch.
@@ -17124,6 +17143,7 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
     make_bundle(&no_wav, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
     let mut fallback = AppWindow::open_app_from(&ms, &no_wav.join("Contents/MacOS/moonship"), &[]);
     fallback.describe_until(|d| d.find("pane", &b).is_some());
+    fallback.hears_of_all();
     assert_eq!(fallback.ask("notify-auth granted"), "ok");
     assert_eq!(fallback.ask("focus out"), "ok");
     ms.ok(&["write", &a, "\r"]);
