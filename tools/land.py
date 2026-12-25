@@ -31,7 +31,8 @@ PARTS = {
     "mac": lambda path: PARTS["linux"](path),
     "clippy-mac": lambda path: path.startswith(CODE),
     "android": lambda path: path.startswith((*CODE, "android/", "docs/cases/", "tools/phone-words")),
-    "iphone": lambda path: path.startswith((*PHONES, "docs/cases/")),
+    # The tables of its words are read whole by the check of the words, and no type is made from them.
+    "iphone": lambda path: path.startswith((*PHONES, "docs/cases/")) and not path.endswith((".strings", ".stringsdict")),
 }
 
 
