@@ -101,6 +101,15 @@ impl Section {
         Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, keeps: false, updates: vec![], heard: String::new(), lost: false, wanted: false, counted: std::cell::Cell::new(0), updating: vec![], setup: false, carries: false, signs: None, older: false, servers: vec![], servers_due: false, unread: false, asking: None }
     }
 
+    /// Whether a profile is made there in one request, and the folder of a
+    /// sign-in of its own is chosen there: one that is not on the disk
+    /// already. A computer that has not told of its profiles yet is taken for
+    /// one that does it: one of before 0.27 changes nothing then, and says
+    /// so.
+    fn makes_whole(&self) -> bool {
+        self.setup || self.signs.is_none()
+    }
+
     /// Takes what the computer told of its profiles.
     fn told(&mut self, body: &str) -> Option<String> {
         let root = crate::json::parse(body)?;
@@ -1713,7 +1722,7 @@ impl Agents {
         let Some(section) = self.section() else { return };
         // A computer that signs one in by its words chooses the folder: one
         // no other profile has and that is not on its disk already.
-        if own && section.setup {
+        if own && section.makes_whole() {
             let words = vec![vec!["set".to_owned(), id.to_owned(), "sign-in".to_owned(), "own".to_owned()]];
             self.queue(id, Control::Home, words, false, home_for(id), waker);
             return;
@@ -1934,7 +1943,7 @@ impl Agents {
         // Made whole in one request, where its computer can: a refusal of
         // any of it makes nothing. With its own sign-in, it is signed in to
         // once made.
-        if self.section().is_some_and(|section| section.setup) {
+        if self.section().is_some_and(Section::makes_whole) {
             // A folder of its own, said.
             if adding.folder && has_login(agent) && adding.home.value.trim().is_empty() {
                 self.refused = Some((self.tab, String::new(), Control::Add, NO_FOLDER.to_owned()));
@@ -2286,6 +2295,32 @@ mod tests {
         page.choose_agent(Agent::Codex);
         let adding = page.adding.as_ref().unwrap();
         assert!(adding.like.is_none() && adding.copied.is_empty() && adding.model.is_empty() && !adding.own);
+    }
+
+    /// The page is open before its computer has told of its profiles, on a
+    /// slow link for seconds. The folder that Moonship would name may be on
+    /// the disk there, signed in as someone else.
+    #[test]
+    fn a_sign_in_of_its_own_gets_a_folder_that_its_computer_chooses_also_before_that_has_told_of_its_profiles() {
+        let listed = vec![profile("claude", Agent::Claude, ""), profile("claude@nightly", Agent::Claude, "")];
+        let mut page = Agents::new(vec![Section::new("local".into(), "This Mac".into(), Connection::default(), Some(listed))], Show::Account("claude@nightly".into()));
+        // What is asked for waits behind this one, and goes nowhere.
+        page.sending = Some((Job { section: 0, id: "claude".into(), control: Control::Name, words: vec![], home: false, shown: String::new() }, mpsc::channel().1));
+        let waker = Waker::default();
+        let apart = |page: &mut Agents| {
+            page.own_login("claude@nightly", true, &waker);
+            page.queue.pop_back().unwrap().words
+        };
+        assert_eq!(apart(&mut page), [["set", "claude@nightly", "sign-in", "own"]]);
+        page.begin_add();
+        let adding = page.adding.as_mut().unwrap();
+        (adding.name, adding.own) = (TextField::new("Solo".into(), false), true);
+        page.add(&waker);
+        assert_eq!(page.queue.pop_back().unwrap().words[0][..5], ["add", "claude", "Solo", "sign-in", "own"]);
+        // One that has told, and is of before it chose.
+        page.cancel_add();
+        page.sections[0].signs = Some(false);
+        assert_eq!(apart(&mut page), [["set", "claude@nightly", "home", home_for("claude@nightly").as_str()]]);
     }
 
     #[test]
