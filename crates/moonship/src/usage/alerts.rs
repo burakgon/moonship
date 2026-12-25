@@ -1,11 +1,11 @@
 //! The two alerts of a plan the Core tells by itself, with the window
-//! closed too (0.31): a limit that ran out, or was under a tenth, renewed;
-//! and a banked reset about to end unused. A thread of the Core reads
-//! every account now and then as `usage::of` does, and at each reset it
-//! knows of, and judges what is new against what it saw before, which it
-//! keeps in a file beside the notifications: each alert is told once, also
-//! across a restart. Nothing is told from the clock alone: a renewal is a
-//! reading made at or after the reset that shows the window anew.
+//! closed too (0.31): a limit that was used up renewed; and a banked reset
+//! about to end unused. A thread of the Core reads every account now and
+//! then as `usage::of` does, and at each reset it knows of, and judges what
+//! is new against what it saw before, which it keeps in a file beside the
+//! notifications: each alert is told once, also across a restart. Nothing is
+//! told from the clock alone: a renewal is a reading made at or after the
+//! reset that shows the window anew.
 
 use super::{Kind, Usage, Window};
 use crate::notifications::{self, New, RenewedWhen, ResetsWhen};
@@ -21,8 +21,8 @@ const AFTER_RESET: u64 = 90;
 const DAY: u64 = 86_400;
 
 /// What was seen of a reading: each window by its name, when it resets and
-/// whether it had run out or was under a tenth; and the banked resets'
-/// ends told, with how far ahead (1 for the last day, 3 for three days).
+/// whether it was used up; and the banked resets' ends told, with how far
+/// ahead (1 for the last day, 3 for three days).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Seen {
     pub windows: BTreeMap<String, (u64, bool)>,
@@ -43,9 +43,9 @@ fn named(window: &Window) -> String {
     if window.scope.is_empty() { name.to_lowercase().replace("5 hours", "5-hour window") } else { name }
 }
 
-/// Whether it had run out or was under a tenth.
+/// Whether it is used up.
 fn spent(window: &Window) -> bool {
-    window.used >= 90.0
+    window.used >= 100.0
 }
 
 /// What is new in a reading of `account` (its title) made at `read`, as
@@ -74,15 +74,18 @@ pub fn judge(seen: Option<&Seen>, id: &str, account: &str, usage: &Usage, read: 
                 renewed_names.push(named(window));
             }
         }
-        // A window not anew keeps what it was: under a tenth before its
-        // reset is what counts.
+        // A window not anew keeps what it was: used up at any time before
+        // its reset is what counts.
         let spent_now = match was {
             Some((before, was_spent)) if at == before => was_spent || spent(window),
             _ => spent(window),
         };
         now.windows.insert(key(window), (at, spent_now));
     }
-    if !renewed_names.is_empty() {
+    // With another of its limits used up it cannot work yet: that one tells
+    // it as it renews. Who asked for each limit is told of each.
+    let works = renewed != RenewedWhen::RanOut || !usage.windows.iter().any(|window| window.scope.is_empty() && spent(window));
+    if works && !renewed_names.is_empty() {
         let which = match renewed_names.as_slice() {
             [one] => one.clone(),
             [first @ .., last] => format!("{} and {last}", first.join(", ")),
@@ -309,10 +312,19 @@ mod tests {
         let (_, seen) = judge(None, "codex", "Codex", &usage(&[(Kind::FiveHours, "", 20., week), (Kind::Week, "", 20., week)], None), t0, RenewedWhen::Every, ResetsWhen::LastDay);
         let (news, _) = judge(Some(&seen), "codex", "Codex", &usage(&[(Kind::FiveHours, "", 0., next), (Kind::Week, "", 0., next)], None), week + 100, RenewedWhen::Every, ResetsWhen::LastDay);
         assert_eq!(news[0].body, "Its 5-hour window and week renewed.");
-        // Under a tenth before its reset counts as run out.
-        let (_, seen) = judge(None, "codex", "Codex", &usage(&[(Kind::FiveHours, "", 93., week)], None), t0, RenewedWhen::RanOut, ResetsWhen::LastDay);
-        let (news, _) = judge(Some(&seen), "codex", "Codex", &usage(&[(Kind::FiveHours, "", 0., next)], None), week + 100, RenewedWhen::RanOut, ResetsWhen::LastDay);
-        assert_eq!(news.len(), 1);
+        // One that had some left could work all the time.
+        let told_as = |when: RenewedWhen, used: f32, others: &[(Kind, &str, f32, u64)]| {
+            let (_, seen) = judge(None, "codex", "Codex", &usage(&[&[(Kind::FiveHours, "", used, week)], others].concat(), None), t0, when, ResetsWhen::LastDay);
+            judge(Some(&seen), "codex", "Codex", &usage(&[&[(Kind::FiveHours, "", 0., next)], others].concat(), None), week + 100, when, ResetsWhen::LastDay).0.len()
+        };
+        let told = |used: f32, others: &[(Kind, &str, f32, u64)]| told_as(RenewedWhen::RanOut, used, others);
+        assert_eq!((told(97., &[]), told(100., &[])), (0, 1));
+        // While its week is used up it cannot work, whatever else renews;
+        // that of one model alone keeps it from nothing else.
+        assert_eq!(told(100., &[(Kind::Week, "", 100., next)]), 0);
+        assert_eq!(told(100., &[(Kind::Week, "Fable", 100., next)]), 1);
+        // Who asked for every limit is told of every one.
+        assert_eq!(told_as(RenewedWhen::Every, 20., &[(Kind::Week, "", 100., next)]), 1);
     }
 
     #[test]

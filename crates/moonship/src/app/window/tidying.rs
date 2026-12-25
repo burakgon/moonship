@@ -50,6 +50,8 @@ pub(super) struct Tidying {
     /// of: the number a press on one comes back with, the computer it is
     /// of and what it tells, the newest last.
     shown: std::collections::VecDeque<(u32, String, Read)>,
+    /// The news of plans that rang lately.
+    rang: Vec<Rang>,
     bell: Option<Floating>,
     archived: Option<Floating>,
     until: Option<Until>,
@@ -92,6 +94,35 @@ impl Tidying {
     /// none where the number is a Terminal's.
     pub(super) fn told_as(&self, number: u32) -> Option<(&str, &Read)> {
         self.shown.iter().find(|(known, ..)| *known == number).map(|(_, computer, notice)| (computer.as_str(), notice))
+    }
+}
+
+/// News of a plan that rang: the computer that told them, whose account the
+/// plan is of, where that is known, and the system's notification of them,
+/// where there was one.
+struct Rang {
+    kind: Kind,
+    computer: String,
+    title: String,
+    account: Option<(agents::Agent, String)>,
+    at: Instant,
+    shown: Option<String>,
+}
+
+/// How long the news of a plan are the same from another computer: each
+/// reads its accounts every ten minutes, by a clock of its own.
+const ONE_PLAN: Duration = Duration::from_secs(30 * 60);
+
+impl Rang {
+    /// Whether `new` are the same news from another computer: of the same
+    /// account, by whatever name each has it, and where that is not known
+    /// of both, in the same words.
+    fn again(&self, new: &Rang) -> bool {
+        let same = match (&self.account, &new.account) {
+            (Some((agent, one)), Some((other_agent, other))) => agent == other_agent && one.eq_ignore_ascii_case(other),
+            _ => self.title == new.title,
+        };
+        self.kind == new.kind && self.computer != new.computer && same && self.at.elapsed() < ONE_PLAN
     }
 }
 
@@ -1000,9 +1031,10 @@ impl Viewer {
         let posting = self.notifications.available() && self.notifications.auth() == Some(Auth::Granted);
         let (mut posted, mut sound) = (0, false);
         for notice in ring {
+            let Some(loud) = self.plan_rings(route, notice) else { continue };
             let muted = self.bar_at(route).is_some_and(|bar| bar.workspace_muted(&notice.workspace) || notice.terminal != 0 && bar.terminal_muted(notice.terminal));
             let ways = tidy::ways(&self.settings.rings, notice.kind, muted, now);
-            let sounds = ways.has(Ways::SOUND) && self.settings.sounds;
+            let sounds = loud && ways.has(Ways::SOUND) && self.settings.sounds;
             if ways.has(Ways::SYSTEM) && posting && !self.told_in_front(route, front.as_ref(), notice) {
                 if posted < BURST {
                     posted += 1;
@@ -1013,6 +1045,9 @@ impl Viewer {
                     let (title, body) = shown(notice, &known(self.bar_at(route), notice));
                     let number = self.number_shown(route, notice);
                     self.notifications.post(&identifier, number, &title, &body, if carries { notify::Sound::Default } else { notify::Sound::None });
+                    if let Some(rang) = self.tidying.rang.iter_mut().find(|rang| rang.computer == route.name() && rang.title == notice.title && rang.shown.is_none()) {
+                        rang.shown = Some(identifier);
+                    }
                 }
                 continue;
             }
@@ -1020,6 +1055,35 @@ impl Viewer {
                 self.play_alert(alerts::Sound::Done);
             }
         }
+    }
+
+    /// Whether news ring, and then whether they may sound. A plan is used
+    /// on several computers and each tells of it by itself: what one told is
+    /// not rung again for another. Where the computer in front is the later
+    /// one, its notification takes the place of the other's, in silence.
+    fn plan_rings(&mut self, route: &Connection, notice: &Read) -> Option<bool> {
+        if !matches!(notice.kind, Kind::Renewed | Kind::Resets) {
+            return Some(true);
+        }
+        let new = Rang { kind: notice.kind, computer: route.name().to_owned(), title: notice.title.clone(), account: self.account_told(route, notice), at: Instant::now(), shown: None };
+        let front = self.connection.same(route);
+        self.tidying.rang.retain(|rang| rang.at.elapsed() < ONE_PLAN);
+        let Some(before) = self.tidying.rang.iter_mut().find(|rang| rang.again(&new)) else {
+            self.tidying.rang.push(new);
+            return Some(true);
+        };
+        let shown = before.shown.take_if(|_| front)?;
+        *before = new;
+        self.notifications.remove_delivered(&[shown]);
+        Some(false)
+    }
+
+    /// Whose account news of a plan are of, as its agent named it on that
+    /// computer: they have the title of its profile in theirs.
+    fn account_told(&self, route: &Connection, notice: &Read) -> Option<(agents::Agent, String)> {
+        let profiles = self.bar_at(route)?.projects.profiles.as_ref()?;
+        let told = profiles.iter().filter(|profile| notice.title.contains(&profile.title)).max_by_key(|profile| profile.title.len())?;
+        route.account(&told.id).filter(|account| !account.is_empty()).map(|account| (told.agent, account))
     }
 
     /// Plays an Alert's sound: the person's own file where the settings
@@ -1118,5 +1182,30 @@ impl Viewer {
             out.push_str(&card.describe(size, scale));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::Agent;
+
+    #[test]
+    fn news_of_a_plan_are_the_same_from_another_computer_by_its_account_or_in_the_same_words() {
+        let rang = |computer: &str, title: &str, account: Option<(Agent, &str)>| Rang { kind: Kind::Renewed, computer: computer.into(), title: title.into(), account: account.map(|(agent, who)| (agent, who.to_owned())), at: Instant::now(), shown: None };
+        let mine = Some((Agent::Claude, "alex@northwind.example"));
+        let work = rang("local", "Claude Code · Work can work again", mine);
+        assert!(work.again(&rang("studio", "Claude Code · Job can work again", Some((Agent::Claude, "Alex@Northwind.example")))));
+        // Another account of that name, and another agent's of that address.
+        assert!(!work.again(&rang("studio", "Claude Code · Work can work again", Some((Agent::Claude, "kim@elsewhere.example")))));
+        assert!(!work.again(&rang("studio", "Codex can work again", Some((Agent::Codex, "alex@northwind.example")))));
+        // Where nobody told whose it is, by the words.
+        assert!(work.again(&rang("studio", "Claude Code · Work can work again", None)));
+        assert!(!work.again(&rang("studio", "Claude Code · Job can work again", None)));
+        // A computer's own are each news, and so is a banked reset.
+        assert!(!work.again(&rang("local", "Claude Code · Work can work again", mine)));
+        assert!(!work.again(&Rang { kind: Kind::Resets, ..rang("studio", "Claude Code · Work can work again", mine) }));
+        let Some(before) = Instant::now().checked_sub(ONE_PLAN) else { return };
+        assert!(!Rang { at: before, ..work }.again(&rang("studio", "Claude Code · Work can work again", mine)));
     }
 }

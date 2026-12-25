@@ -223,7 +223,7 @@ impl Notices {
         match told {
             Ok((unread, list)) => {
                 let ring: Vec<Read> = match self.rung {
-                    Some((number, at)) => list.iter().filter(|n| (n.number > number || n.at > at) && !n.read && matches!(n.kind, Kind::Checks | Kind::Tasks)).cloned().collect(),
+                    Some((number, at)) => list.iter().filter(|n| (n.number > number || n.at > at) && !n.read && rings(n.kind)).cloned().collect(),
                     None => Vec::new(),
                 };
                 // The newest number goes down only where the computer began
@@ -242,6 +242,12 @@ impl Notices {
             }
         }
     }
+}
+
+/// Whether one of this kind rings as it comes to the list. What an agent
+/// does rings as its Alert.
+fn rings(kind: Kind) -> bool {
+    matches!(kind, Kind::Checks | Kind::Tasks | Kind::Renewed | Kind::Resets)
 }
 
 /// The ways a notification of a kind rings now: none of a muted workspace,

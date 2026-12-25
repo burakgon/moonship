@@ -29,7 +29,7 @@ pub enum Kind {
     /// An agent's plan stopped its turn: the conversation waits for its
     /// plan, and is no failure (0.29).
     Limit,
-    /// A limit that had run out, or was under a tenth, started anew (0.31).
+    /// A limit that was used up started anew (0.31).
     Renewed,
     /// A banked reset is about to end unused (0.31).
     Resets,
@@ -615,8 +615,8 @@ pub const NAMES: [&str; 15] = [
     "ring-renewed", "ring-resets", "renewed-when", "resets-when",
 ];
 
-/// Which renewed limits are told: one that had run out or was under a
-/// tenth, every weekly one, or every one.
+/// Which renewed limits are told: one that was used up, every weekly one,
+/// or every one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RenewedWhen {
     #[default]

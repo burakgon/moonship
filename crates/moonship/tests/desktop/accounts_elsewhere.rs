@@ -800,6 +800,59 @@ fn return_on_the_new_work_page_opens_the_sign_in_of_another_computer_here() {
     until(|| note_of(&mut app).is_some_and(|(_, says)| says == waits));
 }
 
+/// Each computer tells by itself what became of a plan it uses. One used on
+/// two rings once, by whatever name each has it, and as the computer in
+/// front told it; two accounts of one name ring each.
+#[test]
+fn news_of_a_plan_used_on_two_computers_ring_once() {
+    use super::own_window::{keys_to, open, project, rings};
+    let pair = Pair::new();
+    let profiles = |work: &str| format!("[claude]\nname = Personal\n\n[claude@work]\nname = {work}\nhome = ~/.claude-work\n\n[claude@side]\nname = Side\nhome = ~/.claude-side\n");
+    furnish(&pair.here, &profiles("Work"), &[(".claude", "alex@example.com"), (".claude-work", "alex@northwind.example"), (".claude-side", "alex@side.example")]);
+    furnish(&pair.there, &profiles("Job"), &[(".claude", "alex@example.com"), (".claude-work", "alex@northwind.example"), (".claude-side", "kim@elsewhere.example")]);
+    std::fs::write(pair.here.0.join("config/settings"), "ring-renewed = sound system\nring-resets = sound system\nagent-updates = off\n").unwrap();
+    terminal_in(&pair.there, "Orbit", "Shell");
+    terminal_in(&pair.here, "Orbit", "Shell");
+    // What came before the window stands in the bell's list and rings not.
+    pair.here.ok(&["list", "notify", "renewed", "Claude Code · Work can work again", "Its week renewed.", "", "0", "", "before"]);
+    let mut app = App::notified(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("notify-auth granted");
+    until(|| app.row("studio.Orbit").is_some());
+    app.back_to("studio.Orbit");
+    open(&mut app, &project(&pair.there, "Orbit"));
+    app.back_to("local.Orbit");
+    // The page asks every account who it is.
+    open_page(&mut app);
+    for (computer, of) in [("local", "claude@side"), ("studio", "claude@side"), ("local", "claude@work"), ("studio", "claude@work")] {
+        app.click(&format!("agents-tab {computer}"));
+        see(&mut app, &format!("\nagents-account {computer}.{of} "));
+        until(|| line(&mut app, &format!("agents-account {computer}.{of} ")).contains(" | Max"));
+    }
+    send_key(&mut app, 0x35, 0);
+    see(&mut app, "\npane ");
+    keys_to(&mut app, None);
+    until(|| line(&mut app, "button bell ").contains("Notifications 1"));
+    assert_eq!(app.ask("notifications").trim(), "ok");
+    let mut told = |host: &Client, comes: bool, kind: &str, title: &str| {
+        let before = app.ask("notifications-removed").len();
+        let (sounds, posted) = rings(&mut app, comes, || drop(host.ok(&["list", "notify", kind, title, "Its week renewed.", "", "0", "", title])));
+        assert!(sounds.is_empty(), "{sounds:?}");
+        (posted.iter().map(|line| if line.ends_with('*') { "sounds" } else { "silent" }).collect::<Vec<_>>(), app.ask("notifications-removed").len() > before)
+    };
+    assert_eq!(told(&pair.here, true, "renewed", "Claude Code · Work can work again"), (vec!["sounds"], false));
+    assert_eq!(told(&pair.there, false, "renewed", "Claude Code · Job can work again"), (vec![], false));
+    // Two accounts, though of one name.
+    assert_eq!(told(&pair.here, true, "renewed", "Claude Code · Side can work again"), (vec!["sounds"], false));
+    assert_eq!(told(&pair.there, true, "renewed", "Claude Code · Side can work again"), (vec!["sounds"], false));
+    // Whose it is nobody knows here: by its words.
+    assert_eq!(told(&pair.here, true, "resets", "A banked reset of Codex ends today at 18:00"), (vec!["sounds"], false));
+    assert_eq!(told(&pair.there, false, "resets", "A banked reset of Codex ends today at 18:00"), (vec![], false));
+    // The computer in front tells it later: that one stays.
+    assert_eq!(told(&pair.there, true, "resets", "A banked reset of Claude Code · Personal ends today at 18:00"), (vec!["sounds"], false));
+    assert_eq!(told(&pair.here, true, "resets", "A banked reset of Claude Code · Personal ends today at 18:00"), (vec!["silent"], true));
+}
+
 /// Noon, `days` from today by this computer's clock, in seconds since 1970,
 /// and that day as the page says it: "24 January".
 fn day(days: i64) -> (u64, String) {
