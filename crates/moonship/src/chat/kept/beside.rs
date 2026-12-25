@@ -336,6 +336,9 @@ enum Ask {
     Named { terminal: u32, agent: String, session: String },
     /// Another agent began beside it.
     Shared { terminal: u32 },
+    /// A test waits until all told before is done.
+    #[cfg(test)]
+    Over(Sender<()>),
 }
 
 impl Ask {
@@ -345,6 +348,8 @@ impl Ask {
             Ask::Begins { open, .. } => open.is_none(),
             Ask::Rests { .. } => true,
             Ask::Named { .. } | Ask::Shared { .. } => false,
+            #[cfg(test)]
+            Ask::Over(_) => false,
         }
     }
 }
@@ -481,6 +486,8 @@ impl Folder {
                 Ask::Rests { terminal, at, agent, session, open } => self.rests(terminal, at, (agent, session), open, &look),
                 Ask::Named { terminal, agent, session } => self.named(terminal, agent, session),
                 Ask::Shared { terminal } => self.shared(terminal),
+                #[cfg(test)]
+                Ask::Over(tell) => drop(tell.send(())),
             }
         }
         if let Look::Taken(taken, _) = look {

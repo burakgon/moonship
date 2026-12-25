@@ -14,7 +14,11 @@ impl At {
     fn new(name: &str) -> At {
         let lab = Lab::new(name);
         let folder = std::fs::canonicalize(&lab.dir).unwrap().into_os_string().into_string().unwrap();
-        At { lab, folder: Folder::new(folder, None), session: format!("{name}-{}", std::process::id()) }
+        let mut folder = Folder::new(folder, None);
+        // Found by now: what Git takes for it on a busy computer is no part
+        // of how soon after work began its files are looked at (`SOON`).
+        folder.repo = Repo::found(Path::new(&folder.folder)).unwrap();
+        At { lab, folder, session: format!("{name}-{}", std::process::id()) }
     }
 
     /// An agent began to work in Terminal `terminal` at `at`.
@@ -24,11 +28,19 @@ impl At {
 
     fn begins(&mut self, terminal: u32, at: f64) {
         let told = self.told(terminal, at);
-        self.folder.settle(vec![begins(&told)]);
+        self.settle(vec![begins(&told)]);
     }
 
     fn rests(&mut self, terminal: u32, at: f64) {
-        self.folder.settle(vec![self.rest(terminal, at)]);
+        self.settle(vec![self.rest(terminal, at)]);
+    }
+
+    /// What was told, settled by a look at the files however long the ones
+    /// before it took: after two slow ones (`SLOW`) a person's folder is left
+    /// alone for a while, and on a busy computer every one can be slow.
+    fn settle(&mut self, asks: Vec<Ask>) {
+        self.folder.slow = (0, None);
+        self.folder.settle(asks);
     }
 
     fn rest(&self, terminal: u32, at: f64) -> Ask {
@@ -36,9 +48,13 @@ impl At {
     }
 
     /// The files kept for a message to come, however long that takes on a busy
-    /// computer: a person's own message waits no longer than `HOLD_MOST`.
+    /// computer: a person's own message waits no longer than `HOLD_MOST`, and
+    /// has none that were looked at earlier than `HELD_BEFORE`. Nothing
+    /// changes meanwhile, so they are as they were at its end.
     fn keeps_ahead(&self) {
         hold_within("codex", &self.session, &self.lab.dir, PATIENCE);
+        let now = now_ms();
+        change("codex", &self.session, |record| record.held.iter_mut().for_each(|held| (held.from, held.to) = (now, now))).unwrap();
     }
 
     fn record(&self) -> Record {
@@ -94,10 +110,14 @@ fn moment() -> f64 {
     now
 }
 
-/// Time for the thread of a folder to have Git look at its files, also on a
-/// computer with much else to do.
-fn looked() {
-    std::thread::sleep(Duration::from_millis(1500));
+/// Once the threads of the folders have looked at their files for what was
+/// told, however long Git takes for it.
+fn looked(beside: &Beside) {
+    for (tell, _) in beside.folders.values() {
+        let (over, waits) = channel();
+        tell.send(Ask::Over(over)).unwrap();
+        waits.recv_timeout(PATIENCE).unwrap();
+    }
 }
 
 /// Long enough after what the test wrote that none of it is taken for what
@@ -236,7 +256,7 @@ fn work_begun_and_over_before_a_look_is_settled_by_the_next_one() {
     let first = rested();
     let (began, rests) = (at.told(3, first), at.rest(3, first + 10.0));
     let other = Told { session: format!("{}-b", at.session), ..at.told(4, first + 20.0) };
-    at.folder.settle(vec![begins(&began), rests, begins(&other), Ask::Shared { terminal: 4 }]);
+    at.settle(vec![begins(&began), rests, begins(&other), Ask::Shared { terminal: 4 }]);
     let one = at.last();
     assert_eq!((one.before == one.after, one.counts, one.to), (true, Some((0, 0, 0)), Some(first + 10.0)));
     let two = read("codex", &other.session).stretches.pop().unwrap();
@@ -249,16 +269,16 @@ fn a_conversation_told_late_or_changed_has_the_work_that_goes_on() {
     let mut at = At::new("kept-named");
     // Codex tells of a new conversation with its first message alone.
     let told = Told { session: String::new(), ..at.told(3, rested()) };
-    at.folder.settle(vec![begins(&told)]);
+    at.settle(vec![begins(&told)]);
     assert_eq!(at.record(), Record::default());
     at.lab.write("src/a.rs", "by the agent\n");
     let named = |session: &str| Ask::Named { terminal: 3, agent: "codex".into(), session: session.into() };
-    at.folder.settle(vec![named(&at.session)]);
+    at.settle(vec![named(&at.session)]);
     let before = at.last().before.unwrap();
     assert_eq!(at.of(Some(&before), "src/a.rs"), "fn a() {}");
     // Another one while it works: the work is that one's.
     let other = format!("{}-b", at.session);
-    at.folder.settle(vec![named(&other)]);
+    at.settle(vec![named(&other)]);
     assert_eq!(at.record(), Record::default());
     let repo = Repo::of(&at.lab.dir).unwrap();
     assert!(repo.record(&name("codex", &other).unwrap(), &before).is_some());
@@ -267,7 +287,7 @@ fn a_conversation_told_late_or_changed_has_the_work_that_goes_on() {
     assert_eq!(read("codex", &other).stretches.pop().unwrap().counts, Some((1, 1, 1)));
     std::fs::remove_file(path("codex", &other).unwrap()).unwrap();
     let told = Told { session: String::new(), ..at.told(3, rested()) };
-    at.folder.settle(vec![begins(&told)]);
+    at.settle(vec![begins(&told)]);
     at.lab.write("src/a.rs", "again\n");
     at.rests(3, moment());
     assert_eq!((at.last().counts, at.last().before.is_some()), (Some((1, 1, 1)), true));
@@ -275,10 +295,10 @@ fn a_conversation_told_late_or_changed_has_the_work_that_goes_on() {
     let mut beside = Beside::new(None);
     let told = Told { session: String::new(), ..at.told(3, rested()) };
     beside.told(told.clone());
-    looked();
+    looked(&beside);
     at.lab.write("src/a.rs", "once more\n");
     beside.told(Told { works: false, at: moment(), ..told.clone() });
-    looked();
+    looked(&beside);
     at.lab.write("src/a.rs", "mine\n");
     beside.told(Told { works: false, at: moment(), session: at.session.clone(), ..told });
     beside.end();
@@ -391,7 +411,7 @@ fn the_work_of_an_agent_is_kept_in_every_repository_of_its_project() {
     let mut beside = Beside::new(None);
     let told = Told { session: String::new(), ..at.told(3, rested()) };
     beside.told(told.clone());
-    looked();
+    looked(&beside);
     at.lab.write("src/a.rs", "by the agent\n");
     server.write("src/a.rs", "by the agent, there\n");
     server.write("src/new.rs", "new\n");
