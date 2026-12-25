@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -35,7 +36,7 @@ internal class QueueCarryTest {
         val settings = Preferences(ui.activity)
         ui.runOnUiThread {
             chat = ToldChat(ui.activity, "queue", "steer", "stop", "move")
-            chat.tells(*Array(12) { said("u$it", "Question $it") }, *words.map { (id, text) -> said(id, text) }.toTypedArray(), more = works(*queue))
+            chat.tells(*Array(12) { said("u$it", "Question $it") }, *(words.keys + queue).map { said(it, words[it] ?: "Message $it") }.toTypedArray(), more = works(*queue))
         }
         ui.setContent { MoonTheme(settings) { InWindow(411.dp, 860.dp) { chat.Screen() } } }
         ui.waitForIdle()
@@ -124,6 +125,36 @@ internal class QueueCarryTest {
         ui.waitUntil(3_000) { moved().isNotEmpty() }
         assertEquals(listOf("q3" to 0), moved())
         assertEquals("q3 q2", seen())
+    }
+
+    /** More wait than there is room for, and all of them are shown: the conversation goes on by itself under the one that is held, to the first of them and back to the last. */
+    @Test fun amongManyTheConversationGoesOnByItself() {
+        val all = Array(24) { "w$it" }
+        show(*all)
+        ui.onNodeWithTag("queue-all").performClick()
+        ui.waitForIdle()
+        fun inSight() = all.filter { exists("waiting-$it") && bounds("waiting-$it").height > 0 }.sortedBy { bounds("waiting-$it").top }
+        assertEquals("w23", inSight().last())
+        assertFalse("w0" in inSight())
+        hold("w23")
+        finger.go(bounds("chat-list").top + px(6.dp))
+        finger.pass(6_000)
+        assertEquals(listOf("w23", "w0", "w1"), inSight().take(3))
+        assertEquals("under the finger, as far as the first of them lets it", bounds("waiting-w0").top, bounds("in-hand").bottom, px(24.dp))
+        finger.up()
+        ui.waitUntil(3_000) { moved().isNotEmpty() }
+        assertEquals(listOf("w23" to 0), moved())
+        assertEquals(listOf("w23", "w0", "w1"), inSight().take(3))
+        main { chat.tells(more = works("w23", *all.dropLast(1).toTypedArray())) }
+        ui.waitForIdle()
+        assertEquals("nothing moves as the chat has it there", listOf("w23", "w0", "w1"), inSight().take(3))
+        hold("w23")
+        finger.go(bounds("chat-list").bottom - px(6.dp))
+        finger.pass(6_000)
+        assertEquals(listOf("w22", "w23"), inSight().takeLast(2))
+        finger.up()
+        ui.waitUntil(3_000) { moved().size == 2 }
+        assertEquals("w23" to 23, moved().last())
     }
 
     @Test fun oneAloneGivesWayALittle() {

@@ -249,7 +249,8 @@ internal class HomeListFlowTest : Tour() {
         for (part in listOf("Review of render.rs", words(Signal.Done.label), "Two findings, both in the resize path")) assertTrue("$part in $said", part in said)
         val ages = listOf(words(R.string.ago_now)) + (1..5).map { context.resources.getQuantityString(R.plurals.list_minutes, it, it) }
         assertTrue("since when in $said", ages.any { said.endsWith(it) })
-        assertEquals(listOf(R.string.list_mark_done, R.string.home_snooze, R.string.home_rename_tab, R.string.list_mute, R.string.home_close_tab).map(::words),
+        // What a finger does by holding and moving it, too.
+        assertEquals(listOf(R.string.list_mark_done, R.string.home_snooze, R.string.home_rename_tab, R.string.list_mute, R.string.list_up, R.string.list_down, R.string.home_close_tab).map(::words),
             config(row)[SemanticsActions.CustomActions].map { it.label })
         // A heading says whether it is folded, and one of its actions folds it.
         val orbit = space("orbit")
