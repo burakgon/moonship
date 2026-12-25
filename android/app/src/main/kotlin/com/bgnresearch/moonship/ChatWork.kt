@@ -345,8 +345,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, it
     val doing = item.state == "doing"
     val stop = doing && stops(item)
     val title = stepTitle(item)
-    // A step at work is never cut in its middle (0.31): it says all of what it runs.
-    val what = (if (doing) listOf("what", "short") else listOf("short", "what")).firstNotNullOfOrNull { key -> json.optString(key).ifEmpty { null } }.orEmpty()
+    val what = item.acted
     // Beside a Stop the line is as high as that is.
     val over = if (stop) 14.dp else Work.over
     val press = {

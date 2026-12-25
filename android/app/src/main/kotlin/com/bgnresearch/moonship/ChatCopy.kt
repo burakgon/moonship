@@ -26,6 +26,11 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+/** What a step ran or looked at, as its line has it, while it is at work too: a command without the way into the chat's own folder, or with a short one into
+ * another repository. */
+internal val ChatItem.acted: String
+    get() = json.optString("short").ifEmpty { json.optString("what") }
+
 /** What is copied of it: its words as they were written, or what a step ran or looked at. A command leaves out the way into the chat's own folder, as its
  * line does; one whose line has the way into another repository is copied as it ran. */
 internal val ChatItem.copied: String

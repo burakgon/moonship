@@ -156,6 +156,16 @@ class ChatRowsTest {
         assertEquals(listOf("cd /w && make\nmake test", "make\nmake test", "cd \"/w/acme/server\" && npm test", "make"), steps.map { it.copied })
     }
 
+    /** At work it says what it says when it is done: a narrow line that begins with a long folder ends before what runs. */
+    @Test fun aStepAtWorkIsNamedAsOneThatIsDone() {
+        fun step(state: String, what: String) = items("""{"id":"a","kind":"step","at":1,"verb":"run","state":"$state",$what}""").single().acted
+        for (state in listOf("doing", "done")) {
+            assertEquals("npm test", step(state, """"what":"cd /w/acme/web && npm test","short":"npm test""""))
+            assertEquals("cd ../server && npm test", step(state, """"what":"cd /w/acme/server && npm test","short":"cd ../server && npm test""""))
+            assertEquals("make", step(state, """"what":"make""""))
+        }
+    }
+
     @Test fun howFullAConversationIsStandsInNumbers() {
         val turkish = java.util.Locale.forLanguageTag("tr")
         assertEquals(Triple("84K", "1M", 8), fullness(84_000, 1_000_000, turkish))
