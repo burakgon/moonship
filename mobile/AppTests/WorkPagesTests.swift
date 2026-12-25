@@ -87,6 +87,19 @@ import Testing
         #expect(fleet.workAlone)
         fleet.go(to: .inbox)
         #expect(!fleet.workAlone && fleet.visibility == .all)
+        // The system says so too, which is nobody's wish: past them it is away as it was left.
+        fleet.putList(away: false)
+        fleet.settleList()
+        #expect(!fleet.workAlone)
+        fleet.go(to: .agents)
+        #expect(fleet.workAlone && fleet.listAway && fleet.visibility == .detailOnly)
+        // Put away and brought back beside them, it is there anywhere.
+        fleet.go(to: .inbox)
+        fleet.putList(away: true)
+        #expect(fleet.workAlone && fleet.visibility == .detailOnly)
+        fleet.putList(away: false)
+        fleet.go(to: .agents)
+        #expect(!fleet.workAlone && !fleet.listAway && fleet.visibility == .all)
         fleet.putList(away: true)
         // The search is the list's.
         fleet.workspaceKeys().first { $0.input == "p" }?.action()

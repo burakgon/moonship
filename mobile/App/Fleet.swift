@@ -129,6 +129,9 @@ final class Fleet {
             guard oldValue != homeTab else { return }
             if oldValue.holdsWork { left[oldValue] = compactColumn }
             updateVisibility()
+            // What was left is as it was once they are left again.
+            inboxStands = homeTab == .inbox
+            if inboxStands || oldValue == .inbox { settleList() }
         }
     }
     /// The column that each place which holds the work was left with.
@@ -239,8 +242,6 @@ final class Fleet {
         if place.holdsWork, !expanded { compactColumn = left[place] ?? .sidebar }
         homeTab = place
         if old.holdsWork { left[old] = column }
-        // Its list is what a person goes there for.
-        if place == .inbox { putList(away: false) }
     }
 
     private func updateVisibility() {
@@ -256,15 +257,27 @@ final class Fleet {
     /// and a turn, and the next window, or the app as it starts again, begins
     /// as this one was left.
     private(set) var listAway = UserDefaults.standard.bool(forKey: "list-away")
+    /// The notifications' list is there, whatever was left, until somebody puts it
+    /// away: it is what a person goes there for.
+    private var inboxStands = false
     /// It is away now: with no session there the list is, whatever was left.
-    var workAlone: Bool { listAway && current?.selectedTerminal != nil }
+    var workAlone: Bool { listAway && !inboxStands && current?.selectedTerminal != nil }
 
-    /// Puts the list away from beside the session, or brings it back.
+    /// Puts the list away from beside the session, or brings it back. Where it is
+    /// so already it is nobody's wish: the system says that too.
     func putList(away: Bool) {
-        if listAway != away {
-            listAway = away
-            UserDefaults.standard.set(away, forKey: "list-away")
+        if away != workAlone {
+            inboxStands = false
+            if listAway != away {
+                listAway = away
+                UserDefaults.standard.set(away, forKey: "list-away")
+            }
         }
+        settleList()
+    }
+
+    /// Shows the list as it is to be.
+    func settleList() {
         let next = workAlone ? NavigationSplitViewVisibility.detailOnly : .all
         if visibility != next { withAnimation { visibility = next } }
     }

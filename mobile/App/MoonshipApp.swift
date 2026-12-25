@@ -202,7 +202,7 @@ struct WindowRoot: View {
                 host.selectedTerminal != nil
             else { return }
             let still = since == resized && since.duration(to: .now) > .seconds(1)
-            fleet.putList(away: still ? visibility == .detailOnly : fleet.listAway)
+            if still { fleet.putList(away: visibility == .detailOnly) } else { fleet.settleList() }
         }
     }
 
