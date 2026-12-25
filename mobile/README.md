@@ -14,33 +14,56 @@ changed, ship it and start the next thing. English and Turkish are included.
 ## Connect a computer
 
 Add the computer your agents run on: a Mac or Linux computer with
-Moonship, or any computer you reach over SSH.
+Moonship, or any computer you sign in to.
 
 - **Scan a Code**: **Connect a Phone…** in Settings › Computers and Phones
-  shows it there. On a Mac, compare the six digits on both devices before you
-  allow access.
-- **Enter a Code** takes what **Copy code** copied there, or a file.
+  shows it there. With a Mac, both then show the same digits: say so there.
+  A Linux computer asks once for your password there.
+- **Enter a Code** takes what was copied there, or a file.
 - **Find One Nearby** lists computers on this network and on Tailscale.
-- **Enter an Address** is for SSH: it takes a user and a password or key. On
-  the first connection compare the key's fingerprint with the computer's.
-  Choose **Moonship** for its workspaces and agents, or SSH, tmux, Zellij or
-  Herdr for a plain session.
+- **Enter an Address** takes your user and your password there. A key in its
+  place, a port, a jump host, a proxy, or something else than Moonship to
+  open there (a shell, tmux, Zellij or Herdr): all of it is under
+  **Details**. At an address that the phone was never connected with it asks
+  once whether the computer is yours. It knows the computer from then on, and
+  stops if another one answers in its place.
 
 A code is shown for review first: nothing is added or reached before you
 press **Connect**.
 
-**More → Computers** lists them, each with its Moonship's version; its **+**
-adds another in the same four ways. A row opens the computer's page: how it
-is connected, its name and address, sign-in, Moonship Direct, Diagnostics,
-**Disconnect** and **Remove Computer…**. For one that is not reached, **Why
-Can't I Connect?** says what was tried, what answered and what to look at.
+### All your computers
 
-## Moonship Direct on a Mac
+A phone that is connected with one computer can have every other one that
+this computer is connected with. Press **Add All** in the row over your
+agents: no password and no address is asked for. Terminals, chats, files and
+the pages of their servers are there as on any computer. They go through the
+one in between, so they are there while that one is; where it sleeps, its row
+says that the others are reached through it. Screens are the exception: the
+phone shows those of a Mac that it reaches directly.
 
-Direct is Moonship's own connection to a Mac, on UDP 47761 in private
-networks or Tailscale. Pairing lets the phone into your shell and files
-for up to 90 days; its key stays on the phone. **Remove…** in Settings ›
-Computers and Phones on the Mac takes that back. Screens need Direct.
+**More → Computers** lists each computer with how it is and the one thing
+that it needs. Under them stand those that another computer of yours has and
+this phone has not, each with **Add**; and then this phone by its name, which
+your computers show too: tap it to give it another.
+
+A tap on a computer opens its page: which way it is reached, its name and
+address, sign-in, Diagnostics, **Disconnect** and **Remove Computer…**, and
+under **Details** what carries the connection. One that is reached through
+another gets an address of its own with **Enter Its Address…**. It stays the
+computer that it is, with all you wrote for it, and is there without the other
+one too. For one that is not reached, **Why Can't I Connect?** says what was
+tried, what answered and what to look at.
+
+Removing a computer removes this phone there as well, and takes along the
+computers that only it leads to. Where the phone was removed on the computer,
+it says so, with **Connect Again**. A Mac lets a phone that was connected by
+its code in for up to 90 days, on private networks and Tailscale; **Remove…**
+in Settings › Computers and Phones there takes that back.
+
+An agent on a computer can ask to change which computers a phone has. The
+question comes up there and on your phones and names what would change, and
+the first answer counts. Put away, it changes nothing, and the row over your
+agents leads back to it.
 
 ## The list
 
@@ -315,8 +338,8 @@ through a tunnel, and **Close Tunnel**, under a swipe of its row, ends
 that and closes its pages.
 
 <a id="remote-desktop-and-live-windows"></a>**Screens**, in the **…** of a
-Terminal, lists the computer's screens, windows, browser pages and
-simulators, each shown live over Direct.
+Terminal, lists the screens, windows, browser pages and simulators of a Mac
+that you connected by its code, each shown live.
 
 **Take Control** turns a tap into a click, a held finger into a right click
 and a moving one into scrolling. The first button of the row changes that
@@ -362,7 +385,8 @@ Use an Apple Silicon Mac with Xcode 27.2, an iOS 27.1 runtime, rustup and
 Python 3. `prepare.sh` builds the engine and the library that draws diagrams
 and formulas (`draw/`, whose pinned crates Cargo fetches once), fetches the
 pinned packages and generates the project from `project.yml`; run it again
-after adding or removing files. `install.sh` puts a build on a paired device.
+after adding or removing files. `install.sh` puts a build on a device that
+Xcode knows.
 
 ```sh
 mobile/Scripts/prepare.sh && open mobile/Moonship.xcodeproj

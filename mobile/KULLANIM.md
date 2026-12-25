@@ -15,36 +15,57 @@ ve İngilizce kullanılabilir.
 ## Bilgisayar bağlama
 
 Ajanlarınızın çalıştığı bilgisayarı ekleyin: Moonship kurulu bir Mac veya
-Linux bilgisayar ya da SSH ile ulaştığınız herhangi bir bilgisayar.
+Linux bilgisayar ya da giriş yapabildiğiniz herhangi bir bilgisayar.
 
 - **Kod Tara:** Kodu bilgisayarda Settings › Computers and Phones’daki
-  **Connect a Phone…** gösterir. Mac’te izin vermeden önce iki aygıttaki
-  altı rakamı karşılaştırın.
-- **Kod Gir:** Mac’te **Copy code** ile kopyaladığınız kodu ya da bir dosyayı
-  alır.
+  **Connect a Phone…** gösterir. Mac’te ikisi de sonra aynı rakamları
+  gösterir; bunu orada onaylayın. Linux bilgisayar, oradaki parolanızı bir
+  kez sorar.
+- **Kod Gir:** Orada kopyaladığınız kodu ya da bir dosyayı alır.
 - **Yakındakini Bul:** Bu ağdaki ve Tailscale’deki bilgisayarları listeler.
-- **Adres Gir:** SSH içindir; kullanıcı adı ve parola ya da anahtar ister. İlk
-  bağlantıda anahtarın parmak izini bilgisayardakiyle karşılaştırın. Çalışma
-  alanları ve ajanlar için **Moonship**’i, düz bir oturum için SSH, tmux,
-  Zellij veya Herdr’ı seçin.
+- **Adres Gir:** Oradaki kullanıcınızı ve parolanızı ister. Parola yerine
+  anahtar, port, ara bilgisayar, proxy ya da orada Moonship’ten başka bir şey
+  açmak (kabuk, tmux, Zellij veya Herdr) **Ayrıntılar**’dadır. Telefon daha
+  önce bağlanmadığı bir adreste bilgisayarın sizin olup olmadığını bir kez
+  sorar. Onu bundan sonra tanır; yerine başka bir bilgisayar yanıt verirse
+  durur.
 
 Kod önce incelemeniz için gösterilir: **Bağlan**’a basmadan hiçbir şey
 eklenmez, hiçbir yere bağlanılmaz.
 
-**Diğer → Bilgisayarlar** onları Moonship sürümleriyle listeler; oradaki
-**+**, aynı dört yolla yeni bir bilgisayar ekler. Her satır bilgisayarın
-sayfasını açar: nasıl bağlı olduğu, adı ve adresi, giriş, Moonship Direct,
-Tanılama, **Bağlantıyı Kes** ve **Bilgisayarı Kaldır…**. Ulaşılamayan bir
-bilgisayarda **Neden Bağlanamıyorum?** neyin denendiğini, neyin yanıt
-verdiğini ve bilgisayarda neye bakacağınızı söyler.
+### Bütün bilgisayarlarınız
 
-## Mac’te Moonship Direct
+Bir bilgisayara bağlı telefon, o bilgisayarın bağlı olduğu bütün ötekilere de
+kavuşabilir. Ajanlarınızın üstündeki satırda **Tümünü Ekle**’ye dokunun:
+parola da adres de sorulmaz. Terminal’ler, sohbetler, dosyalar ve sunucuların
+sayfaları her bilgisayardaki gibi buradadır. Aradaki bilgisayar üzerinden
+gelirler; o açıkken onlar da vardır. O uyuyorsa satırı, ötekilere onun
+üzerinden ulaşıldığını söyler. Ekranlar bunun dışındadır: telefon yalnızca
+doğrudan ulaştığı bir Mac’in ekranlarını gösterir.
 
-Direct, Moonship’in Mac’e kendi bağlantısıdır: özel ağlarda veya
-Tailscale’de UDP 47761. Eşleme, telefonun kabuğunuza ve dosyalarınıza en çok
-90 gün erişmesini sağlar; anahtarı telefonda kalır. Bir telefonun erişimini
-Mac’te Settings › Computers and Phones’daki **Revoke** kaldırır. Ekranlar
-Direct ister.
+**Diğer → Bilgisayarlar** her bilgisayarı durumuyla ve gereken tek şeyle
+listeler. Altlarında, başka bir bilgisayarınızda olup bu telefonda olmayanlar
+**Ekle** ile durur. En altta bu telefon adıyla durur; bilgisayarlarınız da bu
+adı gösterir. Başka bir ad vermek için ona dokunun.
+
+Bir bilgisayara dokununca sayfası açılır: hangi yoldan bağlı olduğu, adı ve
+adresi, giriş, Tanılama, **Bağlantıyı Kes** ve **Bilgisayarı Kaldır…**;
+bağlantıyı neyin taşıdığı da **Ayrıntılar**’dadır. Başka bir bilgisayar
+üzerinden bağlı olana **Adresini Girin…** ile kendi adresini verebilirsiniz.
+Aynı bilgisayar olarak kalır, ona yazdıklarınız da durur; öteki bilgisayar
+olmadan da buradadır. Ulaşılamayan bir bilgisayarda **Neden Bağlanamıyorum?**
+neyin denendiğini, neyin yanıt verdiğini ve neye bakacağınızı söyler.
+
+Bir bilgisayarı kaldırmak bu telefonu oradan da kaldırır ve yalnızca onun
+üzerinden bağlı olanları yanında götürür. Telefon bilgisayarda kaldırıldıysa
+bunu söyler ve **Yeniden Bağla**’yı gösterir. Mac, koduyla bağlanan bir
+telefonu özel ağlarda ve Tailscale’de en çok 90 gün içeri alır; oradaki
+Settings › Computers and Phones’daki **Remove…** bunu geri alır.
+
+Bir ajan, telefonda hangi bilgisayarların olacağını değiştirmek isteyebilir.
+Soru hem orada hem telefonlarınızda çıkar ve neyin değişeceğini söyler; ilk
+yanıt geçerlidir. Yanıtlamadan kapatırsanız hiçbir şey değişmez;
+ajanlarınızın üstündeki satır sizi soruya geri götürür.
 
 ## Liste
 
@@ -323,9 +344,9 @@ Tarayıcı, bilgisayarda çalışan geliştirme sunucularını listeler; birini 
 onu bir tünelle telefona getirir. Satırını kaydırınca çıkan **Tüneli Kapat**
 bunu bitirir ve sayfalarını kapatır.
 
-**Ekranlar** (bir Terminal’in **…** menüsünde) bilgisayarın ekranlarını,
-pencerelerini, tarayıcı sayfalarını ve simülatörlerini listeler; her biri
-Direct üzerinden canlı görünür.
+**Ekranlar** (bir Terminal’in **…** menüsünde) koduyla bağladığınız bir
+Mac’in ekranlarını, pencerelerini, tarayıcı sayfalarını ve simülatörlerini
+listeler; her biri canlı görünür.
 
 **Denetimi Al** ile dokunuş tıklama, basılı tutulan parmak sağ tık,
 gezdirilen parmak kaydırma olur. Satırın ilk düğmesi bunu sürüklemeye ya da
@@ -373,8 +394,8 @@ Xcode 27.2, iOS 27.1 çalışma ortamı, rustup ve Python 3 kurulu bir Apple
 Silicon Mac kullanın. `prepare.sh` motoru ve diyagramlarla formülleri çizen
 kütüphaneyi (`draw/`; sabitlenmiş paketlerini Cargo bir kez indirir) derler,
 sabitlenmiş paketleri getirir ve projeyi `project.yml`’den üretir; dosya
-ekleyip çıkardıktan sonra yeniden çalıştırın. `install.sh` derlemeyi eşlenmiş
-bir aygıta yükler.
+ekleyip çıkardıktan sonra yeniden çalıştırın. `install.sh` derlemeyi Xcode’un
+tanıdığı bir aygıta yükler.
 
 ```sh
 mobile/Scripts/prepare.sh && open mobile/Moonship.xcodeproj

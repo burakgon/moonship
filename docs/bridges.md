@@ -202,7 +202,7 @@ Choose **Connect a Phone…** in the computer’s menu at the foot of the
 Sidebar, or in Settings › Computers and Phones.
 
 **On a Mac** this opens Moonship Direct. Scan the code with [the mobile
-app](../mobile/README.md#moonship-direct-on-a-mac), check that both show the
+app](../mobile/README.md#connect-a-computer), check that both show the
 same six digits, and only then click **Allow terminal access**. The code
 works once, for two minutes. The phone can then use this computer’s terminals
 and files while Moonship is open. **Done** leads to Direct’s own settings:
