@@ -22,12 +22,23 @@
 //! on 0.178), as is one for a worktree of a repository without a main
 //! folder. Its server says yes by itself to a repository it starts a
 //! conversation in, so the card comes before that.
-//! The agents' files are only ever read; that yes is written to
-//! `<state>/trusted`, one folder a line.
+//! That yes is written to `<state>/trusted`, one folder a line.
+//!
+//! Each account of Claude Code's has a home and a record of its own here, and
+//! they are one person's: a yes in any of them counts for all (0.42.1). In a
+//! chat it is enough that Moonship reads them. Claude Code's own terminal
+//! asks by the record of its home alone, and has no flag, setting or variable
+//! that says the yes; its documentation has it set in that record by hand
+//! (`projects["<path>"].hasTrustDialogAccepted`, code.claude.com, "What runs
+//! before you trust a folder"). So the launcher sets it there ([`carry`]), for
+//! the very folder or repository that the person said yes to and in a home
+//! Moonship made, before Claude Code reads it. Else the agents' files are only
+//! ever read.
 
 use super::js::J;
 use super::several::Place;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// The agent whose record is asked.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -230,6 +241,145 @@ fn claudes(file: Option<&Path>) -> Vec<PathBuf> {
     projects.into_iter().filter(|(_, p)| p.flag("hasTrustDialogAccepted")).map(|(folder, _)| PathBuf::from(folder)).collect()
 }
 
+/// Where every Claude Code of this person's keeps its record here: the usual
+/// one, and that of each profile that moves its home.
+#[cfg(not(test))]
+fn accounts() -> Vec<PathBuf> {
+    let claude = crate::agents::Agent::Claude;
+    let moved = crate::profiles::read().offered(&[claude]).into_iter().filter(|profile| profile.keeps().is_some());
+    let theirs = moved.filter_map(|profile| record(Agent::Claude, &profile.variables()));
+    home().map(|home| home.join(".claude.json")).into_iter().chain(theirs).collect()
+}
+
+/// The same in a unit test: those the test says, as no test reads a person's
+/// folders.
+#[cfg(test)]
+fn accounts() -> Vec<PathBuf> {
+    tests::ACCOUNTS.with(|accounts| accounts.borrow().clone())
+}
+
+/// Has the Claude Code that `command` starts in `folder` find the person's yes
+/// in the record of its own home, for that folder and for the project's other
+/// repositories it is given, where they said it in another of their accounts
+/// or on a card of Moonship's. Nothing is written where the home is not one
+/// that Moonship made, or where the record cannot be read or is held by
+/// another: Claude Code asks then, as it does without Moonship.
+pub fn carry(command: &std::process::Command, folder: &Path) {
+    let home = command.get_envs().find(|(name, _)| *name == "CLAUDE_CONFIG_DIR").map_or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR"), |(_, value)| value.map(Into::into));
+    let Some(home) = home.map(PathBuf::from).filter(|home| crate::profiles::moonships_home(home)) else { return };
+    let others = crate::agents::folders::Folders::of(folder);
+    let folders: Vec<PathBuf> = std::iter::once(folder.to_owned()).chain(others.others().map(PathBuf::from)).collect();
+    let _ = carried(&home.join(".claude.json"), &folders, Duration::from_millis(500));
+}
+
+/// Carries the yeses for `folders` into the record `file`: whether any was,
+/// within `most` where another holds it. What the records name is compared as
+/// it stands there, a real path: a start waits for no disk that is away.
+fn carried(file: &Path, folders: &[PathBuf], most: Duration) -> std::io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let of = file.symlink_metadata()?;
+    if !of.is_file() {
+        return Ok(false);
+    }
+    let (own, home) = (claudes(Some(file)), home());
+    let asked = folders.iter().map(|folder| real(folder)).filter(|folder| !covered(&own, folder));
+    let mut asked: Vec<(PathBuf, String)> = asked.filter_map(|folder| Some((shown(&folder), named(&folder, home.as_deref())?.to_str()?.to_owned()))).collect();
+    if asked.is_empty() {
+        return Ok(false);
+    }
+    // Only a yes for this very folder or repository, or for the project it is
+    // a workspace of: one for a folder around it goes no further than the
+    // record it stands in.
+    let said: Vec<PathBuf> = ours().into_iter().chain(accounts().iter().filter(|other| *other != file).flat_map(|other| claudes(Some(other)))).collect();
+    asked.retain(|(shown, _)| said.contains(shown));
+    let (names, mode) = (asked.into_iter().map(|(_, name)| name).collect::<Vec<_>>(), of.permissions().mode() & 0o7777);
+    put(file, &names, Instant::now() + most, |before, after| crate::hooks::replace(file, Some(before), after, mode))
+}
+
+/// Has `write` put the yeses for `names` into the record `file`, under Claude
+/// Code's own lock. One that ends just then writes that file as well, for some
+/// milliseconds and also without the lock: so again until a look finds each of
+/// them there, or it is `until` then.
+fn put(file: &Path, names: &[String], until: Instant, mut write: impl FnMut(&str, &str) -> std::io::Result<bool>) -> std::io::Result<bool> {
+    let mut any = false;
+    while !names.is_empty() {
+        let held = Held::of(file, until)?;
+        let before = std::fs::read_to_string(file)?;
+        let after = names.iter().fold(before.clone(), |record, name| with_yes(&record, name).unwrap_or(record));
+        if after != before {
+            any |= write(&before, &after)?;
+        }
+        drop(held);
+        if after == before || Instant::now() > until {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(any)
+}
+
+/// What Claude Code calls `folder` in its record: the main folder of the
+/// repository it lies in, else the folder. None where that cannot be told,
+/// and of the `home` folder: Claude Code never writes a yes to that down, and
+/// there it would be one to all that lies below.
+fn named(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let name = match repository(folder) {
+        Some(repository) => repository.join(".git").is_dir().then_some(repository)?,
+        None if in_git(folder) => return None,
+        None => folder.to_owned(),
+    };
+    (Some(name.as_path()) != home).then_some(name)
+}
+
+/// Claude Code's own lock on its record, held while this lives: the folder
+/// `.claude.json.lock` beside it, which it makes for a change and takes away
+/// after some milliseconds (2.1.358).
+struct Held(PathBuf);
+
+impl Held {
+    /// None where another holds it `until` then.
+    fn of(file: &Path, until: Instant) -> std::io::Result<Held> {
+        let mut lock = file.as_os_str().to_owned();
+        lock.push(".lock");
+        let lock = PathBuf::from(lock);
+        loop {
+            match std::fs::create_dir(&lock) {
+                Ok(()) => return Ok(Held(lock)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+/// `record` with the yes for `folder`, and else as it was, letter for letter:
+/// none where it has that already or is not what Claude Code writes.
+fn with_yes(record: &str, folder: &str) -> Option<String> {
+    use crate::json::{Kind, quoted};
+    const YES: &str = "\"hasTrustDialogAccepted\": true";
+    let whole = crate::json::parse_lenient(record)?;
+    let first = |of: &crate::json::Value, member: String| match &of.kind {
+        Kind::Object(members) => {
+            let (before, after) = record.split_at(of.start + 1);
+            Some(format!("{before}{member}{}{after}", if members.is_empty() { "" } else { "," }))
+        }
+        _ => None,
+    };
+    let Some(projects) = whole.get("projects") else { return first(&whole, format!("\"projects\": {{{}: {{{YES}}}}}", quoted(folder))) };
+    let Some(project) = projects.get(folder) else { return first(projects, format!("{}: {{{YES}}}", quoted(folder))) };
+    match project.get("hasTrustDialogAccepted") {
+        None => first(project, YES.to_owned()),
+        Some(said) if &record[said.start..said.end] == "false" => Some(format!("{}true{}", &record[..said.start], &record[said.end..])),
+        Some(_) => None,
+    }
+}
+
 /// The folders Antigravity's own record trusts: `trustedWorkspaces` of its
 /// settings (`file`, else where this process's program finds them).
 fn antigravitys(file: Option<&Path>) -> Vec<PathBuf> {
@@ -363,25 +513,38 @@ fn in_git(folder: &Path) -> bool {
 /// record (`record`) as its program would find it.
 pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
     let folder = real(folder);
-    let (home, repository) = (home(), repository(&folder));
-    let project = if repository.is_none() { made_of(&folder) } else { None };
-    // The home folder's own trust is never recorded by Claude Code: a
-    // record of it counts for nothing but itself.
-    let says = |record: &PathBuf| {
-        let record = real(record);
-        let of_project = || project.as_deref().is_some_and(|project| holds(&record, project, None, home.as_deref()));
-        holds(&record, &folder, repository.as_deref(), home.as_deref()) || of_project()
-    };
-    ours().iter().any(says)
+    says(&ours(), &folder)
         || match agent {
-            Agent::Claude => claudes(config).iter().any(says),
+            Agent::Claude => says(&claudes(config), &folder) || accounts().iter().filter(|other| Some(other.as_path()) != config).any(|other| says(&claudes(Some(other)), &folder)),
             Agent::Antigravity => antigravitys(config).iter().any(|record| real(record) == folder),
             Agent::Codex => {
-                let main = repository.as_deref().and_then(codexs_main);
+                let main = repository(&folder);
+                let main = main.as_deref().and_then(codexs_main);
                 !in_git(&folder) || codexs(config).iter().map(|record| real(record)).any(|record| record == folder || main == Some(record.as_path()))
             }
             Agent::Other => false,
         }
+}
+
+/// Whether one of `records` is a yes for `folder`, a real path.
+fn says(records: &[PathBuf], folder: &Path) -> bool {
+    let records: Vec<PathBuf> = records.iter().map(|record| real(record)).collect();
+    covered(&records, folder)
+}
+
+/// The same of records that are real paths.
+fn covered(records: &[PathBuf], folder: &Path) -> bool {
+    if records.is_empty() {
+        return false;
+    }
+    let (home, repository) = (home(), repository(folder));
+    let project = if repository.is_none() { made_of(folder) } else { None };
+    // The home folder's own trust is never recorded by Claude Code: a
+    // record of it counts for nothing but itself.
+    records.iter().any(|record| {
+        let of_project = || project.as_deref().is_some_and(|project| holds(record, project, None, home.as_deref()));
+        holds(record, folder, repository.as_deref(), home.as_deref()) || of_project()
+    })
 }
 
 /// What of `folder` and the project's repositories (`places`), which an
@@ -410,6 +573,11 @@ pub fn untrusted(agent: Agent, folder: &Path, places: &[Place], config: Option<&
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The records of the person's accounts, as a test says.
+        pub static ACCOUNTS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
 
     fn git(at: &Path, args: &[&str]) {
         let mut command = std::process::Command::new("git");
@@ -550,6 +718,120 @@ mod tests {
         assert!(read("[projects.\"/w/a\\q\"]\ntrust_level = \"trusted\"\n[projects.\"/w/b\"\ntrust_level = \"trusted\"\n[projects.\"/w/c\\u00\"]\ntrust_level = \"trusted\"\n").is_empty());
         assert!(codexs(Some(&base.join("none.toml"))).is_empty() && codexs(None).is_empty());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Records of Claude Code's in `base`, one for each of `accounts`: a yes
+    /// for each folder it names.
+    fn records(base: &Path, accounts: &[(&str, &[&Path])]) -> Vec<PathBuf> {
+        let files = accounts.iter().map(|(name, folders)| {
+            let yes: Vec<String> = folders.iter().map(|at| format!(r#"{at:?}:{{"hasTrustDialogAccepted":true}}"#)).collect();
+            let file = base.join(name);
+            std::fs::write(&file, format!(r#"{{"projects":{{{}}}}}"#, yes.join(","))).unwrap();
+            file
+        });
+        files.collect()
+    }
+
+    /// Five accounts are one person: the limits of a yes are the same in
+    /// whichever of them they gave it.
+    #[test]
+    fn a_yes_in_one_account_of_claude_codes_is_one_for_all_of_them_and_goes_no_further() {
+        let base = empty("accounts");
+        let (orbit, plain) = (base.join("orbit"), base.join("plain"));
+        let (tree, inner, other) = (base.join("tree"), plain.join("inner"), base.join("other"));
+        begun(&orbit);
+        git(&orbit, &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()]);
+        begun(&inner);
+        begun(&other);
+        let files = records(&base, &[("own.json", &[]), ("one.json", &[&orbit]), ("two.json", &[&plain])]);
+        let asks = |agent: Agent| [&orbit, &tree, &plain, &inner, &other].map(|at| !trusted(agent, at, Some(&files[0])));
+        assert_eq!(asks(Agent::Claude), [true; 5]);
+        ACCOUNTS.with(|accounts| accounts.borrow_mut().clone_from(&files));
+        // Not for a repository in the folder, nor for another.
+        assert_eq!(asks(Agent::Claude), [false, false, false, true, true]);
+        // What other agents keep is their own.
+        assert_eq!(asks(Agent::Antigravity), [true; 5]);
+        ACCOUNTS.with(|accounts| accounts.borrow_mut().clear());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_yes_is_carried_into_the_record_of_another_account_for_the_very_folder_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = empty("carried");
+        let (orbit, plain) = (base.join("orbit"), base.join("plain"));
+        let (tree, below, inner) = (base.join("tree"), plain.join("below"), plain.join("inner"));
+        begun(&orbit);
+        git(&orbit, &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()]);
+        begun(&inner);
+        std::fs::create_dir_all(&below).unwrap();
+        let files = records(&base, &[("one.json", &[&orbit, &plain])]);
+        ACCOUNTS.with(|accounts| accounts.borrow_mut().clone_from(&files));
+        let own = base.join("own.json");
+        let carried = |file: &Path, folders: &[PathBuf]| carried(file, folders, crate::patience::PATIENCE);
+        let written = "{\n  \"oauthAccount\": {\"accountUuid\": \"a-1\"},\n  \"big\": 12345678901234567890\n}";
+        std::fs::write(&own, written).unwrap();
+        std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o640)).unwrap();
+        // One for a folder around it stays where it is, as does a home that
+        // has no record yet, or keeps it elsewhere.
+        for at in [&below, &inner] {
+            assert!(!carried(&own, std::slice::from_ref(at)).unwrap());
+        }
+        std::os::unix::fs::symlink(&own, base.join("leads.json")).unwrap();
+        assert!(carried(&base.join("none.json"), std::slice::from_ref(&orbit)).is_err() && !carried(&base.join("leads.json"), std::slice::from_ref(&orbit)).unwrap());
+        // While Claude Code writes it, nobody else does.
+        std::fs::create_dir(base.join("own.json.lock")).unwrap();
+        assert!(super::carried(&own, std::slice::from_ref(&orbit), Duration::ZERO).is_err());
+        std::fs::remove_dir(base.join("own.json.lock")).unwrap();
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), written);
+        // The repository of a worktree, by its main folder, and the others.
+        assert!(carried(&own, &[tree.clone(), plain.clone(), inner.clone()]).unwrap());
+        let now = std::fs::read_to_string(&own).unwrap();
+        assert_eq!(now, format!(r#"{{"projects": {{{plain:?}: {{"hasTrustDialogAccepted": true}},{orbit:?}: {{"hasTrustDialogAccepted": true}}}},{}"#, &written[1..]));
+        assert_eq!(own.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+        assert!(!carried(&own, &[tree, plain.clone(), below, inner]).unwrap() && !base.join("own.json.lock").exists());
+        // The home folder is never one of them, with Git or without, nor one
+        // whose repository has no main folder.
+        let bare = base.join("bare-tree");
+        git(&base, &["clone", "-q", "--bare", "orbit", "bare.git"]);
+        git(&base.join("bare.git"), &["worktree", "add", "-q", "--detach", bare.to_str().unwrap()]);
+        assert_eq!([&orbit, &plain, &bare].map(|at| (named(at, None), named(at, Some(at)))), [(Some(orbit.clone()), None), (Some(plain.clone()), None), (None, None)]);
+        ACCOUNTS.with(|accounts| accounts.borrow_mut().clear());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// It writes its record as it ends, also without its lock: what it read
+    /// before is there again then, and not the yes.
+    #[test]
+    fn a_yes_that_claude_code_writes_over_as_it_ends_is_carried_again() {
+        let base = empty("over");
+        let own = base.join("own.json");
+        std::fs::write(&own, r#"{"projects":{}}"#).unwrap();
+        let (names, mut goes) = (["/w/orbit".to_owned()], 0);
+        let done = put(&own, &names, crate::patience::patience(), |before, after| {
+            goes += 1;
+            match goes {
+                // Something of its own came in between, and then the same after.
+                1 => Ok(false),
+                2 => Ok(true),
+                _ => crate::hooks::replace(&own, Some(before), after, 0o600),
+            }
+        });
+        assert!(done.unwrap() && goes == 3 && std::fs::read_to_string(&own).unwrap().contains(r#""/w/orbit": {"hasTrustDialogAccepted": true}"#));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_yes_changes_nothing_else_of_claude_codes_record() {
+        let with = |record: &str| with_yes(record, "/w/orbit");
+        assert_eq!(with("{}").unwrap(), r#"{"projects": {"/w/orbit": {"hasTrustDialogAccepted": true}}}"#);
+        assert_eq!(with(r#"{"a":1,"projects":{}}"#).unwrap(), r#"{"a":1,"projects":{"/w/orbit": {"hasTrustDialogAccepted": true}}}"#);
+        assert_eq!(with(r#"{"projects":{"/w":{"x":[]}},"a":1e400}"#).unwrap(), r#"{"projects":{"/w/orbit": {"hasTrustDialogAccepted": true},"/w":{"x":[]}},"a":1e400}"#);
+        assert_eq!(with(r#"{"projects":{"/w/orbit":{"allowedTools":["Bash"]}}}"#).unwrap(), r#"{"projects":{"/w/orbit":{"hasTrustDialogAccepted": true,"allowedTools":["Bash"]}}}"#);
+        assert_eq!(with(r#"{"projects":{"/w/orbit":{"hasTrustDialogAccepted" : false,"lastCost":0.1}}}"#).unwrap(), r#"{"projects":{"/w/orbit":{"hasTrustDialogAccepted" : true,"lastCost":0.1}}}"#);
+        for kept in [r#"{"projects":{"/w/orbit":{"hasTrustDialogAccepted":true}}}"#, r#"{"projects":{"/w/orbit":{"hasTrustDialogAccepted":"no"}}}"#, r#"{"projects":[]}"#, r#"{"projects":{"/w/orbit":7}}"#, "[]", "", "{\"projects\":{}", "{} {}"] {
+            assert_eq!(with(kept), None, "{kept}");
+        }
     }
 
     /// One downloaded into a folder that has a yes brings settings and hooks

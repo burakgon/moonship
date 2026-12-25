@@ -20,7 +20,7 @@
 //! None of these changes what a start runs.
 
 use crate::agents::{Agent, OFFERED};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What a profile may say, in the order the file is written in.
 pub const KEYS: [&str; 10] = ["name", "program", "home", "arguments", "environment", "model", "effort", "fallback", "hidden", "colour"];
@@ -1012,6 +1012,11 @@ pub fn changed(text: &str, id: &str, key: &str, value: &str) -> Result<String, S
 /// by its agent and name.
 pub fn own_home(id: &str) -> String {
     format!("~/.config/moonship/homes/{}", id.replace('@', "-"))
+}
+
+/// Whether `home` is one of the folders Moonship gave a profile.
+pub fn moonships_home(home: &Path) -> bool {
+    folder("~/.config/moonship/homes").is_some_and(|homes| home.parent() == Some(&homes))
 }
 
 /// Which of `folders` is the first that is not on the disk yet, looked at

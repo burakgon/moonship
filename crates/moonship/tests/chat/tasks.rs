@@ -68,15 +68,21 @@ fn a_task_of_a_profile_whose_own_claude_folder_trusts_its_folder_runs() {
     assert!(run.contains(r#""end":"done""#), "{run}\n{}", log(&ms));
 }
 
-/// The reverse: a yes in the home folder's record is not the profile's.
+/// The accounts are one person's: a yes in one is a yes for the others, for
+/// the run as for a chat they open there, which would show no card.
 #[test]
-fn a_task_of_a_profile_whose_own_claude_folder_does_not_trust_its_folder_is_refused_though_the_home_folders_does() {
+fn a_task_of_a_profile_goes_by_the_persons_yes_in_any_account_of_claude_codes_and_by_none_where_there_is_none() {
     let (ms, task, work) = work_profiles_task();
     std::fs::write(work.join(".claude.json"), r#"{"projects":{}}"#).unwrap();
+    let usual = ms.dir.join("home/.claude.json");
+    std::fs::rename(&usual, ms.dir.join("kept")).unwrap();
     ms.ok(&["tasks", "run", &task]);
     let run = ended(&ms, &task);
     assert!(run.contains(r#""end":"failed""#) && run.contains("Trust this folder for Claude Code first"), "{run}");
     assert!(!log(&ms).contains("turn Fix it"), "{}", log(&ms));
+    std::fs::rename(ms.dir.join("kept"), &usual).unwrap();
+    let run = run_now(&ms, &task);
+    assert!(run.contains(r#""end":"done""#) && log(&ms).contains("turn Fix it"), "{run}");
 }
 
 /// `moonship tasks …` as an agent in a Terminal runs it.
@@ -809,30 +815,34 @@ fn a_run_whose_fallback_is_another_agents_starts_that_one_as_it_is_set_up() {
 
 #[test]
 fn a_run_whose_fallback_may_not_start_there_keeps_its_account_and_says_what_stands_in_the_way() {
-    // Another account of Claude Code's, in whose own folder nobody trusted
-    // the project's.
-    let home = "[claude@other]\nname = Other\nhome = ~/other\nenvironment = USED=20\n";
-    let (ms, task) = used_up_task("claude@other", &format!("\n{home}"), "limit");
-    std::fs::create_dir_all(ms.dir.join("home/other")).unwrap();
+    // An agent that nobody said yes to for the project's repository.
+    let (ms, task) = used_up_task("codex@other", "\n[codex@other]\nname = Other\n", "limit");
+    write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
+    let folder = repository(&ms.dir.join("folder"));
     let run = run_now(&ms, &task);
     // Its own plan then stops it, which is no failure and no news of the
     // task's: the plan has an entry of its own.
     let why = field(&run, "why").unwrap();
     assert!(run.contains(r#""end":"stopped""#) && why.starts_with("Its agent reached its 5-hour limit, which is no failure: "), "{run}");
-    let folder = ms.dir.join("folder").canonicalize().unwrap();
-    let stays = format!(", and Other could not start in its place: Trust this folder for Claude Code first: open a chat of it in {} and answer its card.", folder.display());
-    assert!(why.contains(" Work's plan is used up until ") && why.ends_with(&stays), "{run}");
-    assert!(ms.dir.join("homes/work/projects/stand-in").is_dir() && !ms.dir.join("home/other/projects").exists());
+    let stays = format!(" could not start in its place: Trust this folder for Codex first: open a chat of it in {} and answer its card.", folder.display());
+    assert!(why.contains(" Work's plan is used up until ") && why.contains(&stays), "{run}");
+    assert!(ms.dir.join("homes/work/projects/stand-in").is_dir());
+    assert!(!std::fs::read_to_string(ms.dir.join("home/codex.log")).unwrap_or_default().contains("turn/start "));
     std::thread::sleep(Duration::from_secs(1));
     let told = ms.ok(&["list", "notifications", "--json"]);
     assert!(!told.contains(r#""kind":"tasks""#) && !told.contains("was stopped"), "{told}");
-    // One whose arguments let its agent do more than the task may is not
-    // started either.
-    std::fs::copy(ms.dir.join("home/.claude.json"), ms.dir.join("home/other/.claude.json")).unwrap();
-    ms.ok(&["profiles", "set", "claude@other", "arguments", "--tools Bash"]);
+}
+
+/// One whose arguments let its agent do more than the task may is not started
+/// either.
+#[test]
+fn a_run_whose_fallback_would_let_its_agent_do_more_keeps_its_account() {
+    let home = "\n[claude@other]\nname = Other\nhome = ~/other\nenvironment = USED=20\narguments = --tools Bash\n";
+    let (ms, task) = used_up_task("claude@other", home, "limit");
+    std::fs::create_dir_all(ms.dir.join("home/other")).unwrap();
     let run = run_now(&ms, &task);
     assert!(field(&run, "why").unwrap().contains(", and Other could not start in its place: This profile starts its agent with --tools"), "{run}");
-    assert!(!ms.dir.join("home/other/projects").exists());
+    assert!(ms.dir.join("homes/work/projects/stand-in").is_dir() && !ms.dir.join("home/other/projects").exists());
 }
 
 #[test]

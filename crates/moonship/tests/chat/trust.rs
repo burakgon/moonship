@@ -168,6 +168,54 @@ fn claudes_own_record_trusts_a_folder_and_the_worktrees_of_a_trusted_repository(
     assert!(card.contains(&format!(r#""what":"{}""#, beside.display())), "{card}");
 }
 
+/// The owner's five accounts asked about every project five times: each has a
+/// home and a record of its own.
+#[test]
+fn a_yes_in_one_account_of_claude_codes_is_enough_in_every_other_here() {
+    let ms = untrusted();
+    let [own, work] = [repository(&ms.dir.join("folder/orbit")), repository(&ms.dir.join("folder/atlas"))];
+    let nobodys = repository(&ms.dir.join("folder/fresh"));
+    let homes = ms.dir.join("home/.config/moonship/homes");
+    let mine = ms.dir.join("home/mine");
+    let record = |home: &std::path::Path, folder: &std::path::Path| {
+        std::fs::create_dir_all(home).unwrap();
+        std::fs::write(home.join(".claude.json"), format!(r#"{{"userID":"kept","projects":{{{folder:?}:{{"hasTrustDialogAccepted":true}}}}}}"#)).unwrap();
+    };
+    record(&ms.dir.join("home"), &own);
+    record(&homes.join("claude-work"), &work);
+    for home in [&homes.join("claude-other"), &mine] {
+        std::fs::create_dir_all(home).unwrap();
+        std::fs::write(home.join(".claude.json"), "{}").unwrap();
+    }
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    let profile = |name: &str, home: &str| format!("[claude@{name}]\nhome = {home}\n");
+    std::fs::write(ms.dir.join("config/profiles"), profile("work", "~/.config/moonship/homes/claude-work") + &profile("other", "~/.config/moonship/homes/claude-other") + &profile("mine", "~/mine")).unwrap();
+    // Chats: whichever account the yes is in, and whichever the chat has.
+    for (folder, account, asks) in [(&own, "claude@work", false), (&work, "claude", false), (&own, "claude@other", false), (&work, "claude@mine", false), (&nobodys, "claude@other", true)] {
+        let id = super::apart::open(&ms, folder.to_str().unwrap(), &[&format!("chat:{account}")], &[]);
+        let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+        let done = |line: &str| line.contains(r#""title":"Do you trust this folder?""#) || line.contains("You said: first words");
+        let said = [first, client.ask_lines(r#"{"do":"send","text":"first words","when":"now"}"#)].concat();
+        let said = [client.told(&said, done), said].concat().join("\n");
+        assert_eq!(said.contains("Do you trust this folder?"), asks, "{account} in {}: {said}", folder.display());
+    }
+    // In a Terminal Claude Code asks by the record of its own home, which it
+    // has read once it says so.
+    write_program(&ms.dir.join("bin/claude"), b"#!/bin/sh\n/bin/cp \"$CLAUDE_CONFIG_DIR/.claude.json\" \"$HOME/found\"; echo has read it\nexec sleep 30\n");
+    let finds = |folder: &std::path::Path, account: &str| {
+        let id = super::apart::open(&ms, folder.to_str().unwrap(), &[&format!("agent:{account}")], &[]);
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.trim() == "has read it"));
+        std::fs::read_to_string(ms.dir.join("home/found")).unwrap()
+    };
+    let yes = |folder: &std::path::Path| format!(r#"{folder:?}: {{"hasTrustDialogAccepted": true}}"#);
+    assert!(finds(&own, "claude@other").contains(&yes(&own)) && finds(&work, "claude@other").contains(&yes(&work)));
+    // Only where somebody said yes, and never into a home the person made.
+    assert!(!finds(&nobodys, "claude@other").contains(nobodys.to_str().unwrap()));
+    assert!(!finds(&own, "claude@mine").contains("hasTrust") && std::fs::read_to_string(mine.join(".claude.json")).unwrap() == "{}");
+    let now = std::fs::read_to_string(homes.join("claude-other/.claude.json")).unwrap();
+    assert_eq!(now, format!(r#"{{"projects": {{{},{}}}}}"#, yes(&work), yes(&own)));
+}
+
 /// Of a project without Git, as of a repository's worktrees.
 #[test]
 fn claudes_own_yes_to_a_project_is_one_for_the_workspaces_made_of_it() {

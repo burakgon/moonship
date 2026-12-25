@@ -301,7 +301,8 @@ Of the chats with an agent that lists its conversations itself, a journal adds o
 Antigravity's answers, whose history has the person's words alone. No conversation is listed twice.
 
 Trust: before an agent's first process starts in a folder, the chat knows whether the folder is trusted: Claude Code's
-own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, only ever read) for the folder, a folder
+own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, which a chat only ever reads; since 0.42.1
+that of every account a profile here has, and in the home folder) for the folder, a folder
 above it below the home folder, or its repository (a yes for a repository covers its worktrees; none covers another
 repository in its folder, as one downloaded there brings settings of its own; the home folder's covers only itself);
 Antigravity's `trustedWorkspaces` for the folder itself; Codex's, which asks only inside a Git

@@ -116,6 +116,9 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
     if agent == Agent::Codex {
         codex::start::apart(&mut command, &words, &folder);
     }
+    if agent == Agent::Claude {
+        crate::chat::trust::carry(&command, &folder);
+    }
     // The person's MCP servers, before every other word. An agent starts as
     // well where they could not be kept for it.
     let given = given::to_a_terminal(&mut command, agent, &folder, &words, None).unwrap_or_default();
@@ -273,6 +276,9 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     let given = given::to_a_terminal(&mut command, agent, &std::env::current_dir().unwrap_or_default(), &words, moonships)?;
     command.env("MOONSHIP_EXE", exe).env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(given).args(&told.words);
     let here = std::env::current_dir().unwrap_or_default();
+    if agent == Agent::Claude {
+        crate::chat::trust::carry(&command, &here);
+    }
     attach(&mut command, exe, agent, options, &here)?;
     let extra = with_folders(&mut command, agent, &here, &told.words, extra.iter().map(|arg| (*arg).to_owned()).collect());
     command.args(extra);
