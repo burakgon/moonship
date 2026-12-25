@@ -92,7 +92,9 @@
     <string name="repository_start_again">Klasörü vermek için %1$s ajanını yeniden başlatın.</string>
     <string name="repository_start_all_again">Klasörü vermek için ajanlarını yeniden başlatın.</string>
     <string name="repository_tell">%1$s ajanına yerini söyleyin: %2$s.</string>
+    <string name="repository_start_others_again">Klasörü vermek için diğer ajanlarını yeniden başlatın.</string>
     <string name="repository_tell_all">Ajanlarına yerini söyleyin: %1$s.</string>
+    <string name="repository_tell_several">%1$s ajanlarına yerini söyleyin: %2$s.</string>
     <!-- Deleting a piece of work that has several. "web and server", or "5 repositories", as "of" is followed by it. -->
     <string name="delete_of">%1$s depolarının</string>
     <plurals name="delete_of_count">

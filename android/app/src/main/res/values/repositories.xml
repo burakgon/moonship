@@ -92,7 +92,9 @@
     <string name="repository_start_again">Start %1$s again to give it the folder.</string>
     <string name="repository_start_all_again">Start its agents again to give them the folder.</string>
     <string name="repository_tell">Tell %1$s where it is: %2$s.</string>
+    <string name="repository_start_others_again">Start its other agents again to give them the folder.</string>
     <string name="repository_tell_all">Tell its agents where it is: %1$s.</string>
+    <string name="repository_tell_several">Tell %1$s where it is: %2$s.</string>
     <!-- Deleting a piece of work that has several. "web and server", or "5 repositories", as "of" is followed by it. -->
     <string name="delete_of">%1$s</string>
     <plurals name="delete_of_count">

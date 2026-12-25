@@ -85,11 +85,22 @@ internal fun wayTo(folder: String, from: String): String {
 /** The agents that take another folder as they start. The others go where they are told. */
 private val START_WITH_FOLDERS = setOf("claude", "antigravity", "codex", "pi", "gemini", "qwen")
 
-/** What gives the folder at [way] to the [agents] that already run in Terminals of the work, by the names a computer has for them. None where it lies in their own, and
- * a chat tells its agent by itself. */
+/** What gives the folder at [way] to the [agents] that already run in Terminals of the work, by the names a computer has for them: those that take one as they start are
+ * started again, the others are told where it is. None where it lies in their own, and a chat tells its agent by itself. */
 internal fun Words.gives(agents: List<String>, way: String): String? {
     if (agents.isEmpty() || !way.startsWith("..")) return null
-    val alone = agents.singleOrNull()?.let(AgentProgram::called)
-    return if (agents.all { it in START_WITH_FOLDERS }) alone?.let { this(R.string.repository_start_again, arrayOf(it)) } ?: this(R.string.repository_start_all_again, emptyArray())
-    else alone?.let { this(R.string.repository_tell, arrayOf(it, way)) } ?: this(R.string.repository_tell_all, arrayOf(way))
+    val (start, told) = agents.partition { it in START_WITH_FOLDERS }.toList().map { it.map(AgentProgram::called) }
+    val tell = when {
+        told.isEmpty() -> null
+        told.size == 1 -> this(R.string.repository_tell, arrayOf(told.single(), way))
+        start.isEmpty() -> this(R.string.repository_tell_all, arrayOf(way))
+        else -> this(R.string.repository_tell_several, arrayOf(listed(told), way))
+    }
+    val again = when {
+        start.isEmpty() -> null
+        start.size == 1 -> this(R.string.repository_start_again, arrayOf(start.single()))
+        told.isEmpty() -> this(R.string.repository_start_all_again, emptyArray())
+        else -> this(R.string.repository_start_others_again, emptyArray())
+    }
+    return listOfNotNull(tell, again).joinToString(" ")
 }

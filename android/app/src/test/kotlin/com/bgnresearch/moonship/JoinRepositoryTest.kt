@@ -55,7 +55,12 @@ class JoinRepositoryTest {
         for ((agent, name) in listOf("opencode" to "OpenCode", "auggie" to "Auggie", "cline" to "Cline", "droid" to "Droid"))
             assertEquals("Tell $name where it is: ../server.", gives(agent)[0])
         assertEquals(listOf("Start its agents again to give them the folder.", "Klasörü vermek için ajanlarını yeniden başlatın."), gives("claude", "codex"))
-        assertEquals(listOf("Tell its agents where it is: ../server.", "Ajanlarına yerini söyleyin: ../server."), gives("claude", "kimi"))
+        assertEquals(listOf("Tell its agents where it is: ../server.", "Ajanlarına yerini söyleyin: ../server."), gives("opencode", "kimi"))
+        // Of both kinds each is said what gives it to that one.
+        assertEquals(listOf("Tell Kimi where it is: ../server. Start Claude Code again to give it the folder.",
+            "Kimi ajanına yerini söyleyin: ../server. Klasörü vermek için Claude Code ajanını yeniden başlatın."), gives("claude", "kimi"))
+        assertEquals(listOf("Tell OpenCode and Kimi where it is: ../server. Start its other agents again to give them the folder.",
+            "OpenCode ve Kimi ajanlarına yerini söyleyin: ../server. Klasörü vermek için diğer ajanlarını yeniden başlatın."), gives("claude", "opencode", "codex", "kimi"))
         // None runs there, and one that has it in its own folder needs nothing.
         for (nothing in listOf(gives(), gives("claude", way = "server"), gives("claude", "kimi", way = "vendor/server"))) nothing.forEach(::assertNull)
     }

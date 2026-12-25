@@ -87,19 +87,36 @@ final class Joins {
     private static let startWithFolders: Set = ["claude", "antigravity", "codex", "pi", "gemini", "qwen"]
 
     /// What gives the folder at `way` to the `agents` that already run in
-    /// Terminals of the work, by the names a chat knows them by. None where
-    /// it lies in their own; and a chat tells its agent by itself.
+    /// Terminals of the work, by the names a chat knows them by: those that
+    /// take one as they start are started again, the others are told where it
+    /// is. None where it lies in their own; and a chat tells its agent by
+    /// itself.
     static func gives(_ agents: [String], at way: String, bundle: Bundle = .main) -> String? {
-        let agents = Set(agents)
-        guard let one = agents.first, way.hasPrefix("..") else { return nil }
-        let alone = agents.count == 1 ? AgentName.title(one) : nil
-        if agents.isSubset(of: startWithFolders) {
-            return alone.map { String(localized: "Start \($0) again to give it the folder.", bundle: bundle) }
-                ?? String(localized: "Start its agents again to give them the folder.", bundle: bundle)
-        }
+        guard !agents.isEmpty, way.hasPrefix("..") else { return nil }
+        let all = agents.reduce(into: [String]()) { all, agent in if !all.contains(agent) { all.append(agent) } }
+        let start = all.filter { startWithFolders.contains($0) }.map(AgentName.title)
+        let told = all.filter { !startWithFolders.contains($0) }.map(AgentName.title)
         let way = ReviewSource.visible(way)
-        return alone.map { String(localized: "Tell \($0) where it is: \(way).", bundle: bundle) }
-            ?? String(localized: "Tell its agents where it is: \(way).", bundle: bundle)
+        let tell: String? =
+            switch told.count {
+            case 0: nil
+            case 1: String(localized: "Tell \(told[0]) where it is: \(way).", bundle: bundle)
+            case _ where start.isEmpty: String(localized: "Tell its agents where it is: \(way).", bundle: bundle)
+            default:
+                String(
+                    localized: "join.tell.several %@ %@",
+                    defaultValue: "Tell \(RepositoryWords.listed(told, bundle: bundle)) where it is: \(way).",
+                    bundle: bundle)
+            }
+        let again: String? =
+            switch start.count {
+            case 0: nil
+            case 1: String(localized: "Start \(start[0]) again to give it the folder.", bundle: bundle)
+            case _ where told.isEmpty:
+                String(localized: "Start its agents again to give them the folder.", bundle: bundle)
+            default: String(localized: "Start its other agents again to give them the folder.", bundle: bundle)
+            }
+        return [tell, again].compactMap { $0 }.joined(separator: " ")
     }
 }
 

@@ -105,8 +105,19 @@ import Testing
                 "Start its agents again to give them the folder.", "Klasörü vermek için ajanlarını yeniden başlatın.",
             ])
         #expect(
-            try gives("claude", "kimi") == [
+            try gives("opencode", "kimi") == [
                 "Tell its agents where it is: ../server.", "Ajanlarına yerini söyleyin: ../server.",
+            ])
+        // Of both kinds each is said what gives it to that one.
+        #expect(
+            try gives("claude", "kimi") == [
+                "Tell Kimi where it is: ../server. Start Claude Code again to give it the folder.",
+                "Kimi ajanına yerini söyleyin: ../server. Klasörü vermek için Claude Code ajanını yeniden başlatın.",
+            ])
+        #expect(
+            try gives("claude", "opencode", "codex", "kimi") == [
+                "Tell OpenCode and Kimi where it is: ../server. Start its other agents again to give them the folder.",
+                "OpenCode ve Kimi ajanlarına yerini söyleyin: ../server. Klasörü vermek için diğer ajanlarını yeniden başlatın.",
             ])
         // Two of one agent are one to a person.
         #expect(try gives("claude", "claude") == gives("claude"))

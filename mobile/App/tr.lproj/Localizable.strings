@@ -2041,7 +2041,9 @@
 "Start %@ again to give it the folder." = "Klasörü vermek için %@ ajanını yeniden başlatın.";
 "Start its agents again to give them the folder." = "Klasörü vermek için ajanlarını yeniden başlatın.";
 "Tell %@ where it is: %@." = "%1$@ ajanına yerini söyleyin: %2$@.";
+"Start its other agents again to give them the folder." = "Klasörü vermek için diğer ajanlarını yeniden başlatın.";
 "Tell its agents where it is: %@." = "Ajanlarına yerini söyleyin: %@.";
+"join.tell.several %@ %@" = "%@ ajanlarına yerini söyleyin: %@.";
 
 /* What each repository loses as a work is deleted. In Turkish the words with whose it is come before the branch: loss.one.goes and loss.one.stays have it in their first place */
 "Lost for good, made or changed beside the repositories: %@." = "Depoların yanında eklenen ya da değişen şunlar kalıcı olarak kaybolur: %@.";
