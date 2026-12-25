@@ -517,6 +517,17 @@ impl Files {
         };
         Some(format!("{name} is not saved. {why}"))
     }
+    /// It waits for its repository, which was taken out of its project: that
+    /// nothing could be read or saved there meanwhile is no fault of the file
+    /// any more once that is back. What there is to say of a save that came
+    /// too late.
+    pub fn waits_out(&mut self) -> Option<String> {
+        // Nor is it one that its project's list was asked for just then.
+        self.pending.take_if(|work| work.job == Job::Catalog && self.opening.is_none());
+        self.issue.take_if(|issue| *issue == Issue::Changed)?;
+        let path = self.editor_path().filter(|_| self.dirty())?;
+        Some(format!("{} is not saved. Its repository was taken out of the project.", path.rsplit('/').next().unwrap_or(path)))
+    }
     /// A look for changes on disk, which nobody waits for.
     fn checking(&self) -> bool {
         matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Check))

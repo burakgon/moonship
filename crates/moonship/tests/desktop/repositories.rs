@@ -1778,6 +1778,58 @@ fn a_reply_on_a_repository_that_is_out_holds_a_restart_up_and_a_quit_asks() {
     assert!(!holds_up(&mut both.app), "there is nothing to lose");
 }
 
+/// A save that comes too late, as its repository was taken out of the project
+/// meanwhile, is said not to be done. That is over once the repository is
+/// back: the file has its words, and nothing is wrong with it.
+#[test]
+fn a_file_of_a_repository_that_goes_while_it_is_saved_is_back_as_it_was_typed() {
+    let pair = Pair::new();
+    let there = &pair.there;
+    let [web, server] = ["web", "server"].map(|name| {
+        let folder = repository(there, name);
+        git_in(&folder, &there.0, &["switch", "-q", "-c", "topic"]);
+        folder
+    });
+    shell_in(there, &web);
+    there.ok(&["projects", "add", web.to_str().unwrap()]);
+    let server_is = |what: &str| there.ok(&["projects", "repositories", web.to_str().unwrap(), what, server.to_str().unwrap()]);
+    server_is("add");
+    std::fs::write(server.join("notes.txt"), "new\n").unwrap();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, "\nship-repository 1 ");
+    let row = |app: &mut App| panel_of(app).iter().find_map(|line| Some(line.strip_prefix("file ")?.split_once(" A notes.txt")?.0.to_owned()));
+    until(|| row(&mut app).is_some());
+    let at = row(&mut app).unwrap();
+    app.menu_of(&format!("ship-file {at}"));
+    app.choose("Open File");
+    see(&mut app, "\nfile code ");
+    app.click("file code");
+    app.ask("commit and more");
+    until(|| app.scene().lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" true")));
+    let typed = super::along::text(&mut app);
+    let slow = pause_bridge(&pair);
+    app.ask("key down 1 100000 73 73 53");
+    see(&mut app, "\nfiles-busy");
+    server_is("remove");
+    drop(slow);
+    until(|| closing::toasts(&mut app).iter().any(|words| words == "notes.txt is not saved. Its repository was taken out of the project."));
+    until(|| labels(&mut app).is_empty());
+    assert_eq!(std::fs::read_to_string(server.join("notes.txt")).unwrap(), "new\n");
+    server_is("add");
+    until(|| labels(&mut app) == ["notes.txt"]);
+    app.click("file-tab server/notes.txt");
+    see(&mut app, "\nfiles-lines ");
+    assert_eq!(super::along::text(&mut app), typed);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let scene = app.scene();
+    assert!(!scene.contains("\nfiles-error ") && scene.contains("\nfile save "), "{scene}");
+    // And it can be saved.
+    app.click("file save");
+    until(|| std::fs::read_to_string(server.join("notes.txt")).unwrap().contains("and more"));
+}
+
 /// A repository that was taken out can be a project by itself: a file of it
 /// that was open opens there, with what was typed in it.
 #[test]

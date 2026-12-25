@@ -243,6 +243,13 @@ impl Viewer {
             self.document_closed(key);
             view.request_frame();
         }
+        for at in 0..self.editors.parked.len() {
+            if self.waits_for_repository(&self.editors.parked[at])
+                && let Some(words) = self.editors.parked[at].waits_out()
+            {
+                self.toast_failed(view, words);
+            }
+        }
     }
 
     pub(super) fn sync_document_tabs(&mut self, view: View) {
@@ -674,12 +681,18 @@ impl Viewer {
     /// could not be saved the window says why, wherever one looks.
     pub(super) fn hear_behind(&mut self, view: View) {
         let mut i = 0;
-        while let Some(file) = self.editors.parked.get_mut(i) {
+        while i < self.editors.parked.len() {
+            let out = self.waits_for_repository(&self.editors.parked[i]);
+            let file = &mut self.editors.parked[i];
             if !file.listens() {
                 i += 1;
                 continue;
             }
-            let (key, (outcome, trouble)) = (file.tab, file.hear(view, &mut self.recent_files));
+            let saves = file.saving();
+            let (key, (outcome, mut trouble)) = (file.tab, file.hear(view, &mut self.recent_files));
+            if out && let Some(words) = file.waits_out() {
+                trouble = saves.then_some(words);
+            }
             let saved = std::mem::take(&mut file.saved).then(|| (file.connection.clone(), file.stand()));
             let asks = file.asks();
             if let Some((connection, at)) = saved {

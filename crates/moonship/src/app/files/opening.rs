@@ -403,6 +403,25 @@ mod tests {
         assert!(files.opening.as_ref().unwrap().confirming);
     }
 
+    /// What could not be read or saved while its repository was out of its
+    /// project is no fault of the file any more once that is back. Only words
+    /// that were to be saved are said not to be.
+    #[test]
+    fn a_file_whose_repository_is_back_has_nothing_wrong_with_it() {
+        let mut files = with_in_front(Some("src/draw.rs"));
+        let (_answer, rx) = mpsc::channel();
+        files.pending = Some(Pending { job: Job::Catalog, rx });
+        files.issue = Some(Issue::Changed);
+        assert_eq!((files.waits_out(), files.issue, files.pending.is_none()), (None, None, true));
+        files.editor.as_mut().unwrap().field.value.push_str("three\n");
+        files.issue = Some(Issue::Changed);
+        assert_eq!(files.waits_out().as_deref(), Some("draw.rs is not saved. Its repository was taken out of the project."));
+        assert_eq!((files.waits_out(), files.issue), (None, None));
+        // Any other trouble is the file's own.
+        files.issue = Some(Issue::Access);
+        assert_eq!((files.waits_out(), files.issue), (None, Some(Issue::Access)));
+    }
+
     #[test]
     fn the_file_in_front_stays_in_view_under_the_card_which_alone_is_pressed() {
         let theme = Theme::named("dark").unwrap();
