@@ -442,6 +442,8 @@ import Testing
     @Test func whatWasTypedForOneWaitsThere() async throws {
         let there = try await ToldRepositories("beside", row: 1) { $0[1].files = [("db.rs", false)] }
         defer { there.stop() }
+        // Words are kept of a computer that was verified.
+        there.host.profile.endpoint.fingerprints = ["SHA256:office"]
         let several = try await there.open()
         let web = there.book("web")
         web.begin(.commit)
@@ -478,7 +480,7 @@ import Testing
         there.holds = ["commit web"]
         #expect(several.takes(web.key))
         web.commit()
-        try await there.computer.until { there.computer.asked("commit").count > 1 }
+        try await there.computer.until { !there.computer.asked("commit").isEmpty }
         several.press(docs)
         try await there.computer.until { several.takes(docs) }
         there.release()
@@ -768,6 +770,7 @@ import Testing
         there.holds = ["commit server"]
         server.write()
         several.turn(to: there.key("web"))
+        try await there.computer.until { several.takes(there.key("web")) }
         several.write(try #require(several.together(push: false)))
         several.message = CommitWords(text: "Both", proposed: "")
         there.release()

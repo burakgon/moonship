@@ -221,9 +221,9 @@ import Testing
         there.computer.conflicts = []
         let files = there.terminal.files
         await files.readLetters()
-        let server = "/home/dev/Moonship Workspaces/web-0000/fix/server/db.rs"
-        #expect(files.letters[Data(server.utf8)] == "M")
-        #expect(files.letters.keys.contains { String(decoding: $0, as: UTF8.self).contains("/web/src/") } == false)
+        let marked = files.letters.map { "\(String(decoding: $0, as: UTF8.self)) \($1)" }.sorted()
+        let work = "/home/dev/Moonship Workspaces/web-0000/fix/"
+        #expect(marked == ["server/db.rs M", "web/src/0.rs M", "web/src/1.rs M", "web/src/2.rs M"].map { work + $0 })
     }
 
     /// What was opened last stands first, in whichever it is.

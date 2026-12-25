@@ -263,6 +263,7 @@ extension NewWorkRules {
         }
         let host = page.host
         host.layout.rows = [.terminal(1), .terminal(2)]
+        host.projects.arrange(on: host)
         func works(_ id: TerminalID, _ program: String, _ status: String = "working") {
             var facts = Facts(id: id)
             (facts.program, facts.app, facts.status) = (program, program, status)

@@ -9,10 +9,11 @@ import XCTest
 @MainActor final class RepositoryPageTests: XCTestCase {
     private var stage: Stage!
 
-    /// Two of them, both with something to commit.
-    private func page(_ more: [String] = []) async throws -> ToldRepositories {
+    /// Two of them, both with something to commit. `staged`: what the
+    /// second has besides, and staged already.
+    private func page(_ more: [String] = [], staged: [String] = []) async throws -> ToldRepositories {
         let there = try await ToldRepositories(
-            "beside", row: 1, more: more, { $0[1].files = [("db.rs", false)] },
+            "beside", row: 1, more: more, { $0[1].files = [("db.rs", false)] + staged.map { ($0, true) } },
             make: { [self] in
                 stage = try await Stage($0)
                 return stage.computer
@@ -54,7 +55,8 @@ import XCTest
     /// A tick chooses its repository; a press on a file's name opens its
     /// changes and chooses nothing.
     func testATickChoosesAndARowDoesNot() async throws {
-        let there = try await page()
+        // Where nothing is staged every file goes in, and has its tick.
+        let there = try await page(staged: ["api.rs"])
         defer { stage.close() }
         try await stage.press("changes-stage-server:db.rs")
         try await stage.until("The tick does not choose") { self.names("server") }

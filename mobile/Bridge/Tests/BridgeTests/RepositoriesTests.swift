@@ -37,7 +37,8 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
             answer.string(said)
             var whole = Writer()
             whole.blob(answer.data)
-            Task { [bridge] in try? bridge?.receive(Packet.make(2, channel, whole.data)) }
+            let packet = Packet.make(2, channel, whole.data)
+            Task { [bridge] in try? bridge?.receive(packet) }
         }
     }
 }
@@ -631,7 +632,10 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         let (computer, _, work) = try await computer([:])
         let bridge = try #require(computer.bridge)
         func seen(_ change: (inout [String: Any]) -> Void = { _ in }) async throws -> DeletionPreview {
-            computer.answers["delete"] = try works("deletion", change)
+            computer.answers["delete"] = try works("deletion") {
+                $0["workspace"] = id(3)
+                change(&$0)
+            }
             return try await bridge.previewDeletion(work.id)
         }
         let plan = try await seen()

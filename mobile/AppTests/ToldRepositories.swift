@@ -139,7 +139,7 @@ enum Told {
                 folder: one.folder, branch: one.branch, texts: texts, changed: one.files.map(\.path))
             if one.folder == place { (computer.files, computer.texts) = (Array(texts.keys), texts) }
         }
-        if computer.files == nil { computer.files = ["notes.md"] }
+        if computer.files == nil { (computer.files, computer.texts) = (["notes.md"], ["notes.md": "# Notes\n"]) }
     }
 
     func stop() { computer.stop() }
