@@ -87,11 +87,12 @@ fn save(app: &mut App) {
     app.ask(&format!("key down 1 {command:x} 73 73 53"));
 }
 
-/// Whether words not saved are written down on the disk.
+/// Whether words not saved are written down on the disk: whole, as those that
+/// are being written, in a file with a "." in its name, go with their window.
 fn kept(folder: &Path, words: &str) -> bool {
     std::fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| {
         let path = entry.path();
-        if path.is_dir() { kept(&path, words) } else { std::fs::read(&path).is_ok_and(|bytes| path.to_string_lossy().contains("unsaved") && String::from_utf8_lossy(&bytes).contains(words)) }
+        if path.is_dir() { kept(&path, words) } else { path.extension().is_none() && std::fs::read(&path).is_ok_and(|bytes| path.to_string_lossy().contains("unsaved") && String::from_utf8_lossy(&bytes).contains(words)) }
     })
 }
 
