@@ -359,6 +359,7 @@ private final class GridPan: UIPanGestureRecognizer {
 
 final class GridView: UIView {
     private let scroll = GridPan()
+    private let hold = UILongPressGestureRecognizer()
     private weak var terminal: Terminal?
     let input = TerminalInput()
     var openURL: ((URL) -> Void)?
@@ -426,7 +427,7 @@ final class GridView: UIView {
         scroll.maximumNumberOfTouches = 1
         scroll.allowedScrollTypesMask = .all
         addGestureRecognizer(scroll)
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
+        hold.addTarget(self, action: #selector(held))
         hold.minimumPressDuration = 0.33
         addGestureRecognizer(hold)
         accessibilityCustomActions = [
@@ -782,6 +783,13 @@ final class GridView: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
         letGo()
+    }
+
+    /// A finger that stopped the text holds it. It marks nothing, however long it stays:
+    /// it can still go on to drag that text.
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        if recognizer === hold, stoppedByTouch { return false }
+        return super.gestureRecognizerShouldBegin(recognizer)
     }
 
     /// Text that is at rest is shown as its program has it: what the finger does next
