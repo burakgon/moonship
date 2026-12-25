@@ -4,6 +4,7 @@
   tools/land.py [TREE]                  everything but the push; TREE is the branch's worktree (.)
   tools/land.py [TREE] --push           and main is there for everybody
   tools/land.py [TREE] --stands "NAME: why"    a test that fell and may stand, with the reason
+  tools/land.py [TREE] --result PART LOG COMMIT    a run made elsewhere counts, too
 
 What is tried goes by what the branch changes: the whole suite and clippy where the Rust code or
 its tests do, the units and lint of a phone where its app does. All of it runs at the same time.
@@ -54,6 +55,9 @@ def read(said):
         passed += int(tests) - len(names.split())
     broken = re.findall(r"^(?:error(?:\[E\d+\])?: .*|e: .*|.*could not compile .*|NOT RUN.*|lint: .*'(?:Error|Fatal)'.*)$", said, re.M)
     broken += [] if fell else re.findall(r"^BUILD FAILED.*$", said, re.M)
+    # A run that was cut off, by a clock or a network, has begun more programs than it has results of.
+    begun, ended = len(re.findall(r"^ +(?:Running .* \(\S+\)|Doc-tests \S+)$", said, re.M)), len(re.findall(r"^test result: ", said, re.M))
+    broken += [f"cut off: {ended} of {begun} test programs came to an end"] if ended < begun else []
     # "error: test failed" stands for each program with a fallen test: those have their names already.
     return passed, sorted(fell), [line[:200] for line in broken if not re.match(r"error: (test failed|\d+ targets? failed)", line)]
 
@@ -69,7 +73,7 @@ class Land:
         self.conf = json.loads(here.read_text())
         self.home = pathlib.Path(self.conf.get("home", first))
         self.passed = self.home / "target/parity/passed"
-        self.stands = dict(one.split(":", 1) for one in stands)
+        self.stands = dict(one.split(": ", 1) for one in stands)
 
     def onto_main(self):
         if git(self.tree, "status", "--porcelain"):
@@ -111,19 +115,23 @@ class Land:
                 said = f"{why}\n"
             log = re.findall(r"log: (\S+)", said)
             whole = pathlib.Path(log[-1]).read_text(errors="replace") if log and pathlib.Path(log[-1]).exists() else said
-            passed, fell, broken = read(whole)
-            if broken or not (passed or fell or re.search(r"^ *Finished |exit 0, 0 errors", whole, re.M)):
-                raise Stop("; ".join(broken[:4]) or f"no result in what it said: {said[-300:]}")
-            stand = {name: self.stands[name].strip() for name in fell if name in self.stands}
-            again = {name: self.again(hand, name) for name in fell[:12]} if part == "linux" else {}
-            self.passed.mkdir(parents=True, exist_ok=True)
-            left = [name for name in fell if name not in stand]
-            kept.write_text(json.dumps({"commit": self.head, "suite": part, "passed": passed, "fell": left, "stand": stand,
-                                        "again": again, "log": log[-1] if log else str(hand.log.name), "at": time.strftime("%Y-%m-%d %H:%M"), "where": part}, indent=1))
+            passed, left, stand = self.keep(part, self.head, whole, log[-1] if log else str(hand.log.name), lambda name: self.again(hand, name))
             if left:
-                raise Stop(f"{passed} passed, fell: " + ", ".join(f"{name} ({again.get(name, 'not run again')})" for name in left))
+                raise Stop(f"{passed} passed, fell: " + ", ".join(f"{name} ({how})" for name, how in left.items()))
             return f"{passed} passed" + (f", {len(stand)} stand by a word" if stand else "")
         return work
+
+    def keep(self, part, commit, said, log, again=lambda name: "not run again"):
+        """Writes a run's result down for the content of its commit: how many passed, what fell and what may stand."""
+        passed, fell, broken = read(said)
+        if broken or not (passed or fell or re.search(r"^ *Finished |exit 0, 0 errors", said, re.M)):
+            raise Stop("; ".join(broken[:4]) or f"no result in what it said: {said[-300:]}")
+        stand = {name: self.stands[name].strip() for name in fell if name in self.stands}
+        left = {name: again(name) if part == "linux" else "" for name in fell if name not in stand}
+        self.passed.mkdir(parents=True, exist_ok=True)
+        (self.passed / f"{content(self.tree, commit, part)}-{part}.json").write_text(json.dumps(
+            {"part": part, "commit": commit, "passed": passed, "fell": left, "stand": stand, "log": log, "at": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
+        return passed, left, stand
 
     def again(self, hand, name):
         """A fallen test five times by its name: whether it is the test, the load or the code is easier to say then."""
@@ -157,8 +165,13 @@ def main():
     asked.add_argument("--push", action="store_true")
     asked.add_argument("--here", metavar="FILE")
     asked.add_argument("--stands", action="append", default=[], metavar="NAME: WHY")
+    asked.add_argument("--result", nargs=3, metavar=("PART", "LOG", "COMMIT"))
     asked = asked.parse_args()
     land = Land(asked.tree, asked.stands, asked.here)
+    if asked.result:
+        part, log, commit = asked.result
+        passed, left, stand = land.keep(part, git(land.tree, "rev-parse", f"{commit}^{{commit}}"), pathlib.Path(log).read_text(errors="replace"), log)
+        sys.exit(f"{part}: {passed} passed, fell: {', '.join(left)}" if left else print(f"{part}: {passed} passed, {len(stand)} stand by a word"))
     count = land.onto_main()
     parts = land.wanted()
     print(f"{count} commits, {len(land.files)} files, to be tried with: {', '.join(parts) or 'nothing'}", flush=True)
