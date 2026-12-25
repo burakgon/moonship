@@ -173,6 +173,7 @@ fn follow(first: &[Entry], chosen: &[Entry], called: Option<&str>, remote: Optio
     }
     match (fell, mine.len()) {
         (0, _) => None,
+        _ if now.iter().any(|entry| mine.contains(&entry.id) && entry.unheard()) => Some("Run moonship agents versions to see what is there now.".into()),
         (_, 1) => Some("It was not updated.".into()),
         (n, all) => Some(format!("{n} of {all} agents {} not updated.", if n == 1 { "was" } else { "were" })),
     }
@@ -193,6 +194,7 @@ fn line(entry: &Entry, remote: Option<&str>) -> Option<String> {
         State::Quiet(_) => format!("{title} has printed nothing for a while. Look at it{}", see()),
         State::Done if entry.from == entry.to => format!("{title} is up to date: {}", entry.to),
         State::Done => format!("{title} is updated to {}{}", entry.to, kept_words(entry.kept).map_or_else(String::new, |kept| format!(". {kept}"))),
+        State::Failed(_) if entry.unheard() => format!("{title} {versions}: {}", lowered(&entry.says())),
         State::Failed(_) => format!("{title} is not updated. {}", entry.says()),
         State::Cut(why) => format!("{title} is not updated: {why}"),
     })
@@ -219,5 +221,6 @@ mod tests {
         assert_eq!(said(State::Done, None), "Pi is updated to 1.10.0. 2 running agents have it from their next start");
         assert_eq!(said(State::Failed("The disk is full. Make room, then try again".into()), None), "Pi is not updated. The disk is full. Make room, then try again.");
         assert_eq!(said(State::Cut("the computer restarted".into()), None), "Pi is not updated: the computer restarted");
+        assert_eq!(said(State::Failed(crate::updates::UNHEARD.into()), None), "Pi 1.9.0 → 1.10.0: it ended without saying how it went.");
     }
 }

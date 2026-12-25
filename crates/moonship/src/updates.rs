@@ -149,6 +149,7 @@ impl Entry {
         match &self.state {
             State::Asks(_) => "It asks something".into(),
             State::Quiet(_) => Entry { state: State::Runs, ..self.clone() }.says(),
+            State::Failed(_) if self.unheard() => "Ended".into(),
             State::Failed(_) => if self.kind == Kind::Install { "Not installed" } else { "Not updated" }.into(),
             State::Cut(_) => "Not finished".into(),
             _ => self.says(),
@@ -162,6 +163,11 @@ impl Entry {
             (from, "") => from.to_owned(),
             (from, to) => format!("{from} → {to}"),
         }
+    }
+
+    /// Whether nobody knows what came of it.
+    pub fn unheard(&self) -> bool {
+        matches!(&self.state, State::Failed(why) if why == UNHEARD)
     }
 
     /// Whether what it printed can be read: its Terminal is still there.
@@ -418,6 +424,11 @@ fn for_minutes(minutes: u64) -> String {
 
 /// What a reason ends with where only the person has the rights to do it.
 pub const BY_HAND: &str = "Run the command yourself with sudo";
+
+/// The reason of one whose program ended and was heard by nobody, as while a
+/// Moonship of before was put back, which keeps no updates: what came of it
+/// is not known, and nothing that is said of it may claim to know.
+pub const UNHEARD: &str = "It ended without saying how it went";
 
 /// `words` with the stop a sentence ends with.
 pub fn sentence(words: &str) -> String {

@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::updates::asks::{self, Mode};
-use crate::updates::{Book, Entry, GONE, Kind, State};
+use crate::updates::{Book, Entry, GONE, Kind, State, UNHEARD};
 
 /// The timer that looks once a second at the one that runs: whether it
 /// asks something.
@@ -83,10 +83,11 @@ impl Core {
         }
         self.forget_update_terminals();
         if let Some(entry) = self.updates.book.running() {
-            let gone = entry.terminal.and_then(|id| self.terminals.get(&id)).is_none_or(|t| t.ended || t.exit_status.is_some());
-            if gone {
-                let (id, what) = (entry.id, if entry.kind == Kind::Install { "install" } else { "update" });
-                self.updates.settle(id, State::Failed(format!("The {what} was stopped before it was done")));
+            let terminal = entry.terminal.and_then(|id| self.terminals.get(&id));
+            if terminal.is_none_or(|t| t.ended || t.exit_status.is_some()) {
+                // Nothing was kept yet: this Core just took them over.
+                let state = unsaid(entry.kind, terminal.map(|t| t.exit_status), self.updates.kept.entries.is_empty());
+                self.updates.settle(entry.id, state);
             }
         }
         if std::mem::take(&mut self.updates.due) || self.layout_changed || !self.changed.is_empty() {
@@ -273,6 +274,18 @@ impl Core {
     }
 }
 
+/// What one is told as that ended without a word: `status` is what its
+/// program ended with, where its Terminal is there yet. That program ends
+/// with 0 once it told how it went, whatever came of it, so where no one
+/// heard it a Moonship was here that does not listen, one of before put
+/// back for a while. There the person may have closed its tab too, which a
+/// Core that `took_over` does not know. Else it was stopped.
+fn unsaid(kind: Kind, status: Option<Option<i32>>, took_over: bool) -> State {
+    let unheard = status.map_or(took_over, |status| status == Some(0));
+    let what = if kind == Kind::Install { "install" } else { "update" };
+    State::Failed(if unheard { UNHEARD.into() } else { format!("The {what} was stopped before it was done") })
+}
+
 /// How the agent in Terminal `id` stands where it runs the program of
 /// `entry`: none where it runs another, or no agent.
 fn runs(entry: &Entry, id: u32, t: &Terminal, layout: &Layout) -> Option<String> {
@@ -295,4 +308,25 @@ fn under_the_cursor(screen: &vt::Screen) -> (String, String) {
 
 fn home() -> String {
     std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_that_was_stopped_is_told_so_and_of_one_nobody_heard_nothing_is_claimed() {
+        let says = |status: Option<Option<i32>>, took_over: bool| match unsaid(Kind::Update, status, took_over) {
+            State::Failed(why) => why,
+            other => panic!("{other:?}"),
+        };
+        let stopped = "The update was stopped before it was done";
+        // It went to its end, and a Moonship that does not listen was there.
+        assert_eq!((says(Some(Some(0)), true), says(Some(Some(0)), false)), (UNHEARD.into(), UNHEARD.into()));
+        // Its tab was closed: under this Core as it ran, or before it came.
+        assert_eq!((says(None, false), says(None, true)), (stopped.into(), UNHEARD.into()));
+        // The system or the person ended it, or its Terminal alone is known to have.
+        assert_eq!((says(Some(Some(137)), true), says(Some(None), true)), (stopped.into(), stopped.into()));
+        assert_eq!(unsaid(Kind::Install, None, false), State::Failed("The install was stopped before it was done".into()));
+    }
 }

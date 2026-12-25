@@ -62,6 +62,8 @@ fn each_state_is_said_in_its_row_with_what_can_be_done_about_it() {
     // One that did not go through is behind as before, and says why.
     assert_eq!(seen(State::Failed("There is no room on the disk".into())), is("failed", "There is no room on the disk.", "Show Output, Try Again", "Plus · 0.178.0 → 0.179.0"));
     assert_eq!(seen(State::Cut("the computer restarted".into())), is("failed", "Not finished: the computer restarted", "Try Again", "Plus · 0.178.0 → 0.179.0"));
+    // What came of this one is not known, and its row says no more than that.
+    assert_eq!(seen(State::Failed(updates::UNHEARD.into())), is("failed", "It ended without saying how it went.", "Show Output, Try Again", "Plus · 0.178.0 → 0.179.0"));
     // The new version, for as long as it is told.
     assert_eq!(seen(State::Done), is("updated", "Updated", "", "Plus · 0.179.0"));
 }
@@ -357,6 +359,20 @@ fn the_bar_says_what_goes_on_or_needs_the_person_on_whichever_computer_it_is() {
     // Away it neither failed nor is it done, and nobody can answer it.
     assert_eq!(said(&[codex(State::Done)], &[claude(State::Asks("Password:".into()))], true), is("1 update waits", "Claude Code: studio does not answer. It goes on there.", false));
     assert_eq!(said(&[codex(State::Done)], &[claude(State::Done)], true), None);
+}
+
+#[test]
+fn of_several_the_heading_counts_none_whose_end_nobody_heard() {
+    let mut page = page(WIDE, 2.);
+    let mut heads = |states: [State; 3]| {
+        let [codex, pi, claude] = states;
+        tell(&mut page, 0, &[one(1, "codex", "Codex", codex), one(2, "pi", "Pi", pi), one(3, "claude", "Claude Code", claude)]);
+        page.whole().map(|whole| (whole.words, whole.tail)).unwrap()
+    };
+    let (fell, unheard) = (|| State::Failed("There is no room on the disk".into()), || State::Failed(updates::UNHEARD.into()));
+    assert_eq!(heads([State::Done, fell(), fell()]).0, "1 of 3 agents was updated");
+    assert_eq!(heads([State::Done, fell(), unheard()]).0, "The updates of 3 agents have ended");
+    assert_eq!(heads([State::Runs, fell(), unheard()]), ("Updating 3 agents".into(), "0 of 3 done, 1 failed".into()));
 }
 
 /// One agent is "it", several are "they".

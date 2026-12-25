@@ -382,6 +382,31 @@ fn one_cut_as_the_computer_goes_down_says_so_comes_back_as_no_tab_and_is_tried_a
     row_ends(&mut app, "local.claude", "2.1.352 → 2.1.360");
 }
 
+/// A Moonship of before was put back while one ran. It keeps none of them:
+/// the update ended there and was heard by nobody, and the tab it was there
+/// was closed. The Core that comes then finds it as if it ran on.
+#[test]
+fn one_that_ended_where_no_moonship_listened_is_told_as_neither_done_nor_not() {
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.179.0");
+    let mut app = window(&host);
+    open_page(&mut app);
+    hold_updates(&host);
+    press_update(&mut app, "local.codex", "0.178.0 → 0.179.0");
+    goes_so(&mut app, "local.codex", "turns | Codex | 0.178.0 → 0.179.0 | Updating to 0.179.0…");
+    let kept = host.0.join("state/updates");
+    let as_it_ran = std::fs::read_to_string(&kept).unwrap();
+    let_them_go(&host);
+    until(|| !kept.exists());
+    std::fs::write(&kept, as_it_ran).unwrap();
+    let core = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap();
+    assert!(Command::new("kill").args(["-KILL", core.trim()]).status().unwrap().success());
+    goes_so(&mut app, "local.codex", "failed | Codex | 0.178.0 → 0.179.0 | It ended without saying how it went.");
+    // The list tells what is there, and nothing ran again for it.
+    row_ends(&mut app, "local.codex", "0.179.0");
+    assert_eq!((offered(&mut app, "local.codex"), updates(&host.0).len()), (vec!["Try Again".to_owned()], 1));
+}
+
 /// Two profiles run one program: it is updated once, by the name of its
 /// agent, and both rows tell how it goes.
 #[test]

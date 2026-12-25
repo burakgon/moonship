@@ -685,7 +685,9 @@ impl Agents {
         let all: Vec<(usize, &Entry)> = self.goings().collect();
         let total = all.len();
         let done = all.iter().filter(|(_, entry)| entry.state == State::Done).count();
-        let bad = all.iter().filter(|(_, entry)| matches!(entry.state, State::Failed(_) | State::Cut(_))).count();
+        // What came of some may not be known: they count as neither.
+        let unheard = all.iter().filter(|(_, entry)| entry.unheard()).count();
+        let bad = all.iter().filter(|(_, entry)| matches!(entry.state, State::Failed(_) | State::Cut(_))).count() - unheard;
         let mut places: Vec<usize> = all.iter().map(|(at, _)| *at).collect();
         places.dedup();
         let on = match &places[..] {
@@ -710,7 +712,7 @@ impl Agents {
         if total < 2 {
             return None;
         }
-        if done + bad < total {
+        if done + bad + unheard < total {
             let failed = if bad > 0 { format!(", {bad} failed") } else { String::new() };
             let doing = if installs { "Installing" } else { "Updating" };
             // Nothing turns where all that is left waits, or is away.
@@ -726,6 +728,7 @@ impl Agents {
             return Some(Whole { marked, words: format!("{doing} {}", agents(total)), on, tail: format!("{done} of {total} done{failed}{away}"), less, below: false, share });
         }
         let words = match done {
+            _ if unheard > 0 => format!("The {} of {} have ended", if installs { "installs" } else { "updates" }, agents(total)),
             0 => format!("None of {} was {what}", agents(total)),
             _ => format!("{done} of {} {} {what}", agents(total), if done == 1 { "was" } else { "were" }),
         };
