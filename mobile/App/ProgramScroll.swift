@@ -460,7 +460,10 @@ final class ProgramScroll {
         isStill =
             motion.rests(within: 0.005) && (motion.goal == CGFloat(text.place) || text.band == nil)
             && (answered || trusted ? wheel.settled(at: now) && wheel.quiet(at: now) : !wheel.waits)
-        if isStill, !(answered || trusted) || !self.isSilent(now) || sinceAsked(now) >= 2.5 { return false }
+        // Its own screen is not shown in the middle of a frame: that has new rows above
+        // old ones. The rest of one may never come.
+        let isDrawn = isWhole || now - heard >= Self.frame
+        if isStill, isDrawn, !(answered || trusted) || !self.isSilent(now) || sinceAsked(now) >= 2.5 { return false }
         if let band = text.band {
             // Some screens of rows on either side: they are come back over, and what a
             // program shows after it leapt is found among them.

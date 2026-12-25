@@ -609,6 +609,7 @@ struct ProgramScrollTests {
             session.pipe.received = []
             guard running else {
                 seen.memory = wheel.memory
+                #expect(!session.screen.synchronized, "its own screen came in the middle of a frame")
                 // Its own screen comes back, and shows the same. At an end that goes
                 // on it shows a row more.
                 let ends = program.count < program.text.count && program.top == program.count - program.view
@@ -1036,6 +1037,17 @@ struct ProgramScrollTests {
             #expect(stage.session.display(wheel, at: time + 0.01))
             #expect(stage.shown(wheel) == before)
         }
+    }
+
+    /// Its own screen comes back between two of its frames, and not in the middle of one:
+    /// that has new rows above old ones.
+    @Test(arguments: 1...6 as ClosedRange<UInt64>) func itsOwnScreenComesBackWhole(seed: UInt64) throws {
+        let claude = Claude(Self.conversation(900, seed: seed), view: 33, count: 600, every: 0.05)
+        let stage = try Stage(claude)
+        defer { stage.session.fleet.shutdown() }
+        let up = Finger(name: "", speed: 25, seconds: 0.3 + Double(seed) * 0.011)
+        let seen = try drag(up, stage, trip: 0.04, cut: 1, apart: 0.02...0.045)
+        #expect(seen.wrong == 0, "\(seen.first)")
     }
 
     /// The first answer can come once the finger has turned: it is one all the same.
