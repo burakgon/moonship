@@ -24,7 +24,8 @@ use vt::Screen;
 /// this that says why.
 const SOONER: Duration = Duration::from_millis(500);
 /// How long the words of a command may stand in the prompt once they went
-/// in: Codex takes them at once, or leaves them there.
+/// in, before they are taken out of it: Codex takes them at once, or leaves
+/// them there.
 const TAKES: Duration = Duration::from_millis(600);
 /// How long a command has to show in the prompt, on a busy computer.
 const SHOWS: Duration = Duration::from_secs(1);
@@ -177,6 +178,30 @@ struct Command {
     at: At,
     /// For a copy: how often the screen said of one that it is, before.
     forks: Option<usize>,
+    /// How often it said that the command was refused, before.
+    refused: usize,
+}
+
+impl Command {
+    fn new(words: String, copy: bool) -> Command {
+        Command { words, at: At::Looks, forks: copy.then_some(0), refused: 0 }
+    }
+
+    /// How often the screen says that Codex refused it, as it does while an
+    /// answer runs: `■ '/clear' is disabled while a task is in progress.`,
+    /// where nothing of a conversation ever stands. Some versions leave its
+    /// words in the prompt then.
+    fn refusals(&self, screen: &Screen) -> usize {
+        let said = format!("■ '{}' is", self.words.split(' ').next().unwrap_or_default());
+        screen.rows().iter().filter(|row| row.starts_with(&said)).count()
+    }
+
+    /// Takes its words out again, letter by letter. In an empty prompt that
+    /// does nothing, as where Codex took the command after all: Ctrl+C would
+    /// end it there.
+    fn out(&self) -> Next {
+        Next::Type(vec![0x7f; self.words.chars().count()])
+    }
 }
 
 /// How far it is, and since when.
@@ -189,7 +214,8 @@ enum At {
     Behind,
     /// Its Return went in.
     Went(Instant),
-    /// It was left in the prompt, and is taken out of it again.
+    /// It stood in the prompt still, and is taken out of it: Codex left it
+    /// there, or takes it only now.
     Left,
 }
 
@@ -203,6 +229,7 @@ impl Errand for Command {
                 }
                 self.at = At::Shows(Instant::now());
                 self.forks = self.forks.map(|_| forks());
+                self.refused = self.refusals(screen);
                 return Next::Type(format!("\x1b[200~{}\x1b[201~", self.words).into_bytes());
             }
             At::Shows(since) => {
@@ -211,7 +238,7 @@ impl Errand for Command {
                     Some(there) if there == words => {}
                     Some(there) if there.ends_with(&words) => {
                         self.at = At::Behind;
-                        return Next::Type(vec![0x7f; self.words.chars().count()]);
+                        return self.out();
                     }
                     _ if since.elapsed() < SHOWS => return Next::Wait,
                     // Nothing of it shows, and nothing else does.
@@ -222,15 +249,19 @@ impl Errand for Command {
                 return Next::Type(b"\r".to_vec());
             }
             At::Behind => return Next::Never(open::unsent()),
-            At::Went(typed) => typed,
-            At::Left => return if holds(screen, &self.words) { Next::Wait } else { Next::Never(open::works()) },
+            At::Went(typed) => Some(typed),
+            At::Left => None,
         };
-        // Under an answer that runs Codex refuses it and leaves its words
-        // there, where what is typed next would be joined to them. Ctrl+C
-        // takes them out; on an empty prompt it would end Codex.
-        if typed.elapsed() >= TAKES && holds(screen, &self.words) {
+        let (there, refused) = (holds(screen, &self.words), self.refusals(screen) > self.refused);
+        // What is typed next would be joined to words that were left there.
+        // On a busy computer Codex may only be late with them: its sign, or
+        // its word that it refused them, tells which it was.
+        if there && typed.is_some_and(|typed| refused || typed.elapsed() >= TAKES) {
             self.at = At::Left;
-            return Next::Type(vec![3]);
+            return self.out();
+        }
+        if refused && !there {
+            return Next::Never(open::works());
         }
         if self.forks.is_some_and(|before| forks() > before) && stands(screen) == Stands::Empty {
             return Next::Done;
@@ -425,7 +456,7 @@ impl Joined {
         let pid = *pid;
         if !shows.went && shows.alone.is_none() {
             let words = shows.session.as_ref().map_or_else(|| "/clear".to_owned(), |session| format!("/resume {session}"));
-            shows.alone = Some(Alone::new(Box::new(Command { words, at: At::Looks, forks: shows.copy.then_some(0) }), now));
+            shows.alone = Some(Alone::new(Box::new(Command::new(words, shows.copy)), now));
         }
         if let Some(mut alone) = shows.alone.take() {
             // Begun or asked meanwhile, by whoever else is on it.

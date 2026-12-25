@@ -60,12 +60,12 @@ fn what_is_typed_in_codexs_prompt_and_not_sent_is_seen_also_while_an_answer_runs
 }
 
 /// The command goes in only into an empty prompt, and its Return once it
-/// stands there; left there, as Codex leaves it under an answer that runs, it
-/// is taken out once.
+/// stands there; left there, as some versions of Codex leave it under an
+/// answer that runs, it is taken out once.
 #[test]
 fn a_command_goes_into_an_empty_prompt_alone_and_is_taken_out_where_codex_leaves_it() {
     let resume = "/resume 0194b2f0-1a2b-71e3-adb7-0000c5000001";
-    let mut command = Command { words: resume.into(), at: At::Looks, forks: None };
+    let mut command = Command::new(resume.into(), false);
     assert_eq!(command.next(&screen(60, "", "half a")), Next::Later(open::unsent()));
     assert_eq!(command.next(&screen(60, "• Working (3s • esc to interrupt)", "")), Next::Later(open::works()));
     assert_eq!(command.next(&screen(60, "", "")), Next::Type(format!("\x1b[200~{resume}\x1b[201~").into_bytes()));
@@ -80,9 +80,36 @@ fn a_command_goes_into_an_empty_prompt_alone_and_is_taken_out_where_codex_leaves
     // Also where a narrow Terminal breaks it.
     let mut narrow = Screen::new(30, 12);
     narrow.feed(format!("› {}\r\n  {}", &resume[..28], &resume[28..]).as_bytes());
-    assert_eq!(command.next(&narrow), Next::Type(vec![3]));
-    assert_eq!(command.next(&narrow), Next::Wait);
-    assert_eq!(command.next(&screen(60, "", "")), Next::Never(open::works()), "and never twice: on an empty prompt Ctrl+C ends Codex");
+    assert_eq!(command.next(&narrow), Next::Type(vec![0x7f; resume.len()]));
+    assert_eq!(command.next(&narrow), Next::Wait, "never twice");
+    assert_eq!(command.next(&screen(60, "■ '/resume' is disabled while a task is in progress.", "")), Next::Never(open::works()));
+}
+
+/// Codex says itself that it refused a command, whether it leaves its words
+/// in the prompt or not. On a busy computer it may only be late to take one:
+/// that is no refusal, and what was typed to take the words out comes into
+/// the empty prompt of the next conversation, where Ctrl+C would end it.
+#[test]
+fn a_command_that_codex_takes_late_is_no_refusal_and_gets_no_key_that_ends_it() {
+    let refused = "■ '/clear' is disabled while a task is in progress.";
+    let went = |above: &str| {
+        let mut command = Command::new("/clear".into(), false);
+        assert!(matches!(command.next(&screen(60, above, "")), Next::Type(_)));
+        assert_eq!(command.next(&screen(60, above, "/clear")), Next::Type(b"\r".to_vec()));
+        command
+    };
+    let mut late = went("");
+    late.at = At::Went(Instant::now().checked_sub(TAKES).unwrap());
+    assert_eq!(late.next(&screen(60, "", "/clear")), Next::Type(vec![0x7f; 6]));
+    assert_eq!(late.next(&screen(60, "", "/clear")), Next::Wait);
+    assert_eq!(late.next(&screen(60, "", "")), Next::Wait, "it may have been taken: the server says so");
+    let mut left = went("");
+    assert_eq!(left.next(&screen(60, refused, "/clear")), Next::Type(vec![0x7f; 6]), "at once");
+    assert_eq!(left.next(&screen(60, refused, "")), Next::Never(open::works()));
+    assert_eq!(went("").next(&screen(60, refused, "")), Next::Never(open::works()));
+    // One it refused before, and an answer that speaks of it.
+    assert_eq!(went(refused).next(&screen(60, refused, "")), Next::Wait);
+    assert_eq!(went("").next(&screen(60, "• '/clear' is disabled while a task is in progress.", "")), Next::Wait);
 }
 
 /// What a person typed right before shows only after the command went in: it
@@ -90,7 +117,7 @@ fn a_command_goes_into_an_empty_prompt_alone_and_is_taken_out_where_codex_leaves
 #[test]
 fn a_command_that_went_in_behind_a_persons_words_is_taken_out_and_never_sent() {
     let begun = || {
-        let mut command = Command { words: "/clear".into(), at: At::Looks, forks: None };
+        let mut command = Command::new("/clear".into(), false);
         assert_eq!(command.next(&screen(60, "", "")), Next::Type(b"\x1b[200~/clear\x1b[201~".to_vec()));
         command
     };
@@ -113,7 +140,7 @@ fn a_command_that_went_in_behind_a_persons_words_is_taken_out_and_never_sent() {
 /// Where the server says nothing of it, a copy's own screen does.
 #[test]
 fn a_copy_says_on_its_screen_that_it_is_one() {
-    let mut command = Command { words: "/resume x".into(), at: At::Looks, forks: Some(0) };
+    let mut command = Command::new("/resume x".into(), true);
     let before = screen(60, "• Thread forked from an older one", "");
     assert!(matches!(command.next(&before), Next::Type(_)));
     assert_eq!(command.next(&screen(60, "• Thread forked from an older one", "/resume x")), Next::Type(b"\r".to_vec()));

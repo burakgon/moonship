@@ -369,12 +369,29 @@ fn a_command_codex_does_not_take_is_taken_out_of_its_prompt_and_nothing_is_chang
     // Nine seconds is what one waits for a copy that never shows.
     assert!(asked.elapsed() < Duration::from_secs(8), "{:?}", asked.elapsed());
     let copy = log(&ms).lines().find_map(|l| l.strip_prefix("thread/settings/update ")?.split(' ').next().map(str::to_owned)).unwrap();
-    logs(&ms, &format!("ctrl-c /resume {copy}"));
     logs(&ms, &format!("thread/archive {copy}"));
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "› Ask Codex to do anything"));
     say(&ms, &id, "three", "• You said: three", 1);
     assert_eq!(heard(&ms).pop().unwrap(), (began(&ms), "three".to_owned()));
-    assert!(!log(&ms).contains("quits"));
+    assert!(!log(&ms).contains("ctrl-c"));
+}
+
+/// A busy computer: Codex takes its command only after a while, and reads
+/// then what was typed after it, in its empty prompt. It goes on in the
+/// conversation it was asked for.
+#[test]
+fn a_codex_that_takes_the_command_late_is_not_ended_by_what_was_typed_after_it() {
+    let ms = lab();
+    let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
+    told(&ms, "codex-swap", "1.2");
+    told(&ms, "codex-hears", "");
+    let (_, went) = back(&mut client, &message(&first, "two"));
+    assert!(went.contains(r#""ok":true"#), "{went}");
+    let begun = client.ask(r#"{"do":"clear"}"#);
+    assert!(begun.contains(r#""ok":true"#), "{begun}");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "› Ask Codex to do anything"));
+    say(&ms, &id, "three", "• You said: three", 1);
+    assert!(!log(&ms).contains("ctrl-c"));
 }
 
 /// With Codex's Goals off its server tells nobody that a program took a

@@ -13,7 +13,8 @@
 # the environment of its commands, as JSON.
 # With codex-draws in HOME its Terminal is Codex 0.179's own as the lab saw it: a prompt with its hint, a row while
 # an answer runs, and /resume ID and /clear, which take it a moment (codex-swap: the seconds) in which what is typed
-# is lost. codex-refuses: an answer has just begun as the next of them comes; codex-no-goals: its Goals are off, so
+# is lost, or, with codex-hears, read afterwards, as a Codex on a busy computer reads it that was late for the command.
+# codex-refuses: an answer has just begun as the next of them comes; codex-no-goals: its Goals are off, so
 # nothing is told of one taken up; codex-new-ids: a copy's turns get new ids; codex-fork-late: the seconds a copy
 # takes; codex-closes: the seconds after which the server closes a conversation nobody is on. codex-version is another
 # version it says it is; codex-server: its server was started by somebody else, with the variables there, one a line;
@@ -724,7 +725,7 @@ sub reverts {
 sub swaps {
     my ($line, $what, $then) = @_;
     # Refused, its words stay in the prompt.
-    if ($thread && $thread->{turn} || unlink "$ENV{HOME}/codex-refuses") { $typed = $line; return shown("'/$what' is disabled while a task is in progress.") }
+    if ($thread && $thread->{turn} || unlink "$ENV{HOME}/codex-refuses") { $typed = $line; return shown("■ '/$what' is disabled while a task is in progress.") }
     logged('swaps', $line);
     $swaps = 1;
     my $shows = sub {
@@ -765,7 +766,8 @@ sub typed_line {
 sub keys_of {
     my ($keys) = @_;
     # What comes while it changes reaches neither.
-    if ($swaps == 1) { return logged('lost', $json->encode([$keys])) }
+    my $hears = -e "$ENV{HOME}/codex-hears";
+    if ($swaps == 1 && !$hears) { return logged('lost', $json->encode([$keys])) }
     $input .= $keys;
     return if $swaps;
     while (length $input) {
@@ -785,6 +787,7 @@ sub keys_of {
         elsif ($key eq "\r") {
             (my $line, $typed) = ($typed, '');
             typed_line($line) if $line =~ /\S/;
+            return if $swaps && $hears;
             if ($swaps) { logged('lost', $json->encode([$input])) if length $input; $input = '' }
         } elsif ($key eq "\x7f") { chop $typed }
         else { $typed .= $key }
