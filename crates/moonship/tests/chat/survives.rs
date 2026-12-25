@@ -2,6 +2,7 @@
 //! stand in no other file. `tools/survives.sh` runs them with the others, and
 //! `tools/test-restart.py` those that need a computer of their own.
 use super::claude::{log, send, STAND_IN};
+use super::follow::{claude_terminal, say, told_of};
 use super::*;
 use crate::asleep::{files, state, Claude};
 
@@ -189,7 +190,8 @@ impl Begun {
         assert!(!still_running(&self.program));
         let layout = self.ms.ok(&["layout"]);
         let mut tabs: Vec<&str> = layout.lines().filter_map(|line| line.strip_prefix("tab ")).collect();
-        tabs.retain(|tab| !layout.lines().any(|line| line.strip_prefix("asleep ") == Some(tab)));
+        // Nor is an agent that is back in a Terminal, whose chat is beside it.
+        tabs.retain(|tab| !layout.lines().any(|line| line.strip_prefix("asleep ").or(line.strip_prefix("talks ")) == Some(tab)));
         assert_eq!(tabs.len(), 2, "{layout}");
         let there = self.ms.dir.join("folder/server").canonicalize().unwrap();
         self.ms.ok(&["write", tabs[0], "pwd\r"]);
@@ -719,6 +721,9 @@ fn has_two_tabs(scene: &str) -> bool {
     scene.lines().filter(|line| line.starts_with("tab ")).count() == 2
 }
 
+/// What waits in the chat beside an agent's Terminal, as that agent asks.
+const BESIDE: &str = "once it has its answer";
+
 /// The folder of the Moonship that is there before and after.
 const PLACE: &str = "MOONSHIP_TEST_RESTART";
 
@@ -734,9 +739,14 @@ fn before_the_computer_restarts() {
     // is a conversation of theirs: only what is begun from here on is
     // Moonship's to flush.
     let agent = Claude::begins(&ms, &[]).id;
+    let beside = claude_terminal(&ms);
     assert!(Command::new("sync").status().unwrap().success());
     let begun = std::mem::ManuallyDrop::new(Begun::at(ms));
     begun.ms.ok(&["rename", &begun.server, "Server"]);
+    let (mut client, _) = Client::reach(&begun.ms, &beside);
+    say(&begun.ms, &beside, "status blocked kind=permission", "told", 1);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    send(&mut client, BESIDE);
     begun.ms.ok(&["sleep", &agent]);
     std::thread::sleep(Duration::from_secs(2));
     println!("READY");
@@ -759,6 +769,15 @@ fn after_the_computer_restarted() {
     let agent = layout.lines().find_map(|line| line.strip_prefix("asleep ")).unwrap_or_else(|| panic!("{layout}{kept:?}")).to_owned();
     let screen = ms.ok(&["read", &agent]);
     assert!(kept.len() == 3 && screen.contains("answered"), "{kept:?} {screen}");
+    // The other is back in its conversation, and what waited beside it is
+    // there, not sent.
+    let beside = wait("the agent in its Terminal", || {
+        let layout = ms.ok(&["layout"]);
+        layout.lines().find_map(|line| line.strip_prefix("talks ")).map(str::to_owned).ok_or(layout)
+    });
+    let (_, lines) = Client::reach(ms, &beside);
+    let shown = told_of(&lines, BESIDE);
+    assert!(shown.len() == 1 && shown[0].contains(r#""state":"failed""#), "{lines:?}");
     begun.came_back_after_an_end();
     let ms = &begun.ms;
     let opened = || log(ms).lines().filter_map(|line| line.strip_prefix("interactive ")).map(str::to_owned).collect::<Vec<_>>();

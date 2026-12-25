@@ -229,6 +229,15 @@ pub struct Talk {
     /// The conversation it took them in for: one known later, as a chat
     /// resumed or begun anew, takes in its own then.
     unsent_for: String,
+    /// What a chat that follows has of the person's and the agent has not,
+    /// on the disk as it changes ([`Talk::hold_unsent`]).
+    holds: super::unsent::Holds,
+    /// Of the messages on their way, those the driver has not typed yet
+    /// (`Driver::types`).
+    untyped: Vec<String>,
+    /// Of those taken in, the ones that may have gone, each with how many of
+    /// the same words the agent's record had without it.
+    doubts: Vec<(String, usize)>,
     next_at: f64,
     out: Vec<String>,
     growth: Vec<Growth>,
@@ -311,6 +320,13 @@ pub struct Talk {
 /// What an answer's text named, by a mark of the text: where its pictures
 /// are and what it says of them, or none.
 type Named = ([u8; 8], Option<(J, J)>);
+
+/// Why a message is `unsure`.
+const MAY_HAVE: &str = "It may have arrived.";
+
+/// Of a message kept that may have gone: how many of its words the agent's
+/// record had without it.
+const SAID: &str = "said";
 
 /// Where a conversation's draft is kept: in its own folder, beside the
 /// files sent in it, which go with it. A test keeps none but in its own
@@ -423,6 +439,9 @@ impl Talk {
             taken: Vec::new(),
             claims: Vec::new(),
             unsent_for: String::new(),
+            holds: super::unsent::Holds::default(),
+            untyped: Vec::new(),
+            doubts: Vec::new(),
             next_at: 1.0,
             out: Vec::new(),
             growth: Vec::new(),
@@ -566,7 +585,7 @@ impl Talk {
         for entry in &self.entries {
             let Some(item) = &entry.item else { continue };
             match (entry.kind.as_str(), item.str("state")) {
-                ("user", Some("sending")) => changes.push(item.clone().with("state", "unsure").with("why", "It may have arrived.")),
+                ("user", Some("sending")) => changes.push(item.clone().with("state", "unsure").with("why", MAY_HAVE)),
                 ("ask", Some("open")) => changes.push(item.clone().with("state", "gone")),
                 ("turn", _) if item.get("end").is_none() => changes.push(item.clone().with("end", "unknown")),
                 _ => {}
@@ -860,7 +879,52 @@ impl Talk {
         self.gone.retain(|(g, _)| *g != id);
         self.after_put(&item, new);
         self.ran_note(&item, before.as_ref(), new);
-        streams || place.is_some()
+        let held = kind != "user" || self.message_is(&item);
+        held && (streams || place.is_some())
+    }
+
+    /// A message of the person's is new, or another than it was: one taken
+    /// in that may have gone is looked for, and what a chat that follows
+    /// holds is kept with it. Whether it is.
+    fn message_is(&mut self, item: &J) -> bool {
+        let (id, state) = (item.str("id").unwrap_or_default(), item.str("state"));
+        if state != Some("sending") {
+            self.untyped.retain(|untyped| untyped != id);
+        }
+        if state == Some("sent") && !self.doubts.is_empty() {
+            let doubts = std::mem::take(&mut self.doubts);
+            let (went, left): (Vec<_>, Vec<_>) = doubts.into_iter().partition(|(id, said)| self.item(id).is_some_and(|item| self.said(&item, false) > *said));
+            self.doubts = left;
+            self.remove(&went.into_iter().map(|(id, _)| id).collect::<Vec<_>>());
+        }
+        !self.of_the_person(id) || self.hold_unsent()
+    }
+
+    /// Whether the message `id` was given here, or taken in from a chat
+    /// before: none that the agent's record alone tells of.
+    fn of_the_person(&self, id: &str) -> bool {
+        id.starts_with(&self.own) || id.ends_with(WITH) || self.taken.iter().any(|taken| taken == id)
+    }
+
+    /// How many other messages say what `item` does and went to the agent;
+    /// with those before it that may have, where they count too (`unsure`).
+    fn said(&self, item: &J, unsure: bool) -> usize {
+        // Files are named after the words where the agent has both as one.
+        let (id, files) = (item.str("id"), !item.arr("files").is_empty());
+        let same = |other: &J| {
+            let mut other = other.str("text").unwrap_or_default().split_whitespace();
+            item.str("text").unwrap_or_default().split_whitespace().all(|word| other.next() == Some(word)) && (files || other.next().is_none())
+        };
+        let place = id.and_then(|id| self.ids.get(id)).copied().unwrap_or(usize::MAX);
+        let others = self.entries.iter().enumerate().filter(|(_, e)| e.kind == "user" && Some(e.id.as_str()) != id);
+        let went = |(at, e): &(usize, &Entry)| {
+            self.item(&e.id).is_some_and(|other| match other.str("state") {
+                Some("sent") => same(&other),
+                Some("sending" | "unsure") => unsure && *at < place && same(&other),
+                _ => false,
+            })
+        };
+        others.filter(went).count()
     }
 
     /// An answer that names pictures' files shows them (0.31), and so does a
@@ -1340,6 +1404,9 @@ impl Talk {
             self.settle_back();
         }
         item.set("state", "sending");
+        if driver.types() {
+            self.untyped.extend(item.str("id").map(str::to_owned));
+        }
         if steer && let Some(turn) = self.running.clone() {
             item.set("turn", turn);
         }
@@ -1451,7 +1518,11 @@ impl Talk {
                 self.went_with(&id);
                 self.user_state(&id, "sent", None);
             }
-            Event::Unsure(id) => self.user_state(&id, "unsure", Some("It may have arrived.")),
+            Event::Goes(id) => {
+                self.untyped.retain(|untyped| *untyped != id);
+                self.hold_unsent();
+            }
+            Event::Unsure(id) => self.user_state(&id, "unsure", Some(MAY_HAVE)),
             Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
             Event::NotStarted => {
                 self.going_stopped();
@@ -1572,6 +1643,7 @@ impl Talk {
         self.line(J::obj().with("gone", J::Arr(gone.iter().map(|entry| J::Str(entry.id.clone())).collect())));
         let n = self.n;
         self.gone.extend(gone.into_iter().map(|entry| (entry.id, n)));
+        self.hold_unsent();
         all
     }
 
@@ -2279,26 +2351,53 @@ impl Talk {
 
     /// What a chat that followed a Terminal ends with of the person's that
     /// did not reach the agent, kept by `session` for the next chat of that
-    /// conversation on this computer: each message it took that failed, or
-    /// still waited, as not sent with its words, those given with an answer
-    /// too, and what it took in of a chat before that is still not sent. One
-    /// on its way (`sending`) the driver ends first; one that may have gone
-    /// (`unsure`) is in the agent's own record if it did.
-    pub fn keep_unsent(&self, session: &str) -> Result<(), String> {
-        let items: Vec<J> = self
-            .entries
+    /// conversation on this computer. One on its way (`sending`) the driver
+    /// ends first.
+    pub fn keep_unsent(&mut self, session: &str) -> Result<(), String> {
+        let agent = self.head.str("agent").unwrap_or_default().to_owned();
+        super::unsent::keep(&agent, session, self.unsent())?;
+        self.holds.keep(&agent, session, Vec::new())
+    }
+
+    /// Keeps on the disk, as it changes, what a chat that follows has of the
+    /// person's and the agent has not, for the next chat of the conversation
+    /// where this one ends without a word: by a kill, or with the computer.
+    /// Its own journal is nowhere by then. Whether it is kept.
+    fn hold_unsent(&mut self) -> bool {
+        if self.files.is_none() {
+            return true;
+        }
+        let of = |key: &str| self.head.str(key).unwrap_or_default().to_owned();
+        let (agent, session, items) = (of("agent"), of("session"), self.unsent());
+        self.holds.keep(&agent, &session, items).is_ok()
+    }
+
+    /// What this chat has of the person's and the agent has not, as the next
+    /// chat of the conversation shows it: each message it took that failed,
+    /// still waits or is not typed yet as not sent with its words, those given
+    /// with an answer too, and what it took in of a chat before that is still
+    /// not sent. One that may have gone says so, and goes by what the agent's
+    /// record has then (`said`).
+    fn unsent(&self) -> Vec<J> {
+        self.entries
             .iter()
-            .filter(|e| e.kind == "user" && (e.id.starts_with(&self.own) || e.id.ends_with(WITH) || self.taken.contains(&e.id)))
+            .filter(|e| e.kind == "user" && self.of_the_person(&e.id))
             .filter_map(|e| self.item(&e.id))
             // A scheduled task's words are its run's, never the person's to
             // send again: they go with this chat.
             .filter(|item| item.get("task").is_none())
             .filter_map(|item| {
+                let untyped = item.str("id").is_some_and(|id| self.untyped.iter().any(|untyped| untyped == id));
                 let mut item = match item.str("state") {
                     Some("failed") => item,
                     // One that waits for a Helper waits on in the record.
-                    Some("waiting") if self.helper => return None,
+                    Some("waiting" | "sending" | "unsure") if self.helper => return None,
                     Some("waiting") => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
+                    Some("sending") if untyped => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
+                    Some("sending" | "unsure") => {
+                        let said = self.said(&item, true);
+                        item.with("state", "unsure").with("why", MAY_HAVE).with(SAID, said as f64)
+                    }
                     _ => return None,
                 };
                 item.remove("at");
@@ -2310,24 +2409,36 @@ impl Talk {
                 }
                 Some(item)
             })
-            .collect();
-        super::unsent::keep(self.head.str("agent").unwrap_or_default(), session, items)
+            .collect()
     }
 
     /// Takes in what a chat that followed this conversation in a Terminal
     /// could not type there before it ended: shown after what is here, not
-    /// sent, with its words, and kept here from now on.
+    /// sent, with its words, and kept here from now on. One that may have
+    /// gone did if the agent's record has its words once more than then.
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
         let (items, claims) = super::unsent::take(&agent, &session);
         let before = std::mem::replace(&mut self.unsent_for, session);
-        for item in items.into_iter().filter(|item| item.get("task").is_none()) {
+        for mut item in items.into_iter().filter(|item| item.get("task").is_none()) {
+            let said = item.remove(SAID).and_then(|said| said.as_num()).unwrap_or(0.0) as usize;
+            let doubt = item.str("state") == Some("unsure");
+            if doubt && self.said(&item, false) > said {
+                continue;
+            }
             if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
+                if doubt {
+                    self.doubts.push((id.clone(), said));
+                }
                 self.put(item);
                 self.taken.push(id);
             }
         }
         self.claims.extend(claims);
+        // A chat that follows has them kept with its own from here on.
+        if self.files.is_some() && self.hold_unsent() {
+            self.let_go_unsent();
+        }
         self.take_draft(&before);
     }
 
@@ -2772,6 +2883,8 @@ mod tests {
         /// It sleeps, and how often it was asked for.
         sleeps: bool,
         woken: usize,
+        /// It types in a Terminal, and tells as a message goes.
+        types: bool,
     }
 
     impl Driver for Taker {
@@ -2780,6 +2893,9 @@ mod tests {
         }
         fn asleep(&self) -> bool {
             self.sleeps
+        }
+        fn types(&self) -> bool {
+            self.types
         }
         fn waiting(&mut self) {
             self.woken += 1;
@@ -2902,6 +3018,118 @@ mod tests {
             next.keep_unsent("with-an-answer").unwrap();
             next.let_go_unsent();
         }
+    }
+
+    /// The next program that shows the conversation `session` in a Terminal,
+    /// whose record has the person's messages `record`.
+    fn beside(session: &str, record: &[&str]) -> Talk {
+        let path = std::env::temp_dir().join(format!("ms-holds-{}", journal::new_id().unwrap()));
+        let mut talk = Talk::fleeting("0123456789abcdef0123456789abcdef", J::obj().with("agent", "claude").with("session", session), &path).unwrap();
+        for (n, words) in record.iter().enumerate() {
+            talk.put(J::obj().with("id", format!("u-{n}")).with("kind", "user").with("text", *words).with("state", "sent"));
+        }
+        talk.take_unsent();
+        talk
+    }
+
+    /// What `talk` has of the person's: the words, how each stands and why.
+    fn messages(talk: &Talk) -> Vec<[String; 3]> {
+        talk.entries.iter().filter(|e| e.kind == "user").filter_map(|e| talk.item(&e.id)).map(|item| ["text", "state", "why"].map(|of| item.str(of).unwrap_or_default().to_owned())).collect()
+    }
+
+    /// What is on the disk for the next chat of the conversation `session`.
+    fn on_the_disk(session: &str) -> Vec<std::path::PathBuf> {
+        let folder = crate::chat::unsent::state().unwrap().join("chats/unsent");
+        let of = format!("claude-{session}.");
+        std::fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path()).filter(|path| path.file_name().unwrap().to_str().unwrap().starts_with(&of)).collect()
+    }
+
+    /// The program of `talk` is gone without a word, as in a power cut, and
+    /// after the restart another has its number: this one.
+    fn cut_off(talk: Talk) {
+        let session = talk.head.str("session").unwrap().to_owned();
+        drop(talk);
+        let began = crate::sys::process(std::process::id() as i32).unwrap().started;
+        for file in on_the_disk(&session) {
+            let file = std::fs::File::options().write(true).open(file).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_micros(began - 10_000_000)).unwrap();
+        }
+    }
+
+    /// What a chat beside a Terminal has of the person's is on the disk as it
+    /// changes. What waits its turn there, and what was not typed yet, is not
+    /// sent; what the program was about to send may have gone.
+    #[test]
+    fn what_waits_beside_a_terminal_is_there_in_the_next_chat_whatever_ended_this_one() {
+        let send = |talk: &mut Talk, driver: &mut Taker, words: &str, when: &str| {
+            let key = words.replace(' ', "-");
+            let answer = talk.request(&person(), &request(&format!(r#"{{"key":"{key}","do":"send","text":"{words}","when":"{when}"}}"#)), driver);
+            J::parse(&answer).unwrap().str("id").unwrap_or_else(|| panic!("{answer}")).to_owned()
+        };
+        let not_sent = |words: &str| [words, "failed", crate::chat::unsent::NOT_TYPED].map(str::to_owned);
+        let may_have = |words: &str| [words, "unsure", MAY_HAVE].map(str::to_owned);
+        let sent = |words: &str| [words, "sent", ""].map(str::to_owned);
+        let mut types = Taker { types: true, ..Taker::default() };
+
+        // Its turn has not come.
+        let mut talk = beside("waits", &[]);
+        talk.put(request(r#"{"id":"t1","kind":"turn","began":1}"#));
+        send(&mut talk, &mut types, "after the tests", "after");
+        assert_eq!(messages(&talk)[0][1], "waiting");
+        cut_off(talk);
+        // Nor did it for two programs more, and it is kept once.
+        for _ in 0..2 {
+            let next = beside("waits", &[]);
+            assert_eq!(messages(&next), [not_sent("after the tests")]);
+            assert_eq!(on_the_disk("waits").len(), 1);
+            cut_off(next);
+        }
+        // Taken away there, it is gone.
+        let mut next = beside("waits", &[]);
+        let id = next.entries[0].id.clone();
+        next.remove(&[id]);
+        assert!(on_the_disk("waits").is_empty());
+
+        // Given to the program that types, which has not typed it.
+        let mut talk = beside("typed", &[]);
+        let id = send(&mut talk, &mut types, "say this", "now");
+        assert_eq!((messages(&talk)[0][1].as_str(), types.sent.len()), ("sending", 1));
+        cut_off(talk);
+        let mut next = beside("typed", &[]);
+        assert_eq!(messages(&next), [not_sent("say this")]);
+        // It has, and Return is next.
+        let again = send(&mut next, &mut types, "say this as well", "now");
+        assert_ne!(id, again);
+        next.apply(Event::Goes(again.clone()), &mut types);
+        cut_off(next);
+        let mut next = beside("typed", &[]);
+        assert_eq!(messages(&next), [not_sent("say this"), may_have("say this as well")]);
+        // The agent's record has it a moment later: it went, and is there once.
+        next.put(request(r#"{"id":"u-9","kind":"user","text":"say this as well","state":"sent"}"#));
+        assert_eq!(messages(&next), [not_sent("say this"), sent("say this as well")]);
+        cut_off(next);
+        assert_eq!(messages(&beside("typed", &[])), [not_sent("say this")]);
+
+        // Words said before are not taken for it, and it is not for them.
+        for (record, shown) in [(&["go on"][..], vec![sent("go on"), may_have("go on")]), (&["go on", "go on"], vec![sent("go on"), sent("go on")])] {
+            let mut talk = beside("again", &["go on"]);
+            let id = send(&mut talk, &mut types, "go on", "now");
+            talk.apply(Event::Goes(id), &mut types);
+            cut_off(talk);
+            let next = beside("again", record);
+            assert_eq!(messages(&next), shown);
+            for file in on_the_disk("again") {
+                std::fs::remove_file(file).unwrap();
+            }
+        }
+
+        // One the agent has is nobody's to keep, and one that tells nothing
+        // as it gives a message may have given it from the first.
+        let (mut talk, mut gives) = (beside("given", &[]), Taker::default());
+        let id = send(&mut talk, &mut gives, "at once", "now");
+        assert!(std::fs::read_to_string(&on_the_disk("given")[0]).unwrap().contains(r#""state":"unsure""#));
+        talk.apply(Event::Sent(id), &mut gives);
+        assert!(on_the_disk("given").is_empty());
     }
 
     /// Words a part of Moonship gives wait for the turn under way, also

@@ -426,6 +426,10 @@ impl Driver for Asleep {
         true
     }
 
+    fn types(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.types())
+    }
+
     fn asleep(&self) -> bool {
         self.phase != Phase::Awake
     }

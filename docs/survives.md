@@ -24,6 +24,8 @@ It builds Moonship's tests, runs these alone, and prints this table with yes or 
 
 *Words not sent* are those in the field of a chat. What you typed at an agent's own prompt in a Terminal belongs to that agent: it stays as long as the agent runs, and is gone where the programs end.
 
+*A message that waits* in the chat beside an agent's Terminal goes as the table says while that agent runs. Where the programs end, the next chat of the conversation has it again, not sent, with its words, and **Send Again** sends it. One that was just being typed as the power went says that it may have arrived, unless the agent's conversation has it. None is sent twice by itself.
+
 An agent comes back in its conversation where it tells Moonship how: Claude Code, Codex, Pi and Antigravity do. OpenCode does not, as of its version 2.6.7: its Terminal comes back as a shell in its folder, as any other does, and **Resume a Conversation…** opens its conversation again. The tab of a temp project does not come back; its folder stays.
 
 An agent you [put to sleep](agents.md#put-to-sleep) sleeps on through all of these, and there the text is not gone: its last screen stands in its Terminal as before, with its history, and Return wakes it in its conversation. Both are kept on the disk while it sleeps. On a full disk an agent is not put to sleep, and Moonship says why.

@@ -728,6 +728,11 @@ impl Follow {
         };
         match result {
             Ok((next, until)) => {
+                // It stands in the prompt: Return is a step of its own, once
+                // the chat has kept that it goes.
+                if next == Step::Pastes && step != Step::Pastes {
+                    self.events.push(Event::Goes(self.out[0].id.clone()));
+                }
                 let out = &mut self.out[0];
                 // Written: it no longer waits for Claude Code to be in front.
                 if next != out.step {
@@ -932,6 +937,10 @@ impl Driver for Follow {
     }
 
     fn follows(&self) -> bool {
+        true
+    }
+
+    fn types(&self) -> bool {
         true
     }
 

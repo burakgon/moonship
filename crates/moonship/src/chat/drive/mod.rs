@@ -398,6 +398,9 @@ pub enum Event {
     /// Words added to an item's `text`, or output to its `out`.
     Grow { id: String, field: &'static str, text: String },
     Gone(Vec<String>),
+    /// The user message with this id is typed, and is given to the agent next:
+    /// from here on it may have gone. Told by a driver that `types`.
+    Goes(String),
     /// The agent has the user message with this id: it echoed or started it.
     Sent(String),
     /// The agent may have it: it was written and the agent was lost before
@@ -613,6 +616,12 @@ pub trait Driver {
     /// program then keeps nothing, never keeps the computer awake, and
     /// gives way to a chat that starts there.
     fn follows(&self) -> bool {
+        false
+    }
+    /// Whether it types messages in a Terminal, which may take a while where
+    /// the agent asks something or is stopped, and tells as one goes
+    /// (`Event::Goes`): until then the message has not gone for sure.
+    fn types(&self) -> bool {
         false
     }
     /// The agent's conversation it follows now, where that may change

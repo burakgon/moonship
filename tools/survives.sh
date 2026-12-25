@@ -57,6 +57,7 @@ The computer restarts
   programs  e2e  chat::survives::an_opencode_that_does_not_tell_how_it_goes_on_comes_back_as_a_shell_in_its_folder
   programs  e2e  asleep::it_sleeps_on_through_an_update_a_crash_and_a_restart
   chats  e2e  chat::care::after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself
+  waits  e2e  chat::follow::messages_that_wait_beside_a_terminal_are_there_once_after_the_computer_restarted
   programs,chats,words,waits  computer  restart
 The power goes out
   programs,chats,words,waits  computer  power

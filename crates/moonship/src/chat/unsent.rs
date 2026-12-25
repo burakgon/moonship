@@ -7,10 +7,14 @@
 //!
 //! `<state>/chats/unsent/<agent>-<session>.json`: a list of `user` items as
 //! the journal has them, without `at` and `turn`, each `failed` with its
-//! `why`. A chat that takes it in renames it `<agent>-<session>.<pid>.<n>.taken`
-//! and removes that only once it has them kept: a claim of a chat that no
-//! longer runs is the next one's to take. Beside it, in `chats/draft`, is
-//! what stood in the field of such a chat (`Talk::take_draft`).
+//! `why`, or `unsure` where it may have gone, with how many messages of the
+//! same words the agent's own record had then (`said`): where the next chat
+//! finds more of them there, it went. A chat that takes it in renames it
+//! `<agent>-<session>.<pid>.<n>.taken` and removes that only once it has
+//! them kept: a claim of a chat that no longer runs is the next one's to
+//! take. So is what a chat that follows holds while it runs ([`Holds`]),
+//! however it ended. Beside it, in `chats/draft`, is what stood in the field
+//! of such a chat (`Talk::take_draft`).
 
 use super::js::J;
 use std::io::Write;
@@ -100,7 +104,9 @@ pub(super) fn place_whole(path: &std::path::Path, text: &str) -> Result<(), Stri
         .mode(0o600)
         .open(&beside)
         .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
-        .and_then(|()| std::fs::rename(&beside, path));
+        // Its name is the folder's, and flushed with it.
+        .and_then(|()| std::fs::rename(&beside, path))
+        .and_then(|()| path.parent().map_or(Ok(()), |folder| std::fs::File::open(folder)?.sync_all()));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&beside);
         return Err(e.to_string());
@@ -131,6 +137,68 @@ pub fn keep(agent: &str, session: &str, items: Vec<J>) -> Result<(), String> {
     write(&path, &J::Arr(kept).text())
 }
 
+/// What a chat that follows has of the person's while it runs, as the next
+/// chat of the conversation is to have it if this one ends without a word:
+/// a claim of its own on what is kept there.
+#[derive(Debug, Default)]
+pub struct Holds(Option<Held>);
+
+#[derive(Debug)]
+struct Held {
+    /// Where the conversation's are kept, the claim on it, and what is there.
+    of: PathBuf,
+    at: PathBuf,
+    text: String,
+}
+
+impl Holds {
+    /// Keeps `items` for the conversation `session` of `agent` in place of
+    /// what was kept before; nothing where there are none, or where the
+    /// conversation has no name to keep them by.
+    pub fn keep(&mut self, agent: &str, session: &str, mut items: Vec<J>) -> Result<(), String> {
+        let items = items.split_off(items.len().saturating_sub(MOST));
+        let Some(of) = path(agent, session).filter(|_| !items.is_empty()) else {
+            self.0.take().map(|held| std::fs::remove_file(held.at));
+            return Ok(());
+        };
+        let text = J::Arr(items).text();
+        match self.0.as_mut().filter(|held| held.of == of) {
+            Some(held) if held.text == text => {}
+            Some(held) => {
+                write(&held.at, &text)?;
+                held.text = text;
+            }
+            None => {
+                let at = claim(&of);
+                write(&at, &text)?;
+                self.0.replace(Held { of, at, text }).map(|held| std::fs::remove_file(held.at));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A name for a claim of this program on what is kept at `path`: none that
+/// is there. One before a restart may have had its number.
+fn claim(path: &std::path::Path) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let claim = path.with_extension(format!("{}.{n}.taken", std::process::id()));
+        if !claim.exists() {
+            return claim;
+        }
+    }
+}
+
+/// Whether the program `pid` that wrote what is at `path` still runs. After
+/// a restart of the computer another may have its number: one that began
+/// after it was written, on clocks that differ by a second.
+fn runs(pid: i32, path: &std::path::Path) -> bool {
+    let written = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+    crate::sys::process(pid).is_some_and(|process| written.is_none_or(|at| u128::from(process.started) <= at.as_micros() + 2_000_000))
+}
+
 /// What is kept for the conversation `session` of `agent`, and what chats
 /// that ended before they kept again what they took of it had claimed:
 /// each claimed under a name of this program's own, so that of two chats
@@ -140,20 +208,21 @@ pub fn take(agent: &str, session: &str) -> (Vec<J>, Vec<PathBuf>) {
     let (mut items, mut claims) = (Vec::new(), Vec::new());
     let Some(path) = path(agent, session) else { return (items, claims) };
     let (Some(folder), Some(name)) = (path.parent(), path.file_stem().and_then(|n| n.to_str())) else { return (items, claims) };
-    let own = std::process::id();
     let mut found = vec![path.clone()];
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        // `<name>.<pid>.<n>.taken`, of a pid that no longer runs.
+        // `<name>.<pid>.<n>.taken`, of a program that no longer runs.
         let file = entry.file_name();
         let middle = file.to_str().and_then(|f| f.strip_prefix(name)?.strip_prefix('.')?.strip_suffix(".taken"));
-        let pid = middle.and_then(|m| m.split_once('.').filter(|(_, n)| n.parse::<u32>().is_ok())).and_then(|(pid, _)| pid.parse::<u32>().ok());
-        if pid.is_some_and(|pid| pid != own && i32::try_from(pid).is_ok_and(|pid| crate::sys::process(pid).is_none())) {
+        let pid = middle.and_then(|m| m.split_once('.').filter(|(_, n)| n.parse::<u32>().is_ok())).and_then(|(pid, _)| pid.parse::<i32>().ok());
+        if pid.is_some_and(|pid| !runs(pid, &entry.path())) {
             found.push(entry.path());
         }
     }
-    for (n, from) in found.into_iter().enumerate() {
-        let claim = folder.join(format!("{name}.{own}.{n}.taken"));
-        if std::fs::rename(&from, &claim).is_ok() {
+    for from in found {
+        let claim = claim(&path);
+        // Claimed now, whenever it was written: that is what `runs` goes by.
+        let touched = std::fs::File::options().write(true).open(&from).and_then(|file| file.set_modified(std::time::SystemTime::now()));
+        if touched.and_then(|()| std::fs::rename(&from, &claim)).is_ok() {
             items.extend(read(&claim));
             claims.push(claim);
         }

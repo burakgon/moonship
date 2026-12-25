@@ -28,11 +28,13 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   the client's, and below one inside a Terminal the Core refused it the gate its messages need). It serves the same
   socket and lines for as long as it has clients and a minute more, while a message waits to be typed, and while its
   conversation is to go on at its plan's reset (`goOn` below, 0.40), keeps
-  nothing on the disk, and ends when the Terminal, its conversation or its program ends, a chat takes the Terminal, or
+  nothing on the disk but the messages the agent has not (below), and ends when the Terminal, its conversation or its program ends, a chat takes the Terminal, or
   Moonship stays out of reach for a minute (the moments of an update are waited through). What it could not type then
   (0.29; what was given with an answer too, 0.38) is kept by the agent's conversation, `failed` with its words and `why`,
-  and the next chat of that conversation on the computer shows it after what was said. Started twice at once, one serves
-  both.
+  and the next chat of that conversation on the computer shows it after what was said. So it does with what the program
+  held as it was ended without a word, by a kill, a restart or a power cut (0.42.1): a message that waited, or was not
+  typed yet, is `failed`; one whose Return was about to come, or had, is `unsure`, and is shown only where the agent's own
+  record does not have it. None goes by itself. Started twice at once, one serves both.
   Which conversation a Terminal shows (0.19.1): the one its program told of (OSC 7577, or the hook), until that program
   takes its Status back. Claude Code does as it leaves a session to the background (`←`), where the session goes on in a
   process of its own, under another id, with a transcript that begins with a copy as soon as something is said there

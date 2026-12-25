@@ -2000,7 +2000,7 @@ fn a_message_that_claude_code_had_taken_and_not_read_as_its_terminal_closed_is_s
 
 /// The message `words` as `lines` tell of it, each time they do, from its id
 /// on.
-fn told_of(lines: &[String], words: &str) -> Vec<String> {
+pub(super) fn told_of(lines: &[String], words: &str) -> Vec<String> {
     let says = format!(r#""text":"{words}""#);
     lines.iter().flat_map(|line| line.split(r#"{"id":""#).skip(1)).filter(|item| item.contains(&says)).map(str::to_owned).collect()
 }
@@ -2116,6 +2116,84 @@ fn a_message_that_could_not_be_typed_stands_after_what_was_said_where_the_conver
     let last = last.join("\n");
     let shown = item(&last, &waits).unwrap_or_else(|| panic!("not the last: {last}"));
     assert!(shown.contains(r#""text":"once it has its answer""#) && shown.contains(r#""state":"failed""#), "{shown}");
+}
+
+/// All that Claude Code wrote down of its conversations here.
+fn written_down(ms: &Moonship) -> String {
+    let files = std::fs::read_dir(ms.dir.join("home/.claude/projects/stand-in")).unwrap().flatten();
+    files.map(|file| std::fs::read_to_string(file.path()).unwrap()).collect()
+}
+
+/// A chat beside a Terminal has its messages in its own program, and on the
+/// disk those that the agent has not: after the power went under all of it
+/// they are there, once and with their words, and not sent. None goes by
+/// itself, and what the agent had is not told of again.
+#[test]
+fn messages_that_wait_beside_a_terminal_are_there_once_after_the_computer_restarted() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let mut first = Follower::start(&ms, &id, 60_000);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    send(&mut client, "this goes at once");
+    client.until(|l| l.contains("Terminal answer to: this goes at once"));
+    assert!(unsent(&ms).is_empty(), "{:?}", unsent(&ms));
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let waits = ["once it has its answer", "and this after it"];
+    for words in waits {
+        send(&mut client, words);
+    }
+    first.0.kill().unwrap();
+    first.0.wait().unwrap();
+    ms.reboot();
+    let again = opened_again(&ms);
+    // The second program of the conversation has them as the first did.
+    for _ in 0..2 {
+        let (_, lines) = Client::reach(&ms, &again);
+        for words in waits {
+            let shown = told_of(&lines, words);
+            assert!(shown.len() == 1 && shown[0].contains(r#""state":"failed""#) && shown[0].contains(r#""why":"The chat of its Terminal ended before it was typed there.""#), "{shown:?}");
+        }
+        assert!(one_sent(&told_of(&lines, "this goes at once")), "{lines:?}");
+        let pid = follower(&ms, &again);
+        assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+        while still_running(&pid) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let said = written_down(&ms);
+    assert!(said.contains("this goes at once") && !waits.iter().any(|words| said.contains(words)), "one went by itself: {said}");
+}
+
+/// The program goes after it pressed Return, and before Claude Code wrote the
+/// message down: the next chat says that it may have arrived, and once it is
+/// written down that is the one message there is.
+#[test]
+fn a_message_on_its_way_as_the_program_went_is_there_once_though_claude_code_writes_it_down_later() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let mut first = Follower::start(&ms, &id, 60_000);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    // One Return does nothing yet.
+    say(&ms, &id, "deaf", "deaf", 1);
+    send(&mut client, "in the balance");
+    assert!(crate::patience::comes(|| unsent(&ms).concat().contains(r#""state":"unsure""#)), "{:?}", unsent(&ms));
+    first.0.kill().unwrap();
+    first.0.wait().unwrap();
+    let (_, lines) = Client::reach(&ms, &id);
+    let shown = told_of(&lines, "in the balance");
+    assert!(shown.len() == 1 && shown[0].contains(r#""state":"unsure""#) && shown[0].contains(r#""why":"It may have arrived.""#), "{shown:?}");
+    // The program may have been gone before its Return, too.
+    assert!(crate::patience::comes(|| {
+        ms.ok(&["write", &id, "\r"]);
+        std::thread::sleep(Duration::from_millis(300));
+        written_down(&ms).contains("Terminal answer to: in the balance")
+    }));
+    let once = |lines: &[String]| one_sent(&told_of(lines, "in the balance"));
+    assert!(crate::patience::comes(|| once(&Client::reach(&ms, &id).1)), "{:?}", Client::reach(&ms, &id).1);
+    assert!(unsent(&ms).is_empty(), "{:?}", unsent(&ms));
 }
 
 /// The words in the field of a chat beside a Terminal outlast that chat, which

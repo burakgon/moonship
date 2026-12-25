@@ -631,6 +631,10 @@ impl Driver for Setup {
         self.inner.follows()
     }
 
+    fn types(&self) -> bool {
+        self.inner.types()
+    }
+
     fn conversation(&self) -> Option<String> {
         self.inner.conversation()
     }
