@@ -158,11 +158,13 @@ import UIKit
         #expect(talk.asked("move").count == 1 && carry.shown(talk.feed).map(\.id) == [ids[1], ids[0], ids[2]])
     }
 
-    /// A finger that lies where a test says.
+    /// A finger that lies where a test says, on a display that lies on its side: asked in
+    /// no view, the system tells the place on that as it is held upright.
     private final class Finger: UILongPressGestureRecognizer {
         var at: CGFloat = 0
         override func location(in view: UIView?) -> CGPoint {
-            self.view?.window?.convert(CGPoint(x: 100, y: at), to: view) ?? .zero
+            guard let view else { return CGPoint(x: at, y: 100) }
+            return self.view?.window?.convert(CGPoint(x: 100, y: at), to: view) ?? .zero
         }
     }
 

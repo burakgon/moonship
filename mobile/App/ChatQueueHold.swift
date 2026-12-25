@@ -257,6 +257,8 @@ struct HoldToMove: UIGestureRecognizerRepresentable {
     /// The finger's height among them, and by how much it is another in the view
     /// that hears it.
     private var (y, gap) = (CGFloat(0), CGFloat(0))
+    /// Where in the window it came down. Asked in no view, a recognizer tells the place on
+    /// the display as that is held upright: across it, where the display lies on its side.
     private var from: CGFloat = 0
     private var one: HoldToMove?
     private weak var hold: UIGestureRecognizer?
@@ -265,7 +267,7 @@ struct HoldToMove: UIGestureRecognizerRepresentable {
 
     func begins(_ hold: UIGestureRecognizer, _ y: CGFloat, _ one: HoldToMove) {
         ends()
-        (self.hold, self.one, from) = (hold, one, hold.location(in: nil).y)
+        (self.hold, self.one, from) = (hold, one, hold.location(in: hold.view?.window).y)
         hears(y)
         let link = CADisplayLink(target: self, selector: #selector(tick))
         link.hastens(in: hold.view?.window)
@@ -285,12 +287,12 @@ struct HoldToMove: UIGestureRecognizerRepresentable {
 
     func goes(for time: TimeInterval) {
         // Gone from under the finger, nothing is held any more.
-        guard let hold, let one, let view = hold.view, view.window != nil,
+        guard let hold, let one, let view = hold.view, let window = view.window,
             let list = sequence(first: view, next: \.superview).first(where: { $0 is UIScrollView }) as? UIScrollView
         else { return ends() }
         guard let reach = one.reach() else { return }
-        let finger = hold.location(in: nil).y
-        let seen = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: nil)
+        let finger = hold.location(in: window).y
+        let seen = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: window)
         // So much of them lies over what is seen, and under it.
         let (over, under) = (max(0, seen.minY - finger + y), max(0, finger - y + reach - seen.maxY))
         let by = min(under, max(-over, ListCarrier.pull(finger, from: from, in: seen, for: time)))
