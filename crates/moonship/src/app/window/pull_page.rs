@@ -127,8 +127,9 @@ impl Viewer {
 
     /// Takes what the computers said for the page.
     pub(super) fn tend_pull_page(&mut self, view: View) {
-        // Those of the computer in front wait for the next way to it.
-        self.pull_pages.retain(|page| !page.connection.retired() || page.connection.same(&self.connection));
+        // Those of the computer in front wait for the next way to it, and of
+        // any those with words that are not sent.
+        self.pull_pages.retain(|page| !page.connection.retired() || page.unsent() || page.connection.same(&self.connection));
         for page in &mut self.pull_pages {
             page.hear(view);
         }

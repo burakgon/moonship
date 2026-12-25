@@ -112,7 +112,7 @@ fn the_agents_of_another_computer_have_rows_as_the_ones_here_and_lead_to_them() 
     assert!(!scene.contains("\nfold local.Orbit ") && scene.contains("\nworkspace local.Orbit "), "{scene}");
 }
 
-fn offline(app: &mut App) -> bool {
+pub(super) fn offline(app: &mut App) -> bool {
     app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" offline "))
 }
 

@@ -382,15 +382,21 @@ pub(super) fn a_reply_begun(host: &Client, size: &str) -> App {
     app.ask("animate off");
     app.ask(&format!("resize {size}"));
     app.ask("focus in");
-    see(&mut app, "\nship pull ");
+    begin_a_reply(&mut app);
+    app
+}
+
+/// Opens the pull request of the workspace in front, and begins a reply.
+#[track_caller]
+fn begin_a_reply(app: &mut App) {
+    see(app, "\nship pull ");
     app.click("ship pull");
-    see(&mut app, "\npr check-0 ");
+    see(app, "\npr check-0 ");
     app.click("pr tab-conversation");
-    see(&mut app, "\npr reply-0 ");
+    see(app, "\npr reply-0 ");
     app.click("pr reply-0");
     app.ask("commit Half a thought");
-    see(&mut app, " focus text Half a thought\n");
-    app
+    see(app, " focus text Half a thought\n");
 }
 
 /// What the page's reply says, and whether it has the keys.
@@ -753,6 +759,33 @@ fn a_reply_begun_on_a_pull_request_stands_there_after_the_keeper_was_killed() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     app.click("ended ok");
+    app.click(&pull);
+    see(&mut app, " text Half a thought\n");
+}
+
+/// Another computer is disconnected while this one is in front, and there
+/// again later: a reply begun on a page of that one waits for it.
+#[test]
+fn a_reply_begun_on_another_computer_is_there_once_that_is_connected_again() {
+    let pair = Pair::new();
+    install_in(&pair.there, ".local/bin/gh", GH);
+    at_github(&pair.there);
+    let out = pair.there.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(pair.there.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    terminal_in(&pair.here, "Atlas", "Notes");
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    until(|| app.row("studio.Orbit").is_some());
+    app.back_to("studio.Orbit");
+    begin_a_reply(&mut app);
+    let pull = front(&app.scene());
+    app.back_to("local.Atlas");
+    app.menu_of("computer studio");
+    app.choose("Disconnect");
+    until(|| super::computers::offline(&mut app));
+    app.click("computer studio");
+    see(&mut app, "active-computer studio ");
     app.click(&pull);
     see(&mut app, " text Half a thought\n");
 }
