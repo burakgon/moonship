@@ -1,5 +1,33 @@
 # Moonship release notes
 
+## 0.42.4 · 2026-12-25
+
+- Updates arrive on a slow line too, here and on your other computers, and so does a Whisper model. A download ends only where nothing comes for a minute, and the next try goes on from there, also after you quit Moonship. It gave up after 5 or 15 minutes and began from nothing each time.
+- A press on a page meets the button you saw there. One that came in that very moment could take it: “Update 2 Agents” began where you pressed New Profile….
+- What a broken connection cut off opens by itself once its computer is back: a file, the next picture of its folder, the changes of a commit or a turn. You pressed Try Again.
+- Closing a chat ends everything its agent started, right after an update of Moonship too. A server could stay behind there, running in no tab.
+
+### Agents
+
+- An account with a sign-in of its own begins signed out, also where you set it up the moment the page opened. It could begin signed in as an account you had removed.
+- A message you send Pi in its terminal stands in the chat with its answer. It could stand alone, done after 0 ms, and the answer with its changes below it as a turn of its own.
+- A skill or a command of your agent’s, sent while an approval is open, waits its turn however soon you send it. On a busy computer or a slow line it could go as the approval’s “no”.
+
+### In the window
+
+- What “moonship focus” or an agent brings in front right after you came to a window stays in front, on a busy computer too. The window could take it back.
+- A window with a file open no longer wakes more and more often. Beside a terminal that writes all the time it was 331 times a second after five minutes, and is 4 now.
+- On a Mac the first page of a browser profile opens at the first press. In every profile but Default nothing opened the first time after Moonship began.
+- On a Mac the tab of a page that plays sound shows its speaker again. It came only after you had pointed at an element there.
+- On a Mac, Paste in a terminal’s menu pastes a picture too.
+
+### On Linux
+
+- The window is smooth on a computer with an NVIDIA card, and no longer keeps a processor busy while an agent works. On Wayland each picture of it went through the computer’s memory: four a second on a 4K screen, for more than 80 % of a processor. A GSK_RENDERER of your own still goes first.
+- What you paste and type arrives in its order. A second Paste right after the first was lost in a terminal, and what you typed after a picture came before it.
+- Paste .env… on the pages of agents and of MCP servers, Ctrl+Alt+V in a chat and the copied address in Add Project work. They found nothing on the clipboard.
+- A picture that xclip holds is pasted as a picture. Two lines of its bytes appeared.
+
 ## 0.42.3 · 2026-12-25
 
 - Use your accounts on another computer. The Agents page of a connected computer says which accounts of this Mac are missing there, and Add Them… sets them all up in one press, with their name, colour, model, arguments and variables. Then you sign in to each one there, once: its page opens in your browser, you press Authorize and paste the code. Logins stay on the computer they were made on, and a key goes along only if you tick it.
