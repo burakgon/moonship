@@ -466,6 +466,32 @@ fn a_computer_that_is_lost_keeps_what_it_told_and_says_that_it_goes_on_there() {
     assert!(page.hear(1, Some(&goes), &waker) && page.turns());
 }
 
+/// The page went on to offer what an update had just brought, where that was
+/// over before the page heard a word of it.
+#[test]
+fn the_versions_are_read_anew_also_after_an_update_that_was_over_before_the_page_heard_of_it() {
+    let mut page = page(WIDE, 2.);
+    let waker = Waker::default();
+    let of = |id: u32, state: State| one(id, "claude", "Claude Code", state);
+    let mut asks = |entries: &[Entry]| {
+        let since = Instant::now();
+        assert!(page.hear(1, Some(&updates::told(entries)), &waker));
+        let way = page.sections[1].connection.clone();
+        let asks = way.asking_version("claude") || way.version_read_since("claude", since);
+        assert!(crate::patience::comes(|| !way.asking_version("claude")));
+        asks
+    };
+    assert!(asks(&[of(1, State::Done)]));
+    // Not again for that one, nor while the next goes on.
+    assert!(!asks(&[of(1, State::Done), of(2, State::Runs)]));
+    assert!(asks(&[of(1, State::Done), of(2, State::Done)]));
+    // Put away, they were over before. One that is gone while it went on
+    // may have brought something.
+    assert!(!asks(&[]));
+    assert!(!asks(&[of(3, State::Runs)]));
+    assert!(asks(&[]));
+}
+
 #[test]
 fn a_program_behind_two_profiles_is_asked_for_once_and_called_by_its_agent() {
     let page = lab();

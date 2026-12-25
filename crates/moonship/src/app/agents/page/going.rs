@@ -541,7 +541,12 @@ impl Agents {
         // What begins to need the person comes into sight.
         let needs = |state: &State| matches!(state, State::Asks(_) | State::Quiet(_) | State::Failed(_) | State::Cut(_));
         let new = section.updates.iter().rev().find(|now| needs(&now.state) && before.iter().any(|was| was.id == now.id && !needs(&was.state))).map(|now| (at, now.id));
-        let ended = |kind: Kind| before.iter().any(|entry| entry.kind == kind && !entry.state.over() && section.numbered(entry.id).is_none_or(|now| now.state.over()));
+        // Over since it was heard last, also where that is the first word of it; or gone.
+        let was_over = |id: u32| before.iter().any(|was| was.id == id && was.state.over());
+        let over = section.updates.iter().filter(|now| now.state.over() && !was_over(now.id));
+        let gone = before.iter().filter(|was| !was.state.over() && section.numbered(was.id).is_none());
+        let over: Vec<Kind> = over.chain(gone).map(|entry| entry.kind).collect();
+        let ended = |kind: Kind| over.contains(&kind);
         let (updated, installed) = (ended(Kind::Update), ended(Kind::Install));
         if updated {
             section.connection.ask_versions(&section.ids(), waker, false);

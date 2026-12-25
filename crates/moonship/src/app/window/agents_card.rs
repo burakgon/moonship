@@ -62,6 +62,9 @@ impl Viewer {
         page.used = self.settings.usage_used;
         page.ask(&view.waker(), false);
         self.agents_card = Some(page);
+        // Who is away and what goes on is known from its first moment, and
+        // not once it was drawn.
+        self.tend_updates(view);
         self.pressed = None;
         self.forget_pointer(view);
     }
