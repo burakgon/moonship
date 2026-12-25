@@ -1445,7 +1445,9 @@ fn a_delayed_read_cancels_back_to_the_review_and_never_replays_a_save() {
     until(|| app.row("studio.Orbit").is_some() && app.scene().contains(&format!("pane {id} ")));
     app.ask("review-changes");
     ready(&mut app, "change-line 1 ");
-    let slow = pause_bridge(&pair);
+    // The computer is slow with its answers, and the link to it stands: one
+    // that is held for some seconds is given up.
+    let slow = pause_core(&pair.there);
     open_from_diff(&mut app);
     assert!(app.scene().contains("file-opening README.md "));
     send_key(&mut app, 0x35, 0);

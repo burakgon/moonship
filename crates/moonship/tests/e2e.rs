@@ -6098,8 +6098,14 @@ fn the_sidebar_hears_each_time_an_agent_needs_the_user() {
     ms.ok(&["focus", &id]);
     assert_eq!(sidebar.next(), format!("tab {id}\nfocus {id}\n"));
     // Back at work, it needs nothing: the Sidebar's rows stay as they are.
+    // Told with them is the second since which it works: in another one than
+    // it asked in they come again.
     ms.ok(&["write", &id, "\r"]);
-    assert_eq!(sidebar.next(), format!("terminal {id}\t-\tsh\t-\tworking\t-\ttest-agent\t\t1\n"));
+    let mut told = sidebar.next();
+    if told == format!("tab {id}\nfocus {id}\n") {
+        told = sidebar.next();
+    }
+    assert_eq!(told, format!("terminal {id}\t-\tsh\t-\tworking\t-\ttest-agent\t\t1\n"));
     sidebar.silent();
     ms.ok(&["write", &id, "\r"]);
     assert_eq!(sidebar.next(), format!("tab {id}\nunseen {id}\nfocus {id}\n"));

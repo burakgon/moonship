@@ -298,8 +298,10 @@ fn against_a_core_of_before_the_chat_says_once_that_it_cannot_tell_until_moonshi
         ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
         let told = log(&ms).lines().rev().find(|l| l.starts_with("mark ") && l.contains("/terminal")).unwrap().to_owned();
         assert!(told.ends_with("token no"), "{told}");
-        ms.ok(&["write", &id, &format!("said {round} in the terminal\r")]);
-        ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+        let said = format!("said {round} in the terminal");
+        ms.ok(&["write", &id, &format!("{said}\r")]);
+        // Behind these words: those of the round before may stand there yet.
+        ms.wait_for_screen(&id, |rows| rows.iter().skip_while(|r| !r.contains(&said)).any(|r| r.contains("answered")));
         ms.ok(&["chat", "form", &id, "chat"]);
         client.until(|l| l.contains(&format!("Terminal answer to: said {round} in the terminal")));
     }
