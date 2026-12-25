@@ -13,11 +13,13 @@ struct ListPlace: Hashable {
 @MainActor @Observable final class ListMoving {
     /// What is held: its computer's list shows that page.
     private(set) var hold: ListHold?
-    /// The row that is under the finger, or glides to its place: the list has
-    /// its room there and nothing in it.
+    /// The row that is in the hand, or glides to its place: the list has its
+    /// room there and nothing in it.
     private(set) var away: ListPlace?
     /// How many times another place was opened for it: each is felt.
     private(set) var places = 0
+    /// The row that was held last: let go of where it was, it opens its menu.
+    private(set) var held: ListPlace?
     /// So long it is held over a heading before the two come together.
     static let dwell: TimeInterval = 0.5
 
@@ -35,10 +37,13 @@ struct ListPlace: Hashable {
     /// Since when it is over the same heading.
     @ObservationIgnored private var since: TimeInterval = 0
 
-    /// Takes hold of a thing; of nothing, where a row is only carried about.
-    func take(_ hold: ListHold?, at place: ListPlace) {
+    /// A row is in the hand, and may be let go of where it is.
+    func lift(_ place: ListPlace) { (away, held) = (place, place) }
+
+    /// The finger goes on with a thing; with nothing, where a row is only
+    /// carried about.
+    func take(_ hold: ListHold?) {
         now = hold
-        away = place
         withAnimation(.snappy) { self.hold = hold }
     }
 
@@ -159,10 +164,9 @@ struct RowGrip: UIViewRepresentable {
     }
 }
 
-/// Takes things of the list along with the finger. The hold that shows the
-/// menu of a row lifts it, and as the finger goes on, the system's drag has it
-/// from there: the menu goes, the row is under the finger, and the list makes
-/// room for it where it would stand.
+/// Takes things of the list along with the finger. A hold lifts the row: who
+/// goes on has it follow the finger, while the list makes room for it where it
+/// would stand, and who lets go of it where it was has its menu.
 @MainActor final class ListCarrier: NSObject {
     weak var moving: ListMoving?
     /// What tells a computer where something of its list was let go of.
@@ -171,28 +175,32 @@ struct RowGrip: UIViewRepresentable {
     private let marks = NSHashTable<RowGrip.Mark>.weakObjects()
     /// The list whose rows these are.
     private weak var list: UICollectionView?
+    private lazy var watch = HoldWatch(self)
 
-    /// What is in the hand.
-    private struct Carried {
+    /// What a person holds.
+    private struct Held {
         let lift: ListLift
         let place: ListPlace
-        /// Its face in its cell and in the list as it was taken.
-        let face: RowGrip.Face
-        let home: CGRect
-        /// The finger's height in the window as it was taken, until it has
-        /// gone on from there: a row at the list's end is not taken along by
-        /// it at once.
-        var still: CGFloat?
-        /// Where it was let go of: it glides there.
-        var landing: ListLanding?
+        /// Its face in the list and in the window as it was taken, and where in
+        /// the window the finger was.
+        let home, start: CGRect
+        let finger: CGPoint
+        /// The finger went on with it.
+        var went = false
+        /// What goes to another place with it, if anything may.
+        var hold: ListHold? { lift.refused == nil ? lift.hold : nil }
     }
-    private var carried: Carried?
-    /// While it is carried.
-    private var session: (any UIDragSession)?
-    private var drop: UIDropInteraction?
+    /// From the hold on until it lies at its place.
+    private var held: Held?
+    /// The row in the hand.
+    private var hand: HeldRow?
+    /// What is left to do once it lies at its place.
+    private var lies: (() -> Void)?
     private var clock: CADisplayLink?
     private let ring = JoinRing()
 
+    /// So far the finger goes on before the row goes along.
+    private static let slop: CGFloat = 10
     /// So near to an end of what is seen of the list it scrolls by itself, and
     /// at most so fast: in points, and in points a second.
     private static let edge: CGFloat = 56
@@ -200,17 +208,15 @@ struct RowGrip: UIViewRepresentable {
     /// So far from the list it is beside it.
     private static let beside: CGFloat = 44
 
-    /// A row stands in the list. Its menu is the list's own, and so has its
-    /// drag to be: then the system goes from the one to the other. Of a row
-    /// let go of the window hears, over the list as over all else.
+    /// A row stands in the list.
     fileprivate func seen(_ mark: RowGrip.Mark) {
-        guard mark.window != nil, let found = mark.list else { return }
+        guard let window = mark.window, let found = mark.list else { return }
         marks.add(mark)
+        if watch.view !== window { window.addGestureRecognizer(watch) }
+        guard found !== list else { return }
         // Another list took its place, as where the window folds.
-        if carried != nil, found !== list { end() }
+        end()
         list = found
-        if found.dragDelegate !== self { found.dragDelegate = self }
-        if found.dropDelegate != nil { found.dropDelegate = nil }
     }
 
     /// The rows that are in the list now, and where the face of each is.
@@ -226,47 +232,97 @@ struct RowGrip: UIViewRepresentable {
 
     /// The rows of the computer whose list something is held of, as they are
     /// seen; nothing while that is between two orders of them.
-    private func sight(_ carried: Carried, _ page: ListPage) -> ListSight? {
+    private func sight(_ held: Held, _ page: ListPage) -> ListSight? {
         guard let list else { return nil }
         var rows = [String: ClosedRange<CGFloat>]()
         for (mark, face) in faces() {
-            if let place = mark.place, place.host == carried.place.host { rows[place.row] = face.minY...face.maxY }
+            if let place = mark.place, place.host == held.place.host { rows[place.row] = face.minY...face.maxY }
         }
         let tops = page.rows.compactMap { rows[$0.id]?.lowerBound }
         guard zip(tops, tops.dropFirst()).allSatisfy({ $0 < $1 }) else { return nil }
         let seen = list.bounds.inset(by: list.adjustedContentInset)
         return ListSight(
-            rows: rows, whole: seen.minY...max(seen.minY, seen.maxY), tall: carried.home.height,
-            above: carried.lift.above, below: carried.lift.below)
+            rows: rows, whole: seen.minY...max(seen.minY, seen.maxY), tall: held.home.height, above: held.lift.above,
+            below: held.lift.below)
+    }
+
+    /// The finger was held still on something of the window. Of a row that has
+    /// something to take hold of it takes the row from here on: the list does
+    /// not scroll by it, no button takes it for a tap, and the system opens no
+    /// menu under it.
+    fileprivate func take() {
+        guard let list, let window = list.window, let finger = watch.finger,
+            watch.on?.isDescendant(of: list) == true
+        else { return }
+        // The one before it may still be on its way to its place.
+        lies?()
+        let at = finger.location(in: list)
+        guard let (mark, home) = faces().first(where: { $0.mark.cell?.frame.contains(at) == true }),
+            let place = mark.place, let cell = mark.cell, let lift = mark.lift?()
+        else { return }
+        for one in finger.gestureRecognizers ?? [] where one.view !== window && one.isEnabled {
+            one.isEnabled = false
+            one.isEnabled = true
+        }
+        let start = list.convert(home, to: window)
+        held = Held(
+            lift: lift, place: place, home: home, start: start, finger: finger.location(in: window))
+        let face = RowGrip.Face(rect: mark.convert(mark.bounds, to: cell), cell: cell.bounds.size)
+        let hand = HeldRow(lift.picture(face), start)
+        window.addSubview(hand)
+        hand.lift()
+        self.hand = hand
+        if Preferences.shared.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        moving?.lift(place)
+    }
+
+    fileprivate func goOn() {
+        guard let held, let window = list?.window, let finger = watch.finger else { return }
+        follow()
+        let at = finger.location(in: window)
+        guard !held.went, hypot(at.x - held.finger.x, at.y - held.finger.y) > Self.slop else { return }
+        self.held?.went = true
+        moving?.take(held.hold)
+        let clock = CADisplayLink(target: self, selector: #selector(tick))
+        clock.add(to: .main, forMode: .common)
+        self.clock = clock
+    }
+
+    /// Puts the row where the finger has it. It stays in sight, half of it at
+    /// least; what may not go gives way a little, and less and less.
+    private func follow() {
+        guard let held, let hand, let list, let window = list.window, let finger = watch.finger else { return }
+        let way = finger.location(in: window).y - held.finger.y
+        guard held.hold != nil else {
+            hand.center.y = held.start.midY + way * 0.55 / (1 + abs(way) * 0.55 / 48)
+            return
+        }
+        let seen = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: window)
+        let (first, last) = (min(held.start.midY, seen.minY), max(held.start.midY, seen.maxY))
+        hand.center.y = min(max(held.start.midY + way, first), last)
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        guard let carried, let session else { return }
+        guard let held, let hand else { return }
         // Gone from under the finger, the list is as it was.
-        guard let list, list.window != nil else { return end() }
-        scroll(list, to: session.location(in: list), for: link.targetTimestamp - link.timestamp)
-        guard let moving, let page = moving.hold?.page, let sight = sight(carried, page) else { return ring.hide() }
-        // Where it is now: the list may have gone on under the finger, which
-        // the system brings the middle of the row to.
-        let finger = session.location(in: list)
-        moving.hover(at: isBeside(list, finger) ? nil : finger.y, sight, at: link.timestamp)
-        show(ringOf: moving.hold, finger.y, carried)
+        guard let list, let window = list.window else { return end() }
+        guard let moving, let page = moving.hold?.page, let finger = watch.finger?.location(in: window) else { return }
+        let seen = list.convert(list.bounds, to: window)
+        let beside = finger.x < seen.minX - Self.beside || finger.x > seen.maxX + Self.beside
+        if !beside { scroll(list, finger, held, for: link.targetTimestamp - link.timestamp) }
+        guard let sight = sight(held, page) else { return ring.hide() }
+        let middle = list.convert(hand.center, from: window).y
+        moving.hover(at: beside ? nil : middle, sight, at: link.timestamp)
+        show(ringOf: moving.hold, middle, held)
     }
 
-    private func isBeside(_ list: UICollectionView, _ finger: CGPoint) -> Bool {
-        finger.x < list.bounds.minX - Self.beside || finger.x > list.bounds.maxX + Self.beside
-    }
-
-    /// Near its ends the list goes on by itself, the faster the nearer.
-    private func scroll(_ list: UICollectionView, to finger: CGPoint, for time: TimeInterval) {
-        if let still = carried?.still {
-            guard abs(list.convert(finger, to: nil).y - still) > 24 else { return }
-            carried?.still = nil
-        }
-        let seen = list.bounds.inset(by: list.adjustedContentInset)
-        guard seen.height > 4 * Self.edge, !isBeside(list, finger) else { return }
-        let over = (seen.minY + Self.edge - finger.y) / Self.edge
-        let under = (finger.y - seen.maxY + Self.edge) / Self.edge
+    /// Near its ends the list goes on by itself, the faster the nearer, but only
+    /// toward the one to which the finger went.
+    private func scroll(_ list: UICollectionView, _ finger: CGPoint, _ held: Held, for time: TimeInterval) {
+        let seen = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: nil)
+        guard seen.height > 4 * Self.edge else { return }
+        let over = finger.y < held.finger.y ? (seen.minY + Self.edge - finger.y) / Self.edge : 0
+        let under = finger.y > held.finger.y ? (finger.y - seen.maxY + Self.edge) / Self.edge : 0
         guard over > 0 || under > 0 else { return }
         let by = (over > 0 ? -min(1, over) : min(1, under)) * Self.speed * time
         let first = -list.adjustedContentInset.top
@@ -275,52 +331,95 @@ struct RowGrip: UIViewRepresentable {
     }
 
     /// The ring around what is held and the heading it comes together with.
-    private func show(ringOf hold: ListHold?, _ middle: CGFloat, _ carried: Carried) {
+    private func show(ringOf hold: ListHold?, _ middle: CGFloat, _ held: Held) {
         guard let list, let hold, hold.joins, let over = hold.over,
             let row = hold.page.rows.first(where: { hold.page.thing(of: $0) == over }),
-            let face = face(of: ListPlace(host: carried.place.host, row: row.id))
+            let face = face(of: ListPlace(host: held.place.host, row: row.id))
         else { return ring.hide() }
-        let held = carried.home.offsetBy(dx: 0, dy: middle - carried.home.midY)
-        ring.show(face.union(held).insetBy(dx: -4, dy: -6), in: list)
+        let own = held.home.offsetBy(dx: 0, dy: middle - held.home.midY)
+        ring.show(face.union(own).insetBy(dx: -4, dy: -6), in: list)
     }
 
-    /// Where the row goes that was let go of.
-    private func target(_ carried: Carried) -> UIDragPreviewTarget? {
-        guard let list else { return nil }
-        var (place, scale) = (carried.home, CGFloat(1))
-        switch carried.landing ?? .home {
+    /// The finger is up, or it was lost, as to a call: then nothing comes of it.
+    fileprivate func letGo(lost: Bool = false) {
+        guard let held, let hand else { return }
+        guard held.went else {
+            // The list has the row itself again, under the hand.
+            moving?.rest()
+            lie(hand, at: held.start.midY)
+            if !lost { openMenu(of: held) }
+            return
+        }
+        stop()
+        let last = moving?.letGo()
+        let landing = lost ? .home : last?.landing ?? .home
+        let arranger = arranger?(held.place.host)
+        var asks: (() -> Void)?
+        if let last, landing != .home {
+            // A question for a name comes once the row lies at its place.
+            if case .into(.project) = landing {
+                asks = { arranger?.land(last.thing, landing) }
+            } else {
+                arranger?.land(last.thing, landing)
+            }
+        } else if !lost, let refused = held.lift.refused {
+            arranger?.say(refused)
+        }
+        // The list has it at its place from the next pass on.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.hand === hand else { return }
+            glide(hand, held, landing) { asks?() }
+        }
+    }
+
+    /// Opens the menu of a row that was let go of where it was, from under the
+    /// row, or from over it where there is more room.
+    private func openMenu(of held: Held, tries: Int = 10) {
+        guard let window = list?.window, moving?.held == held.place else { return }
+        var doors = [UIControl]()
+        func look(in view: UIView) {
+            if let one = view as? UIControl, one.showsMenuAsPrimaryAction { doors.append(one) }
+            view.subviews.forEach(look)
+        }
+        faces().first { $0.mark.place == held.place }?.mark.cell.map(look)
+        doors.sort { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }
+        // The list puts them there as the row is held.
+        guard let first = doors.first, let last = doors.last else {
+            if tries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                    self?.openMenu(of: held, tries: tries - 1)
+                }
+            }
+            return
+        }
+        let seen = window.bounds.inset(by: window.safeAreaInsets)
+        (seen.maxY - held.start.maxY >= held.start.minY - seen.minY ? last : first).performPrimaryAction()
+    }
+
+    private func glide(_ hand: HeldRow, _ held: Held, _ landing: ListLanding, _ there: @escaping () -> Void) {
+        guard let list, let window = list.window else { return end() }
+        var (place, into) = (held.home, false)
+        switch landing {
         // Two projects come together once that has its name.
         case .home, .into(.project), .into(.workspace), .into(.agent): break
-        case .before, .after: place = face(of: carried.place) ?? place
+        case .before, .after: place = face(of: held.place) ?? place
         case .into(.group(let group)):
-            (place, scale) = (face(of: ListPlace(host: carried.place.host, row: "g" + group)) ?? place, 0.6)
+            if let face = face(of: ListPlace(host: held.place.host, row: "g" + group)) { (place, into) = (face, true) }
         }
-        return UIDragPreviewTarget(
-            container: list, center: CGPoint(x: place.midX, y: place.midY),
-            transform: CGAffineTransform(scaleX: scale, y: scale))
+        lie(hand, at: list.convert(place, to: window).midY, into: into, there)
     }
 
-    /// How a row lies in the hand: on a ground of its own, as round as the
-    /// face of the row in front.
-    private static func look(_ face: CGRect) -> UIDragPreviewParameters {
-        let look = UIDragPreviewParameters()
-        look.visiblePath = UIBezierPath(roundedRect: face, cornerRadius: 12)
-        look.backgroundColor = .secondarySystemGroupedBackground
-        return look
-    }
-
-    private func begin(_ session: any UIDragSession) {
-        guard let carried, let list, let window = list.window else { return }
-        self.session = session
-        self.carried?.still = session.location(in: window).y
-        moving?.take(carried.lift.refused == nil ? carried.lift.hold : nil, at: carried.place)
-        let clock = CADisplayLink(target: self, selector: #selector(tick))
-        clock.add(to: .main, forMode: .common)
-        self.clock = clock
-        // It can be let go of anywhere, also over the bars above the list.
-        let drop = UIDropInteraction(delegate: self)
-        window.addInteraction(drop)
-        self.drop = drop
+    /// The row goes out of the hand and lies down.
+    private func lie(_ hand: HeldRow, at middle: CGFloat, into: Bool = false, _ there: @escaping () -> Void = {}) {
+        lies = { [weak self] in
+            self?.end()
+            there()
+        }
+        hand.settle(at: middle, into: into) { [weak self] in
+            guard let self, self.hand === hand else { return }
+            self.hand = nil
+            lies?()
+        }
     }
 
     private func stop() {
@@ -332,96 +431,146 @@ struct RowGrip: UIViewRepresentable {
     /// Whatever became of it, it is held no more.
     private func end() {
         stop()
-        if let drop { drop.view?.removeInteraction(drop) }
-        (drop, session, carried) = (nil, nil, nil)
+        hand?.removeFromSuperview()
+        (hand, held, lies) = (nil, nil, nil)
         moving?.rest()
     }
 }
 
-extension ListCarrier: UICollectionViewDragDelegate {
-    func collectionView(
-        _ list: UICollectionView, itemsForBeginning session: any UIDragSession, at indexPath: IndexPath
-    ) -> [UIDragItem] {
-        guard self.session == nil, let cell = list.cellForItem(at: indexPath),
-            let (mark, home) = faces().first(where: { $0.mark.cell === cell }), let place = mark.place,
-            let lift = mark.lift?()
-        else { return [] }
-        let face = RowGrip.Face(rect: mark.convert(mark.bounds, to: cell), cell: cell.bounds.size)
-        carried = Carried(lift: lift, place: place, face: face, home: home)
-        // It says nothing to anything else a thing can be let go of on.
-        let item = UIDragItem(itemProvider: NSItemProvider())
-        item.localObject = self
-        // Taken as the drag begins. Where there is none yet, the system takes
-        // one a second later in place of the row, and that flickers.
-        item.previewProvider = {
-            guard let picture = lift.picture(face) else { return nil }
-            let view = UIImageView(image: picture)
-            return UIDragPreview(view: view, parameters: Self.look(view.bounds))
+/// Hears the first finger on the window of a list, from when it was held still
+/// for a moment. It never takes the finger from anything by itself, and nothing
+/// takes it from here: a recognizer on the list would hear of a hold only once
+/// the buttons of its rows have given up.
+private final class HoldWatch: UIGestureRecognizer {
+    private(set) var finger: UITouch?
+    /// What it went down on. The finger itself no longer tells once a button
+    /// has it.
+    private(set) weak var on: UIView?
+    private weak var carrier: ListCarrier?
+    private var from = CGPoint.zero
+    private var clock: Task<Void, Never>?
+    private var holds = false
+
+    /// Before the system opens the menu of a row that is held.
+    private static let delay = Duration.milliseconds(380)
+    /// Who moves so far within that time does not hold it.
+    private static let still: CGFloat = 10
+
+    init(_ carrier: ListCarrier) {
+        self.carrier = carrier
+        super.init(target: nil, action: nil)
+        (cancelsTouchesInView, delaysTouchesEnded) = (false, false)
+    }
+
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        // The list is gone, and another has a watch of its own.
+        guard carrier != nil else {
+            view?.removeGestureRecognizer(self)
+            return
         }
-        return [item]
-    }
-
-    func collectionView(_ list: UICollectionView, dragPreviewParametersForItemAt indexPath: IndexPath)
-        -> UIDragPreviewParameters?
-    {
-        if session != nil, carried?.landing == nil {
-            // The system took it out of the hand, and asks for it once more to
-            // bring it home: the list is as it was by then.
-            stop()
-            _ = moving?.letGo()
+        // A pointer's second button opens a menu at once.
+        guard finger == nil, let one = touches.first, !event.buttonMask.contains(.secondary) else { return }
+        (finger, on, from) = (one, one.view, one.location(in: view))
+        clock = Task { [weak self] in
+            try? await Task.sleep(for: Self.delay)
+            guard !Task.isCancelled, let self, finger === one else { return }
+            holds = true
+            carrier?.take()
         }
-        return carried.map { Self.look($0.face.rect) }
     }
 
-    func collectionView(_ list: UICollectionView, dragSessionWillBegin session: any UIDragSession) {
-        begin(session)
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let finger, touches.contains(finger) else { return }
+        if holds {
+            carrier?.goOn()
+        } else {
+            let at = finger.location(in: view)
+            if hypot(at.x - from.x, at.y - from.y) > Self.still { clock?.cancel() }
+        }
     }
 
-    func collectionView(
-        _ list: UICollectionView, dragSessionIsRestrictedToDraggingApplication session: any UIDragSession
-    ) -> Bool { true }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { gone(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { gone(touches, lost: true) }
 
-    func collectionView(_ list: UICollectionView, dragSessionDidEnd session: any UIDragSession) {
-        // What was let go of glides to its place yet.
-        if carried?.landing == nil { end() }
+    private func gone(_ touches: Set<UITouch>, lost: Bool = false) {
+        guard let finger, touches.contains(finger) else { return }
+        rest(lost: lost)
+        state = .failed
+    }
+
+    /// Also where the window went away under the finger, which tells nothing.
+    override func reset() {
+        super.reset()
+        rest(lost: true)
+    }
+
+    private func rest(lost: Bool) {
+        clock?.cancel()
+        if holds { carrier?.letGo(lost: lost) }
+        (finger, holds) = (nil, false)
     }
 }
 
-extension ListCarrier: UIDropInteractionDelegate {
-    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
-        session.localDragSession?.items.first?.localObject as? ListCarrier === self
+/// A row in the hand: a picture of it on a ground of its own, a little larger
+/// than in the list, with a shadow under it.
+private final class HeldRow: UIView {
+    private let shade = UIView()
+    private let row: UIImageView
+    private static let round: CGFloat = 12
+
+    init(_ picture: UIImage?, _ place: CGRect) {
+        row = UIImageView(image: picture)
+        super.init(frame: place)
+        isUserInteractionEnabled = false
+        shade.frame = bounds
+        shade.alpha = 0
+        shade.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Self.round).cgPath
+        shade.layer.shadowOpacity = 0.3
+        shade.layer.shadowRadius = 14
+        shade.layer.shadowOffset = CGSize(width: 0, height: 6)
+        row.frame = bounds
+        row.backgroundColor = .secondarySystemGroupedBackground
+        row.layer.cornerRadius = Self.round
+        row.layer.cornerCurve = .continuous
+        row.clipsToBounds = true
+        addSubview(shade)
+        addSubview(row)
     }
 
-    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession)
-        -> UIDropProposal
-    {
-        let proposal = UIDropProposal(operation: .move)
-        proposal.prefersFullSizePreview = true
-        return proposal
-    }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
-    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) {
-        if carried?.landing != nil { end() }
-    }
-
-    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
-        guard let carried else { return }
-        stop()
-        let last = moving?.letGo()
-        self.carried?.landing = last?.landing ?? .home
-        let arranger = arranger?(carried.place.host)
-        if let refused = carried.lift.refused {
-            arranger?.say(refused)
-        } else if let last {
-            arranger?.land(last.thing, last.landing)
+    private func move(_ change: @escaping () -> Void, then: @escaping () -> Void = {}) {
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            change()
+            return then()
+        }
+        UIView.animate(springDuration: 0.28, bounce: 0, options: .allowUserInteraction, animations: change) { _ in
+            then()
         }
     }
 
-    func dropInteraction(
-        _ interaction: UIDropInteraction, previewForDropping item: UIDragItem,
-        withDefault defaultPreview: UITargetedDragPreview
-    ) -> UITargetedDragPreview? {
-        carried.flatMap(target).map(defaultPreview.retargetedPreview(with:)) ?? defaultPreview
+    func lift() {
+        move {
+            self.shade.alpha = 1
+            self.transform = CGAffineTransform(scaleX: 1.02, y: 1.02)
+        }
+    }
+
+    /// Goes to its place, or into the row that takes it in. Once it lies there
+    /// the list shows the row itself, and its ground goes.
+    func settle(at middle: CGFloat, into: Bool, _ there: @escaping () -> Void) {
+        move({
+            self.center.y = middle
+            self.shade.alpha = 0
+            self.transform = into ? CGAffineTransform(scaleX: 0.6, y: 0.6) : .identity
+            if into { self.alpha = 0 }
+        }) {
+            there()
+            UIView.animate(withDuration: 0.15, animations: { self.alpha = 0 }) { _ in self.removeFromSuperview() }
+        }
     }
 }
 

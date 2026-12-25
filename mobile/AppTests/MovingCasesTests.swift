@@ -250,9 +250,13 @@ private final class MovingCasesMarker {}
                 at: time)
         }
 
+        let place = ListPlace(host: host, row: row.id)
+        // Lifted, its place in the list is empty, and nothing else is changed.
+        moving.lift(place)
+        #expect(moving.away == place && moving.page(of: host) { page }.rows.count == 6)
         let hold = try #require(ListHold(kite, on: page))
-        moving.take(hold, at: ListPlace(host: host, row: row.id))
-        #expect(moving.away == ListPlace(host: host, row: row.id))
+        moving.take(hold)
+        #expect(moving.away == place)
         // Its agent went into it: orbit, its agent, atlas, its agent, kite.
         #expect(moving.page(of: host) { page }.rows.count == 5 && moving.page(of: other) { page }.rows.count == 6)
         try hover(2.5, at: 10)
@@ -283,10 +287,12 @@ private final class MovingCasesMarker {}
         #expect(moving.away == nil && moving.letGo() == nil)
         moving.settle(landed)
         #expect(names(host) == ["orbit", "atlas", "kite"])
-        // Carried about by a row that has no other place, nothing opens.
-        moving.take(nil, at: ListPlace(host: host, row: row.id))
-        #expect(moving.hold == nil && moving.away != nil && moving.page(of: host) { page }.rows.count == 6)
+        // Carried about by a row that has no other place, nothing opens. The
+        // row that was held last keeps its menu.
+        moving.lift(place)
+        moving.take(nil)
+        #expect(moving.hold == nil && moving.away == place && moving.page(of: host) { page }.rows.count == 6)
         moving.rest()
-        #expect(moving.away == nil)
+        #expect(moving.away == nil && moving.held == place)
     }
 }

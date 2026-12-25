@@ -876,8 +876,10 @@ struct WorkspaceList: View {
             case .away(.archived, _): size.between / 2
             case .task, .agent, .helper, .away: 0
             }
+        let away = fleet.moving.away == place
         return look(row, of: page, on: host, grip)
-            .opacity(fleet.moving.away == place ? 0 : 1)
+            // At once: nothing of it is seen behind the one in the hand.
+            .opacity(away ? 0 : 1).animation(nil, value: away)
             .padding(.top, room)
             .overlay(alignment: .top) {
                 if row.endsGroup {
@@ -903,13 +905,11 @@ struct WorkspaceList: View {
     }
 
     /// What a person takes hold of with a row: what it is of, with all that is
-    /// its own. Of a list that leaves something out nothing is taken.
+    /// its own. Nothing goes to another place in a list that leaves something
+    /// out, nor does a Helper, which stands under its agent.
     private func lift(_ row: ListRow, of page: ListPage, on host: Computer) -> ListLift? {
-        switch row.kind {
-        case .helper, .away: return nil
-        case .group, .project, .task, .agent: guard page.whole else { return nil }
-        }
-        let hold = page.thing(of: row).flatMap { ListHold($0, on: page) }
+        if case .away = row.kind { return nil }
+        let hold = page.whole ? page.thing(of: row).flatMap { ListHold($0, on: page) } : nil
         return ListLift(
             hold: hold, refused: hold.flatMap { arranger(host).refusal(of: $0.thing) },
             picture: { picture(row, of: hold?.home ?? page, on: host, $0) }, above: fleet.computers.count > 1,
@@ -1135,7 +1135,7 @@ struct WorkspaceList: View {
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("group-" + group.name)
             .accessibilityActions { GroupItems(group: group, page: page, arranger: arranger(host), flat: true, fold: fold) }
-            .contextMenu { GroupItems(group: group, page: page, arranger: arranger(host), fold: fold) }
+            .rowMenu(row, on: host) { GroupItems(group: group, page: page, arranger: arranger(host), fold: fold) }
             if signed, let sum, let wants = sum.wants {
                 sign(sum, wants, of: group.name, on: host, size: size.helperSign, tall: size.group)
                     .padding(.leading, Measure.gap).padding(.trailing, Measure.inset)
@@ -1222,7 +1222,7 @@ struct WorkspaceList: View {
                 if folds { Button(foldWord, action: fold) }
                 if acts { actions(entry, of: page, host, heading: true, flat: true) }
             }
-            .contextMenu {
+            .rowMenu(row, on: host) {
                 if acts { actions(entry, of: page, host, heading: true) }
                 if folds {
                     Section {
@@ -1403,7 +1403,7 @@ struct WorkspaceList: View {
         .accessibilityValue(told(state, line, age))
         .accessibilityIdentifier("workspace-row-" + entry.name)
         .accessibilityActions { menu(entry, of: page, host, grouped: false) }
-        .contextMenu { menu(entry, of: page, host) }
+        .rowMenu(row, on: host) { menu(entry, of: page, host) }
         .opacity(row.away == nil ? 1 : 0.7)
         .modifier(rowMarks(host, mark))
         .modifier(
@@ -1456,7 +1456,7 @@ struct WorkspaceList: View {
             tabMenu(host, agent.id, mark: mark, grouped: false)
             StepItems(thing: .agent(agent.id), page: page, arranger: arranger(host))
         }
-        .contextMenu { tabMenu(host, agent.id, mark: mark) }
+        .rowMenu(row, on: host) { tabMenu(host, agent.id, mark: mark) }
         .opacity(row.away == nil ? 1 : 0.7)
         .modifier(rowMarks(host, mark))
     }
@@ -1548,7 +1548,7 @@ struct WorkspaceList: View {
         .accessibilityValue(told(helper.state, helper.line, nil))
         .accessibilityIdentifier("helper-\(helper.id)")
         .accessibilityActions { tabMenu(host, helper.id, mark: nil, grouped: false) }
-        .contextMenu { tabMenu(host, helper.id, mark: nil) }
+        .rowMenu(row, on: host) { tabMenu(host, helper.id, mark: nil) }
     }
 
     /// A shell of an SSH computer, by the name of its tab.
@@ -1827,7 +1827,37 @@ struct SearchFieldName: UIViewRepresentable {
     }
 }
 
+/// The menu of a row that a person can hold. A pointer's second button, the
+/// keyboard and VoiceOver open it by the system's own way. For a finger, which
+/// would lose the row to it, the list opens it once the row is let go of where
+/// it was (`ListCarrier`): for that it stands at both edges of the row that is
+/// held, from which it opens away from the row's words.
+private struct RowMenu<Items: View>: ViewModifier {
+    let place: ListPlace
+    @ViewBuilder let items: () -> Items
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.pictured) private var pictured
+
+    func body(content: Content) -> some View {
+        let held = fleet.moving.held == place && !pictured
+        content.contextMenu(menuItems: items)
+            .background(alignment: .top) { if held { door } }
+            .background(alignment: .bottom) { if held { door } }
+    }
+
+    private var door: some View {
+        Menu(content: items) { Color.clear.frame(height: 1) }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 extension View {
+    /// The menu of a row that can be held.
+    fileprivate func rowMenu<Items: View>(
+        _ row: ListRow, on host: Computer, @ViewBuilder _ items: @escaping () -> Items
+    ) -> some View {
+        modifier(RowMenu(place: ListPlace(host: host.id, row: row.id), items: items))
+    }
+
     /// The soft face under the row open beside the work, as a sidebar marks
     /// the one chosen, with the row's words in inks for it. `grip` stands
     /// behind it, as large.
