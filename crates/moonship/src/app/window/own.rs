@@ -116,7 +116,7 @@ impl Viewer {
                     self.page_told(view, number, pages::told::OPENED);
                 }
                 Word::Do(press) => press(self, view),
-                Word::Connect(computer, from) => self.connect_for(view, computer, from),
+                Word::Connect(computer, from) => self.connect(view, computer, Some(from)),
                 Word::Ended(says) => self.say_ended(view, says),
                 Word::Give(to) => self.give(view, to),
                 Word::Part { from, part, asked } => self.take_in(view, *part, asked, from == view),

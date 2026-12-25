@@ -4,7 +4,7 @@
 //! written in it.
 use super::along::{message, open_file, text, workspace};
 use super::closing::{ANSWERED, toasts};
-use super::computers::{both, works_in};
+use super::computers::{both, both_and_list, works_in};
 use super::keeper_ended::kill_keeper;
 use super::own_window::{keys_to, main_window, numbers, open, project, within};
 use super::pages::{done, pages, tabs};
@@ -606,6 +606,32 @@ fn a_computer_that_was_restarted_while_in_front_is_gone_back_to_at_a_press() {
             assert!(!pair.there.ok(&["read", id]).contains("LOST"));
         }
     }
+}
+
+/// The same press, before the main window knows that another Keeper runs
+/// there: Settings, open in it, took that for a person who went elsewhere.
+#[test]
+fn a_press_in_a_window_of_its_own_before_the_list_tells_of_the_restart_is_not_lost() {
+    let pair = Pair::new();
+    let (mut app, list) = both_and_list(&pair);
+    app.back_to("studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "first");
+    let own = open(&mut app, &workspace(&pair.there, "Orbit"));
+    app.click("button settings");
+    see(&mut app, "\nsetting search ");
+    keys_to(&mut app, Some(own));
+    list.hold();
+    pair.there.ok(&["shutdown"]);
+    for folder in ["Orbit", "Atlas"] {
+        terminal_in(&pair.there, folder, "Next");
+    }
+    within(&mut app, own, |app| {
+        see(app, " studio does not answer. Retrying…\n");
+        app.click("button connect");
+    });
+    list.release();
+    within(&mut app, own, |app| works(app, &pair.there, "Next", "goes on"));
+    until(|| front(&mut app) == "Next" && answers(&mut app));
 }
 
 /// A file with words that are not saved is there again as one comes back to

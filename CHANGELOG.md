@@ -13,6 +13,7 @@
 - Search finds “Update 3 Computers”, and “moonship bridge install --all” does it from a shell outside Moonship.
 - An agent cannot put Moonship on another computer or update it there. “moonship bridge install” in one of Moonship’s terminals did it without asking you. It is refused there now, to you too, as nobody can tell the two apart.
 - What you type once a computer is back arrives. “studio does not answer. Retrying…” went away a moment before its terminal took keys, and what you typed then was lost. Now it stays until the terminal does.
+- Connect and Try Again work from the first moment after a connection broke. A press within the first second was lost: the window said for 20 seconds that it was connecting, and then that it could not.
 
 ### Agents
 

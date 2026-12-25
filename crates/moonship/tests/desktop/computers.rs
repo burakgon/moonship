@@ -5,15 +5,44 @@ use super::*;
 /// Two workspaces on each computer, and a window on this one. Both use the
 /// same names and the same Terminal numbers.
 pub(super) fn both(pair: &Pair) -> App {
+    both_by(pair, &mut pair.here.command(&["app", "--control"]))
+}
+
+fn both_by(pair: &Pair, command: &mut Command) -> App {
     for host in [&pair.here, &pair.there] {
         terminal_in(host, "Orbit", "Orbit shell");
         terminal_in(host, "Atlas", "Atlas shell");
         host.ok(&["focus", "1"]);
     }
-    let mut app = App::start(&pair.here, &["app", "--control"]);
+    let mut app = App::launch(command.env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())));
     app.ask("resize 1280 800");
     until(|| app.row("studio.Atlas").is_some() && app.row("local.Atlas").is_some() && app.scene().contains("\npane 1 "));
     app
+}
+
+/// The window's look at the list of computers, which it takes once a second:
+/// held back, it is a slow disk's, and the window knows what it knew before.
+pub(super) struct List(PathBuf);
+
+impl List {
+    /// Returns once the window waits for it.
+    pub(super) fn hold(&self) {
+        let waits = self.0.with_extension("waits");
+        let _ = std::fs::remove_file(&waits);
+        std::fs::write(&self.0, []).unwrap();
+        until(|| waits.exists());
+    }
+
+    pub(super) fn release(&self) {
+        std::fs::remove_file(&self.0).unwrap();
+    }
+}
+
+/// As [`both`], with that.
+pub(super) fn both_and_list(pair: &Pair) -> (App, List) {
+    let list = List(pair.here.lab().join("list.held"));
+    let app = both_by(pair, pair.here.command(&["app", "--control"]).env("MOONSHIP_TEST_COMPUTERS_GATE", &list.0));
+    (app, list)
 }
 
 /// The workspaces of the list from its top, as they can be seen.
@@ -438,6 +467,48 @@ fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
     works_in(&mut app, &pair, "studio.Orbit", "1", "goes on");
     let text = pair.there.ok(&["read", "1"]);
     assert!(text.contains("said last") && !text.contains("LOST"), "{text}");
+}
+
+/// A press that came after the way broke and before the list of computers
+/// told of it was for nothing: the window said for twenty seconds that it
+/// connects, and then that it could not.
+#[test]
+fn a_press_before_the_list_tells_that_the_way_broke_connects_the_computer_again() {
+    let pair = Pair::new();
+    let (mut app, list) = both_and_list(&pair);
+    app.back_to("studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "before");
+    list.hold();
+    pair.run(&["bridge", "disconnect", "studio"]);
+    see(&mut app, " studio does not answer. Retrying…\n");
+    assert!(heading(&mut app).contains(" online "), "{}", app.scene());
+    app.click("button connect");
+    list.release();
+    until(|| !app.scene().contains("\nlink ") && app.scene().contains("bridge studio 0 0 0 0 online"));
+    works_in(&mut app, &pair, "studio.Orbit", "1", "goes on");
+}
+
+/// Who lets go of the computer after such a press waits for it no more: the
+/// next look at the list would have connected it again.
+#[test]
+fn a_computer_that_is_disconnected_after_such_a_press_is_left_alone() {
+    let pair = Pair::new();
+    let (mut app, list) = both_and_list(&pair);
+    app.back_to("studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "before");
+    list.hold();
+    pair.run(&["bridge", "disconnect", "studio"]);
+    see(&mut app, " studio does not answer. Retrying…\n");
+    app.click("button connect");
+    app.menu_of("computer studio");
+    app.choose("Disconnect");
+    list.release();
+    until(|| offline(&mut app));
+    // The look that told of it is over once the next one begins.
+    list.hold();
+    let wanted = std::fs::read_to_string(pair.here.0.join("config/bridges/.studio.link")).unwrap();
+    assert!(offline(&mut app) && wanted.trim() == "disconnected", "{wanted}{}", app.scene());
+    list.release();
 }
 
 /// The word went as soon as the list was told again, up to half a second

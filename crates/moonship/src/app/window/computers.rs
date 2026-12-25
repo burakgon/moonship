@@ -43,7 +43,7 @@ pub(super) struct Fleet {
     then: HashMap<String, Doing>,
     /// The windows of their own in which a person had one connected again.
     asked: HashMap<String, View>,
-    after: Option<(String, Then, Instant)>,
+    after: Option<Visit>,
     /// The way to the computer in front that leads nowhere any more, as
     /// another Keeper runs there since.
     left_behind: Option<Connection>,
@@ -141,6 +141,21 @@ impl Then {
     }
 }
 
+/// What a person waits for on a computer, until it answers.
+#[derive(Clone)]
+struct Visit {
+    name: String,
+    then: Then,
+    until: Instant,
+    /// Whether the way there is seen to, where it needs that. The list of
+    /// computers is up to a second old: a way that broke since stands in it
+    /// as before, and its next look says what a press right then was for.
+    begun: bool,
+    /// The window of its own in which it was asked for: what is open in the
+    /// main one is then no sign that the person went elsewhere.
+    from: Option<View>,
+}
+
 struct Parked {
     connection: Connection,
     bar: Bar,
@@ -212,6 +227,14 @@ struct Scan {
 }
 impl Scan {
     fn read(known: HashMap<String, Connection>, active: String, requested: Option<String>) -> Option<Self> {
+        // A window test holds the list back, as a slow disk does.
+        #[cfg(debug_assertions)]
+        if let Some(gate) = std::env::var_os("MOONSHIP_TEST_COMPUTERS_GATE").map(std::path::PathBuf::from) {
+            while gate.exists() {
+                let _ = std::fs::write(gate.with_extension("waits"), []);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         let (incoming, hosts): (Vec<Computer>, Vec<Computer>) = bridge::tended().ok()?.into_iter().partition(|h| h.name.starts_with('@'));
         let mut obsolete = Vec::new();
         for (name, c) in &known {
@@ -249,7 +272,7 @@ impl Scan {
 
 impl Fleet {
     pub(super) fn connecting_to(&self) -> Option<&str> {
-        self.after.as_ref().map(|(name, ..)| name.as_str())
+        self.after.as_ref().map(|visit| visit.name.as_str())
     }
 
     pub(super) fn cancel_visit(&mut self) {
@@ -269,10 +292,33 @@ impl Fleet {
     /// Goes over to a computer as soon as it answers, unless that is so.
     pub(super) fn visit(&mut self, view: View, name: &str, then: Then) {
         if self.after.is_none() && !self.jobs.contains_key(name) {
-            self.due = None;
-            self.after = Some((name.to_owned(), then, Instant::now() + VISIT));
-            view.waker().wake_after(VISIT + Duration::from_millis(1));
+            self.awaits(view, Visit { name: name.to_owned(), then, until: Instant::now() + VISIT, begun: true, from: None });
         }
+    }
+
+    fn awaits(&mut self, view: View, visit: Visit) {
+        self.due = None;
+        self.after = Some(visit);
+        view.waker().wake_after(VISIT + Duration::from_millis(1));
+    }
+
+    /// Sees to the way to a computer that somebody waits for, where the list
+    /// says that there is none now. Whether it said so.
+    fn sees_to(&mut self, view: View, name: &str, then: &Then) -> bool {
+        let away = self.away(name);
+        if then.kept() {
+            // What is kept for it waits as long as it takes to come back.
+            if away {
+                let name = name.to_owned();
+                std::thread::spawn(move || bridge::hurry(&name));
+            }
+            return away;
+        }
+        let none = away || name == "local" || self.connected(name) == Some(false);
+        if none {
+            self.run(view, name.to_owned(), Doing::Connect);
+        }
+        none
     }
 
     pub(super) fn bar_mut(&mut self, route: &Connection) -> Option<&mut Bar> {
@@ -426,6 +472,10 @@ impl Fleet {
     }
 
     pub(super) fn run(&mut self, view: View, name: String, doing: Doing) {
+        if matches!(doing, Doing::Disconnect | Doing::Remove) {
+            // Whoever lets go of a computer waits for it no more.
+            self.after.take_if(|visit| visit.name == name);
+        }
         if let Some(job) = self.jobs.get(&name) {
             // A computer connecting is stopped for what is asked now, which
             // comes once that is over; to disconnect it, stopping is enough,
@@ -615,7 +665,7 @@ impl Fleet {
             // What the user stopped did not fail.
             let result = if stopped { Ok(()) } else { result };
             if let Err(reason) = &result {
-                if self.after.as_ref().is_some_and(|(n, ..)| *n == name) {
+                if self.connecting_to() == Some(&name) {
                     self.after = None;
                 }
                 if matches!(doing, Doing::Connect | Doing::Install | Doing::Set(..)) {
@@ -662,7 +712,7 @@ impl Fleet {
                     }
                     for (route, writer) in scan.opened {
                         let name = route.name().to_owned();
-                        if name == active.name() && !self.after.as_ref().is_some_and(|(n, ..)| *n == name) {
+                        if name == active.name() && self.connecting_to() != Some(&name) {
                             continue;
                         }
                         if !self.others.contains_key(&name) {
@@ -692,7 +742,7 @@ impl Fleet {
             let mut known = HashMap::from([(active.name().to_owned(), active.clone())]);
             known.extend(self.others.iter().map(|(name, p)| (name.clone(), p.connection.clone())));
             let active = active.name().to_owned();
-            let requested = self.after.as_ref().map(|(n, ..)| n.clone());
+            let requested = self.connecting_to().map(str::to_owned);
             let waker = view.waker();
             std::thread::spawn(move || {
                 let _ = tx.send(Scan::read(known, active, requested));
@@ -1121,7 +1171,7 @@ impl Viewer {
         if self.bar.is_none() {
             return;
         }
-        let connecting = self.fleet.after.is_some();
+        let connecting = self.fleet.after.as_ref().is_some_and(|visit| visit.from.is_none());
         if self.fleet.poll(view, &self.connection) {
             self.update_groups(view);
             if self.computers.is_some() {
@@ -1144,14 +1194,29 @@ impl Viewer {
             self.deliver_alert(&route, alert);
         }
         self.tell_others(view);
-        if self.machine_blocked() {
+        if self.machine_blocked() && self.fleet.after.as_ref().is_some_and(|visit| visit.from.is_none()) {
             self.fleet.after = None;
         }
-        if let Some((name, then, until)) = self.fleet.after.clone() {
+        if let Some(Visit { name, then, until, begun, from }) = self.fleet.after.clone() {
+            if !begun && !self.fleet.jobs.contains_key(&name) && self.fleet.sees_to(view, &name, &then) {
+                if let Some(visit) = &mut self.fleet.after {
+                    visit.begun = true;
+                }
+                if let Some(from) = from {
+                    self.fleet.asked.insert(name.clone(), from);
+                }
+            }
+            // Where another Keeper runs there, what is open here makes room
+            // for the window in which this was asked for.
+            let blocked = self.machine_blocked() && !(self.fleet.left_behind.is_some() && self.free_to_go(view, &name));
             // What was in front is found among the next Keeper's tabs by
             // their workspaces.
             let untold = name == self.connection.name() && self.fleet.others.get(&name).is_some_and(|parked| parked.bar.projects.untold());
-            if Instant::now() > until {
+            if blocked {
+                if Instant::now() > until || !self.connection.stale() {
+                    self.fleet.after = None;
+                }
+            } else if Instant::now() > until {
                 self.fleet.after = None;
                 self.opening_failed(view, "Connection timed out · input paused");
             } else if then.kept() && !self.answers(&name) && !self.fleet.jobs.contains_key(&name) && !self.fleet.renews(&name) {
@@ -1519,11 +1584,6 @@ impl Viewer {
         self.activate(view, name, None)
     }
 
-    /// Connects the computer in front again.
-    pub(super) fn reach(&mut self, view: View, name: String) {
-        self.go_to_computer(view, name, Then::Show);
-    }
-
     /// What is in front makes room, as for a row of the list: a page of the
     /// middle ends, a file waits in its tab, and what is written for new work
     /// is on the next page for it. All of it is of the computer in front, and
@@ -1551,6 +1611,11 @@ impl Viewer {
 
     /// Goes to a computer, connecting to it first if it has to.
     pub(super) fn go_to_computer(&mut self, view: View, name: String, then: Then) {
+        self.go_for(view, name, then, None);
+    }
+
+    /// The same for a person in the window of its own `from`.
+    fn go_for(&mut self, view: View, name: String, then: Then, from: Option<View>) {
         if name != self.connection.name() {
             if then.page() {
                 self.page_from_here(&name);
@@ -1562,16 +1627,8 @@ impl Viewer {
         if there && !self.awaits_projects(&then) {
             return self.once_there(view, then);
         }
-        if !there && !then.kept() && (name == "local" || self.fleet.connected(&name) == Some(false) || self.fleet.away(&name)) {
-            self.fleet.run(view, name.clone(), Doing::Connect);
-        } else if !there && self.fleet.away(&name) {
-            // What is kept for it waits as long as it takes to come back.
-            let name = name.clone();
-            std::thread::spawn(move || bridge::hurry(&name));
-        }
-        self.fleet.due = None;
-        self.fleet.after = Some((name, then, Instant::now() + VISIT));
-        view.waker().wake_after(VISIT + Duration::from_millis(1));
+        let begun = there || self.fleet.sees_to(view, &name, &then);
+        self.fleet.awaits(view, Visit { name, then, until: Instant::now() + VISIT, begun, from });
         self.refresh_machines(view);
     }
 
@@ -1676,26 +1733,19 @@ impl Viewer {
         !self.machine_blocked()
     }
 
-    /// The same for a person who asked for it in a window of its own.
-    pub(super) fn connect_for(&mut self, view: View, name: String, from: View) {
-        self.connect(view, name.clone());
-        if self.fleet.jobs.contains_key(&name) {
-            self.fleet.asked.insert(name, from);
-        }
-    }
-
     /// Has a computer connected again, or this one's Keeper begun, for a
-    /// person who asked for that.
-    pub(super) fn connect(&mut self, view: View, name: String) {
+    /// person who asked for that: in this window, or in the one of its own
+    /// `from`, which then hears why it could not be.
+    pub(super) fn connect(&mut self, view: View, name: String, from: Option<View>) {
         if name == "local" {
             self.start_keeper(view);
         } else if name == self.connection.name() {
-            if self.fleet.left_behind.is_some() {
-                self.free_to_go(view, &name);
-            }
-            self.reach(view, name);
+            self.go_for(view, name.clone(), Then::Show, from);
         } else {
-            self.fleet.run(view, name, Doing::Connect);
+            self.fleet.run(view, name.clone(), Doing::Connect);
+        }
+        if let Some(from) = from && self.fleet.jobs.contains_key(&name) {
+            self.fleet.asked.insert(name, from);
         }
     }
 }

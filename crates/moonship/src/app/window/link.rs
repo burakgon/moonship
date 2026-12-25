@@ -144,7 +144,7 @@ impl Viewer {
     pub(super) fn reach_again(&mut self, view: View) {
         let name = self.connection.name().to_owned();
         match self.main() {
-            true => self.connect(view, name),
+            true => self.connect(view, name, None),
             false => windows::tell_main(windows::Word::Connect(name, view)),
         }
     }
