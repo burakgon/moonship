@@ -92,6 +92,9 @@ pub struct Device {
     pub moonship: String,
     /// A phone that has all computers, also one that is added later.
     pub all: bool,
+    /// A phone of which nobody has said yet which computers it is to have:
+    /// it is offered all of them, until somebody says it.
+    pub undecided: bool,
     /// A phone whose app is too old to reach a computer through this one.
     pub older: bool,
     /// A phone that has signed in over SSH, or may have: once it is removed it
@@ -216,6 +219,11 @@ pub fn joined(names: &[&str]) -> String {
     }
 }
 
+/// "all 4 computers", and of two "both computers".
+fn every(count: usize) -> String {
+    if count == 2 { "both computers".to_owned() } else { format!("all {count} computers") }
+}
+
 /// As `joined`, and of many only the first ones: "a, b, c and 4 more".
 fn some(names: &[&str]) -> String {
     match names {
@@ -272,6 +280,29 @@ impl Device {
         if self.id == Id::Here { this() } else { &self.name }
     }
 
+    /// Whether what is kept of a phone cannot be read: a person can only
+    /// take it away.
+    pub fn garbled(&self) -> bool {
+        self.stands == Stands::Since(0) && !self.why.is_empty()
+    }
+
+    /// Whether a phone is not let in any more, as its access ended: it has to
+    /// be connected again. What it was given stays with it.
+    pub fn shut(&self) -> bool {
+        self.kind.held() && !self.why.is_empty() && !self.garbled()
+    }
+
+    /// Whether another computer only does not answer, as one that sleeps:
+    /// then nobody has to do anything about it.
+    fn silent(&self) -> bool {
+        self.why.is_empty() || self.why == format!("{} does not answer.", self.name)
+    }
+
+    /// Why another computer is not reached now.
+    fn away(&self) -> String {
+        if self.silent() { format!("{} does not answer now. It connects again by itself.", self.name) } else { self.why.clone() }
+    }
+
     /// The same at the head of a sentence.
     fn head(&self) -> &str {
         if self.id == Id::Here { this_one() } else { &self.name }
@@ -309,8 +340,8 @@ impl Picture {
         self.devices.iter().filter(|other| fits(device, other) && !self.line(id, &other.id).is_some_and(Line::connected)).collect()
     }
 
-    /// Everything that is not connected and could be: what **Connect
-    /// Everything** does.
+    /// Everything that is not connected and could be: what
+    /// `Change::Everything` connects.
     pub fn missing(&self) -> Vec<[&Id; 2]> {
         let mut missing = Vec::new();
         for (at, one) in self.devices.iter().enumerate() {
@@ -332,46 +363,80 @@ impl Picture {
         }
     }
 
+    /// Whether it is the phones of which something could not be read: their
+    /// list says it, where they would stand.
+    pub fn phones_unread(&self) -> bool {
+        self.unread.is_some() && (self.phones().next().is_none() || self.phones().any(Device::garbled))
+    }
+
+    /// The phones that lack a computer and of which nobody has said yet that
+    /// they are to: those that are offered all of them.
+    pub fn undecided(&self) -> Vec<&Device> {
+        self.lacking().into_iter().filter(|phone| phone.undecided).collect()
+    }
+
+    /// The phones that do not have every computer. One with an older app
+    /// takes no other one: it lacks none.
+    fn lacking(&self) -> Vec<&Device> {
+        let computers = self.computers().count();
+        self.phones().filter(|phone| !phone.older && !phone.shut() && self.has(phone) < computers).collect()
+    }
+
+    /// What stands under the map while nothing is chosen: what a person may
+    /// want to do something about, then what is on its way, and else what
+    /// they have made of it. How many there are one sees.
     fn whole(&self) -> String {
         if let Some(why) = &self.unread {
             return why.clone();
         }
-        let computers = self.computers().count();
-        // A phone with an older app takes no other computer: it lacks none.
-        let lacks = |phone: &&Device| !phone.older && self.has(phone) < computers;
-        let lacking: Vec<&str> = self.phones().filter(lacks).map(|phone| phone.name.as_str()).collect();
-        let off: Vec<&str> = self.computers().filter(|computer| computer.stands == Stands::Off).map(|computer| computer.name.as_str()).collect();
-        // One that is being connected for the first time has no reason yet.
-        let waits = |made: bool| -> Vec<&str> {
-            self.computers().filter(|computer| computer.stands == Stands::Away && computer.why.is_empty() == made).map(|computer| computer.name.as_str()).collect()
+        let several = |devices: &[&Device]| some(&devices.iter().map(|device| device.name.as_str()).collect::<Vec<_>>());
+        let count = self.computers().count();
+        let short = |phones: &[&Device]| match phones {
+            [one] => self.one(one),
+            [_, _] => format!("{} do not have {}.", several(phones), every(count)),
+            _ => format!("{} phones do not have {}.", phones.len(), every(count)),
         };
-        let (away, made) = (waits(false), waits(true));
-        match (lacking.as_slice(), off.as_slice()) {
-            ([_], _) => return self.phones().find(lacks).map(|phone| self.one(phone)).unwrap_or_default(),
-            ([one, other], _) => return format!("{one} and {other} do not have all {computers} computers."),
-            ([_, ..], _) => return format!("{} phones do not have all {computers} computers.", lacking.len()),
-            ([], [one]) => return format!("{one} is not connected."),
-            ([], [_, ..]) => return format!("{} are not connected.", some(&off)),
-            ([], []) => {}
+        let of = |how: fn(&Self, &Device) -> bool| -> Vec<&Device> { self.computers().filter(|computer| how(self, computer)).collect() };
+        let (undecided, lacking) = (self.undecided(), self.lacking());
+        if !undecided.is_empty() {
+            return short(&undecided);
         }
-        let phones = self.phones().count();
-        let counted = |n: usize, what: &str| if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") };
-        let all = match (computers, phones) {
-            (..=1, 0) => return "No phone and no other computer is connected yet.".to_owned(),
-            (..=1, 1) => return self.phones().next().map(|phone| self.one(phone)).unwrap_or_default(),
-            (..=1, _) => return format!("{phones} phones are connected with {}.", this()),
-            (_, 0) => counted(computers, "computer"),
-            _ => format!("{} and {}", counted(computers, "computer"), counted(phones, "phone")),
-        };
-        match (away.as_slice(), made.as_slice()) {
-            ([], []) => format!("{all}, all connected."),
-            ([], _) => format!("{all}. {} connects with {}…", this_one(), some(&made)),
-            ([one], _) => {
-                let why = self.computers().find(|computer| computer.name == **one).map_or("", |computer| computer.why.as_str());
-                format!("{all}. {why}")
-            }
-            _ => format!("{all}. {} do not answer now.", some(&away)),
+        let (made, away) = (of(Self::made), of(|picture, computer| computer.stands == Stands::Away && !picture.made(computer)));
+        // One that a person has to see to, before one that only sleeps.
+        if let Some(one) = away.iter().find(|computer| !computer.silent()) {
+            return one.away();
         }
+        if let Some(phone) = self.phones().find(|phone| phone.shut()) {
+            return phone.why.clone();
+        }
+        match (made.as_slice(), away.as_slice()) {
+            ([_, ..], _) => return format!("Connecting {}…", several(&made)),
+            (_, [one]) => return one.away(),
+            (_, [_, ..]) => return format!("{} do not answer now. They connect again by themselves.", several(&away)),
+            _ => {}
+        }
+        if !lacking.is_empty() {
+            return short(&lacking);
+        }
+        let off = of(|_, computer| computer.stands == Stands::Off);
+        let phones: Vec<&Device> = self.phones().collect();
+        match (off.as_slice(), phones.as_slice()) {
+            ([one], _) => self.one(one),
+            ([_, ..], _) => format!("{} are disconnected.", several(&off)),
+            (_, []) if count < 2 => "No phone and no other computer is connected yet.".to_owned(),
+            (_, []) => "No phone is connected yet.".to_owned(),
+            (_, [one]) => self.one(one),
+            // One that an update would give the others is said before that
+            // the rest has them.
+            _ if count > 1 && phones.iter().any(|phone| phone.older) => phones.iter().find(|phone| phone.older).map(|phone| self.one(phone)).unwrap_or_default(),
+            _ if count > 1 => format!("Every phone has {}.", every(count)),
+            _ => format!("Every phone is connected with {}.", this()),
+        }
+    }
+
+    /// Whether the way to another computer is being made at this moment.
+    fn made(&self, computer: &Device) -> bool {
+        self.line(&Id::Here, &computer.id).is_some_and(|line| line.how == How::Making)
     }
 
     /// How many of the computers a phone has, this one among them.
@@ -381,20 +446,25 @@ impl Picture {
 
     fn one(&self, device: &Device) -> String {
         if device.kind.held() {
+            if !device.why.is_empty() {
+                return device.why.clone();
+            }
             let (has, all) = (self.has(device), self.computers().count());
             return match (device.older, all) {
                 (_, ..=1) => format!("{} is connected with {}.", device.name, this()),
-                (true, _) => format!("{} is connected with {}. Update Moonship on it to give it the others.", device.name, this()),
-                (false, _) if has >= all => format!("{} has all {all} computers.", device.name),
+                (true, _) => format!("{} has an older Moonship. Update it to give it your other computers.", device.name),
+                (false, _) if has >= all => format!("{} has {}.", device.name, every(all)),
                 (false, _) => format!("{} has {has} of {all} computers.", device.name),
             };
         }
         let with = self.with(&device.id);
         let with: Vec<&str> = with.iter().map(|other| other.place()).collect();
-        match (device.stands, with.is_empty()) {
-            (Stands::Off, _) => format!("{} is not connected.", device.name),
-            (_, true) => format!("{} is not connected with anything yet.", device.head()),
-            _ => format!("{} is with {}.", device.head(), some(&with)),
+        match device.stands {
+            _ if self.made(device) => format!("Connecting {}…", device.name),
+            Stands::Off => format!("{} is disconnected.", device.name),
+            Stands::Away => device.away(),
+            _ if with.is_empty() => format!("{} is not connected with anything yet.", device.head()),
+            _ => format!("{} is connected with {}.", device.head(), some(&with)),
         }
     }
 
@@ -406,9 +476,8 @@ impl Picture {
         }
         match (&one.id, &other.id) {
             (Id::Phone(_), Id::Computer(_)) => format!("{} reaches {} through {}.", one.name, other.name, this()),
-            _ if line.how == How::Making => format!("{} connects with {}…", one.head(), other.place()),
             // It is one of this computer's, and not reached now.
-            _ if !other.why.is_empty() => other.why.clone(),
+            _ if line.how == How::Making || other.stands == Stands::Away => self.one(other),
             _ => format!("{} is connected with {}.", one.head(), other.place()),
         }
     }
@@ -472,12 +541,13 @@ impl Picture {
 
 /// Whether these two can be connected at all: this computer with every
 /// other, a phone with every computer. Two others have no line of their own
-/// here, nor have two phones, nor a phone whose app knows nothing of it.
+/// here, nor have two phones, nor a phone whose app knows nothing of it or
+/// that is not let in.
 fn fits(one: &Device, other: &Device) -> bool {
     match (&one.id, &other.id) {
         (Id::Here, Id::Computer(_)) | (Id::Computer(_), Id::Here) | (Id::Here, Id::Phone(_)) | (Id::Phone(_), Id::Here) => true,
-        (Id::Phone(_), Id::Computer(_)) => !one.older,
-        (Id::Computer(_), Id::Phone(_)) => !other.older,
+        (Id::Phone(_), Id::Computer(_)) => !one.older && !one.shut(),
+        (Id::Computer(_), Id::Phone(_)) => !other.older && !other.shut(),
         _ => false,
     }
 }
@@ -498,7 +568,7 @@ mod tests {
     use super::*;
 
     fn device(id: Id, name: &str, kind: Kind, stands: Stands) -> Device {
-        Device { id, former: None, name: name.into(), kind, stands, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false, ssh: false }
+        Device { id, former: None, name: name.into(), kind, stands, why: String::new(), system: String::new(), moonship: String::new(), all: false, undecided: false, older: false, ssh: false }
     }
 
     fn computer(name: &str, stands: Stands) -> Device {
@@ -533,30 +603,49 @@ mod tests {
         let (studio, pc, phone) = (picture.devices[1].id.clone(), picture.devices[2].id.clone(), picture.devices[3].id.clone());
         assert_eq!(picture.says(Chosen::Nothing), "iPhone 17 Pro has 2 of 3 computers.");
         assert_eq!(picture.says(Chosen::Device(&phone)), "iPhone 17 Pro has 2 of 3 computers.");
-        assert_eq!(picture.says(Chosen::Device(&studio)), format!("studio is with {} and iPhone 17 Pro.", this()));
-        assert_eq!(picture.says(Chosen::Device(&pc)), format!("pc is with {}.", this()));
-        assert_eq!(picture.says(Chosen::Device(&Id::Here)), format!("{} is with studio, pc and iPhone 17 Pro.", this_one()));
+        assert_eq!(picture.says(Chosen::Device(&studio)), format!("studio is connected with {} and iPhone 17 Pro.", this()));
+        assert_eq!(picture.says(Chosen::Device(&pc)), format!("pc is connected with {}.", this()));
+        assert_eq!(picture.says(Chosen::Device(&Id::Here)), format!("{} is connected with studio, pc and iPhone 17 Pro.", this_one()));
         assert_eq!(picture.says(Chosen::Line(&studio, &phone)), format!("iPhone 17 Pro reaches studio through {}.", this()));
         assert_eq!(picture.says(Chosen::Line(&phone, &Id::Here)), format!("iPhone 17 Pro is connected with {}.", this()));
         assert_eq!(picture.says(Chosen::Line(&Id::Here, &pc)), format!("{} is connected with pc.", this_one()));
 
         picture.lines.push(line(&phone, &pc, How::Idle));
-        assert_eq!(picture.says(Chosen::Nothing), "3 computers and 1 phone, all connected.");
+        assert_eq!(picture.says(Chosen::Nothing), "iPhone 17 Pro has all 3 computers.");
         assert_eq!(picture.says(Chosen::Device(&phone)), "iPhone 17 Pro has all 3 computers.");
-        picture.devices[1].stands = Stands::Away;
-        assert_eq!(picture.says(Chosen::Nothing), format!("3 computers and 1 phone. {} connects with studio…", this_one()));
-        // It belongs to this computer also while it is away.
-        (picture.devices[1].why, picture.lines[0].how) = ("studio does not let MacBook Pro in any more.".into(), How::Idle);
-        assert_eq!(picture.says(Chosen::Nothing), "3 computers and 1 phone. studio does not let MacBook Pro in any more.");
-        assert_eq!(picture.says(Chosen::Line(&Id::Here, &studio)), "studio does not let MacBook Pro in any more.");
-        assert_eq!(picture.says(Chosen::Device(&studio)), format!("studio is with {} and iPhone 17 Pro.", this()));
+        (picture.devices[1].stands, picture.lines[0].how) = (Stands::Away, How::Making);
+        assert_eq!(picture.says(Chosen::Nothing), "Connecting studio…");
+        assert_eq!(picture.says(Chosen::Device(&studio)), "Connecting studio…");
+        assert_eq!(picture.says(Chosen::Line(&Id::Here, &studio)), "Connecting studio…");
+        // It belongs to this computer also while it is away. One that only
+        // does not answer is nobody's to see to.
+        const AWAY: &str = "studio does not answer now. It connects again by itself.";
+        (picture.devices[1].why, picture.lines[0].how) = ("studio does not answer.".into(), How::Idle);
+        for chosen in [Chosen::Nothing, Chosen::Device(&studio), Chosen::Line(&Id::Here, &studio)] {
+            assert_eq!(picture.says(chosen), AWAY);
+        }
+        picture.devices[2].stands = Stands::Away;
+        assert_eq!(picture.says(Chosen::Nothing), "studio and pc do not answer now. They connect again by themselves.");
+        picture.devices[2].why = "pc does not let MacBook Pro in any more.".into();
+        assert_eq!(picture.says(Chosen::Nothing), "pc does not let MacBook Pro in any more.");
+        assert_eq!(picture.says(Chosen::Line(&Id::Here, &pc)), "pc does not let MacBook Pro in any more.");
+        picture.devices[2].stands = Stands::Online;
         picture.devices[1].stands = Stands::Off;
-        assert_eq!(picture.says(Chosen::Nothing), "studio is not connected.");
-        assert_eq!(picture.says(Chosen::Device(&studio)), "studio is not connected.");
+        picture.lines.remove(0);
+        assert_eq!(picture.says(Chosen::Nothing), "studio is disconnected.");
+        assert_eq!(picture.says(Chosen::Device(&studio)), "studio is disconnected.");
         // What could not be read is said before all else: a map that shows
         // no phone would say that there is none.
         picture.unread = Some("What this Mac knows of its phones could not be read.".into());
         assert_eq!(picture.says(Chosen::Nothing), "What this Mac knows of its phones could not be read.");
+        // Their list says it only where it is one of them, or none is known.
+        assert!(!picture.phones_unread());
+        (picture.devices[3].stands, picture.devices[3].why) = (Stands::Since(0), "It could not be read.".into());
+        assert!(picture.phones_unread());
+        picture.devices.pop();
+        assert!(picture.phones_unread());
+        picture.unread = None;
+        assert!(!picture.phones_unread());
     }
 
     #[test]
@@ -570,6 +659,34 @@ mod tests {
         picture.lines.push(line(&third.id, &Id::Here, How::Idle));
         picture.devices.push(third);
         assert_eq!(picture.says(Chosen::Nothing), "3 phones do not have all 3 computers.");
+        // Those that wait for a word on it alone, as long as there is one.
+        picture.devices[4].undecided = true;
+        assert_eq!(picture.says(Chosen::Nothing), "Pixel 10 has 1 of 3 computers.");
+        assert_eq!(picture.undecided().iter().map(|phone| phone.name.as_str()).collect::<Vec<_>>(), ["Pixel 10"]);
+        // Two that have all are said to, however they came to it.
+        picture.devices.pop();
+        for (phone, computer) in [(4, 1), (4, 2), (3, 2)] {
+            let ends = line(&picture.devices[phone].id, &picture.devices[computer].id, How::Idle);
+            picture.lines.push(ends);
+        }
+        assert!(picture.undecided().is_empty());
+        assert_eq!(picture.says(Chosen::Nothing), "Every phone has all 3 computers.");
+    }
+
+    #[test]
+    fn a_phone_that_is_not_let_in_any_more_is_to_be_connected_again_and_given_nothing() {
+        let mut picture = three_and_a_phone();
+        let (pc, phone) = (picture.devices[2].id.clone(), picture.devices[3].id.clone());
+        let why = "MacBook Pro does not let iPhone 17 Pro in any more. Connect it again.";
+        (picture.devices[3].why, picture.devices[3].stands) = (why.into(), Stands::Seen(1));
+        assert!(picture.devices[3].shut() && !picture.devices[3].garbled());
+        assert_eq!((picture.says(Chosen::Nothing), picture.says(Chosen::Device(&phone))), (why.into(), why.into()));
+        assert!(picture.could(&phone).is_empty() && picture.could(&pc).is_empty() && picture.missing().is_empty());
+        // What it was given stays with it.
+        assert_eq!(picture.with(&phone).len(), 2);
+        // One of which nothing can be read is another thing.
+        picture.devices[3].stands = Stands::Since(0);
+        assert!(picture.devices[3].garbled() && !picture.devices[3].shut());
     }
 
     #[test]
@@ -584,7 +701,7 @@ mod tests {
         let second = phone("b", "Pixel 10");
         picture.lines.push(line(&second.id, &Id::Here, How::Idle));
         picture.devices.push(second);
-        assert_eq!(picture.says(Chosen::Nothing), format!("2 phones are connected with {}.", this()));
+        assert_eq!(picture.says(Chosen::Nothing), format!("Every phone is connected with {}.", this()));
     }
 
     #[test]
@@ -605,8 +722,11 @@ mod tests {
         picture.lines.pop();
         picture.devices[3].older = true;
         assert!(picture.could(&phone).is_empty() && picture.missing().is_empty());
-        assert!(picture.says(Chosen::Device(&phone)).ends_with("Update Moonship on it to give it the others."));
-        assert_eq!(picture.says(Chosen::Nothing), "3 computers and 1 phone, all connected.");
+        assert_eq!(picture.says(Chosen::Device(&phone)), "iPhone 17 Pro has an older Moonship. Update it to give it your other computers.");
+        assert_eq!(picture.says(Chosen::Nothing), picture.says(Chosen::Device(&phone)));
+        // Computers alone wait for a first phone.
+        picture.devices.pop();
+        assert_eq!(picture.says(Chosen::Nothing), "No phone is connected yet.");
     }
 
     #[test]
@@ -654,6 +774,7 @@ mod tests {
         assert_eq!(joined(&["studio", "mac-mini", "pc"]), "studio, mac-mini and pc");
         assert_eq!(some(&["a", "b", "c", "d"]), "a, b, c and d");
         assert_eq!(some(&["a", "b", "c", "d", "e"]), "a, b, c and 2 more");
+        assert_eq!([2, 3].map(every), ["both computers", "all 3 computers"]);
     }
 
     #[test]

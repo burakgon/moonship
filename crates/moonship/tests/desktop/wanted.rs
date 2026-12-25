@@ -19,21 +19,22 @@ case "$(cat "@here@/way-$host" 2>/dev/null)" in
   refused) echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;
   unrouted) echo "ssh: connect to host $host port 22: No route to host" >&2; exit 255 ;;
   denied) echo "dev@$host: Permission denied (publickey)." >&2; exit 255 ;;
+  slow) sleep 20 ;;
   changed) echo "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @" >&2; echo "Host key verification failed." >&2; exit 255 ;;
 esac
 exec /usr/bin/env -i @sealed@ SHELL='@there@.lab/shell/sh' PATH=/usr/bin:/bin MOONSHIP_RUNTIME_DIR='@there@/r' MOONSHIP_RESTORE='@there@/state/restore' MOONSHIP_SETTINGS='@there@/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='@there@.lab/system-bin' '@bin@' bridge serve
 "#;
 
 /// A computer here, and another that every address leads to.
-struct Lab {
-    here: Client,
+pub(super) struct Lab {
+    pub(super) here: Client,
     there: Client,
 }
 
 impl Lab {
     /// Connected to that computer under each of these names, which are its
     /// addresses too.
-    fn connected(names: &[&str]) -> Self {
+    pub(super) fn connected(names: &[&str]) -> Self {
         let lab = Self { here: Client::new(), there: Client::new() };
         let ssh = [
             ("@here@", lab.here.0.display().to_string()),
@@ -51,7 +52,7 @@ impl Lab {
         lab
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    pub(super) fn command(&self, args: &[&str]) -> Command {
         let mut command = self.here.command(args);
         // One that ssh refuses is not tried again for minutes.
         command.env("PATH", format!("{}:/usr/bin:/bin", self.here.0.display())).env("MOONSHIP_LINK_REFUSED_MS", "600");
@@ -59,7 +60,7 @@ impl Lab {
     }
 
     /// A command here: what it says where it fails.
-    fn run(&self, args: &[&str]) -> Result<(), String> {
+    pub(super) fn run(&self, args: &[&str]) -> Result<(), String> {
         let out = self.command(args).output().unwrap();
         if out.status.success() { Ok(()) } else { Err(String::from_utf8(out.stderr).unwrap()) }
     }
@@ -82,7 +83,7 @@ impl Lab {
     }
 
     /// What ssh does from now on where it is asked for this computer.
-    fn way(&self, name: &str, does: &str) {
+    pub(super) fn way(&self, name: &str, does: &str) {
         let new = self.here.0.join("way.new");
         std::fs::write(&new, does).unwrap();
         std::fs::rename(new, self.here.0.join(format!("way-{name}"))).unwrap();
@@ -103,7 +104,7 @@ impl Lab {
     /// Ends the processes of its links as the system ends them, all of them
     /// or this one, which can do nothing more: by their numbers, each begun
     /// by this test.
-    fn kill(&self, name: Option<&str>) {
+    pub(super) fn kill(&self, name: Option<&str>) {
         for (_, pid) in self.held().into_iter().filter(|(held, _)| name.is_none_or(|name| name == held)) {
             assert!(Command::new("kill").args(["-KILL", &pid.to_string()]).status().unwrap().success());
             until(|| !self.held().values().any(|held| *held == pid));

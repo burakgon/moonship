@@ -125,6 +125,12 @@ mod send_key;
 mod servers;
 #[path = "shipping.rs"]
 mod shipping;
+#[path = "network_page.rs"]
+#[cfg(debug_assertions)]
+mod network_page;
+#[path = "network_pictures.rs"]
+#[cfg(debug_assertions)]
+mod network_pictures;
 #[path = "new_tab.rs"]
 mod new_tab;
 #[path = "tabs.rs"]

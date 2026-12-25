@@ -41,6 +41,7 @@ mod question;
 mod computers;
 mod connection;
 mod conversations;
+mod curve;
 mod find_bar;
 mod forwards;
 mod helpers;

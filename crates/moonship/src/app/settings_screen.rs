@@ -165,7 +165,7 @@ pub enum Part {
     Search,
     /// A section of the list at the left.
     Section(Section),
-    /// The Computers card, with the phones paired.
+    /// The page of the computers and phones.
     Computers,
     /// Asks now whether there is a new version.
     CheckUpdates,
@@ -553,9 +553,20 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Shortcuts, "Open Settings File", "the page's “…”", "settings file keybind text edit"),
     (Row::Shortcuts, "Reset All Keys", "the page's “…”, asked first", "reset all keys defaults restore"),
     (Row::Shortcuts, "Take Over", "a command whose new keys another has", "conflict taken take over duplicate keys"),
-    (Row::Computers, "Phones", "under the computers: each phone that is connected here, with Remove…", "phone iphone ipad android paired remove revoke access direct"),
+    (Row::Computers, "What is connected with what", "the map at the head of the page: press a phone or a computer", "map network connect disconnect line access"),
+    (Row::Computers, "Phones", "under the computers: each phone, with Rename… and Remove…", "phone iphone ipad android tablet paired rename name remove revoke access direct"),
     (Row::Computers, "Connect a Phone…", "in the head of the page", "pair phone qr code direct"),
     (Row::Computers, "Add a Computer…", "in the head of the page", "ssh remote computer host server"),
+    #[cfg(target_os = "macos")]
+    (Row::Computers, "See this Mac’s screens", "under What a Phone May Do on This Mac", "phone screen recording share remote view window"),
+    #[cfg(target_os = "macos")]
+    (Row::Computers, "Use its keyboard and pointer", "under What a Phone May Do on This Mac", "phone control remote accessibility mouse click type"),
+    #[cfg(target_os = "macos")]
+    (Row::Computers, "Open links from the phone here", "under What a Phone May Do on This Mac", "phone share url browser"),
+    #[cfg(target_os = "macos")]
+    (Row::Computers, "Reach its web servers", "under What a Phone May Do on This Mac", "phone preview development server localhost port page"),
+    #[cfg(target_os = "macos")]
+    (Row::Computers, "How a phone reaches this Mac", "under This Mac: Details", "phone direct quic network wifi tailscale port udp firewall listen address announce bonjour"),
 ];
 
 /// Every setting this computer has a row for, in the order of the page.
@@ -790,7 +801,7 @@ impl Row {
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Mcp => "One list of MCP servers for all your agents.".into(),
             Row::Setup => "They can ask each other, use the browser and run servers in tabs.".into(),
-            Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
+            Row::Computers => "Your computers and phones, and what is connected with what.".into(),
             Row::File => match settings::path() {
                 Some(path) => format!("Every setting here, as a line of {}.", shortened(&path)),
                 None => "Every setting here, as a line of text.".into(),

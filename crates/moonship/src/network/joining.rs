@@ -220,6 +220,10 @@ pub fn allow(access: Access) -> Option<Settings> {
 }
 
 fn ask(wish: &J) -> Option<J> {
+    #[cfg(debug_assertions)]
+    if let Some(folder) = std::env::var_os("MOONSHIP_TEST_DIRECT") {
+        return stand_in(std::path::Path::new(&folder), wish);
+    }
     #[cfg(target_os = "macos")]
     return J::parse(&desktop::direct::ask(&wish.text())?);
     #[cfg(not(target_os = "macos"))]
@@ -227,6 +231,37 @@ fn ask(wish: &J) -> Option<J> {
         let _ = wish;
         None
     }
+}
+
+/// For tests, in place of Direct: a folder in which `asked` gets a line for
+/// each thing asked, but for the looks. `joining` holds how far a phone is,
+/// and `settings` how phones get in, in which what is changed is changed.
+#[cfg(debug_assertions)]
+fn stand_in(folder: &std::path::Path, wish: &J) -> Option<J> {
+    use std::io::Write as _;
+    let read = |name: &str| J::parse(&std::fs::read_to_string(folder.join(name)).ok()?);
+    let does = wish.str("do").unwrap_or_default();
+    if !["look", "settings"].contains(&does) {
+        let mut asked = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("asked")).ok()?;
+        writeln!(asked, "{}", wish.text()).ok()?;
+    }
+    let mut settings = match does {
+        "begin" | "look" | "answer" => return read("joining"),
+        "settings" | "allow" | "set" => read("settings")?,
+        _ => return None,
+    };
+    if let Some(address) = wish.str("network") {
+        let turned = |network: &J| if network.str("address") == Some(address) { network.clone().with("on", J::Bool(wish.flag("yes"))) } else { network.clone() };
+        settings.set("networks", J::Arr(settings.arr("networks").iter().map(turned).collect()));
+    }
+    if let Some(access) = wish.str("access") {
+        settings.set(&format!("{access}_allowed"), "asked");
+    }
+    for (name, value) in wish.members().iter().filter(|(name, _)| !["do", "network", "yes", "access"].contains(&name.as_str())) {
+        settings.set(name, value.clone());
+    }
+    std::fs::write(folder.join("settings"), settings.text()).ok()?;
+    Some(settings)
 }
 
 fn joining(wish: J) -> Option<Joining> {
@@ -352,6 +387,17 @@ mod tests {
             assert_eq!(message::said(name.str("said").unwrap(), NAME), name.str("shown").unwrap(), "{:?}", name.str("said"));
         }
         assert_eq!(sample.arr("names").len(), 9);
+    }
+
+    /// Whoever could name that folder would answer in the place of Direct,
+    /// and say which phone it is that is let in.
+    #[test]
+    fn nothing_stands_in_for_direct_but_in_a_build_for_tests() {
+        let word = concat!("MOONSHIP_", "TEST_");
+        let code = include_str!("joining.rs").split("mod tests {").next().unwrap();
+        let lines: Vec<&str> = code.lines().map(str::trim).filter(|line| !line.starts_with("//")).collect();
+        let doors: Vec<usize> = (0..lines.len()).filter(|n| lines[*n].contains(word) || lines[*n].starts_with("fn stand_in(")).collect();
+        assert!(doors.len() == 2 && doors.iter().all(|n| lines[n - 1] == "#[cfg(debug_assertions)]"), "{doors:?}");
     }
 
     #[test]

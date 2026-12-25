@@ -1384,9 +1384,7 @@ impl Viewer {
             Offer::Manage(name) => self.open_computers(view, Some(&name)),
             Offer::GoTo(name) => self.go_to_computer(view, name, computers::Then::Show),
             Offer::Computer(name, choice) => self.computer_choice(view, name, choice),
-            // In Settings, the form over its list; anywhere else alone.
-            Offer::AddComputer if self.computers.is_some() => self.add_computer(view),
-            Offer::AddComputer => self.add_computer_alone(view),
+            Offer::AddComputer => self.open_add_computer(view),
             Offer::Network(at) => {
                 if let Some(card) = &mut self.computers {
                     card.choose_network(at);

@@ -834,28 +834,37 @@ impl Viewer {
             self.settings_section(view, "computers-and-phones");
         }
         let draft = self.computers.take().and_then(Computers::into_draft).or_else(|| self.computer_draft.take());
-        self.computers = Some(Computers::open(marked.map(str::to_owned), draft));
+        let mut card = Computers::open(marked.map(str::to_owned), draft);
+        card.map = computers::map::Map::open(self.last_network());
+        card.look();
+        self.computers = Some(card);
         self.tell_others(view);
         self.pressed = None;
         view.request_frame();
         self.tend_settings_pages(view);
     }
 
-    /// Add a Computer… alone, where no Settings is under it: one step back
-    /// leaves it, and a file that was in front is there again.
-    pub(super) fn add_computer_alone(&mut self, view: View) {
-        self.leave_front(view);
-        let draft = self.computers.take().and_then(Computers::into_draft).or_else(|| self.computer_draft.take());
-        let mut card = Computers::open(None, draft);
-        card.add();
-        self.computers = Some(card);
-        self.pressed = None;
-        view.request_frame();
+    /// Add a Computer…, wherever it was chosen: the page of the computers and
+    /// phones, where the new one will stand, with the form over it.
+    pub(super) fn open_add_computer(&mut self, view: View) {
+        if !self.main() {
+            return self.have_main(view, false, |main, view| main.open_add_computer(view));
+        }
+        self.have_computers(view);
+        self.add_computer(view);
+    }
+
+    /// The page of the computers and phones in front, as it is where it is
+    /// already.
+    fn have_computers(&mut self, view: View) {
+        if self.computers.as_ref().is_none_or(|card| card.inside.is_none()) {
+            self.open_computers(view, None);
+        }
     }
 
     /// The card's form, or a phone's code, opened from Settings' list
     /// stands over Settings; back on the list, Settings is there as it was.
-    fn computers_over_settings(&mut self, view: View, was_listing: bool) {
+    pub(super) fn computers_over_settings(&mut self, view: View, was_listing: bool) {
         let Some(card) = self.computers.as_ref().filter(|card| card.inside.is_some()) else { return };
         match (was_listing, card.listing()) {
             (true, false) => self.open_over_settings(setting_card::Over::Computer),
@@ -978,8 +987,11 @@ impl Viewer {
         }
         match event {
             Event::Wake => {
-                if card.wake() {
+                if card.wake(view) {
                     view.request_frame();
+                }
+                if let Some((id, also)) = card.joined() {
+                    self.phone_joined(view, id, also);
                 }
                 return false;
             }
@@ -1004,6 +1016,12 @@ impl Viewer {
                 card.input(view, &Event::Left, &[], self.size, self.glyphs.scale);
                 return false;
             }
+            // Back from System Settings, perhaps.
+            Event::Focus(true) => {
+                card.look();
+                view.request_frame();
+                return false;
+            }
             _ => return false,
         }
         let machines = self.fleet.machines(&self.connection);
@@ -1025,29 +1043,30 @@ impl Viewer {
             computers::Outcome::Set { name, route, then } => self.fleet.run(view, name, Doing::Set(route, then)),
             computers::Outcome::Phone => self.pair_phone(view),
             computers::Outcome::All => self.update_computers(view),
+            computers::Outcome::Change(change) => self.change_network(view, change),
+            computers::Outcome::Changes(changes) => changes.into_iter().for_each(|change| self.change_network(view, change)),
             computers::Outcome::Remove(id) => self.ask_to_remove_phone(view, id),
             computers::Outcome::Folded { under, add, phone } => self.computers_folded(view, under, add, phone),
+            computers::Outcome::SystemSettings(place) => {
+                if let Err(why) = native::open_url(place) {
+                    self.toast_failed(view, why);
+                }
+            }
         }
         true
     }
 
-    /// A phone pairs through Moonship Direct where there is Direct, else
-    /// it scans the code of this computer's SSH.
+    /// Connect a Phone…, wherever it was chosen: the page of the computers
+    /// and phones, where the new one will stand, and what connects it over
+    /// it.
     pub(super) fn pair_phone(&mut self, view: View) {
-        #[cfg(target_os = "macos")]
-        if desktop::direct::pair() {
-            return self.put_computers_away(view);
+        if !self.main() {
+            return self.have_main(view, false, |main, view| main.pair_phone(view));
         }
-        // Opened for it alone, one step back leaves it: a card over what
-        // is in front, not Settings.
-        let alone = self.computers.is_none();
-        if alone {
-            self.computers = Some(Computers::open(None, self.computer_draft.take()));
-            self.pressed = None;
-        }
+        self.have_computers(view);
         let listing = self.computers.as_ref().is_some_and(Computers::listing);
         if let Some(card) = &mut self.computers {
-            card.phone(view, !alone);
+            card.phone(view);
         }
         self.computers_over_settings(view, listing);
     }

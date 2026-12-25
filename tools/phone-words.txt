@@ -66,6 +66,7 @@ file models.rs
 file network/direct.rs
 file network/mod.rs
 file network/picture.rs
+file network/joining.rs
 file palette.rs
 file phones.rs
 file profiles.rs

@@ -2,7 +2,7 @@
 //! card fits version 11 or 13. Both use three alignment centers on
 //! each axis and a 16-bit length. No image file or network is needed.
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Code {
     pub side: usize,
     pub modules: Vec<bool>,

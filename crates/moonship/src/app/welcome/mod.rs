@@ -96,6 +96,11 @@ pub enum Alerts {
     Denied,
 }
 
+/// "1 phone", "3 phones".
+fn counted(n: usize, what: &str) -> String {
+    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+}
+
 /// What the window knows that the page shows.
 pub struct Now<'a> {
     pub agents: Vec<Found>,
@@ -105,7 +110,9 @@ pub struct Now<'a> {
     pub remembered: (Theme, Theme),
     pub alerts: Alerts,
     pub projects: usize,
+    /// The other computers, and the phones.
     pub computers: usize,
+    pub phones: usize,
     /// The computer in front is this one, where installs run.
     pub here: bool,
     /// Its computer runs installs itself and keeps how each stands: none
@@ -458,10 +465,8 @@ impl Welcome {
             Step::Alerts => matches!(now.alerts, Alerts::Granted | Alerts::Unavailable),
             Step::Command => self.command().is_some_and(|command| command.link == command::Link::Ours),
             Step::Project => now.projects > 0,
-            // Done once a computer is added. Nothing on this computer knows
-            // of a phone paired with it: a phone's route in is one SSH
-            // connection, while it lasts, by an address alone.
-            Step::Devices => now.computers > 0,
+            // Done once a computer is added, or a phone connected.
+            Step::Devices => now.computers + now.phones > 0,
         }
     }
 
@@ -1253,13 +1258,13 @@ impl Welcome {
             Step::Command => self.done(step, now).then(|| "Installed".into()),
             Step::Project => match now.projects {
                 0 => None,
-                1 => Some("1 project".into()),
-                n => Some(format!("{n} projects")),
+                n => Some(counted(n, "project")),
             },
-            Step::Devices => match now.computers {
-                0 => None,
-                1 => Some("1 computer".into()),
-                n => Some(format!("{n} computers")),
+            Step::Devices => match (now.computers, now.phones) {
+                (0, 0) => None,
+                (computers, 0) => Some(counted(computers, "computer")),
+                (0, phones) => Some(counted(phones, "phone")),
+                (computers, phones) => Some(format!("{}, {}", counted(computers, "computer"), counted(phones, "phone"))),
             },
         }
     }
@@ -1866,9 +1871,9 @@ impl Welcome {
     fn devices(&self, pen: &mut Pen<'_, '_, '_>, at: Rect) -> i32 {
         let scale = pen.scale;
         let px = move |points: f64| (points * scale).round() as i32;
-        let mut y = Self::row(pen, Rect { y: at.y, ..at }, Lead::Icon(Icon::Monitor), "Another computer", ("Its agents in this same list, reached by SSH.", Style::Note, |t| t.chrome.secondary), Some((Part::AddComputer, "Add a Computer…", Face::Plain)), None) + px(8.);
+        let mut y = Self::row(pen, Rect { y: at.y, ..at }, Lead::Icon(Icon::Monitor), "Another computer", ("Its projects and agents in this same list.", Style::Note, |t| t.chrome.secondary), Some((Part::AddComputer, "Add a Computer…", Face::Plain)), None) + px(8.);
         y = Self::row(pen, Rect { y, ..at }, Lead::Icon(Icon::Computers), "Your phone", ("Follow and answer your agents from an iPhone or an Android phone.", Style::Note, |t| t.chrome.secondary), Some((Part::ConnectPhone, "Connect a Phone…", Face::Plain)), None) + px(14.);
-        y + pen.lines(Rect { y, ..at }, "Both stay in Settings › Computers and Phones, with the computers already added.", Style::Note, |t| t.chrome.tertiary, 2)
+        y + pen.lines(Rect { y, ..at }, "Both stand on one map in Settings › Computers and Phones, where you say what is connected with what.", Style::Note, |t| t.chrome.tertiary, 2)
     }
 }
 
@@ -2056,6 +2061,7 @@ mod tests {
             alerts: Alerts::NotAsked,
             projects: 0,
             computers: 0,
+            phones: 0,
             here: true,
             keeps: true,
             turned: 0,

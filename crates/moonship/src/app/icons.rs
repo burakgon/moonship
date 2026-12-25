@@ -96,8 +96,15 @@ pub enum Icon {
     Info,
     /// A person.
     User,
-    /// A phone, upright, with the line of its speaker.
-    Phone,
+    /// What a computer or a phone is, twice as large as the others are drawn
+    /// and with a finer pen: a laptop, a screen on its foot, a rack; a phone
+    /// in the hand, one that folds, half open, and a tablet.
+    Laptop,
+    Desktop,
+    Rack,
+    Handset,
+    Foldable,
+    Tablet,
     /// A project's actions: run, test, lint, build, configure, debug; and
     /// Open In, a box with an arrow out of it.
     Play,
@@ -240,6 +247,9 @@ fn segment(p: Point, a: Point, b: Point) -> f64 {
 
 /// The pen the icons are drawn with, in points.
 const PEN: f64 = 1.35;
+/// The one the devices are drawn with, which are shown twice as large: two
+/// points wide there, as the lines between them are, and on whole pixels.
+const FINE: f64 = 1.0;
 
 fn stroke(points: Vec<Point>) -> Part {
     Part { form: Form::Line(points, PEN), ink: 1.0 }
@@ -255,6 +265,11 @@ fn thick(part: Part, pen: f64) -> Part {
         Form::Line(points, _) => Part { form: Form::Line(points, pen), ..part },
         Form::Fill(_) => part,
     }
+}
+
+/// Parts drawn with the devices' pen.
+fn fine(parts: Vec<Part>) -> Vec<Part> {
+    parts.into_iter().map(|part| thick(part, FINE)).collect()
 }
 
 /// An arc round a point, from one angle to another, in turns from the
@@ -559,7 +574,22 @@ fn shape(icon: Icon) -> Vec<Part> {
             shoulders.extend(curve((8.0, 10.0), (10.3, 10.0), (12.3, 11.3), (13.3, 14.0)));
             vec![ring((8.0, 5.3), 2.7), stroke(shoulders)]
         }
-        Icon::Phone => vec![frame((4.4, 1.8), (7.2, 12.4), 1.6), line([(7.0, 3.8), (9.0, 3.8)]), line([(7.4, 12.0), (8.6, 12.0)])],
+        Icon::Laptop => fine(vec![frame((3.0, 3.0), (10.0, 7.5), 1.4), line([(1.5, 12.5), (14.5, 12.5)])]),
+        Icon::Desktop => fine(vec![frame((2.0, 2.5), (12.0, 8.0), 1.4), line([(8.0, 10.5), (8.0, 13.5)]), line([(5.5, 13.5), (10.5, 13.5)])]),
+        Icon::Rack => fine(vec![
+            frame((2.5, 2.5), (11.0, 5.0), 1.4),
+            frame((2.5, 8.5), (11.0, 5.0), 1.4),
+            disc((5.25, 5.0), 0.65),
+            disc((5.25, 11.0), 0.65),
+            line([(8.5, 5.0), (11.0, 5.0)]),
+            line([(8.5, 11.0), (11.0, 11.0)]),
+        ]),
+        Icon::Handset => fine(vec![frame((4.5, 1.5), (7.0, 13.0), 1.8), line([(7.25, 3.5), (8.75, 3.5)])]),
+        Icon::Foldable => fine(vec![
+            round([(8.0, 3.5), (2.5, 2.0), (2.5, 12.5), (8.0, 14.0), (13.5, 12.5), (13.5, 2.0), (8.0, 3.5)], 1.2),
+            line([(8.0, 3.5), (8.0, 14.0)]),
+        ]),
+        Icon::Tablet => fine(vec![frame((2.5, 1.5), (11.0, 13.0), 1.8), line([(6.5, 12.5), (9.5, 12.5)])]),
         Icon::Eye => {
             let mut lids = curve((1.5, 8.0), (3.4, 4.9), (5.6, 3.5), (8.0, 3.5));
             lids.extend(curve((8.0, 3.5), (10.4, 3.5), (12.6, 4.9), (14.5, 8.0)));
@@ -694,7 +724,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 85] = [
+    const ALL: [Icon; 90] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -778,7 +808,12 @@ mod tests {
         Icon::Palette,
         Icon::Info,
         Icon::User,
-        Icon::Phone,
+        Icon::Laptop,
+        Icon::Desktop,
+        Icon::Rack,
+        Icon::Handset,
+        Icon::Foldable,
+        Icon::Tablet,
         Icon::Dashed,
     ];
 
@@ -831,6 +866,21 @@ mod tests {
             assert!(steps[i + 1..].iter().all(|b| a != b), "step {i} looks like a later one");
         }
         assert_eq!(draw(Icon::Spinner(TURN + 3), 32), steps[3]);
+    }
+
+    /// Twice as large as other icons, a device's upright and level lines lie
+    /// on whole pixels at one and at two to a point: none is blurred.
+    #[test]
+    fn a_device_has_sharp_sides_at_the_size_it_is_shown() {
+        for icon in [Icon::Laptop, Icon::Desktop, Icon::Rack, Icon::Handset, Icon::Tablet] {
+            for side in [32_u16, 64] {
+                let (data, wide) = (draw(icon, side), usize::from(side));
+                // Across the middle of its upper half, clear of the corners.
+                let row = &data[wide * wide * 5 / 16..][..wide];
+                let inks: Vec<u8> = row.iter().copied().filter(|&ink| ink > 0).collect();
+                assert!(!inks.is_empty() && inks[0] == 255 && inks[inks.len() - 1] == 255, "{icon:?} at {side}: {inks:?}");
+            }
+        }
     }
 
     #[test]

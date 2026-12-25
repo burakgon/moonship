@@ -77,7 +77,7 @@ pub fn picture() -> Picture {
     let here = {
         let (system, kind) = me::about();
         let moonship = crate::update::Version::current().to_string();
-        Device { id: Id::Here, former: None, name: me::name(), kind, stands: Stands::Here, why: String::new(), system: system.into(), moonship, all: false, older: false, ssh: false }
+        Device { id: Id::Here, former: None, name: me::name(), kind, stands: Stands::Here, why: String::new(), system: system.into(), moonship, all: false, undecided: false, older: false, ssh: false }
     };
     let name = here.name.clone();
     let mut devices = vec![here];
@@ -132,7 +132,7 @@ fn other(computer: &Known, here: &str) -> Device {
     };
     let (system, kind) = known::about(&computer.name).unwrap_or(("", Kind::Desktop));
     let moonship = computer.version.map(|version| version.to_string()).unwrap_or_default();
-    Device { id: Id::Computer(computer.name.clone()), former: None, name: computer.name.clone(), kind, stands, why, system: system.into(), moonship, all: false, older: false, ssh: false }
+    Device { id: Id::Computer(computer.name.clone()), former: None, name: computer.name.clone(), kind, stands, why, system: system.into(), moonship, all: false, undecided: false, older: false, ssh: false }
 }
 
 fn held(phone: &Phone, here: &str) -> Device {
@@ -142,7 +142,7 @@ fn held(phone: &Phone, here: &str) -> Device {
         (_, true) => Stands::Since(record.added),
         _ => Stands::Seen(record.seen),
     };
-    let why = if phone.shut { format!("{here} does not let it in any more. Connect it again.") } else { String::new() };
+    let why = if phone.shut { format!("{here} does not let {} in any more. Connect it again.", phone.name) } else { String::new() };
     Device {
         id: Id::Phone(record.id.clone()),
         former: record.pins.last().map(|pin| of_pin(pin)).filter(|former| *former != record.id).map(Id::Phone),
@@ -153,6 +153,7 @@ fn held(phone: &Phone, here: &str) -> Device {
         system: record.system.clone(),
         moonship: record.app.clone(),
         all: record.computers == Some(Which::All),
+        undecided: record.computers.is_none(),
         older: phone.older(),
         ssh: record.ssh,
     }
@@ -161,8 +162,8 @@ fn held(phone: &Phone, here: &str) -> Device {
 /// One whose record cannot be read: a person can only take it away. Whether
 /// it ever signed in over SSH stood there too, so they hear that it may.
 fn garbled(id: &str, here: &str) -> Device {
-    let why = format!("What {here} knows of it could not be read. Remove it, and connect it again.");
-    Device { id: Id::Phone(id.into()), former: None, name: "Phone".into(), kind: Kind::Phone, stands: Stands::Since(0), why, system: String::new(), moonship: String::new(), all: false, older: true, ssh: true }
+    let why = format!("What {here} knows of this phone could not be read. Remove it, and connect it again.");
+    Device { id: Id::Phone(id.into()), former: None, name: "Phone".into(), kind: Kind::Phone, stands: Stands::Since(0), why, system: String::new(), moonship: String::new(), all: false, undecided: false, older: true, ssh: true }
 }
 
 /// Makes a change, or says in a sentence why it could not be made. It writes

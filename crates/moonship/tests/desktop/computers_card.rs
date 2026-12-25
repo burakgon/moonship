@@ -111,7 +111,7 @@ fn a_computer_added_by_keyboard_alone_connects_and_is_shown() {
     let mut app = App::start(&here, &["app", "--control"]);
     until(|| app.scene().contains("\npane "));
     app.ask("computers");
-    says(&mut app, "computers-says", "Work on another computer as if it were this one. All it takes is SSH.");
+    says(&mut app, "computers-says", "Work on another computer as if it were this one.");
     // Return does the main thing: a new computer.
     send_key(&mut app, 0x24, 0);
     says(&mut app, "computers card", " add");
@@ -168,9 +168,9 @@ fn a_computer_just_added_is_shown_without_the_new_work_written_for_the_one_befor
     assert!(!here.ok(&["projects", "list"]).contains("Fix the paste"));
 }
 
-/// Its form, opened alone from the computer button's menu, has what is typed
-/// whatever was in front: a page makes room for it, and a file is there again
-/// as it was once the form is left.
+/// Its form, opened from the computer button's menu, stands on the page of
+/// the computers and has what is typed, whatever was in front: a page makes
+/// room for both, and a file is there again as it was once they are left.
 #[test]
 fn the_form_from_the_menu_takes_the_address_over_a_page_and_over_a_file() {
     let host = Client::new();
@@ -197,6 +197,8 @@ fn the_form_from_the_menu_takes_the_address_over_a_page_and_over_a_file() {
         app.ask(&format!("commit dev@there{at}"));
         says(&mut app, "computers-field address", &format!(" text dev@there{at}"));
         assert!(!app.scene().contains(page), "{page:?} is under the form: {}", app.scene());
+        send_key(&mut app, 0x35, 0);
+        says(&mut app, "computers card", " list");
         send_key(&mut app, 0x35, 0);
         until(|| !app.scene().contains("\ncomputers card "));
     }
@@ -470,12 +472,11 @@ fn the_form_opened_from_settings_stands_over_it_and_esc_command_w_and_cancel_giv
     until(|| app.scene().contains("\npane "));
     app.ask("computers");
     says(&mut app, "computers-row box-01", "box-01");
-    // The list scrolled down a little.
+    // The page scrolled down a little.
     let before = rows_of(&app.scene());
-    let card = place(&app.scene(), "computers card");
-    app.ask(&format!("wheel {} {} -3", card[0] + card[2] / 2, card[1] + card[3] * 2 / 3));
-    until(|| rows_of(&app.scene()) != before);
+    super::network_page::reach(&mut app, "computers-more box-09");
     let rows = rows_of(&app.scene());
+    assert_ne!(rows, before);
     // Add a Computer…, in the page's head: the form over Settings, which
     // stays under it. Esc gives Settings back.
     app.click("computers-add");
@@ -579,17 +580,28 @@ fn the_buttons_and_the_field_in_use_stay_in_sight_of_a_small_window() {
     app.ask("resize 320 240");
     app.ask("computers");
     see(&mut app, "computers-phone ");
-    see(&mut app, "computers-button a-computer-with-a-rather-long-name ");
+    see(&mut app, "map-bar ");
+    // The rows are under the map.
+    let row = "computers-button a-computer-with-a-rather-long-name";
     let scene = app.scene();
     let card = place(&scene, "computers card");
     let inside = |r: [i32; 4]| r[2] > 0 && r[3] > 0 && r[0] >= card[0] && r[1] >= card[1] && r[0] + r[2] <= card[0] + card[2] && r[1] + r[3] <= card[1] + card[3];
+    let middle = format!("{} {}", card[0] + card[2] / 2, card[1] + card[3] / 2);
+    until(|| {
+        let scene = app.scene();
+        let there = scene.contains(&format!("\n{row} ")) && inside(place(&scene, row));
+        if !there {
+            app.ask(&format!("wheel {middle} -2"));
+        }
+        there
+    });
+    let scene = app.scene();
     let apart = |a: [i32; 4], b: [i32; 4]| a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1];
     // The page's head keeps Connect a Phone…; Add a Computer…, with no
     // room of its own, is in its "…".
     let (more, phone) = (place(&scene, "computers-page-more"), place(&scene, "computers-phone"));
     assert!(inside(more) && inside(phone) && apart(more, phone) && !scene.contains("\ncomputers-add "), "{scene}");
-    let row = place(&scene, "computers-button a-computer-with-a-rather-long-name");
-    assert!(inside(row) && apart(row, place(&scene, "computers-more a-computer-with-a-rather-long-name")), "{scene}");
+    assert!(apart(place(&scene, row), place(&scene, "computers-more a-computer-with-a-rather-long-name")), "{scene}");
     assert_eq!(app.menu_from("computers-page-more"), ["Add a Computer…"]);
     app.choose("Add a Computer…");
     app.ask("commit dev@nowhere.example");
@@ -639,7 +651,7 @@ pub(super) fn phone(here: &Client, id: &str, wants: &str) -> String {
 }
 
 #[test]
-fn a_phone_stands_under_the_computers_by_its_name_and_is_removed_there() {
+fn a_phone_gets_every_computer_by_one_press_under_the_map_and_is_removed_by_its_row() {
     let (here, there) = (Client::new(), Client::new());
     stand_in(&here, &there);
     here.ok(&["bridge", "add", "studio", "dev@studio"]);
@@ -647,19 +659,33 @@ fn a_phone_stands_under_the_computers_by_its_name_and_is_removed_there() {
     let mut app = App::start(&here, &["app", "--control"]);
     until(|| app.scene().contains("\npane "));
     app.ask("computers");
-    says(&mut app, "projects-phones-says", "No phone is connected yet");
+    says(&mut app, "computers-phones-says", "No phone is connected yet");
     let (one, spare) = ("8f1c02d47ab95e3360cc1f2a9b7e54d1", "0c4f6d2e8a1b4c5d9e7f3a2b1c0d9e8f");
-    assert!(phone(&here, one, r#"{"use":["studio"]}"#).contains(r#""yours":true"#));
+    assert!(phone(&here, one, "").contains(r#""yours":false"#));
     phone(&here, spare, r#"{"name":"Spare"}"#);
-    says(&mut app, "projects-phone", "iPhone 17 Pro | Last seen today");
-    says(&mut app, "projects-phone", "Spare | Last seen today");
+    says(&mut app, &format!("computers-held phone:{one}"), " | iPhone 17 Pro | Last seen today · iOS 27.3");
+    says(&mut app, &format!("computers-held phone:{spare}"), " | Spare | Last seen today · iOS 27.3");
     // By its name alone: nothing of what only Moonship knows it by.
     let scene = app.scene();
-    let rows: Vec<&str> = scene.lines().filter(|line| line.starts_with("projects-phone ")).collect();
-    assert_eq!(rows.len(), 2, "{scene}");
-    assert!(!["SSH", "key", "Revoke", one, spare].iter().any(|word| rows.concat().contains(word)), "{scene}");
-    // What goes with it is said before it goes, and Cancel keeps it.
-    let remove = format!("projects-phone-remove {}", 1 + rows.iter().position(|row| row.contains(" iPhone 17 Pro |")).unwrap());
+    let read: Vec<&str> = scene.lines().filter(|line| line.starts_with("computers-held") || line.starts_with("map-")).filter_map(|line| Some(line.split_once(" | ")?.1)).collect();
+    assert!(!["SSH", "key", "Revoke", one, spare].iter().any(|word| read.concat().contains(word)), "{scene}");
+    // Nobody has said yet what the two are to have: they are offered all of
+    // them, and with the press they have them there too.
+    says(&mut app, "map-bar", " do not have both computers.");
+    says(&mut app, "map-button 0", " | Connect All");
+    app.click("map-button 0");
+    until(|| [one, spare].iter().all(|id| phone(&here, id, "").contains(r#""all":true"#) && phone(&here, id, "").contains(r#""yours":true"#)));
+    // Nothing is offered any more, and what is left to say is the computer's.
+    says(&mut app, "map-bar", " quiet | studio is disconnected.");
+    // A tick that is taken back is taken back there.
+    app.click(&format!("map-device phone:{spare}"));
+    says(&mut app, "map-bar", " | Spare has both computers.");
+    app.click("map-badge computer:studio");
+    until(|| phone(&here, spare, "").contains(r#""yours":false"#));
+    assert!(phone(&here, one, "").contains(r#""yours":true"#));
+    // What goes with a phone is said before it goes, and Cancel keeps it.
+    let remove = format!("computers-held-remove phone:{one}");
+    super::network_page::reach(&mut app, &remove);
     app.click(&remove);
     see(&mut app, "\nremove-phone card ");
     let scene = app.scene();
@@ -673,17 +699,22 @@ fn a_phone_stands_under_the_computers_by_its_name_and_is_removed_there() {
     see(&mut app, "\nremove-phone card ");
     app.click("remove-phone remove");
     until(|| !app.scene().contains(" iPhone 17 Pro |"));
-    says(&mut app, "projects-phone", "Spare | Last seen today");
+    says(&mut app, &format!("computers-held phone:{spare}"), " | Spare | ");
     let told = phone(&here, one, "");
     assert!(!told.contains(r#""you":"#) && !told.contains("studio"), "{told}");
     assert!(phone(&here, spare, "").contains(r#""you":"#));
 
     // One that only ever came over Direct has no other way in to hear of.
     crate::network::let_in(&here, true);
-    says(&mut app, "projects-phone", " Phone | Connected today");
-    let scene = app.scene();
-    let at = scene.lines().filter(|line| line.starts_with("projects-phone ")).position(|row| row.contains(" Phone |")).unwrap();
-    app.click(&format!("projects-phone-remove {}", at + 1));
+    let mut remove = String::new();
+    until(|| {
+        let scene = app.scene();
+        let row = scene.lines().filter_map(|line| line.strip_prefix("computers-held ")).find(|row| row.contains(" | Phone | Connected today"));
+        remove = row.map_or_else(String::new, |row| format!("computers-held-remove {}", row.split(' ').next().unwrap()));
+        !remove.is_empty()
+    });
+    super::network_page::reach(&mut app, &remove);
+    app.click(&remove);
     see(&mut app, "\nremove-phone card ");
     let scene = app.scene();
     assert!(scene.contains(" Remove this phone?\n") && !scene.contains("SSH"), "{scene}");

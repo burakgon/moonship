@@ -1934,7 +1934,7 @@ fn aliases(command: Command) -> &'static str {
         Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare push pull request",
         Command::SwitchForm => "conversation claude code view form show sohbet",
         Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device quic sharing access permissions devices settings wifi tailscale",
-        Command::Computers => "bridge remote ssh connect network machines",
+        Command::Computers => "bridge remote ssh connect network machines map phones iphone ipad android",
         Command::MarkupBrowser => "annotate feedback capture draw",
         Command::NewPaneBelow => "split bottom horizontal",
         Command::NewPaneRight => "split side vertical",

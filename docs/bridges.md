@@ -21,11 +21,11 @@ ssh dev@studio.example.net
 ```
 
 Then press the name of the computer in front at the foot of the Sidebar and
-choose **Add a Computer…**. Under **SSH address** enter the address, such as
-`dev@studio.local`, or a name from `~/.ssh/config`. **Name in the list**
-follows it, and you can write another. Moonship signs in with your own SSH;
-your keys stay where they are. If the connection fails, the card tells you
-why and keeps what you typed. The address also takes `--port`, `--identity`,
+choose **Add a Computer…**. Under **Address** enter where you sign in with SSH,
+such as `dev@studio.local`, or a name from `~/.ssh/config`. **Name in the
+list** follows it, and you can write another. Moonship signs in with your own
+SSH; your keys stay where they are. If the connection fails, the card tells
+you why and keeps what you typed. The address also takes `--port`, `--identity`,
 `--host-key-alias` and `--bin`, for a Moonship that is not where its
 installer puts it. With **Set up its agents too** the agents over there know
 Moonship from the start; it is ticked where
@@ -105,10 +105,11 @@ the other computer is updated while you are connected, the connection goes over
 to the new one by itself within about ten seconds. What you have open goes on,
 and so does a message on its way or a commit that is still being made.
 
-**Computers and Phones** in Settings shows what each computer is doing and,
-if it can’t connect, what to do about it. Remove a computer there once you no
-longer need it. Its terminals keep running. Another computer that works on
-this one has a row too, with **Disconnect**.
+**Computers and Phones** in Settings shows on [a map](#the-map) what is
+connected with what, and under it what each computer is doing and, if it can’t
+connect, what to do about it. Remove a computer there once you no longer need
+it. Its terminals keep running. Another computer that works on this one has a
+row too, with **Disconnect**.
 
 ### Bring Moonship up to date there
 
@@ -199,24 +200,22 @@ AVX2 says so.
 ## Connect a phone or iPad
 
 Choose **Connect a Phone…** in the computer’s menu at the foot of the
-Sidebar, or in Settings › Computers and Phones.
+Sidebar, or in Settings › Computers and Phones. A card shows a code: open
+Moonship on the phone, choose **Scan a Code**, and hold it up to the card.
+Under **The phone reaches this Mac over** choose the network the phone can
+reach; the line under it says what each takes, such as being on the same
+network.
 
-**On a Mac** this opens Moonship Direct. Scan the code with [the mobile
-app](../mobile/README.md#connect-a-computer), check that both show the
-same six digits, and only then click **Allow terminal access**. The code
-works once, for two minutes. The phone can then use this computer’s terminals
-and files while Moonship is open. **Done** leads to Direct’s own settings:
-there you choose the networks, take the access back from one phone, stop
-Direct, and decide whether a phone may see screens, control them or open
-links.
+**On a Mac** both show the same six digits then. Look whether they are the
+same, and only then press **They Match**: whoever is let in can use this Mac’s
+terminals and files as you do, while Moonship is open. The code works once,
+for two minutes, and is made anew while the card is open. **Also my 3 other
+computers** gives the phone the others with it; **Choose…** only some of them.
 
-**On Linux** the card shows a code to scan for SSH. It holds the address,
-your user name and the public host keys, and gives no access by itself: you
-sign in on the phone. Under **The phone reaches this computer over** choose
-the network the phone can reach, or the local network and Tailscale together;
-the line under it says what each takes, such as being on the same network.
-For another port, a DNS name or a jump host, enter the address [on the
-phone](../mobile/README.md#connect-a-computer).
+**On Linux** the code is for SSH. It holds the address, your user name and the
+public host keys, and gives no access by itself: you enter your password for
+this computer once, on the phone. For another port, a DNS name or a jump host,
+enter the address [on the phone](../mobile/README.md#connect-a-computer).
 
 The iPhone, iPad and Android apps have four tabs: **Agents**,
 **Notifications**, **Tasks** and **More**, where the computers stand with
@@ -228,20 +227,42 @@ and have no talking or pictures an agent made yet.
 
 Settings › Computers and Phones lists each phone by its name, with when it was
 seen here last. A phone is called what it calls itself, until you give it
-another name on the phone. One with an older app has no name yet: it is
-“Phone”, with the day it was connected.
+another name, here with **Rename…** or on the phone. One with an older app has
+no name yet: it is “Phone”, with the day it was connected.
 
 **Remove…** takes its access back at once, also while it is at work here. A
 phone that signs in over SSH can still sign in, as its key or password belongs
 to your account and not to Moonship; but Moonship shows it nothing, and says so
 on the phone, until you press **Connect Again** there.
 
+### The map
+
+At the head of Settings › Computers and Phones stand your computers in one row
+and your phones in another, with a line between each two that are connected:
+green while it is in use, grey while it is not, and dashed in amber while it is
+being made. Where there are many, phones that have every computer hang on one
+line together.
+
+- Press a phone to see which computers it has: each has a tick, and one that
+  it has not has a plus. A press on the plus connects the two, a press on the
+  tick takes that back. **Connect All** gives it every one, also the one you
+  add next year. As long as you have changed nothing for a phone, the page
+  offers that by itself.
+- Or draw a line with the pointer from one to the other.
+- Press a computer to see what it is connected with, and under the map to
+  connect, edit or remove it. A phone has **Rename…** and **Remove…** there.
+- The line between a phone and this computer goes only with the phone: with
+  **Remove…**.
+- With the keyboard, Tab leads to the map, the arrows go from one to the next,
+  Space chooses and connects, Return presses the blue button under the map, and
+  Esc goes back a step.
+
 ### Give a phone your other computers
 
 A phone that is connected with this computer can work on every computer that
-this one is connected with. Press **Add All** on the phone, or tick only those
-it should have. With all of them it also has the one that you add next year.
-You type nothing: no address, no password, no code.
+this one is connected with. Press **Connect All** on the map, or **Add All** on
+the phone; or tick only those it should have. With all of them it also has the
+one that you add next year. You type nothing: no address, no password, no code.
 
 Terminals, agents, files and pages of web servers are there as if the phone had
 reached that computer by itself, whatever Moonship is on it. Only screens are
@@ -252,6 +273,18 @@ saved here. So this computer has to be awake, and connected with the other one:
 where it sleeps, the phone says that the others are reached through it. Take a
 computer from a phone and it is off it within a second. Nothing is written on
 the other computer for any of this, and no phone gets into it by itself.
+
+### What a phone may do on this Mac
+
+At the end of the same page, on a Mac: whether a phone may see a screen or a
+window that you pick on it, use the keyboard and pointer there, open links here,
+and show the pages of web servers that run here. The first two are off until
+you turn them on, and macOS asks you once for each.
+
+Under **This Mac**, **Details** has the rest: whether phones can connect at
+all, on which networks, on which port, whether this Mac announces itself on the
+local network, and whether phones are shown the computers of your Tailscale
+network.
 
 ## One terminal, two windows
 

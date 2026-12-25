@@ -159,11 +159,13 @@ fn add_a_computer_on_the_first_start_page_opens_the_form_over_it_and_esc_leaves_
     let page = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("welcome-")).map(str::to_owned).collect::<Vec<_>>();
     let before = page(&mut app);
     app.click("welcome-button add-computer");
-    // The form alone, over the page: no Settings under it.
+    // The form, over the page of the computers and phones, where the new one
+    // will stand.
     see(&mut app, "\ncomputers-field address ");
     assert!(line(&mut app, "computers card").ends_with(" add"), "{}", app.scene());
-    assert!(!app.scene().contains("\nsetting card "), "{}", app.scene());
-    // Esc closes it, and the page is as it was.
+    // Esc leaves the form, then Settings, and this page is as it was.
+    send_key(&mut app, 0x35, 0);
+    until(|| line(&mut app, "computers card").ends_with(" list"));
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("\ncomputers card "));
     assert!(!app.scene().contains("\nsetting card "), "{}", app.scene());
@@ -175,7 +177,7 @@ fn add_a_computer_on_the_first_start_page_opens_the_form_over_it_and_esc_leaves_
 // the local network, which no test may raise.
 #[cfg(all(debug_assertions, target_os = "linux"))]
 #[test]
-fn connect_a_phone_on_the_first_start_page_opens_the_pairing_sheet_over_it_and_esc_leaves_the_page_as_it_was() {
+fn connect_a_phone_on_the_first_start_page_shows_the_code_and_esc_leads_back_to_the_page_as_it_was() {
     use std::os::unix::fs::PermissionsExt;
     let host = Client::new();
     terminal_in(&host, "Orbit", "Shell");
@@ -195,17 +197,19 @@ fn connect_a_phone_on_the_first_start_page_opens_the_pairing_sheet_over_it_and_e
     see(&mut app, "\nwelcome-button connect-phone ");
     let (before, tabs, running) = (page(&mut app), host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), children(&app));
     app.click("welcome-button connect-phone");
-    // The pairing sheet the Computers card opens, in front of the page:
-    // the code to scan and the words that say what to do with it.
+    // The card of the page of the computers and phones: the code to scan and
+    // the steps that say what to do with it.
     see(&mut app, "\ncomputers-code ");
     let scene = app.scene();
     assert!(scene.contains("\ncomputers card ") && line(&mut app, "computers card").ends_with(" phone"), "{scene}");
-    assert!(line(&mut app, "computers-says").ends_with(" Scan this with Moonship on your phone to work here over SSH as alex."), "{scene}");
+    assert!(line(&mut app, "computers-says").contains(" Connect a Phone | Open Moonship on your phone. Choose Scan a Code, "), "{scene}");
     assert!(line(&mut app, "computers-network").ends_with(" Local network"), "{scene}");
     assert!(!scene.contains("192.0.2.") && !scene.contains("SHA256:"), "{scene}");
-    // Esc goes to the sheet, which is in front: it closes, and the page is
-    // as it was. Its Devices step is not done, as no phone was connected,
-    // and Start Working is still the way past it.
+    // Esc leaves the card, then Settings, and this page is as it was. Its
+    // Devices step is not done, as no phone was connected, and Start Working
+    // is still the way past it.
+    send_key(&mut app, 0x35, 0);
+    until(|| line(&mut app, "computers card").ends_with(" list"));
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("\ncomputers card "));
     see(&mut app, "\nwelcome-page ");

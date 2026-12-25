@@ -534,7 +534,7 @@ impl Viewer {
             }
             _ => {}
         }
-        self.tend_phones(view);
+        self.tend_network(view);
         // Browser Profiles, the same.
         self.tend_browser_in_settings(view, shown == Some(Section::Browser), place);
         // MCP Servers, the same, but that it is kept.

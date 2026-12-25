@@ -118,12 +118,12 @@ impl Problem {
     pub fn instructions(&self) -> (&'static str, &'static str) {
         match self {
             Self::NoKey if cfg!(target_os = "macos") => (
-                "Remote Login needs a host key",
+                "Phones cannot sign in here yet",
                 "On this Mac, open System Settings → General → Sharing. Check Remote Login and allow your account, then try again.",
             ),
             Self::NoKey => (
-                "SSH needs a host key",
-                "Check that the SSH server is installed and has an Ed25519 or ECDSA host key in /etc/ssh. Then try again.",
+                "Phones cannot sign in here yet",
+                "Install the OpenSSH server on this computer and start it, then try again.",
             ),
             Self::NoNetwork => (
                 "Connect to a network",
@@ -131,7 +131,7 @@ impl Problem {
             ),
             Self::NoUser => (
                 "Check your login name",
-                "Add this computer on your phone by hand, with the name you use for SSH.",
+                "Add this computer on your phone by hand, with the name you sign in here with.",
             ),
             Self::TooLong => (
                 "The code would be too large",

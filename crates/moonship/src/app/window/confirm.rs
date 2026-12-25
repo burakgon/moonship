@@ -48,7 +48,7 @@ pub(super) enum Matter {
     Mcp(super::mcp_more::Asked),
     /// The key of a service that hears, by its id.
     ForgetKey(&'static str),
-    /// A phone whose access is to be taken back.
+    /// A phone that is to be known here no longer.
     RemovePhone(crate::network::picture::Id),
     /// A project to leave Moonship.
     RemoveProject(removing::Removal),

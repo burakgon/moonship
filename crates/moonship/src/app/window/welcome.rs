@@ -268,6 +268,7 @@ impl Viewer {
             alerts,
             projects: roots.len(),
             computers: self.fleet.machines(&self.connection).len(),
+            phones: self.last_network().map_or(0, |known| known.phones().count()),
             here: !connection.remote(),
             keeps: self.keeps_installs(),
             turned: self.turned_step(),
@@ -513,7 +514,7 @@ impl Viewer {
                 }
             }
             // The form alone, over the page, which keeps its place.
-            Outcome::AddComputer => self.add_computer_alone(view),
+            Outcome::AddComputer => self.open_add_computer(view),
             Outcome::ConnectPhone => self.pair_phone(view),
         }
     }

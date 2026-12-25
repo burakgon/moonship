@@ -101,8 +101,8 @@ pub enum Command {
     MarkupBrowser = 61,
     Computers = 62,
     DevelopmentServers = 63,
-    // 65 was Moonship Direct…: Connect a Phone… opens the same window, with
-    // all it sets. Never used again.
+    // 65 was Moonship Direct…: what it set is on the page of the computers
+    // and phones. Never used again.
     PairPhone = 66,
     Review = 67,
     OpenFolder = 69,

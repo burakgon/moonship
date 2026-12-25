@@ -118,6 +118,9 @@ pub enum Mark<'a> {
     /// The edge of a rectangle whose corners are `radius` pixels round:
     /// a line `line` pixels wide just inside it, what it holds left as it is.
     Edge { x: i32, y: i32, width: u16, height: u16, radius: u16, line: u16, color: Rgba },
+    /// A curve with round ends, in pixels, drawn with a pen `pen` pixels
+    /// wide.
+    Curve { curve: super::curve::Curve, pen: f64, color: Rgba },
     /// One of the frame's views, by its place among them, in its turn among
     /// the marks over the views and not under them: a Terminal on a card.
     View(usize),
@@ -312,6 +315,10 @@ const COLOR: u32 = 1;
 const SOLID: u32 = 2;
 const ROUNDED: u32 = 3;
 const EDGE: u32 = 4;
+const CURVE: u32 = 5;
+/// The quad after a curve's, which holds the rest of its points and draws
+/// nothing.
+const POINTS: u32 = 6;
 
 /// A part of an image over a rectangle of the target: the shaders'
 /// `Picture`, in pixels.
@@ -986,6 +993,7 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
         &Mark::Edge { x, y, width, height, radius, line, color } => {
             quads.push(Quad { position: [x, y], size: [width, height], atlas: [radius, line.max(1)], color: u32::from_le_bytes(color), kind: EDGE });
         }
+        &Mark::Curve { curve, pen, color } => quads.extend(curve_quads(&curve, pen, color)),
         Mark::Clip(_) | Mark::Picture { .. } | Mark::View(_) => {}
         &Mark::Icon { icon, side, x, y, color } => {
             if let Some(g) = glyphs.icon(icon, side) {
@@ -993,6 +1001,56 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
             }
         }
     }
+}
+
+/// A curve in the boxes round all its pen covers, on whole pixels. Every
+/// pixel of a box is asked how far the curve is from it, so a long one has
+/// some, side by side along its longer way, each only as high as the curve is
+/// there: no two of them share a pixel, and together they paint what one
+/// round all of it would.
+///
+/// Two quads tell of each: its points from the box's corner, in eighths of a
+/// pixel, half of them in the first and half in the one after it.
+fn curve_quads(curve: &super::curve::Curve, pen: f64, color: Rgba) -> Vec<Quad> {
+    use super::curve::Point;
+    const PIECES: usize = 48;
+    const SHORT: f64 = 32.;
+    let ((left, top), (right, bottom)) = curve.bounds();
+    let out = pen / 2. + 1.;
+    let across = right - left >= bottom - top;
+    let ((start, end), high) = if across { ((left, right), bottom - top) } else { ((top, bottom), right - left) };
+    let (start, end) = ((start - out).floor() as i32, (end + out).ceil() as i32);
+    let count = if high < SHORT { 1 } else { ((f64::from(end - start) / SHORT) as i32).clamp(1, 12) };
+    let points: Vec<Point> = (0..=PIECES).map(|n| curve.at(n as f64 / PIECES as f64)).collect();
+    let (along, beside) = (|p: Point| if across { p.0 } else { p.1 }, |p: Point| if across { p.1 } else { p.0 });
+    let span = |a: f64, b: f64| (a.min(b), a.max(b));
+    // Between two of its points it is at most this far from the line that
+    // joins them.
+    let slack = 1.;
+    let mut quads = Vec::with_capacity(2 * count as usize);
+    for n in 0..count {
+        let (from, to) = (start + (end - start) * n / count, start + (end - start) * (n + 1) / count);
+        let (first, last) = (f64::from(from) - out - slack, f64::from(to) + out + slack);
+        let mut sides: Option<(f64, f64)> = None;
+        for pair in points.windows(2) {
+            let (least, most) = span(along(pair[0]), along(pair[1]));
+            if most >= first && least <= last {
+                let (low, high) = span(beside(pair[0]), beside(pair[1]));
+                sides = Some(sides.map_or((low, high), |sides| (sides.0.min(low), sides.1.max(high))));
+            }
+        }
+        let Some((low, high)) = sides else { continue };
+        let (low, high) = ((low - out - slack).floor() as i32, (high + out + slack).ceil() as i32);
+        let (corner, size) = if across { ([from, low], [to - from, high - low]) } else { ([low, from], [high - low, to - from]) };
+        let eighths = |at: f64, corner: i32| ((at - f64::from(corner)) * 8.).round().clamp(i16::MIN.into(), i16::MAX.into()) as i16 as u16;
+        let pair = |(x, y): Point| [eighths(x, corner[0]), eighths(y, corner[1])];
+        let word = |[x, y]: [u16; 2]| (u32::from(x) | u32::from(y) << 16) as i32;
+        quads.extend([
+            Quad { position: corner, size: size.map(|side| side.clamp(0, u16::MAX.into()) as u16), atlas: pair(curve.from), color: u32::from_le_bytes(color), kind: CURVE | ((pen * 8.).round() as u32) << 8 },
+            Quad { position: [word(pair(curve.out)), word(pair(curve.into))], size: pair(curve.to), atlas: [0, 0], color: 0, kind: POINTS },
+        ]);
+    }
+    quads
 }
 
 /// A glyph, drawn in `color` at a cell's top left.
@@ -1034,6 +1092,52 @@ fn upload(device: &Device, texture: &mut Texture, atlas: &mut Atlas, format: Pix
 #[cfg(test)]
 mod grid_tests {
     use super::Grid;
+    use super::super::curve::Curve;
+
+    /// A curve's points come out of its two quads as the shaders take them
+    /// out, no more than a sixteenth of a pixel from where they were; of its
+    /// boxes no two share a pixel, and they hold every one its pen covers.
+    #[test]
+    fn a_curve_is_told_to_the_shaders_whole_in_boxes_that_do_not_meet() {
+        let down = Curve { from: (120.5, 300.), out: (120.5, 460.), into: (1801., 420.), to: (1801., 610.) };
+        let over = Curve { from: (90., 88.), out: (90., 10.), into: (700., 10.), to: (700., 88.) };
+        for (curve, pen) in [(down, 2.), (down, 4.), (over, 3.), (over, 20.), (Curve::line((40., 10.), (40., 190.)), 4.), (Curve::line((10., 10.), (17., 12.)), 4.)] {
+            let quads = super::curve_quads(&curve, pen, [1, 2, 3, 4]);
+            let mut boxes = Vec::new();
+            for pair in quads.chunks(2) {
+                let [first, rest] = pair else { panic!("{} quads", quads.len()) };
+                assert_eq!((first.kind & 255, rest.kind, f64::from(first.kind >> 8) / 8.), (super::CURVE, super::POINTS, pen));
+                let short = |n: u16| f64::from(n as i16) / 8.;
+                let point = |[x, y]: [u16; 2]| (short(x) + f64::from(first.position[0]), short(y) + f64::from(first.position[1]));
+                let packed = |word: i32| point([word as u32 as u16, (word as u32 >> 16) as u16]);
+                let told = [point(first.atlas), packed(rest.position[0]), packed(rest.position[1]), point(rest.size)];
+                for (told, real) in told.into_iter().zip([curve.from, curve.out, curve.into, curve.to]) {
+                    assert!((told.0 - real.0).abs() <= 1. / 16. && (told.1 - real.1).abs() <= 1. / 16., "{told:?} {real:?}");
+                }
+                let [x, y] = first.position;
+                boxes.push((x, y, x + i32::from(first.size[0]), y + i32::from(first.size[1])));
+            }
+            for (n, a) in boxes.iter().enumerate() {
+                for b in &boxes[n + 1..] {
+                    assert!(a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1, "{a:?} {b:?}");
+                }
+            }
+            for step in 0..=2000 {
+                let (x, y) = curve.at(f64::from(step) / 2000.);
+                let far = pen as i32 / 2 + 2;
+                for (dx, dy) in (-far..=far).flat_map(|dx| (-far..=far).map(move |dy| (dx, dy))) {
+                    let pixel = (x.floor() as i32 + dx, y.floor() as i32 + dy);
+                    if curve.covers(pixel, pen) > 0. {
+                        assert!(boxes.iter().any(|b| pixel.0 >= b.0 && pixel.0 < b.2 && pixel.1 >= b.1 && pixel.1 < b.3), "{pixel:?} of {curve:?}");
+                    }
+                }
+            }
+            let painted: i64 = boxes.iter().map(|b| i64::from(b.2 - b.0) * i64::from(b.3 - b.1)).sum();
+            // A thin line of a long way leaves most of its frame alone.
+            let ((left, top), (right, bottom)) = curve.bounds();
+            assert!(boxes.len() == 1 || pen > 4. || (painted as f64) < (right - left) * (bottom - top) * 0.55, "{painted} pixels of {curve:?}");
+        }
+    }
 
     #[test]
     fn ink_pointer_and_cursor_use_the_same_fractional_cells() {

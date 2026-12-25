@@ -1451,6 +1451,11 @@ pub fn open_url(uri: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the person asked the desktop for less motion.
+pub fn less_motion() -> bool {
+    input::less_motion()
+}
+
 /// Shows the folder of the file at `path`.
 pub fn show_file(path: &str) -> Result<(), String> {
     let folder = std::path::Path::new(path).parent().filter(|folder| folder.is_dir()).ok_or("its folder is gone")?;

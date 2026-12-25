@@ -1339,6 +1339,24 @@ pub(super) fn decoration_layout() -> String {
     unsafe { string_setting(settings, c"gtk-decoration-layout") }
 }
 
+/// Whether the person asked the desktop for less motion: its animations are
+/// turned off, GTK's `gtk-enable-animations`.
+pub(super) fn less_motion() -> bool {
+    // SAFETY: GTK is initialized before a window asks.
+    unsafe {
+        let settings = gtk_settings_get_default();
+        if settings.is_null() || !has_setting(settings, c"gtk-enable-animations") {
+            return false;
+        }
+        let mut v = Value { kind: 0, data: [0; 2] };
+        g_value_init(&mut v, G_TYPE_BOOLEAN);
+        g_object_get_property(settings, c"gtk-enable-animations".as_ptr(), &mut v);
+        let moves = g_value_get_boolean(&v) != 0;
+        g_value_unset(&mut v);
+        !moves
+    }
+}
+
 /// A right press (1) or a middle press (2) on the strip's empty room, as
 /// the desktop says for a title bar: GTK's `gtk-titlebar-right-click` and
 /// `gtk-titlebar-middle-click`.

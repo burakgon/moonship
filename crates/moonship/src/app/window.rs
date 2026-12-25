@@ -74,6 +74,7 @@ mod voice;
 mod browser_more;
 mod sent_notes;
 mod forward;
+mod network;
 mod phones;
 mod temp;
 mod unfit;
@@ -631,6 +632,7 @@ fn open(
         setting_up: None,
         computers: None,
         computer_draft: None,
+        network: network::Network::default(),
         left_pages: Vec::new(),
         explorer: Default::default(),
         project_actions: Default::default(),
@@ -1378,6 +1380,9 @@ pub(super) struct Viewer {
     /// it for a new one and not saved.
     computers: Option<super::computers::Computers>,
     computer_draft: Option<super::computers::Form>,
+    /// What is connected with what, as the page of Computers and Phones shows
+    /// it.
+    network: network::Network,
     /// Pages of Settings that went while a change was on its way.
     left_pages: Vec<setting_card::Left>,
     explorer: explorer::Explorer,
