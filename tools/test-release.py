@@ -3,7 +3,7 @@
     python3 -I tools/test-release.py
 
 Git, main, the tags and the commit are real, in clones of this repository; GitHub's releases are a stand-in
-that keeps them in a file. What takes minutes (compilers, Apple, the suites) leaves small files in its place.
+that keeps them in a file. What takes minutes (compilers, Apple, the tests) leaves small files in its place.
 """
 import fcntl
 import json
@@ -120,7 +120,7 @@ class World:
         self.notes.write_text("Something new.\n\n- It is here.\n")
         self.conf = {"home": str(self.home), "public": str(self.public), "build": str(folder / "build"), "place": str(folder / "place"), "gh": str(self.gh), "there": "/usr/bin/false", "here": str(folder / "here.json"),
                      "range": ["/usr/bin/true"], "update-mac": ["/bin/echo", "from {old} to {new}, {how}"], "update-linux": ["/bin/echo", "well"], "computers": ["/bin/echo", "hello"], "own-mac": ["/bin/echo", "{how}: well"],
-                     "linux": ["/bin/echo", "     Running a (b)\ntest result: ok. 5000 passed; 0 failed"], "mac": ["/bin/echo", "     Running a (b)\ntest result: ok. 4800 passed; 0 failed"], "clippy-mac": ["/bin/echo", "    Finished well"]}
+                     "tests": ["/bin/echo", "     Running a (b)\ntest result: ok. 5000 passed; 0 failed"]}
         self.asked = {"version": self.next, "notes": str(self.notes), "trial": None, "until": "everywhere", "stands": {}, "base": None}
         self.said = []
 
@@ -196,14 +196,14 @@ def a_proof_falls(world):
     assert not world.go() and world.told("FELL update-linux") and world.told("it lost a Terminal") and nothing_public(world), world.said
     commit = world.last.commit
     world.conf["update-linux"] = ["/bin/echo", "well"]
-    assert world.go() and world.tag == commit and "update-linux" in world.began() and not {"version", "linux-tests", "list", "linux-package"} & set(world.began()), world.said
+    assert world.go() and world.tag == commit and "update-linux" in world.began() and not {"version", "tests", "list", "linux-package"} & set(world.began()), world.said
 
 
 def a_test_falls(world):
     fell = "     Running a (b)\ntest far::away ... FAILED\ntest result: FAILED. 4999 passed; 1 failed"
-    world.conf["linux"] = ["/bin/echo", fell]
+    world.conf["tests"] = ["/bin/echo", fell]
     assert not world.go() and world.told("fell: far::away") and nothing_public(world), world.said
-    world.conf["linux"] = ["/usr/bin/false"]
+    world.conf["tests"] = ["/usr/bin/false"]
     assert not world.go() and world.told("fell in ") and world.told("far::away") and nothing_public(world), world.said
     assert not world.go(stands={"far::away again": "another name"}) and nothing_public(world)
     assert world.go(stands={"far::away": "it wants a clock that this computer has not"}) and world.tag, world.said
@@ -211,41 +211,11 @@ def a_test_falls(world):
 
 def known_from_below(world):
     """What passed on the commit under the version's is not run again; where the version's changes more, it is."""
-    for part, passed in (("linux", 5001), ("mac", 4801)):
-        place = world.home / "target/parity/passed"
-        place.mkdir(parents=True, exist_ok=True)
-        (place / f"{content(world.home, world.main, part)}-{part}.json").write_text(json.dumps({"part": part, "commit": world.main, "passed": passed, "fell": {}, "stand": {}, "log": "x", "at": "today"}))
-    world.conf["linux"] = world.conf["mac"] = ["/usr/bin/false"]
-    assert world.go(until="proofs") and "5001 passed" in world.last.left("linux-tests") and world.main != world.last.commit and world.there is None, world.said
-
-
-def on_githubs_macs(world, part="mac"):
-    """A suite that GitHub's machines run takes nothing of this Mac, has its login, and what it wrote down itself of a test
-    that fell is kept."""
-    tool, log = world.folder / "tools/suite.py", world.folder / f"{part}.log"
-    tool.parent.mkdir()
-    tool.write_text(f"""import json, os, pathlib, subprocess, sys
-sys.path.insert(0, {str(pathlib.Path(__file__).parent)!r})
-from land import content
-tree, passed = sys.argv[2], pathlib.Path({str(world.home / "target/parity/passed")!r})
-assert os.environ["HOME"] == {str(release.ME)!r}
-passed.mkdir(parents=True, exist_ok=True)
-pathlib.Path({str(log)!r}).write_text("     Running a (b)\\ntest far::away ... FAILED\\ntest result: FAILED. 4800 passed; 1 failed\\n")
-(passed / f"{{content(tree, 'HEAD', {part!r})}}-{part}.json").write_text(json.dumps({{"fell": {{"far::away": "3 of 5 right alone"}}, "log": {str(log)!r}, "run": "https://github.com/x/actions/runs/7"}}))
-print("log: {log}")
-sys.exit(1)
-""")
-    world.conf[part] = [sys.executable, "-I", str(tool), part, "{tree}"]
-    with open(world.conf["place"], "a") as place:
-        fcntl.flock(place, fcntl.LOCK_EX)
-        assert not world.go(until=f"{part}-tests") and world.told("far::away (3 of 5 right alone)"), world.said
-        assert world.go(until=f"{part}-tests", stands={"far::away": "it wants a clock that this computer has not"}), world.said
-    known = json.loads(next((world.home / "target/parity/passed").glob(f"*-{part}.json")).read_text())
-    assert known["run"].endswith("/7") and known["passed"] == 4800 and known["commit"], known
-
-
-def on_githubs_linux_machines(world):
-    on_githubs_macs(world, "linux")
+    place = world.home / "target/parity/passed"
+    place.mkdir(parents=True, exist_ok=True)
+    (place / f"{content(world.home, world.main, 'tests')}-tests.json").write_text(json.dumps({"part": "tests", "commit": world.main, "passed": 5001, "fell": {}, "stand": {}, "log": "x", "at": "today"}))
+    world.conf["tests"] = ["/usr/bin/false"]
+    assert world.go(until="proofs") and "5001 passed" in world.last.left("tests") and world.main != world.last.commit and world.there is None, world.said
 
 
 def a_longer_proof(world):
@@ -325,7 +295,7 @@ def something_is_missing(world):
 
 
 def main():
-    cases = [whole, a_proof_falls, a_test_falls, known_from_below, on_githubs_macs, on_githubs_linux_machines, a_longer_proof, main_moves_before, main_moves_after, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, another_key, the_range_is_not_fit, something_is_missing]
+    cases = [whole, a_proof_falls, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, another_key, the_range_is_not_fit, something_is_missing]
     named = [case for case in cases if case.__name__ in sys.argv[1:]] or cases
     for case in named:
         began = time.time()

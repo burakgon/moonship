@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the commit of a version: its number everywhere, its notes, and the day in docs/survives.md.
+"""Makes the commit of a version: its number everywhere, and its notes.
 
   tools/version.py VERSION NOTES [--iphone N] [--android N] [--day YYYY-MM-DD]
   tools/version.py --check NOTES        the notes alone, held to what the App can show
@@ -10,8 +10,8 @@ draws, are refused before anything is written. The phones keep their number unle
 it may stand still or go up by one. The tree must be clean, and the version the next one:
 0.41.1 after 0.41.0, 0.42.0 after 0.41.7.
 
-The rows of docs/survives.md are tests of the whole suite, which every release runs at this very
-commit. So the page gets the version and the day here, without a run of its own.
+The rows of docs/survives.md keep the version and the day they were last tried with:
+tools/survives.sh --write tries them and writes both.
 """
 import argparse, datetime, pathlib, re, subprocess, sys
 
@@ -117,16 +117,11 @@ def main():
     if not log.startswith(f"{head}## {old} · "):
         raise Refused("CHANGELOG.md does not begin with the version before")
     texts["CHANGELOG.md"] = f"{head}{whole}\n\n{log[len(head):]}"
-    page, places = re.subn(r"\| \d+\.\d+\.\d+ \| \d{4}-\d\d-\d\d \|$", f"| {new} | {asked.day} |", read("docs/survives.md"), flags=re.M)
-    if places < 5:
-        raise Refused(f"docs/survives.md: {places} rows with a version and a day")
-    texts["docs/survives.md"] = page
-
     for path, text in texts.items():
         (ROOT / path).write_text(text, encoding="utf-8")
     git("add", *texts)
     git("commit", "-q", "-m", f"Make it {new}")
-    print(f"{new}: {git('rev-parse', 'HEAD').strip()}; {rows} rows of notes, {places} rows of what survives; "
+    print(f"{new}: {git('rev-parse', 'HEAD').strip()}; {rows} rows of notes; "
           f"iPhone {iphone}, Android {android}")
 
 

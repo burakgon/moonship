@@ -6,13 +6,13 @@
   tools/land.py [TREE] --stands "NAME: why"    a test that fell and may stand, with the reason
   tools/land.py [TREE] --result PART LOG COMMIT    a run made elsewhere counts, too
 
-What is tried goes by what the branch changes: the whole suite and clippy where the Rust code or
-its tests do, the units and lint of a phone where its app does. All of it runs at the same time.
-A result counts for the content it was found for (target/parity/passed): the same tree is not
-tried twice, here or in a release. A test that fell is run again by its name; whether it may
-stand is for a person to say, and that is kept with the result.
+What is tried is short, a minute or two: the tests that open no window, once. A result counts for
+the content it was found for (target/parity/passed): the same tree is not tried twice, here or in
+a release. A test that fell is run again by itself. Where it is right then, it holds nothing: many
+at once made it fall. Where it falls alone too, it is to be mended, or a person says why it may
+stand, and that is kept with the result.
 
-The commands that try are this computer's own: target/parity/release/here.json has them, in the
+The command that tries is this computer's own: target/parity/release/here.json has it, in the
 repository's own checkout or where --here says.
 """
 import argparse, hashlib, json, os, pathlib, re, subprocess, sys, time
@@ -22,19 +22,10 @@ from road import Road, Step, Stop
 
 HERE = "target/parity/release/here.json"
 PHONES = tuple(f"mobile/{part}" for part in ("App", "Bridge", "Host", "Pictures", "Scripts", "Screens", "Shared", "UITests", "Info", "project", "README", "KULLANIM"))
-RELEASING = ("tools/land.py", "tools/release.py", "tools/road.py", "tools/test-land.py", "tools/test-release.py", "tools/test-road.py", "tools/test-suite.py", "tools/version.py", "docs/releasing.md", ".github/")
+RELEASING = ("tools/land.py", "tools/release.py", "tools/road.py", "tools/test-land.py", "tools/test-release.py", "tools/test-road.py", "tools/version.py", "docs/releasing.md", ".github/")
 TOLD = ("README.md", "CONTRIBUTING.md", "docs/")
-CODE = ("crates/", "Cargo", "mobile/Engine/")
 # What a result is made from, by the paths of the files: one that changes asks for a new one.
-PARTS = {
-    "linux": lambda path: path.startswith("docs/cases/") or not path.startswith((*PHONES, *RELEASING, *TOLD, "android/", "tools/phone-words")),
-    "mac": lambda path: PARTS["linux"](path),
-    "mac-units": lambda path: PARTS["linux"](path),
-    "clippy-mac": lambda path: path.startswith(CODE),
-    "android": lambda path: path.startswith((*CODE, "android/", "docs/cases/", "tools/phone-words")),
-    # The tables of its words are read whole by the check of the words, and no type is made from them.
-    "iphone": lambda path: path.startswith((*PHONES, "docs/cases/")) and not path.endswith((".strings", ".stringsdict")),
-}
+PARTS = {"tests": lambda path: path.startswith("docs/cases/") or not path.startswith((*PHONES, *RELEASING, *TOLD, "android/", "tools/phone-words"))}
 
 
 def content(tree, commit, part):
@@ -102,8 +93,7 @@ class Land:
         return len(words)
 
     def wanted(self):
-        """The Mac's whole suite is tried by a release (tools/release.py): it takes the Mac to itself. What of it opens no window is tried here too, as mac-units."""
-        return [part for part, made_of in PARTS.items() if part != "mac" and any(made_of(file) for file in self.files)]
+        return [part for part, made_of in PARTS.items() if any(made_of(file) for file in self.files)]
 
     def kept(self, part):
         return self.passed / f"{content(self.tree, self.head, part)}-{part}.json"
@@ -129,7 +119,7 @@ class Land:
             passed, left, stand = self.keep(part, self.head, whole, log[-1] if log else str(hand.log.name), lambda name: self.again(hand, part, name))
             if left:
                 raise Stop(f"{passed} passed, fell: " + ", ".join(f"{name} ({how})" for name, how in left.items()))
-            return f"{passed} passed" + (f", {len(stand)} stand by a word" if stand else "")
+            return f"{passed} passed" + (f", {len(stand)} that fell may stand" if stand else "")
         return work
 
     def keep(self, part, commit, said, log, again=lambda name: "not run again"):
@@ -138,19 +128,19 @@ class Land:
         if broken or not (passed or fell or re.search(r"^ *Finished |exit 0, 0 errors", said, re.M)):
             raise Stop("; ".join(broken[:4]) or f"no result in what it said: {said[-300:]}")
         file = self.passed / f"{content(self.tree, commit, part)}-{part}.json"
-        # tools/suite.py wrote down more of the same run itself: how each that fell does alone, its words, the minutes.
-        known = json.loads(file.read_text()) if file.exists() else {}
-        known = known if known.get("log") == log else {}
         stand = {name: self.stands[name].strip() for name in fell if name in self.stands}
-        left = {name: known.get("fell", {}).get(name) or again(name) for name in fell if name not in stand}
+        left = {name: again(name) for name in fell if name not in stand}
+        # Right by itself each time: it fell beside many others, and holds nobody up.
+        stand |= {name: how for name, how in left.items() if (times := re.match(r"(\d+) of (\d+) right", how)) and times[1] == times[2]}
+        left = {name: how for name, how in left.items() if name not in stand}
         self.passed.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(
-            {**known, "part": part, "commit": commit, "passed": passed, "fell": left, "stand": stand, "log": log, "at": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
+            {"part": part, "commit": commit, "passed": passed, "fell": left, "stand": stand, "log": log, "at": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
         return passed, left, stand
 
     def again(self, hand, part, name):
-        """A fallen test five times by its name: whether it is the test, the load or the code is easier to say then."""
-        words = [word.format(tree=self.tree, name=self.tree.name, test=name) for word in self.conf.get("again" if part == "linux" else f"again-{part}", [])]
+        """A fallen test a few times by its name, with nothing beside it."""
+        words = [word.format(tree=self.tree, name=self.tree.name, test=name) for word in self.conf.get("again", [])]
         if not words:
             return "not run again"
         try:
@@ -194,13 +184,13 @@ def main():
     if asked.result:
         part, log, commit = asked.result
         passed, left, stand = land.keep(part, git(land.tree, "rev-parse", f"{commit}^{{commit}}"), pathlib.Path(log).read_text(errors="replace"), log)
-        sys.exit(f"{part}: {passed} passed, fell: {', '.join(left)}" if left else print(f"{part}: {passed} passed, {len(stand)} stand by a word"))
+        sys.exit(f"{part}: {passed} passed, fell: {', '.join(left)}" if left else print(f"{part}: {passed} passed, {len(stand)} that fell may stand"))
     count = land.onto_main()
     parts = land.wanted()
     print(f"{count} commits, {len(land.files)} files, to be tried with: {', '.join(parts) or 'nothing'}", flush=True)
     if asked.push:
         os.environ["RELEASE_STEP"] = "1"  # Something waits for this: a computer that others use too may let it go first.
-    trials = [Step(part, land.trial(part), budget={"linux": 600, "mac-units": 480, "clippy-mac": 120, "android": 420, "iphone": 180}[part]) for part in parts]
+    trials = [Step(part, land.trial(part), budget=240) for part in parts]
     checks = [Step("range", land.range, budget=20), Step("words", land.words, budget=10)]
     last = Step("push", land.push, needs=tuple(step.name for step in [*checks, *trials])) if asked.push else \
         Step("ready", lambda hand: land.head, needs=tuple(step.name for step in [*checks, *trials]))

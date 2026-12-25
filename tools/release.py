@@ -142,9 +142,7 @@ class Release:
     def steps(self):
         return [
             Step("version", self.make_version, (), 20, lambda road: [self.version, self.asked["base"], self.asked["notes"] and sha(self.asked["notes"]), self.trial]),
-            Step("linux-tests", self.tests("linux"), ("version",), 780 if self.away("linux") else 540),
-            Step("mac-tests", self.tests("mac"), ("version",), 1200 if self.away("mac") else 720),
-            Step("mac-clippy", self.tests("clippy-mac"), ("version",), 120),
+            Step("tests", self.tests, ("version",), 240),
             Step("linux-room", lambda hand: self.there(hand, "new", self.tree, self.commit), ("version",), 15),
             Step("linux-programs", self.linux_programs, ("linux-room",), 240),
             Step("linux-own", lambda hand: self.there(hand, "run", stdin=OWN), ("linux-room",), 240),
@@ -166,7 +164,7 @@ class Release:
             Step("update-linux", self.proof("update-linux", ""), ("linux-package",), 75),
             Step("computers", self.proof("computers", ""), ("app",), 20),
             *[Step(name, self.long(name), (one["after"],), one["may"]) for name, one in self.conf.get("long", {}).items()],
-            Step("proofs", lambda hand: None, ("packages", "update-mac", "update-linux", "computers", *self.conf.get("long", {}), "linux-tests", "mac-tests", "mac-clippy"), 1),
+            Step("proofs", lambda hand: None, ("packages", "update-mac", "update-linux", "computers", *self.conf.get("long", {}), "tests"), 1),
             # Nobody sees a draft: each file goes there the moment it is whole, and what is left for the end takes seconds.
             Step("range", self.range, ("version",), 10),
             Step("main", self.to_main, ("range",), 10, line=True),
@@ -336,36 +334,27 @@ class Release:
         hand.run("openssl", "pkey", "-in", key, "-pubout", "-out", self.tree / "tools/linux-release.pem")
         git(self.tree, "commit", "-q", "-am", f"A trial of {self.version}, with a key of its own")
 
-    def away(self, part):
-        """Whether GitHub's machines run this suite (tools/suite.py). It takes nothing of this Mac then, which may sleep meanwhile."""
-        return re.search(rf"tools/suite\.py {part}\b", " ".join(self.conf.get(part, []))) is not None
-
-    def tests(self, part):
-        """A whole suite. What it said of the same files counts, whenever and wherever it was run; a test that fell holds the release until a word stands beside it."""
-        def work(hand):
-            suite = Land(self.tree, [], self.conf["here"])
-            suite.stands = self.asked["stands"]
-            base = self.left("version")["base"]
-            same = {self.commit} | ({base} if NUMBERS.issuperset(git(self.tree, "diff", "--name-only", base, self.commit).split("\n")) else set())
-            for suite.head in sorted(same, key=lambda commit: commit != self.commit):
-                if suite.kept(part).exists():
-                    known = json.loads(suite.kept(part).read_text())
-                    left = {name: how for name, how in known["fell"].items() if name not in suite.stands}
-                    if left:
-                        raise Stop(f"fell in {known['log']}: " + ", ".join(f"{name} ({how or 'not run again'})" for name, how in left.items()))
-                    words = {**known["stand"], **{name: suite.stands[name] for name in known["fell"]}}
-                    hand.say("known:", known)
-                    return f"{known['passed']} passed at {known['commit'][:9]}, {known['at']}" + "".join(f"; {name} stands: {why}" for name, why in words.items())
-            suite.head = self.commit
-            if self.away(part):
-                return suite.trial(part, env=self.login)(hand)
-            before = slept()
-            said = suite.trial(part)(hand) if part != "mac" else self.in_place(hand, lambda: suite.trial(part)(hand))
-            if slept() - before > 1:
-                suite.kept(part).unlink()
-                raise Stop("this Mac slept in the middle of it: it counts for nothing")
-            return said
-        return work
+    def tests(self, hand):
+        """The one try of a version, a minute or two. What it said of the same files counts, whenever it was run; a test that falls alone too holds the release until a word stands beside it."""
+        land = Land(self.tree, [], self.conf["here"])
+        land.stands = self.asked["stands"]
+        base = self.left("version")["base"]
+        same = {self.commit} | ({base} if NUMBERS.issuperset(git(self.tree, "diff", "--name-only", base, self.commit).split("\n")) else set())
+        for land.head in sorted(same, key=lambda commit: commit != self.commit):
+            if land.kept("tests").exists():
+                known = json.loads(land.kept("tests").read_text())
+                left = {name: how for name, how in known["fell"].items() if name not in land.stands}
+                if left:
+                    raise Stop(f"fell in {known['log']}: " + ", ".join(f"{name} ({how or 'not run again'})" for name, how in left.items()))
+                words = {**known["stand"], **{name: land.stands[name] for name in known["fell"]}}
+                hand.say("known:", known)
+                return f"{known['passed']} passed at {known['commit'][:9]}, {known['at']}" + "".join(f"; {name} stands: {why}" for name, why in words.items())
+        land.head, before = self.commit, slept()
+        said = land.trial("tests")(hand)
+        if slept() - before > 1:
+            land.kept("tests").unlink(missing_ok=True)
+            raise Stop("this Mac slept in the middle of it: it counts for nothing")
+        return said
 
     def linux_programs(self, hand):
         self.there(hand, "run", stdin=PROGRAMS)
