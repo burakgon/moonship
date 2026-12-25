@@ -94,6 +94,29 @@ pub(crate) fn git_in(at: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8(done.stdout).unwrap()
 }
 
+/// Holds every Git that looks for new files in a folder, as one with a great
+/// many does: its `.gitignore` is a pipe, which nobody opens to read before
+/// somebody writes to it.
+pub(crate) struct Held {
+    within: PathBuf,
+    beside: PathBuf,
+}
+
+impl Held {
+    pub(crate) fn of(folder: &std::path::Path) -> Self {
+        let held = Self { within: folder.join(".gitignore"), beside: folder.with_file_name("held") };
+        assert!(Command::new("mkfifo").arg(&held.within).status().unwrap().success());
+        held
+    }
+
+    /// Lets them go on, and those that come later find no pipe. It is let go
+    /// as long as what this gives lives.
+    pub(crate) fn goes_on(self) -> std::fs::File {
+        std::fs::rename(&self.within, &self.beside).unwrap();
+        std::fs::File::options().read(true).write(true).open(&self.beside).unwrap()
+    }
+}
+
 /// A repository in `at` with a commit, and its whole path.
 pub(crate) fn repository(at: &std::path::Path) -> PathBuf {
     std::fs::create_dir_all(at).unwrap();
@@ -283,6 +306,14 @@ impl Client {
             lines.push(client.lines.recv_timeout(PATIENCE).ok()?.trim_end().to_owned());
         }
         Some(lines)
+    }
+
+    /// Sends `text` now, and waits until the chat says of it that it is
+    /// `state`.
+    fn sends(&mut self, text: &str, state: &str) {
+        let lines = self.ask_lines(&format!(r#"{{"do":"send","text":{text:?},"when":"now"}}"#));
+        let id = lines.last().and_then(|answer| field(answer, "id")).unwrap_or_else(|| panic!("not sent: {lines:?}"));
+        self.told(&lines, |line| item(line, &id).is_some_and(|item| item.contains(&format!(r#""state":"{state}""#))));
     }
 
     /// A request with a key of its own, and its answer.

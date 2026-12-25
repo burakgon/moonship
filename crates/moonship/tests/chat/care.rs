@@ -275,6 +275,65 @@ fn once_quiet_after_an_update_the_program_renews_itself_in_place_from_its_journa
     drop(client);
 }
 
+/// A message goes once its files are kept, which takes a moment, or up to five
+/// seconds where Git is slow. Meanwhile an updated program does not begin
+/// anew, though the chat was quiet long enough, nor is its Terminal shown: the
+/// message would reach no agent, or a second one beside the Terminal's own.
+#[test]
+fn a_message_whose_files_are_being_kept_goes_to_its_agent_before_anything_takes_the_chat_over() {
+    let ms = stand_in();
+    let folder = repository(&ms.dir.join("folder"));
+    ms.fetch_update();
+    let (id, mut client) = chat_with(&ms, &[("MOONSHIP_CHAT_QUIET_MS", "1500")]);
+    send(&mut client, "before the update");
+    quiet(&mut client);
+    let epoch = epoch_of(&ms, &id).unwrap();
+    let held = Held::of(&folder);
+    client.sends("on its way", "sending");
+    ms.install_update();
+    let refused = client.ask(r#"{"do":"form","form":"terminal"}"#);
+    assert!(refused.contains(r#""error":"It works now: stop it first.""#), "{refused}");
+    // Longer than it rests, and shorter than a message waits for its files:
+    // it must not begin anew meanwhile.
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(!log(&ms).contains("turn on its way"), "{}", log(&ms));
+    let _on = held.goes_on();
+    let said = client.until(|l| l.contains("You said: on its way")).join("\n");
+    assert!(!said.contains("unsure"), "{said}");
+    // And then it does.
+    assert!(comes(|| epoch_of(&ms, &id).is_some_and(|now| now != epoch)), "it goes on as the old one");
+    let (_, there) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let there = there.join("\n");
+    assert!(there.contains("You said: on its way") && !there.contains("unsure"), "{there}");
+    assert_eq!(log_count(&ms, "turn on its way"), 1);
+}
+
+/// What was sent while the chat was shown as its Terminal goes as the chat is
+/// back, and an update that came meanwhile takes the chat over after that.
+#[test]
+fn a_message_that_waited_for_the_terminal_to_be_left_goes_before_an_update_takes_the_chat_over() {
+    let ms = stand_in();
+    repository(&ms.dir.join("folder"));
+    ms.fetch_update();
+    let (id, mut client) = chat_with(&ms, &[]);
+    send(&mut client, "first");
+    quiet(&mut client);
+    let form = |client: &mut Client, form: &str| assert!(client.ask(&format!(r#"{{"do":"form","form":"{form}"}}"#)).contains(r#""ok":true"#));
+    form(&mut client, "terminal");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    client.sends("meanwhile", "waiting");
+    ms.install_update();
+    form(&mut client, "chat");
+    let said = client.until(|l| l.contains("You said: meanwhile")).join("\n");
+    assert!(!said.contains("unsure"), "{said}");
+}
+
+/// Which program tells the chat in Terminal `id`: another word for one that
+/// began anew. None while it leaves.
+fn epoch_of(ms: &Moonship, id: &str) -> Option<String> {
+    field(Client::greets(ms, id, r#"{"hello":1,"app":"test","last":0}"#)?.first()?, "epoch")
+}
+
 #[test]
 fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
     let ms = stand_in();

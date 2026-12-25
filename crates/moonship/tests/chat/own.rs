@@ -504,6 +504,29 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
 }
 
+/// Codex works on while its Terminal is shown, but a message whose files are
+/// being kept has not reached it, and may be the one that begins its
+/// conversation: the Terminal waits for that.
+#[test]
+fn its_terminal_waits_for_a_message_whose_files_are_being_kept() {
+    let ms = agents();
+    stand_in(&ms);
+    let folder = repository(&ms.dir.join("folder"));
+    std::fs::create_dir_all(ms.dir.join("home/.codex")).unwrap();
+    std::fs::write(ms.dir.join("home/.codex/config.toml"), format!("[projects.{folder:?}]\ntrust_level = \"trusted\"\n")).unwrap();
+    let (id, mut client, first) = chat(&ms, &[]);
+    state(&mut client, &first, r#""shown":"GPT-6.3-Astra""#);
+    let held = Held::of(&folder);
+    client.sends("on its way", "sending");
+    let form = r#"{"do":"form","form":"terminal"}"#;
+    let refused = client.ask(form);
+    assert!(refused.contains(r#""error":"A moment: the files are being kept for the message before it.""#), "{refused}");
+    let _on = held.goes_on();
+    assert!(turn(&mut client, "done").contains("You said: on its way"));
+    assert!(client.ask(form).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {}", thread(&ms)))));
+}
+
 /// Its Terminal is left again before Codex told anything there. It held the
 /// chat's own conversation, and the chat says no more of it, unless somebody
 /// typed there, who may have begun another.

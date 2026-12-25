@@ -483,8 +483,12 @@ impl Host {
         if self.front.is_some() {
             return Ok(());
         }
-        if self.talk.working() && !self.driver.keeps() {
+        // One on its way would go to an agent beside the Terminal's own.
+        if (self.talk.working() || self.talk.on_its_way()) && !self.driver.keeps() {
             return Err("It works now: stop it first.".into());
+        }
+        if self.talk.on_its_way() {
+            return Err(crate::chat::talk::KEEPING.into());
         }
         if self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() || self.holding.is_some() {
             return Err("It changes form now: a moment.".into());
@@ -621,8 +625,12 @@ impl Host {
     }
 
     /// Quiet, and the app was updated meanwhile: the program goes on as the
-    /// new one, in place, from the journal.
+    /// new one, in place, from the journal. Not while a message goes to the
+    /// agent, or waited and goes now: once it is quiet again.
     fn replace_if_updated(&mut self) {
+        if self.quiet_since.is_none() {
+            return;
+        }
         let Some((path, id)) = self.exe.as_ref().filter(|_| !self.driver.follows()) else { return };
         if identity(path).is_none_or(|now| now == *id) {
             return;
@@ -744,8 +752,11 @@ impl Host {
         let name = self.talk.head.str("name").unwrap_or_default().to_owned();
         self.show.title(self.talk.title().unwrap_or(&name));
         let working = self.talk.working();
-        // A card that waits keeps the agent: it is asked of a person.
-        if working || self.driver.busy() || !self.talk.asks().is_empty() {
+        // A card that waits keeps the agent: it is asked of a person. So does
+        // a message that goes next, once its files are kept: the agent would
+        // end just before it comes, and in a program that begins anew it
+        // would stay behind.
+        if working || self.talk.one_goes() || self.driver.busy() || !self.talk.asks().is_empty() {
             self.quiet_since = None;
             self.rested = false;
         } else if self.quiet_since.is_none() {

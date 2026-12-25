@@ -27,6 +27,10 @@ pub use there::STAYED;
 mod times;
 mod unplanned;
 
+/// Why something else waits for a message whose files are being kept: a
+/// moment, as a rule.
+pub const KEEPING: &str = "A moment: the files are being kept for the message before it.";
+
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
 /// After a stop is asked, how long before `can` offers a hard one.
@@ -726,6 +730,18 @@ impl Talk {
     /// Whether a turn runs.
     pub fn working(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// Whether a message was given and goes to the agent as soon as its files
+    /// are kept: it is none of those that wait any more.
+    pub fn on_its_way(&self) -> bool {
+        self.gated.is_some()
+    }
+
+    /// Whether one goes next: such a one, or the first of those that wait,
+    /// with nothing before it but its files and the last agent's end.
+    pub fn one_goes(&self) -> bool {
+        self.on_its_way() || self.due().is_some()
     }
 
     /// The turn that runs, by its id.
@@ -2636,7 +2652,7 @@ impl Talk {
         }
         // Another goes once its files are kept, in a moment.
         if self.gated.is_some() {
-            return Err("A moment: the files are being kept for the message before it.".into());
+            return Err(KEEPING.into());
         }
         if self.running.is_none() && driver.asleep() {
             self.goes_past(&mut item);
