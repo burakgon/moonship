@@ -186,6 +186,8 @@ def check_first_pages(ask, run, url):
                 for name, folder in (("default", "Default"), ("work", "Work-1"), ("home", "Home-2"))]
     ask("page elsewhere profiles " + json.dumps({"profiles": profiles, "default": "default", "terminals": {}, "gone": []}))
     opened = [ask(f"page elsewhere open-in {name} 0 {url}") for name in ("work", "home")]
+    # No window of Moonship told of these: an agent has them from the list.
+    assert {int(page) for page in opened} <= {p["page"] for p in run("list")}
     for page in opened:
         run("close", page)
     ask("page elsewhere close")
