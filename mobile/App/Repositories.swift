@@ -698,8 +698,17 @@ final class Repositories {
 
     // MARK: The row as a whole
 
-    /// The one that asks or tells something over the page, whichever is chosen.
-    var asking: ChangesBook? { all.lazy.compactMap { [self] in book($0.id.key) }.first { $0.asks } }
+    /// The one that asks or tells something over the page. What stands there
+    /// stays until it is answered or put away, whatever another one asks and
+    /// whichever is chosen by then: a person may be writing in it. After it
+    /// comes what the chosen one has to ask, then the others.
+    var asking: ChangesBook? {
+        let keys = all.map(\.id.key)
+        let first = [front, chosen].compactMap(\.self).filter(keys.contains)
+        front = (first + keys).first { book($0)?.asks == true }
+        return front.flatMap { book($0) }
+    }
+    @ObservationIgnored private var front: Data?
 
     /// One of them has a pull request: the page keeps a row for it.
     var haveRequest: Bool { all.contains { looks[$0.id.key]?.pull != nil } }

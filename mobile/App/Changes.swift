@@ -43,7 +43,7 @@ struct ChangesView: View {
             book.refresh(github: true)
             await book.settled()
         }
-        .modifier(asking(several?.asking ?? book))
+        .modifier(AskingInTurn(next: several?.asking ?? book) { route(.refusal, of: $0) })
         .navigationDestination(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } })) {
             if let file { ProjectPicker(host: host, terminal: file.terminal, initial: file) }
         }
@@ -132,11 +132,6 @@ struct ChangesView: View {
             }
         }
         .handsWords($handing, host: host, terminal: terminal) { book.say($0) }
-    }
-
-    /// What `book` asks and tells, over the page.
-    private func asking(_ book: ChangesBook) -> ChangesAsking {
-        ChangesAsking(book: book, output: route(.refusal, of: book))
     }
 
     /// A page of the workspace, about the repository of `book` where it has several.
@@ -1017,11 +1012,41 @@ private struct ChangesMenu: View, Equatable {
     }
 }
 
+/// What the repositories of a page ask over it, one after another. The next
+/// one's comes once nothing of the last is in sight: the system puts away
+/// what is asked in the place of a question on its way out, unseen, and a
+/// form there would turn into the next one under the finger that sent it.
+private struct AskingInTurn: ViewModifier {
+    /// The one whose turn it is.
+    let next: ChangesBook
+    let output: (ChangesBook) -> WorkRoute
+    /// The one that has it, as long as anything of it is in sight.
+    @State private var front: ChangesBook?
+    /// Its form is.
+    @State private var form = false
+
+    func body(content: Content) -> some View {
+        let book = front ?? next
+        content
+            .modifier(ChangesAsking(book: book, output: output(book), form: $form))
+            .task(id: ObjectIdentifier(next)) {
+                if front != nil, front !== next {
+                    repeat {
+                        guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+                    } while form || UIApplication.shared.isAsking
+                }
+                front = next
+            }
+    }
+}
+
 /// What Changes asks over itself: a question before a step, what was
 /// refused, and the pull request's form.
 private struct ChangesAsking: ViewModifier {
     @Bindable var book: ChangesBook
     let output: WorkRoute
+    /// The form stands over the page, or is on its way out.
+    @Binding var form: Bool
     @PageStack private var stack
 
     func body(content: Content) -> some View {
@@ -1061,11 +1086,12 @@ private struct ChangesAsking: ViewModifier {
                 let words = ChatWords.sentences(book.issue ?? "")
                 Text(verbatim: book.name.map { RepositoryWords.of($0, words) } ?? words)
             }
-            .sheet(isPresented: $book.proposing) {
+            .sheet(isPresented: $book.proposing, onDismiss: { form = false }) {
                 if let draft = Binding($book.proposal) {
                     NavigationStack {
                         PullRequestForm(draft: draft, ready: book.ready && book.step == nil) { book.openPullRequest() }
                     }
+                    .onAppear { form = true }
                 }
             }
     }

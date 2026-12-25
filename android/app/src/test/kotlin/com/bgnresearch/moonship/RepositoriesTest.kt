@@ -531,6 +531,96 @@ class RepositoriesTest {
         assertEquals(Say.theirs("Brought 1 file back.") to null, server.result to server.stash)
     }
 
+    /** The form of the second one's pull request is written in as that of the first comes, after its commit and its push. */
+    @Test fun aFormThatIsWrittenStaysUntilItIsPutAway() = withRepositories("beside", 1, change = {
+        it[0].files = listOf("a.rs" to true)
+        it[0].look.remove("pull")
+        it[1].look.remove("pull")
+    }) {
+        open()
+        val (web, server) = changes("web") to changes("server")
+        web.write(ChangesBook.After.Open)
+        until { web.step == null }
+        web.message.type("Fix")
+        holds += "push web"
+        web.commit()
+        until { asked("push").isNotEmpty() }
+        several.press(server.id)
+        until { chosen == "server" && server.ship != null }
+        server.propose()
+        until { server.proposing && server.step == null }
+        assertSame(server, several.asking)
+        checkNotNull(server.proposal).title.setTextAndPlaceCursorAtEnd("Keep the login")
+        answerAll()
+        until { web.proposing && web.step == null }
+        assertSame(server, several.asking)
+        // Nor does it go where the other one is chosen by then, and has more to say.
+        several.turn(web.id)
+        web.issue = listOf(Say.theirs("The connection was lost."))
+        assertSame(server, several.asking)
+        assertEquals("Keep the login", server.proposal?.title?.text.toString())
+        // What the other one asks comes once it is away.
+        server.proposing = false
+        assertSame(web, several.asking)
+        web.issue = null
+        web.proposing = false
+        assertNull(several.asking)
+    }
+
+    /** Where nothing stands over the page yet, the chosen one asks first. */
+    @Test fun theChosenOneAsksFirst() = withRepositories("beside", 1) {
+        open()
+        several.turn(id("server"))
+        for (name in listOf("web", "server")) changes(name).issue = listOf(Say.theirs("The connection was lost."))
+        assertSame(changes("server"), several.asking)
+        changes("server").issue = null
+        assertSame(changes("web"), several.asking)
+    }
+
+    /** A pull request is opened from its form though its person went on to another repository since: that one is chosen, and says what came of it. */
+    @Test fun whatComesOfAFormIsSaidInItsRepository() = withRepositories("beside", 1, change = { it[1].look.remove("pull") }) {
+        open()
+        val server = changes("server")
+        several.turn(server.id)
+        until { server.ship != null && server.step == null }
+        server.propose()
+        several.turn(id("web"))
+        until { server.proposing && server.step == null }
+        // Out of reach it stays, and nothing else is chosen.
+        ready = false
+        server.openPull()
+        assertTrue(server.proposing && chosen == "web")
+        ready = true
+        server.openPull()
+        assertTrue(!server.proposing && chosen == "server")
+        until { server.step == null }
+        assertEquals(listOf("open server: Change server"), did)
+        assertEquals("Opened #9." to "#9 açıldı.", says(footLine(server, typing = false, several)))
+    }
+
+    /** The field of one alone, asked for before its person went on, does not put away the one for all while somebody writes in that. */
+    @Test fun aFieldThatComesLateTakesNoOtherOnesPlace() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to true) }) {
+        open()
+        val server = changes("server")
+        several.turn(server.id)
+        until { several.takes(server.id) && server.ship != null }
+        holds += "commit server"
+        server.write()
+        several.turn(id("web"))
+        idle("web")
+        several.write(checkNotNull(several.together(push = false)))
+        several.message.type("Both")
+        answerAll()
+        until { server.step == null }
+        assertEquals(listOf("web", "server") to null, several.field?.names to server.field)
+        assertEquals("Both", several.message.text)
+        // Where nobody writes for all of them it opens as before.
+        several.stopWriting()
+        server.write()
+        until { server.step == null }
+        assertEquals(Writing.Commit, server.field)
+    }
+
     /** One that cannot be read is not left out without a word: it goes no further than there, and the message waits. */
     @Test fun oneThatCannotBeReadStopsACommitInAll() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
         val answer = checkNotNull(answers["ship"])

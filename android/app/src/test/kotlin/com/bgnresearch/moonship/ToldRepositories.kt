@@ -99,6 +99,7 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
         answer("unstage-all") { one, _ -> stage(one, one.files.map { it.first }, false) }
         answer("commit", ::commit)
         answer("push", ::push)
+        answer("pr", ::request)
     }
 
     override fun wordsOf(workspace: String) = written.getOrPut(workspace) { WorkWords() }
@@ -187,6 +188,17 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
         one.ahead = 0
         did += "push ${one.name}"
         return """{"version":1,"message":"Pushed."}"""
+    }
+
+    /** The form of a pull request with its proposed words, and one that is opened. */
+    private fun request(one: Repository, words: List<String>): String {
+        if (words.size < 3) return """{"version":1,"key":"$KEY","repo":"acme/${one.name}","branch":"${one.branch}","head":"1","target":"${one.branch}","base":"main",
+            "title":"Change ${one.name}","body":"","draft":false}"""
+        refuses.remove(one.name)?.let { return it }
+        did += "open ${one.name}: ${words[4]}"
+        val pull = JSONObject("""{"number":9,"state":"open","checks":"none","url":"https://github.com/acme/${one.name}/pull/9"}""")
+        one.look.put("pull", pull)
+        return JSONObject().put("version", 1).put("created", true).put("pr", JSONObject(pull.toString()).put("title", words[4]).put("base", "main")).toString()
     }
 
     private companion object {

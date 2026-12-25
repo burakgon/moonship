@@ -419,8 +419,10 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         }
     }
 
-    /** The field takes the main action's place, and the keyboard. That of one message to several is put away for it. */
+    /** The field takes the main action's place, and the keyboard. That of one message to several is put away for it, but not by one that comes late, when
+     * another is chosen: somebody writes in it. */
     fun begin(what: Writing) {
+        if (several?.let { it.chosen != id && it.field != null } == true) return
         several?.stopWriting()
         (if (what == Writing.Commit) message else amended).choose()
         writing = what
@@ -661,6 +663,8 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
                 desk.look(item.id, github = true, again = true)
             }
         }
+        // Another may be chosen since it was asked for: what comes of it is said in this one.
+        if (!proposing) several?.turn(id)
     }
 
     // The steps beside the main one.

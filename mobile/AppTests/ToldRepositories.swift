@@ -124,6 +124,7 @@ enum Told {
             "unstage": { [unowned self] in answer($0) { stage($0, $1, false) } },
             "commit": { [unowned self] in answer($0) { commit($0, $1) } },
             "push": { [unowned self] in answer($0) { push($0, $1) } },
+            "pr": { [unowned self] in answer($0) { request($0, $1) } },
         ])
         host.selected = 1
         // Files: a name of its own in each, and one that all of them have.
@@ -277,5 +278,27 @@ enum Told {
         repositories[at].ahead = 0
         did.append("push \(one.name)")
         return #"{"version":1,"message":"Pushed."}"#
+    }
+
+    /// The form of a pull request with its proposed words, and one that is
+    /// opened.
+    private func request(_ at: Int, _ words: [String]) -> String {
+        let one = repositories[at]
+        guard words.count > 3 else {
+            return Told.text([
+                "version": 1, "key": ScriptedComputer.key, "repo": "acme/" + one.name, "branch": one.branch,
+                "head": "1", "target": one.branch, "base": "main", "title": "Change \(one.name)", "body": "",
+                "draft": false,
+            ])
+        }
+        if let why = refuses.removeValue(forKey: one.name) { return why }
+        did.append("open \(one.name): \(words[4])")
+        let pull: [String: Any] = [
+            "number": 9, "state": "open", "checks": "none", "url": "https://github.com/acme/\(one.name)/pull/9",
+        ]
+        repositories[at].look["pull"] = pull
+        return Told.text([
+            "version": 1, "created": true, "pr": pull.merging(["title": words[4], "base": "main"]) { $1 },
+        ])
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -273,7 +274,8 @@ internal fun ChangesScreen(fleet: Fleet, page: ChangesPage, aside: Boolean = fal
             MainAction(t(R.string.changes_commit_staged), tag = "review-commit", busy = page.busy, enabled = book.ready) { page.commitStaged(fleet) }
         })) { step, of -> page.take(fleet, step, of, context::openOut) }
     }
-    ChangesAsking(fleet, page, several?.asking ?: book)
+    // One comes after another: each has a sheet of its own, that comes up for it.
+    (several?.asking ?: book).let { key(it) { ChangesAsking(fleet, page, it) } }
     if (choosing && reading != null) NameAlert(t(R.string.review_folder), reading.folder, t(R.string.review_folder), { reading.choose(it, book) }, { choosing = false },
         "changes-folder", confirm = t(R.string.open))
 }

@@ -653,8 +653,15 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     // The row as a whole.
 
-    /** The one that asks or tells something over the page, whichever is chosen. */
-    val asking: ChangesBook? get() = all.firstNotNullOfOrNull { one -> desk.book(one.id).takeIf { it.asks } }
+    /** The one that asks or tells something over the page. What stands there stays until it is answered or put away, whatever another one asks and whichever is
+     * chosen by then: a person may be writing in it. After it comes what the chosen one has to ask, then the others. */
+    val asking: ChangesBook?
+        get() {
+            val ids = all.map { it.id }
+            front = (listOfNotNull(front, chosen).filter { it in ids } + ids).firstOrNull { desk.book(it).asks }
+            return front?.let(desk::book)
+        }
+    private var front: String? = null
 
     /** One of them has a pull request: the page keeps a row for it. */
     val haveRequest: Boolean get() = all.any { looks[it.id]?.pull != null }

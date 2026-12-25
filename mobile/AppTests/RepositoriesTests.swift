@@ -633,6 +633,100 @@ import Testing
         #expect(server.result == "Brought 1 file back." && server.stash == nil)
     }
 
+    /// The form of the second one's pull request is written in as that of the
+    /// first comes, and something goes wrong there.
+    @Test func aFormThatIsWrittenStaysUntilItIsPutAway() async throws {
+        let there = try await ToldRepositories("beside", row: 1) { all in
+            for at in all.indices { (all[at].files, all[at].look["pull"]) = ([], nil) }
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server) = (there.book("web"), there.book("server"))
+        there.holds = ["pr web"]
+        web.propose()
+        try await there.computer.until { !there.computer.asked("pr").isEmpty }
+        several.press(server.key)
+        server.propose()
+        try await there.computer.until { server.proposing && server.step == nil }
+        #expect(several.asking === server)
+        server.proposal?.title = "Keep the login"
+        there.release()
+        try await there.computer.until { web.proposing && web.step == nil }
+        #expect(several.asking === server)
+        // Nor does it go where the other one is chosen by then, and has more
+        // to say.
+        several.turn(to: web.key)
+        web.issue = "The connection was lost."
+        #expect(several.asking === server && server.proposal?.title == "Keep the login")
+        // What the other one asks comes once it is away.
+        server.proposing = false
+        #expect(several.asking === web)
+        web.issue = nil
+        web.proposing = false
+        #expect(several.asking == nil)
+    }
+
+    /// Where nothing stands over the page yet, the chosen one asks first.
+    @Test func theChosenOneAsksFirst() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server) = (there.book("web"), there.book("server"))
+        several.turn(to: server.key)
+        for book in [web, server] { book.issue = "The connection was lost." }
+        #expect(several.asking === server)
+        server.issue = nil
+        #expect(several.asking === web)
+    }
+
+    /// A pull request is opened from its form though its person went on to
+    /// another repository since: that one is chosen, and says what came of it.
+    @Test func whatComesOfAFormIsSaidInItsRepository() async throws {
+        let there = try await ToldRepositories("beside", row: 1) { $0[1].look["pull"] = nil }
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server) = (there.key("web"), there.book("server"))
+        several.turn(to: server.key)
+        try await there.computer.until { server.ship != nil && server.step == nil }
+        server.propose()
+        several.turn(to: web)
+        try await there.computer.until { server.proposing && server.step == nil }
+        // Out of reach it stays, and nothing else is chosen.
+        there.host.state = .suspended
+        server.openPullRequest()
+        #expect(server.proposing && several.chosen == web)
+        there.host.state = .online
+        server.openPullRequest()
+        #expect(!server.proposing && several.chosen == server.key)
+        await server.ended()
+        #expect(there.did == ["open server: Change server"])
+        #expect(either("Opened #9.", "#9 açıldı.").contains(server.result ?? ""))
+    }
+
+    /// The field of one alone, asked for before its person went on, does not
+    /// put away the one for all while somebody writes in that.
+    @Test func aFieldThatComesLateTakesNoOtherOnesPlace() async throws {
+        let there = try await ToldRepositories("beside", row: 1) { $0[1].files = [("db.rs", true)] }
+        defer { there.stop() }
+        let several = try await there.open()
+        let server = there.book("server")
+        several.turn(to: server.key)
+        try await there.computer.until { several.takes(server.key) && server.ship != nil }
+        there.holds = ["commit server"]
+        server.write()
+        several.turn(to: there.key("web"))
+        several.write(try #require(several.together(push: false)))
+        several.message = CommitWords(text: "Both", proposed: "")
+        there.release()
+        await server.ended()
+        #expect(several.field?.names == ["web", "server"] && server.field == nil && several.message.text == "Both")
+        // Where nobody writes for all of them it opens as before.
+        several.stopWriting()
+        server.write()
+        await server.ended()
+        #expect(server.field == .commit)
+    }
+
     /// One that cannot be read is not left out without a word: it goes no
     /// further than there, and the message waits.
     @Test func oneThatCannotBeReadStopsACommitInAll() async throws {

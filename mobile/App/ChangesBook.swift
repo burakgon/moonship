@@ -519,8 +519,10 @@ final class ChangesBook {
     }
 
     /// The field takes the main action's place, and the keyboard. That of one
-    /// message to several is put away for it.
+    /// message to several is put away for it, but not by one that comes late,
+    /// when another is chosen: somebody writes in it.
     func begin(_ what: Writing) {
+        if let several, several.chosen != key, several.field != nil { return }
         several?.stopWriting()
         writing = what
         focusRequests += 1
@@ -836,6 +838,9 @@ final class ChangesBook {
             let branch = draft.preview.branch
             if words.requests[branch] == draft.words { words.requests[branch] = nil }
         }
+        // Another may be chosen since it was asked for: what comes of it is
+        // said in this one.
+        if !proposing { several?.turn(to: key) }
     }
 
     // MARK: The steps beside the main one

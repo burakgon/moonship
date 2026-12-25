@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Shipping
 import com.bgnresearch.moonship.kit.CardNote
 import com.bgnresearch.moonship.kit.MakeSheet
+import com.bgnresearch.moonship.kit.Settled
 import com.bgnresearch.moonship.kit.SheetCard
 import com.bgnresearch.moonship.kit.SwitchRow
 import com.bgnresearch.moonship.kit.WordsRow
@@ -25,7 +26,10 @@ internal fun PullSheet(book: ChangesBook, draft: PullDraft) {
     val name = draft.title.text.trim().toString()
     val words = draft.text.text.toString()
     val whole = Shipping.validTitle(name) && Shipping.validText(words)
-    MakeSheet(t(R.string.changes_pull_form), t(R.string.open), { book.openPull() }, { book.proposing = false }, "pull", ready = whole && book.ready && book.step == null) {
+    // That of another repository may come up as one is sent, under the same finger.
+    val settled = remember(draft) { Settled() }
+    MakeSheet(t(R.string.changes_pull_form), t(R.string.open), { if (settled.now) book.openPull() }, { book.proposing = false }, "pull",
+        ready = whole && book.ready && book.step == null) {
         if (first) WrittenAtOnce(title)
         SheetCard(apart = 8.dp, under = if (words.length <= Shipping.TEXT && words.encodeToByteArray().size <= Shipping.TEXT) null else ({
             CardNote(t(R.string.changes_pull_too_long), tint = ink.warning)
