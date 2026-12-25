@@ -4803,10 +4803,11 @@ fn a_command_written_under_an_approval_is_no_answer_to_it() {
         see(&mut app, "\nparity-panel-status ");
         app.click("parity-close");
         until(|| !app.scene().contains("\nparity-panel-status "));
-        // The agent's own, which its list told of as the "/" was typed.
-        app.ask("commit /");
-        see(&mut app, "\ntalk-dock menu-0 ");
-        app.ask("commit bench the idle one");
+        // The agent's own, once its list has told of it: the menu comes with
+        // the window's own before that.
+        app.ask("commit /ben");
+        until(|| app.scene().lines().any(|l| l.starts_with("talk-dock menu-0 ") && l.contains("/bench")));
+        app.ask("commit ch the idle one");
         until(|| composer(&mut app) == "/bench the idle one" && !app.scene().contains("\ntalk-dock menu-0 "));
         go(&mut app);
         see(&mut app, waits);
