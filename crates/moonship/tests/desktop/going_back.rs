@@ -740,26 +740,42 @@ fn a_fork_leaves_in_front_another_computer_a_page_and_another_window() {
     assert!(layout.contains(&format!("\nfocus {}\n", far.id)), "{layout}");
 }
 
-/// One that is asked for over a file comes in front as well, and so does a
-/// side question: the card it is chosen in gives the file back before the
-/// chat's program answers.
+/// Who stays goes to it however they asked: over a file, which waits in its
+/// tab from then on, by the chat's menu, by its name in the field, and with
+/// a file beside the chat that had the keys.
 #[test]
-fn what_goes_on_from_a_chat_under_a_file_comes_in_front() {
+fn a_fork_comes_in_front_however_it_was_asked_for() {
     let mut far = Far::new();
     std::fs::write(far.pair.there.0.join("Orbit/notes.txt"), "Notes\n").unwrap();
     super::along::open_file(&mut far.app, "notes.txt");
-    for (words, command, says) in [("fork from", "Fork from the Last Answer", FORKED), ("ask on", "Ask on the Side", ASIDE)] {
+    for way in ["over a file", "menu", "field", "beside a file"] {
+        let mut under = String::new();
+        if way == "beside a file" {
+            far.app.click("file-tab notes.txt");
+            far.app.dock_file(true);
+            under = format!("talk-under {}/fork", answered(&mut far.app, "You said: one"));
+        }
         far.waits(true);
-        far.app.search(words);
-        far.app.pick(command);
-        see(&mut far.app, "\nfiles-lines ");
+        match way {
+            "over a file" => {
+                far.app.search("fork from");
+                far.app.pick("Fork from the Last Answer");
+            }
+            "menu" => {
+                far.app.menu_from(&format!("talk-more {}", far.id));
+                far.app.choose("Fork from the Last Answer");
+            }
+            "field" => send(&mut far.app, "/fork"),
+            _ => far.app.click(&under),
+        }
         far.waits(false);
-        until(|| far.app.scene().replace('⏎', " ").contains(says));
-        // Back to the chat, and to the file over it.
+        until(|| far.app.scene().replace('⏎', " ").contains(FORKED));
+        // It closes again: the strip has room for the file's tab.
+        let layout = far.layout();
+        let fork = layout.lines().find_map(|line| line.strip_prefix("focus ")).unwrap();
+        far.pair.there.ok(&["close", fork]);
         far.pair.there.ok(&["focus", &far.id]);
         see(&mut far.app, &format!("\npane {} ", far.id));
-        far.app.click("file-tab notes.txt");
-        see(&mut far.app, "\nfiles-lines ");
     }
 }
 
