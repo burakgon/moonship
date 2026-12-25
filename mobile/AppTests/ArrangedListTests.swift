@@ -255,6 +255,19 @@ import Testing
         #expect(told(both, filter: .archived).group.agents == 4)
     }
 
+    /// A group was let go beside a project, and before the computer has answered another
+    /// device put that one into it: the list stays as the computer tells it. A project of
+    /// a group still comes to stand beside that.
+    @Test func aGroupStaysWhereWhatItWasPutBesideIsInItNow() throws {
+        let page = ListPage(try computer(four, groups(("Work", "blue", ["orbit", "atlas"]))).entries())
+        #expect(stands(page) == "[Work] orbit a1 w:Flaky_test atlas a3 lumen a4 a5 kite a6")
+        for landing in [ListLanding.before(.project("/code/atlas")), .after(.project("/code/atlas"))] {
+            #expect(stands(page.moved(.group("work"), to: landing)) == stands(page))
+        }
+        let out = page.moved(.project("/code/atlas"), to: .before(.group("work")))
+        #expect(stands(out) == "atlas a3 [Work] orbit a1 w:Flaky_test lumen a4 a5 kite a6")
+    }
+
     /// What each thing is moved past: what stands beside it, as the list
     /// shows it.
     @Test func aThingMovesAmongWhatStandsBesideIt() throws {

@@ -208,7 +208,8 @@ extension ListPage {
     }
 
     /// The page with a thing where it would stand, all that goes along with
-    /// it. What it would stand beside may be gone meanwhile: then it stays.
+    /// it. What it would stand beside may be gone meanwhile, or another device
+    /// put it into the very group that is moved: then it stays.
     func moved(_ thing: ListThing, to landing: ListLanding) -> ListPage {
         guard let from = block(of: thing) else { return self }
         let beside: ListThing
@@ -227,7 +228,7 @@ extension ListPage {
             }
             (beside, after) = (last.thing, true)
         }
-        guard beside != thing, let there = block(of: beside) else { return self }
+        guard beside != thing, let there = block(of: beside), !from.contains(there.lowerBound) else { return self }
         var rows = rows
         let own = rows[from]
         rows.removeSubrange(from)
