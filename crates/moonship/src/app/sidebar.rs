@@ -1408,7 +1408,7 @@ impl Bar {
                 self.asked.drain(..=at);
             }
         }
-        self.closing.retain(|id| told.sidebar.contains(id));
+        self.closing.follow(&told.sidebar);
         let now = self.closing.leave_out(&told.sidebar, self.focus);
         let before = self.focus();
         let (next, handed_on) = (self.next_here(&now), self.handed_on(&now));

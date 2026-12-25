@@ -9,13 +9,24 @@ use crate::app::projects::Workspace;
 pub(super) struct Closing {
     /// In the order they close: Helpers before the one that opened them.
     ids: Vec<u32>,
+    /// Those of them that close with the one that opened them.
+    along: HashSet<u32>,
     /// What the Core last told of each.
     facts: HashMap<u32, Facts>,
 }
 
 impl Closing {
-    pub fn retain(&mut self, there: impl Fn(u32) -> bool) {
-        self.ids.retain(|&id| there(id));
+    /// Goes by what the Core tells: what is gone there is no more, and a
+    /// Helper that got a tab of its own meanwhile stays open, since the Core
+    /// closes those alone that are under what was closed. So it is shown
+    /// again, as is one whose opener ended by itself.
+    pub fn follow(&mut self, told: &Sidebar) {
+        let closes = |id: &u32| {
+            let mut openers = std::iter::successors(told.helpers.parent(*id), |&opener| told.helpers.parent(opener));
+            !self.along.contains(id) || openers.any(|opener| self.ids.contains(&opener) && !self.along.contains(&opener))
+        };
+        self.ids = self.ids.iter().copied().filter(|&id| told.contains(id) && closes(&id)).collect();
+        self.along.retain(|id| self.ids.contains(id));
         self.facts.retain(|id, _| self.ids.contains(id));
     }
 
@@ -122,6 +133,8 @@ impl Bar {
                 self.closing.ids.push(id);
             }
         }
+        let along = ids.iter().filter(|id| self.sidebar.helpers.parent(**id).is_some_and(|opener| ids.contains(&opener)));
+        self.closing.along.extend(along);
         lock(&self.told).changed = true;
     }
 
@@ -151,6 +164,7 @@ impl Bar {
     /// them: as the next [`Bar::take`] has it.
     pub fn show_again(&mut self, ids: &[u32]) {
         self.closing.ids.retain(|id| !ids.contains(id));
+        self.closing.along.retain(|id| !ids.contains(id));
         self.closing.facts.retain(|id, _| !ids.contains(id));
         lock(&self.told).changed = true;
     }
@@ -244,6 +258,35 @@ mod tests {
         lock(&bar.told).sidebar = before.without(&[5]);
         take(&mut bar);
         assert!(!bar.closes(5) && !bar.sidebar.contains(5));
+    }
+
+    /// Its Core closes the Helpers alone that are under what was closed, so
+    /// one that got a tab of its own meanwhile is shown again, with those it
+    /// opened, and so is one whose opener ended by itself.
+    #[test]
+    fn a_helper_that_got_a_tab_of_its_own_meanwhile_is_open_here_too() {
+        let mut bar = window(&[1, 2, 3, 4, 5], (1800, 900));
+        let mut layout = crate::layout::Layout::default();
+        [1, 2].into_iter().for_each(|id| layout.add(id));
+        [(3, 2), (4, 3), (5, 2)].into_iter().for_each(|(id, opener)| layout.add_helper(id, opener));
+        let tells = |bar: &mut Bar, layout: &crate::layout::Layout| {
+            lock(&bar.told).sidebar = layout.sidebar();
+            take(bar);
+            bar.ids()
+        };
+        assert_eq!(tells(&mut bar, &layout), [1, 2, 3, 4, 5]);
+        bar.conceal(&[5, 4, 3, 2]);
+        assert_eq!(tells(&mut bar, &layout), [1]);
+        layout.tab(3, None).unwrap();
+        assert_eq!(tells(&mut bar, &layout), [1, 3, 4]);
+        assert!(bar.closes(2) && bar.closes(5) && !bar.closes(3));
+        layout.remove(2);
+        assert_eq!(tells(&mut bar, &layout), [1, 5, 3, 4]);
+        // One closed by itself stays away from its opener all the same.
+        bar.conceal(&[4]);
+        assert_eq!(tells(&mut bar, &layout), [1, 5, 3]);
+        layout.tab(4, None).unwrap();
+        assert_eq!(tells(&mut bar, &layout), [1, 5, 3]);
     }
 
     /// What came in front as a tab closed is asked of the Core, which may
