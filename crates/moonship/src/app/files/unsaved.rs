@@ -264,6 +264,15 @@ impl Files {
         kept::path(KIND, &[self.connection.name(), self.root(), path])
     }
 
+    /// Where they can be kept from before: by the way to the file from any
+    /// folder around it. That of a project it was typed in goes by the
+    /// repositories in it by now, or no longer does.
+    fn kept_places(&self, path: &str) -> Vec<PathBuf> {
+        let whole = format!("{}/{path}", self.root().trim_end_matches('/'));
+        let ways = whole.match_indices('/').map(|(at, _)| (&whole[..at], &whole[at + 1..]));
+        ways.filter(|(folder, _)| !folder.is_empty()).filter_map(|(folder, path)| kept::path(KIND, &[self.connection.name(), folder, path])).collect()
+    }
+
     fn owner(&self) -> Option<Owner> {
         Some((this_run(&kept::place(KIND)?)?, self.tab))
     }
@@ -372,7 +381,8 @@ impl Files {
         let run = this_run(&folder)?;
         let mut found = Vec::new();
         let (mut elsewhere, mut newer) = (false, false);
-        for entry in fs::read_dir(self.kept_place(&e.doc.path)?).ok()?.flatten() {
+        let places = self.kept_places(&e.doc.path);
+        for entry in places.iter().filter_map(|place| fs::read_dir(place).ok()).flatten().flatten() {
             // One being written, or left half written: not what was kept.
             if kept::partial(&entry.file_name()) {
                 continue;

@@ -790,6 +790,18 @@ pub fn bring_in(place: &Path, old: &Path, which: Old) {
     }) else {
         return;
     };
+    // The old file goes only once the store, with its notes, is on the
+    // disk; where the lock was not had, it is looked at again next time.
+    if takes(place, notes, drafts) {
+        let _ = kept::put(old, &[]);
+    } else {
+        LOOKED.lock().unwrap_or_else(PoisonError::into_inner).retain(|p| p != old);
+    }
+}
+
+/// Puts notes and drafts in the store at `place`, those it has already left
+/// out: whether they are on the disk there.
+fn takes(place: &Path, notes: Vec<Note>, drafts: Vec<Note>) -> bool {
     let written = with(place, |book| {
         if book.newer || book.unreadable {
             return false;
@@ -807,14 +819,36 @@ pub fn bring_in(place: &Path, old: &Path, which: Old) {
         book.touch();
         book.held
     });
-    // The old file goes only once the store, with its notes, is on the
-    // disk; where the lock was not had, it is looked at again next time.
-    let written = written && with(place, |book| book.pending.is_empty() && !book.changed);
-    if written {
-        let _ = kept::put(old, &[]);
-    } else {
-        LOOKED.lock().unwrap_or_else(PoisonError::into_inner).retain(|p| p != old);
+    written && with(place, |book| book.pending.is_empty() && !book.changed)
+}
+
+/// The notes on files of a repository that are kept at `around`, with those of
+/// a folder around it, go to its own store at `place`: they were written while
+/// its files went by that folder. `way` leads there from it.
+pub fn part(around: &Path, way: &str, place: &Path) {
+    let inside = |note: &Note| match &note.at {
+        At::File(at) => at.path.strip_prefix(way)?.strip_prefix('/').map(str::to_owned),
+        _ => None,
+    };
+    let theirs = |notes: &[Note]| -> Vec<Note> {
+        let its = |note: &Note| {
+            let (path, mut note) = (inside(note)?, note.clone());
+            if let At::File(at) = &mut note.at {
+                at.path = path;
+            }
+            Some(note)
+        };
+        notes.iter().filter_map(its).collect()
+    };
+    let (notes, drafts) = look(around, |book| (theirs(&book.notes), theirs(&book.drafts)));
+    if notes.is_empty() && drafts.is_empty() || !takes(place, notes, drafts) {
+        return;
     }
+    with(around, |book| {
+        book.notes.retain(|note| inside(note).is_none());
+        book.drafts.retain(|draft| inside(draft).is_none());
+        book.touch();
+    });
 }
 
 /// The notes of a `file-notes` file of 0.29 or 0.30: version 1, or 2 with
@@ -1295,6 +1329,39 @@ mod tests {
             });
             assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name}");
         }
+        forget(&folder);
+    }
+
+    /// Notes written on the files of a repository while those went by the
+    /// folder around it are at that repository, each once, with what was
+    /// typed for one and left; those on other files stay where they are.
+    #[test]
+    fn notes_on_a_repository_that_were_kept_with_the_folder_around_it_go_to_it() {
+        let folder = own("part");
+        let (around, place) = (folder.join("around"), folder.join("web"));
+        let on = |path: &str, body: &str| {
+            let mut note = file_note(3, body);
+            let At::File(at) = &mut note.at else { unreachable!() };
+            at.path = path.into();
+            note
+        };
+        with(&around, |book| {
+            book.notes = vec![on("web/src/a.rs", "Of web"), on("website/a.rs", "Of another"), on("notes.md", "Of the folder")];
+            book.drafts = vec![on("web/README.md", "Left")];
+            book.touch();
+        });
+        with(&place, |book| {
+            book.notes.push(on("src/b.rs", "There already"));
+            book.touch();
+        });
+        for _ in 0..2 {
+            part(&around, "web", &place);
+        }
+        let says = |notes: &[Note]| notes.iter().map(|note| match &note.at { At::File(at) => format!("{} {}", at.path, note.body), _ => unreachable!() }).collect::<Vec<_>>();
+        // What is on the disk, as the next window reads it.
+        forget(&folder);
+        assert_eq!(look(&place, |book| (says(&book.notes), says(&book.drafts))), (vec!["src/b.rs There already".to_owned(), "src/a.rs Of web".into()], vec!["README.md Left".to_owned()]));
+        assert_eq!(look(&around, |book| (says(&book.notes), says(&book.drafts))), (vec!["website/a.rs Of another".to_owned(), "notes.md Of the folder".into()], Vec::new()));
         forget(&folder);
     }
 

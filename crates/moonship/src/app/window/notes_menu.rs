@@ -55,11 +55,22 @@ impl Viewer {
         let mut stores = Vec::new();
         if let Some(ws) = self.bar.as_ref().and_then(Bar::workspace_in_front).filter(|ws| ws.by_repository()) {
             let several = ws.several();
-            stores.extend(ws.repositories.iter().filter(|one| !one.missing).filter_map(|one| store(&one.folder, &one.id, &one.name, one.over(), several)));
+            let there = || ws.repositories.iter().filter(|one| !one.missing);
+            stores.extend(there().filter_map(|one| store(&one.folder, &one.id, &one.name, one.over(), several)));
             if ws.repositories.iter().all(|one| one.folder != ws.folder) {
                 let name = ws.folder.rsplit('/').next().unwrap_or_default();
                 let over = format!("Beside the repositories, in {}:", crate::app::text_field::visible(&ws.folder));
-                stores.extend(store(&ws.folder, &ws.id, name, over, several));
+                let around = store(&ws.folder, &ws.id, name, over, several);
+                // Written while its files went by that folder alone.
+                if let Some(around) = around.as_ref().filter(|around| line_notes::look(&around.place, |book| !book.notes.is_empty() || !book.drafts.is_empty())) {
+                    let mut inside: Vec<(&str, PathBuf)> = there()
+                        .filter_map(|one| Some((std::path::Path::new(&one.folder).strip_prefix(&ws.folder).ok()?.to_str()?, line_notes::place(computer, &one.folder)?)))
+                        .collect();
+                    // The innermost first, where one is in another.
+                    inside.sort_by_key(|(way, _)| std::cmp::Reverse(way.len()));
+                    inside.iter().for_each(|(way, place)| line_notes::part(&around.place, way, place));
+                }
+                stores.extend(around);
             }
         }
         if !stores.iter().any(|store| store.place == place) {

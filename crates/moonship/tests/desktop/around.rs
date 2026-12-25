@@ -2,7 +2,7 @@
 //! of them, or of the folder around them, names, and one that goes from one of
 //! these places to another. Each is found where it is, in one tab, with the
 //! words and the notes it has.
-use super::super::along;
+use super::super::{along, handing};
 use super::*;
 
 /// The folder acme, a project without Git, with these repositories in it and
@@ -191,4 +191,34 @@ fn an_edited_file_of_the_other_repository_opens_once_it_is_committed() {
     let place: Vec<i32> = line(&mut app).unwrap().split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     app.ask(&format!("click {} {} 0", place[0] + place[2] / 2, place[1] + place[3] / 2));
     in_front(&mut app, "of server", &["README.md"]);
+}
+
+/// Words not saved and a note on a line were kept while a folder of a project
+/// was none of its repositories. They are at the file once it is one.
+#[test]
+fn what_was_written_on_a_file_is_there_once_its_folder_is_a_repository() {
+    let host = Client::new();
+    let acme = acme(&host, &[]);
+    let web = acme.join("web");
+    std::fs::create_dir_all(&web).unwrap();
+    std::fs::write(web.join("README.md"), "one\ntwo\n").unwrap();
+    shell_in(&host, &acme);
+    let mut app = window(&host, &[]);
+    unfolded(&mut app, "web");
+    app.click("explorer-file web/README.md");
+    in_front(&mut app, "one", &["README.md"]);
+    handing::file_note(&mut app, 2, "Say it once");
+    app.click("file code");
+    app.ask("commit Mine ");
+    until(|| kept(&host.0, "Mine"));
+    drop(app);
+    repository(&host, "acme/web");
+    std::fs::write(web.join("README.md"), "one\ntwo\n").unwrap();
+    host.ok(&["projects", "repositories", acme.to_str().unwrap()]);
+    let mut app = window(&host, &[]);
+    unfolded(&mut app, "web");
+    see(&mut app, "\nexplorer-root web ");
+    app.click("explorer-file web/README.md");
+    in_front(&mut app, "Mine", &["README.md"]);
+    until(|| handing::file_notes(&mut app).iter().any(|note| note.starts_with("2-2 ") && note.ends_with("Say it once")));
 }
