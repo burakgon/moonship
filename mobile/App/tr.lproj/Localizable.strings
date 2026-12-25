@@ -725,6 +725,7 @@
 "The branch goes back to before it began. The files settled meanwhile go back with it." = "Dal, işlem başlamadan önceki hâline döner. Bu arada çözülen dosyalar da onunla birlikte döner.";
 "Discard 1 file?" = "1 dosyadaki değişiklikler silinsin mi?";
 "Discard %lld files?" = "%lld dosyadaki değişiklikler silinsin mi?";
+"It is kept in Git’s stash first, and Undo brings it back." = "Önce Git’in stash’ine konur; Geri Al onu geri getirir.";
 "They are kept in Git’s stash first, and Undo brings them back." = "Önce Git’in stash’ine konur; Geri Al onları geri getirir.";
 
 /* 0.29: Changes: the next step, a paused merge, rebase or conflict */
