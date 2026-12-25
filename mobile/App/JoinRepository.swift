@@ -15,6 +15,17 @@ extension Projects {
     }
 }
 
+extension ProjectRepository {
+    /// A path in it as an agent finds it from the folder it began in. That can
+    /// be another one's than the first, as after `cd ../server`: `home` is
+    /// that one.
+    func path(_ inside: String, from home: ProjectRepository?) -> String {
+        guard let home, home.at != "." else { return path(inside) }
+        let way = Joins.way(to: folder, from: home.folder)
+        return way.isEmpty ? inside : way + "/" + inside
+    }
+}
+
 /// Gives a piece of work one more of its project's repositories: the same
 /// branch there, in a folder beside its others. It goes on wherever its
 /// person is meanwhile, and says at the list's foot what came of it.
@@ -75,7 +86,7 @@ final class Joins {
     }
 
     /// How a folder is reached from another, as it is typed there: "../server".
-    static func way(to folder: String, from: String) -> String {
+    nonisolated static func way(to folder: String, from: String) -> String {
         let (there, here) = (folder.split(separator: "/"), from.split(separator: "/"))
         let shared = zip(there, here).prefix { $0 == $1 }.count
         return (Array(repeating: "..", count: here.count - shared) + there.dropFirst(shared).map(String.init))

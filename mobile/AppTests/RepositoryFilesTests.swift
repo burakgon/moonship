@@ -257,6 +257,20 @@ import Testing
         #expect(try await index.matches(ProjectQuery("web/src/ab.rs")) == [1])
     }
 
+    /// An agent can begin in the folder of another repository than its
+    /// Terminal did, as after `cd ../server`: a path goes from there.
+    @Test func aPathGoesFromTheFolderTheAgentIsIn() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let all = there.host.repositories(of: there.terminal)
+        let (web, server) = (try #require(all.first), try #require(all.last))
+        #expect(web.name == "web" && server.name == "server")
+        #expect(web.path("src/a.rs", from: server) == "../web/src/a.rs")
+        #expect(server.path("src/a.rs", from: server) == "src/a.rs")
+        #expect(server.path("src/a.rs", from: web) == "../server/src/a.rs")
+        #expect(server.path("src/a.rs", from: nil) == "../server/src/a.rs")
+    }
+
     /// "@" in a chat finds the files of all, those of its own folder by
     /// their path there, the others by theirs from it.
     @Test func atOffersTheOthersByTheirPathFromTheAgentsFolder() async throws {

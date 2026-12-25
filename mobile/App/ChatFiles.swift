@@ -37,9 +37,10 @@ struct ChatFiles: Sendable {
     private let all: [File]
 
     /// Of two as near to what was typed the agent's own is first: those of the
-    /// project's other repositories lie outside its folder.
+    /// project's other repositories lie outside its folder. One that is there
+    /// twice is one.
     @concurrent static func of(_ paths: [String]) async -> ChatFiles {
-        let sizes = paths.map { ($0.hasPrefix("../") ? 1 : 0, $0.utf8.count, $0) }.sorted(by: <)
+        let sizes = Set(paths).map { ($0.hasPrefix("../") ? 1 : 0, $0.utf8.count, $0) }.sorted(by: <)
         return ChatFiles(all: sizes.map { File($0.2) })
     }
 

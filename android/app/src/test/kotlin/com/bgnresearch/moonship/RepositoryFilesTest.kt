@@ -201,6 +201,18 @@ class RepositoryFilesTest {
         assertEquals(listOf("api/src/api.rs"), folder.mentioned("api.rs"))
     }
 
+    /** One that was started in the folder of another repository has that one's as its own, and the first one's by the way from there. */
+    @Test fun atOffersTheFirstOnesByTheirPathWhereTheAgentIsInAnother() = runBlocking {
+        val beside = row("beside", 1)
+        val names = NamedFiles.of(beside.files(beside.repositories.single { it.name == "server" }.folder).flatMap { it.near })
+        assertEquals(listOf("src/server.rs"), names.mentioned("server.rs"))
+        assertEquals(listOf("../web/src/web.rs"), names.mentioned("web.rs"))
+        assertEquals(listOf("README.md", "../web/README.md"), names.mentioned("readme"))
+        val inside = row("inside a folder", 1)
+        val folder = NamedFiles.of(inside.files(inside.repositories.single { it.name == "api" }.folder).flatMap { it.near })
+        assertEquals(listOf("../web/src/web.rs"), folder.mentioned("web.rs"))
+    }
+
     /** Two tabs of the same name say which repository the other one is of. */
     @Test fun aTabSaysTheRepositoryWhereTwoAreCalledTheSame() {
         assertEquals("README.md", shortest("server/README.md", listOf("src/a.rs")))

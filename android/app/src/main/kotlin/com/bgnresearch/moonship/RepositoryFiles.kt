@@ -54,8 +54,8 @@ internal fun ProjectRepository.beyond(at: Session): ProjectRepository? = takeIf 
 /** Where files are listed, opened and saved: the folder a Terminal is in or, by its id and wherever the Terminal is, a repository of its project. */
 internal class FilePlace(val folder: String, val repository: ProjectRepository? = null)
 
-/** What the computer lists of a [place]. [name]: which of several repositories it is; none for the only one, and for a folder they lie in. */
-internal class FilePart(val place: FilePlace, val name: String?, val catalog: ProjectCatalog) {
+/** What the computer lists of a [place]. [name]: which of several repositories it is; none for the only one, and for a folder they lie in. [home]: the one a Terminal is in. */
+internal class FilePart(val place: FilePlace, val name: String?, val catalog: ProjectCatalog, private val home: ProjectRepository? = null) {
     /** A path in it as it is shown and looked for among the files of all. */
     fun shown(path: String) = if (name == null) path else "$name/$path"
 
@@ -63,8 +63,13 @@ internal class FilePart(val place: FilePlace, val name: String?, val catalog: Pr
     fun inside(shown: String): String? =
         (if (name == null) shown else shown.removePrefix("$name/").takeIf { it.length < shown.length })?.takeIf { it in catalog }
 
-    /** Its paths as an agent finds them from the folder it began in. */
-    val near: List<String> get() = place.repository?.let { catalog.paths.map(it::path) } ?: catalog.paths
+    /** Its paths as an agent finds them from the folder it began in: that can be another one's than the first, as after `cd ../server`. */
+    val near: List<String> get() {
+        val one = place.repository ?: return catalog.paths
+        if (home == null || home.at == ".") return catalog.paths.map(one::path)
+        val way = wayTo(one.folder, home.folder)
+        return if (way.isEmpty()) catalog.paths else catalog.paths.map { "$way/$it" }
+    }
 }
 
 /** The names of those of [all] whose files could not be listed: nothing is found in them. */
@@ -96,11 +101,11 @@ internal suspend fun filesOfAll(
     home: FilePlace, own: ProjectCatalog, all: List<ProjectRepository>, list: suspend (ProjectRepository) -> ProjectCatalog,
 ): List<FilePart> {
     val here = all.firstOrNull { it.folder == own.root }
-    val parts = all.filter { it !== here }.readEach { FilePart(FilePlace(it.folder, it), it.name, list(it)) }.toMutableList()
+    val others = all.filter { it !== here }.readEach { it to list(it) }
     // Its folder can be written in another way than the computer names it there, as over a link: then it is the one with the same root.
-    val same = parts.filter { it.catalog.root == own.root }.toSet()
-    parts -= same
-    parts.add(0, FilePart(home, here?.name ?: same.firstOrNull()?.name, own))
+    val (same, rest) = others.partition { (_, files) -> files.root == own.root }
+    val began = here ?: same.firstOrNull()?.first
+    val parts = listOf(FilePart(home, began?.name, own)) + rest.map { (one, files) -> FilePart(FilePlace(one.folder, one), one.name, files, began) }
     val order = all.map { it.name }
     return parts.sortedBy { part -> order.indexOf(part.name).let { if (it < 0) order.size else it } }
 }

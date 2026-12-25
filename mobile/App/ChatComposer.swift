@@ -616,20 +616,20 @@ struct ChatComposer<Over: View>: View {
             // Then those of the project's other repositories, each by its
             // path from the folder the agent works in. Until they are here
             // its own are offered, or what was offered before.
-            let others = host.repositories(of: terminal).filter {
-                !$0.isMissing && !SourceFile.same($0.folder, found.root)
-            }
+            let all = host.repositories(of: terminal)
+            let home = all.first { SourceFile.same($0.folder, found.root) }
+            let others = all.filter { !$0.isMissing && !SourceFile.same($0.folder, found.root) }
             if others.isEmpty || feed.paths == nil {
                 let own = await ChatFiles.of(paths)
                 if feed.hello?.chat == hello.chat { feed.paths = own }
             }
             for one in others {
                 guard let more = try? await bridge.projectFiles(of: one.id) else { continue }
-                paths += more.paths.map(one.path)
+                paths += more.paths.map { one.path($0, from: home) }
             }
             guard !others.isEmpty else { return }
-            let all = await ChatFiles.of(paths)
-            if feed.hello?.chat == hello.chat { feed.paths = all }
+            let named = await ChatFiles.of(paths)
+            if feed.hello?.chat == hello.chat { feed.paths = named }
         }
     }
 

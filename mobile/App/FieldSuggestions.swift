@@ -51,8 +51,9 @@ struct FieldSuggestions: View {
             .lineLimit(1).layoutPriority(1)
         let folder = (path as NSString).deletingLastPathComponent
         if !folder.isEmpty {
+            // In which other repository it is stands at the beginning.
             Text(verbatim: folder).font(.subheadline).foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.head)
+                .lineLimit(1).truncationMode(folder.hasPrefix("../") ? .middle : .head)
         }
     }
 

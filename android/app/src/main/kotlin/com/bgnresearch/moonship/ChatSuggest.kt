@@ -91,8 +91,9 @@ internal class NamedFiles private constructor(private val all: List<Named>) : Ab
     }
 
     companion object {
-        /** Of two as near to what was typed the agent's own is first: those of the project's other repositories lie outside its folder. */
-        fun of(paths: List<String>) = NamedFiles(paths.sortedWith(compareBy({ it.startsWith("../") }, { it.length }, { it })).map(::Named))
+        /** Of two as near to what was typed the agent's own is first: those of the project's other repositories lie outside its folder. One that is there twice is one:
+         * a list has no two rows of one name. */
+        fun of(paths: List<String>) = NamedFiles(paths.distinct().sortedWith(compareBy({ it.startsWith("../") }, { it.length }, { it })).map(::Named))
     }
 }
 

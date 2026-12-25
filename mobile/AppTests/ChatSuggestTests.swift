@@ -37,7 +37,9 @@ import Testing
     /// Of two as near to what was typed the agent's own is first, however
     /// long its path; a nearer one of another repository stands before it.
     @Test func theAgentsOwnFilesComeBeforeThoseOfOtherRepositories() async {
-        let files = await ChatFiles.of(["../api/ring.ml", "../api/a.c", "src/deep/below/ring.ml", "src/spring.txt"])
+        let files = await ChatFiles.of([
+            "../api/ring.ml", "../api/a.c", "src/deep/below/ring.ml", "src/spring.txt", "src/spring.txt",
+        ])
         #expect(files.named("ring") == ["src/deep/below/ring.ml", "../api/ring.ml", "src/spring.txt"])
         #expect(files.named("", most: 3) == ["src/spring.txt", "src/deep/below/ring.ml", "../api/a.c"])
     }

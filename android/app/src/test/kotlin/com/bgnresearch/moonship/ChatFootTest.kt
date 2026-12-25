@@ -161,7 +161,7 @@ class ChatFootTest {
         assertEquals("the shortest way first", listOf("app/Row.kt", "app/Main.kt"), files.mentioned("", 2))
         assertEquals(listOf("app/Main.kt"), files.mentioned("main", 1))
         // Of two as near to what was typed the agent's own is first, however long its path; a nearer one of another repository stands before it.
-        val several = NamedFiles.of(listOf("../api/ring.ml", "../api/a.c", "src/deep/below/ring.ml", "src/spring.txt"))
+        val several = NamedFiles.of(listOf("../api/ring.ml", "../api/a.c", "src/deep/below/ring.ml", "src/spring.txt", "src/spring.txt"))
         assertEquals(listOf("src/deep/below/ring.ml", "../api/ring.ml", "src/spring.txt"), several.mentioned("ring"))
         assertEquals(listOf("src/spring.txt", "src/deep/below/ring.ml", "../api/a.c"), several.mentioned("", 3))
         assertTrue(files.mentioned("nothing").isEmpty())
