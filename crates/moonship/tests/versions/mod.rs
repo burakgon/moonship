@@ -288,7 +288,7 @@ fn a_profile_is_read_as_it_runs_and_what_is_in_the_way_is_told() {
 #[test]
 fn a_program_that_does_not_answer_is_told_so_within_seconds() {
     let ms = installed();
-    agent(&ms, "other/codex-slow", "exec sleep 60");
+    agent(&ms, "other/codex-slow", "exec sleep 600");
     std::fs::create_dir_all(ms.dir.join("config")).unwrap();
     std::fs::write(ms.dir.join("config/profiles"), format!("[codex@slow]\nname = Slow\nprogram = {}/other/codex-slow\n", ms.dir.display())).unwrap();
     let began = Instant::now();
@@ -373,7 +373,7 @@ fn text(rows: &[impl AsRef<str>]) -> String {
 
 /// What Terminal `id` shows once it asks for Return, and its end after it.
 fn finished(ms: &Moonship, id: &str) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = patience();
     let screen = loop {
         let screen = ms.ok(&["read", id]);
         if screen.lines().any(|row| row == "Press Return to close.") {
@@ -528,7 +528,7 @@ fn an_agent_at_work_is_updated_only_when_the_person_says_so() {
     let ms = updatables();
     // Codex at work in a Terminal, as its hooks tell it.
     let working = ms.open(&["sh", "-c", r"printf '\033]7501;state=working:app=codex\033\\'; read x"]);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !versions(&ms, &["--json", "codex"]).contains(r#""busy":1"#) {
         assert!(Instant::now() < deadline, "{}", versions(&ms, &["--json", "codex"]));
         std::thread::sleep(Duration::from_millis(50));
@@ -548,7 +548,7 @@ fn an_agent_at_work_is_updated_only_when_the_person_says_so() {
 /// agent's status, kind and app, and on.
 fn facts_of(ms: &Moonship, id: &str) -> Vec<String> {
     let follower = ms.follow();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     loop {
         let message = follower.next();
         if let Some(line) = message.lines().find(|line| line.starts_with(&format!("terminal {id}\t"))) {
@@ -600,7 +600,7 @@ fn core_of_before(ms: &Moonship) -> (std::sync::Arc<std::sync::atomic::AtomicBoo
                 continue;
             };
             stream.set_nonblocking(false).unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream.set_read_timeout(Some(PATIENCE)).unwrap();
             let mut length = [0; 4];
             while stream.read_exact(&mut length).is_ok() {
                 let mut request = vec![0; u32::from_le_bytes(length) as usize];

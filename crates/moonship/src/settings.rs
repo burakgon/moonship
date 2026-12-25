@@ -997,6 +997,7 @@ pub fn make(path: &Path, settings: &Settings) -> Result<(), Unwritten> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::patience::comes;
 
     #[test]
     fn agents_open_in_terminals_until_one_chooses_chats() {
@@ -1281,7 +1282,6 @@ mod tests {
     }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
-    use std::time::Instant;
 
     #[test]
     fn the_app_is_woken_only_when_the_settings_file_itself_changes() {
@@ -1293,12 +1293,9 @@ mod tests {
         let (count, watched, seen) = (calls.clone(), path.clone(), snapshot(&path));
         std::thread::spawn(move || watch(&watched, seen, move || _ = count.fetch_add(1, Ordering::SeqCst)));
         // How many times it has been woken in all, once it has been `n`
-        // times or two seconds have gone by, and then a while longer.
+        // times, and then a while longer.
         let woken = |n: usize| {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while calls.load(Ordering::SeqCst) < n && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            comes(|| calls.load(Ordering::SeqCst) >= n);
             std::thread::sleep(Duration::from_millis(300));
             calls.load(Ordering::SeqCst)
         };
@@ -1345,10 +1342,7 @@ mod tests {
         });
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "theme = light\n").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while calls.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        comes(|| calls.load(Ordering::SeqCst) > 0);
         busy.store(false, Ordering::SeqCst);
         churn.join().unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1, "the settings file was never seen");
@@ -1403,10 +1397,7 @@ mod tests {
         let (count, watched, seen) = (calls.clone(), path.clone(), snapshot(&path));
         std::thread::spawn(move || watch(&watched, seen, move || _ = count.fetch_add(1, Ordering::SeqCst)));
         let woken = |n: usize| {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while calls.load(Ordering::SeqCst) < n && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            comes(|| calls.load(Ordering::SeqCst) >= n);
             std::thread::sleep(Duration::from_millis(300));
             calls.load(Ordering::SeqCst)
         };
@@ -1457,10 +1448,7 @@ mod tests {
             let calls = Arc::new(AtomicUsize::new(0));
             let (count, watched) = (calls.clone(), path.clone());
             std::thread::spawn(move || watch(&watched, seen, move || _ = count.fetch_add(1, Ordering::SeqCst)));
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while wakes && calls.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            comes(|| !wakes || calls.load(Ordering::SeqCst) > 0);
             std::thread::sleep(Duration::from_millis(300));
             calls.load(Ordering::SeqCst)
         };

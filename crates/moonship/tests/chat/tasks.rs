@@ -5,7 +5,7 @@ use super::*;
 
 /// The newest run of a task once it ended, as `tasks history` tells it.
 fn ended(ms: &Moonship, task: &str) -> String {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = patience();
     loop {
         let history = ms.ok(&["tasks", "history", task]);
         let newest = history.split(r#"{"run":"#).nth(1).unwrap_or_default().to_owned();
@@ -227,7 +227,7 @@ fn newest(ms: &Moonship, task: &str) -> String {
 fn a_run_in_a_persons_conversation_adds_its_words_as_a_waiting_message_and_changes_nothing_there() {
     let ms = agents();
     let (task, terminal, mut person, _) = busy_conversation(&ms);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while !newest(&ms, &task).contains(r#""waits":true"#) {
         assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
         std::thread::sleep(Duration::from_millis(100));
@@ -263,7 +263,7 @@ fn words_of_a_run_that_wait_are_the_persons_to_take_out_and_go_nowhere_once_it_i
         ms.ok(&["tasks", "resume", &task]);
         start_now(&ms, &task);
         person.until(|l| l.contains(r#""task":{"id":""#) && l.contains(r#""state":"waiting""#));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = patience();
         while !newest(&ms, &task).contains(r#""waits":true"#) {
             assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
             std::thread::sleep(Duration::from_millis(100));
@@ -308,7 +308,7 @@ fn a_program_s_task_never_runs_in_a_conversation_and_one_of_before_loads_without
 
 /// Runs a task now, once the run before has let go of it.
 fn start_now(ms: &Moonship, task: &str) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     loop {
         let out = ms.run(&["tasks", "run", task]);
         if out.status.success() {
@@ -325,7 +325,7 @@ pub(super) fn run_now(ms: &Moonship, task: &str) -> String {
     let runs = || ms.ok(&["tasks", "history", task]).matches(r#"{"run":"#).count();
     let before = runs();
     start_now(ms, task);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = patience();
     while runs() == before {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["tasks", "history", task]));
         std::thread::sleep(Duration::from_millis(100));
@@ -345,21 +345,16 @@ fn three_failed_runs_in_a_row_switch_a_task_off() {
         assert!(run.contains(r#""end":"failed""#) && run.contains("--tools") || n == 2 && run.contains(r#""end":"paused""#), "{n}: {run}");
     }
     assert_eq!(ms.ok(&["tasks", "history", &task]).matches(r#""end":"failed""#).count(), 3);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !ms.ok(&["tasks", "show", &task]).contains(r#""on":false"#) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["tasks", "history", &task]));
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(newest(&ms, &task).contains("It failed three times in a row, so it switched itself off."));
     // The bell says so once, as a task's, beside each failure.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let told = loop {
-        let told = ms.ok(&["list", "notifications", "--json"]);
-        if told.contains("switched itself off") || Instant::now() > deadline {
-            break told;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let bell = || ms.ok(&["list", "notifications", "--json"]);
+    comes(|| bell().contains("switched itself off"));
+    let told = bell();
     assert_eq!(told.matches(r#"switched itself off","body""#).count(), 1, "{told}");
     assert!(told.contains(r#""kind":"tasks""#) && told.matches(r#"failed","body""#).count() >= 3, "{told}");
 }
@@ -385,10 +380,7 @@ fn a_run_its_agent_s_plan_stopped_rings_the_plan_s_own_entry_alone() {
     let run = run_now(&ms, &task);
     assert!(run.contains(r#""end":"stopped""#) && run.contains("which is no failure"), "{run}");
     // The plan's own entry, for its Terminal, and none of the task's.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !ms.ok(&["list", "notifications", "--json"]).contains(r#""kind":"limit""#) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    comes(|| ms.ok(&["list", "notifications", "--json"]).contains(r#""kind":"limit""#));
     // A moment more for any second entry to come.
     std::thread::sleep(Duration::from_secs(1));
     let told = ms.ok(&["list", "notifications", "--json"]);
@@ -470,7 +462,7 @@ fn a_run_s_own_workspace_is_deleted_only_where_it_holds_nothing_of_its_own_and_n
     for case in ["ignored", "commit", "terminal"] {
         let before = log(&ms).matches("turn wait").count();
         start_now(&ms, &slow);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = patience();
         while log(&ms).matches("turn wait").count() == before {
             assert!(Instant::now() < deadline, "{case}: {}\n{}", log(&ms), ms.ok(&["tasks", "history", &slow]));
             std::thread::sleep(Duration::from_millis(100));
@@ -528,7 +520,7 @@ fn a_run_in_several_repositories_has_a_branch_in_each_and_counts_the_files_of_al
 
     let task = add("Slow", "wait");
     ms.ok(&["tasks", "run", &task]);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = patience();
     while !log(&ms).contains("turn wait") {
         assert!(Instant::now() < deadline, "{}\n{}", log(&ms), newest(&ms, &task));
         std::thread::sleep(Duration::from_millis(100));
@@ -587,7 +579,7 @@ fn a_run_that_made_or_changed_anything_beside_its_repositories_keeps_its_workspa
     // knows nothing of the workspaces.
     let yes = [&acme, &api, &web].map(|at| format!(r#"{at:?}:{{"hasTrustDialogAccepted":true}}"#)).join(",");
     std::fs::write(ms.dir.join("home/.claude.json"), format!(r#"{{"projects":{{{yes}}}}}"#)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = patience();
     while !ms.ok(&["projects", "repositories", root]).contains(r#""name":"web""#) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["projects", "repositories", root]));
         std::thread::sleep(Duration::from_millis(50));
@@ -596,7 +588,7 @@ fn a_run_that_made_or_changed_anything_beside_its_repositories_keeps_its_workspa
     for at in ["", "reports/report.md", "out/report.md", "build/deploy.sh", "node_modules/x.js", "run.log"] {
         let before = log(&ms).matches("turn wait").count();
         start_now(&ms, &task);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = patience();
         while log(&ms).matches("turn wait").count() == before {
             assert!(Instant::now() < deadline, "{at}: {}\n{}", log(&ms), newest(&ms, &task));
             std::thread::sleep(Duration::from_millis(100));
@@ -672,7 +664,7 @@ fn a_task_in_a_folder_without_git_goes_on_there_though_it_holds_a_repository_by_
 
     let run = |task: &str, turns: usize| {
         ms.ok(&["tasks", "run", task]);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = patience();
         while log(&ms).matches("turn wait").count() < turns {
             assert!(Instant::now() < deadline, "{}\n{}", log(&ms), newest(&ms, task));
             std::thread::sleep(Duration::from_millis(100));
@@ -728,7 +720,7 @@ fn a_run_starts_from_the_projects_usual_branch_and_leaves_the_persons_profile_an
         let task = field(&ms.ok(&[&["tasks", "add", name, "--when", "daily 03:00", "--words", "wait", "--project", root, "--model", "haiku", "--effort", "low"][..], more].concat()), "id").unwrap();
         let turns = log(&ms).matches("turn wait").count();
         start_now(&ms, &task);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = patience();
         while log(&ms).matches("turn wait").count() == turns {
             assert!(Instant::now() < deadline, "{name}: {}\n{}", log(&ms), ms.ok(&["tasks", "history", &task]));
             std::thread::sleep(Duration::from_millis(100));
@@ -865,14 +857,14 @@ fn a_program_inside_a_terminal_is_one_to_the_core_without_the_variable_that_says
     let out = ms.dir.join("inside.out");
     let exe = ms.dir.join("moonship");
     let script = format!(
-        "env -u MOONSHIP_TERMINAL '{}' tasks add Inside --when 'daily 03:00' --words Look --project '{}' > '{}' 2>&1; echo done >> '{}'; sleep 30",
+        "env -u MOONSHIP_TERMINAL '{}' tasks add Inside --when 'daily 03:00' --words Look --project '{}' > '{}' 2>&1; echo done >> '{}'; sleep 300",
         exe.display(),
         folder.display(),
         out.display(),
         out.display()
     );
     ms.open(&["/bin/sh", "-c", &script]);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     let said = loop {
         let said = std::fs::read_to_string(&out).unwrap_or_default();
         if said.contains("done") {
@@ -949,7 +941,7 @@ fn a_task_s_words_the_person_sends_into_their_own_turn_begin_one_of_their_own_th
     // The person's turn is cut short by the message, and says so.
     person.until(|l| l.contains(r#""of":"cut""#));
     person.until(|l| l.contains(r#""end":"stopped""#) && l.contains(r#""by":"message""#));
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while newest(&ms, &task).contains(r#""met":"""#) {
         assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
         std::thread::sleep(Duration::from_millis(100));
@@ -966,7 +958,7 @@ fn a_task_s_words_the_person_sends_into_their_own_turn_begin_one_of_their_own_th
 fn the_words_of_a_run_that_ended_unseen_never_go_by_themselves() {
     let ms = agents();
     let (task, _, mut person, message) = busy_conversation(&ms);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while !newest(&ms, &task).contains(r#""waits":true"#) {
         assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
         std::thread::sleep(Duration::from_millis(100));

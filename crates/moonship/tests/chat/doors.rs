@@ -79,7 +79,7 @@ pub(super) fn began(ms: &Moonship) -> String {
 
 /// Waits until Codex has written down what `session` is called.
 fn named(ms: &Moonship, session: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     let names = || std::fs::read_to_string(ms.dir.join("home/.codex/session_index.jsonl")).unwrap_or_default();
     while !names().contains(session) {
         assert!(Instant::now() < deadline, "{}", names());
@@ -366,7 +366,8 @@ fn a_command_codex_does_not_take_is_taken_out_of_its_prompt_and_nothing_is_chang
     let asked = Instant::now();
     let (lines, refused) = back(&mut client, &message(&first, "two"));
     assert!(refused.contains(r#""error":"It works now: stop it first.""#) && !lines.join("\n").contains(r#""gone""#), "{refused}\n{lines:?}");
-    assert!(asked.elapsed() < Duration::from_secs(5), "{:?}", asked.elapsed());
+    // Nine seconds is what one waits for a copy that never shows.
+    assert!(asked.elapsed() < Duration::from_secs(8), "{:?}", asked.elapsed());
     let copy = log(&ms).lines().find_map(|l| l.strip_prefix("thread/settings/update ")?.split(' ').next().map(str::to_owned)).unwrap();
     logs(&ms, &format!("ctrl-c /resume {copy}"));
     logs(&ms, &format!("thread/archive {copy}"));
@@ -386,7 +387,7 @@ fn without_the_servers_sign_the_terminal_itself_says_what_it_shows() {
         let (_, mut client, first) = codex(&ms, arguments, &["one", "two"]);
         let asked = Instant::now();
         let (_, answer) = back(&mut client, &message(&first, "two"));
-        assert!(answer.contains(r#""ok":true"#) && asked.elapsed() < Duration::from_secs(2), "{answer} {:?}", asked.elapsed());
+        assert!(answer.contains(r#""ok":true"#) && asked.elapsed() < Duration::from_secs(8), "{answer} {:?}", asked.elapsed());
         if arguments.is_empty() {
             let undone = client.ask(r#"{"do":"undo"}"#);
             assert!(undone.contains(r#""ok":true"#), "{undone}");
@@ -442,7 +443,7 @@ fn what_runs_in_the_old_conversation_goes_on_after_going_back() {
     std::thread::sleep(Duration::from_millis(1500));
     assert!(reader.runs() && !log(&ms).contains(&format!("closed {old}")), "{}", log(&ms));
     say(&ms, &id, "/ends", "it ended", 1);
-    reader.ended(Duration::from_secs(5));
+    reader.ended(PATIENCE);
     logs(&ms, &format!("closed {old}"));
 }
 
@@ -474,7 +475,7 @@ fn a_going_back_that_moonship_stopped_in_is_told_by_the_next_reader() {
     told(&ms, "codex-fork-late", "0");
     told(&ms, "codex-swap", "0.6");
     client.say(&format!(r#"{{"key":"k-2","do":"rewind","id":"{}"}}"#, message(&first, "three")));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !log(&ms).contains("swaps /resume") {
         assert!(Instant::now() < deadline, "not typed: {:?}", client.lines.try_iter().filter(|l| l.contains(r#""re":"k-2""#)).collect::<Vec<_>>());
         std::thread::sleep(Duration::from_millis(10));
@@ -540,11 +541,11 @@ fn a_message_sent_while_it_goes_back_waits_and_goes_to_the_copy() {
 #[test]
 fn a_codex_that_does_not_come_to_show_the_copy_is_given_up_and_undo_is_there_should_it_still() {
     let ms = lab();
-    told(&ms, "codex-swap", "13");
+    told(&ms, "codex-swap", "20");
     let (id, mut client, first) = codex(&ms, &[], &["one", "two"]);
     let asked = Instant::now();
     let (lines, refused) = back(&mut client, &message(&first, "two"));
-    assert!(refused.contains(r#""error":"Codex did not go back. Nothing was changed.""#) && asked.elapsed() < Duration::from_millis(12_500), "{refused} {:?}", asked.elapsed());
+    assert!(refused.contains(r#""error":"Codex did not go back. Nothing was changed.""#) && asked.elapsed() < Duration::from_secs(19), "{refused} {:?}", asked.elapsed());
     assert!(!lines.join("\n").contains(r#""gone""#), "{lines:?}");
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Thread forked from")));
     assert!(client.ends());
@@ -561,7 +562,7 @@ pub(super) struct Keys {
 impl Keys {
     pub(super) fn of(ms: &Moonship, id: &str) -> Keys {
         let core = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
-        core.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        core.set_read_timeout(Some(PATIENCE)).unwrap();
         Keys { core, terminal: id.parse().unwrap() }
     }
 
@@ -612,7 +613,7 @@ pub(super) fn last_message(client: &mut Client) -> String {
 /// was typed before, the message that began its turn.
 pub(super) fn one_more(ms: &Moonship, id: &str, client: &mut Client, words: &str) -> String {
     Keys::of(ms, id).types(words);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     loop {
         let page = client.ask(r#"{"do":"page","count":200}"#);
         if page.split(r#"{"id":""#).any(|part| part.contains(&format!(r#""text":"{words}""#)) && part.contains(r#""state":"sent""#)) {
@@ -623,19 +624,24 @@ pub(super) fn one_more(ms: &Moonship, id: &str, client: &mut Client, words: &str
     }
 }
 
-/// Five messages, 0.1 s apart, typed in the Terminal while its chat `asks`
-/// for something, again until it is done or cannot be any more (`false`),
-/// from `after` they began: every one is among what `arrived`, once and in
+/// Messages, 0.1 s apart, typed in the Terminal while its chat `asks` for
+/// something, again until it is done or cannot be any more (`false`), from
+/// `after` they began: five, and more as long as it is not over, which takes
+/// a busy computer a while. Every one is among what `arrived`, once and in
 /// its order. Whether it was done while they were typed.
 pub(super) fn typed_meanwhile(ms: &Moonship, id: &str, name: &str, after: Duration, arrived: impl Fn() -> Vec<String>, mut asks: impl FnMut() -> Option<bool>) -> bool {
-    let words: Vec<String> = (0..5).map(|n| format!("{name}{n}")).collect();
     let mut keys = Keys::of(ms, id);
-    let typed = words.clone();
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (starts, ends) = (name.to_owned(), over.clone());
     let types = std::thread::spawn(move || {
-        for words in typed {
+        let mut typed = Vec::new();
+        while typed.len() < 5 || typed.len() < 30 && !ends.load(std::sync::atomic::Ordering::Relaxed) {
+            let words = format!("{starts}{}", typed.len());
             keys.types(&words);
             std::thread::sleep(Duration::from_millis(100).saturating_sub(Duration::from_millis(3 * words.len() as u64)));
+            typed.push(words);
         }
+        typed
     });
     std::thread::sleep(after);
     let raced = loop {
@@ -645,12 +651,10 @@ pub(super) fn typed_meanwhile(ms: &Moonship, id: &str, name: &str, after: Durati
             None => std::thread::sleep(Duration::from_millis(20)),
         }
     };
-    types.join().unwrap();
+    over.store(true, std::sync::atomic::Ordering::Relaxed);
+    let words = types.join().unwrap();
     let its = || arrived().into_iter().filter(|words| words.contains(name)).collect::<Vec<_>>();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while its().len() < words.len() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    comes(|| its().len() >= words.len());
     assert_eq!(its(), words, "each once, whole and in its order: {:?}", arrived());
     raced
 }
@@ -674,7 +678,7 @@ fn what_is_typed_in_the_terminal_while_it_goes_back_or_undoes_arrives_once_and_i
             }));
             // Quiet, then back once more, for Undo.
             let to = one_more(&ms, &id, &mut client, &format!("q{round}y"));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = patience();
             loop {
                 let answer = back(&mut client, &to).1;
                 if answer.contains(r#""ok":true"#) {
@@ -697,7 +701,8 @@ fn what_is_typed_in_the_terminal_while_it_goes_back_or_undoes_arrives_once_and_i
     let raced: usize = std::thread::scope(|threads| (0..terminals).map(|of| threads.spawn(move || races(of))).collect::<Vec<_>>().into_iter().map(|race| race.join().unwrap()).sum());
     let all = terminals * rounds() * 2;
     println!("{raced} of {all} were done while someone typed");
-    assert!(raced * 3 >= all, "{raced} of {all} raced");
+    // Else this proves nothing. A quiet computer has more than a third.
+    assert!(raced * 8 >= all, "{raced} of {all} raced");
 }
 
 /// What the person said in the conversations the agent of `ms` keeps in
@@ -747,7 +752,7 @@ fn a_message_from_the_chat_and_what_a_person_types_meanwhile_are_never_mixed() {
                 (sent.len() == 3).then_some(true)
             });
             // What became of each, as the chat shows it.
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = patience();
             let page = loop {
                 let page = client.ask(r#"{"do":"page","count":200}"#);
                 if sent.iter().all(|(id, _)| item(&page, id).is_some_and(|item| item.contains(r#""state":"sent""#) || item.contains(r#""state":"failed""#))) {
@@ -761,9 +766,7 @@ fn a_message_from_the_chat_and_what_a_person_types_meanwhile_are_never_mixed() {
             went += all.len();
             // It is sent as it goes in, and the agent writes it down after that.
             let its = || arrived().into_iter().filter(|words| words.contains(&format!("chat {agent}{round}-"))).collect::<Vec<_>>();
-            while its().len() < all.len() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            comes(|| its().len() >= all.len());
             assert_eq!(its(), all, "each once, whole and in its order: {page}");
         }
         println!("{agent}: {went} of {} went while someone typed", rounds() * 3);

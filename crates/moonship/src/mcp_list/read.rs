@@ -440,9 +440,9 @@ mod tests {
             assert_eq!(toml_or_why(&text).map(|_| ()), if reads { Ok(()) } else { Err(Unread::Not) }, "{}", &text[..40]);
         }
         let took = |text: &str| {
-            let began = std::time::Instant::now();
+            let began = crate::sys::worked();
             let read = toml_or_why(text).map(|read| read.members().len());
-            (read, began.elapsed())
+            (read, crate::sys::worked() - began)
         };
         let projects = |many: usize| (0..many).map(|at| format!("[projects.\"/work/of/mine/{at}\"]\ntrust_level = \"trusted\"\n")).collect::<String>();
         let (read, took_long) = took(&projects(20_000));

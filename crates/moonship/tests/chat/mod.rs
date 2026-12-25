@@ -55,7 +55,7 @@ impl Drop for Client {
     /// that sent and closed.
     fn drop(&mut self) {
         drop(self.writer.take());
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = patience();
         while self.relay.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -207,7 +207,7 @@ impl Client {
     /// Through `moonship chat connect` of `binary`, whatever is installed.
     fn connect_from(ms: &Moonship, binary: &std::path::Path, terminal: &str) -> Client {
         let path = ms.dir.join(format!("run/chat/{terminal}.sock"));
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = patience();
         while UnixStream::connect(&path).is_err() {
             assert!(Instant::now() < deadline, "no chat at {}", path.display());
             std::thread::sleep(Duration::from_millis(10));
@@ -229,9 +229,9 @@ impl Client {
     }
 
     fn line(&mut self) -> String {
-        let line = match self.lines.recv_timeout(Duration::from_secs(20)) {
+        let line = match self.lines.recv_timeout(PATIENCE) {
             Ok(line) => line,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("the chat answers within twenty seconds"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("the chat never answered"),
             Err(_) => panic!("the chat ended the connection"),
         };
         if std::env::var_os("CHAT_TRACE").is_some() {
@@ -275,7 +275,7 @@ impl Client {
         writeln!(client.writer.as_mut()?, "{hello}").ok()?;
         let mut lines = Vec::new();
         while !lines.last().is_some_and(|l: &String| l.starts_with(r#"{"ready":true"#)) {
-            lines.push(client.lines.recv_timeout(Duration::from_secs(20)).ok()?.trim_end().to_owned());
+            lines.push(client.lines.recv_timeout(PATIENCE).ok()?.trim_end().to_owned());
         }
         Some(lines)
     }
@@ -397,7 +397,7 @@ fn a_program_in_a_terminal_may_send_and_stop_but_never_answer() {
 /// tag and words; none while no Core answers.
 fn who_of(ms: &Moonship, pid: u32) -> Option<(u8, String)> {
     let mut core = UnixStream::connect(ms.dir.join("run/core.sock")).ok()?;
-    core.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    core.set_read_timeout(Some(PATIENCE)).ok()?;
     let mut frame = 5u32.to_le_bytes().to_vec();
     frame.push(68);
     frame.extend(pid.to_le_bytes());
@@ -425,7 +425,7 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     let new = std::path::PathBuf::from(env!("CARGO_BIN_EXE_moonship"));
     let ms = Moonship::new();
     let shown = |ms: &Moonship, id: &str, last: &str| {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = patience();
         loop {
             let screen = ms.ok(&["read", id]);
             if screen.lines().any(|row| row.starts_with(last)) {
@@ -460,7 +460,7 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     let alive = |pid: &str| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success();
     // What the App says of this computer's Core as it starts, once said.
     let logged = |log: &std::path::Path| {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = patience();
         loop {
             let said = std::fs::read_to_string(log).unwrap_or_default();
             if let Some(line) = said.lines().find(|l| l.contains("Terminals of this computer")) {
@@ -500,7 +500,7 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     let mut window = AppWindow::attend(ms.command_from(&new, &["app", "--control"]).stderr(std::fs::File::create(&log).unwrap()));
     window.ask("resize 1280 800");
     let card = |window: &mut AppWindow, code: &str| {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = patience();
         loop {
             let scene = window.ask("describe").replace("\\n", "\n");
             if scene.contains("\ntalk-card choice-allow ") && scene.contains(code) {
@@ -556,7 +556,7 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     watcher.until(|l| l.contains(r#""asks":["i7"]"#));
     ms.install_update();
     ms.ok(&["handoff"]);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     let (tag, words) = loop {
         match who_of(&ms, std::process::id()) {
             Some((4, _)) | None => assert!(Instant::now() < deadline, "the Core was not handed off"),
@@ -577,7 +577,7 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
         let read = ms.command_from(&new, &["chat", "read", &id, "--json"]).output().unwrap();
         String::from_utf8_lossy(&read.stdout).lines().find(|l| l.contains(r#""id":"i7""#)).unwrap_or_default().to_owned()
     };
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while !read().contains(r#""state":"answered""#) {
         if Instant::now() > deadline {
             let scene = window.ask("describe").replace("\\n", "\n");
@@ -616,7 +616,7 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     let log = lab.dir.join("app.log");
     let mut window = AppWindow::attend(lab.command(&["app", "--control"]).stderr(std::fs::File::create(&log).unwrap()));
     window.ask("resize 1280 800");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = patience();
     let (tag, words) = loop {
         match who_of(&lab, std::process::id()) {
             Some((4, _)) | None => assert!(Instant::now() < deadline, "the App did not hand the Core off: {}", std::fs::read_to_string(&log).unwrap_or_default()),
@@ -644,7 +644,7 @@ fn orbit_offers_its_commands_and_its_cards_name_what_they_ask() {
     let commands = client.ask(r#"{"do":"commands"}"#);
     assert!(commands.contains(r#"{"name":"/review","about":"Review a pull request","hint":"[pr]"}"#), "{commands}");
     // Orbit waits on a card: the Terminal's Status says what it asks.
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while !ms.ok(&["status"]).contains(&format!("{id}\tblocked\tpermission\tclaude\tRun cargo bench idle_frames -- --save-baseline hidden?")) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
         std::thread::sleep(Duration::from_millis(50));
@@ -678,7 +678,7 @@ fn an_orphan_of_a_terminal_may_not_answer_by_command_or_through_connect() {
     );
     ms.open(&["sh", "-c", &script]);
     let read = |name: &str| std::fs::read_to_string(format!("{out}.{name}")).unwrap_or_default();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !read("answer").contains("so nothing there can answer this") || !read("connect").contains(r#""re":"k1""#) {
         assert!(Instant::now() < deadline, "{} {}", read("answer"), read("connect"));
         std::thread::sleep(Duration::from_millis(50));
@@ -713,7 +713,7 @@ while (<$s>) {{ if (/"re":"k1"/) {{ open my $f, '>', '{}'; print $f $_; close $f
         said.display()
     );
     let term = ms.open(&["perl", "-e", &script]);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     // The file is there before its line is: the whole line is waited for.
     let whole = || std::fs::read_to_string(&said).ok().filter(|answer| answer.ends_with('\n'));
     while whole().is_none() {
@@ -735,7 +735,7 @@ fn the_layout_tells_which_terminal_holds_a_chat_until_it_ends() {
     let chat = field(&first[0], "chat").unwrap();
     watcher.told(&first, |l| l.contains(r#""asks":["i4"]"#));
     let line = format!("chat {id} {chat}");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !ms.ok(&["layout"]).contains(&line) {
         assert!(Instant::now() < deadline, "the layout never named the chat: {}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -743,7 +743,7 @@ fn the_layout_tells_which_terminal_holds_a_chat_until_it_ends() {
     let listed = ms.ok(&["chat", "list"]);
     assert!(listed.starts_with(&format!("{id}\t{chat}\tclaude\tasking\t")), "{listed}");
     ms.ok(&["close", &id]);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while ms.ok(&["layout"]).contains("chat ") {
         assert!(Instant::now() < deadline, "the layout still names the chat: {}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -760,7 +760,7 @@ fn a_message_sent_while_a_turn_runs_waits_through_a_stop_and_goes_on_resume() {
     let ms = Moonship::new();
     let id = play(
         &ms,
-        r#"{"after":0,"state":{"can":["stop"]},"set":[{"id":"i1","kind":"user","text":"go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0},{"id":"i3","kind":"step","turn":"i2","verb":"run","title":"Running","what":"sleep 60","state":"doing"}]}
+        r#"{"after":0,"state":{"can":["stop"]},"set":[{"id":"i1","kind":"user","text":"go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0},{"id":"i3","kind":"step","turn":"i2","verb":"run","title":"Running","what":"sleep 600","state":"doing"}]}
 {"after":60000,"end":"done"}
 "#,
     );
@@ -786,7 +786,7 @@ fn three_thousand_items_open_in_milliseconds_and_page_back_whole() {
     let ms = Moonship::new();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/chat/play/long.jsonl");
     let id = play_file(&ms, &script);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = patience();
     loop {
         let (_, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":1}"#);
         if first.iter().any(|l| l.contains(r#""id":"i3000""#)) {

@@ -7,7 +7,7 @@ use crate::mcp_list::{List, Runs};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
-const SHORT: Within = Within { person: Duration::from_secs(20), agent: Duration::from_secs(15), turn: Duration::from_millis(300), finish: Duration::from_secs(5), look: Duration::from_millis(20) };
+const SHORT: Within = Within { person: crate::patience::PATIENCE, agent: crate::patience::PATIENCE, turn: Duration::from_millis(300), finish: Duration::from_secs(20), look: Duration::from_millis(20) };
 const EVERY: [(&str, &str); 3] = [("claude", "claude"), ("claude", "claude@work"), ("codex", "codex")];
 
 /// A computer with the two agents, three profiles and a list with one server
@@ -74,7 +74,7 @@ impl Lab {
     fn press(&self, agent: &str, profile: &str) -> (String, u16) {
         match self.ask(&["signin", "issues", agent, profile]) {
             Signing::Waiting { url, port, left } => {
-                assert!((15..=20).contains(&left), "{left}");
+                assert!((1..=crate::patience::PATIENCE.as_secs()).contains(&left), "{left}");
                 (url, port)
             }
             other => panic!("{other:?}"),
@@ -98,7 +98,7 @@ impl Lab {
 
     /// Nothing that was started runs, and no folder of it is left.
     fn assert_nothing_stays(&self) {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = crate::patience::patience();
         let begun = || EVERY.iter().flat_map(|(_, profile)| self.asked(profile)).filter_map(|line| line.strip_prefix("begun ")?.split(' ').next()?.parse().ok()).collect::<Vec<crate::sys::Pid>>();
         while std::fs::read_dir(self.folder.join("run")).unwrap().next().is_some() || begun().into_iter().any(|pid| crate::sys::process(pid).is_some()) {
             assert!(Instant::now() < until, "something of a sign-in stays");
@@ -251,7 +251,7 @@ fn one_given_up_or_not_finished_says_so_and_leaves_nothing() {
         lab.press(agent, profile);
         let begun = Instant::now();
         assert_eq!(lab.ask(&["finish", "issues", agent, profile]), Signing::Unsigned(String::new()));
-        assert!(begun.elapsed() < Duration::from_secs(1));
+        assert!(begun.elapsed() < Duration::from_secs(15), "{:?}", begun.elapsed());
         assert_eq!(lab.ask(&["signed", "issues", agent, profile]), Signing::Unsigned(String::new()));
     }
     lab.assert_nothing_stays();

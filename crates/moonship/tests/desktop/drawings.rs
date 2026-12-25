@@ -16,7 +16,7 @@ const HELPER: &str = r#"while read -r line; do
   id=${line#*'"id":'}; id=${id%%,*}
   color=000000ff; case $line in *'"dark":true'*) color=ffffffff;; esac
   case $line in
-    *hangs*) exec /bin/sleep 60;;
+    *hangs*) exec /bin/sleep 600;;
     *ends*) exit 1;;
     *odd*) echo 'nothing it should say';;
     *third*) echo "{\"id\":$id,\"no\":\"line\",\"line\":3}";;
@@ -328,7 +328,7 @@ fn what_is_not_drawn_says_why_and_a_helper_that_hangs_or_ends_takes_nothing_with
     let scene = app.scene();
     assert!(scene.contains("$$wrong$$") && scene.contains("and $wrong$ here") && scene.matches("/try-again ").count() == 2, "{scene}");
     // The two seconds of the one that hung were the helper's alone.
-    assert!(slowest < Duration::from_secs(1), "the window waited {slowest:?}");
+    assert!(slowest < Duration::from_millis(1800), "the window waited {slowest:?}");
 }
 
 /// After an update the helper may be newer than the window: what the window

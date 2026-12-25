@@ -298,7 +298,7 @@ fn what_is_begun_in_the_terminal_of_a_chat_with_several_repositories_is_the_chat
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("a new conversation")));
     ms.ok(&["write", &id, "typed in the new one\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("typed: typed in the new one")));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !std::fs::read_to_string(ms.dir.join("home/.codex/session_index.jsonl")).unwrap_or_default().contains("typed in the new one") {
         assert!(Instant::now() < deadline, "{}", log(&ms));
         std::thread::sleep(Duration::from_millis(20));

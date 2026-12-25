@@ -50,7 +50,7 @@ fn line(app: &mut App, start: &str) -> String {
 /// take to list its models, under a whole suite's load.
 #[track_caller]
 fn reads(app: &mut App, start: &str, end: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while !line(app, start).ends_with(end) {
         assert!(std::time::Instant::now() < deadline, "{start}… never ends with {end:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));

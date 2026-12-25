@@ -141,7 +141,7 @@ fn a_clone_whose_end_could_not_be_written_is_never_added_and_its_folder_stays() 
     std::fs::set_permissions(&jobs, std::fs::Permissions::from_mode(0o500)).unwrap();
     let mut clone = host.command(&["projects", "clone-run", id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     // Git ends well.
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while !Command::new("/usr/bin/git").arg("-C").arg(&folder).args(["rev-parse", "--verify", "-q", "HEAD"]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) {
         assert!(std::time::Instant::now() < deadline, "Git did not end");
         std::thread::sleep(Duration::from_millis(50));
@@ -150,7 +150,7 @@ fn a_clone_whose_end_could_not_be_written_is_never_added_and_its_folder_stays() 
     std::fs::write(folder.join("work.txt"), "a day's work").unwrap();
     // The disk takes writes again; the clone's process ends.
     std::fs::set_permissions(&jobs, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while clone.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }

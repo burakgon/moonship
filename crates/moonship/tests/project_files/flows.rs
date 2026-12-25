@@ -12,7 +12,7 @@ fn ready(app: &mut App, needle: &str) {
             last = s
         }
         assert!(
-            start.elapsed() < std::time::Duration::from_secs(7),
+            start.elapsed() < PATIENCE,
             "waiting for {needle} in {last}"
         );
         std::thread::sleep(std::time::Duration::from_millis(32));
@@ -1619,11 +1619,7 @@ fn split_review_keeps_the_original_line_and_note_after_resizing_back_to_unified(
         let ([lx,ly,lw,_],[rx,ry,_,_])=(rect_of(s,"change-line 4 "),rect_of(s,"change-line 5 "));
         lx+lw<=rx && ly==ry
     };
-    for _ in 0..100 {
-        if beside(&app.scene()) { break; }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    assert!(beside(&app.scene()),"{}",app.scene());
+    assert!(comes(|| beside(&app.scene())), "{}", app.scene());
     app.click("change-line 5");
     assert!(app.ask("copy").contains("let selected"));
     app.click("change comment");

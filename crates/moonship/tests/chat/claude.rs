@@ -23,7 +23,7 @@ pub(super) fn log(ms: &Moonship) -> String {
 
 /// Waits until the stand-in's log says something.
 pub(super) fn logged(ms: &Moonship, wanted: &str) -> String {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     loop {
         let log = log(ms);
         if log.contains(wanted) {
@@ -77,7 +77,7 @@ fn a_message_streams_back_as_items_and_its_turn_ends_done() {
     assert!(first.join("\n").contains(r#"{"id":"model","name":"Model","value":"default","shown":"Haiku 5.5""#), "{first:?}");
     // The row of the list says what the turn came to.
     let row = format!("{terminal}\tdone\t-\tclaude\tYou said: and again");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !ms.ok(&["status"]).contains(&row) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -121,7 +121,7 @@ fn a_copy_of_a_chat_goes_on_with_the_model_and_effort_chosen_there_and_in_the_pe
     let begun = |words: &[&str]| {
         let before = copies(&log(&ms)).len();
         ms.open(&[&["chat:claude"][..], words, &["--from", &chat, "--at", &turn]].concat());
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = patience();
         loop {
             let all = copies(&log(&ms));
             if all.len() > before {
@@ -163,7 +163,7 @@ fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_c
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     // The list, ⌘J and phones are told what is asked.
     let waits = format!("{id}\tblocked\tpermission\tclaude\tRun cargo bench idle_frames?");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !ms.ok(&["status"]).contains(&waits) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -421,7 +421,7 @@ fn an_agent_that_takes_no_notice_of_a_stop_is_ended_hard_ten_seconds_later() {
     assert!(ended.contains(r#""end":"stopped""#) && ended.contains(r#""phase":"quiet""#), "{ended}");
     // Nothing of it goes on running, once its grace is over; the chat
     // answered meanwhile.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     loop {
         let left = Command::new("pgrep").args(["-f", &format!("{}/bin/claude", ms.dir.display())]).output().unwrap();
         if left.stdout.is_empty() {
@@ -522,7 +522,7 @@ fn a_turn_its_plan_stopped_waits_for_it_in_the_list_and_the_bell_and_rings_no_er
     // A reader of before reads the error it read.
     wait_for_status(&ms, &id, "error");
     // The Sidebar answer tells its stop beside it.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !ms.ok(&["layout"]).lines().any(|line| line.starts_with(&format!("plan {id} used-up ")) && line.ends_with(" 5-hour limit")) {
         assert!(Instant::now() < deadline, "no plan's stop in the layout: {}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -535,8 +535,9 @@ fn a_turn_its_plan_stopped_waits_for_it_in_the_list_and_the_bell_and_rings_no_er
     // to: in the warning colour, with no need of the person.
     let row = format!("local.{id}");
     let mut said = String::new();
+    let deadline = patience();
     while !said.contains(" plan ") || !said.contains("| Plan used up until ") {
-        assert!(Instant::now() < deadline + Duration::from_secs(5), "the row never waited for its plan: {said}");
+        assert!(Instant::now() < deadline, "the row never waited for its plan: {said}");
         std::thread::sleep(Duration::from_millis(20));
         let shown = app.ask("describe").replace("\\n", "\n");
         said = shown.lines().find(|line| line.split(' ').nth(1) == Some(row.as_str())).unwrap_or_default().to_owned();
@@ -605,7 +606,7 @@ fn a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_s
     assert_eq!(read.matches("wait for the window").count(), 1, "{read}");
     assert_eq!(log(&ms).matches("turn wait for the window").count(), 1);
     // The Core came back, and knows the chat again.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !ms.ok(&["layout"]).contains(&format!("chat {id} ")) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(50));
@@ -625,7 +626,7 @@ fn a_request_still_open_when_the_turn_is_done_keeps_its_card_and_is_answered() {
     let ask = field(&card, "id").unwrap();
     // Done, and still asking: the row says what is asked.
     let row = format!("{terminal}\tblocked\tpermission\tclaude\tRun npm run lint?");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !ms.ok(&["status"]).contains(&row) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -655,7 +656,7 @@ fn a_kept_draft_a_later_message_says_is_let_go_at_the_chats_start_and_one_with_o
     for (words, left) in [("deploy it", ""), ("deploy it to staging", "deploy it to staging")] {
         let pid = super::setup::process(&program).expect("the chat's program");
         Command::new("kill").args(["-9", &pid]).status().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let deadline = patience();
         while super::setup::process(&program).is_some() {
             assert!(Instant::now() < deadline, "the chat's program never ended");
             std::thread::sleep(Duration::from_millis(25));

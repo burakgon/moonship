@@ -126,10 +126,10 @@ fn second(way: Way, first: bool) {
             client
         }
         Way::Update => {
-            let was = epoch(&ms, &id).unwrap();
+            let was = crate::patience::found(|| epoch(&ms, &id)).unwrap();
             ms.install_update();
             drop(client);
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = patience();
             while epoch(&ms, &id).is_none_or(|e| e == was) {
                 assert!(Instant::now() < deadline, "never renewed");
                 std::thread::sleep(Duration::from_millis(100));

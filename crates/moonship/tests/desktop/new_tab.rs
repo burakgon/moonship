@@ -62,7 +62,7 @@ fn line(app: &mut App, start: &str) -> String {
 /// take to list its models, under a whole suite's load.
 #[track_caller]
 fn reads(app: &mut App, start: &str, end: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while !line(app, start).ends_with(end) {
         assert!(std::time::Instant::now() < deadline, "{start}… never ends with {end:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -86,7 +86,7 @@ fn column(app: &mut App, name: &str) -> Vec<String> {
 /// Waits for a column to say so.
 #[track_caller]
 pub(super) fn column_is(app: &mut App, name: &str, wanted: &[&str]) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while column(app, name) != wanted {
         assert!(std::time::Instant::now() < deadline, "{name} {:?}, not {wanted:?}: {}", column(app, name), app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -97,7 +97,7 @@ pub(super) fn column_is(app: &mut App, name: &str, wanted: &[&str]) {
 #[track_caller]
 pub(super) fn press_value(app: &mut App, name: &str, value: &str) {
     let start = format!("picker-{name} ");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     let found = loop {
         let scene = app.scene();
         let found = scene.lines().filter_map(|line| line.strip_prefix(&start)).find(|line| line.ends_with(&format!(" {value}"))).map(str::to_owned);
@@ -464,7 +464,7 @@ fn choose(app: &mut App, profile: &str) {
 /// account's controls take none.
 #[track_caller]
 fn settled(app: &mut App) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     let busy = |line: &str| (line.starts_with("agents-") || line.starts_with("button agents-")) && (line.contains(" sending") || line.contains(" held"));
     while app.scene().lines().any(busy) {
         assert!(std::time::Instant::now() < deadline, "a change never arrives: {}", app.scene());
@@ -605,7 +605,7 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
 /// Waits for a line that begins so and has `has` in it.
 #[track_caller]
 fn holds_line(app: &mut App, start: &str, has: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while !app.scene().lines().any(|line| line.starts_with(start) && line.contains(has)) {
         assert!(std::time::Instant::now() < deadline, "{start}… never holds {has:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));

@@ -544,7 +544,7 @@ mod tests {
         let output = process.fds()[0];
         // It is over before it is looked at, as on a busy computer, and its
         // output is looked at first.
-        let until = Instant::now() + std::time::Duration::from_secs(20);
+        let until = crate::patience::patience();
         while !process.gone() && Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(50));
             let _ = process.read(output);

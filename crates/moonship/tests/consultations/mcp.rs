@@ -47,7 +47,7 @@ END"#,
 fn a_forged_environment_has_only_discovery_and_cannot_list_another_agents_inbox() {
     use std::io::Write;
     let ms = Moonship::with_agents();
-    let owner = ms.open(&["sleep", "60"]);
+    let owner = ms.open(&["sleep", "600"]);
     let mut process = ms
         .command(&["mcp"])
         .env("MOONSHIP_TERMINAL", &owner)
@@ -427,6 +427,9 @@ fn a_live_review_server_cannot_follow_a_replaced_repository() {
         git -C ../second init -q
         touch original ../second/replacement
         mkfifo "$HOME/input"
+        # There before the server is, which a busy computer starts late: the
+        # answers of none would be no number, and end the wait for them.
+        : > "$HOME/out"
         "$MOONSHIP_EXE" mcp --review < "$HOME/input" > "$HOME/out" &
         child=$!
         exec 3>"$HOME/input"
@@ -463,7 +466,8 @@ END
     let output = std::fs::read_to_string(ms.dir.join("home/out")).unwrap();
     let lines: Vec<_> = output.lines().collect();
     assert_eq!(lines.len(), 5);
-    assert!(lines[1].contains("moonship_changes") && lines[2].contains("original"));
+    assert!(lines[1].contains("moonship_changes"), "it has no review tools: {}", lines[1]);
+    assert!(lines[2].contains("original"), "it does not name the file: {}", lines[2]);
     assert!(
         !lines[3].contains("moonship_changes") && !lines[4].contains("replacement"),
         "current folder was implicitly trusted"

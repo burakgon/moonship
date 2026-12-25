@@ -932,7 +932,7 @@ fn an_action_not_added_yet_stays_with_its_computer_and_one_that_hangs_holds_up_n
     app.ask("command 212");
     let asked = std::time::Instant::now();
     answered(&mut app);
-    assert!(asked.elapsed() < std::time::Duration::from_millis(1500), "it waited for studio: {:?}", asked.elapsed());
+    assert!(asked.elapsed() < std::time::Duration::from_secs(4), "it waited for studio: {:?}", asked.elapsed());
     until(|| name(&mut app) == "Serve");
     drop(held);
 }

@@ -897,7 +897,7 @@ fn a_picture_is_for_the_window_that_asked() {
     let pictures = || std::fs::read_dir(pictures()).unwrap().count();
     let before = pictures();
     one.view().read_paste();
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + super::PATIENCE;
     while one.view().pending_paste().is_some() && Instant::now() < end {
         // SAFETY: the main thread's own loop, a step of it.
         unsafe { g_main_context_iteration(null_mut(), 0) };

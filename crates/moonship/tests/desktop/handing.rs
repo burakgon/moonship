@@ -499,7 +499,7 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     see(&mut app, " Send 1 Note to…\n");
     assert_eq!(app.menu_from("file notessend"), ["New Chat with Codex", "Copy Notes as Text"]);
     app.choose("New Chat with Codex");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = patience();
     let waits = |app: &mut App, done: &dyn Fn(&str) -> bool| loop {
         let scene = app.scene();
         if done(&scene) {

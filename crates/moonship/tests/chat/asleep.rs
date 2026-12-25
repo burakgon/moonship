@@ -181,7 +181,7 @@ fn awake(line: &str) -> bool {
 /// Puts the agent to sleep, as a person has it done who was asked about all
 /// that is lost, and waits until its chat says so: what that told.
 fn falls_asleep(ms: &Moonship, id: &str, client: &mut Client) -> String {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     loop {
         let out = ms.run(&["sleep", id, "--anyway"]);
         if out.status.success() {
@@ -211,7 +211,7 @@ fn says(agent: Agent, client: &mut Client, words: &str) -> (String, String) {
 /// Puts the agent in Terminal `id` to sleep and wakes it, once `meanwhile` is
 /// done: the words its program is started with then.
 fn wakes_after(agent: Agent, ms: &Moonship, id: &str, meanwhile: impl FnOnce()) -> String {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while !ms.run(&["sleep", id, "--anyway"]).status.success() {
         assert!(Instant::now() < deadline, "{:?}", ms.run(&["sleep", id]));
         std::thread::sleep(Duration::from_millis(50));
@@ -219,7 +219,7 @@ fn wakes_after(agent: Agent, ms: &Moonship, id: &str, meanwhile: impl FnOnce()) 
     meanwhile();
     let before = agent.starts(ms).len();
     ms.ok(&["wake", id]);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     loop {
         if let Some(woken) = agent.starts(ms).get(before) {
             // In its conversation.
@@ -599,12 +599,12 @@ fn codex_goes_on_at_its_plans_reset_though_it_was_put_to_sleep_and_nobody_is_the
     std::thread::sleep(Duration::from_secs(4));
     assert!(follower.runs(), "its chat ended before the reset: {fell}");
     assert_eq!(Agent::Codex.heard(&ms, "continue"), 0);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = patience();
     while Agent::Codex.heard(&ms, "continue") == 0 {
         assert!(follower.runs() && Instant::now() < deadline, "it did not go on: {}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(100));
     }
-    follower.ended(Duration::from_secs(20));
+    follower.ended(PATIENCE);
     let (_client, again) = Client::reach(&ms, &id);
     let again = again.join("\n");
     assert_eq!((Agent::Codex.heard(&ms, "continue"), note(&again)), (1, None), "{again}");

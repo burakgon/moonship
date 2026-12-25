@@ -149,7 +149,7 @@ fn a_sub_agent_whose_stream_breaks_is_listened_to_again_ever_later_and_soon_no_m
     assert_eq!((said(&mut j), at_work(&mut j)), (Vec::new(), Some(1.0)));
     // However long that goes on.
     for _ in 0..20 {
-        let ends = Instant::now() + Duration::from_secs(5);
+        let ends = crate::patience::patience();
         while j.kin.contains_key("a") {
             assert!(Instant::now() < ends);
             j.ready(0);

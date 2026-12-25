@@ -259,7 +259,7 @@ mod tests {
         let (mine, theirs) = UnixStream::pair().unwrap();
         serve(theirs, vec!["listen".into(), "no-such".into(), "en".into(), "0".into()]);
         let mut mine = mine;
-        mine.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        mine.set_read_timeout(Some(crate::patience::PATIENCE)).unwrap();
         let frame = wire::receive(&mut mine, wire::MAX_FRAME).unwrap();
         let Some(Reply::Text { text }) = Reply::decode(&frame) else { panic!() };
         assert_eq!(read(&text), Heard::Error("No such model.".into()));

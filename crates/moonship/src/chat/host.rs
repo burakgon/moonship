@@ -1159,7 +1159,7 @@ mod tests {
             // open for writing until it runs its own program: tried again.
             let mut child = crate::started::started(|| std::process::Command::new(&program).arg("30").spawn()).unwrap();
             let pid = child.id() as sys::Pid;
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = crate::patience::patience();
             while !moonship(pid) {
                 assert!(Instant::now() < deadline, "{:?}", sys::program_path(pid));
                 std::thread::sleep(Duration::from_millis(10));

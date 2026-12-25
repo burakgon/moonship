@@ -43,7 +43,7 @@ fn a_chat_that_went_in_the_middle_of_its_setup_says_it_may_have_run_and_runs_it_
     let state = lines.iter().rev().find(|l| l.contains(r#""setup":{"doing""#)).unwrap();
     assert!(state.contains(r#""can":["stop","move","draft","status","memory","agents","rules"]"#), "{state}");
     installing(&mut client, &lines);
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = patience();
     while process("sleep 6087").is_none() {
         assert!(Instant::now() < deadline, "the setup sleeps");
         std::thread::sleep(Duration::from_millis(25));
@@ -52,7 +52,7 @@ fn a_chat_that_went_in_the_middle_of_its_setup_says_it_may_have_run_and_runs_it_
     let pid = process(&program.join(" ")).expect("the chat's program");
     Command::new("kill").args(["-9", &pid]).status().unwrap();
     drop(client);
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = patience();
     while process("sleep 6087").is_some() {
         assert!(Instant::now() < deadline, "the setup outlived its chat");
         std::thread::sleep(Duration::from_millis(25));
@@ -183,7 +183,7 @@ fn an_update_renews_the_program_only_once_its_setup_is_done_and_it_never_runs_ag
     // Done: the first words go, and once quiet, the program renews.
     std::fs::remove_file(&hang).unwrap();
     client.until(|l| l.contains("You said: Count the frames"));
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = patience();
     let renewed = loop {
         if let Ok(stream) = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))) {
             drop(stream);
@@ -408,7 +408,7 @@ fn a_chat_that_went_in_the_middle_of_its_second_setup_asks_about_that_one_alone(
     let id = ms.open(&words(&program));
     let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
     client.told(&first, |l| l.contains(r#""doing":"Setting up server: "#));
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = patience();
     while process("sleep 6097").is_none() {
         assert!(Instant::now() < deadline, "the setup sleeps");
         std::thread::sleep(Duration::from_millis(25));

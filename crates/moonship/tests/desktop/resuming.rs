@@ -314,7 +314,7 @@ fn another_computer_lists_and_resumes_its_own_and_an_earlier_one_says_to_update(
 fn talked(host: &Client) {
     claude(&host.0);
     install_in(host, "claude", "#!/bin/sh\nexec \"$HOME/.local/bin/claude\" \"$@\"\n");
-    install_in(host, "gemini", "#!/bin/sh\necho gemini \"$@\" >> \"$HOME/started\"\nexec /bin/sleep 60\n");
+    install_in(host, "gemini", "#!/bin/sh\necho gemini \"$@\" >> \"$HOME/started\"\nexec /bin/sleep 600\n");
     let orbit = folder(host, "Orbit");
     terminal_in(host, "Orbit", "Shell");
     let words = |n: usize| match n {

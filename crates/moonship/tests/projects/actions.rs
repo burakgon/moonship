@@ -40,10 +40,7 @@ fn an_action_is_found_by_its_id_alone_and_only_what_was_allowed_runs_as_a_worksp
     let row = projects.split(r#"{"id":""#).find(|row| row.contains(r#""name":"Made""#)).unwrap();
     let made = PathBuf::from(field(row, "folder"));
     let ran = |what: &str| made.join(format!("ran-{what}")).exists();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
-    while !(ran("B") && ran("build")) && std::time::Instant::now() < end {
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
+    comes(|| ran("B") && ran("build"));
     std::thread::sleep(std::time::Duration::from_millis(500));
     let which: Vec<&str> = each.iter().map(|(_, what, _)| *what).filter(|what| ran(what)).collect();
     assert_eq!(which, ["B", "build"]);

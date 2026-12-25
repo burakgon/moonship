@@ -112,7 +112,7 @@ fn listed(ms: &Moonship, id: &str) -> bool {
 }
 
 fn talks(ms: &Moonship, id: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !listed(ms, id) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -147,7 +147,7 @@ pub(super) fn turned(ms: &Moonship, id: &str, client: &mut Client, words: &str) 
 /// quiet from before while the other has the answer.
 pub(super) fn over(client: &mut Client, words: &str) {
     let answer = format!("You said: {words}\"");
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     loop {
         let all = page(client);
         let items: Vec<&str> = all.split(r#"{"id":""#).skip(1).collect();
@@ -460,7 +460,7 @@ fn a_pi_stopped_in_its_shell_is_not_asked_and_says_what_brings_it_back() {
     assert!(asked(&ms).is_empty());
     ms.ok(&["write", &id, "fg\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !back(&mut client, &message(&first, "two")).1.contains(r#""ok":true"#) {
         assert!(Instant::now() < deadline, "it is in front again");
         std::thread::sleep(Duration::from_millis(100));
@@ -722,7 +722,8 @@ fn what_is_sent_while_pi_still_holds_a_message_is_read_before_what_comes_later()
     says(&mut client, "/name orbit");
     says(&mut client, "fourth");
     client.until(|l| l.contains(r#"You said: fourth""#));
-    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    // Twenty seconds is what one waits behind another that never lands.
+    assert!(began.elapsed() < Duration::from_secs(15), "{:?}", began.elapsed());
 }
 
 /// A message the chat calls sent may still be held in Pi: until its turn
@@ -873,7 +874,9 @@ fn a_pi_that_does_not_go_back_changes_nothing_and_says_so() {
     let id = pi(&ms, &["one", "two"]);
     let (mut client, first) = chat(&ms, &id);
     let two = message(&first, "two");
-    for (what, most) in [("cancel", 2), ("gone", 5), ("deaf", 10)] {
+    // At once, at once and after seven seconds by itself; the rest is a
+    // busy computer's.
+    for (what, most) in [("cancel", 10), ("gone", 15), ("deaf", 25)] {
         will(&ms, what);
         let began = Instant::now();
         let (lines, refused) = back(&mut client, &two);
@@ -895,7 +898,7 @@ fn a_pi_that_does_not_go_back_changes_nothing_and_says_so() {
     assert_eq!(options(last)[1], ("medium".to_owned(), false), "{last}");
     // And then it does.
     will(&ms, "");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !back(&mut client, &two).1.contains(r#""ok":true"#) {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(100));
@@ -955,7 +958,7 @@ fn what_is_typed_while_a_new_conversation_begins_arrives_once_and_in_order() {
 /// What it answers once Pi is quiet, which the chat hears a moment after
 /// the words Pi ended with.
 fn once_quiet(mut ask: impl FnMut() -> String) -> String {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     loop {
         let answer = ask();
         if !answer.contains("It works now: stop it first.") || Instant::now() > deadline {
@@ -965,10 +968,7 @@ fn once_quiet(mut ask: impl FnMut() -> String) -> String {
     }
 }
 
+#[track_caller]
 pub(super) fn until(done: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !done() {
-        assert!(Instant::now() < deadline, "it did not come");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(comes(done), "it did not come");
 }

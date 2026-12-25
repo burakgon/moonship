@@ -398,7 +398,7 @@ mod tests {
             ended.get_mut().write_all(&chunked(&enveloped(2, "{}"), 512)).unwrap();
         });
         let mut calls = Calls::new(place).unwrap();
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = crate::patience::patience();
         let one = calls.call("Say", &J::obj().with("words", "hello"));
         assert_eq!(calls.wait(until), Some((one, Came::Over(Ok(J::obj().with("took", "y"))))));
         let two = calls.call("Say", &J::obj());

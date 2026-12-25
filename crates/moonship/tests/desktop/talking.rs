@@ -1268,7 +1268,7 @@ fn phone(host: &Client, terminal: &str, tells: Option<(&str, &str)>) -> (Option<
     let _ = writeln!(input, r#"{{"hello":1,"app":"test","last":1}}"#);
     // What it was told up to its first part's end, then its draft's answer.
     let (mut told, mut answer, mut ready) = (None, None, false);
-    while let Ok(line) = lines.recv_timeout(std::time::Duration::from_secs(5)) {
+    while let Ok(line) = lines.recv_timeout(PATIENCE) {
         if line.contains(r#""draft":{"#) {
             told = Some(line);
         } else if !ready && line.starts_with(r#"{"ready":true"#) {
@@ -1943,7 +1943,7 @@ fn a_draft_let_go_in_a_list_still_open_goes_when_the_app_quits() {
     see(&mut app, "\nwrite-draft-undo-0 ");
     assert!(put_aside(&host).contains("second idea"), "{}", put_aside(&host));
     writeln!(app.child.stdin.as_mut().unwrap(), "quit").unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = patience();
     while app.child.try_wait().unwrap().is_none() {
         assert!(std::time::Instant::now() < deadline, "the App never quit");
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -2508,7 +2508,7 @@ fn chat_and_terminal_stand_in_one_control_over_a_conversation_and_beside_the_age
     // The strip places its words by a near width until a frame has measured
     // them: read the control once it no longer moves.
     let steady = |app: &mut App| {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = patience();
         let mut was = forms(&app.scene());
         loop {
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -4483,7 +4483,7 @@ fn words_written_before_a_card_wait_their_turn_and_never_answer_it() {
     press(&mut app, 0x24, 0, ["\r"; 3]);
     let started = std::time::Instant::now();
     while line(&read(), "write notes/u2.txt: quick 2").is_none() {
-        assert!(started.elapsed() < std::time::Duration::from_secs(2), "the second did not go: {}\n{}", app.scene(), read());
+        assert!(started.elapsed() < PATIENCE, "the second did not go: {}\n{}", app.scene(), read());
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     app.ask("commit write notes/u3.txt: quick 3");
@@ -5587,7 +5587,7 @@ fn words_written_for_a_question_stay_with_it_whatever_the_agent_does_meanwhile()
             }
             std::thread::sleep(std::time::Duration::from_millis(2500));
         }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let deadline = patience();
         while !app.scene().contains("choose Which colour? question 1 ") && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
@@ -5705,7 +5705,7 @@ fn words_written_for_a_question_taken_back_wait_in_the_field_and_come_back_with_
     type_keys(&mut app, "only when idle", std::time::Duration::from_millis(40));
     see(&mut app, " written only when idle\n");
     // Taken back: a moment later the words are in the field, which says so.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = patience();
     while app.scene().contains("\ntalk-ask ") {
         assert!(std::time::Instant::now() < deadline, "the question was never taken back: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -5765,7 +5765,7 @@ fn words_written_in_a_followed_chat_outlive_what_the_agent_and_its_program_do() 
             until(|| host.ok(&["read", &id]).contains(shown));
         }
         // The chat is shown again where its conversation went for a moment.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let deadline = patience();
         while !app.scene().contains("\ntalk-composer ") && std::time::Instant::now() < deadline {
             app.answer("click-on button show-chat");
             std::thread::sleep(std::time::Duration::from_millis(200));
@@ -5853,14 +5853,14 @@ fn words_of_a_question_that_comes_and_goes_are_in_one_place_only() {
     see(&mut app, "guarded false");
     press(&mut app, 0x14, 0, ["3", "3", "#"]);
     type_keys(&mut app, "only when idle", std::time::Duration::from_millis(40));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    let deadline = patience();
     while written(&app.scene()).as_deref() != Some("only when idle") || app.scene().contains("\ntalk-ask ") {
         assert!(std::time::Instant::now() < deadline, "the words never came to the field: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     // Written on in the field meanwhile.
     type_keys(&mut app, " and more", std::time::Duration::from_millis(40));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    let deadline = patience();
     while !app.scene().contains("\ntalk-ask i7 ") {
         assert!(std::time::Instant::now() < deadline, "no last card: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -6101,7 +6101,7 @@ fn words_in_a_question_s_own_row_stand_there_when_the_window_opens_again() {
     {
         use std::io::Write;
         writeln!(app.child.stdin.as_mut().unwrap(), "quit").unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = patience();
         while app.child.try_wait().unwrap().is_none() {
             assert!(std::time::Instant::now() < deadline, "the App never quit");
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -6143,21 +6143,21 @@ fn words_in_the_own_row_of_a_question_gone_while_the_window_was_closed_are_in_th
     {
         use std::io::Write;
         writeln!(app.child.stdin.as_mut().unwrap(), "quit").unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = patience();
         while app.child.try_wait().unwrap().is_none() {
             assert!(std::time::Instant::now() < deadline, "the App never quit");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
     drop(app);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = patience();
     while !host.ok(&["chat", "read", &id]).contains("Never mind.") {
         assert!(std::time::Instant::now() < deadline, "the question never went");
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let mut app = open(&host);
     see(&mut app, "Never mind.");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = patience();
     while written(&app.scene()).as_deref() != Some("kept across a restart") {
         assert!(std::time::Instant::now() < deadline, "not in the field: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -6185,7 +6185,7 @@ fn a_return_never_chooses_on_a_question_while_words_of_the_field_stand_unsent() 
     for c in ["a", "b", "c"] {
         key(&mut app, c);
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while !app.scene().contains("\ntalk-ask i3 ") {
         assert!(std::time::Instant::now() < deadline, "no card");
         key(&mut app, "x");

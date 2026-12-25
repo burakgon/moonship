@@ -13,7 +13,7 @@ fn alive(pid: &str) -> bool {
 
 /// The holds the stand-in was started for, once there are `count`.
 fn holds(held: &impl Fn() -> Vec<String>, count: usize) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     loop {
         let all: Vec<String> = held().iter().map(|line| line.split(' ').next().unwrap().to_owned()).collect();
         if all.len() >= count {
@@ -25,8 +25,8 @@ fn holds(held: &impl Fn() -> Vec<String>, count: usize) -> Vec<String> {
     }
 }
 
-fn gone_within(pid: &str, within: Duration) {
-    let deadline = Instant::now() + within;
+fn gone(pid: &str) {
+    let deadline = patience();
     while alive(pid) {
         assert!(Instant::now() < deadline, "{pid} still holds");
         std::thread::sleep(Duration::from_millis(20));
@@ -62,7 +62,7 @@ fn the_computer_is_kept_awake_while_an_agent_works_and_a_while_after_the_last_on
     wait_for_status(&ms, &b, "done");
     std::thread::sleep(Duration::from_millis(1500));
     assert!(alive(&hold), "ended at once");
-    gone_within(&hold, Duration::from_secs(8));
+    gone(&hold);
     assert!(stopped.elapsed() >= Duration::from_millis(3000));
     // One that works within the while goes on with the same hold.
     ms.ok(&["write", &a, "\r"]);
@@ -77,7 +77,7 @@ fn the_computer_is_kept_awake_while_an_agent_works_and_a_while_after_the_last_on
     assert!(alive(&again) && held().len() == 2);
     // A Terminal closed while its agent works is one that stopped.
     ms.ok(&["close", &a]);
-    gone_within(&again, Duration::from_secs(8));
+    gone(&again);
     ms.ok(&["close", &b]);
 }
 
@@ -102,7 +102,7 @@ fn always_holds_only_while_something_follows_the_core_or_an_agent_works_and_ends
     let _ = follower.kill();
     let _ = follower.wait();
     let left = Instant::now();
-    gone_within(&hold, Duration::from_secs(8));
+    gone(&hold);
     assert!(left.elapsed() >= Duration::from_millis(1500), "ended at once");
     std::thread::sleep(Duration::from_millis(2500));
     assert_eq!(held().len(), 1, "{:?}", held());
@@ -124,7 +124,7 @@ fn an_agent_that_waits_for_the_person_or_whose_program_ended_works_no_more() {
     let hold = holds(&held, 1).remove(0);
     ms.ok(&["write", &asks, "\r"]);
     wait_for_status(&ms, &asks, "blocked");
-    gone_within(&hold, Duration::from_secs(5));
+    gone(&hold);
     // Its program ends while it works; its Terminal stays.
     let ends = ms.open(&["sh", "-c", r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; exit 3"]);
     wait_for_status(&ms, &ends, "working");
@@ -132,7 +132,7 @@ fn an_agent_that_waits_for_the_person_or_whose_program_ended_works_no_more() {
     ms.ok(&["write", &ends, "\r"]);
     assert_eq!(ms.exit_code(&ends), Some(3));
     assert!(ms.ok(&["layout"]).contains(&format!(" {ends}")), "{}", ms.ok(&["layout"]));
-    gone_within(&hold, Duration::from_secs(5));
+    gone(&hold);
 }
 
 /// What holds ends by itself at once, as systemd-inhibit does where no
@@ -147,7 +147,7 @@ fn a_hold_whose_program_ended_by_itself_holds_nothing_and_is_tried_again() {
     let first = holds(&held, 1).remove(0);
     // Ended, and not yet collected by the Core, which has nothing to say.
     let state = |pid: &str| String::from_utf8(Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap().stdout).unwrap().trim().to_owned();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !matches!(state(&first).chars().next(), None | Some('Z')) {
         assert!(Instant::now() < deadline, "the stand-in never ended");
         std::thread::sleep(Duration::from_millis(20));
@@ -175,7 +175,7 @@ fn nothing_is_kept_awake_where_the_settings_say_off_and_turning_it_off_ends_the_
     let hold = holds(&held, 1).remove(0);
     // Turned off: at once, not a minute later.
     std::fs::write(&settings, "awake = off\n").unwrap();
-    gone_within(&hold, Duration::from_secs(3));
+    gone(&hold);
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(held().len(), 1);
 }
@@ -188,10 +188,10 @@ fn a_handoff_ends_the_old_cores_hold_and_the_new_core_holds_anew() {
     let hold = holds(&held, 1).remove(0);
     ms.install_update();
     ms.ok(&["handoff"]);
-    gone_within(&hold, Duration::from_secs(5));
+    gone(&hold);
     let again = holds(&held, 2)[1].clone();
     assert!(alive(&again));
     // And ends with the Core.
     ms.ok(&["shutdown"]);
-    gone_within(&again, Duration::from_secs(5));
+    gone(&again);
 }

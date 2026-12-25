@@ -279,7 +279,7 @@ mod tests {
             drop(line);
             let _ = told.send(said);
         });
-        assert_eq!(over.recv_timeout(Duration::from_secs(5)), Ok(true));
+        assert_eq!(over.recv_timeout(crate::patience::PATIENCE), Ok(true));
     }
 
     /// A chat closed at the moment its line connects: the line went on
@@ -290,7 +290,7 @@ mod tests {
         let shared = shared(None, false);
         let (told, over) = std::sync::mpsc::channel();
         std::thread::spawn(move || told.send(serve(&shared, here, &|| {})));
-        assert!(over.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(over.recv_timeout(crate::patience::PATIENCE).is_ok());
         drop(there);
     }
 }

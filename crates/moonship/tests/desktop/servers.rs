@@ -67,7 +67,7 @@ pub(super) fn can_look() -> bool {
 
 fn connect(port: u16) -> TcpStream {
     let socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    socket.set_read_timeout(Some(PATIENCE)).unwrap();
     socket.set_write_timeout(Some(Duration::from_secs(12))).unwrap();
     socket
 }
@@ -160,7 +160,7 @@ fn a_server_of_another_computer_is_reached_through_a_port_of_this_one_until_that
         let _ = says.read_line(&mut line);
         let _ = tx.send(line);
     });
-    assert_eq!(rx.recv_timeout(Duration::from_secs(6)).unwrap().trim(), "paused");
+    assert_eq!(rx.recv_timeout(PATIENCE).unwrap().trim(), "paused");
     app.ask("commit while-uploading");
     until(|| pair.there.ok(&["read", "1"]).contains("while-uploading"));
     assert!(!writer.is_finished(), "blocked output stopped terminal input");

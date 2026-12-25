@@ -39,7 +39,7 @@ fn terminals(host: &Client) -> Vec<String> {
 /// in one window.
 fn settled(app: &mut App, online: bool, opened: &[String]) {
     // A page that closed is there until its Undo is over.
-    let due = Instant::now() + Duration::from_secs(30);
+    let due = patience();
     loop {
         let list = all(app);
         let (mut wrong, mut there) = (Vec::new(), Vec::new());

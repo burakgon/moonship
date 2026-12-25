@@ -7,7 +7,9 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-const SHORT: Within = Within { all: Duration::from_secs(20), headers: Duration::from_secs(20), discover: Duration::from_millis(500), end: Duration::from_millis(500) };
+const SHORT: Within = Within { all: crate::patience::PATIENCE, headers: crate::patience::PATIENCE, discover: Duration::from_millis(500), end: Duration::from_millis(500) };
+/// For one that answers and ends by itself, however late its turn comes.
+const READY: Within = Within { discover: crate::patience::PATIENCE, end: crate::patience::PATIENCE, ..SHORT };
 
 /// A folder of the test's own, which goes with it.
 struct Folder(PathBuf);
@@ -231,11 +233,11 @@ fn older(asked: &Asked) -> Reply {
 
 #[test]
 fn both_ages_of_the_protocol_are_tried() {
-    let (new, asked, _) = program("new", SHORT);
+    let (new, asked, _) = program("new", READY);
     assert_eq!((new.answered, new.version.as_str(), new.why.as_str()), (Answered::Works, "2.1", ""));
     assert_eq!(names(&new), [("search", "Finds things."), ("write", "Writes one"), ("count", "")]);
     assert_eq!(asked, ["server/discover", "tools/list", "tools/list", "tools/list"]);
-    let (old, asked, _) = program("old", SHORT);
+    let (old, asked, _) = program("old", READY);
     assert_eq!((old.answered, old.version.as_str(), names(&old)), (Answered::Works, "0.6.2", vec![("look", "Looks.")]));
     // It is let go in order, and had time to say so.
     assert_eq!(asked, ["server/discover", "initialize", "notifications/initialized", "tools/list", "end"]);
@@ -252,7 +254,7 @@ fn both_ages_of_the_protocol_are_tried() {
     assert_eq!((none.answered, none.tools.len(), asked.last().map(String::as_str)), (Answered::Works, 0, Some("notifications/initialized")));
 
     let at = Served::new(newer);
-    let new = tried(&server(at.address("/mcp"), &[]), SHORT, None);
+    let new = tried(&server(at.address("/mcp"), &[]), READY, None);
     assert_eq!((new.answered, new.version.as_str(), names(&new)), (Answered::Works, "2.1", vec![("search", "Finds things.")]), "{new:?}");
     assert_eq!(at.said(), ["POST server/discover", "POST tools/list"]);
     let at = Served::new(older);
@@ -268,11 +270,7 @@ fn a_silent_server_leaves_no_process() {
     let (tried, _, pids) = program("hangs", within);
     assert_eq!((tried.answered, tried.why.as_str(), tried.said.as_str()), (Answered::Failed, "No answer within a minute.", "waiting for the moon"));
     assert_eq!(pids.len(), 2);
-    let until = Instant::now() + Duration::from_secs(5);
-    while pids.iter().any(|pid| lives(*pid)) && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!pids.iter().any(|pid| lives(*pid)), "neither it nor what it started, though both were told to end and did not");
+    assert!(crate::patience::comes(|| !pids.iter().any(|pid| lives(*pid))), "neither it nor what it started, though both were told to end and did not");
     // Nor does one that says too much, with an end to its lines or without.
     for how in ["floods", "one line"] {
         let (tried, _, pids) = program(how, SHORT);
@@ -284,7 +282,7 @@ fn a_silent_server_leaves_no_process() {
     let began = Instant::now();
     let tried = self::tried(&server(at.address("/mcp"), &[]), Within { discover: Duration::from_secs(1), ..within }, None);
     assert_eq!((tried.answered, tried.why.as_str()), (Answered::Failed, "No answer within a minute."));
-    assert!(began.elapsed() < Duration::from_secs(5));
+    assert!(began.elapsed() < crate::patience::PATIENCE);
     assert_eq!(at.said(), ["POST server/discover", "POST initialize"]);
 }
 
@@ -293,11 +291,12 @@ fn a_silent_server_leaves_no_process() {
 fn a_server_that_says_all_in_one_word_is_told_of_at_once() {
     let long = "://a/:@".repeat(MOST_READ / 7);
     let secrets = Secrets::of(&server(Runs::Address("https://a.example/mcp".into()), &[("X-Key", KEY)]), &|_| None);
-    let began = Instant::now();
+    let began = crate::sys::worked();
     let found = Found { version: long.clone(), tools: vec![Tool { name: long.clone(), about: long.clone() }] }.plain(&secrets);
     let Over::Failed { why, said } = Over::with(long.clone(), &long) else { panic!() };
     let told = [&found.version, &found.tools[0].name, &found.tools[0].about, &secrets.dotted(&why), &secrets.dotted(&said)].map(String::len);
-    assert!(began.elapsed() < Duration::from_secs(5) && told.iter().all(|long| (1000..=ENOUGH).contains(long)), "{:?} {told:?}", began.elapsed());
+    let worked = crate::sys::worked() - began;
+    assert!(worked < Duration::from_secs(5) && told.iter().all(|long| (1000..=ENOUGH).contains(long)), "{worked:?} {told:?}");
 }
 
 /// It asks one thing after another and reads none of the answers, or needs
@@ -307,7 +306,7 @@ fn a_server_that_reads_nothing_is_given_up_in_time() {
     for how in ["asks", "asks at length"] {
         let (tell, heard) = std::sync::mpsc::channel();
         std::thread::spawn(move || drop(tell.send(program(how, Within { all: Duration::from_secs(2), ..SHORT }))));
-        let (tried, _, pids) = heard.recv_timeout(Duration::from_secs(30)).expect(how);
+        let (tried, _, pids) = heard.recv_timeout(crate::patience::PATIENCE).expect(how);
         assert_eq!((tried.answered, tried.why.as_str()), (Answered::Failed, SILENT), "{how}");
         assert!(!pids.is_empty() && !pids.into_iter().any(lives), "{how}");
     }

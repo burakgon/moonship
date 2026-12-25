@@ -135,7 +135,7 @@ fn line(app: &mut App, start: &str) -> String {
 /// Waits for the line that begins so to end so.
 #[track_caller]
 fn reads(app: &mut App, start: &str, end: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while !line(app, start).ends_with(end) {
         assert!(std::time::Instant::now() < deadline, "{start}… never ends with {end:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -145,7 +145,7 @@ fn reads(app: &mut App, start: &str, end: &str) {
 /// Waits for a line that begins so and has `has` in it.
 #[track_caller]
 fn holds(app: &mut App, start: &str, has: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while !lines(app, start).iter().any(|line| line.contains(has)) {
         assert!(std::time::Instant::now() < deadline, "{start}… never holds {has:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -173,7 +173,7 @@ fn open_page(app: &mut App) {
 /// Waits for the lab to be read: the account on the bar with its limits.
 #[track_caller]
 fn read_lab(app: &mut App) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = patience();
     while lines(app, "foot-account ").is_empty() || lines(app, "foot-limit ").is_empty() {
         assert!(std::time::Instant::now() < deadline, "{}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -405,7 +405,7 @@ fn leave_form(app: &mut App) {
 /// plan of one of the lab's accounts is told, which moves what is under it.
 #[track_caller]
 fn settled(app: &mut App) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     let asked = |line: &str| ["claude", "claude@work", "codex"].iter().any(|id| line == format!("agents-says local.{id} | Asking what is left…"));
     let busy = |line: &str| (line.starts_with("agents-") || line.starts_with("button agents-")) && (line.contains(" sending") || line.contains(" held") || asked(line));
     while app.scene().lines().any(busy) {
@@ -860,7 +860,7 @@ fn update_all_asks_first_while_an_agent_is_at_work_and_each_version_says_its_sta
     // Each state of a version, at the top of the detail.
     let state = |app: &mut App, pick: &str, start: &str| {
         app.click(&format!("{start} {pick}"));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let deadline = patience();
         loop {
             let said = line(app, &format!("agents-version {pick} "));
             if !said.is_empty() || std::time::Instant::now() > deadline {
@@ -981,7 +981,7 @@ fn the_sign_in_reads_its_sentence_over_two_buttons_side_by_side_and_its_folder_u
     // The sentence still says who is signed in, on as many lines as its
     // letters need (Linux's are wider), and the buttons stay under it: side
     // by side where both have room, else one under the other.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     loop {
         let said: Vec<String> = lines(&mut app, "agents-says local.claude@work ")
             .iter()
@@ -1018,7 +1018,7 @@ fn sign_in_again_opens_the_accounts_agent_in_front_in_the_workspace_one_works_in
     until(|| in_strip(&mut app, "cat"));
     // It is Work's agent: what it is asked it tells of Work's plan.
     host.ok(&["write", &id, "\"get_usage\"\r"]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while !host.ok(&["read", &id]).contains("\"percent\":19") {
         assert!(std::time::Instant::now() < deadline, "{}", host.ok(&["read", &id]));
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1378,7 +1378,7 @@ fn a_popover_of_more_accounts_than_fit_scrolls_and_opens_on_the_block_of_the_ses
     let out = guarded(&mut host.command(&["open", "--tab", "--", "claude@e"])).current_dir(host.0.join("Orbit")).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     host.ok(&["focus", String::from_utf8(out.stdout).unwrap().trim()]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = patience();
     while !lines(&mut app, "foot-account local.claude@e ").iter().any(|_| true) {
         assert!(std::time::Instant::now() < deadline, "{}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1386,7 +1386,7 @@ fn a_popover_of_more_accounts_than_fit_scrolls_and_opens_on_the_block_of_the_ses
     open_card(&mut app);
     until(|| lines(&mut app, "usage-block ").len() == 8);
     // Its block in sight, once all are there: the first out of it.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     loop {
         let blocks = lines(&mut app, "usage-block ");
         let pressed = blocks.iter().find(|block| block.contains(" pressed")).cloned().unwrap_or_default();

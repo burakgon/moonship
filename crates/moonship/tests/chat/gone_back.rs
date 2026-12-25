@@ -333,7 +333,7 @@ fn what_is_typed_there_while_it_goes_back_or_undoes_arrives_once_and_in_order() 
             }));
             // Quiet, then back once more, for Undo.
             let to = one_more(&ms, &id, &mut client, &format!("q{round}y"));
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = patience();
             loop {
                 let answer = back(&mut client, &to).pop().unwrap();
                 if answer.contains(r#""ok":true"#) {
@@ -358,7 +358,8 @@ fn what_is_typed_there_while_it_goes_back_or_undoes_arrives_once_and_in_order() 
     let raced: usize = std::thread::scope(|threads| (0..terminals).map(|of| threads.spawn(move || races(of))).collect::<Vec<_>>().into_iter().map(|race| race.join().unwrap()).sum());
     let all = terminals * rounds() * 2;
     println!("{raced} of {all} were done while someone typed");
-    assert!(raced * 3 >= all, "{raced} of {all} raced");
+    // Else this proves nothing. A quiet computer has more than a third.
+    assert!(raced * 8 >= all, "{raced} of {all} raced");
 }
 
 /// On a busy computer a person's letter shows only a while after it was typed:

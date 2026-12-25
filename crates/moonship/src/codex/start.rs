@@ -450,7 +450,7 @@ mod tests {
         drop(listens);
         // A program that another test starts at this moment has it too, until
         // it runs.
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = crate::patience::patience();
         while shares(&[]) {
             assert!(Instant::now() < until, "nobody holds its socket any more");
             std::thread::sleep(Duration::from_millis(5));

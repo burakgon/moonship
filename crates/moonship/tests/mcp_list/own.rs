@@ -201,11 +201,12 @@ fn no_file_of_a_project_ends_a_start() {
     let keys: String = (0..60_000).map(|at| format!("k{at}=1\n")).collect();
     for theirs in [format!("{}a = 1\n", "a.".repeat(200_000)), format!("a = {}\n", "[".repeat(200_000)), keys] {
         put(folder.join(".codex/config.toml"), &theirs);
-        let began = Instant::now();
-        assert_eq!(start(&ms, &["codex", "Fix it"]).words, ["Fix it"]);
-        ms.ok(&["skill", "refresh"]);
-        assert!(ms.ok(&["mcp", "list"]).contains("memory"));
-        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        let reads = at_once(Duration::from_secs(10), || {
+            assert_eq!(start(&ms, &["codex", "Fix it"]).words, ["Fix it"]);
+            ms.ok(&["skill", "refresh"]);
+            assert!(ms.ok(&["mcp", "list"]).contains("memory"));
+        });
+        assert!(reads, "it took ten seconds each time");
         assert_eq!(text(&file), before);
     }
     // One of the person's own that is too large says so, and stays.

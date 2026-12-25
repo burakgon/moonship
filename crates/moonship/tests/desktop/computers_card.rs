@@ -58,7 +58,7 @@ fn place(scene: &str, start: &str) -> [i32; 4] {
 /// Waits until the line that starts with `start` has these words.
 #[track_caller]
 pub(super) fn says(app: &mut App, start: &str, words: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     loop {
         let scene = app.scene();
         if scene.lines().any(|line| line.starts_with(&format!("{start} ")) && line.contains(words)) {

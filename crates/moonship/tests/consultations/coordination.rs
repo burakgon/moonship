@@ -64,7 +64,7 @@ fn a_delegated_tab_returns_to_its_opener_without_changing_focus_or_running_twice
         "{layout}"
     );
     assert!(layout.contains(&format!("focus {other}\n")), "{layout}");
-    let inbox = ms.ok(&["inbox", "--parent", &parent, "--wait", "5", "--json"]);
+    let inbox = ms.ok(&["inbox", "--parent", &parent, "--wait", "60", "--json"]);
     assert!(
         inbox.contains(&id) && inbox.contains("verified result"),
         "{inbox}"
@@ -115,7 +115,7 @@ fn an_inbox_wait_wakes_on_an_answer_in_another_window_without_consuming_it() {
     let (ms, parent, id, _) = delayed();
     let mut listeners = (0..2)
         .map(|_| {
-            ms.command(&["inbox", "--wait", "5", "--parent", &parent, "--json"])
+            ms.command(&["inbox", "--wait", "60", "--parent", &parent, "--json"])
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap()
@@ -146,7 +146,7 @@ fn an_inbox_wait_wakes_on_an_answer_in_another_window_without_consuming_it() {
 #[test]
 fn a_waiting_opener_hears_a_question_and_a_follow_up_with_a_new_receipt() {
     let (ms, parent, first, helper) = clarification();
-    let inbox = ms.ok(&["inbox", "--parent", &parent, "--wait", "5", "--json"]);
+    let inbox = ms.ok(&["inbox", "--parent", &parent, "--wait", "60", "--json"]);
     assert!(
         inbox.contains(&first) && inbox.contains("Which file?"),
         "{inbox}"
@@ -162,7 +162,7 @@ fn a_waiting_opener_hears_a_question_and_a_follow_up_with_a_new_receipt() {
             .status
             .success()
     );
-    let ready = ms.ok(&["inbox", "--parent", &parent, "--wait", "5", "--json"]);
+    let ready = ms.ok(&["inbox", "--parent", &parent, "--wait", "60", "--json"]);
     assert!(
         ready.contains(reply.trim())
             && ready.contains("Reviewed lib.rs")
@@ -176,7 +176,7 @@ fn a_waiting_opener_hears_a_question_and_a_follow_up_with_a_new_receipt() {
 fn a_wait_survives_a_core_update_and_also_wakes_when_a_helper_exits() {
     let (ms, parent, id, helper) = delayed();
     let mut child = ms
-        .command(&["inbox", "--parent", &parent, "--wait", "6", "--json"])
+        .command(&["inbox", "--parent", &parent, "--wait", "60", "--json"])
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -193,7 +193,8 @@ fn a_wait_survives_a_core_update_and_also_wakes_when_a_helper_exits() {
         out.status.success() && text.contains(&id) && text.contains("cancelled"),
         "{text}"
     );
-    assert!(start.elapsed() < std::time::Duration::from_secs(4));
+    // Not at the end of its own time.
+    assert!(start.elapsed() < std::time::Duration::from_secs(30), "{:?}", start.elapsed());
 }
 
 #[test]

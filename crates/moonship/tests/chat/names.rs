@@ -8,7 +8,7 @@ use super::*;
 
 /// Waits until the tab of Terminal `id` is called `name`.
 fn called(ms: &Moonship, id: &str, name: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !facts_line(ms, id).starts_with(&format!("terminal {id}\t{name}\t")) {
         assert!(Instant::now() < deadline, "not {name}: {}", facts_line(ms, id));
         std::thread::sleep(Duration::from_millis(20));

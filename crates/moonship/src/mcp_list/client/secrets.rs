@@ -213,10 +213,11 @@ mod tests {
             assert_eq!(dotted(said), told);
         }
         // A server may write as many as it likes, and none ends the look.
-        let began = std::time::Instant::now();
+        let began = crate::sys::worked();
         let many = "://a/:@".repeat(20_000);
         assert_eq!(dotted(&many), many);
-        assert!(began.elapsed() < std::time::Duration::from_secs(3), "{:?}", began.elapsed());
+        let worked = crate::sys::worked() - began;
+        assert!(worked < std::time::Duration::from_secs(3), "{worked:?}");
         // None of these has one.
         for text in [
             "GET https://registry.npmjs.org/@modelcontextprotocol%2fserver-memry: 404",

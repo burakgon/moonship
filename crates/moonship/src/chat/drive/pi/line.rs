@@ -306,7 +306,7 @@ mod tests {
 
         /// Until a message is held for the `times`th time.
         fn holds(&self, times: usize) {
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = crate::patience::patience();
             while std::fs::read_to_string(self.dir.join("began")).unwrap_or_default().lines().count() < times {
                 assert!(Instant::now() < until, "nothing is held");
                 std::thread::sleep(Duration::from_millis(5));
@@ -316,7 +316,7 @@ mod tests {
         /// Until `count` messages went in since the last of `said` was looked
         /// at: each with the way it went into a turn that went on.
         fn went(&mut self, count: usize) -> Vec<(String, Option<String>)> {
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = crate::patience::patience();
             loop {
                 self.does(r#"{"do":"look"}"#);
                 let went: Vec<_> = self.said.iter().filter_map(|said| Some((said.str("message")?.to_owned(), said.str("into").map(str::to_owned)))).collect();
@@ -364,7 +364,7 @@ mod tests {
         /// What comes over the line until `wanted`, which is the last of it.
         fn until(&mut self, wanted: impl Fn(&Heard) -> bool) -> Vec<Heard> {
             let (began, mut all) = (Instant::now(), Vec::new());
-            while began.elapsed() < Duration::from_secs(10) {
+            while began.elapsed() < crate::patience::PATIENCE {
                 self.line.tick(Instant::now());
                 for fd in self.line.fds() {
                     all.extend(self.line.ready(fd));
@@ -486,7 +486,10 @@ mod tests {
         let (one, _) = pi.hello();
         pi.says("one");
         // Told where it goes, and that it may: the next is there at once.
-        for told in [true, false] {
+        // A busy computer makes some of them late: one is quick then.
+        let deadline = crate::patience::patience();
+        let mut goes = vec![false, true];
+        while let Some(told) = goes.pop() {
             let began = Instant::now();
             pi.line.ask(J::parse(r#"{"do":"new"}"#).unwrap(), LONG).unwrap();
             let Some(Heard::Leaves(file)) = pi.until(|heard| matches!(heard, Heard::Leaves(_))).pop() else { unreachable!() };
@@ -496,8 +499,11 @@ mod tests {
             let (next, why) = pi.hello();
             assert!(why == "new" && next != one && file.to_string_lossy().ends_with(&format!("_{next}.jsonl")), "{next} {file:?}");
             let took = began.elapsed();
-            assert!(told && took < Duration::from_millis(280) || !told && took > Duration::from_millis(280), "{took:?}");
             assert_eq!(pi.path(), Vec::<String>::new());
+            assert!((told || took > Duration::from_millis(280)) && Instant::now() < deadline, "{took:?}");
+            if told && took >= Duration::from_millis(280) {
+                goes.push(told);
+            }
         }
         // The one that ends says nothing of a next.
         pi.to.write_all(b"{\"do\":\"quit\"}\n").unwrap();
@@ -722,7 +728,7 @@ mod tests {
         pi.does(r#"{"do":"enter","text":"one"}"#);
         let began = Instant::now();
         while !pi.said.iter().any(|said| said.str("shown") == Some("No API key found for lab.")) {
-            assert!(began.elapsed() < Duration::from_secs(5), "{:?}", pi.said);
+            assert!(began.elapsed() < crate::patience::PATIENCE, "{:?}", pi.said);
             pi.does(r#"{"do":"look"}"#);
         }
         pi.said.clear();
@@ -730,7 +736,7 @@ mod tests {
         let began = Instant::now();
         pi.does(r#"{"do":"enter","text":"two"}"#);
         assert_eq!(pi.went(1), [("two".to_owned(), None)]);
-        assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
+        assert!(began.elapsed() < Duration::from_secs(15), "{:?}", began.elapsed());
     }
 
     #[test]

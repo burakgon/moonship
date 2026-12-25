@@ -430,8 +430,8 @@ mod tests {
         let english = |k: usize| format!("14:03:22 [worker-{k}] error: connection to 10.0.3.17:5432 refused");
         let turkish = |k: usize| format!("14:03:22 [işçi-{k}] hata: bağlantı kurulamadı, çözüm için yeniden");
         let log = |line: &dyn Fn(usize) -> String, end: &str| (0..).map(|k| line(k) + end).scan(0, |size, line| (std::mem::replace(size, *size + line.len()) < 200_000).then_some(line)).collect::<String>();
-        let begun = std::time::Instant::now();
-        let soon = |what: &str| assert!(begun.elapsed() < std::time::Duration::from_secs(4), "{what}: {:?}", begun.elapsed());
+        let begun = crate::sys::worked();
+        let soon = |what: &str| assert!(crate::sys::worked() - begun < std::time::Duration::from_secs(4), "{what}: {:?}", crate::sys::worked() - begun);
         for (what, text, before, on, typed) in [
             ("lines", log(&english, "\n"), "14:03:22 [worker-0] ", "error: connection", "error"),
             ("Turkish", log(&turkish, "\n"), "14:03:22 [işçi-0] hata: bağlantı kurulamadı, ", "çözüm için", "cozum"),

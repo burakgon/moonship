@@ -682,7 +682,7 @@ mod tests {
     /// The next thing the checkpoints' thread did, within half a minute,
     /// but for the files kept ahead of a message.
     fn next(turns: &mut Turns) -> Done {
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = crate::patience::patience();
         while Instant::now() < until {
             if let Some(done) = turns.take().into_iter().find(|done| !matches!(done, Done::Ahead { .. })) {
                 return done;

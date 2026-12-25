@@ -542,7 +542,7 @@ fn a_repository_of_the_whole_home_folder_keeps_no_checkpoints() {
     assert!(repo.keeps(Some(&lab.dir.join("src"))).is_ok() && repo.keeps(None).is_ok());
     let mut turns = crate::chat::turns::Turns::at("c24", lab.dir.join("src").to_str().unwrap(), Some(lab.dir.clone()));
     turns.began("t1", crate::chat::turns::Start::Late);
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let until = crate::patience::patience();
     let mut done = Vec::new();
     while done.is_empty() && std::time::Instant::now() < until {
         done.extend(turns.take());
@@ -885,7 +885,7 @@ fn a_pipe_in_place_of_the_index_is_never_waited_on() {
     std::thread::spawn(move || {
         let _ = told.send(repo.take("c53", "turn i1 began").map(|taken| taken.tree));
     });
-    let tree = heard.recv_timeout(std::time::Duration::from_secs(30)).expect("the checkpoint waited on the pipe").unwrap();
+    let tree = heard.recv_timeout(crate::patience::PATIENCE).expect("the checkpoint waited on the pipe").unwrap();
     // Begun from HEAD, as for an index that cannot be read.
     std::fs::remove_file(lab.dir.join(".git/index")).unwrap();
     assert_eq!(lab.git(&["rev-parse", "HEAD^{tree}"]), tree);

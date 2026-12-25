@@ -526,7 +526,7 @@ mod older_core {
     use crate::wire::{Reply, Request};
     use std::os::unix::net::UnixStream;
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     /// A Core of 0.28 knows no `WriteFor`: it answers it as a request it
     /// cannot read and keeps the connection, as its loop does. The
@@ -556,7 +556,7 @@ mod older_core {
         let mut watch = Watch::stand_in(7, ours, Instant::now());
         for words in ["\x1b[200~first\x1b[201~", "\r"] {
             assert_eq!(watch.write(words.as_bytes(), |told| told.pid == 1), Wrote::Yes);
-            assert_eq!(writes.recv_timeout(Duration::from_secs(5)), Ok((7, words.as_bytes().to_vec())));
+            assert_eq!(writes.recv_timeout(crate::patience::PATIENCE), Ok((7, words.as_bytes().to_vec())));
         }
         assert!(watch.core.is_some() && watch.away.is_none());
     }

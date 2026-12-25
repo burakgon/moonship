@@ -77,6 +77,9 @@ mod update;
 mod update;
 mod wire;
 #[cfg(test)]
+#[path = "../tests/harness/patience.rs"]
+mod patience;
+#[cfg(test)]
 #[path = "../tests/harness/started.rs"]
 mod started;
 #[cfg(test)]

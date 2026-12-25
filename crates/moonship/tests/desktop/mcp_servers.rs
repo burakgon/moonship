@@ -8,7 +8,6 @@ use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, ChildStdout, Stdio};
-use std::time::Duration;
 
 /// Claude Code as it waits for a person's browser, on the other computer: at
 /// the newer of its own two addresses alone, so that the older is free on
@@ -69,7 +68,7 @@ fn browses(port: u16) -> Option<String> {
 
 pub(super) fn browses_at(address: &str, port: u16) -> Option<String> {
     let mut page = TcpStream::connect((address, port)).ok()?;
-    page.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    page.set_read_timeout(Some(PATIENCE)).unwrap();
     page.write_all(format!("GET /callback?code=c0de&state=s1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
     let mut read = String::new();
     page.read_to_string(&mut read).ok()?;

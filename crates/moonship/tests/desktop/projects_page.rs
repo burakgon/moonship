@@ -95,9 +95,15 @@ fn what_a_project_of_another_computer_starts_with_is_told_and_changed_there() {
 
 #[test]
 fn a_folder_that_may_hold_another_repository_is_used_for_the_project_it_was_named_for_alone() {
-    // Its answers come a third of a second late, as a far computer's do.
-    let late = r#" | /usr/bin/perl -e 'binmode STDIN; binmode STDOUT; $| = 1; while (sysread(STDIN, my $b, 65536)) { select(undef, undef, undef, 0.35); syswrite(STDOUT, $b) }'"#;
-    let pair = Pair::through_to(Client::new(), "", late);
+    // Its answers come late, as a far computer's do: while this file is there
+    // none does.
+    let there = Client::new();
+    let holds = there.0.join("holds-answers");
+    let late = format!(
+        r#" | /usr/bin/perl -e 'binmode STDIN; binmode STDOUT; $| = 1; while (sysread(STDIN, my $b, 65536)) {{ do {{ select(undef, undef, undef, 0.05) }} while -e $ARGV[0]; syswrite(STDOUT, $b) }}' '{}'"#,
+        holds.display()
+    );
+    let pair = Pair::through_to(there, "", &late);
     let (orbit, lantern) = (project(&pair.there, "Orbit"), project(&pair.there, "Lantern"));
     let list = pair.there.ok(&["projects", "list"]);
     assert!(list.contains(&orbit) && list.contains(&lantern), "{list}");
@@ -116,9 +122,12 @@ fn a_folder_that_may_hold_another_repository_is_used_for_the_project_it_was_name
     folder(&mut app, "Orbit");
     app.click("projects-field moved");
     app.ask(&format!("paste {}", moved.display()));
+    std::fs::write(&holds, "").unwrap();
     app.click("button projects-relocate");
     // Its answer comes while Lantern is shown: that is not asked anything.
-    folder(&mut app, "Lantern");
+    app.click("projects-row Lantern");
+    std::fs::remove_file(&holds).unwrap();
+    see(&mut app, "\nprojects-field moved ");
     said(&mut app, "Orbit was not found again. ~/Moved may hold another repository. ");
     let scene = app.scene();
     assert!(!scene.contains("\nbutton projects-relocate-anyway "), "{scene}");

@@ -242,7 +242,7 @@ fn one_just_resumed_is_not_resumed_again_before_its_agent_tells() {
     let host = Host::new();
     let (orbit, ..) = made_up(&host);
     // A Claude Code that has not yet told which conversation it has.
-    host.install("bin/claude", "#!/bin/sh\necho \"claude $* in $(pwd -P)\" >> \"$HOME/started\"\nexec /bin/sleep 60\n");
+    host.install("bin/claude", "#!/bin/sh\necho \"claude $* in $(pwd -P)\" >> \"$HOME/started\"\nexec /bin/sleep 600\n");
     let one = integer(&host.ok(&["projects", "resume", "claude", ONE]), "terminal");
     assert_eq!(host.ok(&["projects", "resume", "claude", ONE]), format!(r#"{{"version":1,"terminal":{one},"open":true}}"#));
     assert!(host.ok(&["projects", "conversations"]).contains(&format!(r#","terminal":{one}}}"#)));
@@ -315,7 +315,7 @@ fn what_was_said_is_found_whoever_the_agent_was_and_no_conversation_twice() {
     here.bridge_to(&host);
     assert_eq!(here.ok(&["--on", "studio", "projects", "conversations", "--with", "backoff"]), answer);
     // Of the agents that are chats alone, those installed are told.
-    host.install("bin/gemini", "#!/bin/sh\nexec /bin/sleep 60\n");
+    host.install("bin/gemini", "#!/bin/sh\nexec /bin/sleep 600\n");
     assert!(host.ok(&["projects", "conversations", "--with", "backoff"]).ends_with(r#"{"name":"antigravity","title":"Antigravity"},{"name":"gemini","title":"Gemini CLI","chats":true}]}"#));
 }
 
@@ -422,7 +422,7 @@ fn a_chat_had_through_a_profile_opens_again_through_it() {
     let orbit = host.0.join("Orbit");
     fs::create_dir(&orbit).unwrap();
     let orbit = orbit.to_str().unwrap();
-    host.install("bin/gemini", "#!/bin/sh\nexec /bin/sleep 60\n");
+    host.install("bin/gemini", "#!/bin/sh\nexec /bin/sleep 600\n");
     assert_eq!(host.ok(&["profiles", "add", "gemini", "Work"]), "gemini@work");
     chat_journal(&host.0, orbit, GEMINI, "gemini", "g-1", &[(true, "Theirs")], 1_797_000_500_000, r#","through":"gemini@work""#);
     chat_journal(&host.0, orbit, HERE, "gemini", "g-2", &[(true, "Mine")], 1_797_000_400_000, "");

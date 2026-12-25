@@ -416,15 +416,15 @@ fn a_version_is_read_from_what_the_program_prints_when_it_ends_well_in_time() {
         let program = t.program(&format!("bin/{}", number(said)), said);
         crate::started::started(|| version_of(std::process::Command::new(&program), "codex", &t.0, Duration::from_millis(limit)))
     };
-    assert_eq!(run("echo codex-cli 0.178.0", 5000), Ok("0.178.0".to_owned()));
-    assert_eq!(run("echo 'claude 2.1.352' >&2", 5000), Ok("2.1.352".to_owned()));
-    assert_eq!(run("[ \"$1\" = --version ] && echo 1.9.0", 5000), Ok("1.9.0".to_owned()));
-    assert_eq!(run("true", 5000), Err("codex --version told no version.".to_owned()));
-    assert_eq!(run("echo 1.2.3; exit 1", 5000), Err("codex --version ended with exit 1.".to_owned()));
-    assert_eq!(run("head -c 9000 /dev/zero | tr '\\0' 'a'; echo 1.2.3", 5000), Err("codex --version said too much.".to_owned()));
+    assert_eq!(run("echo codex-cli 0.178.0", 60_000), Ok("0.178.0".to_owned()));
+    assert_eq!(run("echo 'claude 2.1.352' >&2", 60_000), Ok("2.1.352".to_owned()));
+    assert_eq!(run("[ \"$1\" = --version ] && echo 1.9.0", 60_000), Ok("1.9.0".to_owned()));
+    assert_eq!(run("true", 60_000), Err("codex --version told no version.".to_owned()));
+    assert_eq!(run("echo 1.2.3; exit 1", 60_000), Err("codex --version ended with exit 1.".to_owned()));
+    assert_eq!(run("head -c 9000 /dev/zero | tr '\\0' 'a'; echo 1.2.3", 60_000), Err("codex --version said too much.".to_owned()));
     let began = Instant::now();
     assert_eq!(run("exec sleep 30", 1000), Err("codex --version did not answer within 1 seconds.".to_owned()));
-    assert!(began.elapsed() < Duration::from_secs(8), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(25), "{:?}", began.elapsed());
     assert_eq!(version_of(std::process::Command::new(t.at("bin/nothing")), "codex", &t.0, Duration::from_secs(1)), Err("codex is not there.".to_owned()));
     // Nothing of a run is left behind.
     let left: Vec<_> = std::fs::read_dir(&t.0).unwrap().flatten().map(|entry| entry.file_name()).filter(|name| name.to_string_lossy().starts_with("usage-")).collect();

@@ -70,7 +70,7 @@ pub(super) fn turn_of<'a>(lines: &'a str, words: &str) -> Option<&'a str> {
 /// Reads on until the turn of the message `words` is told as `wanted` takes
 /// it: all that was told by then.
 pub(super) fn told(client: &mut Client, mut lines: String, words: &str, wanted: impl Fn(&str) -> bool) -> String {
-    let until = Instant::now() + Duration::from_secs(15);
+    let until = patience();
     while !turn_of(&lines, words).is_some_and(&wanted) {
         let line = client.lines.recv_timeout(until.saturating_duration_since(Instant::now()));
         let Ok(line) = line else { panic!("{words}: {:?}\n{lines}", turn_of(&lines, words)) };
@@ -128,7 +128,7 @@ fn ends(ms: &Moonship) {
 
 #[track_caller]
 pub(super) fn soon(mut is: impl FnMut() -> bool, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !is() {
         assert!(Instant::now() < deadline, "not soon: {what}");
         std::thread::sleep(Duration::from_millis(20));
@@ -322,9 +322,8 @@ fn where_nothing_was_kept_the_conversation_goes_back_alone() {
         writes(&ms, &id, path, words);
     }
     // Nothing holds up a message there, either.
-    let asked = Instant::now();
-    assert_eq!(ms.ok(&["chat", "keep", "codex", "0197a4c2-1111-7000-8000-000000000001"]), "");
-    assert!(asked.elapsed() < Duration::from_secs(2) && records(&ms).is_empty(), "{}", records(&ms));
+    let keeps = at_once(Duration::from_secs(2), || assert_eq!(ms.ok(&["chat", "keep", "codex", "0197a4c2-1111-7000-8000-000000000001"]), ""));
+    assert!(keeps && records(&ms).is_empty(), "{}", records(&ms));
     talks(&ms, &id);
     let (mut client, first) = Client::reach(&ms, &id);
     let first = first.join("\n");

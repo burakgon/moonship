@@ -200,7 +200,7 @@ impl<Agent> Read<Agent> {
 
     /// Until nothing is under way with the files.
     pub(crate) fn files_done(&mut self) {
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = crate::patience::patience();
         while self.host.taking.owed() {
             assert!(Instant::now() < until, "the files are never done");
             std::thread::sleep(Duration::from_millis(5));
@@ -1046,7 +1046,7 @@ fn the_program_ends_only_once_files_that_go_back_are_as_they_were() {
         let client = std::thread::spawn(move || {
             let says = |lines: &str| {
                 let mut client = UnixStream::connect(&socket).unwrap();
-                client.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                client.set_read_timeout(Some(crate::patience::PATIENCE)).unwrap();
                 client.write_all(format!("{{\"hello\":1,\"app\":\"test\",\"last\":0}}\n{lines}").as_bytes()).unwrap();
                 let mut lines = std::io::BufReader::new(client).lines().map_while(Result::ok).filter_map(|line| J::parse(&line));
                 assert!(lines.next().is_some(), "it ended with the files under way");

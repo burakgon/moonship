@@ -462,9 +462,7 @@ mod tests {
         let pipe = folder.join("pipe.png");
         assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
         let hung = Arc::new(AtomicUsize::new(0));
-        let began = std::time::Instant::now();
-        assert_eq!(read_in_time(&pipe, &hung), None);
-        assert!(began.elapsed() < FILE_WAIT, "{:?}", began.elapsed());
+        assert!(crate::patience::at_once(FILE_WAIT, || assert_eq!(read_in_time(&pipe, &hung), None)), "the pipe was waited for");
         assert_eq!(read_in_time(&file, &hung).as_deref(), Some(&b"picture"[..]));
         assert_eq!(hung.load(Ordering::Acquire), 0);
         // While reads hang, the files after them are not read at all.

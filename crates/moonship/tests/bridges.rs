@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use patience::{PATIENCE, comes, found, patience};
+
 /// The user's shell in a test: bash, reading no startup file, the
 /// system's either. A login shell that read /etc/profile would put the
 /// folders of /etc/paths.d (on a Mac Homebrew's, where the real agents may
@@ -238,7 +240,7 @@ fn foreign_folders(path: &str, own: &[&std::path::Path]) -> Vec<String> {
 
 /// Waits for a file a program writes whole, by a rename, and reads it.
 fn written(file: &std::path::Path) -> String {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     loop {
         if let Ok(text) = std::fs::read_to_string(file) {
             return text;
@@ -305,7 +307,7 @@ fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_t
         let mut app = App::launch(&mut command);
         see(&mut app, "\nnew-workspace page ");
         let frames = |app: &mut App| app.ask("stats").split(' ').nth(2).unwrap_or_default().split(',').filter(|time| !time.is_empty()).count();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = patience();
         loop {
             let before = frames(&mut app);
             std::thread::sleep(std::time::Duration::from_millis(500));
@@ -321,7 +323,7 @@ fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_t
         // draws, as the caret of its field blinks.
         app.ask("new-terminal");
         app.new_tab();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = patience();
         let mut shown = app.scene();
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
@@ -931,7 +933,7 @@ fn a_chat_on_the_host_is_read_and_written_through_the_bridge() {
     assert!(read.contains("Hello from the host 🌙") && read.contains(r#""text":"over the bridge""#), "{read}");
     assert_eq!(read, pair.there.ok(&["chat", "read", id, "--json"]));
     // A Terminal without a chat says so, and the Bridge goes on.
-    let shell = pair.there.ok(&["open", "--", "sleep", "60"]);
+    let shell = pair.there.ok(&["open", "--", "sleep", "600"]);
     let out = pair.here.command(&["--on", "studio", "chat", "read", shell.trim()]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("holds no chat"), "{out:?}");
     assert!(pair.run(&["--on", "studio", "chat", "read", id]).contains("over the bridge"));
@@ -966,23 +968,9 @@ fn a_bridge_killed_in_the_middle_of_a_turn_loses_nothing_said_and_sends_nothing_
     assert_eq!(read, pair.there.ok(&["chat", "read", id, "--json"]));
 }
 
-/// Until when a test waits for what is to come: far longer than it takes,
-/// for a machine that runs a hundred of them at once. What comes ends the
-/// wait, so no test is slower for it.
-fn patience() -> std::time::Instant {
-    std::time::Instant::now() + std::time::Duration::from_secs(20)
-}
-
 #[track_caller]
-fn until(mut condition: impl FnMut() -> bool) {
-    let deadline = patience();
-    while !condition() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the bridge never reached the expected state"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+fn until(condition: impl FnMut() -> bool) {
+    assert!(comes(condition), "the bridge never reached the expected state");
 }
 /// What a Terminal shows with its rows put together, and no spaces: a row
 /// that ends with one loses it.
@@ -1224,6 +1212,9 @@ mod stand_ins;
 #[cfg(target_os = "macos")]
 #[path = "harness/bundle.rs"]
 mod bundle;
+#[path = "harness/patience.rs"]
+#[allow(dead_code)]
+mod patience;
 #[path = "harness/sealed.rs"]
 mod sealed;
 #[path = "harness/trips.rs"]
@@ -1350,7 +1341,7 @@ impl App {
         use std::io::Write;
         let line = self.line(command);
         self.child.stdin.as_mut().unwrap().write_all(line.as_bytes()).unwrap();
-        self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"))
+        self.answers.recv_timeout(PATIENCE).unwrap_or_else(|e| panic!("{command}: no answer ({e})"))
     }
     /// Gives the window lines in one write, which it obeys in one turn: what
     /// the first asks of the Core cannot be answered before the last is
@@ -1361,7 +1352,7 @@ impl App {
         let lines: String = commands.iter().map(|command| self.line(command)).collect();
         self.child.stdin.as_mut().unwrap().write_all(lines.as_bytes()).unwrap();
         for command in commands {
-            let answer = self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"));
+            let answer = self.answers.recv_timeout(PATIENCE).unwrap_or_else(|e| panic!("{command}: no answer ({e})"));
             assert!(answer.starts_with("ok"), "{command}: {}", answer.replace("\\n", "\n"));
         }
     }
@@ -1837,7 +1828,7 @@ echo "$ORIGIN:$PWD:${PRIVATE_TEST_VALUE-absent}"
     ];
     let receipt = pair.run(&call);
     assert_eq!(pair.run(&call), receipt);
-    let result = pair.run(&["--on", "studio", "answer", "--timeout", "6", receipt.trim()]);
+    let result = pair.run(&["--on", "studio", "answer", "--timeout", "60", receipt.trim()]);
     let path = folder.canonicalize().unwrap();
     assert_eq!(result, format!("host:{}:absent\n", path.display()));
     assert!(
@@ -2043,15 +2034,11 @@ impl App {
     /// under the pointer.
     fn menu_of(&mut self, what: &str) -> Vec<String> {
         until(|| self.scene().contains(&format!("\n{what} ")));
-        for _ in 0..20 {
+        found(|| {
             self.right_click(what);
-            let menu = self.menu();
-            if !menu.is_empty() {
-                return menu;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        Vec::new()
+            Some(self.menu()).filter(|menu| !menu.is_empty())
+        })
+        .unwrap_or_default()
     }
     /// Waits until the strip's tabs and buttons are where they stay: they
     /// are laid out by a near width until a frame has measured their words.
@@ -2631,7 +2618,7 @@ fn a_program_in_a_terminal_here_never_answers_a_card_there() {
     // Terminal's environment.
     let out = pair.here.0.join("agent.out");
     let script = format!(
-        "env -u MOONSHIP_TERMINAL -u MOONSHIP_CHAT HOME='{h}' MOONSHIP_SETTINGS='{h}/config/settings' MOONSHIP_RUNTIME_DIR='{h}/r' MOONSHIP_RESTORE='{h}/state/restore' PATH='{h}:/usr/bin:/bin' '{}' --on studio chat answer {asking} i1 allow > '{}' 2>&1; echo \"exit $?\" >> '{}'; sleep 30",
+        "env -u MOONSHIP_TERMINAL -u MOONSHIP_CHAT HOME='{h}' MOONSHIP_SETTINGS='{h}/config/settings' MOONSHIP_RUNTIME_DIR='{h}/r' MOONSHIP_RESTORE='{h}/state/restore' PATH='{h}:/usr/bin:/bin' '{}' --on studio chat answer {asking} i1 allow > '{}' 2>&1; echo \"exit $?\" >> '{}'; sleep 300",
         env!("CARGO_BIN_EXE_moonship"),
         out.display(),
         out.display(),
@@ -2673,7 +2660,7 @@ fn a_scheduled_task_made_with_on_is_kept_and_run_by_the_other_computer_alone() {
     // Run now there, by its clock: its history is there, none here.
     let task = made.split(r#""id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
     pair.run(&["--on", "studio", "tasks", "run", &task]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = patience();
     let history = loop {
         let history = pair.run(&["--on", "studio", "tasks", "history", &task]);
         if history.contains(r#""how":"now""#) && !history.contains(r#""end":"running""#) {

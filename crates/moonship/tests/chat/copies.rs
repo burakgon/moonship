@@ -25,7 +25,7 @@ pub(super) fn record(answer: &str) -> &str {
 /// and what it tells first.
 pub(super) fn goes_on(ms: &Moonship, agent: &str, chat: &str, at: &str, how: &[&str]) -> (Client, String) {
     let id = ms.open(&[&[agent, "--from", chat, "--at", at], how].concat());
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))).is_err() {
         assert!(Instant::now() < deadline, "no chat of {agent} at {at}: {}", ms.ok(&["read", &id]));
         std::thread::sleep(Duration::from_millis(10));
@@ -42,7 +42,7 @@ pub(super) fn answered(client: &mut Client, words: &str) -> String {
 
 /// The arguments Claude Code's `n`th copy was begun with.
 pub(super) fn copy(ms: &Moonship, n: usize) -> String {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     loop {
         let log = log(ms);
         if let Some(line) = log.lines().filter(|line| line.starts_with("argv ") && line.contains("--fork-session")).nth(n) {
@@ -229,7 +229,7 @@ fn a_codex_in_its_terminal_is_asked_on_the_side_and_forked_from_the_conversation
     let chat = field(&lines, "chat").unwrap();
     let old = began(&ms);
     let forks = |n: usize| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = patience();
         loop {
             if let Some(line) = codex_log(&ms).lines().filter(|line| line.starts_with("thread/fork ")).nth(n) {
                 return line.to_owned();
@@ -374,7 +374,7 @@ fn a_conversation_that_was_compacted_is_forked_and_gone_back_in_as_it_was_said()
     ];
     std::fs::write(kept(&session), lines.join("\n") + "\n").unwrap();
     let begun = |n: usize| -> String {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = patience();
         loop {
             let log = log(&ms);
             if let Some(line) = log.lines().filter(|line| line.starts_with("argv ")).nth(n) {

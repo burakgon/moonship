@@ -1223,6 +1223,21 @@ pub fn at_exit(last: extern "C" fn()) {
     unsafe { atexit(last) };
 }
 
+/// The processor time this thread has used by now: what a test measures of
+/// work that waits for nobody, as a clock on the wall runs on while a busy
+/// computer does other things.
+#[cfg(test)]
+pub fn worked() -> Duration {
+    unsafe extern "C" {
+        fn clock_gettime(clock: c_int, time: *mut [i64; 2]) -> c_int;
+    }
+    const THIS_THREAD: c_int = if cfg!(target_os = "macos") { 16 } else { 3 };
+    let mut time = [0; 2];
+    // SAFETY: seconds and nanoseconds, each of 64 bits on both systems.
+    assert_eq!(unsafe { clock_gettime(THIS_THREAD, &mut time) }, 0);
+    Duration::new(time[0] as u64, time[1] as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1254,14 +1269,7 @@ mod tests {
     fn a_port_is_taken_as_long_as_a_server_listens_on_it_at_any_address() {
         // What another test starts just then has the port too, until its
         // program runs.
-        let soon = |so: &dyn Fn() -> bool| {
-            (0..400).any(|_| {
-                so() || {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    false
-                }
-            })
-        };
+        let soon = |so: &dyn Fn() -> bool| crate::patience::comes(so);
         for at in ["127.0.0.1:0", "0.0.0.0:0", "[::1]:0", "[::]:0"] {
             // A computer without the second family has no such server.
             let Ok(server) = std::net::TcpListener::bind(at) else { continue };
@@ -1330,7 +1338,7 @@ mod tests {
         use std::process::{Command, Stdio};
         let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
         // Told as soon as it is the program, and not the copy of this one.
-        let told = |pid: Pid, wanted: [Stream; 3]| (0..200).any(|_| streams(pid) == wanted || { std::thread::sleep(Duration::from_millis(10)); false });
+        let told = |pid: Pid, wanted: [Stream; 3]| crate::patience::comes(|| streams(pid) == wanted);
         assert!(told(child.id() as Pid, [Stream::Program, Stream::Other, Stream::Program]), "{:?}", streams(child.id() as Pid));
         let _ = child.kill();
         let _ = child.wait();
@@ -1390,7 +1398,7 @@ mod tests {
         let own = std::process::id() as Pid;
         let mut job = std::process::Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
         let pid = job.id() as Pid;
-        let told = |stopped: bool| (0..200).any(|_| holds_stopped(own, pid) == stopped || { std::thread::sleep(std::time::Duration::from_millis(10)); false });
+        let told = |stopped: bool| crate::patience::comes(|| holds_stopped(own, pid) == stopped);
         assert!(told(false) && !process(pid).unwrap().stopped);
         signal("-STOP", pid);
         assert!(told(true) && process(pid).unwrap().stopped && stopped_job(own) == Some(pid));

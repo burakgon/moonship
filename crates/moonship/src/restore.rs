@@ -260,7 +260,7 @@ mod tests {
         let reach = |n: usize| {
             let began = Instant::now();
             while flushes.load(Ordering::SeqCst) < n {
-                assert!(began.elapsed() < Duration::from_secs(20), "waited {:?} for flush {n}", began.elapsed());
+                assert!(began.elapsed() < crate::patience::PATIENCE, "waited {:?} for flush {n}", began.elapsed());
                 std::thread::sleep(Duration::from_millis(5));
             }
         };

@@ -1317,7 +1317,7 @@ fn a_repository_that_goes_while_it_is_read_is_read_again_as_soon_as_it_is_back()
             let gate = gate.clone();
             move || opened.send(fs::File::options().write(true).open(gate))
         });
-        let pipe = opens.recv_timeout(std::time::Duration::from_secs(20)).expect("Git reads the person's settings").unwrap();
+        let pipe = opens.recv_timeout(crate::patience::PATIENCE).expect("Git reads the person's settings").unwrap();
         fs::rename(&repo.0, &away).unwrap();
         fs::remove_file(&gate).unwrap();
         fs::write(&gate, "").unwrap();

@@ -2,10 +2,12 @@
 //! another thread of the same test binary may have forked: until that
 //! child runs its own program it holds the file open for writing, and the
 //! system will not run the file ("Text file busy", ETXTBSY). The start is
-//! tried again for a second on that one error, and never on another.
+//! tried again on that one error, as long as a test waits for anything, and
+//! never on another.
 //!
 //! One file for every test binary: the App's own unit tests take it by its
 //! path as the integration tests do.
+use crate::patience::patience;
 use std::time::{Duration, Instant};
 
 /// A failed start that a program held open for writing caused.
@@ -27,9 +29,9 @@ impl Busy for String {
 }
 
 /// What `start` gives, tried again while the program it starts is busy
-/// being written, for a second at most.
+/// being written.
 pub fn started<T, E: Busy>(mut start: impl FnMut() -> Result<T, E>) -> Result<T, E> {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = patience();
     loop {
         match start() {
             Err(e) if e.busy() && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),

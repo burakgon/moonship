@@ -80,7 +80,7 @@ fn line(app: &mut App, start: &str) -> String {
 /// can be done with it stand at the top of the page's detail.
 #[track_caller]
 fn row_ends(app: &mut App, profile: &str, version: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     let says = |line: &str| line.split(" | ").nth(2).is_some_and(|second| second == version || second.ends_with(&format!(" · {version}")));
     while !says(&line(app, &format!("agents-account {profile} "))) {
         assert!(std::time::Instant::now() < deadline, "{profile} never says {version:?}: {}", app.scene());
@@ -122,7 +122,7 @@ fn screen(host: &Client, id: &str) -> String {
 /// Waits until the Terminal `id` shows `words`.
 #[track_caller]
 fn shows(host: &Client, id: &str, words: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = patience();
     while !screen(host, id).contains(words) {
         assert!(std::time::Instant::now() < deadline, "{id} never shows {words:?}: {}", screen(host, id));
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -575,7 +575,7 @@ fn bar_updates(app: &mut App) -> Option<(usize, String)> {
 /// Waits until the bar says that of the updates.
 #[track_caller]
 fn bar_says(app: &mut App, said: Option<(usize, &str)>) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while bar_updates(app).as_ref().map(|(count, tip)| (*count, tip.as_str())) != said {
         assert!(std::time::Instant::now() < deadline, "the bar never says {said:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));

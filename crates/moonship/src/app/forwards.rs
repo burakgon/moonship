@@ -376,7 +376,7 @@ mod tests {
         let pool = Arc::new(Sockets::default());
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let mut c = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        c.set_read_timeout(Some(std::time::Duration::from_secs(1)))
+        c.set_read_timeout(Some(crate::patience::PATIENCE))
             .unwrap();
         let (socket, _) = listener.accept().unwrap();
         let mut all = (0..MAX_SOCKETS)

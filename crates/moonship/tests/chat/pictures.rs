@@ -151,7 +151,7 @@ fn the_pictures_of_a_conversation_in_a_terminal_are_read_where_claude_code_wrote
     let (mut client, first) = Client::hello(&ms, &new, r#"{"hello":1,"app":"test","last":40}"#);
     assert!(first.join("\n").contains(&format!(r#""pictures":[{}]"#, said(&all[0]))), "{first:?}");
     let kept = || std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap().flatten().filter(|e| e.path().is_dir()).flat_map(|e| std::fs::read_dir(e.path()).unwrap().flatten()).filter(|e| e.file_name().to_string_lossy().starts_with("picture-") && e.path().extension().is_none()).count();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while kept() < 4 {
         assert!(Instant::now() < deadline, "{} were kept", kept());
         std::thread::sleep(Duration::from_millis(20));

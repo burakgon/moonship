@@ -116,10 +116,7 @@ fn pi_streams_its_turn_offers_its_own_models_and_a_stop_gives_back_what_waited_i
     // as Esc does in Pi, and it waits in the chat's.
     send(&mut client, "wait for it");
     let waiting = send(&mut client, "and then this");
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !log(&ms).contains("steer and then this") && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    assert!(comes(|| log(&ms).contains("steer and then this")), "{}", log(&ms));
     let stopped = client.ask_lines(r#"{"do":"stop"}"#).join("\n") + &quiet(&mut client);
     assert!(stopped.contains(r#""end":"stopped""#), "{stopped}");
     assert!(stopped.contains(&format!(r#""id":"{waiting}""#)) && stopped.contains(r#""state":"waiting""#), "{stopped}");
@@ -185,7 +182,7 @@ fn a_pi_typed_into_a_shell_is_shown_as_a_chat_and_a_message_from_it_is_typed_int
     write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
     let id = ms.open(&["pi"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -211,7 +208,7 @@ fn a_command_goes_into_pi_in_its_terminal_only_as_a_line_typed_after_a_bang_and_
     write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
     let id = ms.open(&["pi"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -233,7 +230,7 @@ fn a_command_goes_into_pi_in_its_terminal_only_as_a_line_typed_after_a_bang_and_
     let ran = client.ask(r#"{"do":"shell","command":"echo alone"}"#);
     assert!(ran.contains(r#""ok":true"#), "{ran}");
     let ran = ms.dir.join("home/pi-ran");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !std::fs::read_to_string(&ran).unwrap_or_default().contains("echo alone") {
         assert!(Instant::now() < deadline, "Pi was given no command");
         std::thread::sleep(Duration::from_millis(20));
@@ -382,7 +379,7 @@ fn a_message_that_waited_when_a_typed_pis_terminal_closed_is_shown_by_the_chat_i
 
 /// Waits until Pi's log has `line`.
 fn logged(ms: &Moonship, line: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !log(ms).lines().any(|l| l == line) {
         assert!(Instant::now() < deadline, "not logged: {line}\n{}", log(ms));
         std::thread::sleep(Duration::from_millis(20));

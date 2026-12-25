@@ -311,7 +311,7 @@ fn an_agent_in_a_checkout_nobody_told_of_has_that_one_alone() {
     });
     project(&ms, &acme, &[]);
     let root = acme.to_str().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while !ms.ok(&["projects", "repositories", root]).contains(r#""name":"docs""#) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["projects", "repositories", root]));
         std::thread::sleep(Duration::from_millis(50));

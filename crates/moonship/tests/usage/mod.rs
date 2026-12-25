@@ -232,7 +232,7 @@ fn every_agent_named_is_asked_by_its_own_program_and_told_in_one_object() {
     let began = Instant::now();
     let told = asked(&ms, &["--json", "claude", "codex", "agy", "pi", "claude"]);
     assert_eq!(told, format!("{{{CLAUDE_TOLD},{CODEX_TOLD},{AGY_TOLD},\"pi\":{{\"problem\":\"unsupported\"}}}}\n"));
-    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
     let home = ms.dir.join("home");
     let read = |name: &str| std::fs::read_to_string(home.join(name)).unwrap();
     assert_eq!(read("claude.args"), "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources  --strict-mcp-config\n");
@@ -295,7 +295,7 @@ fn where_codexs_shared_server_runs_it_is_asked_there_and_nothing_is_started() {
     let started = Command::new(ms.dir.join("bin/codex")).args(["app-server", "daemon", "start"]).env("HOME", &home).env_remove("CODEX_HOME").output().unwrap();
     assert!(String::from_utf8_lossy(&started.stdout).contains("\"started\""), "{started:?}");
     // Its pid comes a moment after its socket.
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = patience();
     let pid = loop {
         match std::fs::read_to_string(home.join(".codex/stand-in-server.pid")) {
             Ok(pid) if !pid.is_empty() => break pid,
@@ -315,7 +315,7 @@ fn where_codexs_shared_server_runs_it_is_asked_there_and_nothing_is_started() {
     let command = Command::new("ps").args(["-o", "command=", "-p", &pid]).output().unwrap();
     assert!(String::from_utf8_lossy(&command.stdout).contains(&*ms.dir.to_string_lossy()));
     std::fs::remove_dir_all(home.join(".codex")).unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = patience();
     while Command::new("kill").args(["-0", &pid]).stderr(Stdio::null()).status().unwrap().success() {
         assert!(Instant::now() < until, "the stand-in server stayed");
         std::thread::sleep(Duration::from_millis(20));

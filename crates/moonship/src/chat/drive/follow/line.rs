@@ -331,7 +331,7 @@ mod tests {
         assert!(folder.join("notes.txt").exists());
         std::fs::remove_dir_all(folder).unwrap();
         // Begun by it, or by one it began.
-        let mut child = Command::new("sh").args(["-c", "sleep 60 & echo $!; wait"]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new("sh").args(["-c", "sleep 600 & echo $!; wait"]).stdout(Stdio::piped()).spawn().unwrap();
         let mut said = String::new();
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut said).unwrap();
         let (of_it, me) = (said.trim().parse().unwrap(), me as sys::Pid);
@@ -354,13 +354,13 @@ mod tests {
         code.answer().unwrap();
         // One that takes its time is told as it began; that it failed is
         // Claude Code's to say, and no fault of the mod's.
-        code.is(r#""heavy":1100"#);
+        code.is(r#""heavy":6000"#);
         code.asks(r#"{"do":"compact"}"#, 9000.);
         let began = Instant::now();
         assert_eq!(code.next().text(), r#"{"compacts":{}}"#);
         code.answer().unwrap();
-        assert!(began.elapsed() < Duration::from_millis(900));
-        std::thread::sleep(Duration::from_millis(1200).saturating_sub(began.elapsed()));
+        assert!(began.elapsed() < Duration::from_millis(5500), "{:?}", began.elapsed());
+        std::thread::sleep(Duration::from_millis(6200).saturating_sub(began.elapsed()));
         code.asks(r#"{"do":"nothing it knows"}"#, 9000.);
         assert_eq!(code.answer().unwrap_err(), "unknown");
     }

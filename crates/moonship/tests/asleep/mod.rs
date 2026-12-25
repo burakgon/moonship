@@ -80,7 +80,7 @@ struct Wire(UnixStream);
 impl Wire {
     fn new(ms: &Moonship) -> Wire {
         let core = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
-        core.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        core.set_read_timeout(Some(PATIENCE)).unwrap();
         Wire(core)
     }
 

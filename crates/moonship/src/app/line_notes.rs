@@ -1407,12 +1407,13 @@ mod tests {
         let mut said = String::new();
         std::io::BufReader::new(other.stdout.take().unwrap()).read_line(&mut said).unwrap();
         assert_eq!(said, "held\n");
-        let begun = std::time::Instant::now();
         with(&place, |book| {
             book.notes.push(file_note(0, "Typed while it was held"));
             book.touch();
         });
-        assert!(begun.elapsed() < std::time::Duration::from_millis(500), "{:?}", begun.elapsed());
+        // Every store is behind one lock of this process: another test that
+        // saves just then, to a busy disk, holds a go up, and not each.
+        assert!(crate::patience::at_once(std::time::Duration::from_millis(500), || with(&place, |_| ())), "it waits for the lock");
         // Kept with this process, not on the disk yet, and not lost.
         assert!(!place.exists());
         assert!(waiting_to_save());

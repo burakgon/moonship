@@ -149,12 +149,12 @@ fn busy_messages_wait_in_order_and_keep_their_receipts_through_a_crash_and_an_up
     ms.install_update();
     ms.ok(&["handoff"]);
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
-    assert_eq!(ms.ok(&["answer", second, "--timeout", "10"]), "two\n");
+    assert_eq!(ms.ok(&["answer", second, "--timeout", "60"]), "two\n");
     assert_eq!(ms.ok(&["answer", &id]), "one\n");
     ms.crash_core();
     ms.install_update();
     ms.ok(&["handoff"]);
-    assert_eq!(ms.ok(&["ask", "--parent", &parent, "--timeout", "10", &target, "third"]), "three\n");
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, "--timeout", "60", &target, "third"]), "three\n");
     let log = std::fs::read_to_string(ms.dir.join("home/request")).unwrap();
     assert!(log.contains("one") && log.contains("two"), "{log}");
     let restore = std::fs::read(ms.dir.join("state/restore")).unwrap();
@@ -233,7 +233,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' 
     assert_eq!(ms.ok(&["ask", "--parent", &parent, &target, "continue"]), "Still connected.\n");
     let wrong = ms.run(&["ask", "--parent", &parent, &target, "forge"]);
     assert!(!wrong.status.success(), "{wrong:?}");
-    let foreign = ms.open(&["sleep", "60"]);
+    let foreign = ms.open(&["sleep", "600"]);
     assert!(!ms.run(&["ask", "--parent", &foreign, &target, "a different owner"]).status.success());
     assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 2);
 }
@@ -322,7 +322,7 @@ fn a_reply_does_not_discard_a_draft_and_paste_never_auto_submits() {
 }
 
 fn provider_pid(ms: &Moonship) -> String {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     loop {
         if let Ok(pid) = std::fs::read_to_string(ms.dir.join("home/provider-pid"))
             && pid.trim().parse::<u32>().is_ok()
@@ -335,7 +335,7 @@ fn provider_pid(ms: &Moonship) -> String {
 }
 
 fn assert_provider_exited(pid: &str) {
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = patience();
     while Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success() {
         assert!(Instant::now() < deadline, "the provider is still running");
         std::thread::sleep(Duration::from_millis(30));
@@ -351,7 +351,7 @@ fn closing_a_helper_releases_waiters_and_never_runs_a_queued_assignment() {
     ms.ok(&["close", &helper]);
     assert_provider_exited(&pid);
     for key in [&id, task.trim()] {
-        let result = ms.run(&["answer", key, "--json", "--timeout", "1"]);
+        let result = ms.run(&["answer", key, "--json", "--timeout", "60"]);
         assert_eq!(result.status.code(), Some(1), "{result:?}");
         assert!(String::from_utf8(result.stdout).unwrap().contains(r#""state":"cancelled""#));
     }
@@ -368,7 +368,7 @@ fn when_a_provider_fails_the_queue_stops_and_the_user_can_recover() {
     // Fail the program by exiting with no final reply, without closing its Helper.
     std::fs::write(ms.dir.join("home/fail"), "").unwrap();
     for (key, state, code) in [(id.as_str(), "failed", 1), (next.trim(), "paused", 3)] {
-        let result = ms.run(&["answer", key, "--timeout", "5", "--json"]);
+        let result = ms.run(&["answer", key, "--timeout", "60", "--json"]);
         assert_eq!(result.status.code(), Some(code), "{result:?}");
         assert!(String::from_utf8(result.stdout).unwrap().contains(&format!(r#""state":"{state}""#)));
     }
@@ -432,7 +432,7 @@ moonship ask "@$helper" "follow up" >"$HOME/result" || exit 23
 exec sleep 120
 "#,
     ]);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !std::fs::read_to_string(ms.dir.join("home/result")).is_ok_and(|s| s.contains("answer from codex")) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["read", &shell]));
         std::thread::sleep(Duration::from_millis(20));
@@ -473,7 +473,7 @@ fn two_helpers_reply_in_reverse_order_without_stealing_focus_or_swapping_results
     std::fs::write(ms.dir.join("bin/codex"), "#!/bin/sh\ncat >/dev/null\necho 'fast answer'\n").unwrap();
     crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let second = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "quick review"]);
-    assert_eq!(ms.ok(&["answer", second.trim(), "--timeout", "10"]), "fast answer\n");
+    assert_eq!(ms.ok(&["answer", second.trim(), "--timeout", "60"]), "fast answer\n");
     assert_eq!(ms.run(&["answer", &first, "--timeout", "0"]).status.code(), Some(2));
     let layout = ms.ok(&["layout"]);
     let open: Vec<_> = layout.lines().filter(|row| row.starts_with("helper ")).collect();
@@ -583,7 +583,7 @@ esac
     let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
     let task = ms.ok(&["assign", "--async", "--parent", &parent, &format!("@{helper}"), "edit now"]);
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
-    let question = ms.run(&["answer", first, "--json", "--timeout", "5"]);
+    let question = ms.run(&["answer", first, "--json", "--timeout", "60"]);
     assert_eq!(question.status.code(), Some(3), "{question:?}");
     let text = String::from_utf8(question.stdout).unwrap();
     assert!(text.contains(r#""state":"needs_input""#) && text.contains("Which file?"), "{text}");
@@ -596,7 +596,7 @@ esac
     assert_eq!(ms.ok(&["reply", "--parent", &parent, first, "only lib.rs"]), "Understood.\n");
     assert!(!ms.run(&["reply", "--parent", &parent, first, "a different file"]).status.success());
     ms.ok(&["resume-queue", "--parent", &parent, task.trim()]);
-    assert_eq!(ms.ok(&["answer", task.trim(), "--timeout", "5"]), "Edited.\n");
+    assert_eq!(ms.ok(&["answer", task.trim(), "--timeout", "60"]), "Edited.\n");
 }
 
 #[test]
@@ -605,7 +605,7 @@ fn stopping_one_turn_preserves_the_helper_draft_and_pauses_later_work() {
     let pid = provider_pid(&ms);
     let next = ms.ok(&["assign", "--async", "--parent", &parent, &format!("@{helper}"), "second"]);
     ms.ok(&["write", &helper, "unfinished draft"]);
-    let stopped = ms.run(&["cancel", "--parent", &parent, &id, "--json", "--timeout", "3"]);
+    let stopped = ms.run(&["cancel", "--parent", &parent, &id, "--json", "--timeout", "60"]);
     let json = String::from_utf8_lossy(&stopped.stdout);
     assert!(stopped.status.success() && json.contains(r#""state":"cancelled""#), "{stopped:?}");
     assert_provider_exited(&pid);
@@ -615,7 +615,7 @@ fn stopping_one_turn_preserves_the_helper_draft_and_pauses_later_work() {
     assert!(ms.ok(&["read", &helper]).contains("unfinished draft"));
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
     ms.ok(&["resume-queue", "--parent", &parent, next.trim()]);
-    assert_eq!(ms.ok(&["answer", next.trim(), "--timeout", "5"]), "two\n");
+    assert_eq!(ms.ok(&["answer", next.trim(), "--timeout", "60"]), "two\n");
     let prompt = std::fs::read_to_string(ms.dir.join("home/request")).unwrap();
     assert!(prompt.contains("Sender: first") && prompt.contains("stopped") && prompt.contains("partial changes"), "{prompt}");
     assert_eq!(ms.ok(&["ask", "--parent", &parent, &format!("@{helper}"), "third"]), "three\n");
@@ -629,18 +629,15 @@ fn queued_edits_are_visible_and_can_be_removed_without_losing_a_question_or_draf
     ms.ok(&["write", &helper, "third\rdraft to keep"]);
     let shows = |line: &str| line.contains("Edits allowed") && line.contains("edit lib.rs");
     let mut visible = String::new();
-    for _ in 0..40 {
+    let shown = comes(|| {
         visible = ms.ok(&["read", &helper]);
-        if visible.lines().any(shows) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(30));
-    }
-    assert!(visible.lines().any(shows), "{visible}");
+        visible.lines().any(shows)
+    });
+    assert!(shown, "{visible}");
     assert!(visible.lines().any(|s| s.contains("Ask") && s.contains("third")), "{visible}");
     assert!(visible.lines().all(|s| !s.contains("Working") || !s.contains("draft to keep")));
     ms.ok(&["write", &helper, "\x18"]); // Ctrl-X withdraws the selected pending message.
-    let cancelled = ms.run(&["answer", task.trim(), "--json", "--timeout", "2"]);
+    let cancelled = ms.run(&["answer", task.trim(), "--json", "--timeout", "60"]);
     assert!(String::from_utf8(cancelled.stdout).unwrap().contains(r#""state":"cancelled""#));
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
     assert_eq!(ms.ok(&["answer", &id]), "one\n");
@@ -729,7 +726,7 @@ fn helper_reports_its_draft_mode_and_stops_with_ctrl_c_without_losing_the_conver
     let task = facts_line(&ms, &helper);
     assert!(task.contains(&format!("Pi @{helper} · Task")), "{task}");
     ms.ok(&["write", &helper, "\x03"]);
-    let result = ms.run(&["answer", &id, "--json", "--timeout", "4"]);
+    let result = ms.run(&["answer", &id, "--json", "--timeout", "60"]);
     assert!(String::from_utf8(result.stdout).unwrap().contains(r#""state":"cancelled""#));
     assert!(ms.ok(&["read", &helper]).contains("Task › consider edits"));
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
@@ -831,7 +828,7 @@ esac
     .unwrap();
     crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     let parent = open_agent(&ms);
-    assert_eq!(ms.ok(&["ask", "--parent", &parent, "--timeout", "8", "codex", "please review both files"]), "Review complete.\n");
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, "--timeout", "60", "codex", "please review both files"]), "Review complete.\n");
     assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 2);
 }
 
@@ -927,16 +924,16 @@ fn resuming_checks_the_opener_and_every_paused_task_against_its_current_permissi
     let task = ms.ok(&["assign", "--async", "--parent", &helper, &target, "third"]);
     assert!(!ms.run(&["cancel", active.trim()]).status.success(), "a receipt alone cannot change the queue");
     assert!(!ms.run(&["cancel", "--parent", &parent, active.trim()]).status.success());
-    ms.ok(&["cancel", "--parent", &helper, active.trim(), "--timeout", "5"]);
+    ms.ok(&["cancel", "--parent", &helper, active.trim(), "--timeout", "60"]);
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
-    ms.ok(&["answer", first.trim(), "--timeout", "5"]);
+    ms.ok(&["answer", first.trim(), "--timeout", "60"]);
     std::fs::remove_file(ms.dir.join("home/go")).unwrap();
     ms.ok(&["ask", "--async", "--parent", &parent, &format!("@{helper}"), "advice"]);
     assert!(!ms.run(&["resume-queue", "--parent", &helper, queued.trim()]).status.success());
     assert!(ms.ok(&["history", task.trim(), "--json"]).matches(r#""state":"paused""#).count() == 2);
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
     ms.ok(&["write", child, "\x12"]);
-    assert_eq!(ms.ok(&["answer", task.trim(), "--timeout", "5"]), "three\n");
+    assert_eq!(ms.ok(&["answer", task.trim(), "--timeout", "60"]), "three\n");
 }
 
 fn clarification() -> (Moonship, String, String, String) {
@@ -1033,8 +1030,8 @@ echo "Reply from Codex"
     ms.install_update();
     ms.ok(&["handoff"]);
     std::fs::write(ms.dir.join("home/ready"), "").unwrap();
-    assert_eq!(ms.ok(&["answer", first.trim(), "--timeout", "10"]), "Reply from Codex\n");
-    assert_eq!(ms.ok(&["ask", "--parent", &parent, "--timeout", "10", &format!("@{helper}"), "after update"]), "Reply from Codex\n");
+    assert_eq!(ms.ok(&["answer", first.trim(), "--timeout", "60"]), "Reply from Codex\n");
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, "--timeout", "60", &format!("@{helper}"), "after update"]), "Reply from Codex\n");
     let shown = ms.ok(&["read", helper, "--all"]);
     assert!(shown.contains("after update") && !shown.contains("You "), "{shown}");
 }
@@ -1110,7 +1107,7 @@ esac
     crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let first = ms.ok(&["assign", "--async", "--parent", &parent, "codex", "edit one file"]);
     let first = first.trim();
-    assert_eq!(ms.run(&["answer", first, "--timeout", "5"]).status.code(), Some(3));
+    assert_eq!(ms.run(&["answer", first, "--timeout", "60"]).status.code(), Some(3));
     let layout = ms.ok(&["layout"]);
     let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
     let queued = ms.ok(&["ask", "--async", "--parent", &parent, &format!("@{helper}"), "later"]);
@@ -1160,19 +1157,14 @@ esac
         let parent = open_agent(&ms);
         let first = ms.ok(&["ask", "--async", "--parent", &parent, "codex", if blocked { "relay" } else { "review" }]);
         if blocked {
-            assert_eq!(ms.run(&["answer", first.trim(), "--timeout", "6"]).status.code(), Some(3));
+            assert_eq!(ms.run(&["answer", first.trim(), "--timeout", "60"]).status.code(), Some(3));
         } else {
-            for _ in 0..100 {
-                if ms.dir.join("home/waiting").exists() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(40));
-            }
+            assert!(comes(|| ms.dir.join("home/waiting").exists()));
         }
         let layout = ms.ok(&["layout"]);
         let child = layout.lines().filter_map(|s| s.strip_prefix("helper ")).next_back().unwrap().split_whitespace().next().unwrap();
         ms.wait_for_screen(child, |lines| lines.iter().any(|l| l.contains("Reply ›")));
-        ms.ok(&["cancel", "--parent", &parent, first.trim(), "--timeout", "6"]);
+        ms.ok(&["cancel", "--parent", &parent, first.trim(), "--timeout", "60"]);
         ms.wait_for_screen(child, |lines| lines.iter().any(|l| l.contains("Question dismissed")));
         assert!(!ms.ok(&["status"]).contains("blocked"));
     }
@@ -1204,7 +1196,7 @@ fn a_narrow_helper_wraps_prose_without_changing_the_collected_reply_or_code() {
     let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
     ms.ok(&["resize", helper, "44", "32"]);
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
-    assert_eq!(ms.ok(&["answer", id.trim(), "--timeout", "5"]).trim(), reply);
+    assert_eq!(ms.ok(&["answer", id.trim(), "--timeout", "60"]).trim(), reply);
     let screen = ms.ok(&["read", helper]);
     assert!(reply.split_whitespace().all(|word| screen.lines().any(|row| row.contains(word))), "{screen}");
 }

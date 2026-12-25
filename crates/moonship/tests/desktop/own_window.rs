@@ -142,13 +142,13 @@ fn rung(app: &mut App) -> (Vec<String>, Vec<String>) {
 }
 
 /// How it rings when `ask` has agents ask, together: what sounds then and
-/// what is posted, and nothing more after it.
-pub(super) fn rings(app: &mut App, ask: impl FnOnce()) -> (Vec<String>, Vec<String>) {
+/// what is posted, and nothing more after it. An Alert is due 150 ms after
+/// the first agent asked: `comes` says whether one is to, which is waited for
+/// however late a busy computer has it. Where none is, it is in vain.
+pub(super) fn rings(app: &mut App, comes: bool, ask: impl FnOnce()) -> (Vec<String>, Vec<String>) {
     let before = rung(app);
     ask();
-    // An Alert is due 150 ms after the first agent asked: one that rings
-    // nowhere is waited for in vain.
-    let due = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+    let due = if comes { patience() } else { std::time::Instant::now() + std::time::Duration::from_millis(2500) };
     while rung(app) == before && std::time::Instant::now() < due {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -161,9 +161,10 @@ fn status(host: &Client, agent: &str, wanted: &str) {
     until(|| host.ok(&["status"]).contains(&format!("{agent}\t{wanted}\t")));
 }
 
-/// How one agent rings that asks, which works on after it.
-fn ring_of(app: &mut App, host: &Client, agent: &str) -> (Vec<String>, Vec<String>) {
-    let rang = rings(app, || {
+/// How one agent rings that asks, which works on after it, and which the
+/// window in front does not show where it `comes`.
+fn ring_of(app: &mut App, host: &Client, agent: &str, comes: bool) -> (Vec<String>, Vec<String>) {
+    let rang = rings(app, comes, || {
         host.ok(&["write", agent, "\r"]);
         status(host, agent, "blocked");
     });
@@ -209,30 +210,30 @@ fn an_agent_rings_once_and_as_the_window_in_front_has_it() {
     // The window of its own has the keys: what the other one shows is not
     // seen there, though it may stand beside it.
     keys_to(&mut app, Some(own));
-    assert_eq!(ring_of(&mut app, &host, &seen), nothing);
-    assert_eq!(ring_of(&mut app, &host, &hidden), sound(&hidden));
-    assert_eq!(ring_of(&mut app, &host, &beside), notice(&beside));
-    assert_eq!(ring_of(&mut app, &host, &nowhere), notice(&nowhere));
+    assert_eq!(ring_of(&mut app, &host, &seen, false), nothing);
+    assert_eq!(ring_of(&mut app, &host, &hidden, true), sound(&hidden));
+    assert_eq!(ring_of(&mut app, &host, &beside, true), notice(&beside));
+    assert_eq!(ring_of(&mut app, &host, &nowhere, true), notice(&nowhere));
     // The same with the main one out of sight.
     app.ask("visible off");
-    assert_eq!(ring_of(&mut app, &host, &hidden), sound(&hidden));
-    assert_eq!(ring_of(&mut app, &host, &nowhere), notice(&nowhere));
+    assert_eq!(ring_of(&mut app, &host, &hidden, true), sound(&hidden));
+    assert_eq!(ring_of(&mut app, &host, &nowhere, true), notice(&nowhere));
     app.ask("visible on");
     // Out of sight itself, as on a locked screen, it is no window in front.
     within(&mut app, own, |app| app.ask("visible off"));
-    assert_eq!(ring_of(&mut app, &host, &seen), notice(&seen));
+    assert_eq!(ring_of(&mut app, &host, &seen, true), notice(&seen));
     within(&mut app, own, |app| app.ask("visible on"));
 
     // The main one has the keys: its list tells of every window's.
     keys_to(&mut app, Some(1));
-    assert_eq!(ring_of(&mut app, &host, &beside), nothing);
-    assert_eq!(ring_of(&mut app, &host, &seen), sound(&seen));
-    assert_eq!(ring_of(&mut app, &host, &nowhere), sound(&nowhere));
+    assert_eq!(ring_of(&mut app, &host, &beside, false), nothing);
+    assert_eq!(ring_of(&mut app, &host, &seen, true), sound(&seen));
+    assert_eq!(ring_of(&mut app, &host, &nowhere, true), sound(&nowhere));
 
     // Another program has them.
     keys_to(&mut app, None);
-    assert_eq!(ring_of(&mut app, &host, &seen), notice(&seen));
-    assert_eq!(ring_of(&mut app, &host, &beside), notice(&beside));
+    assert_eq!(ring_of(&mut app, &host, &seen, true), notice(&seen));
+    assert_eq!(ring_of(&mut app, &host, &beside, true), notice(&beside));
 
     // The other window rang none of it, and could not.
     within(&mut app, own, |app| {
@@ -255,7 +256,7 @@ fn agents_of_several_windows_that_ask_together_ring_once() {
     let own = open(&mut app, &project(&host, "Orbit"));
     show(&host, &mut app, own, &seen);
     keys_to(&mut app, Some(own));
-    let rang = rings(&mut app, || std::fs::write(host.0.join("now"), "").unwrap());
+    let rang = rings(&mut app, true, || std::fs::write(host.0.join("now"), "").unwrap());
     assert_eq!(rang, (vec![], vec![format!("{nowhere}*")]), "{hidden} is in the window in front");
 }
 
@@ -276,7 +277,7 @@ fn news_rings_once_and_as_the_window_in_front_has_it() {
     // How often it sounds, and how many are posted with a sound.
     let mut rang = |front: Option<u32>, workspace: &str, title: &str| {
         keys_to(&mut app, front);
-        let (sounds, posted) = rings(&mut app, || drop(host.ok(&["list", "notify", "checks", title, "test failed", workspace, "0", "", title])));
+        let (sounds, posted) = rings(&mut app, true, || drop(host.ok(&["list", "notify", "checks", title, "test failed", workspace, "0", "", title])));
         (sounds.len(), posted.iter().filter(|line| line.ends_with('*')).count())
     };
     assert_eq!(rang(Some(own), &orbit, "One"), (1, 0));
@@ -307,7 +308,7 @@ fn news_ring_once_for_every_computer_that_a_window_is_open_for() {
     let rang = |app: &mut App, front: Option<u32>, computer: &Client, title: &str| {
         keys_to(app, front);
         let orbit = listed(computer, "Orbit", "id");
-        let (sounds, posted) = rings(app, || drop(computer.ok(&["list", "notify", "checks", title, "test failed", &orbit, "0", "", title])));
+        let (sounds, posted) = rings(app, title != "Before", || drop(computer.ok(&["list", "notify", "checks", title, "test failed", &orbit, "0", "", title])));
         (sounds.len(), posted.into_iter().filter_map(|line| line.strip_suffix('*').map(str::to_owned)).collect::<Vec<_>>())
     };
     assert_eq!(rang(&mut app, None, &pair.there, "Before"), (0, vec![]));
@@ -317,7 +318,7 @@ fn news_ring_once_for_every_computer_that_a_window_is_open_for() {
     let far = open(&mut app, &project(&pair.there, "Orbit"));
     app.back_to("local.Atlas");
     see(&mut app, "active-computer local ");
-    assert_eq!(rings(&mut app, || ()), Default::default());
+    assert_eq!(rings(&mut app, false, || ()), Default::default());
     assert_eq!(rung(&mut app), Default::default());
 
     assert_eq!(rang(&mut app, Some(far), &pair.there, "One"), (1, vec![]));
@@ -353,10 +354,10 @@ fn a_snoozed_question_rings_again_with_the_main_window_at_another_computer() {
         host.ok(&["write", &asks, "\r"]);
         status(host, &asks, "blocked");
     };
-    assert_eq!(rings(&mut app, ask), (vec![asks.clone()], vec![]));
+    assert_eq!(rings(&mut app, true, ask), (vec![asks.clone()], vec![]));
     host.ok(&["list", "snooze", &asks, "+4"]);
     until(|| rung(&mut app).0.len() > 1);
-    assert_eq!(rings(&mut app, || ()), Default::default());
+    assert_eq!(rings(&mut app, false, || ()), Default::default());
     assert_eq!(rung(&mut app), (vec![asks.clone(); 2], vec![]));
 }
 
@@ -379,9 +380,9 @@ fn an_agent_rings_as_its_own_window_has_it_with_the_main_one_at_another_computer
     app.back_to("studio.Atlas");
     see(&mut app, "active-computer studio ");
     keys_to(&mut app, Some(own));
-    assert_eq!(ring_of(&mut app, host, &seen), Default::default());
-    assert_eq!(ring_of(&mut app, host, &hidden), (vec![hidden.clone()], vec![]));
-    assert_eq!(ring_of(&mut app, host, &nowhere), (vec![], vec![format!("{nowhere}*")]));
+    assert_eq!(ring_of(&mut app, host, &seen, false), Default::default());
+    assert_eq!(ring_of(&mut app, host, &hidden, true), (vec![hidden.clone()], vec![]));
+    assert_eq!(ring_of(&mut app, host, &nowhere, true), (vec![], vec![format!("{nowhere}*")]));
     let list = within(&mut app, own, App::scene);
     assert!(list.contains("\nworkspace local.Orbit ") && !list.contains("studio"), "{list}");
     // One of the other computer has that one's alone, also as it is changed.
@@ -407,7 +408,7 @@ fn an_agent_rings_as_its_own_window_has_it_with_the_main_one_at_another_computer
     until(|| numbers(&mut app) == [1, far]);
     host.ok(&["write", &hidden, "\r"]);
     status(host, &hidden, "working");
-    let rang = rings(&mut app, || drop(host.ok(&["write", &hidden, "\r"])));
+    let rang = rings(&mut app, true, || drop(host.ok(&["write", &hidden, "\r"])));
     assert_eq!(rang, (vec![], vec![format!("{hidden}*")]));
     app.ask(&format!("notify-click {hidden}"));
     until(|| windows(&mut app)[0] == format!("window 1 local everything shows {hidden}"));

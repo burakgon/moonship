@@ -39,7 +39,7 @@ fn variables(ms: &Moonship, root: &str, all: &[&str]) {
 
 /// The `n`th line of the stand-in's log that begins with `begun`.
 fn nth(ms: &Moonship, begun: &str, n: usize) -> String {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     loop {
         if let Some(line) = log(ms).lines().filter(|line| line.starts_with(begun)).nth(n - 1) {
             return line.to_owned();
@@ -322,7 +322,7 @@ fn a_chat_with_codex_shows_its_terminal_without_what_its_server_has_of_another_p
     told(&ms, "codex-version", "0.163.0");
     stand_in(&ms);
     to(&mut client, "terminal");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !log(&ms).contains(&format!("argv resume {thread}")) {
         assert!(Instant::now() < deadline, "{}", log(&ms));
         std::thread::sleep(Duration::from_millis(10));
@@ -348,7 +348,7 @@ fn what_is_begun_in_a_chats_terminal_that_goes_without_another_projects_variable
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("a new conversation")));
     ms.ok(&["write", &id, "typed in the new one\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("typed: typed in the new one")));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !std::fs::read_to_string(ms.dir.join("home/.codex/session_index.jsonl")).unwrap_or_default().contains("typed in the new one") {
         assert!(Instant::now() < deadline, "{}", log(&ms));
         std::thread::sleep(Duration::from_millis(20));
@@ -371,7 +371,7 @@ fn a_codex_kept_from_another_projects_variables_comes_back_resumed_after_a_reboo
     let id = open(&ms, &orbit.0, &["codex", "resume", &thread], &[]);
     let words = format!("{} resume {thread}", without(theirs()));
     assert_eq!(began(&ms, &id), (words.clone(), String::new()));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
@@ -429,7 +429,7 @@ fn no_other_agent_has_a_variable_of_the_project_it_was_started_from() {
         for (n, agent_there) in [agent, chat].into_iter().enumerate() {
             let out = ms.command(&["projects", "share", &notes.1, &format!("{agent} {n}"), "--agent", agent_there]).envs(from).output().unwrap();
             assert!(out.status.success(), "{agent_there}: {}", String::from_utf8_lossy(&out.stderr));
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = patience();
             let told = loop {
                 let told = std::fs::read_to_string(ms.dir.join(format!("home/{agent}.told"))).unwrap_or_default();
                 if told.lines().count() > n {

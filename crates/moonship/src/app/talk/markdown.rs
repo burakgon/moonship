@@ -1258,7 +1258,7 @@ impl Reader<'_> {
 mod tests {
     use super::*;
     use crate::chat::js::J;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     /// Neighbours of one style and link are one span in the shared cases,
     /// wherever their source lies. A formula is always one of its own.
@@ -1518,9 +1518,10 @@ mod tests {
         ];
         for text in &texts {
             for open in [false, true] {
-                let started = Instant::now();
+                let started = crate::sys::worked();
                 parse(text, open);
-                assert!(started.elapsed() < Duration::from_millis(1500), "{} bytes of {:?}: {:?}", text.len(), &text[..20], started.elapsed());
+                let worked = crate::sys::worked() - started;
+                assert!(worked < Duration::from_millis(1500), "{} bytes of {:?}: {worked:?}", text.len(), &text[..20]);
             }
         }
         // Nesting stops at its depth, the rest is text.

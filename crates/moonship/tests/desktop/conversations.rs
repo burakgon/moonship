@@ -68,7 +68,7 @@ fn core_rechecks_the_project_after_submit_even_when_the_sidebar_is_behind() {
     for tab in [0u32, 1] {
         let mut stream = UnixStream::connect(c.0.join("r/core.sock")).unwrap();
         stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .set_read_timeout(Some(PATIENCE))
             .unwrap();
         // Consult / StartIn as emitted by a stale UI immediately before
         // it sees a directory change. No provider should be invoked.
@@ -118,7 +118,7 @@ fn app_followups_are_human_and_bound_to_the_last_seen_receipt() {
     let send = |id: &str, opener: u32, task: u32, key: &str| {
         let mut socket = UnixStream::connect(c.0.join("r/core.sock")).unwrap();
         socket
-            .set_read_timeout(Some(std::time::Duration::from_secs(4)))
+            .set_read_timeout(Some(PATIENCE))
             .unwrap();
         let mut payload = vec![40u8];
         let string = |bytes: &mut Vec<u8>, text: &str| {

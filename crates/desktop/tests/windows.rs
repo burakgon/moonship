@@ -121,9 +121,12 @@ fn open_to(name: &'static str, heard: &Heard, does: impl FnMut(View, &Event) + '
     DEVICE.with(|device| Window::new(name, (400., 300.), device, true, false, listener)).unwrap()
 }
 
-/// Turns the main loop until `done`, for ten seconds at most: whether it is.
+/// How long what is to come is waited for: a busy computer takes its time.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Turns the main loop until `done`, while there is patience: whether it is.
 fn until(done: impl Fn() -> bool) -> bool {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + PATIENCE;
     while !done() {
         if Instant::now() > end {
             return false;

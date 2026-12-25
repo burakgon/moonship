@@ -416,7 +416,7 @@ mod tests {
                 keeping.end();
                 let _ = done.send(());
             });
-            let ended = ended.recv_timeout(Duration::from_secs(5));
+            let ended = ended.recv_timeout(crate::patience::PATIENCE);
             let _ = answer.send(());
             assert!(ended.is_ok(), "the Core waited for the tool to be found");
         });

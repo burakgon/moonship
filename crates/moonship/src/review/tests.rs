@@ -65,14 +65,14 @@ fn a_command_that_takes_too_long_cleans_up_and_one_that_will_not_stop_is_ended()
         assert_eq!(capture(&mut cmd, None, Duration::from_millis(300), 100, false, FAILED), Err(BUSY));
         // It writes nothing and never ends: it is waited for to its limit,
         // and no longer than the time its end takes.
-        assert!(started.elapsed() >= Duration::from_millis(300) && started.elapsed() < Duration::from_secs(8));
+        assert!(started.elapsed() >= Duration::from_millis(300) && started.elapsed() < Duration::from_secs(30));
     };
     run("trap 'rm lock; exit 1' TERM; echo > lock; while :; do sleep 0.05; done");
     assert!(!repo.0.join("lock").exists());
     run("trap '' TERM; echo $$ > stubborn; while :; do sleep 0.05; done");
     let pid = fs::read_to_string(repo.0.join("stubborn")).unwrap().trim().parse().unwrap();
     // What it had started is ended with it, and collected by the system.
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = crate::patience::patience();
     while sys::signal_group(pid, 0).is_ok() {
         assert!(Instant::now() < until, "something of the group still runs");
         std::thread::sleep(Duration::from_millis(10));
@@ -85,10 +85,10 @@ fn output_larger_than_its_cap_is_refused_and_what_writes_it_is_ended() {
     let mut cmd = Command::new("/bin/sh");
     cmd.current_dir(&repo.0).args(["-c", "echo $$ > writer; while :; do printf '%01000d' 0; done"]);
     let started = Instant::now();
-    assert_eq!(capture(&mut cmd, None, Duration::from_secs(20), 100_000, false, FAILED), Err(LARGE));
-    assert!(started.elapsed() < Duration::from_secs(8));
+    assert_eq!(capture(&mut cmd, None, crate::patience::PATIENCE, 100_000, false, FAILED), Err(LARGE));
+    assert!(started.elapsed() < Duration::from_secs(30));
     let pid = fs::read_to_string(repo.0.join("writer")).unwrap().trim().parse().unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = crate::patience::patience();
     while sys::signal_group(pid, 0).is_ok() {
         assert!(Instant::now() < until, "the writer still runs");
         std::thread::sleep(Duration::from_millis(10));

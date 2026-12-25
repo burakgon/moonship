@@ -47,7 +47,7 @@ fn lines(app: &mut App, start: &str) -> Vec<String> {
 /// Waits for a line that begins so and has `has` in it.
 #[track_caller]
 fn holds(app: &mut App, start: &str, has: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = patience();
     while !lines(app, start).iter().any(|line| line.contains(has)) {
         assert!(std::time::Instant::now() < deadline, "{start}… never holds {has:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(50));

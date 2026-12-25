@@ -109,7 +109,7 @@ fn a_message_that_waits_for_its_files_is_work_and_no_question() {
     let held = || log(&ms).matches("keeps ").count();
     let before = held();
     ms.ok(&["write", &id, "the third\r"]);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while held() == before {
         assert!(Instant::now() < deadline, "{}", log(&ms));
         std::thread::sleep(Duration::from_millis(10));
@@ -185,7 +185,7 @@ fn the_mod_of_another_claude_code_below_this_one_is_never_asked() {
     let id = claude_terminal(&ms);
     say(&ms, &id, "another", "another", 1);
     let lines = || std::fs::read_dir(ms.dir.join("run/claude")).into_iter().flatten().count();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while lines() == 0 {
         assert!(Instant::now() < deadline, "{}", log(&ms));
         std::thread::sleep(Duration::from_millis(10));
@@ -208,7 +208,7 @@ fn nobody_but_moonships_own_reader_is_let_in_at_the_mods_line() {
     boxed(&ms, &id);
     // One for each Claude Code that has the mod.
     let one_but = |gone: Option<&PathBuf>| {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = patience();
         loop {
             let there: Vec<_> = std::fs::read_dir(ms.dir.join("run/claude")).into_iter().flatten().flatten().map(|file| file.path()).filter(|path| path.extension().is_some_and(|is| is == "sock")).collect();
             match there.as_slice() {
@@ -223,7 +223,7 @@ fn nobody_but_moonships_own_reader_is_let_in_at_the_mods_line() {
     assert_eq!(std::fs::metadata(socket.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
     let hears = || {
         let mut stream = UnixStream::connect(&socket).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
         let _ = stream.write_all(b"{\"do\":\"show\",\"n\":1,\"until\":99999999999999}\n");
         let mut said = String::new();
         let _ = stream.read_to_string(&mut said);

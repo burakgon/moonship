@@ -648,6 +648,6 @@ fn an_action_that_leaves_a_program_running_before_a_delete_lets_it_end_at_once()
         let _ = Command::new("/bin/kill").arg(pid.trim()).status();
     }
     assert!(answer.contains(r#""deleted":true"#), "{answer}");
-    assert!(took < std::time::Duration::from_secs(20), "the delete waited {took:?} for what the action left running");
+    assert!(took < PATIENCE, "the delete waited {took:?} for what the action left running");
     task.gone();
 }

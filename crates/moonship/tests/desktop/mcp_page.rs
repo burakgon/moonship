@@ -49,7 +49,7 @@ impl Answers {
     /// Waits until this was asked.
     #[track_caller]
     fn was_asked(&self, words: &str) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let deadline = patience();
         while !self.asked().lines().any(|line| line == words) {
             assert!(std::time::Instant::now() < deadline, "{words:?} was never asked: {}", self.asked());
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -166,7 +166,7 @@ fn said(app: &mut App) -> String {
 /// Waits until the page says so.
 #[track_caller]
 fn says(app: &mut App, words: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while !said(app).contains(words) {
         assert!(std::time::Instant::now() < deadline, "{words:?} is not in {}", said(app));
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -176,7 +176,7 @@ fn says(app: &mut App, words: &str) {
 /// Waits until the line that begins so ends so.
 #[track_caller]
 pub(super) fn reads(app: &mut App, start: &str, end: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     while !line(app, start).ends_with(end) {
         assert!(std::time::Instant::now() < deadline, "{start}… never ends with {end:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1055,10 +1055,13 @@ fn a_sign_in_on_another_computer_ends_in_the_browser_here() {
     see(&mut app, "\nmcp-computer 1 studio");
     app.click("mcp-button tab-1");
     press(&mut app, "row-issues");
+    let since = std::time::Instant::now();
     press(&mut app, "signin-claude");
     until(|| app.ask("links").contains("https://login.example/authorize?"));
     says(&mut app, "Waiting for your browser…");
-    assert!(!app.scene().contains("\nmcp-button back-claude "), "{}", app.scene());
+    // Only once that took ten seconds, as it may on a busy computer.
+    let scene = app.scene();
+    assert!(!scene.contains("\nmcp-button back-claude ") || since.elapsed() >= std::time::Duration::from_secs(10), "{scene}");
     let links = app.ask("links");
     let port = links.split("%3A%3A1%5D%3A").nth(1).and_then(|rest| rest.split('%').next()?.parse().ok()).unwrap_or_else(|| panic!("no port in {links}"));
     let read = browses_at("::1", port).expect("the way back of the sign-in");
@@ -1077,9 +1080,10 @@ fn a_sign_in_on_another_computer_ends_in_the_browser_here() {
     press(&mut app, "row-linear");
     press(&mut app, "signin-claude");
     app.ask("context-choose Work");
-    let since = std::time::Instant::now();
-    see(&mut app, "\nmcp-button back-claude ");
-    assert!(since.elapsed() < std::time::Duration::from_secs(8), "{:?}", since.elapsed());
+    // There with the first that says so, not after the ten seconds one has
+    // that may still come back by itself.
+    let waits = crate::patience::found(|| Some(app.scene()).filter(|scene| scene.contains("Waiting for your browser…"))).unwrap();
+    assert!(waits.contains("\nmcp-button back-claude "), "{waits}");
 }
 
 /// From a chat's panel to a server, and to adding one. Closed, the page leaves

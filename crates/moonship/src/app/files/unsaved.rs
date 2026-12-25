@@ -621,7 +621,7 @@ mod tests {
             .unwrap();
         // Whole, and not under the name it has while it is written.
         let kept = || fs::read_dir(folder.join(KIND)).into_iter().flatten().flatten().filter(|e| e.file_name() != RUNS).flat_map(|e| fs::read_dir(e.path()).into_iter().flatten().flatten()).filter(|e| e.path().extension().is_none()).count();
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = crate::patience::patience();
         while kept() == 0 {
             assert!(Instant::now() < deadline, "the run before kept nothing");
             std::thread::sleep(Duration::from_millis(20));

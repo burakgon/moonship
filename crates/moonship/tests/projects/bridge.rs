@@ -278,6 +278,15 @@ fn a_sidebar_follower_hears_a_branch_switch_while_the_same_workspace_stays_open(
     assert_eq!(field(&here.ok(&["--on", "studio", "projects", "list"]), "branch"), "in-terminal");
 }
 
+/// Goes to the branch `read`: the number that `follower` is told of it. The
+/// branch was read by then. A first look at it that a busy computer makes
+/// late takes any HEAD put there since the list was told for news, also one
+/// of the same branch, as it cannot know better.
+fn once_read(folder: &std::path::Path, follower: &mut Client) -> u64 {
+    git(folder, &["switch", "-c", "read"]);
+    follower.projects_revision()
+}
+
 #[test]
 fn opening_another_sidebar_or_refreshing_the_git_index_keeps_the_same_revision() {
     let (there, here) = (Host::new(), Host::new());
@@ -289,9 +298,13 @@ fn opening_another_sidebar_or_refreshing_the_git_index_keeps_the_same_revision()
     assert_eq!(first.projects_revision(), before);
     let mut second = here.client(19, &[]);
     assert_eq!(second.projects_revision(), before);
+    let read = once_read(&folder, &mut first);
+    assert_ne!(read, before);
+    let before = read;
+    assert_eq!(second.projects_revision(), before);
     git(&folder, &["status", "--porcelain"]);
     git(&folder, &["update-index", "--refresh"]);
-    git(&folder, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git(&folder, &["symbolic-ref", "HEAD", "refs/heads/read"]);
     assert_eq!(here.client(12, &[]).projects_revision(), before);
     git(&folder, &["switch", "-c", "together"]);
     let changed = first.projects_revision();
@@ -341,11 +354,13 @@ fn a_burst_of_atomic_head_replacements_cannot_drop_the_next_switch() {
     there.ok(&["projects", "add", folder.to_str().unwrap()]);
     here.bridge_to(&there);
     let mut follower = here.client(19, &[]);
-    let before = follower.projects_revision();
+    let first = follower.projects_revision();
+    let before = once_read(&folder, &mut follower);
+    assert_ne!(before, first);
     let head = folder.join(".git/HEAD");
     let lock = folder.join(".git/HEAD.lock");
     for _ in 0..512 {
-        std::fs::write(&lock, "ref: refs/heads/main\n").unwrap();
+        std::fs::write(&lock, "ref: refs/heads/read\n").unwrap();
         std::fs::rename(&lock, &head).unwrap();
     }
     assert_eq!(here.client(12, &[]).projects_revision(), before);

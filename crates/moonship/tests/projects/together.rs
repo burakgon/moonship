@@ -74,8 +74,9 @@ impl Two {
             assert!(!fs::read_to_string(folder.join(".git/config")).unwrap().contains("moonship"));
         }
         let place = self.place("x");
-        let left: Vec<_> = fs::read_dir(place.parent().unwrap()).into_iter().flatten().flatten().map(|entry| entry.file_name()).collect();
-        assert!(left.is_empty(), "{left:?}");
+        let left = || fs::read_dir(place.parent().unwrap()).into_iter().flatten().flatten().map(|entry| entry.file_name()).collect::<Vec<_>>();
+        // The files of a work that was deleted go after the answer.
+        assert!(comes(|| left().is_empty()), "{:?}", left());
         assert_eq!(self.host.ok(&["projects", "list"]).matches(r#""stage":"#).count(), 1);
     }
 }

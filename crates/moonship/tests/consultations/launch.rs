@@ -97,7 +97,7 @@ fn invalid_launch_and_a_spoofed_terminal_fail_before_running_any_provider() {
     )
     .unwrap();
     crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
-    let other = ms.open(&["sleep", "60"]);
+    let other = ms.open(&["sleep", "600"]);
     for args in [
         &["agent", "codex"][..],
         &["agent", "codex", "--unknown"],
@@ -166,7 +166,7 @@ fn retry_tab(shared: bool) {
         text(&mut body, key);
         let mut client = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
         client
-            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .set_read_timeout(Some(PATIENCE))
             .unwrap();
         client
             .write_all(&(body.len() as u32).to_le_bytes())

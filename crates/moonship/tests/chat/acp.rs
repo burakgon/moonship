@@ -172,7 +172,7 @@ fn a_chat_whose_tab_is_gone_is_found_by_its_words_and_goes_on_where_it_was() {
     assert!(search().contains(&format!(r#""terminal":{id}"#)), "{}", search());
     drop(client);
     ms.ok(&["close", &id]);
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = patience();
     while search().contains(r#""running":true"#) {
         assert!(Instant::now() < end, "{}", search());
         std::thread::sleep(Duration::from_millis(20));

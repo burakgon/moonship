@@ -173,7 +173,7 @@ echo banner
 echo private >&2
 [ ! -t 0 ] && ! read -r response || exit 1
 echo $$ > "$HOME/probing"
-sleep 60
+sleep 600
 "#);
     let bin = ".nvm/versions/node/v20.11.0/bin";
     // Not called node: the system may have one of that name.

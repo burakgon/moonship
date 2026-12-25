@@ -8,8 +8,8 @@ fn alive(pid: &str) -> bool {
     Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
 }
 
-fn gone_within(pid: &str, within: Duration) {
-    let deadline = Instant::now() + within;
+fn gone(pid: &str) {
+    let deadline = patience();
     while alive(pid) {
         assert!(Instant::now() < deadline, "{pid} is still there after its Terminal closed");
         std::thread::sleep(Duration::from_millis(20));
@@ -18,7 +18,7 @@ fn gone_within(pid: &str, within: Duration) {
 
 /// The number a shell wrote into `file`, once it has.
 fn written(file: &std::path::Path) -> String {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     loop {
         if let Some(pid) = std::fs::read_to_string(file).ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())) {
             return pid;
@@ -59,7 +59,7 @@ fn a_terminal_closed_ends_a_job_its_shell_put_in_a_group_of_its_own_and_leaves_w
         }
         assert!(alive(&job) && alive(&away));
         ms.ok(&["close", &id]);
-        gone_within(&job, Duration::from_secs(5));
+        gone(&job);
         // What left the session stays, and is the test's to end.
         std::thread::sleep(Duration::from_millis(1500));
         let stayed = alive(&away);
@@ -82,7 +82,7 @@ fn a_terminal_closed_while_its_program_ignores_the_hangup_ends_it_by_the_kill() 
     // The hangup does nothing to it; the kill a second later does.
     std::thread::sleep(Duration::from_millis(500));
     assert!(alive(&deaf), "ended before the grace");
-    gone_within(&deaf, Duration::from_secs(5));
+    gone(&deaf);
 }
 
 /// Its program ended, a Terminal has no session left to end. A job that
@@ -163,7 +163,7 @@ fn a_terminal_closed_leaves_a_program_in_a_container_whose_own_terminal_has_the_
     let (id, number) = numbered(&ms);
     let ready = ms.dir.join("ready");
     let Some(mut container) = in_a_container(&ms, &number, &format!("tty > '{}'; exec sleep 1000", ready.display())) else { return };
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = patience();
     while std::fs::read_to_string(&ready).ok().is_none_or(|told| told.trim() != format!("/dev/pts/{number}")) {
         assert!(Instant::now() < deadline && container.try_wait().unwrap().is_none(), "no program on terminal {number} of a container");
         std::thread::sleep(Duration::from_millis(20));

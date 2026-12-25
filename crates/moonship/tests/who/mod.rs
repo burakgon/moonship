@@ -175,7 +175,7 @@ alarm 3; syswrite $s, pack("H*", $link); print $said while sysread $s, $said, 65
     std::fs::write(out.join("person.sh"), serve(&ms.dir.join("moonship"), "person")).unwrap();
     let mut asked = ms.command(&[]);
     let mut asked = Command::new("sh").arg("person.sh").current_dir(&out).envs(asked.env_remove("MOONSHIP_TERMINAL").get_envs().filter_map(|(name, value)| Some((name, value?)))).spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while begun_by_the_core(&ms).len() != 1 {
         assert!(Instant::now() < deadline && asked.try_wait().unwrap().is_none(), "the Core began no far end: {:?}", read("person"));
         std::thread::sleep(Duration::from_millis(20));
@@ -184,7 +184,7 @@ alarm 3; syswrite $s, pack("H*", $link); print $said while sysread $s, $said, 65
     let said = read("person");
     assert!(said.starts_with("MOONBR01") && said.contains("no voice command none") && said.contains(r#""models":["#) && !said.contains(REFUSED), "{said:?}");
     // It ends with the connection, and is collected.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !begun_by_the_core(&ms).is_empty() {
         assert!(Instant::now() < deadline, "the far end outlived its connection");
         std::thread::sleep(Duration::from_millis(20));
@@ -203,7 +203,7 @@ fn a_program_in_a_container_is_in_no_terminal_though_one_here_has_the_number_of_
     let told = ms.dir.join("told");
     let script = format!("'{}' capabilities --json > '{told}.new'; mv '{told}.new' '{told}'; exec sleep 1000", ms.dir.join("moonship").display(), told = told.display());
     let Some(mut container) = hangup::in_a_container(&ms, &number, &script) else { return };
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !told.exists() {
         assert!(Instant::now() < deadline && container.try_wait().unwrap().is_none(), "no answer in the container, on terminal {number} there");
         std::thread::sleep(Duration::from_millis(20));

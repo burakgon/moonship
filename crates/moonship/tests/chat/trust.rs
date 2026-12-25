@@ -205,7 +205,7 @@ fn an_agent_in_a_terminal_never_answers_the_question_of_trust() {
     let card = card(&mut client, &first);
     let ask = field(&card, "id").unwrap();
     let exe = ms.dir.join("moonship");
-    let agent = ms.open(&["sh", "-c", &format!("env -u MOONSHIP_TERMINAL '{}' chat answer {id} {ask} trust; echo done $?; sleep 30", exe.display())]);
+    let agent = ms.open(&["sh", "-c", &format!("env -u MOONSHIP_TERMINAL '{}' chat answer {id} {ask} trust; echo done $?; sleep 300", exe.display())]);
     ms.wait_for_screen(&agent, |rows| rows.iter().any(|r| r.starts_with("done ")));
     let screen = ms.ok(&["read", &agent]);
     assert!(screen.contains("may read, send and stop") && screen.contains("done 1"), "{screen}");

@@ -131,9 +131,9 @@ fn heap_block_copy_and_dispose_manage_captured_state_across_queues() {
         // SAFETY: global default-priority queue; `block` is `void (^)(void)`.
         unsafe { dispatch_async(dispatch_get_global_queue(0, 0), block.as_ptr()) };
     }
-    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), 42);
-    // Wait briefly for libdispatch to call `_Block_release` after invoke returns.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap(), 42);
+    // Wait for libdispatch to call `_Block_release` after invoke returns.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while drops.load(Ordering::SeqCst) == 0 {
         assert!(std::time::Instant::now() < deadline, "dispose_helper never ran");
         std::thread::sleep(std::time::Duration::from_millis(5));

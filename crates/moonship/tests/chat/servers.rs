@@ -59,7 +59,7 @@ fn order(ms: &Moonship, of: &str) -> Vec<String> {
 
 /// Waits until that is all that happened to it.
 fn comes_to(ms: &Moonship, of: &str, wanted: &[&str]) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while order(ms, of) != wanted {
         assert!(Instant::now() < deadline, "{wanted:?}: {:?}\n{}", order(ms, of), log(ms, of));
         std::thread::sleep(Duration::from_millis(20));
@@ -70,7 +70,7 @@ fn comes_to(ms: &Moonship, of: &str, wanted: &[&str]) {
 /// who says something before that waits for them no second time, and has the
 /// agent begun again without them.
 fn has_them(ms: &Moonship, client: &mut Client, of: &str) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     while !log(ms, of).lines().any(|line| line == "has its servers") {
         assert!(Instant::now() < deadline, "{}", log(ms, of));
         std::thread::sleep(Duration::from_millis(20));
@@ -289,11 +289,15 @@ fn a_slow_server_holds_a_message_five_seconds() {
     assert_eq!(order(&ms, "acp"), ["begins", "some", "begins", "none", "first", "begins", "some", "second"], "{}", log(&ms, "acp"));
 }
 
+/// What a message takes that waits for servers its five seconds. One that
+/// does not wait has all of them for a busy computer.
+const WAITED: Duration = Duration::from_millis(4900);
+
 /// One that never answers: somebody waits for it once. What comes while the
 /// agent waits for it in the quiet waits no more, and nothing works then.
 #[test]
 fn a_server_that_hangs_is_waited_for_once() {
-    let soon = |took: Duration| assert!(took < Duration::from_secs(4), "{took:?}");
+    let soon = |took: Duration| assert!(took < WAITED, "{took:?}");
     let ms = agents();
     list(&ms, &[MEMORY]);
     std::fs::write(ms.dir.join("home/servers"), "slow 60\n").unwrap();
@@ -308,7 +312,7 @@ fn a_server_that_hangs_is_waited_for_once() {
     let held = |answer: &str| assert!(answer.contains(r#""none":"One of them kept your messages waiting, so it goes on without them."#) && !answer.contains(r#""name":"memory""#), "{answer}");
     // Here at a panel, which Claude Code does not answer either.
     let (took, servers) = look(&mut client, "mcp");
-    assert!(took >= Duration::from_millis(4900), "{took:?}");
+    assert!(took >= WAITED, "{took:?}");
     held(&servers);
     soon(look(&mut client, "context").0);
     let mut wanted = vec!["begins", "some", "begins", "first"];
@@ -354,7 +358,7 @@ fn a_server_that_hangs_is_waited_for_once() {
 /// however often the agent begins.
 #[test]
 fn a_server_that_needs_longer_is_there_after_a_turn() {
-    let (slow, five) = ("slow 6\n", Duration::from_millis(4900));
+    let (slow, five) = ("slow 6\n", WAITED);
     for of in ["claude", "acp"] {
         let ms = agents();
         list(&ms, &[MEMORY]);
@@ -365,7 +369,7 @@ fn a_server_that_needs_longer_is_there_after_a_turn() {
         comes_to(&ms, of, &wanted);
         std::thread::sleep(Duration::from_millis(6500));
         let took = takes(&mut client, "second");
-        assert!(took < Duration::from_secs(4), "{took:?}");
+        assert!(took < WAITED, "{took:?}");
         wanted.push("second");
         assert_eq!(order(&ms, of), wanted, "{}", log(&ms, of));
     }

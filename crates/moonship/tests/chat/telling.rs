@@ -130,7 +130,7 @@ fn ends(client: &mut Client, id: &str, how: &str) -> String {
 }
 
 fn waits_until(there: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !there() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
@@ -265,7 +265,7 @@ fn a_sub_agent_of_a_conversation_that_was_left_in_the_terminal_goes_on_and_says_
     std::thread::sleep(Duration::from_millis(3000));
     assert!(reader.runs());
     end_them(&ms);
-    reader.ended(Duration::from_secs(5));
+    reader.ended(PATIENCE);
 }
 
 #[test]

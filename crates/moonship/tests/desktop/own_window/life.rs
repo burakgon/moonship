@@ -232,8 +232,8 @@ fn the_main_window_closed_comes_back_and_the_last_one_closed_quits() {
     let away = |app: &mut App| windows(app)[0].starts_with("window 1 local everything away ");
     shut(&mut app);
     until(|| away(&mut app) && in_front(&mut app) == Some(own));
-    assert_eq!(ring_of(&mut app, &host, &there), Default::default());
-    assert_eq!(ring_of(&mut app, &host, &beside), (vec![], vec![format!("{beside}*")]));
+    assert_eq!(ring_of(&mut app, &host, &there, false), Default::default());
+    assert_eq!(ring_of(&mut app, &host, &beside, true), (vec![], vec![format!("{beside}*")]));
     // Its icon brings it back, and so do its command and a press on what it
     // has.
     app.ask("reopen");

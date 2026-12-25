@@ -60,7 +60,7 @@ fn looks(host: &Host) -> u32 {
 /// Waits until it was asked `times` times.
 #[track_caller]
 fn looked(host: &Host, times: u32) {
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    let end = patience();
     while looks(host) < times {
         assert!(std::time::Instant::now() < end, "the watcher asked GitHub {} times", looks(host));
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -89,7 +89,7 @@ fn rubbish_from_github_leaves_the_core_answering_and_the_note_as_it_was() {
         std::fs::write(host.0.join("answer"), mode).unwrap();
         let mut look = host.command(&["projects", "pull-watch", "--once"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
         let pid = look.id();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let end = patience();
         let status = loop {
             if let Some(status) = look.try_wait().unwrap() {
                 break status;
@@ -234,7 +234,7 @@ esac
     host.ok(&["projects", "open", &id]);
     // The look that read the log is over once the next one asks for the page.
     let calls = || std::fs::read_to_string(host.0.join("calls")).unwrap_or_default();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = patience();
     while !calls().split_once("log\n").is_some_and(|(_, after)| after.contains("page")) {
         assert!(std::time::Instant::now() < end, "the watcher asked GitHub for: {:?}", calls());
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -277,7 +277,7 @@ fn what_the_watcher_tells_during_a_turn_waits_in_the_conversation_and_nothing_is
     let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &terminal, "--json"]).stdout).into_owned();
     // The watcher tells an agent that is free: once the chat has started
     // Claude Code, it is idle.
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let end = patience();
     while !host.ok(&["status"]).contains(&format!("{terminal}\tidle\t")) {
         assert!(std::time::Instant::now() < end, "{}\n{}", host.ok(&["status"]), host.ok(&["read", &terminal]));
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -313,7 +313,7 @@ esac
         std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     let mut look = host.command(&["projects", "pull-watch", "--once"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = patience();
     while look.try_wait().unwrap().is_none() {
         if std::time::Instant::now() > end {
             let _ = look.kill();
@@ -341,7 +341,7 @@ esac
     assert!(!host.ok(&["notifications"]).contains("not told"));
     // Words sent into the turn end it; the watcher's go after it.
     host.ok(&["chat", "send", &terminal, "now go on"]);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let end = patience();
     while !log().contains("turn Pull request #12: ") {
         assert!(std::time::Instant::now() < end, "{}\n{}", log(), read());
         std::thread::sleep(std::time::Duration::from_millis(50));

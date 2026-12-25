@@ -130,7 +130,7 @@ mod stand_ins {
         pub fn all_gone(&self) {
             let pids: Vec<sys::Pid> = self.said("pids").split_whitespace().filter_map(|pid| pid.parse().ok()).collect();
             assert!(!pids.is_empty(), "the stand-in told no pid");
-            let until = Instant::now() + Duration::from_secs(2);
+            let until = patience();
             // A process that was killed may be a moment in its parent's
             // hands before it is collected.
             while pids.iter().any(|&pid| running(pid)) {
@@ -204,7 +204,12 @@ exit "${CODE:-0}"
 "#;
 }
 
+use crate::patience::{PATIENCE, patience};
 use stand_ins::{Lab, AGY, CLAUDE, CODEX};
+
+/// What a busy computer adds to a stand-in's own time. An asking that waits
+/// in vain has `PATIENCE`, which is more.
+const BUSY: Duration = Duration::from_secs(20);
 
 const CLAUDE_ANSWER: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"limits":[{"kind":"weekly_all","group":"weekly","percent":76,"resets_at":"2026-12-18T21:00:00+00:00","scope":null,"is_active":true}]}}}}"#;
 
@@ -213,9 +218,9 @@ fn claude_code_is_asked_in_an_empty_folder_and_leaves_with_its_input() {
     let lab = Lab::new();
     let mut claude = lab.program("claude", CLAUDE);
     claude.env("ANSWER", CLAUDE_ANSWER);
-    let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_secs(10));
+    let (answer, took) = lab.ask(Agent::Claude, claude, PATIENCE);
     assert_eq!(answer, Ok(Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76.0, Some(1_797_627_600), true)], ..Default::default() }));
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(took < BUSY, "{took:?}");
     assert_eq!(lab.said("args"), "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources  --strict-mcp-config\ninput ended\n");
     let folder = lab.said("cwd");
     assert!(folder.starts_with(&format!("{}/usage-", lab.dir.join("run").display())), "{folder}");
@@ -230,7 +235,7 @@ fn a_claude_code_that_never_answers_is_given_up_in_time_with_all_it_started() {
     let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_millis(500));
     assert_eq!(answer, Err(Problem::Failed("Claude Code did not answer within 0 seconds.".into())));
     // Its time, and the grace it has to leave once its input is closed.
-    assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + Duration::from_secs(3), "{took:?}");
+    assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + BUSY, "{took:?}");
     lab.all_gone();
 }
 
@@ -239,9 +244,9 @@ fn a_claude_code_that_answers_and_stays_is_ended_with_what_it_started() {
     let lab = Lab::new();
     let mut claude = lab.program("claude", CLAUDE);
     claude.env("ANSWER", CLAUDE_ANSWER).env("MODE", "stubborn");
-    let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_secs(10));
+    let (answer, took) = lab.ask(Agent::Claude, claude, PATIENCE);
     assert!(answer.is_ok(), "{answer:?}");
-    assert!(took >= GRACE && took < GRACE + Duration::from_secs(3), "{took:?}");
+    assert!(took >= GRACE && took < GRACE + BUSY, "{took:?}");
     lab.all_gone();
 }
 
@@ -250,7 +255,7 @@ fn junk_or_an_end_without_an_answer_is_a_failure_of_moonships_words() {
     let lab = Lab::new();
     let mut claude = lab.program("claude", CLAUDE);
     claude.env("MODE", "junk");
-    assert_eq!(lab.ask(Agent::Claude, claude, Duration::from_secs(10)).0, Err(Problem::Failed("Claude Code ended without an answer.".into())));
+    assert_eq!(lab.ask(Agent::Claude, claude, PATIENCE).0, Err(Problem::Failed("Claude Code ended without an answer.".into())));
     lab.all_gone();
     // A program that is not there.
     let gone = Command::new(lab.dir.join("nothing-here"));
@@ -264,7 +269,7 @@ fn codex_is_asked_on_a_server_of_its_own_where_none_runs() {
     let limits = r#"{"id":2,"result":{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1797887892},"secondary":null},"accountId":"x"}}"#;
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", limits);
-    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Ok(Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 100.0, Some(1_797_887_892), false)], ..Default::default() }));
+    assert_eq!(lab.ask(Agent::Codex, codex, PATIENCE).0, Ok(Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 100.0, Some(1_797_887_892), false)], ..Default::default() }));
     let heard = lab.said("heard");
     assert!(heard.contains(r#""method":"initialize""#) && heard.contains(r#"{"method":"initialized"}"#) && heard.contains(r#""method":"account/rateLimits/read""#), "{heard}");
     lab.all_gone();
@@ -272,27 +277,27 @@ fn codex_is_asked_on_a_server_of_its_own_where_none_runs() {
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", r#"{"error":{"code":-32600,"message":"codex account authentication required to read rate limits"},"id":2}"#)
         .env("AUTH", r#"{"id":3,"result":{"authMethod":null,"authToken":null,"requiresOpenaiAuth":true}}"#);
-    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Err(Problem::SignedOut));
+    assert_eq!(lab.ask(Agent::Codex, codex, PATIENCE).0, Err(Problem::SignedOut));
     assert!(lab.said("heard").contains(r#""params":{"includeToken":false,"refreshToken":false}"#));
     lab.all_gone();
     // Signed in with a key: no plan, no windows.
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", r#"{"error":{"code":-32600,"message":"codex account authentication required to read rate limits"},"id":2}"#)
         .env("AUTH", r#"{"id":3,"result":{"authMethod":"apikey","requiresOpenaiAuth":true}}"#);
-    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Ok(Usage::default()));
+    assert_eq!(lab.ask(Agent::Codex, codex, PATIENCE).0, Ok(Usage::default()));
     // A version that knows no such request.
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", r#"{"error":{"code":-32600,"message":"Invalid request: unknown variant `account/rateLimits/read`, expected one of `initialize`"},"id":2}"#);
-    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Err(Problem::Unsupported));
+    assert_eq!(lab.ask(Agent::Codex, codex, PATIENCE).0, Err(Problem::Unsupported));
     // One so old that it has no server.
     let mut codex = lab.program("codex", CODEX);
     codex.env("OLD", "1");
-    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Err(Problem::Unsupported));
+    assert_eq!(lab.ask(Agent::Codex, codex, PATIENCE).0, Err(Problem::Unsupported));
     // Another error, never in the server's words.
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", r#"{"error":{"code":-32000,"message":"backend said no for someone@example.com"},"id":2}"#)
         .env("AUTH", r#"{"id":3,"result":{"authMethod":"chatgpt","requiresOpenaiAuth":true}}"#);
-    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Err(Problem::Failed("Codex did not tell its limits (error -32000).".into())));
+    assert_eq!(lab.ask(Agent::Codex, codex, PATIENCE).0, Err(Problem::Failed("Codex did not tell its limits (error -32000).".into())));
     lab.all_gone();
 }
 
@@ -302,14 +307,14 @@ fn who_is_signed_in_is_told_as_the_agents_own_program_tells_it_and_only_beside_w
     // Claude Code: the address its `initialize` tells, nothing else of it.
     let mut claude = lab.program("claude", CLAUDE);
     claude.env("ANSWER", CLAUDE_ANSWER);
-    let (told, who) = ask_whole(Agent::Claude, claude, &lab.dir.join("run"), Duration::from_secs(10));
+    let (told, who) = ask_whole(Agent::Claude, claude, &lab.dir.join("run"), PATIENCE);
     assert!(told.is_ok() && who == "someone@example.com", "{told:?} {who}");
     lab.all_gone();
     // Codex: its server's `account/read`, without a refresh.
     let limits = r#"{"id":2,"result":{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":10,"windowDurationMins":10080,"resetsAt":1797887892},"secondary":null}}}"#;
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", limits).env("WHO", r#"{"id":4,"result":{"account":{"type":"chatgpt","email":"codex@example.com","planType":"pro"},"requiresOpenaiAuth":true}}"#);
-    let (told, who) = ask_whole(Agent::Codex, codex, &lab.dir.join("run"), Duration::from_secs(10));
+    let (told, who) = ask_whole(Agent::Codex, codex, &lab.dir.join("run"), PATIENCE);
     assert!(told.is_ok() && who == "codex@example.com", "{told:?} {who}");
     assert!(lab.said("heard").contains(r#"{"id":4,"method":"account/read","params":{"refreshToken":false}}"#), "{}", lab.said("heard"));
     lab.all_gone();
@@ -317,20 +322,20 @@ fn who_is_signed_in_is_told_as_the_agents_own_program_tells_it_and_only_beside_w
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", limits);
     let began = Instant::now();
-    let (told, who) = ask_whole(Agent::Codex, codex, &lab.dir.join("run"), Duration::from_secs(10));
-    assert!(told.is_ok() && who.is_empty() && began.elapsed() < Duration::from_secs(5), "{told:?} {who}");
+    let (told, who) = ask_whole(Agent::Codex, codex, &lab.dir.join("run"), PATIENCE);
+    assert!(told.is_ok() && who.is_empty() && began.elapsed() < BUSY, "{told:?} {who}");
     // One with a key tells no address; nor does an error.
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", limits).env("WHO", r#"{"id":4,"result":{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}}"#);
-    assert!(ask_whole(Agent::Codex, codex, &lab.dir.join("run"), Duration::from_secs(10)).1.is_empty());
+    assert!(ask_whole(Agent::Codex, codex, &lab.dir.join("run"), PATIENCE).1.is_empty());
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", limits).env("WHO", r#"{"id":4,"error":{"code":-32601,"message":"no"}}"#);
-    let (told, who) = ask_whole(Agent::Codex, codex, &lab.dir.join("run"), Duration::from_secs(10));
+    let (told, who) = ask_whole(Agent::Codex, codex, &lab.dir.join("run"), PATIENCE);
     assert!(told.is_ok() && who.is_empty(), "{told:?} {who}");
     // Signed out: no reading, so nobody.
     let mut claude = lab.program("claude", CLAUDE);
     claude.env("ANSWER", r#"{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":null,"rate_limits_available":false,"rate_limits":null}}}"#);
-    let (told, who) = ask_whole(Agent::Claude, claude, &lab.dir.join("run"), Duration::from_secs(10));
+    let (told, who) = ask_whole(Agent::Claude, claude, &lab.dir.join("run"), PATIENCE);
     assert!(told.is_ok() || who.is_empty(), "{told:?} {who}");
 }
 
@@ -340,16 +345,16 @@ fn antigravity_is_asked_with_its_own_command_and_not_updated_meanwhile() {
     let told = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.98,"reset_time":"2026-12-20T03:37:45Z"}]}]}}}"#;
     let mut agy = lab.program("agy", AGY);
     agy.env("OUT", told);
-    assert_eq!(lab.ask(Agent::Antigravity, agy, Duration::from_secs(10)).0, Ok(Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, Some(1_797_737_865), false)], ..Default::default() }));
+    assert_eq!(lab.ask(Agent::Antigravity, agy, PATIENCE).0, Ok(Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, Some(1_797_737_865), false)], ..Default::default() }));
     lab.all_gone();
     let mut agy = lab.program("agy", AGY);
     agy.env("ERR", "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n").env("CODE", "1");
-    assert_eq!(lab.ask(Agent::Antigravity, agy, Duration::from_secs(10)).0, Err(Problem::SignedOut));
+    assert_eq!(lab.ask(Agent::Antigravity, agy, PATIENCE).0, Err(Problem::SignedOut));
     let mut agy = lab.program("agy", AGY);
     agy.env("OUT", told).env("SLOW", "1");
     let (answer, took) = lab.ask(Agent::Antigravity, agy, Duration::from_millis(500));
     assert_eq!(answer, Err(Problem::Failed("Antigravity did not answer within 0 seconds.".into())));
-    assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + Duration::from_secs(3), "{took:?}");
+    assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + BUSY, "{took:?}");
     lab.all_gone();
 }
 

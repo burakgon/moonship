@@ -96,7 +96,7 @@ fn in_its_terminal(ms: &Moonship, id: &str, client: &mut Client) -> String {
 fn recorded(ms: &Moonship) {
     let pid = log(ms).lines().rev().find_map(|l| l.strip_prefix("pid ")).unwrap().to_owned();
     let file = ms.dir.join(format!("home/.claude/sessions/{pid}.json"));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !file.exists() {
         assert!(Instant::now() < deadline, "no record at {}", file.display());
         std::thread::sleep(Duration::from_millis(20));
@@ -180,7 +180,7 @@ fn a_program_that_stops_itself_in_the_chats_own_terminal_goes_on_at_once() {
     let starts = argvs(&ms).len();
     for (n, line) in [(1, "said after one stop"), (2, "said after two stops")] {
         ms.ok(&["write", &id, "stop itself\r"]);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = patience();
         while log(&ms).matches("stopping").count() < n {
             assert!(Instant::now() < deadline, "it never stopped itself {n} times:\n{}", ms.ok(&["read", &id]));
             std::thread::sleep(Duration::from_millis(20));
@@ -240,7 +240,7 @@ impl Older {
         std::fs::write(&script, include_str!("older-core.pl")).unwrap();
         let socket = runtime.join("core.sock");
         let relay = Command::new("perl").arg(&script).arg(&socket).arg(ms.dir.join("run/core.sock")).spawn().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = patience();
         while !socket.exists() {
             assert!(Instant::now() < deadline, "the older Core did not listen");
             std::thread::sleep(Duration::from_millis(20));
@@ -380,7 +380,7 @@ fn a_conversation_in_a_profiles_own_home_is_followed_there_and_goes_on_as_a_chat
     assert!(client.ends(), "the chat of the conversation that was left ends");
     ms.ok(&["write", &id, "\x1b"]);
     let talks = |id: &str| ms.ok(&["layout"]).lines().any(|l| l.strip_prefix("talks ").is_some_and(|ids| ids.split([' ', ',']).any(|one| one == id)));
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = patience();
     while !talks(&id) {
         assert!(Instant::now() < deadline, "the session in the background of that home was not found: {}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));

@@ -162,9 +162,10 @@ fn a_very_large_conversation_is_read_at_its_two_ends_only() {
     writeln!(file, "\n{}", titled_line("custom-title", "customTitle", "Read whole")).unwrap();
     let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
     writeln!(file, "\n{}", titled_line("ai-title", "aiTitle", "Renderer profile")).unwrap();
-    let began = Instant::now();
+    let began = crate::sys::worked();
     assert_eq!(titles(&read("claude", &claude)), [(ONE, "Renderer profile")]);
-    assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+    let worked = crate::sys::worked() - began;
+    assert!(worked < Duration::from_secs(2), "{worked:?}");
 }
 
 #[test]
@@ -372,7 +373,7 @@ fn a_chat_no_agent_lists_itself_is_offered_by_its_journal_and_none_is_twice() {
     // A journal nobody has open is not running. What another test starts at
     // that moment holds one written just before open until its program runs.
     let let_go = |memo: &mut Memo| {
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = crate::patience::patience();
         loop {
             let found = list_in(&homes, &chats, memo);
             let open: Vec<_> = found.iter().filter(|c| c.running).map(|c| &c.id).collect();

@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use patience::{PATIENCE, comes, patience};
+
 /// The user's shell in a test: bash, reading no startup file, the
 /// system's either. A login shell that read /etc/profile would put the
 /// folders of /etc/paths.d (on a Mac Homebrew's, where the real agents may
@@ -188,7 +190,7 @@ exec /usr/bin/env -i {sealed} SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR
     fn send(socket: &std::path::Path, data: &[u8]) -> Client {
         use std::io::Write;
         let mut stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
-        stream.set_read_timeout(Some(std::time::Duration::from_secs(4))).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
         stream.write_all(&(data.len() as u32).to_le_bytes()).unwrap();
         stream.write_all(data).unwrap();
         Client(stream)
@@ -232,12 +234,9 @@ fn field<'a>(text: &'a str, key: &str) -> &'a str {
     text.split_once(&format!(r#""{key}":""#)).unwrap().1.split_once('"').unwrap().0
 }
 
-fn until(mut ready: impl FnMut() -> bool) {
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
-    while !ready() {
-        assert!(std::time::Instant::now() < end, "timed out");
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
+#[track_caller]
+fn until(ready: impl FnMut() -> bool) {
+    assert!(comes(ready), "it never came");
 }
 
 fn git(folder: &std::path::Path, args: &[&str]) {
@@ -460,7 +459,7 @@ fn foreign_folders(path: &str, own: &[&std::path::Path]) -> Vec<String> {
 
 /// Waits for a file a program writes whole, by a rename, and reads it.
 fn written(file: &std::path::Path) -> String {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = patience();
     loop {
         if let Ok(text) = std::fs::read_to_string(file) {
             return text;
@@ -605,6 +604,9 @@ mod repositories;
 #[allow(dead_code)]
 mod stand_ins;
 
+#[path = "harness/patience.rs"]
+#[allow(dead_code)]
+mod patience;
 #[path = "harness/sealed.rs"]
 mod sealed;
 #[path = "harness/trips.rs"]

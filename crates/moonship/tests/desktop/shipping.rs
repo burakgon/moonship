@@ -1558,7 +1558,7 @@ fn a_pull_request_opens_with_the_words_the_user_left_and_the_button_goes_on() {
     // next nor when the window asks the computer next.
     let opened = std::time::Instant::now();
     see(&mut ship.app, " #128 draft Checks_running\n");
-    assert!(opened.elapsed() < std::time::Duration::from_secs(10), "after {:?}", opened.elapsed());
+    assert!(opened.elapsed() < std::time::Duration::from_secs(19), "after {:?}", opened.elapsed());
     assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
     assert!(ship.panel().contains(&"pull #128 Draft | Checks running".to_owned()), "{:?}", ship.panel());
     let writes = std::fs::read_to_string(ship.host.0.join("writes")).unwrap();

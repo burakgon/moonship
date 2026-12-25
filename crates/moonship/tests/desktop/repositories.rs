@@ -444,7 +444,7 @@ fn the_diff_of_another_than_the_chosen_one_goes_with_what_changes_there() {
     both.says("next Commit in web off");
     both.app.click("ship-file 1.1");
     until(|| both.app.ask("copy").contains("+TWO"));
-    both.host.ok(&["write", "1", "printf '\\033]7501;state=working:app=claude\\007'; sleep 60\r"]);
+    both.host.ok(&["write", "1", "printf '\\033]7501;state=working:app=claude\\007'; sleep 600\r"]);
     until(|| both.host.ok(&["status"]).contains("working"));
     std::thread::sleep(std::time::Duration::from_millis(500));
     std::fs::write(both.server.join("src/draw.rs"), "one\nTEN\n").unwrap();
@@ -2273,9 +2273,9 @@ fn the_pull_request_of_the_second_opens_in_the_window_that_has_the_workspace() {
     let server = &list[at - 32..at];
     let (app, host) = (&mut both.app, &both.host);
     let news = |title: &str| drop(host.ok(&["list", "notify", "checks", title, "server: test failed", server, "0", "https://github.com/acme/server/pull/8", title]));
-    assert_eq!(own_window::rings(app, || news("One")).0.len(), 1);
+    assert_eq!(own_window::rings(app, true, || news("One")).0.len(), 1);
     host.ok(&["list", "mute", first_workspace(&list), "on"]);
-    until(|| own_window::rings(app, || news("Two")).0.is_empty());
+    until(|| own_window::rings(app, false, || news("Two")).0.is_empty());
 
     let own = own_window::open(app, &own_window::project(host, "web"));
     let there = |app: &mut App| own_window::within(app, own, pull_tabs);

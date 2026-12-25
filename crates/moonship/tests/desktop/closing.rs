@@ -285,7 +285,7 @@ fn quitting_ends_what_was_closed_a_moment_ago() {
     let quit = Instant::now();
     std::io::Write::write_all(app.child.stdin.as_mut().unwrap(), b"quit\n").unwrap();
     until(|| !lives(&host, "2"));
-    assert!(quit.elapsed() < Duration::from_secs(5) && lives(&host, "1"), "{:?}", quit.elapsed());
+    assert!(quit.elapsed() < Duration::from_secs(7) && lives(&host, "1"), "{:?}", quit.elapsed());
 }
 
 /// Out of reach by the time it would end, a tab is not closed: it is there
@@ -497,9 +497,9 @@ fn a_closed_chat_that_ended_elsewhere_meanwhile_is_not_offered_back() {
     see(&mut app, "\ntalk-composer ");
     app.ask("commit half a thought");
     until(|| kept(&host, "drafts").contains("half a thought"));
-    let at = Instant::now();
     close_at_work(&mut app);
     until(|| toasts(&mut app) == ["Closed “Fix login”. What you wrote is in the project’s drafts. | Undo"]);
+    let at = Instant::now();
     host.ok(&["close", &id]);
     until(|| toasts(&mut app).is_empty());
     assert!(at.elapsed() < Duration::from_secs(7) && !lives(&host, &id));

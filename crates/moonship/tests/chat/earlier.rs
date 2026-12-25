@@ -8,7 +8,7 @@ const SCRIPT: &str = r#"{"after":0,"set":[{"id":"i1","kind":"user","text":"Skip 
 /// The frames a follower of the Sidebar is sent, as they come.
 fn followed(ms: &Moonship, until: impl Fn(&[Vec<u8>]) -> bool) -> Vec<Vec<u8>> {
     let mut core = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
-    core.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    core.set_read_timeout(Some(PATIENCE)).unwrap();
     core.write_all(&[1, 0, 0, 0, 19]).unwrap();
     let mut frames = Vec::new();
     while !until(&frames) {
@@ -155,7 +155,7 @@ fn a_phone_of_before_reads_what_a_core_with_a_chat_tells_it() {
     let ms = Moonship::new();
     let shell = ms.open(&["sh", "-c", "read x"]);
     let id = super::play(&ms, SCRIPT);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !ms.ok(&["layout"]).contains(&format!("chat {id} ")) {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
@@ -213,7 +213,7 @@ fn a_window_and_commands_of_0_17_see_a_chats_terminal_as_a_terminal_previous_ver
     let old = version_at("v0.17.0");
     let ms = Moonship::new();
     let id = super::play(&ms, SCRIPT);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !ms.ok(&["layout"]).contains(&format!("chat {id} ")) {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
@@ -234,7 +234,7 @@ fn a_window_and_commands_of_0_17_see_a_chats_terminal_as_a_terminal_previous_ver
     let screen = ok(&["read", &id]);
     assert!(screen.contains("› Skip the frames") && screen.contains("Idle frames cost nothing now."), "{screen}");
     ok(&["write", &id, "from a window of before\r"]);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !ms.ok(&["chat", "read", &id]).contains("› from a window of before") {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["chat", "read", &id]));
         std::thread::sleep(Duration::from_millis(50));

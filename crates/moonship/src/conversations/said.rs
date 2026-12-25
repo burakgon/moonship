@@ -693,7 +693,7 @@ mod tests {
         let (Some(claude), Some(antigravity)) = (super::super::agent("claude"), super::super::agent("antigravity")) else { panic!("no agents") };
         let homes: Vec<Place> = vec![(claude, Some(home.join("claude")), String::new()), (antigravity, Some(home.join("agy")), String::new())];
         let all = super::super::list_in(&homes, &[], &mut super::super::Memo::default());
-        let until = Instant::now() + std::time::Duration::from_secs(10);
+        let until = crate::patience::patience();
         let found = search_in(&homes, all.clone(), &Words::of("socket"), &[], 0, until, || false);
         assert_eq!((found.read, found.of), (3, 3));
         let mut ids: Vec<&str> = found.found.iter().map(|(c, _)| c.id.as_str()).collect();
@@ -752,7 +752,7 @@ mod tests {
             }
             false
         };
-        let searched = search_in(&homes, all, &Words::of("socket"), &[], 0, Instant::now() + Duration::from_secs(20), gone);
+        let searched = search_in(&homes, all, &Words::of("socket"), &[], 0, crate::patience::patience(), gone);
         assert_eq!((searched.read, searched.found.len()), (2, 2));
     }
 
@@ -777,7 +777,7 @@ mod tests {
     /// Who said the words, in which conversation, as each line found says.
     fn found(homes: &[Place], chats: &[PathBuf], typed: &str) -> Vec<(String, bool, String)> {
         let all = super::super::all_in(homes, chats, &mut super::super::Memo::default());
-        let searched = search_in(homes, all, &Words::of(typed), &[], 0, Instant::now() + Duration::from_secs(20), || false);
+        let searched = search_in(homes, all, &Words::of(typed), &[], 0, crate::patience::patience(), || false);
         assert_eq!((searched.read, searched.unread), (searched.of, false));
         searched.found.into_iter().flat_map(|(c, hits)| hits.into_iter().map(move |hit| (c.title.clone(), hit.you, hit.line))).collect()
     }
@@ -831,7 +831,7 @@ mod tests {
         let talk = home.0.join("talk.jsonl");
         std::fs::write(&talk, "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"the queue\"}}\n").unwrap();
         let all = vec![one("opencode", "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1", &file), one("codex", "x", &talk)];
-        let searched = search_in(&[], all, &Words::of("queue"), &[], 0, Instant::now() + Duration::from_secs(20), || false);
+        let searched = search_in(&[], all, &Words::of("queue"), &[], 0, crate::patience::patience(), || false);
         assert_eq!((searched.read, searched.of, searched.unread, searched.found.len()), (2, 2, true, 1));
     }
 

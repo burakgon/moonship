@@ -904,7 +904,7 @@ mod tests {
     /// the files kept ahead of a message not counted.
     fn wait(turns: &mut Turns, count: usize) -> Vec<Done> {
         let mut all = Vec::new();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let until = crate::patience::patience();
         while all.len() < count && std::time::Instant::now() < until {
             all.extend(turns.take().into_iter().filter(|done| !matches!(done, Done::Ahead { .. })));
             std::thread::sleep(std::time::Duration::from_millis(20));

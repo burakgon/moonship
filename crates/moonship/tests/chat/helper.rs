@@ -55,7 +55,7 @@ impl Opened {
 
     /// `n` agents were started.
     fn runs(&self, n: usize) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = patience();
         while self.ran().lines().count() < n {
             assert!(Instant::now() < deadline, "{}", self.ran());
             std::thread::sleep(Duration::from_millis(20));
@@ -188,7 +188,7 @@ fn a_helpers_question_is_answered_in_the_chat_by_its_opener_or_not_at_all() {
     let opened = Opened::new();
     ["which", "lib.rs", "main.rs"].into_iter().for_each(|word| opened.lets(word));
     let receipt = opened.sends("ask", "codex", "which one");
-    opened.ms.run(&["answer", &receipt, "--timeout", "10"]);
+    opened.ms.run(&["answer", &receipt, "--timeout", "60"]);
     let (mut window, _) = Client::reach(&opened.ms, &opened.helper());
     opened.ms.ok(&["reply", "--parent", &opened.parent, &receipt, "main.rs"]);
     let done = state(&mut window, quiet).join("\n");
@@ -198,7 +198,7 @@ fn a_helpers_question_is_answered_in_the_chat_by_its_opener_or_not_at_all() {
         let opened = Opened::new();
         opened.lets("which");
         let receipt = opened.sends("ask", "codex", "which one");
-        opened.ms.run(&["answer", &receipt, "--timeout", "10"]);
+        opened.ms.run(&["answer", &receipt, "--timeout", "60"]);
         let (mut window, _) = Client::reach(&opened.ms, &opened.helper());
         let stopped = window.ask(&stop.replace("RECEIPT", &receipt));
         assert!(stopped.contains(r#""ok":true"#), "{stopped}");
@@ -283,7 +283,7 @@ fn the_chat_of_a_helper_goes_on_through_an_update_and_a_kill_with_what_waits_in_
     ms.ok(&["handoff"]);
     assert!(window.ask(r#"{"do":"send","text":"third"}"#).contains(r#""ok":true"#));
     follower.0.kill().unwrap();
-    follower.ended(Duration::from_secs(5));
+    follower.ended(PATIENCE);
     assert!(window.ends());
     // The next one has all of it, and nothing twice.
     let (mut window, again) = Client::reach(ms, &helper);
@@ -296,7 +296,7 @@ fn the_chat_of_a_helper_goes_on_through_an_update_and_a_kill_with_what_waits_in_
     // Nobody there for a minute, it ends.
     drop(window);
     let mut short = Follower::start(ms, &helper, 300);
-    short.ended(Duration::from_secs(10));
+    short.ended(PATIENCE);
 }
 
 #[test]

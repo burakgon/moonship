@@ -1488,23 +1488,10 @@ fn the_row_says_what_the_setup_does_and_that_it_failed() {
     app.ask(ESCAPE);
     app.ask("commit Install it");
     app.ask(RETURN);
-    for _ in 0..400 {
-        if app.row("local.Install_it").is_some_and(|row| row.says == "Setting up: pnpm install") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    assert_eq!(app.row("local.Install_it").map(|row| row.says), Some("Setting up: pnpm install".into()));
+    assert!(comes(|| app.row("local.Install_it").is_some_and(|row| row.says == "Setting up: pnpm install")), "{}", app.scene());
     maybe_save_frame(&mut app, &host.0, "setup-running");
     std::fs::remove_file(host.0.join("hold")).unwrap();
-    for _ in 0..400 {
-        if app.row("local.Install_it").is_some_and(|row| row.says == "Setup failed" && row.state == "failed") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    let row = app.row("local.Install_it").unwrap();
-    assert_eq!((row.says.as_str(), row.state.as_str()), ("Setup failed", "failed"), "{}", app.scene());
+    assert!(comes(|| app.row("local.Install_it").is_some_and(|row| row.says == "Setup failed" && row.state == "failed")), "{}", app.scene());
     let terminal = app.row("local.Install_it").unwrap().terminal;
     until(|| host.ok(&["read", &terminal]).contains("Setup ended with 1. Press Return to start Claude Code anyway, R to run it again."));
     maybe_save_frame(&mut app, &host.0, "setup-failed");

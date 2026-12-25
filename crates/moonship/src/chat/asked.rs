@@ -370,7 +370,7 @@ mod tests {
             assert_eq!(done(&mut later), [format!("{key} true")]);
         }
         let answers = |later: &mut Later| {
-            let ends = Instant::now() + Duration::from_secs(5);
+            let ends = crate::patience::patience();
             loop {
                 later.tick(Instant::now(), "Claude Code");
                 match done(later) {
@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(answers(&mut later), ["four false"]);
         // Once that has ended it is looked at again.
         drop(hold);
-        let ends = Instant::now() + Duration::from_secs(5);
+        let ends = crate::patience::patience();
         loop {
             later.job("agents", "five", false, || Ok(J::obj()));
             if later.waits("five") {

@@ -17,7 +17,7 @@ pub(super) fn log(ms: &Moonship) -> String {
 
 /// Waits until the stand-in logged a line with `wanted` in it.
 pub(super) fn logs(ms: &Moonship, wanted: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !log(ms).lines().any(|line| line.contains(wanted)) {
         assert!(Instant::now() < deadline, "no {wanted}:\n{}", log(ms));
         std::thread::sleep(Duration::from_millis(10));
@@ -226,7 +226,7 @@ fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with
     turn(&mut client, "done");
     assert!(last_turn().contains("sketch the rest") && last_turn().contains(read_only), "{}", log(&ms));
     // Once planning is over the thread takes back what was chosen.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while !lines("thread/settings/update ").iter().any(|line| line.contains(full)) {
         assert!(Instant::now() < deadline, "nothing given back:\n{}", log(&ms));
         std::thread::sleep(Duration::from_millis(20));
@@ -380,7 +380,7 @@ fn a_server_that_went_is_started_again_and_the_conversation_goes_on_where_it_was
         ended = client.until(|l| l.contains("Codex’s server stopped")).join("\n");
     }
     assert!(ended.contains("Codex’s server stopped in the middle of this turn."), "{ended}");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     while server(&ms) == first {
         assert!(Instant::now() < deadline, "started again: {}", log(&ms));
         std::thread::sleep(Duration::from_millis(20));
@@ -606,7 +606,7 @@ fn closing_a_chat_stops_codex_there_and_the_sub_agents_that_still_work_for_it() 
     let (id, mut client, _) = chat(&ms, &["--first", "spawn slow words"]);
     turn(&mut client, "done");
     ms.ok(&["close", &id]);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while stops() < 3 {
         assert!(Instant::now() < deadline, "{}", log(&ms));
         std::thread::sleep(Duration::from_millis(10));
@@ -737,7 +737,7 @@ fn what_codex_runs_knows_the_terminal_that_shows_its_conversation_whoever_starte
     let said = runs(&mut other, place);
     assert!(said.contains(&format!("it has {first}")) && said.contains(&format!(r#"\"terminal\":{second}"#)), "{said}");
     // What it opens is its own Terminal's Helper, and runs for no one else.
-    let said = runs(&mut other, "id=$(moonship open -- /bin/sh -c 'echo \"for [$CODEX_THREAD_ID] in $MOONSHIP_TERMINAL\"; sleep 30'); echo \"opened $id.\"; moonship open --tab -- /bin/sleep 30");
+    let said = runs(&mut other, "id=$(moonship open -- /bin/sh -c 'echo \"for [$CODEX_THREAD_ID] in $MOONSHIP_TERMINAL\"; sleep 300'); echo \"opened $id.\"; moonship open --tab -- /bin/sleep 300");
     let helper = said.strip_prefix("opened ").unwrap().split('.').next().unwrap().to_owned();
     let layout = ms.ok(&["layout"]);
     assert!(layout.contains(&format!("helper {helper} {second}\n")) && layout.matches("helper ").count() == 1, "{layout}");
@@ -757,7 +757,7 @@ fn what_codex_runs_knows_the_terminal_that_shows_its_conversation_whoever_starte
     let there = ms.open(&["codex", "resume", &session]);
     ms.wait_for_screen(&there, |rows| rows.iter().any(|r| r.contains(&format!("resumed {session}"))));
     let told = |file: &str, wanted: &str| {
-        let (path, deadline) = (ms.dir.join(file), Instant::now() + Duration::from_secs(10));
+        let (path, deadline) = (ms.dir.join(file), patience());
         loop {
             let said = std::fs::read_to_string(&path).unwrap_or_default();
             if said.contains("\n") {
@@ -859,7 +859,7 @@ fn a_chats_own_conversation_is_given_the_ports_of_its_workspace_and_the_variable
     std::fs::create_dir_all(&usual).unwrap();
     std::fs::copy(ms.dir.join("state/restore.projects.settings"), usual.join("restore.projects.settings")).unwrap();
     let started = |begun: &str, n: usize| {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = patience();
         loop {
             let lines: Vec<String> = log(&ms).lines().filter(|line| line.starts_with(begun)).map(str::to_owned).collect();
             if lines.len() >= n {
@@ -931,7 +931,7 @@ fn a_chat_joins_a_server_begun_anew_in_its_own_login_and_one_at_work_as_it_is() 
     let begin = || {
         let begun = ms.command_from(&ms.dir.join("bin/codex"), &["app-server", "daemon", "start"]).env("MOONSHIP_TEST_LOGIN", "1").output().unwrap();
         assert!(String::from_utf8_lossy(&begun.stdout).contains(r#""started""#), "{begun:?}");
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = patience();
         while !std::fs::read_to_string(ms.dir.join("home/.codex/stand-in-server.pid")).is_ok_and(|pid| process_runs(&pid)) {
             assert!(Instant::now() < deadline, "the stand-in server told no pid");
             std::thread::sleep(Duration::from_millis(20));
@@ -957,7 +957,7 @@ fn a_chat_joins_a_server_begun_anew_in_its_own_login_and_one_at_work_as_it_is() 
     let codex = ms.dir.join("home/.codex");
     std::fs::write(codex.join("begin.new"), format!("{}\n01a2a4a8-428e-7a52-916b-710767ec0d72\nslow words", folder(&ms).display())).unwrap();
     std::fs::rename(codex.join("begin.new"), codex.join("stand-in-begin")).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = patience();
     while !std::fs::read_to_string(codex.join("stand-in-threads.json")).is_ok_and(|kept| kept.contains("01a2a4a8")) {
         assert!(Instant::now() < deadline, "no turn began");
         std::thread::sleep(Duration::from_millis(20));

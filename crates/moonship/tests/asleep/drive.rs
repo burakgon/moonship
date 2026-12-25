@@ -109,7 +109,7 @@ impl<'a> Drive<'a> {
         std::thread::sleep(Duration::from_secs(1));
         let began = Instant::now();
         let mut looks = self.ms.command(&["read", &self.other]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
-        while looks.try_wait().unwrap().is_none() && began.elapsed() < Duration::from_secs(10) {
+        while looks.try_wait().unwrap().is_none() && began.elapsed() < PATIENCE {
             std::thread::sleep(Duration::from_millis(10));
         }
         let took = began.elapsed();
@@ -118,7 +118,7 @@ impl<'a> Drive<'a> {
         ends(doing);
         let who = std::fs::read_to_string(self.file("asked")).unwrap_or_default();
         let cores = [self.core.clone(), self.ms.core_pid().trim().to_owned()];
-        assert!(took < Duration::from_secs(5) && !who.lines().any(|pid| cores.iter().any(|core| core == pid)), "{does}: another Terminal answered after {took:?}. The Core is {cores:?}, and at the drive looked {who:?}");
+        assert!(took < PATIENCE && !who.lines().any(|pid| cores.iter().any(|core| core == pid)), "{does}: another Terminal answered after {took:?}. The Core is {cores:?}, and at the drive looked {who:?}");
         who.lines().count()
     }
 }
@@ -215,5 +215,5 @@ fn who_begins_to_follow_the_list_while_a_drive_is_away_stops_no_terminal() {
     std::thread::spawn(move || while next().is_ok_and(|tag| tell.send(tag).is_ok()) {});
     while told.recv_timeout(Duration::from_secs(1)).is_ok() {}
     crate::chat::git_in(&drive.at, &["switch", "-q", "-c", "elsewhere"]);
-    while told.recv_timeout(Duration::from_secs(10)).expect("its branch is not followed") != 13 {}
+    while told.recv_timeout(PATIENCE).expect("its branch is not followed") != 13 {}
 }

@@ -23,7 +23,7 @@ fn go_on(ms: &Moonship, name: &str) {
 /// items, one a line, and its state.
 fn at(ms: &Moonship, terminal: &str, name: &str, wanted: &str) -> (Vec<String>, String) {
     logged(ms, &format!("waiting {name}"));
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     loop {
         let items: Vec<String> = ms.ok(&["chat", "read", terminal, "--json"]).lines().map(str::to_owned).collect();
         if items.iter().any(|i| i.starts_with(&format!(r#"{{"id":"{wanted}","#))) {
@@ -40,7 +40,7 @@ fn at(ms: &Moonship, terminal: &str, name: &str, wanted: &str) -> (Vec<String>, 
 /// has them: its items, one a line, and its state.
 fn once(ms: &Moonship, terminal: &str, word: &str, wanted: impl Fn(&[String]) -> bool) -> (Vec<String>, String) {
     logged(ms, word);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = patience();
     loop {
         let items: Vec<String> = ms.ok(&["chat", "read", terminal, "--json"]).lines().map(str::to_owned).collect();
         if wanted(&items) {
@@ -81,7 +81,7 @@ fn turns(items: &[String]) -> Vec<&str> {
 
 /// Waits until the Terminal's Status line says `wanted`.
 fn status(ms: &Moonship, terminal: &str, wanted: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     loop {
         let status = ms.ok(&["status"]);
         if status.lines().any(|l| l.starts_with(&format!("{terminal}\t")) && l.contains(wanted)) {

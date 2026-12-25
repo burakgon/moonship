@@ -26,7 +26,7 @@ pub(super) fn log(ms: &Moonship) -> String {
 
 /// What was said in the `n`th copy Pi made, as it read it.
 pub(super) fn copied(ms: &Moonship, n: usize) -> String {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = patience();
     loop {
         let log = log(ms);
         if let Some(said) = log.lines().filter_map(|line| line.strip_prefix("copied ")).nth(n) {
@@ -353,7 +353,7 @@ fn a_copy_of_a_chat_with_pi_has_nothing_of_what_went_as_its_answer_ended_or_came
     let done = |client: &mut Client, request: &str, wanted: &str| {
         let taken = client.ask(request);
         assert!(taken.contains(r#""ok":true"#), "{taken}");
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = patience();
         loop {
             let page = page(client);
             if page.contains(wanted) {
