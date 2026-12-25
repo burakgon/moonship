@@ -54,7 +54,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
     (
         "Workspace",
         &[
-            &["New Tab…", "Rename Tab…", "Close Tab", "Reopen Closed Tab", "Close Window"],
+            &["New Tab…", "Rename Tab…", "Copy Terminal Number", "Close Tab", "Reopen Closed Tab", "Close Window"],
             &["Run Action", "Run Another Action…", "Stop Action", "Hand Failure to the Agent", "Edit Actions…"],
             &["Open in Editor", "Open In…", "Open in New Window", "Open in Main Window", "New File…", "New Folder…"],
             &["Mark as Done", "Snooze…", "Put to Sleep", "Put Quiet Agents to Sleep", "Archive", "Mute Notifications", "Move Up in Sidebar", "Move Down in Sidebar"],
@@ -1165,6 +1165,7 @@ pub(super) mod sample {
                 Do("Open Folder…", 69, "o", COMMAND),
                 Separator,
                 Do("Rename Tab…", 44, "", 0),
+                Do("Copy Terminal Number", 85, "", 0),
                 Do("Close Tab", 7, "w", COMMAND),
                 Do("Reopen Closed Tab", 60, "t", COMMAND | SHIFT),
             ],

@@ -1898,6 +1898,7 @@ fn aliases(command: Command) -> &'static str {
         Command::OpenInNewWindow | Command::OpenInMainWindow | Command::CloseWindow | Command::MainWindow => "detach pop out second screen monitor ayrı pencere ikinci ekran taşı",
         Command::NewTempProject => "temp temporary quick terminal scratch throwaway shell home folder not saved geçici hızlı terminal",
         Command::Sleep | Command::SleepQuiet => "asleep idle memory free ram pause suspend agent uyku uyut uykuya al bellek boşalt",
+        Command::CopyTerminalNumber => "copy pane tab id @ ask agent clipboard numara kopyala",
         Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
         _ => "",
     }
@@ -2526,7 +2527,7 @@ mod tests {
         assert_eq!(item.name, "Split Down");
         assert_eq!(item.end, if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" });
         // Named as the menu has them, "…" and all.
-        for (words, name) in [("rename tab", "Rename Tab…"), ("skill", "Install Moonship’s Skill and Hook…"), ("accounts", "Agents…"), ("preferences", "Settings…"), ("add project", "Open Folder…")] {
+        for (words, name) in [("rename tab", "Rename Tab…"), ("pane id", "Copy Terminal Number"), ("skill", "Install Moonship’s Skill and Hook…"), ("accounts", "Agents…"), ("preferences", "Settings…"), ("add project", "Open Folder…")] {
             assert!(names(&finder(words)).contains(&name.to_owned()), "{words}: {:?}", names(&finder(words)));
         }
         assert!(!names(&finder("quit")).iter().any(|name| name.starts_with("Quit")));

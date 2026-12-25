@@ -157,6 +157,25 @@ fn what_a_menu_of_the_list_opens_has_the_keys_and_the_file_comes_back_after_it()
 }
 
 #[test]
+fn a_terminals_number_is_copied_for_an_agent_from_its_tab_and_by_the_command() {
+    let host = Client::new();
+    let mut app = with_a_draft(&host);
+    // From the menu of a tab, whichever is in front: that tab's own.
+    for id in ["2", "1", "2"] {
+        app.menu_of(&format!("tab {id}"));
+        app.choose("Copy Terminal Number");
+        until(|| app.ask("pasteboard").trim() == format!("ok {id}"));
+        see(&mut app, "Copied");
+    }
+    // By the command, that of the Terminal behind the file, which stays in
+    // front as it was left.
+    app.ask("command 85");
+    until(|| app.ask("pasteboard").trim() == "ok 1");
+    see(&mut app, "files-lines 1 1 2 true");
+    keeps_the_draft(&host, &mut app);
+}
+
+#[test]
 fn a_cross_has_the_menu_of_what_it_closes() {
     let host = Client::new();
     github_fixture(&host);
@@ -168,13 +187,13 @@ fn a_cross_has_the_menu_of_what_it_closes() {
     see(&mut app, &format!("button {alone}.close "));
     let tab = app.menu_of(&format!("tab {alone}"));
     // A tab moves into a split beside what is in front (0.31).
-    assert_eq!(tab, ["Rename…", "Move to Right Split", "Move to Bottom Split", "Close"]);
+    assert_eq!(tab, ["Rename…", "Copy Terminal Number", "Move to Right Split", "Move to Bottom Split", "Close"]);
     assert_eq!(app.menu_of(&format!("button {alone}.close")), tab);
     host.ok(&["focus", "1"]);
     see(&mut app, &format!("button {right}.close "));
     let pane = app.menu_of(&format!("header {right}"));
     // In a split, at its right: the other side, and back among the tabs.
-    assert_eq!(pane, ["Rename…", "Move to Bottom Split", "Move Back to Tabs", "Close"]);
+    assert_eq!(pane, ["Rename…", "Copy Terminal Number", "Move to Bottom Split", "Move Back to Tabs", "Close"]);
     assert_eq!(app.menu_of(&format!("button {right}.close")), pane);
     // Looking at a menu closes nothing.
     assert!(host.ok(&["layout"]).contains(&format!("split row(1:1,{right}:1)\ntab {alone}")), "{}", host.ok(&["layout"]));
@@ -413,7 +432,7 @@ fn a_tab_moved_into_a_split_and_back_keeps_its_program_running_and_nothing_is_st
     assert!(host.ok(&["read", &second]).contains("before"), "its screen stayed");
     // In the split: the other side, and back among the tabs.
     let menu = app.menu_of(&format!("header {second}"));
-    assert_eq!(menu, ["Rename…", "Move to Bottom Split", "Move Back to Tabs", "Close"]);
+    assert_eq!(menu, ["Rename…", "Copy Terminal Number", "Move to Bottom Split", "Move Back to Tabs", "Close"]);
     app.choose("Move to Bottom Split");
     until(|| host.ok(&["layout"]).contains(&format!("split column(1:1,{second}:1)")));
     app.menu_of(&format!("header {second}"));
@@ -432,7 +451,7 @@ fn a_tab_alone_in_its_workspace_has_nothing_to_move_beside() {
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "\ntab 1 ");
-    assert_eq!(app.menu_of("tab 1"), ["Rename…", "Move to Right Split", "Move to Bottom Split", "Close"]);
+    assert_eq!(app.menu_of("tab 1"), ["Rename…", "Copy Terminal Number", "Move to Right Split", "Move to Bottom Split", "Close"]);
     // Shown dim with why: choosing one does nothing.
     let scene = app.scene();
     assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" off Move to Right Split")), "{scene}");

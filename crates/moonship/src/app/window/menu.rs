@@ -1017,6 +1017,8 @@ impl Viewer {
             None => {}
         }
         menu.add("Rename…", rename);
+        // What an agent is told to ask or to read this one by.
+        menu.add("Copy Terminal Number", Offer::Copy(id.to_string()));
         if shows == Some(true) {
             menu.add("Copy Last Answer", Offer::TalkDo(id, TalkDo::CopyLast));
         }

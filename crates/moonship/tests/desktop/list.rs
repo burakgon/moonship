@@ -254,6 +254,11 @@ fn two_agents_in_tabs_of_one_folder_each_have_a_row_that_tells_what_they_do() {
     // It goes by the name a person gives it, from its row or its tab.
     let items = app.menu_of(&format!("agent {two}"));
     assert!(items.contains(&"Rename…".to_owned()) && items.contains(&"Close".to_owned()), "{items:?}");
+    // Its number too, for another agent to ask it by, with the first one
+    // still in front.
+    app.choose("Copy Terminal Number");
+    until(|| app.ask("pasteboard").trim() == format!("ok {second}"));
+    app.menu_of(&format!("agent {two}"));
     app.choose("Rename…");
     see(&mut app, "rename card ");
     // Where its row stands, and nothing else comes to the front.

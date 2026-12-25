@@ -316,7 +316,7 @@ moonship ask @7 "How would you reproduce it?"
 moonship assign @7 "Add that one test in tests/orders.rs"
 ```
 
-`ask` is for advice. `assign` allows edits for that turn. The conversation opens in a tab beside the one that started it, and its line stands under the workspace in the list while it is at work. The number after `@` is that tab’s terminal.
+`ask` is for advice. `assign` allows edits for that turn. The conversation opens in a tab beside the one that started it, and its line stands under the workspace in the list while it is at work. The number after `@` is that tab’s terminal. **Copy Terminal Number**, in the menu of a tab or of an agent’s row and in the File menu, copies it.
 
 You can read along and write there yourself. Beside the one that started it the conversation shows in the terminal; **Chat** at the top of the window shows it as every other chat. With `--tab` it is a chat from the start, and **Terminal** goes back.
 

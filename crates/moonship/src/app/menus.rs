@@ -117,6 +117,9 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// Copy the number of the Terminal keys go to, which an agent is given
+    /// to ask or to read that one: `moonship ask @20`.
+    CopyTerminalNumber = 85,
     /// The Scheduled Tasks page: what each computer's Core tells agents on
     /// a clock, and how each run ended.
     ScheduledTasks = 400,
@@ -260,7 +263,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 144] = [
+    const ALL: [Command; 145] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -305,6 +308,7 @@ impl Command {
         Command::SecureKeyboardEntry,
         Command::UseSelectionForFind,
         Command::RenameTerminal,
+        Command::CopyTerminalNumber,
         Command::NavigateBack,
         Command::NavigateForward,
         Command::DividerLeft,
@@ -453,7 +457,7 @@ impl Command {
             WordWrap => Reach::Document,
             NewFile | NewFolder | ShowHiddenFiles | CollapseFolders | MoveUp | MoveDown => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk => Reach::Window,
+            | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk | CopyTerminalNumber => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
             CopyMode | SwitchForm | Browser | BrowserTab | ReopenTab | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements => Reach::Terminal,
@@ -683,6 +687,7 @@ pub const APP: [Menu; 7] = [
             Hidden(Command::Action9 as isize, "9", CONTROL | COMMAND),
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
+            Do("Copy Terminal Number", Command::CopyTerminalNumber as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
             Do("Close Window", Command::CloseWindow as isize, mac_key("w"), COMMAND | SHIFT),
             Do("Reopen Closed Tab", Command::ReopenTab as isize, "t", COMMAND | SHIFT),

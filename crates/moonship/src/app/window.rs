@@ -2396,6 +2396,11 @@ impl Viewer {
                                 self.start_rename(view, Named::Tab(id));
                             }
                         }
+                        Command::CopyTerminalNumber => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                                self.copy_and_say(view, &id.to_string());
+                            }
+                        }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::ToggleInspector => self.toggle_panel(view),
                         Command::AddToChat => self.add_to_chat(view),
