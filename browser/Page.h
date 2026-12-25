@@ -140,6 +140,7 @@ typedef NS_ENUM(unsigned, PageNews) {
 void setProfiles(NSDictionary *list);
 NSString *profileFor(unsigned terminal, NSString *asked, NSString **error);
 NSString *profileNamed(NSString *name);
+void workUntil(BOOL (^done)(void));
 NSArray<NSDictionary *> *profileRows(void);
 cef_request_context_t *contextFor(NSString *profile);
 void pageGone(Page *page);

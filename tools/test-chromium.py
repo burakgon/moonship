@@ -177,6 +177,21 @@ def closed(fn):
     return retry(fn, 20)
 
 
+def check_first_pages(ask, run, url):
+    """The first page of a profile opens at once, also where Chromium has yet
+    to open the profile's folder: in one that it never had, and in the next."""
+    if "profiles" not in ask("page elsewhere features").split():
+        return
+    profiles = [{"id": name, "name": name, "folder": folder}
+                for name, folder in (("default", "Default"), ("work", "Work-1"), ("home", "Home-2"))]
+    ask("page elsewhere profiles " + json.dumps({"profiles": profiles, "default": "default", "terminals": {}, "gone": []}))
+    opened = [ask(f"page elsewhere open-in {name} 0 {url}") for name in ("work", "home")]
+    for page in opened:
+        run("close", page)
+    ask("page elsewhere close")
+    print("The first page of each profile opened", flush=True)
+
+
 def check_moves(ask, run, page, other, type_z):
     """A page in front goes to another window and comes back as that one
     closes, the same page all the time: what was typed in it, its scroll and
@@ -1398,6 +1413,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         beside.mkdir()
         subprocess.check_output([cli, "open", "--", "cat"], env=env, cwd=beside, timeout=12)
         check_away(ask, run, moving, tab, beside.resolve())
+        check_first_pages(ask, run, url)
         run("close", moving)
         retry(lambda: state()["pages"] == 1)
         assert url in ms("read", tid)

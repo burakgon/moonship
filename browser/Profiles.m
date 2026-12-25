@@ -7,15 +7,20 @@
 #import "Page.h"
 #include "include/capi/cef_cookie_capi.h"
 #include "include/capi/cef_download_handler_capi.h"
+#include "include/capi/cef_request_context_handler_capi.h"
 #include <dlfcn.h>
 #include <stdatomic.h>
 #include <stdio.h>
 
 static __typeof__(&cef_request_context_create_context) createContext;
+static __typeof__(&cef_string_userfree_utf16_free) freeText;
 
 NSString *loadProfileFunctions(void *library) {
   createContext = dlsym(library, "cef_request_context_create_context");
-  return createContext ? nil : @"Missing CEF export cef_request_context_create_context";
+  if (!createContext)
+    return @"Missing CEF export cef_request_context_create_context";
+  freeText = dlsym(library, "cef_string_userfree_utf16_free");
+  return freeText ? nil : @"Missing CEF export cef_string_userfree_utf16_free";
 }
 
 static cef_string_t cefString(NSString *s) {
@@ -69,6 +74,9 @@ static NSDictionary<NSNumber *, NSString *> *byTerminal;
 static NSArray<NSString *> *gone;
 static NSMutableDictionary<NSString *, NSValue *> *contexts;
 static cef_request_context_t *privateContext;
+// The folders of contexts that Chromium has opened: it reads a folder's
+// settings first, and until then a page there is refused.
+static NSMutableSet<NSString *> *ready;
 
 // A folder's name the window chose: one level, nothing that leads out.
 static BOOL plainFolder(NSString *folder) {
@@ -119,6 +127,7 @@ void setProfiles(NSDictionary *list) {
     if (![live containsObject:folder]) {
       releaseRef(contexts[folder].pointerValue);
       [contexts removeObjectForKey:folder];
+      [ready removeObject:folder];
     }
 }
 
@@ -192,6 +201,25 @@ NSString *profileFor(unsigned terminal, NSString *asked, NSString **error) {
   return project && known[project] ? project : defaultProfile;
 }
 
+// Told once Chromium has opened a folder: only from then on does it have
+// pages there.
+static struct {
+  cef_request_context_handler_t value;
+} opened;
+static void openedAdd(cef_base_ref_counted_t *b) {}
+static int openedNever(cef_base_ref_counted_t *b) { return 0; }
+static int openedAlways(cef_base_ref_counted_t *b) { return 1; }
+static void folderOpened(cef_request_context_handler_t *self, cef_request_context_t *context) {
+  cef_string_userfree_t path = context->get_cache_path(context);
+  NSString *folder = path ? [[NSString alloc] initWithCharacters:path->str length:path->length] : @"";
+  if (path)
+    freeText(path);
+  releaseRef(context);
+  if (!ready)
+    ready = [NSMutableSet set];
+  [ready addObject:folder.lastPathComponent];
+}
+
 // A new reference to the request context of `profile`, made at its first
 // page. None where the profile is not known.
 cef_request_context_t *contextFor(NSString *profile) {
@@ -216,13 +244,21 @@ cef_request_context_t *contextFor(NSString *profile) {
     NSString *root = chromiumRoot(&error);
     if (!root)
       return NULL;
+    if (!opened.value.on_request_context_initialized) {
+      opened.value.base = (cef_base_ref_counted_t){sizeof(opened.value), openedAdd, openedNever, openedNever, openedAlways};
+      opened.value.on_request_context_initialized = folderOpened;
+    }
     settings.cache_path = cefString([root stringByAppendingPathComponent:folder]);
-    context = createContext(&settings, NULL);
+    context = createContext(&settings, &opened.value);
     free(settings.cache_path.str);
     if (!context)
       return NULL;
     contexts[folder] = [NSValue valueWithPointer:context];
   }
+  if (![ready containsObject:folder])
+    workUntil(^{
+      return [ready containsObject:folder];
+    });
   context->base.base.add_ref(&context->base.base);
   return context;
 }

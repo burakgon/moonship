@@ -530,6 +530,24 @@ static void schedule(cef_browser_process_handler_t *p, int64_t delay) {
     });
   });
 }
+// Chromium's own work here and now until `done`, for what takes it a few
+// milliseconds and has to be over before the next step. From inside of that
+// work it cannot go on, and it is not waited for.
+void workUntil(BOOL (^done)(void)) {
+  uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 3 * NSEC_PER_SEC;
+  while (started && !working && !done() && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < end) {
+    working = YES;
+    @try {
+      fn_cef_do_message_loop_work();
+    } @finally {
+      working = NO;
+    }
+    if (!done())
+      usleep(1000);
+  }
+  runAgain = NO;
+  schedule(NULL, 0);
+}
 // macOS can defer the wakeup of a hidden Chromium window. Bound the
 // interval while a command is pending or a window is starting/closing.
 static BOOL assisting;
