@@ -23,7 +23,7 @@ extension SSHPipe: FilePipe {}
 extension FilePipe {
     /// Preserve the SSH event-loop timer for bulk transfers.
     func armTimeout() -> () -> Void {
-        if let ssh = self as? SSHPipe {
+        if let ssh = self as? SSHPipe ?? (self as? ThroughFilePipe)?.pipe {
             let timer = ssh.expire(after: 20)
             return { timer.cancel() }
         }
@@ -65,8 +65,7 @@ public final class DirectFileSession: FileSession {
             guard active else { throw BridgeFailure.disconnected }
             throw BridgeFailure.remote(
                 String(
-                    localized: "Can’t open files over Direct. Check the connection and update Moonship on the computer."
-                ))
+                    localized: "Can’t open files on this computer. Check the connection and update Moonship there."))
         }
         let id = ObjectIdentifier(stream)
         let attached = streams.withLock { entries -> Bool in
@@ -96,7 +95,7 @@ public final class DirectFileSession: FileSession {
     deinit { close() }
 }
 
-private final class DirectFilePipe: FilePipe {
+final class DirectFilePipe: FilePipe {
     private let stream: DirectStream
     private let ended: @Sendable () -> Void
     let output: AsyncThrowingStream<SSHOutput, Error>

@@ -102,14 +102,16 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
         }
     }
 
-    public func pair(show: @escaping @Sendable (String) async -> Void) async throws -> (LinkTicket, Data) {
+    /// `key`: the one the phone has for all its computers.
+    public func pair(
+        with key: P256.Signing.PrivateKey = .init(), show: @escaping @Sendable (String) async -> Void
+    ) async throws -> (LinkTicket, Data) {
         try validate()
         guard let port = NWEndpoint.Port(rawValue: port) else { throw LinkFailure.invalid }
         let stream = DirectStream(
             accepting: NWConnection(
                 host: .init(host), port: port, using: LinkSecurity.invitation(server: server)))
         defer { stream.close() }
-        let key = P256.Signing.PrivateKey()
         let code = try await stream.limited(to: .seconds(7)) {
             try await stream.start(pairing: true)
             guard stream.peerPin == server else { throw LinkFailure.untrusted }

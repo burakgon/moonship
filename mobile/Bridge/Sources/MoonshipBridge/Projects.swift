@@ -193,10 +193,14 @@ public struct ProjectCatalog: ProjectResponse {
     /// A project can have several Git repositories there, and new work a
     /// branch in each.
     public private(set) var holdsRepositories = false
+    /// Counts what changes on the computer about its phones and what they
+    /// reach through it. Another number than in its last answer means that
+    /// it is asked again; nil from a Moonship that does not know the question.
+    public private(set) var network: UInt64?
 
     private enum Key: String, CodingKey {
         case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
-        case actions, pullRequests, ports, groups
+        case actions, pullRequests, ports, groups, network
         case arranges = "projectOrder"
         case holdsRepositories = "projectRepositories"
         case named = "sharedWorkspaces"
@@ -228,6 +232,7 @@ public struct ProjectCatalog: ProjectResponse {
         ports = (try? list.decodeIfPresent(Bool.self, forKey: .ports)) == true
         arranges = (try? list.decodeIfPresent(Bool.self, forKey: .arranges)) == true
         holdsRepositories = (try? list.decodeIfPresent(Bool.self, forKey: .holdsRepositories)) == true
+        network = (try? list.decodeIfPresent(UInt64.self, forKey: .network)) ?? nil
         if arranges {
             let told = (try? list.decode(Lossy<ProjectGroup>.self, forKey: .groups))?.items ?? []
             groups = ProjectGroup.holding(told, of: workspaces)

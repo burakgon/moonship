@@ -43,7 +43,8 @@ public final class DirectStream: Sendable {
 
     public static func dial(
         _ host: String, ticket: LinkTicket, channel: LinkChannel, port: UInt16? = nil,
-        opening: Data = Data(), timeout: Duration = .seconds(2), minimumReplyTime: Duration = .zero
+        opening: Data = Data(), blocks: Bool = false, timeout: Duration = .seconds(2),
+        minimumReplyTime: Duration = .zero
     ) async throws -> DirectStream {
         guard ticket.valid else { throw LinkFailure.expired }
         guard !host.isEmpty, host.utf8.count <= 255, !host.utf8.contains(0),
@@ -51,7 +52,7 @@ public final class DirectStream: Sendable {
         else { throw LinkFailure.invalid }
         // Negotiate in the existing authenticated handshake. Older peers
         // continue speaking the original byte stream without another dial.
-        let terminal = channel == .terminal || channel == .resume
+        let terminal = blocks || channel == .terminal || channel == .resume
         let params = try LinkSecurity.parameters(identity: ticket.identity, terminalBlocks: terminal) {
             [pin = ticket.server] in $0 == pin
         }
@@ -69,6 +70,8 @@ public final class DirectStream: Sendable {
                 try await stream.send(channel.preface + opening)
                 switch try await stream.read(count: 1).first {
                 case 1: break
+                case 0 where channel == .through:
+                    throw WayRefused(try await stream.message(Refusal.self, maximum: 4096).why)
                 case 2: throw LinkFailure.changedKeeper
                 case 3: throw LinkFailure.changedHost
                 default: throw LinkFailure.rejected
@@ -80,6 +83,8 @@ public final class DirectStream: Sendable {
             throw error
         }
     }
+
+    private struct Refusal: Decodable, Sendable { let why: String }
 
     public func accept(timeout: Duration = .seconds(5)) async throws -> LinkChannel {
         try await limited(to: timeout) { [self] in

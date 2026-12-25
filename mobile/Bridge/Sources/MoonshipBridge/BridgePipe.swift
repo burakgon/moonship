@@ -5,8 +5,20 @@ import MoonshipLink
 /// the Moonship installation and Keeper before subscribing or writing.
 public protocol BridgePipe: Sendable {
     var output: AsyncThrowingStream<SSHOutput, Error> { get }
+    /// What was read of it before anyone ran it, to know that it answers.
+    var begun: Data { get }
+    /// What it means that its program ended before it greeted, with what it
+    /// said instead.
+    func refusal(_ words: String, status: Int) -> any Error
     func write(_ data: Data)
     func close()
+}
+extension BridgePipe {
+    public var begun: Data { Data() }
+    public func refusal(_ words: String, status: Int) -> any Error {
+        BridgeFailure.remote(
+            words.isEmpty ? String(localized: "Moonship ended there with code \(status).") : words)
+    }
 }
 extension SSHPipe: BridgePipe {}
 
@@ -15,7 +27,7 @@ public final class DirectPipe: BridgePipe {
     private let stream: DirectStream
     let preview: TerminalID?
     public var offersFileAccess: Bool { stream.offersFileAccess }
-    private init(_ stream: DirectStream, preview: TerminalID?) {
+    init(_ stream: DirectStream, preview: TerminalID?) {
         self.stream = stream
         self.preview = preview
         output = AsyncThrowingStream(unfolding: {

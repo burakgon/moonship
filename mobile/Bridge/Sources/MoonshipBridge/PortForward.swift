@@ -11,15 +11,21 @@ public final class PortForward {
     private let ipv6: Bool
     public private(set) var localPort = 0
     public var active: Bool { localPort != 0 && connected }
-    private var connected: Bool { session?.active == true || preview?.ticket.valid == true }
+    private var connected: Bool {
+        session?.active == true || preview?.ticket.valid == true || through?.active == true
+    }
     public var usesDirect: Bool { directKey != nil }
+    /// Which computer's port it is, by its Moonship: it goes on over whatever
+    /// way leads there next. Nil where only the login or the pairing tells.
+    public var installation: Data?
     public enum Lifetime: Sendable { case connection, recoverable }
     public var onExpired: (() -> Void)?
     private let listener: NWListener
     private let lifetime: Lifetime
-    private let account: SSHSession.Account?
+    private var account: SSHSession.Account?
     private var preview: DirectPreview?
     private let directKey: Data?
+    private var through: ThroughComputer?
     public let developmentServer: DevelopmentServer?
     private var session: SSHSession?
     private var expiry: Task<Void, Never>?
@@ -31,7 +37,7 @@ public final class PortForward {
     public let id = UUID()
     private init(
         _ session: SSHSession?, port: Int, local: Int, lifetime: Lifetime, ipv6: Bool = false,
-        preview: DirectPreview? = nil
+        preview: DirectPreview? = nil, through: ThroughComputer? = nil
     )
         throws
     {
@@ -40,6 +46,8 @@ public final class PortForward {
         if let preview {
             guard session == nil, preview.ticket.valid, preview.server.valid, port == Int(preview.server.port)
             else { throw BridgeFailure.disconnected }
+        } else if let through {
+            guard session == nil, through.active else { throw BridgeFailure.disconnected }
         } else if session?.active != true {
             throw BridgeFailure.disconnected
         }
@@ -47,6 +55,8 @@ public final class PortForward {
         self.preview = preview
         self.developmentServer = preview?.server
         self.directKey = preview.map { $0.ticket.server + $0.ticket.identity.pin }
+        self.through = through
+        self.installation = through?.installation
         self.account = session?.account
         self.lifetime = lifetime
         remotePort = port
@@ -69,6 +79,10 @@ public final class PortForward {
     public static func start(preview: DirectPreview) async throws -> PortForward {
         try await listening(
             PortForward(nil, port: Int(preview.server.port), local: 0, lifetime: .recoverable, preview: preview))
+    }
+
+    public static func start(through: ThroughComputer, port: Int) async throws -> PortForward {
+        try await listening(PortForward(nil, port: port, local: 0, lifetime: .recoverable, through: through))
     }
 
     private static func listening(_ forward: PortForward) async throws -> PortForward {
@@ -138,7 +152,7 @@ public final class PortForward {
             close()
             return
         }
-        guard session != nil || preview != nil else { return }
+        guard session != nil || preview != nil || through != nil else { return }
         releaseClients()
         let limit = ContinuousClock.now + .seconds(120)
         deadline = limit
@@ -150,11 +164,13 @@ public final class PortForward {
     }
 
     /// A new transport may have another IP, but it must have presented
-    /// exactly the same verified key and used the same login.
-    public func resume(on source: SSHSession) throws {
+    /// exactly the same verified key and used the same login, or lead to the
+    /// `installation` whose port this is.
+    public func resume(on source: SSHSession, to installation: Data? = nil) throws {
         if session === source && active { return }
         guard lifetime == .recoverable, localPort != 0, let deadline, deadline > .now,
-            source.active, session == nil, source.account == account
+            source.active, session == nil, through == nil,
+            source.account == account || installation != nil && installation == self.installation
         else {
             close()
             throw BridgeFailure.disconnected
@@ -163,6 +179,7 @@ public final class PortForward {
         expiry = nil
         self.deadline = nil
         session = source
+        account = source.account
         observe(source)
     }
 
@@ -192,7 +209,22 @@ public final class PortForward {
         preview = incoming
     }
 
+    /// The same computer, by whichever connection leads to it now.
+    public func resume(through incoming: ThroughComputer) throws {
+        guard lifetime == .recoverable, localPort != 0, let deadline, deadline > .now, incoming.active,
+            through == nil, preview == nil, session == nil, installation == incoming.installation
+        else {
+            close()
+            throw BridgeFailure.disconnected
+        }
+        expiry?.cancel()
+        expiry = nil
+        self.deadline = nil
+        through = incoming
+    }
+
     private func releaseClients() {
+        through = nil
         preview = nil
         session = nil
         for (client, task) in clients.values {
@@ -225,7 +257,7 @@ public final class PortForward {
         }
         let id = UUID()
         client.start(queue: queue)
-        let job = Task { [weak self, session, preview, remotePort, ipv6] in
+        let job = Task { [weak self, session, preview, through, remotePort, ipv6] in
             defer {
                 client.cancel()
                 self?.clients[id] = nil
@@ -237,6 +269,7 @@ public final class PortForward {
                     try await stream.forwardPreview(client)
                     return
                 }
+                if let through { return try await Self.relay(client, port: UInt16(remotePort), through) }
                 guard let session else { return }
                 let request = SSHRequest.forward(port: remotePort, ipv6: ipv6)
                 let pipe: SSHPipe
@@ -262,6 +295,22 @@ public final class PortForward {
             }
         }
         clients[id] = (client, job)
+    }
+
+    private nonisolated static func relay(
+        _ client: NWConnection, port: UInt16, _ through: ThroughComputer
+    ) async throws {
+        switch through.passage {
+        case .direct:
+            let stream = try await through.dial(.web(port))
+            defer { stream.close() }
+            try await stream.forward(client)
+        case .ssh(let session):
+            let pipe = try await session.open(.execute(through.command(.web(port))))
+            defer { pipe.close() }
+            try Task.checkCancellation()
+            try await relay(client, pipe)
+        }
     }
 
     private nonisolated static func relay(_ client: NWConnection, _ pipe: SSHPipe) async throws {

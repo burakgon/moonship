@@ -511,25 +511,25 @@ public final class Bridge {
             try deliverInitialReads()
         }
         var stderr = Data()
+        func take(_ data: Data) throws {
+            try receive(data, device: device, keeper: keeper) { hello in
+                if let terminal = (pipe as? DirectPipe)?.preview {
+                    try prepareInitialReads(terminal, alreadySent: true)
+                }
+                try onReady(hello)
+                try deliverInitialReads()
+            }
+        }
+        if !pipe.begun.isEmpty { try take(pipe.begun) }
         for try await event in pipe.output {
             try Task.checkCancellation()
             switch event {
-            case .bytes(let data):
-                try receive(data, device: device, keeper: keeper) { hello in
-                    if let terminal = (pipe as? DirectPipe)?.preview {
-                        try prepareInitialReads(terminal, alreadySent: true)
-                    }
-                    try onReady(hello)
-                    try deliverInitialReads()
-                }
+            case .bytes(let data): try take(data)
             case .stderr(let bytes):
                 if stderr.count < 4096 { stderr.append(bytes.prefix(4096)) }
             case .status(let status):
                 if status != 0, greeting == nil {
-                    throw BridgeFailure.remote(
-                        String(decoding: stderr, as: UTF8.self).isEmpty
-                            ? String(localized: "Moonship Bridge exited with code \(status).")
-                            : String(decoding: stderr, as: UTF8.self))
+                    throw pipe.refusal(String(decoding: stderr, as: UTF8.self), status: status)
                 }
             }
         }

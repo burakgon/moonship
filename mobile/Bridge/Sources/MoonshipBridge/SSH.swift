@@ -296,7 +296,8 @@ private final class OutputHandler: ChannelInboundHandler {
         } else if let signal = event as? SSHChannelRequestEvent.ExitSignal {
             errorCaught(context: context, error: BridgeFailure.remote(signal.signalName))
         } else if event is ChannelFailureEvent {
-            errorCaught(context: context, error: BridgeFailure.remote(String(localized: "SSH request refused.")))
+            errorCaught(
+                context: context, error: BridgeFailure.remote(String(localized: "The computer refused the request.")))
         } else {
             context.fireUserInboundEventTriggered(event)
         }
@@ -509,7 +510,7 @@ public final class SSHSession: Sendable {
         async throws -> (SSHSession, Endpoint)
     {
         guard let primary = routes.first, primary.valid else {
-            throw BridgeFailure.remote(String(localized: "Invalid SSH address."))
+            throw BridgeFailure.remote(String(localized: "This address cannot be used."))
         }
         guard routes.count == 2, !primary.fingerprints.isEmpty, primary != routes[1] else {
             return (try await connect(to: primary, using: credential, via: path), primary)
@@ -565,7 +566,7 @@ public final class SSHSession: Sendable {
         to endpoint: Endpoint, using credential: Credential, gate: LoginGate, via path: SSHRoute
     ) async throws -> SSHSession {
         try Task.checkCancellation()
-        guard endpoint.valid else { throw BridgeFailure.remote(String(localized: "Invalid SSH address.")) }
+        guard endpoint.valid else { throw BridgeFailure.remote(String(localized: "This address cannot be used.")) }
         let attempt = DialAttempt()
         let progress = TransportProgress()
         let (events, ready) = AsyncThrowingStream<String, Error>.makeStream(bufferingPolicy: .bufferingOldest(1))

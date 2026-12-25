@@ -412,6 +412,29 @@ private let sharedFolder = #"""
     #expect(list.workspaces.map(\.place) == [3, -1, 3, 3])
 }
 
+/// How often something changed on the computer about its phones stands beside
+/// the order of the list: the phone asks again where it is another than in
+/// the last answer. One that is missing is of an older Moonship, and one that
+/// cannot be read takes nothing else of the list with it.
+@Test @MainActor func theListTellsHowOftenSomethingChangedAboutThePhones() async throws {
+    #expect(try await catalog(sharedFolder).network == nil)
+    func told(_ number: String) async throws -> ProjectCatalog {
+        let json = sharedFolder.replacingOccurrences(
+            of: #""sharedWorkspaces":true"#,
+            with: #""sharedWorkspaces":true,"projectOrder":true,"network":\#(number),"groups":[]"#)
+        #expect(json != sharedFolder)
+        return try await catalog(json)
+    }
+    #expect(try await told("41").network == 41)
+    // Nothing changed yet: that is a number too, and no older Moonship.
+    #expect(try await told("0").network == 0)
+    #expect(try await told("18446744073709551615").network == .max)
+    for number in [#""41""#, "-1", "4.5", "null", "{}"] {
+        let list = try await told(number)
+        #expect(list.network == nil && list.arranges && list.workspaces.count == 4)
+    }
+}
+
 @Test @MainActor func aNewWorkspaceTellsItsNameOnlyToAComputerThatKeepsIt() async throws {
     let workspace = try #require(try await catalog(sharedFolder).workspaces.first)
     let base = Data(repeating: 2, count: 32)

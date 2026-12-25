@@ -15,11 +15,14 @@ public enum BridgeFailure: Error, LocalizedError, Equatable, Sendable {
         switch self {
         case .malformed: String(localized: "Invalid data from the computer.")
         case .incompatible:
-            String(localized: "Couldn’t start Moonship Bridge. Check the installation and shell startup output.")
-        case .hostKey(let key, _): String(localized: "Verify the computer’s SSH fingerprint.\n\(key)")
-        case .authentication: String(localized: "SSH sign-in failed. Check the account and its login method.")
-        case .changedDevice:
-            String(localized: "The Moonship identity has changed. Verify this computer and pair it again.")
+            String(localized: "Moonship could not start there. Check that it is installed on this computer.")
+        case .authentication: String(localized: "Signing in failed. Check the account and the password.")
+        // Whoever has to look into it finds the keys on the computer's own page.
+        case .hostKey, .changedDevice:
+            String(
+                localized:
+                    "Another computer answers there, or it was set up anew. If you set it up anew, remove it here and add it again."
+            )
         case .changedKeeper:
             String(localized: "Moonship restarted on this computer. Choose it again to see its new Terminals.")
         case .ended: String(localized: "The computer closed the connection.")

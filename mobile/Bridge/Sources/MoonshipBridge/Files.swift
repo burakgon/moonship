@@ -1,4 +1,5 @@
 import Foundation
+import MoonshipLink
 
 public struct RemoteFile: Identifiable, Sendable, Hashable {
     public let name, path: String
@@ -81,6 +82,8 @@ private final class SFTP {
     var reader: AsyncThrowingStream<SSHOutput, Error>.Iterator
     var next: UInt32 = 1
     var input = Data()
+    /// What was said in the place of the files, before their first byte.
+    private var instead: Data? = Data()
     var extensions = [String: String]()
 
     init(session: any FileSession) async throws {
@@ -129,9 +132,16 @@ private final class SFTP {
             }
             guard let output = try await reader.next() else {
                 try Task.checkCancellation()
+                if let instead, !instead.isEmpty { throw WayRefused(String(decoding: instead, as: UTF8.self)) }
                 throw BridgeFailure.ended
             }
-            if case .bytes(let more) = output { input.append(more) }
+            switch output {
+            case .bytes(let more):
+                instead = nil
+                input.append(more)
+            case .stderr(let words): if let said = instead?.count, said < 4096 { instead?.append(words.prefix(4096)) }
+            case .status: break
+            }
         }
     }
 

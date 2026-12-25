@@ -232,7 +232,7 @@ extension Bridge {
                     throw BridgeFailure.remote(String(localized: "Update Moonship on the computer to compare changes."))
                 }
                 throw BridgeFailure.remote(
-                    String(localized: "Update Moonship on the computer to review changes over Direct."))
+                    String(localized: "Update Moonship on the computer to review changes."))
             }
             throw error
         }
