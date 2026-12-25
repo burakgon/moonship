@@ -1494,6 +1494,7 @@ The uncommitted files here take %s MB, too much for Git’s stash. Commit or mov
 Git couldn’t set this folder aside. Nothing was deleted.	Git bu klasörü kenara alamadı. Hiçbir şey silinmedi.
 Git couldn’t put the uncommitted files in its stash. Nothing was deleted. Stop what writes to this folder, then look again.	Git commit edilmemiş dosyaları stash’ine koyamadı. Hiçbir şey silinmedi. Bu klasöre yazan programı durdurun, sonra yeniden bakın.
 An interrupted deletion needs attention. Check this worktree and Git’s stash in a Terminal.	Yarıda kalan bir silme var. Bu worktree’ye ve Git’in stash’ine bir Terminal’de bakın.
+An interrupted deletion needs attention. Check this worktree and Git’s stash in a Terminal. The folder is at %s.	Yarıda kalan bir silme var. Bu worktree’ye ve Git’in stash’ine bir Terminal’de bakın. Klasör burada: %s.
 Git couldn’t restore all the files. Check the workspace and its entry in Git’s stash.	Git bütün dosyaları geri getiremedi. Çalışma alanına ve Git’in stash’indeki kaydına bakın.
 An earlier deletion left %s. Check that folder first.	Önceki bir silmeden bu klasör kalmış: %s. Önce ona bakın.
 A deletion that was cut off left its files at %s.	Yarıda kalan bir silmenin dosyaları şurada duruyor: %s.
