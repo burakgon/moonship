@@ -114,6 +114,19 @@ fn a_temp_project_starts_in_the_home_of_the_computer_in_front() {
     assert!(!pair.here.ok(&["layout"]).contains("tab 2"), "{}", pair.here.ok(&["layout"]));
 }
 
+/// Moonship makes no repository of a home, so Changes offers none there.
+#[test]
+fn changes_offers_no_repository_in_the_home() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Console");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, " Make It a Git Repository\n");
+    app.ask("command 344");
+    see(&mut app, " This folder is not a Git repository.\n");
+    assert!(!app.scene().contains("\nship then "), "{}", app.scene());
+}
+
 /// In Files the menu of a folder opens one in that folder, as before.
 #[test]
 fn new_temp_project_here_opens_in_the_folder_of_the_menu() {

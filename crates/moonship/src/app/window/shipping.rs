@@ -82,6 +82,7 @@ impl Viewer {
                 let saved = bar.projects.main(&ws.root).filter(|main| !main.temp).map(|main| bar.called(&main.root, &main.project));
                 saved.unwrap_or_else(|| ws.root.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_owned())
             }),
+            plain: matches!(bar.abbreviate(&ws.folder).as_str(), "~" | "/"),
         })
     }
 

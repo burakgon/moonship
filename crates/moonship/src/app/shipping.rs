@@ -58,6 +58,9 @@ pub struct Front {
     /// Of a temp project in a folder inside a repository: the repository's
     /// name, whose whole working tree Changes reads and acts on (0.31).
     pub whole: Option<String>,
+    /// Its folder is a home, or the whole disk, which is never made a
+    /// repository.
+    pub plain: bool,
 }
 
 struct Answer {
@@ -203,6 +206,7 @@ struct Work {
     id: String,
     /// Of a temp project inside a repository: the repository's name.
     whole: Option<String>,
+    plain: bool,
     leaves: bool,
     /// The last answer without GitHub, and the last look there.
     here: Option<State>,
@@ -309,6 +313,7 @@ impl Work {
             connection: front.connection.clone(),
             id: front.id.clone(),
             whole: front.whole.clone(),
+            plain: front.plain,
             leaves: front.leaves,
             here: None,
             seen: None,

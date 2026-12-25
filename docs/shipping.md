@@ -73,12 +73,13 @@ staged, as Git does, and the agent writes a message left empty. A commit's
 menu has **Show Changes**, **Ask Claude Code to Explain It**, **Copy Hash**,
 **Copy Message**, **Revert…**, **Cherry-Pick onto…**, **Check Out This
 Commit…** and **Open on GitHub**. Every dead end has its way on: a folder
-outside Git, **Make It a Git Repository**; a repository only on this
-computer, **Publish to GitHub…**; the default branch, **Make a branch
-first**; a hook that stopped the commit, **Show Output** and **Ask Claude
-Code to Fix It**. A folder's first commit leaves out files that look like
-keys, such as `.env`, `*.pem` or an SSH key, and names them, and **Publish to
-GitHub…** says first which such files its commits hold.
+outside Git, **Make It a Git Repository** (your home folder and the whole
+disk are never made one); a repository only on this computer, **Publish to
+GitHub…**; the default branch, **Make a branch first**; a hook that stopped
+the commit, **Show Output** and **Ask Claude Code to Fix It**. A folder's
+first commit leaves out files that look like keys, such as `.env`, `*.pem` or
+an SSH key, and names them, and **Publish to GitHub…** says first which such
+files its commits hold.
 
 A review shows every file of a diff on one page, with a list of them and
 **Filter files**; its **…** menu has how it is drawn, such as **Split** and

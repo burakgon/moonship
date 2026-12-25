@@ -315,9 +315,9 @@ impl Shipping {
             return scene;
         };
         if !state.git {
-            // No dead end: what it is, and the way on.
-            let words = "This folder is not a Git repository yet.";
-            let then = (d.away.is_none() && work.doing().is_none()).then_some(("Make It a Git Repository", Action::Init));
+            // No dead end: what it is, and the way on, where it has one.
+            let words = if work.plain { "This folder is not a Git repository." } else { "This folder is not a Git repository yet." };
+            let then = (d.away.is_none() && work.doing().is_none() && !work.plain).then_some(("Make It a Git Repository", Action::Init));
             middle(&mut d, area, Icon::Folder, words, false, then);
             if let Some(doing) = work.doing() {
                 let row = Rect { y: area.y + area.height / 2 + d.px(40.), height: d.px(BUTTON), x: area.x + d.px(12.), width: area.width - d.px(24.) };
