@@ -110,6 +110,13 @@ class ChatCardsTest {
             assertEquals(folders.take(1), trustedIn(one))
         }
         assertEquals(emptyList<String>(), trustedIn(several.put("trust", false)))
+        // What the answer leaves is a sentence in each language, not words set one after the other.
+        val more = folders + "/Users/ada/Developer/acme/docs/"
+        for ((said, words) in listOf(
+            trusted(folders, denied = false) to ("Trusted web and server" to "web ve server klasörlerine güvenildi"),
+            trusted(folders.take(1), denied = false) to ("Trusted web" to "web klasörüne güvenildi"),
+            trusted(more, denied = true) to ("Not trusted: web, server and docs" to "Güvenilmedi: web, server ve docs"),
+        )) assertEquals(words, AppWords.says(said))
     }
 
     /** A tool's input may be one line of megabytes. */

@@ -82,8 +82,9 @@
     <string name="chat_in_terminal">Terminal’de</string>
     <string name="chat_continue_chat">Sohbet Olarak Sürdür</string>
     <string name="chat_cut_whole">Yalnızca ilk 4 MB gösteriliyor.</string>
-    <string name="chat_trusted">Güvenildi</string>
-    <string name="chat_not_trusted">Güvenilmedi:</string>
+    <string name="chat_trusted">%1$s klasörüne güvenildi</string>
+    <string name="chat_trusted_folders">%1$s klasörlerine güvenildi</string>
+    <string name="chat_not_trusted">Güvenilmedi: %1$s</string>
     <string name="chat_picture">Resim, %1$s</string>
     <string name="chat_picture_loaded">Yüklendi</string>
     <string name="chat_fullness">%1$s / %2$s token · %%%3$d</string>

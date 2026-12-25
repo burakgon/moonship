@@ -45,7 +45,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
@@ -496,7 +495,7 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     val beforehand = item.json.optBoolean("trust")
     val words = when {
         gone -> t(R.string.chat_ask_gone)
-        beforehand -> t(if (denied) R.string.chat_not_trusted else R.string.chat_trusted)
+        beforehand -> said(trusted(trustedIn(item.json), denied))
         denied -> t(R.string.chat_denied)
         else -> t(R.string.chat_allowed)
     }
@@ -504,7 +503,7 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     val diff = item.json.optString("diff").takeIf { it.isNotEmpty() && !gone }
     val code = (diff ?: item.json.optString("code")).takeIf { it.isNotEmpty() && !gone }
     val line = when {
-        beforehand -> called(trustedIn(item.json), LocalResources.current)
+        beforehand -> if (gone) said(called(trustedIn(item.json))) else ""
         diff != null -> item.json.optString("short").ifEmpty { item.json.optString("what") }
         else -> item.json.optString("short").ifEmpty { code.orEmpty() }
     }
@@ -516,9 +515,15 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
             val sign = answeredSign(item)
             if (sign != null) Glyph(sign, tint = ink.muted, size = Work.mark.grown()) else StatusGlyph(Status.Done, size = Work.mark.grown(), silent = true)
         }, press.takeIf { code != null }, if (code != null) folded(whole) else null) {
-            WorkWords(words, what, Modifier.weight(1f), path = diff != null, near = true) {
-                if (by.isNotEmpty()) Text("· " + if (by == room.by) t(R.string.chat_you, deviceKind()) else by, color = ink.muted, style = Type.row, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+            val who = if (by == room.by) t(R.string.chat_you, deviceKind()) else by
+            val quiet = SpanStyle(color = ink.muted, fontWeight = FontWeight.Normal)
+            // What was trusted is a sentence: it is whole, and whose word that was goes on behind it.
+            if (beforehand && !gone) Text(buildAnnotatedString {
+                append(words)
+                if (by.isNotEmpty()) withStyle(quiet) { append("\u00a0· $who") }
+            }, Modifier.weight(1f), color = ink.text, style = Work.name)
+            else WorkWords(words, what, Modifier.weight(1f), path = diff != null, near = true) {
+                if (by.isNotEmpty()) Text("· $who", color = ink.muted, style = Type.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         val added = ink.good

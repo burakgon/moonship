@@ -632,7 +632,7 @@ internal class FootTest : Tour() {
         seen("answered-trust-1")
         val line = ui.onAllNodes(hasAnyAncestor(hasTestTag("answered-trust-1")), useUnmergedTree = true).fetchSemanticsNodes()
             .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { words -> words.text } }.joinToString(" ")
-        assertTrue(line, (if (turkish) "Güvenildi orbit" else "Trusted orbit") in line)
+        assertTrue(line, (if (turkish) "orbit klasörüne güvenildi" else "Trusted orbit") in line)
     }
 
     /** An edit's card shows its change and its step stays out of the conversation until it is answered; a tool's input is readable under

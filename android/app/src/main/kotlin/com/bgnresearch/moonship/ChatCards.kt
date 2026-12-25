@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -327,8 +326,11 @@ internal fun trustedIn(card: JSONObject): List<String> {
 private fun lastPart(folder: String) = folder.trimEnd('/').substringAfterLast('/')
 
 /** The last part of each of [folders], as a line names them: "orbit", "web and server". */
-internal fun called(folders: List<String>, resources: Resources): String =
-    listed(folders.map(::lastPart), folders.size).let { if (it is Say) it.words(resources) else it.toString() }
+internal fun called(folders: List<String>): Say = Say.all(listed(folders.map { visible(lastPart(it), breaks = false) }, folders.size))
+
+/** The sentence that a question about [folders] leaves: "Trusted orbit", "Not trusted: web and server". */
+internal fun trusted(folders: List<String>, denied: Boolean): Say =
+    Say.of(if (denied) R.string.chat_not_trusted else if (folders.size > 1) R.string.chat_trusted_folders else R.string.chat_trusted, called(folders))
 
 /** The lines of a command or of a tool's input. What ends with a break has no line after it. */
 private fun codeLines(code: String) = code.removeSuffix("\n").split('\n').map { AskedLine(it) }

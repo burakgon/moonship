@@ -26,3 +26,4 @@ Take the Files Back Too also undoes what changed in %s since then, yours include
 Take the Files Back Too undoes what this conversation changed in %s. Files Git ignores stay as they are. | one repository is "deposunda", several are "depolarında"
 Tell %s where it is: %s. | one agent is "ajanına", several are "ajanlarına"
 The files of %s were not searched. | one repository is "deposunun", several are "depolarının"
+Trusted %s | one folder is "klasörüne", several are "klasörlerine"
