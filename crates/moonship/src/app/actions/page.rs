@@ -880,6 +880,7 @@ impl Page {
         self.pointer = Some((mouse.x, mouse.y));
         let spot = layout.spots.iter().rev().find(|(_, r)| r.contains(mouse.x, mouse.y)).map(|(spot, _)| spot.clone());
         match mouse.kind {
+            MouseKind::Down if layout.head.unseen(mouse.x, mouse.y) => Outcome::Stay,
             MouseKind::Down if mouse.button == 0 => {
                 if !layout.sheet.contains(mouse.x, mouse.y) {
                     return self.press(Spot::Close);

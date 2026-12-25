@@ -11,6 +11,7 @@ use super::{
     glyphs::Style,
     icons::Icon,
     multiline::{Editor, wrap},
+    page::HeadLaid,
     projects::request,
     renderer::{Align, Mark},
     sidebar::Rect,
@@ -365,6 +366,8 @@ struct Rooms {
 struct Scene {
     marks: Vec<Mark<'static>>,
     hits: Vec<(Spot, Rect)>,
+    /// Where the parts of its head lie.
+    head: HeadLaid,
     words: String,
     caret: Option<Rect>,
     sheet: Rect,
@@ -1268,6 +1271,7 @@ impl PullPage {
                 (self.hover, self.held) = (None, None);
                 view.request_frame();
             }
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Down && scene.head.unseen(mouse.x, mouse.y) => view.request_frame(),
             Event::Mouse(mouse) => {
                 // A field takes its own presses and drags: none behind the
                 // review's card.
@@ -1887,7 +1891,7 @@ impl PullPage {
             d.marks.push(Mark::Clip(None));
             most = f64::from(end + px(24.) - top - body.height).max(0.);
         }
-        self.draw_head(&mut d, rooms.head, step);
+        let head = self.draw_head(&mut d, rooms.head, step);
         match &self.page {
             Some(page) => {
                 self.draw_notices(&mut d, &rooms.notices);
@@ -1928,7 +1932,7 @@ impl PullPage {
             let at = (f64::from(body.height) - bar) * scroll.min(most) / most;
             d.fill(Rect { x: sheet.x + sheet.width - px(9.), y: body.y + at.round() as i32, width: px(4.), height: bar.round() as i32 }, 2., tint(c.secondary, 0x70));
         }
-        Scene { marks: d.marks, hits: d.hits, words: d.words, caret, sheet, body, scroll, most, outside_at: d.outside_at, scale }
+        Scene { marks: d.marks, hits: d.hits, head, words: d.words, caret, sheet, body, scroll, most, outside_at: d.outside_at, scale }
     }
 
     /// The lines under the head while the eye is open: what the agent was

@@ -163,6 +163,11 @@ impl Talk {
         })
     }
 
+    /// Whether the button of its head at a pixel is not on the screen yet.
+    fn head_unseen(&self, frame: &Frame, x: f64, y: f64) -> bool {
+        self.looked().is_some_and(|(one, at, count)| places(frame, &one, at, count).head.unseen(x, y))
+    }
+
     /// A picture marked up, or one shown large, takes an event. Whether one
     /// did.
     pub fn pictured_input(&mut self, view: View, frame: &Frame, event: &Event) -> bool {
@@ -185,6 +190,7 @@ impl Talk {
                         self.look_hover = spot;
                         view.tool_tip(self.look_tip(frame, m.x, m.y).as_deref());
                     }
+                    MouseKind::Down if self.head_unseen(frame, m.x, m.y) => {}
                     MouseKind::Down if m.button == 0 => self.look_pressed = spot,
                     MouseKind::Up if m.button == 0 => {
                         let pressed = self.look_pressed.take();

@@ -1932,6 +1932,7 @@ impl McpPage {
                 self.hover = spot;
                 self.over = [Zone::List, Zone::Detail].into_iter().find(|zone| laid.view(*zone).contains(x, y));
             }
+            MouseKind::Down if laid.page_head.unseen(x, y) => {}
             // A row's menu, as everywhere: the row is chosen first.
             MouseKind::Down if mouse.second() => {
                 self.held = None;

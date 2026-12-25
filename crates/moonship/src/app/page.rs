@@ -209,6 +209,10 @@ fn inside(r: Rect, x: i32, y: i32) -> bool {
     x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
 }
 
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
 fn wide(style: Style, text: &str, scale_: f64) -> i32 {
     (style.wide(text) * scale_).ceil() as i32
 }
@@ -468,12 +472,35 @@ pub struct HeadLaid {
     pub folded: Vec<Part>,
     /// The words shown, as cut.
     words: Vec<(Part, String)>,
+    /// Which button each part is that takes a press.
+    buttons: Buttons,
 }
 
 impl HeadLaid {
     /// The words a part shows, as cut to its room.
     pub fn shown(&self, part: Part) -> Option<&str> {
         self.words.iter().find(|(at, _)| *at == part).map(|(_, words)| words.as_str())
+    }
+
+    /// Whether the button at a pixel is not the one seen there: what was
+    /// heard since the last frame brought it, and only the next one shows
+    /// it. A press there was meant for what is on the screen, so it does
+    /// nothing. Every page asks this before it takes a press on its head,
+    /// of the head as it finds the button in it.
+    pub fn unseen(&self, x: f64, y: f64) -> bool {
+        let (x, y) = (x as i32, y as i32);
+        let Some(here) = button_at(&self.buttons, x, y) else { return false };
+        let frame = FRAME.get();
+        let unseen = DRAWN.with(|drawn| {
+            let drawn = drawn.borrow();
+            let mut there = drawn.iter().filter(|head| head.frame == frame && overlaps(head.head, self.rect)).peekable();
+            // Where no head was, a page has only just opened.
+            there.peek().is_some() && !there.any(|head| head.buttons.last().and_then(|(_, seen)| button_at(seen, x, y)) == Some(here))
+        });
+        if unseen {
+            MISSED.set(true);
+        }
+        unseen
     }
 }
 
@@ -785,6 +812,10 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
             }
         }
     }
+    laid.buttons = laid.spots.parts.iter().filter(|(part, _)| part.presses()).map(|&(part, at)| (at, button_name(part, h))).collect();
+    if FOR.get() == For::Telling {
+        keep(r, laid.buttons.clone(), Instant::now());
+    }
     laid
 }
 
@@ -817,8 +848,13 @@ fn counts_words(plus: usize, minus: usize) -> String {
 /// sooner.
 const SETTLE: Duration = Duration::from_millis(350);
 
-/// The buttons of a head as they were drawn: where, and which.
+/// The buttons of a head: where, and which.
 type Buttons = Vec<(Rect, String)>;
+
+/// Which of them a press at a pixel meets.
+fn button_at(buttons: &Buttons, x: i32, y: i32) -> Option<&str> {
+    buttons.iter().rev().find(|(r, _)| inside(*r, x, y)).map(|(_, name)| name.as_str())
+}
 
 /// A head on the screen: the frame it was drawn in last, and its buttons,
 /// with those that stood there before them a moment ago and when each came.
@@ -832,16 +868,49 @@ struct Drawn {
 static FRAME: Each<Cell<u64>> = Each::new();
 static DRAWN: Each<RefCell<Vec<Drawn>>> = Each::new();
 
+/// What the heads are laid out for just now.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum For {
+    /// To find what an event is for, or how something fits.
+    #[default]
+    Finding,
+    Screen,
+    Telling,
+}
+static FOR: Each<Cell<For>> = Each::new();
+
+/// Whether a press met a button nobody saw yet.
+static MISSED: Each<Cell<bool>> = Each::new();
+
+/// Draws a frame: the heads drawn meanwhile are those on the screen.
+pub fn on_screen(draw: impl FnOnce()) {
+    FOR.set(For::Screen);
+    draw();
+    FOR.set(For::Finding);
+}
+
 /// The window draws anew: a head it does not draw this time is gone.
 pub fn new_frame() {
     let frame = FRAME.with(|f| f.replace(f.get() + 1));
     DRAWN.with(|drawn| drawn.borrow_mut().retain(|head| head.frame >= frame));
 }
 
-/// What is on the screen has been seen as it is now, as the window's tests
-/// see it when it is told to them.
-pub fn seen() {
+/// Tells the window's tests what is on the screen: they see it as it is
+/// told, and press on that.
+pub fn told<T>(tell: impl FnOnce() -> T) -> T {
     DRAWN.with(|drawn| drawn.borrow_mut().clear());
+    FOR.set(For::Telling);
+    let told = tell();
+    FOR.set(For::Finding);
+    // A head can be laid out some times until its words fit: the last one is
+    // what is told.
+    DRAWN.with(|drawn| drawn.borrow_mut().iter_mut().for_each(|head| drop(head.buttons.drain(..head.buttons.len() - 1))));
+    told
+}
+
+/// Whether the last press did nothing, as it met a button nobody saw yet.
+pub fn missed() -> bool {
+    MISSED.with(|missed| missed.replace(false))
 }
 
 /// Which button a part is, wherever in the head it stands: by its words,
@@ -883,11 +952,10 @@ pub fn just_came(x: f64, y: f64) -> bool {
 }
 
 fn came_by(x: i32, y: i32, now: Instant) -> bool {
-    let at = |buttons: &Buttons| buttons.iter().rev().find(|(r, _)| inside(*r, x, y)).map(|(_, name)| name.clone());
     DRAWN.with(|drawn| {
         drawn.borrow().iter().any(|head| {
-            let Some(here) = head.buttons.last().and_then(|(_, last)| at(last)) else { return false };
-            head.buttons.windows(2).any(|pair| now.saturating_duration_since(pair[1].0) < SETTLE && at(&pair[0].1).is_some_and(|before| before != here))
+            let Some(here) = head.buttons.last().and_then(|(_, last)| button_at(last, x, y)) else { return false };
+            head.buttons.windows(2).any(|pair| now.saturating_duration_since(pair[1].0) < SETTLE && button_at(&pair[0].1, x, y).is_some_and(|before| before != here))
         })
     })
 }
@@ -896,7 +964,9 @@ fn came_by(x: i32, y: i32, now: Instant) -> bool {
 pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, theme: &Theme, say: &mut Say<'_>) {
     let c = &theme.chrome;
     let r = laid.rect;
-    keep(r, laid.spots.parts.iter().filter(|(part, _)| part.presses()).map(|&(part, at)| (at, button_name(part, h))).collect(), Instant::now());
+    if FOR.get() == For::Screen {
+        keep(r, laid.buttons.clone(), Instant::now());
+    }
     if h.rule {
         p.fill(Rect { y: r.y + r.height - p.px(1.).max(1), height: p.px(1.).max(1), ..r }, 0., theme.edge());
     }
@@ -1377,10 +1447,6 @@ mod tests {
         (n * SCALE).round() as i32
     }
 
-    fn overlaps(a: Rect, b: Rect) -> bool {
-        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-    }
-
     fn within(inner: Rect, outer: Rect) -> bool {
         inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height
     }
@@ -1410,7 +1476,7 @@ mod tests {
         let head = Rect { x: 0, y: 0, width: 600, height: 40 };
         let start = Instant::now();
         let after = |ms: u64| start + Duration::from_millis(ms);
-        seen();
+        told(|| ());
         new_frame();
         keep(head, vec![at(200, "Check Again"), at(300, "New Profile")], start);
         assert!(!came_by(340, 20, start) && !came_by(240, 20, start), "a head that has only just come is as it was opened");
@@ -1431,6 +1497,46 @@ mod tests {
         new_frame();
         new_frame();
         assert!(DRAWN.with(|drawn| drawn.borrow().is_empty()));
+    }
+
+    /// What is heard between a frame and a press moves the buttons of a head
+    /// before anybody sees it: the press was meant for what is on the
+    /// screen, and meets no other button that came there.
+    #[test]
+    fn a_button_that_is_not_on_the_screen_yet_takes_no_press() {
+        let plain = [Button::words("Check Again"), Button::words("New Profile")];
+        let head = |main: &'static str| Head { plain: &plain, main: (!main.is_empty()).then(|| Main::new(main)), ..Head::default() };
+        let lay = |main: &'static str| head_at(Rect { x: 0, y: 0, width: px(600.), height: px(HEAD) }, &head(main), SCALE);
+        let draw = |main: &'static str| {
+            new_frame();
+            on_screen(|| super::head(&mut Paint { marks: &mut Vec::new(), scale: SCALE }, &lay(main), &head(main), Lit::default(), &DARK, &mut quiet));
+        };
+        let on = |laid: &HeadLaid, part: Part| {
+            let at = laid.spots.rect(part).unwrap();
+            (f64::from(at.x + at.width / 2), f64::from(at.y + at.height / 2))
+        };
+        let (before, after) = (lay(""), lay("Update Codex"));
+        let (check, add) = (on(&before, Part::Plain(0)), on(&before, Part::Plain(1)));
+        assert!(!after.unseen(add.0, add.1), "a page that has only just opened covers no other button of a head");
+        draw("");
+        assert!(!before.unseen(add.0, add.1) && !before.unseen(check.0, check.1) && !missed());
+        assert_eq!(after.spots.at(add.0 as i32, add.1 as i32), Some(Part::Main));
+        assert!(after.unseen(add.0, add.1) && missed() && !missed());
+        // Nor where nothing is seen; beside the buttons there is nothing to
+        // miss.
+        let left = on(&after, Part::Plain(0));
+        assert_eq!(before.spots.at(left.0 as i32, left.1 as i32), None);
+        assert!(after.unseen(left.0, left.1) && !after.unseen(10., left.1));
+        // Drawn, it is one like any other, whatever it counts.
+        draw("Update 2 Agents");
+        assert!(!lay("Update 3 Agents").unseen(add.0, add.1));
+        assert!(before.unseen(add.0, add.1), "it has gone, and what stood there before is not back yet");
+        // What a head is laid out for to find where something is, or how much
+        // of it fits, is on no screen; what the window's tests are told is.
+        let (_, _) = (lay(""), lay("Update Codex"));
+        assert!(before.unseen(add.0, add.1));
+        told(|| (lay("Update Codex on This Mac"), lay("")));
+        assert!(!before.unseen(add.0, add.1) && after.unseen(add.0, add.1) && !just_came(add.0, add.1));
     }
 
     /// A second window that draws meanwhile has nothing to do with which

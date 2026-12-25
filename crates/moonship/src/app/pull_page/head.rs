@@ -411,8 +411,9 @@ impl PullPage {
         heading
     }
 
-    /// Draws the head in `r`, and says each of its parts.
-    pub(super) fn draw_head(&self, d: &mut Draw<'_>, r: Rect, step: u8) {
+    /// Draws the head in `r`, and says each of its parts: gives back where
+    /// they lie.
+    pub(super) fn draw_head(&self, d: &mut Draw<'_>, r: Rect, step: u8) -> HeadLaid {
         let mut heading = self.heading(d.theme, step);
         let laid = heading.lay(r, d.scale);
         let part_of = |spot: Option<Spot>| spot.and_then(|spot| heading.part_of(spot));
@@ -466,7 +467,7 @@ impl PullPage {
             }
         }
         // The line under the name, said whole.
-        let Some(page) = &self.page else { return };
+        let Some(page) = &self.page else { return laid };
         let line = line.unwrap_or(Rect { y: r.y + r.height / 2, height: 0, ..r });
         match heading.question.as_ref().filter(|(words, ..)| !words.is_empty()) {
             Some((words, ..)) => {
@@ -479,6 +480,7 @@ impl PullPage {
             }
         }
         let _ = writeln!(d.words, "pr state {line} {} {} into {} +{} -{} {} checks {}", page.state, page.branch, page.base, page.added, page.removed, page.files, page.checks_state());
+        laid
     }
 
     /// A line for each notice, under the head; a line under the last.

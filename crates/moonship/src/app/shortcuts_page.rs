@@ -1038,6 +1038,7 @@ impl ShortcutsPage {
                 window::set_pointer(Self::pointer_for(part));
                 self.hover = part;
             }
+            MouseKind::Down if form.head.unseen(mouse.x, mouse.y) => {}
             // The menu of a row, as everywhere; keys being recorded are let
             // go, as by a click elsewhere.
             MouseKind::Down if mouse.second() => {

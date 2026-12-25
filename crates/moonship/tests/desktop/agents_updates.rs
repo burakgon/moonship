@@ -434,6 +434,33 @@ fn a_program_behind_two_profiles_is_updated_once_and_both_rows_tell_it() {
     assert_eq!(updates(&host.0).len(), 1);
 }
 
+/// A press is for what is on the screen: one made for New Profile once the
+/// window heard of a newer Codex, and before it drew that, does not begin
+/// the update that came to its place. Seen, that is pressed as any other.
+#[test]
+fn a_press_made_before_update_all_is_on_the_screen_begins_no_update() {
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.178.0");
+    let mut app = window(&host);
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0");
+    let seen = app.center_of("button agents-add local");
+    app.ask(&format!("frame {}", host.0.join("head.png").display()));
+    app.ask("still on");
+    codex(&host.0, "0.178.0", "0.179.0");
+    app.click("button agents-refresh");
+    all_offered(&mut app, "Update 1 Agent");
+    let [x, _, width, _] = app.place_of("button agents-update-all local");
+    assert!((x..x + width).contains(&seen.0), "it came elsewhere than to {seen:?}: {}", app.scene());
+    app.ask(&format!("click {} {}", seen.0, seen.1));
+    std::thread::sleep(Duration::from_millis(300));
+    let scene = app.scene();
+    assert!(!scene.contains("\nagents-going ") && !scene.contains("\nagents-form add ") && updates(&host.0).is_empty(), "{scene}");
+    app.ask("still off");
+    app.click("button agents-update-all local");
+    until(|| updates(&host.0).len() == 1);
+}
+
 const HERE: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
 
 /// A window here that shows both computers, with a Terminal on each.

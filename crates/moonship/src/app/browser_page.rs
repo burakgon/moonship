@@ -769,6 +769,7 @@ impl BrowserPage {
                         self.hover = spot;
                         Outcome::Stay
                     }
+                    MouseKind::Down if layout.page_head.unseen(mouse.x, mouse.y) => Outcome::Stay,
                     // A row's menu, as everywhere: the row is chosen first,
                     // which an import under way does not let.
                     MouseKind::Down if mouse.second() => {

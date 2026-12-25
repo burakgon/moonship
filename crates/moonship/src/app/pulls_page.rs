@@ -1764,6 +1764,7 @@ impl PullsPage {
                         });
                         self.hover = spot;
                     }
+                    MouseKind::Down if l.head.unseen(m.x, m.y) => {}
                     MouseKind::Down if m.second() => match spot {
                         // A saved view's own menu.
                         Some(Spot::View(n)) => {

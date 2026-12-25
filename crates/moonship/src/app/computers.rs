@@ -1507,6 +1507,7 @@ impl Computers {
                 });
                 self.hover = spot;
             }
+            MouseKind::Down if layout.head.as_ref().is_some_and(|head| head.unseen(mouse.x, mouse.y)) => {}
             // A right press on a computer's row: what its "…" offers, where
             // the pointer is.
             MouseKind::Down if mouse.second() => {
@@ -2087,6 +2088,34 @@ mod tests {
         let since = |seconds| Link::Placing(Step::Updating(std::time::Instant::now() - std::time::Duration::from_secs(seconds)));
         assert_eq!(row(since(1), Some("0.5.0")).1, "Updating…");
         assert_eq!(row(since(21), Some("0.5.0")).1, "Updating… Its own updater can take a few minutes.");
+    }
+
+    /// The press for all comes to where Connect a Phone… stood as soon as a
+    /// second computer says that it is behind: one made before that is drawn
+    /// was meant for what is on the screen.
+    #[test]
+    fn a_press_made_before_the_one_for_all_is_drawn_begins_nothing() {
+        let size = (1280, 800);
+        let rows = [machine("box", Link::Online), machine("studio", Link::Online)];
+        let behind = rows.clone().map(|machine| Machine { older: Version::parse("0.5.0"), ..machine });
+        let mut card = Computers::open(None, None);
+        let draw = |card: &Computers, rows: &[Machine]| {
+            page::new_frame();
+            page::on_screen(|| {
+                card.draw(rows, size, 1., &crate::app::theme::DARK, &mut Vec::new());
+            });
+        };
+        let at = card.list_layout(&rows, size, 1.).rect(&Spot::Phone).unwrap();
+        let press = |card: &mut Computers, rows: &[Machine]| {
+            let (layout, x, y) = (card.list_layout(rows, size, 1.), f64::from(at.x + at.width / 2), f64::from(at.y + at.height / 2));
+            [MouseKind::Down, MouseKind::Up].map(|kind| card.mouse(&Mouse { kind, button: 0, x, y, modifiers: 0, clicks: 1 }, rows, &layout, 1., rows))
+        };
+        draw(&card, &rows);
+        assert_eq!(card.list_layout(&behind, size, 1.).at(f64::from(at.x + at.width / 2), f64::from(at.y + at.height / 2)), Some(Spot::All));
+        assert!(matches!(press(&mut card, &behind), [Outcome::Stay, Outcome::Stay]));
+        // Seen, it is pressed.
+        draw(&card, &behind);
+        assert!(matches!(press(&mut card, &behind), [Outcome::Stay, Outcome::All]));
     }
 
     #[test]

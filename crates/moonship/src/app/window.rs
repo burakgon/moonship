@@ -657,6 +657,7 @@ fn open(
         pull_pages: Vec::new(),
         pull_focus: false,
         missed: false,
+        still: false,
         commit_writing: Vec::new(),
         writer_tip: false,
         pull_marks: Default::default(),
@@ -1417,6 +1418,9 @@ pub(super) struct Viewer {
     /// A press is held that was meant for a button which had just gone from
     /// under it.
     missed: bool,
+    /// It draws nothing, as its tests have it: what they are told meanwhile
+    /// is not on the screen.
+    still: bool,
     /// The agent writing a commit message, one more where what was in
     /// another window came with its own; and whether the pointer's tip over
     /// its button is shown.
@@ -1526,7 +1530,7 @@ struct Stats {
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
         let _here = super::windows::enter(&self.own);
-        if self.closed {
+        if self.closed || self.still && matches!(event, Event::Frame) {
             return;
         }
         // A quit asked for outside the windows asks about what is not saved
@@ -1593,7 +1597,10 @@ impl Handler for Viewer {
         }
         self.temp_sees(view, &event);
         self.shifted = matches!(&event, Event::Mouse(m) if matches!(m.kind, MouseKind::Down | MouseKind::Up) && m.modifiers & modifiers::SHIFT != 0);
+        // Of a press that did nothing, letting go does nothing either.
+        self.missed &= !press;
         self.handle(view, event);
+        self.missed |= press && super::page::missed();
         if self.closed {
             return;
         }
@@ -2588,7 +2595,7 @@ impl Viewer {
                 }
                 None => {}
             },
-            Event::Frame => self.draw(view),
+            Event::Frame => super::page::on_screen(|| self.draw(view)),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
                 if key.kind == Some(KeyKind::Down) && key.code == ESCAPE && !key.composing && self.let_go(view) {
@@ -3976,6 +3983,17 @@ impl Viewer {
 
     /// Where the App draws each thing, a line each: the Sidebar's rows,
     /// then the Panes, as `pane <id> <x> <y> <width> <height>`, in pixels.
+    /// Describes it to its tests, which have seen it so from then on.
+    fn tell(&mut self) -> String {
+        self.settle_as_drawn();
+        if self.still {
+            return self.describe();
+        }
+        let told = super::page::told(|| self.describe());
+        self.talks.seen();
+        told
+    }
+
     fn describe(&self) -> String {
         // As the next frame will have it: a card may have closed since the last.
         if let Some(bar) = &self.bar {
@@ -4851,12 +4869,11 @@ impl Viewer {
             }
             ["click", x, y, rest @ ..] => reply(click(view, x, y, rest)),
             // What is described by this name, pressed where it is now and at
-            // once: a list may move before an event of the system comes.
+            // once: a list may move before an event of the system comes. It
+            // is missing still where the press did nothing, as another button
+            // came to its place meanwhile.
             ["click-on", what @ ..] => {
-                self.settle_as_drawn();
-                let (what, scene) = (what.join(" "), self.describe());
-                super::page::seen();
-                self.talks.seen();
+                let (what, scene) = (what.join(" "), self.tell());
                 // A row to choose from goes by its words too: its number is
                 // another as soon as more rows come.
                 let words = what.strip_prefix("pick named ");
@@ -4867,11 +4884,12 @@ impl Viewer {
                 let place = place.map(|line| line.split(' ').map_while(|n| n.parse().ok()).collect::<Vec<i32>>());
                 reply(match place.as_deref() {
                     Some(&[x, y, width, height, ..]) => {
-                        for kind in [MouseKind::Down, MouseKind::Up] {
-                            let (x, y) = (f64::from(x + width / 2), f64::from(y + height / 2));
-                            self.event(view, Event::Mouse(native::Mouse { kind, button: 0, x, y, modifiers: 0, clicks: 1 }));
-                        }
-                        Ok(())
+                        let (x, y) = (f64::from(x + width / 2), f64::from(y + height / 2));
+                        let press = |kind| Event::Mouse(native::Mouse { kind, button: 0, x, y, modifiers: 0, clicks: 1 });
+                        self.event(view, press(MouseKind::Down));
+                        let missed = self.missed;
+                        self.event(view, press(MouseKind::Up));
+                        if missed { Err(format!("missing {what}: another came to its place before it was pressed")) } else { Ok(()) }
                     }
                     _ => Err(format!("missing {what}: {}", scene.replace('\n', "\\n"))),
                 });
@@ -5047,11 +5065,13 @@ impl Viewer {
                 }
                 _ => reply(Err(format!("not a place: {line}"))),
             },
-            ["describe"] => {
-                self.settle_as_drawn();
-                reply_text(&self.describe());
-                super::page::seen();
-                self.talks.seen();
+            ["describe"] => reply_text(&self.tell()),
+            // It draws no frame, or draws again: what is heard meanwhile is
+            // on no screen yet, as on a computer that is busy.
+            ["still", how @ ("on" | "off")] => {
+                self.still = *how == "on";
+                view.request_frame();
+                reply(Ok(()));
             }
             ["menus"] => match view.menus() {
                 Ok(menus) => reply_text(&menus),

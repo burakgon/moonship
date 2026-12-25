@@ -2077,6 +2077,8 @@ impl App {
     }
     /// Clicks on what is named so, as soon as it is there: a window shows a
     /// thing once it was told of it, and that is another program's to tell.
+    /// It presses again only where the window says that nothing came of the
+    /// press: the thing is not there, or not on the screen yet.
     #[track_caller]
     fn click(&mut self, what: &str) {
         // As the usage card grows a press still counts for what stood there.

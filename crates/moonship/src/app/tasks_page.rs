@@ -709,6 +709,17 @@ impl Layout {
         let under = end - (view.y + view.height) + scrolled;
         if under > 0 { under + px(24., self.scale) } else { 0 }
     }
+
+    /// The head of the task chosen or of the form, where a press at a pixel
+    /// can land on it: a task's scrolls with the rest, the form's stays.
+    fn inner_at(&self, x: f64, y: f64) -> Option<&(HeadLaid, Inner)> {
+        self.inner.as_ref().filter(|(_, inner)| matches!(inner, Inner::Form { .. }) || self.detail.contains(x, y))
+    }
+
+    /// Whether the button of a head at a pixel is not on the screen yet.
+    fn head_unseen(&self, x: f64, y: f64) -> bool {
+        self.head.unseen(x, y) || self.inner_at(x, y).is_some_and(|(laid, _)| laid.unseen(x, y))
+    }
 }
 
 /// The page's head as it is now: its search where there is a list, and
@@ -2646,9 +2657,7 @@ impl TasksPage {
         if !layout.pane.contains(x, y) {
             return None;
         }
-        // The task's head scrolls with the rest; the form's stays.
-        if let Some((laid, inner)) = &layout.inner
-            && (matches!(inner, Inner::Form { .. }) || layout.detail.contains(x, y))
+        if let Some((laid, inner)) = layout.inner_at(x, y)
             && let Some(part) = laid.spots.at(xi, yi)
         {
             return inner.spot(part);
@@ -2769,6 +2778,7 @@ impl TasksPage {
                         self.hover = spot;
                         Outcome::Stay
                     }
+                    MouseKind::Down if layout.head_unseen(m.x, m.y) => Outcome::Stay,
                     MouseKind::Down if m.second() => match spot {
                         Some(Spot::Row(at, id)) => self.row_menu(view, at, id, &layout),
                         _ => Outcome::Stay,

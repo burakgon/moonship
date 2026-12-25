@@ -2951,6 +2951,7 @@ impl SettingsScreen {
                 self.hover = part;
                 self.over_rows = form.view.contains(mouse.x, mouse.y);
             }
+            MouseKind::Down if form.head.unseen(mouse.x, mouse.y) => {}
             MouseKind::Down if mouse.button == 0 => {
                 if !form.card.contains(mouse.x, mouse.y) {
                     return Outcome::Close.into();

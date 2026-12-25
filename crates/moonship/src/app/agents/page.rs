@@ -2706,6 +2706,7 @@ impl Agents {
                         }
                         self.hover = spot;
                     }
+                    MouseKind::Down if layout.page_head.unseen(mouse.x, mouse.y) => {}
                     // In Settings the rest is Settings'.
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) && self.inside.is_some() => return Outcome::Stay,
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) => {

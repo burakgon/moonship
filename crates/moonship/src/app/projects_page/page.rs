@@ -2141,6 +2141,7 @@ impl ProjectsPage {
                         }
                         self.hover = spot;
                     }
+                    MouseKind::Down if layout.page_head.unseen(mouse.x, mouse.y) => {}
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) && self.inside.is_some() => return Outcome::Stay,
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) => {
                         self.leave(None, &waker);
