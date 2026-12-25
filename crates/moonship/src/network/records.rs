@@ -69,8 +69,10 @@ pub struct Record {
     /// Its own public keys, as `message::Phone` has them.
     pub key: String,
     pub direct: String,
-    /// The computers it reaches through this one.
-    pub computers: Which,
+    /// The computers it reaches through this one. None as long as nobody has
+    /// decided that: it reaches none of them then, as one that a person gave
+    /// none, and unlike with that one a person may still be asked.
+    pub computers: Option<Which>,
     /// When a person removed it here: it is none of the phones any more.
     pub removed: Option<u64>,
 }
@@ -82,7 +84,8 @@ pub fn of_pin(pin: &str) -> String {
 }
 
 impl Record {
-    /// A phone that is new here: it reaches no other computer.
+    /// A phone that is new here: it reaches no other computer, and nobody has
+    /// decided yet whether it shall.
     pub fn new(id: &str, now: u64) -> Self {
         Self {
             id: id.to_owned(),
@@ -97,7 +100,7 @@ impl Record {
             pins: Vec::new(),
             key: String::new(),
             direct: String::new(),
-            computers: Which::These(Vec::new()),
+            computers: None,
             removed: None,
         }
     }
@@ -152,30 +155,33 @@ impl Record {
     pub fn may(&self, name: &str) -> bool {
         self.removed.is_none()
             && match &self.computers {
-                Which::All => true,
-                Which::These(names) => names.iter().any(|kept| kept == name),
+                Some(Which::All) => true,
+                Some(Which::These(names)) => names.iter().any(|kept| kept == name),
+                None => false,
             }
     }
 
     /// Gives it these computers too. One that has all has them.
     pub fn gets(&mut self, names: &[String]) {
-        if let Which::These(kept) = &mut self.computers {
-            for name in names {
-                if !kept.contains(name) {
-                    kept.push(name.clone());
-                }
+        for name in names {
+            if let Which::These(kept) = self.computers.get_or_insert(Which::These(Vec::new()))
+                && !kept.contains(name)
+            {
+                kept.push(name.clone());
             }
         }
     }
 
     /// Takes these from it: one that had all keeps the others of `saved`,
-    /// and gets none by itself that is added later.
+    /// and gets none by itself that is added later. Where nobody had decided
+    /// which it has, it is decided by this: none.
     pub fn loses(&mut self, names: &[String], saved: &[String]) {
         let had = match &self.computers {
-            Which::All => saved.to_vec(),
-            Which::These(kept) => kept.clone(),
+            Some(Which::All) => saved.to_vec(),
+            Some(Which::These(kept)) => kept.clone(),
+            None => Vec::new(),
         };
-        self.computers = Which::These(had.into_iter().filter(|name| !names.contains(name)).collect());
+        self.computers = Some(Which::These(had.into_iter().filter(|name| !names.contains(name)).collect()));
     }
 
     /// A person removed it here, or this computer on it: it is none of the
@@ -188,13 +194,13 @@ impl Record {
     /// what a person called it, and with no computer.
     pub fn comes_back(&mut self, now: u64) {
         (self.removed, self.added, self.seen) = (None, now, now);
-        self.computers = Which::These(Vec::new());
+        self.computers = None;
     }
 
     /// Computers that are not `saved` here any more are gone from it: one
     /// that is added later under such a name is another one.
     pub fn keeps(&mut self, saved: &[String]) {
-        if let Which::These(kept) = &mut self.computers {
+        if let Some(Which::These(kept)) = &mut self.computers {
             kept.retain(|name| saved.contains(name));
         }
     }
@@ -219,17 +225,19 @@ impl Record {
             return;
         }
         match other.computers {
-            Which::All => self.computers = Which::All,
-            Which::These(names) => self.gets(&names),
+            // Where nobody decided it for the one, what was decided for the
+            // other holds.
+            None => {}
+            Some(Which::All) => self.computers = Some(Which::All),
+            Some(Which::These(names)) => {
+                self.computers.get_or_insert(Which::These(Vec::new()));
+                self.gets(&names);
+            }
         }
         (self.added, self.seen) = (self.added.min(other.added), self.seen.max(other.seen));
     }
 
     fn json(&self) -> String {
-        let computers = match &self.computers {
-            Which::All => J::from("all"),
-            Which::These(names) => J::Arr(names.iter().map(J::from).collect()),
-        };
         let kept = J::obj()
             .with("version", VERSION)
             .with("id", &self.id)
@@ -243,8 +251,12 @@ impl Record {
             .with("seen", self.seen)
             .with("pins", J::Arr(self.pins.iter().map(J::from).collect()))
             .with("key", &self.key)
-            .with("direct", &self.direct)
-            .with("computers", computers);
+            .with("direct", &self.direct);
+        let kept = match &self.computers {
+            Some(Which::All) => kept.with("computers", "all"),
+            Some(Which::These(names)) => kept.with("computers", J::Arr(names.iter().map(J::from).collect())),
+            None => kept,
+        };
         let kept = match self.removed {
             Some(at) => kept.with("removed", at),
             None => kept,
@@ -254,7 +266,8 @@ impl Record {
 
     /// Reads one, which has to say of itself that it is of phone `id`. Which
     /// computers it reaches is read strictly: nothing there stands for all or
-    /// for none but the words that say so.
+    /// for these but the words that say so. Where it says nothing of them,
+    /// nobody has decided it.
     fn read(text: &str, id: &str) -> Option<Self> {
         let told = J::parse(text)?;
         if told.num("version") != Some(VERSION) || told.str("id") != Some(id) {
@@ -263,10 +276,11 @@ impl Record {
         let word = |field: &str| told.str(field).unwrap_or_default().to_owned();
         let time = |field: &str| told.num(field).filter(|at| *at >= 0.).map(|at| at as u64);
         let names = |field: &str| words(told.get(field)?);
-        let computers = match told.get("computers")? {
-            J::Str(all) if all == "all" => Which::All,
-            J::Arr(_) => Which::These(names("computers")?),
-            _ => return None,
+        let computers = match told.get("computers") {
+            None => None,
+            Some(J::Str(all)) if all == "all" => Some(Which::All),
+            Some(J::Arr(_)) => Some(Which::These(names("computers")?)),
+            Some(_) => return None,
         };
         // There, and no time: nobody can say whether it was removed.
         let removed = match told.get("removed") {
@@ -501,6 +515,10 @@ mod tests {
         Record { name: name.into(), ..Record::new(id, added) }
     }
 
+    fn these(names: &[&str]) -> Option<Which> {
+        Some(Which::These(names.iter().map(|name| (*name).to_owned()).collect()))
+    }
+
     fn save(records: &Records, record: Record) {
         records.change(|kept| {
             kept.phones.retain(|other| other.id != record.id);
@@ -514,11 +532,11 @@ mod tests {
     fn a_phone_is_kept_as_it_was_for_this_account_alone() {
         let (dir, records) = Scratch::new("kept");
         assert_eq!(records.all(), Ok(Kept::default()));
-        let mut phone = Record { named: "Alex\u{2019}s \"phone\"".into(), kind: Kind::Fold, computers: Which::These(vec!["studio".into(), "pc".into()]), ..named(A, "Pixel 10", 1_798_000_000) };
+        let mut phone = Record { named: "Alex\u{2019}s \"phone\"".into(), kind: Kind::Fold, computers: these(&["studio", "pc"]), ..named(A, "Pixel 10", 1_798_000_000) };
         phone.came_with(&"ab".repeat(32));
         save(&records, phone.clone());
         assert_eq!(records.one(A), Ok(Some(phone.clone())));
-        phone.computers = Which::All;
+        phone.computers = Some(Which::All);
         save(&records, phone.clone());
         save(&records, named(B, "iPhone 17 Pro", 1_797_000_000));
         let kept = records.all().unwrap();
@@ -537,7 +555,7 @@ mod tests {
     #[test]
     fn what_cannot_be_read_is_told_and_kept_and_is_never_all() {
         let (dir, records) = Scratch::new("garbled");
-        save(&records, Record { computers: Which::All, ..named(A, "Pixel 10", 5) });
+        save(&records, Record { computers: Some(Which::All), ..named(A, "Pixel 10", 5) });
         let file = dir.0.join(format!("{A}.json"));
         let whole = fs::read_to_string(&file).unwrap();
         let other = |from: &str, to: &str| {
@@ -553,7 +571,8 @@ mod tests {
             other("\"computers\": \"all\"", "\"computers\": \"ALL\""),
             other("\"computers\": \"all\"", "\"computers\": true"),
             other("\"computers\": \"all\"", "\"computers\": [1]"),
-            other("\"computers\": \"all\"", "\"computer\": \"all\""),
+            other("\"computers\": \"all\"", "\"computers\": null"),
+            other("\"computers\": \"all\"", "\"computers\": {}"),
             other("\"seen\": 5", "\"seen\": 5,\n  \"removed\": \"no\""),
         ] {
             fs::write(&file, &text).unwrap();
@@ -602,7 +621,7 @@ mod tests {
                 });
             }
         });
-        let Some(Record { computers: Which::These(names), .. }) = records.one(A).unwrap() else { panic!() };
+        let Some(Record { computers: Some(Which::These(names)), .. }) = records.one(A).unwrap() else { panic!() };
         assert_eq!(names.len(), 8);
     }
 
@@ -615,35 +634,74 @@ mod tests {
         phone.gets(&saved(&["studio", "pc"]));
         assert!(phone.may("studio") && phone.may("pc") && !phone.may("attic"));
         phone.loses(&saved(&["pc"]), &saved(&["studio", "pc", "attic"]));
-        assert_eq!(phone.computers, Which::These(saved(&["studio"])));
-        phone.computers = Which::All;
+        assert_eq!(phone.computers, these(&["studio"]));
+        phone.computers = Some(Which::All);
         phone.gets(&saved(&["studio"]));
-        assert_eq!(phone.computers, Which::All);
+        assert_eq!(phone.computers, Some(Which::All));
         assert!(phone.may("one that is added tomorrow"));
         // Without one of them it has the others, and no longer all.
         phone.loses(&saved(&["pc"]), &saved(&["studio", "pc", "attic"]));
-        assert_eq!(phone.computers, Which::These(saved(&["studio", "attic"])));
+        assert_eq!(phone.computers, these(&["studio", "attic"]));
         // One that was removed has none, whatever it had.
-        phone.computers = Which::All;
+        phone.computers = Some(Which::All);
         phone.removed = Some(6);
         assert!(!phone.may("studio"));
     }
 
     #[test]
+    fn that_nobody_has_decided_what_a_phone_reaches_is_kept_as_that_and_gives_it_nothing() {
+        let (dir, records) = Scratch::new("undecided");
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        let text = || fs::read_to_string(dir.0.join(format!("{A}.json"))).unwrap();
+        save(&records, named(A, "iPhone", 5));
+        assert!(!text().contains("computers"), "{}", text());
+        let mut phone = records.one(A).unwrap().unwrap();
+        assert_eq!(phone.computers, None);
+        assert!(!phone.may("studio"));
+        // What it tells of itself decides nothing, nor does a computer that
+        // is gone from here.
+        phone.keeps(&names(&["studio"]));
+        phone.gets(&[]);
+        assert_eq!(phone.computers, None);
+        // The first thing that a person does decides it, also that it has
+        // none, and stays decided once that is all it had.
+        phone.loses(&names(&["studio"]), &names(&["studio", "pc"]));
+        assert_eq!(phone.computers, these(&[]));
+        save(&records, phone.clone());
+        assert!(text().contains("\"computers\": []"), "{}", text());
+        assert_eq!(records.one(A), Ok(Some(phone.clone())));
+        // Of two that are one, what was decided for either holds.
+        let undecided = || Record::new(B, 5);
+        for (one, other) in [(undecided(), phone.clone()), (phone.clone(), undecided())] {
+            let mut both = one;
+            both.takes(other);
+            assert_eq!(both.computers, these(&[]));
+        }
+        let mut both = undecided();
+        both.takes(undecided());
+        assert_eq!(both.computers, None);
+        both.takes(Record { computers: Some(Which::All), ..undecided() });
+        assert_eq!(both.computers, Some(Which::All));
+        // Removed and connected again, it is new here.
+        both.goes(6);
+        both.comes_back(7);
+        assert_eq!(both.computers, None);
+    }
+
+    #[test]
     fn what_a_person_did_for_either_of_two_that_are_one_holds() {
-        let these = |names: &[&str]| Which::These(names.iter().map(|name| (*name).to_owned()).collect());
         let nameless = Record { named: "Alex".into(), pins: vec!["a".into()], computers: these(&["studio"]), ..Record::new(B, 3) };
         let mut phone = Record { pins: vec!["b".into()], computers: these(&["pc"]), ..Record::new(A, 5) };
         phone.takes(nameless.clone());
         assert_eq!(phone, Record { named: "Alex".into(), pins: vec!["a".into(), "b".into()], computers: these(&["pc", "studio"]), added: 3, ..Record::new(A, 5) });
         // Removed over SSH, it was let in again, and given a computer before
         // it said who it is: that holds, and nothing from before.
-        let mut phone = Record { computers: Which::All, removed: Some(6), ..Record::new(A, 5) };
+        let mut phone = Record { computers: Some(Which::All), removed: Some(6), ..Record::new(A, 5) };
         phone.takes(Record { added: 7, seen: 7, ..nameless.clone() });
         assert_eq!((phone.removed, &phone.computers, phone.added), (None, &these(&["studio"]), 7));
         // And nothing of one that was removed itself.
         let mut phone = Record::new(A, 5);
-        phone.takes(Record { computers: Which::All, removed: Some(6), ..nameless });
+        phone.takes(Record { computers: Some(Which::All), removed: Some(6), ..nameless });
         assert_eq!(phone, Record { pins: vec!["a".into()], ..Record::new(A, 5) });
     }
 

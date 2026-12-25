@@ -150,7 +150,7 @@ fn held(phone: &Phone, here: &str) -> Device {
         why,
         system: record.system.clone(),
         moonship: record.app.clone(),
-        all: record.computers == Which::All,
+        all: record.computers == Some(Which::All),
         older: phone.older(),
     }
 }
@@ -190,7 +190,7 @@ pub fn change(change: Change) -> Result<(), String> {
         Change::All(Id::Phone(id), all) => {
             let saved = saved()?;
             of(&id, |record| {
-                record.computers = if all { Which::All } else { Which::These(saved.into_iter().filter(|name| record.may(name)).collect()) };
+                record.computers = Some(if all { Which::All } else { Which::These(saved.into_iter().filter(|name| record.may(name)).collect()) });
                 Ok(())
             })
         }
@@ -247,7 +247,7 @@ fn everything() -> Result<(), String> {
     let computers = known::all()?;
     changing(|kept| {
         for phone in kept.phones.iter_mut().filter(|phone| phone.removed.is_none() && phone.told()) {
-            phone.computers = Which::All;
+            phone.computers = Some(Which::All);
         }
         Ok(())
     })?;
@@ -330,14 +330,14 @@ fn end_connections(record: &Record) {
 /// that is added later under its name.
 pub fn forget(name: &str) {
     known::forget(name);
-    let has = |record: &Record| matches!(&record.computers, Which::These(names) if names.iter().any(|kept| kept == name));
+    let has = |record: &Record| matches!(&record.computers, Some(Which::These(names)) if names.iter().any(|kept| kept == name));
     if !Records::own().and_then(|records| records.all()).is_ok_and(|kept| kept.phones.iter().any(has)) {
         return;
     }
     // Where that fails, the phone loses it as it says its next word.
     let _ = changing(|kept| {
         for record in &mut kept.phones {
-            if let Which::These(names) = &mut record.computers {
+            if let Some(Which::These(names)) = &mut record.computers {
                 names.retain(|kept| kept != name);
             }
         }

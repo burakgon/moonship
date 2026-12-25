@@ -140,13 +140,13 @@ mod tests {
         // has its record under its certificate.
         let mut kept = Kept::default();
         record(&mut kept, &before, &let_in).unwrap().gets(&["studio".into()]);
-        assert_eq!(kept.phones, [Record { pins: vec![pin.clone()], computers: Which::These(vec!["studio".into()]), ..Record::new(&before, 2_000) }]);
+        assert_eq!(kept.phones, [Record { pins: vec![pin.clone()], computers: Some(Which::These(vec!["studio".into()])), ..Record::new(&before, 2_000) }]);
         assert_eq!(shown(&kept, &let_in), std::slice::from_ref(&before));
         // It says who it is, and the next press still names it as before.
         kept.phones[0].id = A.into();
         record(&mut kept, &before, &let_in).unwrap().gets(&["pc".into()]);
         record(&mut kept, A, &let_in).unwrap().named = "Alex".into();
-        let whole = Record { pins: vec![pin.clone()], named: "Alex".into(), computers: Which::These(vec!["studio".into(), "pc".into()]), ..Record::new(A, 2_000) };
+        let whole = Record { pins: vec![pin.clone()], named: "Alex".into(), computers: Some(Which::These(vec!["studio".into(), "pc".into()])), ..Record::new(A, 2_000) };
         assert_eq!(kept.phones, std::slice::from_ref(&whole));
         assert_eq!(shown(&kept, &let_in), [A]);
 
@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(record(&mut kept, &before, &[]), None);
         assert_eq!(shown(&kept, &let_in), std::slice::from_ref(&before));
         record(&mut kept, &before, &let_in).unwrap();
-        assert_eq!(kept.phones, [Record { computers: Which::These(Vec::new()), ..whole.clone() }]);
+        assert_eq!(kept.phones, [Record { computers: None, ..whole.clone() }]);
         assert_eq!(shown(&kept, &let_in), [A]);
 
         // One whose record could not be read was removed with nothing but its

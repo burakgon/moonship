@@ -103,7 +103,7 @@ fn answer(told: &Told, connection: Option<&Connection>) -> Result<(Answer, Optio
         Heard::Removed => (None, None),
         Heard::Known(record) => {
             let name = phones::all().all.into_iter().find(|phone| phone.record.id == record.id).map(|phone| phone.name);
-            let you = You { name: name.unwrap_or_else(|| records::called(std::slice::from_ref(&record)).remove(0)), all: record.computers == Which::All };
+            let you = You { name: name.unwrap_or_else(|| records::called(std::slice::from_ref(&record)).remove(0)), all: record.computers == Some(Which::All) };
             (Some(record), Some(you))
         }
         Heard::Unread(record) => {
@@ -221,13 +221,13 @@ fn hear(kept: &mut Kept, told: &Told, came: Option<&Came>, saved: &[String], her
                 outcome.goes = Some(record.clone());
             }
             _ if record.removed.is_some() => {}
-            Want::Use(Which::All) => record.computers = Which::All,
+            Want::Use(Which::All) => record.computers = Some(Which::All),
             Want::Use(Which::These(names)) => {
                 let (there, gone): (Vec<String>, Vec<String>) = names.iter().cloned().partition(|name| saved.contains(name));
                 record.gets(&there);
                 outcome.failed.extend(gone.iter().map(|name| failed("use", name, format!("{here} has no computer called {name} any more."))));
             }
-            Want::Leave(Which::All) => record.computers = Which::These(Vec::new()),
+            Want::Leave(Which::All) => record.computers = Some(Which::These(Vec::new())),
             Want::Leave(Which::These(names)) => record.loses(names, saved),
             Want::Name(name) => record.named.clone_from(name),
             Want::Answer { ask, yes } => outcome.answers.push((*ask, *yes)),
@@ -301,6 +301,11 @@ mod tests {
         Which::These(names(all))
     }
 
+    /// The same as it is kept once somebody has decided it.
+    fn has(all: &[&str]) -> Option<Which> {
+        Some(these(all))
+    }
+
     /// An iPhone that says this.
     fn says(id: &str, wants: &[Want]) -> Told {
         let word = str::to_owned;
@@ -329,7 +334,7 @@ mod tests {
         let outcome = heard(&mut kept, &says(A, &[]), None, 100);
         let [record] = &kept.phones[..] else { panic!("{kept:?}") };
         assert_eq!((record.name.as_str(), record.system.as_str(), record.added, record.seen), ("iPhone 17 Pro", "iOS 27.3", 100, 100));
-        assert_eq!(record.computers, these(&[]));
+        assert_eq!(record.computers, None);
         assert_eq!(outcome, Outcome { phone: Heard::Known(record.clone()), failed: vec![], answers: vec![], goes: None });
         // That it is still here is not written down each time it says so.
         heard(&mut kept, &says(A, &[]), None, 130);
@@ -342,17 +347,17 @@ mod tests {
     fn a_phone_gets_and_gives_back_computers_in_the_order_it_was_done() {
         let mut kept = Kept::default();
         let outcome = heard(&mut kept, &says(A, &[Want::Use(these(&["studio", "attic"])), Want::Name("Alex\u{2019}s phone".into()), Want::Answer { ask: 7, yes: true }]), None, 1);
-        assert_eq!(kept.phones[0].computers, these(&["studio"]));
+        assert_eq!(kept.phones[0].computers, has(&["studio"]));
         assert_eq!(kept.phones[0].named, "Alex\u{2019}s phone");
         assert_eq!(outcome.failed, [Failed { what: "use", computer: "attic".into(), why: "MacBook Pro has no computer called attic any more.".into() }]);
         assert_eq!(outcome.answers, [(7, true)]);
         // What it calls itself never takes the place of what a person did.
         heard(&mut kept, &says(A, &[Want::Use(Which::All)]), None, 2);
-        assert_eq!((kept.phones[0].named.as_str(), &kept.phones[0].computers), ("Alex\u{2019}s phone", &Which::All));
+        assert_eq!((kept.phones[0].named.as_str(), &kept.phones[0].computers), ("Alex\u{2019}s phone", &Some(Which::All)));
         heard(&mut kept, &says(A, &[Want::Leave(these(&["studio"]))]), None, 3);
-        assert_eq!(kept.phones[0].computers, these(&["pc"]));
+        assert_eq!(kept.phones[0].computers, has(&["pc"]));
         heard(&mut kept, &says(A, &[Want::Use(these(&["studio"])), Want::Leave(Which::All)]), None, 4);
-        assert_eq!(kept.phones[0].computers, these(&[]));
+        assert_eq!(kept.phones[0].computers, has(&[]));
     }
 
     #[test]
@@ -370,12 +375,12 @@ mod tests {
         // is gone, the others and the phone all the same.
         let outcome = heard(&mut kept, &says(A, &[Want::Join, Want::Use(these(&["studio", "attic"]))]), None, 4);
         let [record] = &kept.phones[..] else { panic!("{kept:?}") };
-        assert_eq!((record.removed, record.added, record.named.as_str(), &record.computers), (None, 4, "Alex", &these(&["studio"])));
+        assert_eq!((record.removed, record.added, record.named.as_str(), &record.computers), (None, 4, "Alex", &has(&["studio"])));
         assert_eq!(outcome.phone, Heard::Known(record.clone()));
         assert_eq!(outcome.failed.len(), 1);
         // Of one that is known it is no wish: it keeps what it has.
         heard(&mut kept, &says(A, &[Want::Join]), None, 5);
-        assert_eq!(kept.phones[0].computers, these(&["studio"]));
+        assert_eq!(kept.phones[0].computers, has(&["studio"]));
     }
 
     #[test]
@@ -402,7 +407,7 @@ mod tests {
         let late = heard_since(&mut kept, &says(A, &[]), Some(Came { pin: &pin, since: 1 }), 6);
         assert_eq!((late.phone, late.goes.unwrap().pins), (Heard::Removed, vec![pin]));
         heard(&mut kept, &says(A, &[Want::Join]), None, 9);
-        assert_eq!((kept.by_id(A).unwrap().named.as_str(), &kept.by_id(A).unwrap().computers), ("Alex", &these(&[])));
+        assert_eq!((kept.by_id(A).unwrap().named.as_str(), &kept.by_id(A).unwrap().computers), ("Alex", &None));
     }
 
     #[test]
@@ -425,24 +430,24 @@ mod tests {
         kept.phones[0].removed = Some(2);
         let outcome = heard(&mut kept, &says(A, &[]), Some(&"cd".repeat(32)), 3);
         assert!(matches!(outcome.phone, Heard::Known(_)));
-        assert_eq!((kept.phones[0].removed, &kept.phones[0].computers), (None, &these(&[])));
+        assert_eq!((kept.phones[0].removed, &kept.phones[0].computers), (None, &None));
     }
 
     #[test]
     fn what_a_person_did_for_a_phone_before_it_said_who_it_is_is_its_own() {
         let pin = "ab".repeat(32);
-        let nameless = Record { named: "Alex".into(), pins: vec![pin.clone()], computers: these(&["studio"]), ..Record::new(&of_pin(&pin), 1) };
+        let nameless = Record { named: "Alex".into(), pins: vec![pin.clone()], computers: has(&["studio"]), ..Record::new(&of_pin(&pin), 1) };
         let mut kept = Kept { phones: vec![nameless.clone()], unread: vec![] };
         heard(&mut kept, &says(A, &[]), Some(&pin), 5);
         let [record] = &kept.phones[..] else { panic!("{kept:?}") };
-        assert_eq!((record.id.as_str(), record.named.as_str(), record.added, &record.computers), (A, "Alex", 1, &these(&["studio"])));
+        assert_eq!((record.id.as_str(), record.named.as_str(), record.added, &record.computers), (A, "Alex", 1, &has(&["studio"])));
 
         // The same phone was here before, over SSH, and has more already.
-        let own = Record { named: "Alex\u{2019}s phone".into(), computers: these(&["pc"]), ..Record::new(A, 3) };
+        let own = Record { named: "Alex\u{2019}s phone".into(), computers: has(&["pc"]), ..Record::new(A, 3) };
         let mut kept = Kept { phones: vec![nameless, own], unread: vec![] };
         heard(&mut kept, &says(A, &[]), Some(&pin), 5);
         let [record] = &kept.phones[..] else { panic!("{kept:?}") };
-        assert_eq!((record.named.as_str(), record.added, &record.computers), ("Alex\u{2019}s phone", 1, &these(&["pc", "studio"])));
+        assert_eq!((record.named.as_str(), record.added, &record.computers), ("Alex\u{2019}s phone", 1, &has(&["pc", "studio"])));
     }
 
     #[test]
@@ -452,12 +457,12 @@ mod tests {
         heard(&mut kept, &says(A, &[Want::Use(these(&["studio"]))]), Some(&pin), 1);
         heard(&mut kept, &says(B, &[]), Some(&"cd".repeat(32)), 2);
         assert_eq!(records::called(&kept.phones), ["iPhone 17 Pro", "iPhone 17 Pro 2"]);
-        assert_eq!(kept.by_id(B).unwrap().computers, these(&[]));
+        assert_eq!(kept.by_id(B).unwrap().computers, None);
         // Its app made itself another id, and has its certificate still.
         let another = "11".repeat(16);
         heard(&mut kept, &says(&another, &[]), Some(&pin), 3);
         assert_eq!(kept.phones.len(), 2);
-        assert_eq!(kept.by_id(&another).unwrap().computers, these(&["studio"]));
+        assert_eq!(kept.by_id(&another).unwrap().computers, has(&["studio"]));
     }
 
     #[test]
@@ -472,8 +477,8 @@ mod tests {
 
     #[test]
     fn a_computer_that_is_gone_from_here_is_gone_from_every_phone_that_speaks() {
-        let mut kept = Kept { phones: vec![Record { computers: these(&["attic", "studio"]), ..Record::new(A, 1) }], unread: vec![] };
+        let mut kept = Kept { phones: vec![Record { computers: has(&["attic", "studio"]), ..Record::new(A, 1) }], unread: vec![] };
         heard(&mut kept, &says(A, &[]), None, 2);
-        assert_eq!(kept.phones[0].computers, these(&["studio"]));
+        assert_eq!(kept.phones[0].computers, has(&["studio"]));
     }
 }
