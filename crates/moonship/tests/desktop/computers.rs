@@ -459,6 +459,52 @@ fn the_first_keys_after_a_row_of_another_computer_wait_for_its_screen() {
     assert!(!pair.here.ok(&["read", "1"]).contains("first-"));
 }
 
+/// That the answer in front was seen takes its time to another computer. A
+/// Terminal that was brought to the front there meanwhile went from it again as
+/// the word came, and what was typed next went to the agent.
+#[test]
+fn an_answer_seen_in_front_takes_the_front_from_nothing_asked_for_since() {
+    // What this end says goes through a program that can be made to wait.
+    let pair = Pair::through("/bin/sh -c 'echo $$ >> \"$HOME/said\"; exec cat' | ", "");
+    let mut app = both(&pair);
+    // The other end goes on telling meanwhile, as one that is only slow does.
+    pair.there.ok(&["open", "--tab", "--", "sh", "-c", r"while :; do printf '\033]0;%s\007' $((i=i+1)); sleep 0.2; done"]);
+    let agent = agent_in(&pair.there, "Atlas", &[("working", "Reading", "Fix the list"), ("done", "All fixed.", "Fix the list")]);
+    see(&mut app, &format!("\nagent studio.{agent} "));
+    app.click(&format!("agent studio.{agent}"));
+    see(&mut app, &format!("\npane {agent} "));
+    app.ask("focus in");
+    until(|| pair.there.ok(&["layout"]).contains(&format!("\nfocus {agent}\n")));
+    let says = std::fs::read_to_string(pair.here.0.join("said")).unwrap().lines().last().unwrap().to_owned();
+    let signal = |how: &str| assert!(Command::new("/bin/kill").args([how, &says]).status().unwrap().success(), "{how}");
+    signal("-STOP");
+    pair.there.ok(&["write", &agent, "\r"]);
+    see(&mut app, "| All fixed.\n");
+    pair.there.ok(&["focus", "2"]);
+    see(&mut app, "\npane 2 ");
+    signal("-CONT");
+    let layout = || pair.there.ok(&["layout"]);
+    until(|| !layout().contains("\nunseen "));
+    assert!(layout().contains("\nfocus 2\n"), "{}", layout());
+    works_in(&mut app, &pair, "studio.Atlas", "2", "mine");
+}
+
+/// A computer of before does not know that word: an answer seen in front is
+/// new no more there either.
+#[test]
+fn an_answer_seen_in_front_is_new_no_more_on_a_computer_of_before_too() {
+    let pair = Pair::earlier("0.37");
+    let mut app = both(&pair);
+    let agent = agent_in(&pair.there, "Atlas", &[("working", "Reading", "Fix the list"), ("done", "All fixed.", "Fix the list"), ("done", "Fixed again.", "Fix the list")]);
+    see(&mut app, &format!("\nagent studio.{agent} "));
+    app.click(&format!("agent studio.{agent}"));
+    see(&mut app, &format!("\npane {agent} "));
+    app.ask("focus in");
+    pair.there.ok(&["write", &agent, "\r"]);
+    see(&mut app, "| All fixed.\n");
+    until(|| !pair.there.ok(&["layout"]).contains("\nunseen "));
+}
+
 #[test]
 fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back() {
     let pair = Pair::new();

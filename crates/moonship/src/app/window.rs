@@ -914,6 +914,17 @@ fn write(
                 waiting.push_front((Request::Open { argv, cwd, env }, asker));
                 continue;
             }
+            // One of before 0.41.1 does not know the word for an answer that
+            // was seen: it is told by the front, as each was before. Learned
+            // anew each time, as it can be handed off to a later one.
+            Request::List(ref words)
+                if let [seen, id, _] = words.as_slice()
+                    && seen == "seen"
+                    && let Ok(id) = id.parse()
+                    && matches!(Reply::decode(&reply), Some(Reply::Failed { .. })) =>
+            {
+                exchange(&mut stream, &Request::Focus { id }.encode()).unwrap_or(reply)
+            }
             // A Core of before match counts refuses a Find that asks for one.
             Request::Find { id, text, row, col, backwards, count: true } if refused(&reply) => {
                 exchange(&mut stream, &Request::Find { id, text, row, col, backwards, count: false }.encode()).unwrap_or(reply)
@@ -3849,7 +3860,10 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             changed = bar.look(now);
             if let Some(id) = bar.seen() {
-                let _ = self.requests.send((Request::Focus { id }, None));
+                // Not by asking for it as the front once more: another may
+                // have been asked for since that this window has not heard
+                // of yet. That one would go from under who types in it.
+                let _ = self.requests.send((crate::rows::seen_alone(id), None));
             }
         }
         self.take_front(now);

@@ -901,7 +901,12 @@ the Core as `List(words)`, tag 130, in the words of `moonship list`: `done`,
 open as its answer comes says `seen TERMINAL` (0.40): the answer is new no more
 and its notification is read, while the front, and with it each window, stays
 where it is. A Core of before answers `Failed` to that word, and the answer
-waits there as new. A Core of 0.28 answers `Failed "malformed request"` and
+waits there as new. A window says it of what it has in front as `seen TERMINAL
+alone` (0.41.1), by which nothing else is read: what was posted of the workspace,
+as a check that failed, stays new. Before, it asked for that Terminal as the
+front once more, and took the front from one that was asked for in between; a
+Core that does not know `alone` is still told so.
+A Core of 0.28 answers `Failed "malformed request"` and
 keeps the connection: the window then says "studio runs a Moonship before 0.29,
 which cannot do this.", and `moonship list` prints the Core's `malformed
 request`. The `Sidebar` answer of 0.29 grows at its end, after 0.26's awake

@@ -590,14 +590,17 @@ impl Core {
                 }
                 // Read elsewhere than in a window, as on a phone (0.40): the
                 // answer is new no more, and the front stays where it is, so
-                // that no window goes there from under who types in it.
-                ["seen", id] => {
+                // that no window goes there from under who types in it. A
+                // window says of what it has in front that the answer `alone`
+                // was seen (0.41.1): the person had come there before, and
+                // what was posted of the workspace since is not read by it.
+                ["seen", id, alone @ ..] if matches!(alone, [] | ["alone"]) => {
                     let id = id.parse().map_err(|_| format!("not a number: {id}"))?;
                     let new = self.layout.unseen(id);
                     if let refused @ Reply::Failed { .. } = self.change_layout(|layout| layout.saw(id)) {
                         return Ok(refused);
                     }
-                    if new {
+                    if new && alone.is_empty() {
                         self.looked_at(id, now);
                     }
                     done(&new.to_string())
@@ -649,7 +652,7 @@ impl Core {
                     let number = number.parse().map_err(|_| format!("not a number: {number}"))?;
                     done(&self.list.notices.mark(number, *how == "read").to_string())
                 }
-                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER | seen TERMINAL".into()),
+                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER | seen TERMINAL [alone]".into()),
             })
         })();
         // Kept and told as the turn ends.

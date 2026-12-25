@@ -4780,6 +4780,36 @@ fn an_answer_read_on_a_phone_is_new_no_more_and_no_window_goes_there() {
     assert!(!ms.run(&["list", "seen", "99"]).status.success());
 }
 
+/// A window tells of the agent in front that its answer was seen as it came.
+/// Another Terminal was asked for by then, and a check failed: that one keeps
+/// the front, and the check is as new as it was.
+#[test]
+fn an_answer_seen_in_a_window_takes_no_front_and_reads_nothing_else() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=done\033\\'; read x";
+    let (agent, other) = (ms.open(&["sh", "-c", script]), ms.open(&["sleep", "60"]));
+    ms.ok(&["focus", &agent]);
+    ms.ok(&["list", "notify", "checks", "Checks failed", "", "", &agent]);
+    ms.ok(&["write", &agent, "\r"]);
+    let unread = |count: usize| ms.ok(&["list", "notifications", "--json"]).contains(&format!(r#""unread":{count}"#));
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}: {}", ms.ok(&["list", "notifications", "--json"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    until("the answer and the check are new", &|| unread(2));
+    ms.ok(&["focus", &other]);
+    assert_eq!(ms.ok(&["list", "seen", &agent, "alone"]).trim_end(), r#"{"done":true}"#);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nfocus {other}\n"));
+    until("the check alone is new", &|| unread(1));
+    assert_eq!(ms.ok(&["list", "seen", &agent, "alone"]).trim_end(), r#"{"done":false}"#);
+    for wrong in [&["list", "seen", "99", "alone"][..], &["list", "seen", &agent, "together"]] {
+        assert!(!ms.run(wrong).status.success(), "{wrong:?}");
+    }
+}
+
 #[test]
 fn closing_the_terminal_you_look_at_shows_its_neighbor() {
     let ms = Moonship::new();

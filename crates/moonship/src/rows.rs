@@ -540,6 +540,13 @@ pub fn done(row: &Row, why: Why) -> crate::wire::Request {
     crate::wire::Request::List(vec!["done".into(), row.word(), why.word().into()])
 }
 
+/// The request that says of a Terminal a window has in front that its answer
+/// was seen as it came, that `alone`: what was posted of its workspace stays
+/// unread (0.41.1). It names no front, so that one asked for since stays.
+pub fn seen_alone(id: u32) -> crate::wire::Request {
+    crate::wire::Request::List(vec!["seen".into(), id.to_string(), "alone".into()])
+}
+
 /// `moonship list WORDS…`: does to the rows and the notifications of
 /// this computer what `Request::List` says, and prints its JSON answer.
 /// `moonship notifications` prints them a line each, newest first.
