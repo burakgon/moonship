@@ -318,6 +318,7 @@ private struct RepositoryPicker: View {
                     choose(several.starting(one, from: base))
                     opened = nil
                 }
+                .sheetPage()
             }
         }
         .sheetTitle("Repositories")
