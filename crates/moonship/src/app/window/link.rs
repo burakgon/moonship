@@ -37,9 +37,12 @@ pub(super) fn retrying(name: &str) -> (String, Option<&'static str>) {
 }
 
 impl Viewer {
-    /// Follows whether the computer in front answers.
+    /// Follows whether the computer in front answers. Once that was said not
+    /// to, it stands until its Terminals here take keys again, which is a
+    /// moment after its list comes.
     pub(super) fn tend_link(&mut self, view: View) {
-        if !self.connection.disconnected() {
+        let comes = |pane: &Pane| lock(&pane.live).comes_back();
+        if !self.connection.disconnected() && !(self.is_lost() && self.panes.iter().any(comes)) {
             if self.lost.take().is_some() {
                 view.request_frame();
             }

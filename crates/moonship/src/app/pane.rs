@@ -138,6 +138,12 @@ impl Live {
     pub fn over(&self) -> bool {
         self.ended
     }
+
+    /// Whether its connection broke and its screen is not whole again: what is
+    /// typed until then is for nobody.
+    pub fn comes_back(&self) -> bool {
+        (self.stream.is_none() || self.recovering) && !self.done && !self.ended
+    }
     /// The number of the screen's first row now.
     fn top(&self) -> u64 {
         self.first + self.screen.history_total()

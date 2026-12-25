@@ -440,6 +440,29 @@ fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
     assert!(text.contains("said last") && !text.contains("LOST"), "{text}");
 }
 
+/// The word went as soon as the list was told again, up to half a second
+/// before the Terminal took keys: what was typed by then was for nobody.
+#[test]
+fn a_lost_computer_is_said_to_be_away_until_its_terminal_takes_keys_again() {
+    let (pair, held) = Pair::holding();
+    let mut app = both(&pair);
+    app.back_to("studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "said last");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    see(&mut app, " studio is not connected\n");
+    terminal_in(&pair.there, "Orbit", "Opened meanwhile");
+    held.hold(&["screen"]);
+    app.click("button connect");
+    until(|| app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" Opened meanwhile")));
+    app.still();
+    let scene = app.scene();
+    assert!(scene.contains(" studio does not answer. Retrying…\n") && scene.contains("\nbridge studio 0 0 0 0 syncing\n"), "{scene}");
+    held.release(&["screen"]);
+    until(|| !app.scene().contains("\nlink "));
+    app.ask("commit typed-once-it-is-back");
+    until(|| pair.there.ok(&["read", "1"]).contains("typed-once-it-is-back"));
+}
+
 /// The word that a computer does not answer lay over the foot of the work:
 /// in a chat that is its field, with the model, the mode and Send.
 #[test]
