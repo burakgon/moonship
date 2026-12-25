@@ -883,10 +883,11 @@ final class Terminal: Identifiable {
         fit(grid)
     }
 
-    /// The work glides to another width beside a panel that comes or goes, for that long:
-    /// its size is the one at the end of that, and none on the way there.
+    /// The work glides to another width beside a panel that comes or goes, slowly at its end
+    /// and a little over that and back. Until then a size is told once it has stood for longer
+    /// than that takes: the one at the end, and none on the way there.
     private var glides: ContinuousClock.Instant?
-    func slides() { glides = .now + .milliseconds(650) }
+    func slides() { glides = .now + .seconds(1) }
 
     /// Its view has this size now.
     func fit(_ value: GridSize) {
@@ -918,9 +919,9 @@ final class Terminal: Identifiable {
         guard resting != size else { return }
         resizing?.cancel()
         resting = size
-        let rest = max(.milliseconds(65), (glides ?? .now) - .now)
+        let glides = glides.map { .now < $0 } ?? false
         resizing = Task { [weak self] in
-            try? await Task.sleep(for: due == .now ? .zero : rest)
+            try? await Task.sleep(for: due == .now ? .zero : .milliseconds(glides ? 300 : 65))
             guard !Task.isCancelled, let self else { return }
             resting = nil
             // A deferred fold or reopened keyboard changes the grid without starting a new timer.

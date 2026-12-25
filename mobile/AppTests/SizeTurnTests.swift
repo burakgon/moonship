@@ -13,7 +13,7 @@ private let folded = size(49, 40)
 private let open = size(100, 44)
 private let desk = size(150, 45)
 /// What the work passes through while the panel at the side comes, and where it ends.
-private let besideThePanel = [size(90, 40), size(81, 40), size(80, 40)]
+private let besideThePanel = [size(90, 40), size(81, 40), size(79, 40), size(80, 40)]
 
 /// Whether the app is in front.
 @MainActor @Observable private final class Place { var phase = ScenePhase.active }
@@ -484,13 +484,15 @@ private enum Word: Equatable {
         #expect(try await tall(after: 150) == keys)
     }
 
-    /// The panel at the side pushes the work together over half a second, and slowly at its
-    /// end: the program drew itself anew for up to three sizes on the way.
+    /// The panel at the side pushes the work together over half a second, slowly at its end and
+    /// a little too far, and on a busy phone it begins late: the program drew itself anew for up
+    /// to three sizes on the way.
     @Test func whileThePanelComesOnlyTheSizeAtTheEndIsTold() async throws {
         let stand = try await Stand()
         defer { stand.ends() }
         stand.settles()
         stand.host.slides()
+        try await Task.sleep(for: .milliseconds(250))
         for size in besideThePanel {
             stand.terminal.fit(size)
             try await Task.sleep(for: .milliseconds(120))
