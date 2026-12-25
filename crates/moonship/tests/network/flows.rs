@@ -4,6 +4,7 @@
 //! by the stand-in for ssh that `Pair` has.
 use super::*;
 use std::io::{Read, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::process::Stdio;
 
 /// Two phones of one model, each by the id that its app made.
@@ -390,7 +391,7 @@ fn a_phone_over_direct_is_known_by_its_certificate_and_shut_out_once_it_has_its_
     // Also where another phone's record could not be read: nobody is to
     // remove this one for it.
     let garbled = pair.here.0.join(format!("config/phones/{}.json", "c".repeat(32)));
-    std::fs::create_dir_all(garbled.parent().unwrap()).unwrap();
+    std::fs::DirBuilder::new().mode(0o700).create(garbled.parent().unwrap()).unwrap();
     std::fs::write(&garbled, "{").unwrap();
     refused(terminal, "MacBook Pro does not let this phone reach studio.");
     std::fs::remove_file(garbled).unwrap();
