@@ -17,7 +17,7 @@ android {
         applicationId = "com.bgnresearch.moonship"
         minSdk = 26
         targetSdk = 37
-        versionCode = 51
+        versionCode = 52
         versionName = packageVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
