@@ -935,6 +935,9 @@ fn resuming_checks_the_opener_and_every_paused_task_against_its_current_permissi
     assert!(ms.ok(&["history", task.trim(), "--json"]).matches(r#""state":"paused""#).count() == 2);
     std::fs::write(ms.dir.join("home/go"), "").unwrap();
     ms.ok(&["write", child, "\x12"]);
+    // Its program reads the key in its own time, and until then the answer
+    // is that the queue is paused.
+    assert!(comes(|| !ms.ok(&["history", task.trim(), "--json"]).contains(r#""state":"paused""#)));
     assert_eq!(ms.ok(&["answer", task.trim(), "--timeout", "60"]), "three\n");
 }
 
