@@ -208,9 +208,14 @@ The repository's template:
 Not enough messages
 Deleted allow rule
 Removed directory
+This is about the repository %s, in %s.
+this agent’s turn ended.
+the project folder changed.
 
 # A command line or a program is answered so: how a command is written, and what a program inside a Terminal may not do.
+This Moonship keeps no files.
 %s in Terminal %s is asleep: moonship wake %s.
+use signal open <id> [count] or signal resolve <id> [item].
 Name agents by their Terminals: 7,9.
 Use sleep ID,ID, sleep quiet or wake ID,ID.
 A request needs a key: 1 to 96 letters, digits, dots, dashes or underscores.
@@ -263,7 +268,11 @@ Use add NAME COMMAND, edit ID, remove ID, allow ID, deny ID or run ID.
 Name a project by its folder on that computer.
 Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, publish, locate, relocate or remove as projects help says.
 Use projects files ID [KEY].
-Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].
+Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].
+Use projects join ID REPOSITORY [--from KEY].
+Use projects repositories FOLDER, projects repositories FOLDER add PATH or projects repositories FOLDER remove PATH.
+%s gets no branch here.
+Name it in --repositories too.
 Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].
 Choose a starting point from projects bases.
 Say private or public.
@@ -322,6 +331,7 @@ The form asks for a base branch, reviewers by their logins and labels by their n
 Use a unique opaque id and 1-based items
 Restart Moonship to run them.
 Start it without that to run them.
+it was started with MOONSHIP_TASKS_CLOCK=on, a runtime folder of its own and this account's restore file, so it would run the tasks with nobody to see.
 Give it a MOONSHIP_RESTORE of its own, or start Moonship the usual way.
 Quit Moonship and start it the usual way to run them.
 WHEN is one of: once 2026-12-20 09:30, every 30m, every 2h, daily 09:00,
@@ -374,6 +384,8 @@ It is waking.
 What you typed in “%s” and did not send is lost.
 A command it started is still running, and ends.
 %s commands it started are still running, and end.
+is still running, and ends.
+are still running, and end.
 Its loop ends.
 Type /loop again once it is awake.
 Its task for later does not run while it sleeps.
@@ -457,6 +469,14 @@ An address begins with https://, or with http://, and names a host.
 Another change of your MCP servers did not end.
 That would make your list of MCP servers larger than the 4 MB Moonship keeps.
 Moonship could not save your MCP servers.
+Add this folder as a project first.
+This is the project’s own repository.
+%s is in this project already.
+Your home folder cannot be a repository of a project.
+All repositories of a project are on one computer.
+This is a worktree of %s.
+Add %s’s own folder.
+%s is a submodule of %s: it comes with %s.
 
 # Git’s own words, and what Moonship writes into a repository.
 Moonship checkpoint: %s
@@ -485,8 +505,14 @@ Current branch
 Default branch
 No commits yet on
 Initial commit on
+Goes with %s.
+Goes with %s and %s.
+No space left on device
+Disk quota exceeded
+Could not reset index file
 
 # A part: the whole sentence it goes into has its rows.
+The files cannot be taken back%s: %s
 Moonship may not read it
 Moonship may not write to it
 Moonship has no folder to ask Codex from
@@ -509,8 +535,11 @@ It is %s once it can take it.
 %s changed since %s as %s %s: %s.
 %s could not be put back and %s as %s %s: %s.
 New files were not put back: %s.
-The files were taken back too, but for %s that stayed as %s: %s.
-New files were not taken back: %s.
+The files were taken back too%s.
+The files were taken back too%s, but for %s that stayed as %s: %s.
+New files%s were not taken back: %s.
+New files of this turn%s were not kept: %s.
+Taking its files back leaves new files%s as they are.
 %s not kept (over 10 MB, unreadable or not a regular file) and %s: %s.
 1 file was
 %s files were
@@ -521,6 +550,8 @@ New files were not taken back: %s.
 A repository
 %s the checkpoint did not hold %s as %s, as it left out more files than it could name: %s.
 %s could not be taken back and %s: %s.
+%s could not be %s: %s Nothing was changed.
+This folder
 %s, and so are its files.
 %s, and so are its files, but for 1 that stays as it is: %s.
 %s, and so are its files, but for %s that stay as they are: %s.
@@ -580,6 +611,19 @@ A step in the cron line's %s is from 1 to %s.
 %s in Terminal %s%s
 A new conversation begins here:
 %s%s no longer has what was said above in mind.
+%s: %s Its files in the new workspace %s are as they were committed.
+Its folder is not trusted.
+The folder %s is not trusted.
+The folders %s are not trusted.
+%s has not started here: the folders %s are not trusted yet.
+Setup of %s
+%s may have run.
+%s in this folder are Git repositories already.
+Write another name%s.
+Write another name
+The branch %s is still in %s%s.
+%s and
+%s, %s and %s
 
 # A name, or the signs around one.
 Moonship Workspaces

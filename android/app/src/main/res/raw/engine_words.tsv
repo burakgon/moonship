@@ -9,6 +9,7 @@ Start on this plan?	Bu plana başlansın mı?
 Allow %s?	%s kullanılsın mı?
 A question	Bir soru
 Do you trust this folder?	Bu klasöre güveniyor musunuz?
+Do you trust these folders?	Bu klasörlere güveniyor musunuz?
 Trust and Go On	Güven ve Sürdür
 Don’t Trust	Güvenme
 Allow	İzin Ver
@@ -31,9 +32,23 @@ The agent does not say more.	Ajan daha fazlasını söylemiyor.
 The edit does not fit the file as it is now: it is shown as Claude gave it.	Düzenleme dosyanın şimdiki hâline uymuyor: Claude’un verdiği gibi gösteriliyor.
 The file could not be read: the change is shown as Claude gave it.	Dosya okunamadı: değişiklik Claude’un verdiği gibi gösteriliyor.
 %s can read, change and run files here, and settings kept in the folder can run commands without asking.	%s buradaki dosyaları okuyabilir, değiştirebilir ve çalıştırabilir; klasördeki ayarlar sormadan komut çalıştırabilir.
+%s can read, change and run files in these folders, and settings kept in them can run commands without asking.	%s bu klasörlerdeki dosyaları okuyabilir, değiştirebilir ve çalıştırabilir; içlerindeki ayarlar sormadan komut çalıştırabilir.
 %s was not started. Its folder is not trusted.	%s başlatılmadı. Klasörüne güvenilmiyor.
-Claude Code has not started here: its folder is not trusted yet.	Claude Code burada başlamadı: klasörüne henüz güvenilmiyor.
-Codex has not started here: its folder is not trusted yet.	Codex burada başlamadı: klasörüne henüz güvenilmiyor.
+%1$s was not started. The folder %2$s is not trusted.	%1$s başlatılmadı. %2$s klasörüne güvenilmiyor.
+%1$s was not started. The folders %2$s and %3$s are not trusted.	%1$s başlatılmadı. %2$s ve %3$s klasörlerine güvenilmiyor.
+%s did not get the message. Its folder is not trusted.	%s mesajı almadı. Klasörüne güvenilmiyor.
+%1$s did not get the message. The folder %2$s is not trusted.	%1$s mesajı almadı. %2$s klasörüne güvenilmiyor.
+%1$s did not get the message. The folders %2$s and %3$s are not trusted.	%1$s mesajı almadı. %2$s ve %3$s klasörlerine güvenilmiyor.
+%1$s was added. %2$s has it from the next message on.	%1$s eklendi. %2$s bir sonraki mesajdan itibaren ona erişebilir.
+%1$s and %2$s were added. %3$s has them from the next message on.	%1$s ve %2$s eklendi. %3$s bir sonraki mesajdan itibaren onlara erişebilir.
+%1$s was told: %2$s	%1$s ajanına şu söylendi: %2$s
+%1$s was told where %2$s is. It may ask before it changes files there.	%2$s deposunun yeri %1$s ajanına söylendi. Oradaki dosyaları değiştirmeden önce sorabilir.
+%1$s was told where %2$s and %3$s are. It may ask before it changes files there.	%2$s ve %3$s depolarının yeri %1$s ajanına söylendi. Oradaki dosyaları değiştirmeden önce sorabilir.
+This Codex works in one folder. It may ask before it changes files in %s.	Bu Codex tek bir klasörde çalışıyor. %s deposundaki dosyaları değiştirmeden önce sorabilir.
+This Codex works in one folder. It may ask before it changes files in %1$s and %2$s.	Bu Codex tek bir klasörde çalışıyor. %1$s ve %2$s depolarındaki dosyaları değiştirmeden önce sorabilir.
+%s has not started here: its folder is not trusted yet.	%s burada başlamadı: klasörüne henüz güvenilmiyor.
+%1$s has not started here: the folder %2$s is not trusted yet.	%1$s burada başlamadı: %2$s klasörüne henüz güvenilmiyor.
+%1$s has not started here: the folders %2$s and %3$s are not trusted yet.	%1$s burada başlamadı: %2$s ve %3$s klasörlerine henüz güvenilmiyor.
 Claude Code is not signed in on this computer.	Claude Code bu bilgisayarda giriş yapmamış.
 Sign In in Terminal	Terminal’de Oturum Aç
 Sign in with claude in a Terminal, then send again.	Bir Terminal’de claude ile giriş yapıp yeniden gönderin.
@@ -190,6 +205,15 @@ Run Again	Yeniden Çalıştır
 Start Anyway or Run Again.	Yine de başlatın ya da yeniden çalıştırın.
 It may have run.	Çalışmış olabilir.
 It may have run: the chat ended in the middle of it.	Çalışmış olabilir: sohbet tam ortasında kapandı.
+Setting up %1$s: %2$s	%1$s kuruluyor: %2$s
+Setting up %s	%s kuruluyor
+Set up %s	%s kurulumu
+Setup of %s failed	%s kurulumu başarısız oldu
+Setup of %1$s ended with %2$s.	%1$s kurulumu %2$s koduyla bitti.
+Setup of %s was stopped.	%s kurulumu durduruldu.
+Setup of %s may have run.	%s kurulumu çalışmış olabilir.
+Moonship could not run the setup of %1$s: %2$s	Moonship %1$s kurulumunu çalıştıramadı: %2$s
+Go On	Devam Et
 Run %s?	%s çalıştırılsın mı?
 Edit %s?	%s düzenlensin mi?
 Write %s?	%s yazılsın mı?
@@ -323,8 +347,19 @@ Went back to before %s.	%s öncesine dönüldü.
 The files were taken back too.	Dosyalar da geri alındı.
 The files were taken back too, but for 1 file that stayed as it is: %s.	Dosyalar da geri alındı; olduğu gibi kalan 1 dosya dışında: %s.
 The files were taken back too, but for %1$s files that stayed as they are: %2$s.	Dosyalar da geri alındı; olduğu gibi kalan %1$s dosya dışında: %2$s.
+The files were taken back too, in %s.	%s deposundaki dosyalar da geri alındı.
+The files were taken back too, in %1$s and %2$s.	%1$s ve %2$s depolarındaki dosyalar da geri alındı.
+The files were taken back too, in %1$s, but for 1 file that stayed as it is: %2$s.	%1$s deposundaki dosyalar da geri alındı; olduğu gibi kalan 1 dosya dışında: %2$s.
+The files were taken back too, in %1$s and %2$s, but for 1 file that stayed as it is: %3$s.	%1$s ve %2$s depolarındaki dosyalar da geri alındı; olduğu gibi kalan 1 dosya dışında: %3$s.
+The files were taken back too, in %1$s, but for %2$s files that stayed as they are: %3$s.	%1$s deposundaki dosyalar da geri alındı; olduğu gibi kalan %2$s dosya dışında: %3$s.
+The files were taken back too, in %1$s and %2$s, but for %3$s files that stayed as they are: %4$s.	%1$s ve %2$s depolarındaki dosyalar da geri alındı; olduğu gibi kalan %3$s dosya dışında: %4$s.
+Those in %s stay as they are.	%s deposundakiler olduğu gibi kalıyor.
+Those in %1$s and %2$s stay as they are.	%1$s ve %2$s depolarındakiler olduğu gibi kalıyor.
+Those in %1$s stay as they are: %2$s	%1$s deposundakiler olduğu gibi kalıyor: %2$s
 The files stay as they are.	Dosyalar olduğu gibi kalıyor.
 New files were not taken back: there were more than 20 000 of them, or more than 200 MB in all.	Yeni dosyalar geri alınmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.
+New files in %s were not taken back: there were more than 20 000 of them, or more than 200 MB in all.	%s deposundaki yeni dosyalar geri alınmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.
+New files in %1$s and %2$s were not taken back: there were more than 20 000 of them, or more than 200 MB in all.	%1$s ve %2$s depolarındaki yeni dosyalar geri alınmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.
 1 file was not kept (over 10 MB, unreadable or not a regular file) and stays as it is: %s.	1 dosya tutulmadı (10 MB’tan büyük, okunamıyor ya da normal bir dosya değil) ve olduğu gibi kalıyor: %s.
 %1$s files were not kept (over 10 MB, unreadable or not a regular file) and stay as they are: %2$s.	%1$s dosya tutulmadı (10 MB’tan büyük, okunamıyor ya da normal bir dosya değil) ve olduğu gibi kalıyor: %2$s.
 1 repository inside this one was not kept and stays as it is: %s.	Bunun içindeki 1 depo tutulmadı ve olduğu gibi kalıyor: %s.
@@ -334,9 +369,14 @@ Repositories inside this folder at that checkpoint, %s, are no longer there: fil
 The going back was undone.	Geri dönüş geri alındı.
 New files were not put back: there were more than 20 000 of them, or more than 200 MB in all.	Yeni dosyalar geri konmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.
 New files of this turn were not kept: there were more than 20 000 of them, or more than 200 MB in all.	Bu turun yeni dosyaları tutulmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.
+New files of this turn in %s were not kept: there were more than 20 000 of them, or more than 200 MB in all.	Bu turun %s deposundaki yeni dosyaları tutulmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.
+Taking its files back leaves new files there as they are.	Dosyalarını geri almak oradaki yeni dosyaları olduğu gibi bırakır.
 Taking its files back leaves new files as they are.	Dosyalarını geri almak yeni dosyaları olduğu gibi bırakır.
 This turn could not be recorded, so it cannot be taken back: %s	Bu tur kaydedilemedi, bu yüzden geri alınamaz: %s
+This turn could not be recorded in %1$s, so its files there cannot be taken back: %2$s	Bu tur %1$s deposunda kaydedilemedi, bu yüzden oradaki dosyaları geri alınamaz: %2$s
 Turns here cannot be taken back with their files.	Buradaki turlar dosyalarıyla birlikte geri alınamaz.
+Turns here cannot be taken back with their files in %1$s: %2$s	Buradaki turlar %1$s deposundaki dosyalarıyla birlikte geri alınamaz: %2$s
+Git finds no repository there.	Git orada bir depo bulamıyor.
 Moonship could not look now. Try again.	Moonship şu an bakamadı. Tekrar deneyin.
 The files did not answer in time. Try again.	Dosyalar zamanında yanıt vermedi. Tekrar deneyin.
 %s did not answer. Try again.	%s yanıt vermedi. Tekrar deneyin.
@@ -421,6 +461,13 @@ That conversation's folder is not in a Git repository.	O konuşmanın klasörü 
 That turn is not kept.	O tur tutulmuyor.
 That turn has no checkpoint of its files.	O turun dosyalarına ait bir kontrol noktası yok.
 The repository had no commit at that turn, so a branch cannot begin there.	Depoda o turda hiç commit yoktu, bu yüzden orada bir dal başlayamaz.
+That turn has no checkpoint of the files of %s.	O turun %s deposundaki dosyalarına ait bir kontrol noktası yok.
+%s had no commit at that turn, so a branch cannot begin there.	%s deposunda o turda hiç commit yoktu, bu yüzden orada bir dal başlayamaz.
+Git finds no repository in %s.	Git orada bir depo bulamıyor: %s.
+The new workspace is not in the list.	Yeni çalışma alanı listede yok.
+The new workspace %1$s has no folder of %2$s.	Yeni çalışma alanında (%1$s) %2$s deposunun klasörü yok.
+Its files in the new workspace %s are as they were committed.	Yeni çalışma alanındaki (%s) dosyaları commit edildikleri gibi.
+Moonship gave an answer that does not read.	Moonship okunamayan bir yanıt verdi.
 The new workspace could not be opened (%s).	Yeni çalışma alanı açılamadı (%s).
 %s speaks no ACP that Moonship knows.	%s, Moonship’in bildiği bir ACP konuşmuyor.
 %s cannot go on with a conversation it had: this one begins anew.	%s önceki bir konuşmasını sürdüremez: bu konuşma baştan başlıyor.
@@ -523,6 +570,7 @@ The files could not be put back as they were (%s): they stay as the going back l
 The files stay as the going back left them.	Dosyalar geri dönüşün bıraktığı gibi kalıyor.
 Moonship could not tell whether another agent works in this folder now, so the files were not taken back. Try again in a moment.	Moonship şu an bu klasörde başka bir ajanın çalışıp çalışmadığını anlayamadı, bu yüzden dosyalar geri alınmadı. Birazdan tekrar deneyin.
 %s works in this folder now: the files can be taken back once it stops.	%s şu an bu klasörde çalışıyor: o durunca dosyalar geri alınabilir.
+%1$s works in %2$s now: the files can be taken back once it stops.	%1$s şu an %2$s deposunda çalışıyor: o durunca dosyalar geri alınabilir.
 Another agent	Başka bir ajan
 %s is not installed on this computer, so it cannot start as a chat.	%s bu bilgisayarda kurulu değil, bu yüzden sohbet olarak başlayamaz.
 Paused since you stopped it.	Siz durdurduğunuzdan beri bekliyor.
@@ -541,6 +589,7 @@ There is no such message.	Böyle bir mesaj yok.
 Go back to the message that began that turn.	O turu başlatan mesaja geri dönün.
 That message did not go to the agent.	O mesaj ajana gitmedi.
 The end of this turn could not be recorded, so its changes cannot be shown, nor a fork from it take its files: %s	Bu turun sonu kaydedilemedi, bu yüzden değişiklikleri gösterilemez ve ondan çatallanan bir konuşma dosyalarını alamaz: %s
+The end of this turn could not be recorded in %1$s, so its changes there cannot be shown: %2$s	Bu turun sonu %1$s deposunda kaydedilemedi, bu yüzden oradaki değişiklikleri gösterilemez: %2$s
 There is no such chat.	Böyle bir sohbet yok.
 That chat is not kept on this computer.	O sohbet bu bilgisayarda tutulmuyor.
 That chat does not continue this one.	O sohbet bunu sürdürmüyor.
@@ -647,6 +696,7 @@ Nothing is in conflict any more.	Artık çakışma yok.
 Its remote has commits that this computer has not fetched yet.	Uzak deposunda bu bilgisayarın henüz fetch etmediği commit’ler var.
 Nothing to commit. Everything is pushed.	Commit edilecek bir şey yok. Her şey gönderildi.
 Nothing to commit.	Commit edilecek bir şey yok.
+Everything is pushed.	Her şey gönderildi.
 Brought back 1 file.	1 dosya geri getirildi.
 Brought back %s files.	%s dosya geri getirildi.
 Discarded 1 file.	1 dosya silindi.
@@ -915,6 +965,8 @@ Git's tree of the files held %1$s of the %2$s it should, so it was not kept.	Git
 %1$s could not be read (%2$s).	%1$s okunamadı (%2$s).
 A folder for the files could not be made in %1$s (%2$s).	Dosyalar için %1$s içinde bir klasör oluşturulamadı (%2$s).
 Forked from a conversation with %1$s after this answer, into a workspace of its own on branch %2$s, with the files as they were then. What is said here does not go there.	%1$s ile bir konuşmadan, bu yanıttan sonra, %2$s dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez.
+Forked from a conversation with %1$s after this answer, into a workspace of its own on branch %2$s in %3$s, with the files as they were then. What is said here does not go there.	%1$s ile bir konuşmadan, bu yanıttan sonra, %3$s deposunun %2$s dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez.
+Forked from a conversation with %1$s after this answer, into a workspace of its own on branch %2$s in %3$s and %4$s, with the files as they were then. What is said here does not go there.	%1$s ile bir konuşmadan, bu yanıttan sonra, %3$s ve %4$s depolarının %2$s dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez.
 %1$s did not start (%2$s).	%1$s başlamadı (%2$s).
 %1$s is not signed in on this computer. Sign in with %2$s in a Terminal, then send again.	%1$s bu bilgisayarda giriş yapmamış. Bir Terminal’de %2$s ile giriş yapın, sonra yeniden gönderin.
 %1$s did not start: %2$s	%1$s başlamadı: %2$s
@@ -1036,6 +1088,8 @@ This profile gives its agent %1$s, which Moonship cannot vouch for in %2$s: choo
 GitHub is busy on this computer, so wait a moment and refresh.	GitHub bu bilgisayarda meşgul; biraz bekleyin ve yenileyin.
 Choose a project folder on this computer.	Bu bilgisayarda bir proje klasörü seçin.
 Nothing to commit. This repository has no remote.	Commit edilecek bir şey yok. Bu deponun uzak deposu yok.
+This repository has no remote.	Bu deponun uzak deposu yok.
+Only on this computer	Yalnızca bu bilgisayarda
 It tries again: %s	Yeniden deniyor: %s
 Its time limit of 1 minute passed.	Süre sınırı (1 dakika) doldu.
 Its time limit of %s minutes passed.	Süre sınırı (%s dakika) doldu.
@@ -1238,13 +1292,28 @@ Its origin is %1$s; the project’s was %2$s.	Onun origin’i %1$s; projeninki %
 It is a copy of the project’s repository, not the folder that moved: Git’s own folder in it is another one. A move to another disk makes it so too.	Bu, taşınan klasör değil, projenin deposunun bir kopyası: içindeki Git klasörü başka. Başka bir diske taşımak da aynı sonucu verir.
 It has no origin, and its branches are not where the project’s were when Moonship last looked: it may be a copy.	Origin’i yok ve dalları, Moonship son baktığında projeninkilerin olduğu yerde değil: bir kopya olabilir.
 That folder holds no Git repository of its own.	O klasörün kendine ait bir Git deposu yok.
+That folder holds none of the project’s repositories.	O klasörde projenin depolarından hiçbiri yok.
+Not in that folder: %s.	O klasörde olmayanlar: %s.
 The project’s folder is still where it was.	Projenin klasörü hâlâ eski yerinde.
+The project’s folder is not at %s any more.	Projenin klasörü artık burada değil: %s.
+Say on its page where it is now first.	Önce projenin sayfasında şimdi nerede olduğunu söyleyin.
+%1$s is not at %2$s any more.	%1$s artık burada değil: %2$s.
+Add it to the project from where it is now first.	Önce onu şimdi bulunduğu yerden projeye ekleyin.
+%1$s is a worktree of the same repository as %2$s, which is in this project already.	%1$s, bu projede zaten olan %2$s ile aynı deponun bir worktree’si.
 That folder holds another repository: its first commit is not this project’s.	O klasörde başka bir depo var: ilk commit’i bu projenin değil.
 That folder is a project in Moonship already. Remove it from Moonship first, if it is the same.	O klasör Moonship’te zaten bir proje. Aynı projeyse önce onu Moonship’ten kaldırın.
 The workspace at %s stands in the way: that folder’s Git keeps a workspace of the same name for another folder, so it is not the repository the project moved to.	Şuradaki çalışma alanı engel oluyor: %s. O klasörün Git’i aynı adlı bir çalışma alanını başka bir klasör için tutuyor, yani projenin taşındığı depo o değil.
 Close the project’s Terminal first: 1 is open.	Önce projenin Terminal’ini kapatın: 1 tane açık.
 Close the project’s Terminals first: %s are open.	Önce projenin Terminallerini kapatın: %s tane açık.
 This project is not in Moonship. Refresh Projects.	Bu proje Moonship’te değil. Projeler’i yenileyin.
+The list of repositories could not be read. It was left as it is.	Depoların listesi okunamadı. Olduğu gibi bırakıldı.
+This repository is not in the project any more. Refresh Projects.	Bu depo artık projede değil. Projeler’i yenileyin.
+A project holds up to %s repositories.	Bir projede en çok %s depo olabilir.
+Update Moonship on this computer to have several repositories in a project.	Bir projede birden fazla depo için bu bilgisayardaki Moonship’i güncelleyin.
+Update Moonship on %s to have several repositories in a project.	Bir projede birden fazla depo için %s bilgisayarındaki Moonship’i güncelleyin.
+Only a workspace on a branch of its own takes another repository.	Yalnızca kendi dalındaki bir çalışma alanına başka bir depo eklenebilir.
+%s is in this workspace already.	%s zaten bu çalışma alanında.
+Moonship could not check the new folders.	Moonship yeni klasörlere bakamadı.
 Git could not join every workspace to the new folder: run git worktree repair in it.	Git bütün çalışma alanlarını yeni klasöre bağlayamadı: orada git worktree repair çalıştırın.
 Paste a repository’s address, or type owner/name.	Bir deponun adresini yapıştırın ya da sahip/ad yazın.
 An address is one line.	Adres tek satır olmalı.
@@ -1261,6 +1330,12 @@ A newer search took its place.	Yerini daha yeni bir arama aldı.
 Type the words to find, on one line, up to 1,000 characters.	Aranacak sözcükleri tek satırda, en çok 1.000 karakterle yazın.
 Write up to 32 patterns of files, each short, such as *.rs, src/** or !tests.	En çok 32 kısa dosya kalıbı yazın, örneğin *.rs, src/** ya da !tests.
 This workspace’s folder is not there any more.	Bu çalışma alanının klasörü artık yerinde değil.
+Its folder is not there.	Klasörü yerinde değil.
+No branch was made in %s.	%s deposunda dal açılmadı.
+There is no Git repository in this folder.	Bu klasörde Git deposu yok.
+%s is still open.	%s hâlâ açık.
+%1$s and %2$s are still open.	%1$s ve %2$s hâlâ açık.
+%s other repositories are still open.	%s depo daha açık.
 The project’s files could not be searched here.	Projenin dosyaları burada aranamadı.
 New commits came since you looked. See that this is still the line you mean, then send it again.	Baktığınızdan beri yeni commit’ler geldi. Satırın hâlâ istediğiniz satır olduğuna bakın, sonra yeniden gönderin.
 GitHub did not answer about its pull requests. Check this computer's connection and refresh.	GitHub, pull request’ler için yanıt vermedi. Bu bilgisayarın bağlantısını denetleyin ve yenileyin.
@@ -1347,6 +1422,9 @@ Another stash was made just then, so nothing was dropped and nothing was lost. L
 That stash is not in the list any more. Look at it again.	O stash artık listede değil. Listeye yeniden bakın.
 It does not apply cleanly there, so that branch was left as it was. Cherry-pick it in Terminal, or from a workspace that has that branch open.	Orada sorunsuz uygulanamadı, bu yüzden o dal olduğu gibi bırakıldı. Terminal’de ya da o dalın açık olduğu bir çalışma alanında cherry-pick edin.
 This folder is already in a Git repository.	Bu klasör zaten bir Git deposunda.
+%s in this folder is a Git repository already.	Bu klasördeki %s zaten bir Git deposu.
+%1$s and %2$s in this folder are Git repositories already.	Bu klasördeki %1$s ve %2$s zaten Git deposu.
+%1$s and %2$s more in this folder are Git repositories already.	Bu klasördeki %1$s ve %2$s klasör daha zaten Git deposu.
 Moonship does not make your home folder or the disk a repository. Choose a folder of a project.	Moonship ev klasörünüzü ya da diski depo yapmaz. Bir projenin klasörünü seçin.
 New files in your home folder are not listed until you add them to Git in Terminal.	Ev klasörünüzdeki yeni dosyalar, siz onları Terminal’de Git’e ekleyene kadar listelenmez.
 A repository's name is letters, digits, dots, dashes and underscores.	Depo adı harf, rakam, nokta, tire ve alt çizgiden oluşur.
@@ -1367,6 +1445,9 @@ Dropped “%s”.	“%s” silindi.
 Made a Git repository here. Nothing was committed yet: look at what it holds, stage what belongs in it, then commit.	Burada bir Git deposu oluşturuldu. Henüz hiçbir şey commit edilmedi: içindekilere bakın, gerekenleri hazırlayın, sonra commit edin.
 Made a Git repository here. Set your Git name and email, then commit what is in it.	Burada bir Git deposu oluşturuldu. Git adınızı ve e-postanızı ayarlayın, sonra içindekileri commit edin.
 Made a Git repository here, with a first commit of its files.	Burada, dosyalarının ilk commit’iyle bir Git deposu oluşturuldu.
+%s is a Git repository of its own and was left out.	%s kendi başına bir Git deposu; dışarıda bırakıldı.
+%1$s Git repositories in it are of their own and were left out: %2$s.	İçindeki %1$s ayrı Git deposu dışarıda bırakıldı: %2$s.
+%1$s Git repositories in it are of their own and were left out: %2$s and more.	İçindeki %1$s ayrı Git deposu dışarıda bırakıldı: %2$s ve daha fazlası.
 GitHub did not make it: the name may be taken, or gh is not signed in. Try another name, or sign in with gh auth login.	GitHub bunu oluşturmadı: ad alınmış olabilir ya da gh oturumu açık olmayabilir. Başka bir ad deneyin ya da gh auth login ile giriş yapın.
 Published to GitHub as %s.	GitHub’da yayımlandı: %s.
 Made %1$s on GitHub. The push did not go (%2$s) Push Branch tries again.	GitHub’da oluşturuldu: %1$s. Gönderme olmadı (%2$s) Dalı göndermeyi yeniden deneyin.
@@ -1379,6 +1460,11 @@ This file has a merge conflict.	Bu dosyada birleştirme çakışması var.
 This workspace changed. Look again at what would be deleted.	Bu çalışma alanı değişti. Neyin silineceğine yeniden bakın.
 Files here still changed while it closed. Stop what writes to this folder, then look again.	Kapanırken buradaki dosyalar hâlâ değişiyordu. Bu klasöre yazan programı durdurun, sonra yeniden bakın.
 Git can’t read this workspace. Check the folder in a Terminal.	Git bu çalışma alanını okuyamıyor. Klasöre bir Terminal’de bakın.
+%s: Git can’t read this worktree.	%s: Git bu worktree’yi okuyamıyor.
+Check %s in a Terminal.	%s klasörüne bir Terminal’de bakın.
+Git couldn’t delete the folder of %s.	Git, %s deposunun klasörünü silemedi.
+Deleted so far: %s.	Şimdiye kadar silinenler: %s.
+The folder of this workspace could not be deleted. Its worktrees are gone.	Bu çalışma alanının klasörü silinemedi. Worktree’leri silindi.
 There are too many uncommitted files here for Git’s stash. Commit or delete some first.	Burada Git’in stash’i için çok fazla commit edilmemiş dosya var. Önce bir kısmını commit edin ya da silin.
 Git only removes a worktree with submodules by force. Delete it in a Terminal, then forget the workspace.	Git, alt modülleri olan bir worktree’yi yalnızca zorla kaldırır. Onu bir Terminal’de silin, sonra çalışma alanını unutun.
 This worktree is locked in Git. Unlock it before deleting the workspace.	Bu worktree Git’te kilitli. Çalışma alanını silmeden önce kilidini açın.
@@ -1391,13 +1477,35 @@ Git couldn’t put the uncommitted files in its stash. Nothing was deleted. Stop
 An interrupted deletion needs attention. Check this worktree and Git’s stash in a Terminal.	Yarıda kalan bir silme var. Bu worktree’ye ve Git’in stash’ine bir Terminal’de bakın.
 Git couldn’t restore all the files. Check the workspace and its entry in Git’s stash.	Git bütün dosyaları geri getiremedi. Çalışma alanına ve Git’in stash’indeki kaydına bakın.
 An earlier deletion left %s. Check that folder first.	Önceki bir silmeden bu klasör kalmış: %s. Önce ona bakın.
+A deletion that was cut off left its files at %s.	Yarıda kalan bir silmenin dosyaları şurada duruyor: %s.
+There are others at %s by now: move those away first.	Şurada artık başka dosyalar var: %s. Önce onları başka yere taşıyın.
 Can’t read this folder. Choose another or check its permissions.	Bu klasör okunamıyor. Başka birini seçin ya da izinlerini denetleyin.
 New workspaces need a Git checkout. This folder can still open in a terminal.	Yeni çalışma alanı için bir Git deposu gerekir. Bu klasör yine de bir Terminal’de açılabilir.
 Check that you can write to Moonship Workspaces in your home folder.	Ev klasörünüzdeki Moonship Workspaces klasörüne yazabildiğinizi denetleyin.
 The project or starting point changed. Refresh to check it again.	Proje ya da başlangıç noktası değişti. Yeniden bakmak için yenileyin.
 This folder moved or was removed. Refresh to check again.	Bu klasör taşınmış ya da kaldırılmış. Yeniden bakmak için yenileyin.
 Make the first commit before creating a workspace.	Çalışma alanı oluşturmadan önce ilk commit’i yapın.
+Make the first commit there to start branches.	Dal açmak için orada ilk commit’i yapın.
+Choose a repository for the new branch.	Yeni dal için bir depo seçin.
 This branch or folder already exists. Choose another name.	Bu dal ya da klasör zaten var. Başka bir ad seçin.
+This branch or folder already exists.	Bu dal ya da klasör zaten var.
+%1$s has a branch %2$s already.	%1$s deposunda %2$s dalı zaten var.
+Write another name.	Başka bir ad yazın.
+Write another name, or untick %s.	Başka bir ad yazın ya da %s deposunun işaretini kaldırın.
+Rename or delete it there first.	Önce orada adını değiştirin ya da onu silin.
+No branch is checked out in %s.	%s deposunda bir dala geçilmemiş.
+Switch to one first.	Önce bir dala geçin.
+Files of another repository are in its place.	Yerinde başka bir deponun dosyaları var.
+Its folder could not be made: check that you can write there.	Klasörü oluşturulamadı: oraya yazabildiğinizi denetleyin.
+Its folder has no name Git can write.	Klasörünün adını Git yazamıyor.
+Its folder has no name Moonship can keep.	Klasörünün adını Moonship saklayamıyor.
+Git could not make its folder.	Git klasörünü oluşturamadı.
+Git could not make its folder: %s.	Git klasörünü oluşturamadı: %s.
+No space left on the disk.	Diskte yer kalmadı.
+Nothing was made.	Hiçbir şey oluşturulmadı.
+What was made of it is still in %s.	Oluşturulan kadarı hâlâ şurada: %s.
+The branch %1$s is still in %2$s.	%1$s dalı hâlâ %2$s deposunda.
+The branch %1$s is still in %2$s and %3$s.	%1$s dalı hâlâ %2$s ve %3$s depolarında.
 Choose a short name with letters or numbers.	Harf ya da rakamlardan oluşan kısa bir ad seçin.
 That agent is no longer installed. Choose another.	O ajan artık kurulu değil. Başka birini seçin.
 Couldn’t open this terminal. Check the folder and your startup command.	Bu Terminal açılamadı. Klasörü ve başlangıç komutunuzu denetleyin.
@@ -1530,6 +1638,10 @@ This workspace changed. Select its folder again.	Bu çalışma alanı değişti.
 %s did not go back.	%s geri dönmedi.
 %s did not undo it.	%s bunu geri almadı.
 Nothing was changed.	Hiçbir şey değişmedi.
+%1$s could not be taken back: %2$s	%1$s geri alınamadı: %2$s
+%1$s could not be put back: %2$s	%1$s eski hâline getirilemedi: %2$s
+What went in %s could not all be put back.	%s deposunda gidenlerin hepsi geri konamadı.
+What went in %1$s and %2$s could not all be put back.	%1$s ve %2$s depolarında gidenlerin hepsi geri konamadı.
 Going back here needs %s or newer.	Burada geri dönmek için %s ya da daha yenisi gerekir.
 Going back in %s needs Moonship's extension.	%s içinde geri dönmek için Moonship’in eklentisi gerekir.
 A moment: the conversation changes now.	Biraz bekleyin: konuşma şu an değişiyor.
@@ -1551,10 +1663,21 @@ The files are put back as they were, but for %1$s that stay as the undo left the
 The files could not be put back as they were (%s): they stay as the undo left them.	Dosyalar eski hâllerine getirilemedi (%s): geri almanın bıraktığı gibi kalıyorlar.
 its files were not yet kept when it began.	başladığında dosyaları henüz tutulmuyordu.
 its files were not kept when it began, and some had changed since they last were.	başladığında dosyaları tutulmadı ve son tutulduklarından beri bazıları değişmişti.
+it was typed in the Terminal, where its files are not kept as a turn begins.	Terminal’de yazıldı; orada bir tur başlarken dosyaları tutulmuyor.
 another agent worked in this folder at the same time.	aynı anda bu klasörde başka bir ajan çalıştı.
+another agent worked in it at the same time.	aynı anda orada başka bir ajan çalıştı.
+Moonship could not tell whether another agent worked in this folder at the same time.	Moonship aynı anda bu klasörde başka bir ajanın çalışıp çalışmadığını öğrenemedi.
+Moonship could not tell whether another agent worked in it at the same time.	Moonship aynı anda orada başka bir ajanın çalışıp çalışmadığını öğrenemedi.
 you ran a command while it worked.	o çalışırken siz bir komut çalıştırdınız.
 it worked in another folder.	başka bir klasörde çalıştı.
 its files were not kept when it ended.	bittiğinde dosyaları tutulmadı.
+none of its files could be written.	dosyalarının hiçbiri yazılamadı.
+their checkpoints are not kept here.	kontrol noktaları burada tutulmuyor.
+its Git repository has too many files to keep at every message.	Git deposunda her mesajda tutulamayacak kadar çok dosya var.
+it is in a Git repository of the whole disk, whose files are too many to keep at every message.	tüm diskin Git deposunda; dosyaları her mesajda tutulamayacak kadar çok.
+it is in a Git repository of your whole home folder, whose files are too many to keep at every message.	tüm ana klasörünüzün Git deposunda; dosyaları her mesajda tutulamayacak kadar çok.
+it is in a partial clone, whose files Git may fetch from the network to read them.	kısmi bir klonda; Git dosyaları okumak için onları ağdan indirebilir.
+it is not in a Git repository, so it has no checkpoints.	bir Git deposunda değil, bu yüzden kontrol noktası yok.
 What the last turn changed is still being kept, so nothing was taken back. Try again in a moment.	Son turun değiştirdikleri hâlâ tutuluyor, bu yüzden hiçbir şey geri alınmadı. Birazdan tekrar deneyin.
 Once it is quiet.	İşi bitince.
 Asking Claude Code for its models…	Claude Code’un modelleri soruluyor…
@@ -1651,6 +1774,7 @@ That conversation keeps no checkpoints.	O konuşma kontrol noktası tutmuyor.
 This conversation keeps no checkpoints of its files for now.	Bu konuşma şimdilik dosyalarının kontrol noktalarını tutmuyor.
 Git is not on this computer yet. Moonship needs it for branches and changes.	Git bu bilgisayarda henüz yok. Moonship’in dallar ve değişiklikler için Git’e ihtiyacı var.
 The files cannot be taken back: %s	Dosyalar geri alınamaz: %s
+The files cannot be taken back in %1$s: %2$s	%1$s deposundaki dosyalar geri alınamaz: %2$s
 1 file changed since stays as it is: %s.	O zamandan beri değişen 1 dosya olduğu gibi kalıyor: %s.
 %1$s files changed since stay as they are: %2$s.	O zamandan beri değişen %1$s dosya olduğu gibi kalıyor: %2$s.
 1 file could not be put back and stays as it is: %s.	1 dosya geri konamadı ve olduğu gibi kalıyor: %s.
@@ -1724,6 +1848,8 @@ Bring them as a Link on the project’s page, or leave them out.	Onları projeni
 %s came along as a link, but Git could not be told to leave it out: it may show as a new file.	%s bağlantı olarak getirildi, ama Git’e onu dışarıda bırakması söylenemedi: yeni dosya olarak görünebilir.
 Check the project’s settings.	Projenin ayarlarına bakın.
 Some ignored files could not be copied. Check .worktreeinclude.	Git’in yok saydığı bazı dosyalar kopyalanamadı. .worktreeinclude dosyasına bakın.
+Some ignored files of %s could not be copied. Check its .worktreeinclude.	%s deposunda Git’in yok saydığı bazı dosyalar kopyalanamadı. .worktreeinclude dosyasına bakın.
+%s could not be copied whole.	%s eksiksiz kopyalanamadı.
 %s names no agent that can be a chat.	%s sohbet olabilecek bir ajanın adı değil.
 %s is no commit's hash: type 4 to 40 of its letters and digits.	%s bir commit’in hash’i değil: harf ve rakamlarından 4 ile 40 arası yazın.
 %s is there already. Choose another folder.	%s zaten var. Başka bir klasör seçin.

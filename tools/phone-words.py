@@ -10,9 +10,12 @@ and the chat program's source, line by line and sentence by sentence as the
 phones do, and names those without a row, and the rows only one phone has.
 
 What no phone is told stands in tools/phone-words.txt: files that speak to a
-program, an agent or the window alone, and single sentences. Not read here:
-words that begin small, which are parts of a sentence or an old protocol's,
-and one word alone.
+program, an agent or the window alone, and single sentences. A sentence that
+begins small is why another goes as it does, behind its colon ("…, so it
+cannot be taken back: its files were not kept when it ended."): the phones
+look it up by itself, so it has a row of its own or stands in the row of the
+whole. Not read here: other words that begin small, which are parts of a
+sentence or an old protocol's, and one word alone.
 
 The phones' own sentences are compared as well: what both say in the same
 English is the same in Turkish, on both and wherever it stands. Those that
@@ -42,6 +45,9 @@ ESCAPED = {"n": "\n", "t": "\t", "r": "\r", "0": "\0"}
 # ChatWords.swift have it, and before a place, which may begin one.
 BREAK = re.compile(r'(?<=[.!?])(?= +(?:[^\W\d_a-z]|[\d“"]|%s))')
 PLACE = re.compile(r"%(?:\d+\$)?s")
+# Where it says why the files of a turn are not kept or cannot go back, which
+# may stand behind the name of one of several repositories.
+OF_A_PLACE = {"chat/checkpoint.rs", "chat/kept.rs", "chat/turns.rs"}
 # Who made a task: read only where a maker stands, never as a sentence.
 MAKERS = {"%1$s in Terminal %2$s", "A program in Terminal %s", "A program in a Terminal"}
 
@@ -136,9 +142,16 @@ def alone(words):
     return re.sub(r"^It was not sent[:.] +(\S)", lambda first: first[1].upper(), words)
 
 
-def spoken(sentence):
-    """Words for a person: a capital, a number, a quote or a place first, and two words or more."""
-    return re.match(r"%s|[^\W\d_a-z]|\d|“", sentence) and " " in sentence and re.search(r"[a-z]{2}", PLACE.sub("", sentence))
+def spoken(sentence, small):
+    """Words for a person: a capital, a number, a quote or a place first, or, where it may be `small`, a stop at the end, and two words or more."""
+    begins = r"%s|[^\W\d_a-z]|\d|“" + (r"|[a-z].*[.!?]$" if small else "")
+    return re.match(begins, sentence) and " " in sentence and re.search(r"[a-z]{2}", PLACE.sub("", sentence))
+
+
+def of_it(sentence):
+    """What is said of "this folder" as the computer says it behind a repository's name (chat/several.rs)."""
+    begins = re.sub(r"^This folder('s)?", lambda folder: "its" if folder[1] else "it", sentence)
+    return begins if begins != sentence else sentence.replace(" in this folder", " in it", 1)
 
 
 class Table:
@@ -155,6 +168,10 @@ class Table:
     def has(self, sentence):
         if sentence in self.whole:
             return True
+        # A reason may stand in the row of the whole.
+        if sentence[:1].islower():
+            reason = re.compile(".+".join(map(re.escape, PLACE.split(sentence))))
+            return any(map(reason.search, self.whole))
         # A name may stand in a place ("Claude Code did not start (%s)."),
         # never words of the sentence, which would stay in English there.
         for key in self.placed:
@@ -204,12 +221,16 @@ def unsaid():
         found, code = strings(source)
         apart = tests(code)
         for at, words in found:
-            if any(start <= at < stop for start, stop in apart) or table.has(words):
+            if any(start <= at < stop for start, stop in apart):
                 continue
+            lines = [] if table.has(words) else filled(words)
+            if name in OF_A_PLACE:
+                lines += [of_it(line) for line in filled(words) if of_it(line) != line]
             # A row says a line whole, or each of its sentences.
-            for line in filled(words):
+            for line in lines:
                 for sentence in [] if table.has(line) else map(alone, BREAK.split(line)):
-                    if spoken(sentence) and sentence not in left and sentence not in named and not table.has(sentence):
+                    # The lines of a help go on small, and are no reason.
+                    if spoken(sentence, small="\n" not in words) and sentence not in left and sentence not in named and not table.has(sentence):
                         named.add(sentence)
                         yield f"{name}:{source.count(chr(10), 0, at) + 1}: {sentence}"
 
