@@ -44,6 +44,8 @@ internal class ReelTrial(
      * seen: it could be one that the program lays over it.
      */
     private val lenient: Boolean = false,
+    /** From which second on it is counted for how long the place of the text is not known. */
+    private val counts: Double = 0.0,
     /** Is told every frame, every packet and every grid. */
     private val log: ((String) -> Unit)? = null,
     /** Is told which finger comes down. */
@@ -96,7 +98,8 @@ internal class ReelTrial(
      * far beyond. Its user can have it go [pace] times as far. Of the [text] it has [begun] so many rows, and one more [every] so many
      * seconds: who reads at its end goes on with it, who reads further up stays. Another one like it does not [skip] the first notch after a
      * turn. In a long conversation, or on a busy computer, a frame [takes] it about so many seconds, now less and now more: what the wheel
-     * brings meanwhile it reads in one go, after it. As often as [slips] says its text goes some rows up by itself a moment after it went down.
+     * brings meanwhile it reads in one go, after it. As often as [slips] says its text goes some rows up by itself a moment after it went down,
+     * and up to [higher] rows more than nearly all of its view. At [sends] a message comes from elsewhere, and it goes to its end for that.
      *
      * With [blends] it works on something, and the end of its text is laid anew all the time: a command that runs and ends, a message that waits
      * and is taken up, its list of steps. It writes up to [most] rows at once. So often it draws that in the very frame that answers a notch.
@@ -105,7 +108,7 @@ internal class ReelTrial(
         private val text: List<String>, override val view: Int, from: Int? = null, private val pace: Double = 1.0,
         private val skips: Boolean = true, private val every: Double? = null, begun: Int = text.size, private val takes: Double = 0.0,
         private val guesses: Boolean = true, seed: Long = 1, private val slips: Double = 0.0, private val blends: Double? = null,
-        private val most: Int = 1,
+        private val most: Int = 1, private val higher: Int = 0, sends: Double? = null,
     ) : Program {
         override var many = begun
             private set
@@ -138,6 +141,7 @@ internal class ReelTrial(
         /** When it has the next row, and for how long it works. */
         private var line = every?.let { 100 + it } ?: Double.POSITIVE_INFINITY
         private var works = 0
+        private var sent = sends?.let { 100 + it } ?: Double.POSITIVE_INFINITY
         /** What came and was not read yet, and how long the next frame takes. */
         private val came = mutableListOf<Pair<Int, Double>>()
         private val dice = Dice(seed)
@@ -217,6 +221,13 @@ internal class ReelTrial(
         }
 
         override fun draw(): List<Line>? {
+            if (sent <= min(line, glides)) {
+                sent = Double.POSITIVE_INFINITY
+                many = min(many + 3, text.size)
+                top = many - view
+                target = top
+                return grid()
+            }
             if (every != null && blends != null && line <= glides) {
                 val at = line
                 line += every
@@ -254,7 +265,7 @@ internal class ReelTrial(
             if (top == target && !slides) return null
             if (slides) {
                 slides = false
-                top = maxOf(0, top - 5 - dice.next(view - 11.0))
+                top = maxOf(0, top - 5 - dice.next(view - 11.0 + higher))
                 target = top
                 next += 0.0045
                 return grid()
@@ -275,7 +286,7 @@ internal class ReelTrial(
             return grid()
         }
 
-        override val due get() = min(line, glides)
+        override val due get() = min(min(line, glides), sent)
         private var slides = false
         private val glides get() = when {
             slides -> next + 0.005
@@ -445,9 +456,10 @@ internal class ReelTrial(
         var slid = 0.0
         /** The most rows that the program's own screen went on after it had come. */
         var restarted = 0.0
-        /** In how many frames less than half of the text's rows went with the finger, and for how long its place was not known at most. */
+        /** In how many frames less than half of the text's rows went with the finger, and for how long its place was not known at most, and in all. */
         var low = 0
         var stray = 0.0
+        var away = 0.0
         var why = ""
 
         fun add(more: Seen) {
@@ -457,6 +469,7 @@ internal class ReelTrial(
             pulled = maxOf(pulled, more.pulled); struck = maxOf(struck, more.struck); notches += more.notches; older += more.older
             restless += more.restless; strays = maxOf(strays, more.strays); other += more.other; jump = maxOf(jump, more.jump); unended += more.unended
             slid = maxOf(slid, more.slid); restarted = maxOf(restarted, more.restarted); low += more.low; stray = maxOf(stray, more.stray)
+            away += more.away
             if (why.isEmpty()) why = more.why
         }
     }
@@ -711,8 +724,11 @@ internal class ReelTrial(
                 drag.release(if (finger.flings) finger.speed * sign else 0.0, least, now)
             }
             val goesOn = drag.frame(1 / hertz, now)
-            strayed = if (drag.text.leapt == null) null else strayed ?: now
-            seen.stray = maxOf(seen.stray, now - (strayed ?: now))
+            strayed = if (drag.text.leapt == null || now < 100 + counts) null else strayed ?: now
+            strayed?.let {
+                seen.stray = maxOf(seen.stray, now - it)
+                seen.away += 1 / hertz
+            }
             if (drag.shows && (drag.text.band?.count ?: program.view) * 2 < program.view) seen.low++
             seen.pulled = maxOf(seen.pulled, abs(drag.past))
             seen.struck = maxOf(seen.struck, abs(drag.struck()))

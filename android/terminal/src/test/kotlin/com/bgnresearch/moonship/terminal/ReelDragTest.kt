@@ -466,6 +466,54 @@ class ReelDragTest {
     }
 
     /**
+     * It can go further up by itself than its view is high, as it is called down: only its lowest rows were seen before then. They tell that it
+     * stands above, and there it is looked for, not as far below first.
+     */
+    @Test fun aTextThatWentFarUpByItselfIsLookedForThere() {
+        var away = 0.0
+        val trips = listOf(0.012, 0.09, 0.18)
+        for (trip in trips) for (seed in 1L..80) {
+            val dice = ReelTrial.Dice(seed * 4241)
+            fun finger(way: Double) = Finger(
+                "", (20 + dice.next() * 100) * way, 0.15 + dice.next() * 0.3, flings = dice.next(2.0) == 0,
+                soon = if (way > 0) Double.POSITIVE_INFINITY else 0.1 + dice.next() * 0.6)
+            val name = "$trip s, text $seed"
+            val all = ReelTrial(trip, List(4) { listOf(finger(1.0), finger(-1.0)) }.flatten(), seed * 131, claude = true, limit = 40.0, lenient = true) {
+                Claude(document(1500, it), 33, from = 700, guesses = false, seed = it, slips = 0.3, higher = 24)
+            }.run()
+            note(name, all)
+            stands(name, all)
+            away += all.away
+        }
+        if (away > trips.size * 80 * 0.4) wrong += "its place was not known for $away s in all"
+        check()
+    }
+
+    /**
+     * Who reads further up while a message comes from elsewhere: Claude Code goes to its end for that, over all that it wrote meanwhile. It is
+     * called back as quickly as it can come, not by the few rows of one that was only taken along by what is written, and whichever way the
+     * finger goes.
+     */
+    @Test fun aMessageFromElsewhereTakesNobodyAwayForLong() {
+        val up = Finger("", 120.0, 0.14, flings = true)
+        for (trip in listOf(0.04, 0.12, 0.3)) for (seed in 1L..60) {
+            val dice = ReelTrial.Dice(seed * 6151)
+            val reads = List(24) {
+                Finger("", (15 + dice.next() * 30) * if (it % 2 == 0) 1 else -1, 0.2 + dice.next() * 0.3, soon = if (it == 0) Double.POSITIVE_INFINITY else 0.07 + dice.next() * 0.3)
+            }
+            val name = "$trip s, text $seed"
+            val comes = 14 + seed % 10 / 5.0
+            val all = ReelTrial(trip, listOf(up, up) + reads, seed * 77, claude = true, limit = 40.0, lenient = true, counts = comes) {
+                Claude(document(1500, it), if (seed % 2 == 0L) 33 else 41, every = 0.1, begun = 700, seed = it, sends = comes)
+            }.run()
+            if (all.slid > 1.05) wrong += "$name: ${all.slid} rows back"
+            if (all.unended > 0) wrong += "$name: no end"
+            if (all.stray > if (trip < 0.2) 2.0 else 2.6) wrong += "$name: its place was not known for ${all.stray} s"
+        }
+        check()
+    }
+
+    /**
      * As a command of Claude Code ends, as a message that waited is taken up and as its list of steps comes or goes, it lays the end of its text
      * anew, often in the very frame that answers the wheel: the text above goes on, and what stands below does not. The phone lost its place there
      * and stood for up to half a minute, or only a few of its rows went with the finger.

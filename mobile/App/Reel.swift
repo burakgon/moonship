@@ -693,8 +693,9 @@ struct ReelText<Ink> {
             lay()
             return .torn
         }
-        // What it leaps over on its way back lies on the same side.
-        let way = was?.way ?? (direction < 0 ? -1 : 1)
+        // What it leaps over on its way back lies on the same side. A few of its rows can tell
+        // on which that is: it goes up by itself, too, as it is called down.
+        let way = was?.way ?? beside(next) ?? (direction < 0 ? -1 : 1)
         if was == nil { place += way * Self.far }
         isle = Isle(rows: nil, way: way)
         seek()
@@ -742,6 +743,32 @@ struct ReelText<Ink> {
         return inner.count { seen.contains($0 - place) } >= enough(inner.count)
     }
 
+    /// On which side of all that was seen a grid stands that shows too few of those rows
+    /// to be found by them: 1 where its last rows are the oldest of them, -1 where its
+    /// first rows are the newest. Nil where neither is so, or both are.
+    private func beside(_ grid: [Row]) -> Int? {
+        guard let area, let seen else { return nil }
+        let inner = area.count > 3 ? area.dropFirst().dropLast() : area
+        /// How many different rows say so, if it is by so `many` that the two overlap there.
+        func alike(_ many: Int, _ way: Int) -> Int {
+            let shared = way > 0 ? inner.suffix(many) : inner.prefix(many)
+            let place = way > 0 ? shared.lowerBound - seen.lowerBound : shared.upperBound - 1 - seen.upperBound
+            var words = Set<UInt64>()
+            for row in shared {
+                guard let there = rows[row - place]?.row.words else { continue }
+                if there != grid[row].row.words { return 0 }
+                if there != 0 { words.insert(there) }
+            }
+            return words.count
+        }
+        func most(_ way: Int) -> Int {
+            let many = min(inner.count, seen.count)
+            return many < 2 ? 0 : (2...many).reduce(0) { max($0, alike($1, way)) }
+        }
+        let (older, newer) = (most(1), most(-1))
+        return max(older, newer) < 2 || older == newer ? nil : older > newer ? 1 : -1
+    }
+
     /// Among how many of the known rows a grid that shows so `many` of the text has to
     /// stand to be known by them: some few are alike anywhere.
     private func enough(_ many: Int) -> Int { max((many + 2) / 3, min(many, 6)) }
@@ -752,6 +779,13 @@ struct ReelText<Ink> {
         guard let area, let seen else { return 0 }
         let many = area.count > 3 ? area.count - 2 : area.count
         return max(1, seen.count + many - 2 * enough(many))
+    }
+
+    /// How far it can go up at most, from below the known rows, and not be beyond the oldest
+    /// of them: what Claude Code never drew it leaps over, and over all of them with that.
+    var climb: Int {
+        guard let area, let seen else { return 0 }
+        return max(1, seen.count - enough(area.count > 3 ? area.count - 2 : area.count))
     }
 
     /// What lies over the text where its rows are known again: they tell.

@@ -101,10 +101,14 @@ internal class ReelDrag<Ink>(
     /** Nothing was on its way that can have had it leap there: it can have gone to its end by itself, as for a new message. */
     private var doubts = false
     /**
-     * What was written took it to newer rows, and no notches did: those that were seen are not far above. Beyond them it would leap, and nothing
+     * What was written took it to newer rows, or it went up by itself, and no notches did: those that were seen are not far. Beyond them nothing
      * would turn it round.
      */
     private var isNear = false
+    /** It went to its end by itself: those that were seen are above, however far. */
+    private var isAbove = false
+    /** Whether its text went on below, by what it said last. */
+    private var wentOn = false
     /** How far it went to older rows since then, at least, and how far it was at most. */
     private var climbed = 0.0
     private var peak = 0.0
@@ -124,6 +128,8 @@ internal class ReelDrag<Ink>(
     private var looksBack = false
     /** Over how many rows it is brought back at once. */
     private var span = 0.0
+    /** How much of a step is still to be asked for, where it is called back from its end one step at a time. */
+    private var step = 0.0
     /**
      * The text is at rest and nothing more is seen to come: a tap is the program's. An answer can be waited for all the same, where the line is
      * silent.
@@ -297,13 +303,20 @@ internal class ReelDrag<Ink>(
         val way = if ((if (wheel.ahead != 0.0) wheel.ahead else wheel.turned.toDouble()) < 0) -1 else 1
         val atBottom = atBottom(now)
         // What left since the text went on last is not answered yet, however long that is ago: the line can have stood still. An answer can come
-        // still later, where much was on its way before it. And where the text goes up by itself it goes on that way.
+        // still later, where much was on its way before it.
         val asked = wheel.heeded(now, min(ReelWheel.LONG, now - wheel.moved))
-        val leapt = if (now - slipped < 0.3) 1 else asked ?: if (claude) wheel.heeded(now, ReelWheel.LONG) else null
+        val late = asked ?: if (claude) wheel.heeded(now, ReelWheel.LONG) else null
+        // Down it goes no further than it was asked to: where that leaves rows in sight that were seen, and none of them is there, it went up by
+        // itself, and goes on that way. Just after its place was found it is not known how much is on its way still.
+        val below = text.place - text.reach.first + view
+        val isFresh = now - met < maxOf(0.4, wheel.patience * 2.5)
+        val slips = now - slipped < 0.3 || claude && late == -1 && !isFresh && -wheel.ahead < below * 0.5
+        val leapt = if (slips) 1 else late
         val skips = isAnew
         misses = misses || skips
         isAnew = false
         val ahead = abs(wheel.ahead)
+        goesOn?.let { wentOn = it }
         val change = text.take(rows, way, turned = wheel.asks(-way), asked = asks, leapt)
         when (change) {
             // Its mark went on, and the text did not. A scroll bar that comes is no mark.
@@ -329,6 +342,7 @@ internal class ReelDrag<Ink>(
                     val answers = if (skips) wheel.jumped(change.rows, now) || asks else wheel.went(change.rows, now, known = shows)
                     // The text of Claude Code goes some rows up by itself now and then. It is not to be seen there.
                     if (claude && !answers && change.rows > 0) slipped = now
+                    else if (change.rows < 0 && isFresh) slipped = Double.NEGATIVE_INFINITY
                     ownMoves = if (answers || claude && change.rows > 0) 0 else ownMoves + change.rows
                     // It shows that the text had not ended there. Claude Code says so itself, but as long as it never did, new output looks
                     // the same.
@@ -344,8 +358,11 @@ internal class ReelDrag<Ink>(
                 trusted = true
             }
             ReelText.Change.Leapt -> {
-                if (rose == null || leapt == 1) rose = now
-                wheel.leapt(now, known = leapt != null && stayed)
+                // Its rows can tell that it went up by itself as it was called down.
+                if (leapt == -1 && text.leapt == 1) slipped = now
+                if (rose == null || leapt == 1 || text.leapt == 1) rose = now
+                // Where it went another way than it was asked to, that tells nothing of the wheel.
+                wheel.leapt(now, known = late != null && text.leapt == late && stayed)
                 leaps++
                 answered = true
                 trusted = true
@@ -362,6 +379,10 @@ internal class ReelDrag<Ink>(
         }
         // What is in sight stays.
         if (text.isAnew) text.band?.let { text.forget(ceil(it.last + 1 - motion.place).toInt() - 1) }
+        // It stood further up and is at its end now, as for a message from elsewhere: it went all of the way there, whatever it was asked. Not
+        // where it was called there.
+        val went = claude && wentOn && goesOn == false && !looksBack
+        if (went && text.leapt == 1) text.turnRound()
         if (text.leapt == null) {
             if (lost != null) {
                 met = now
@@ -378,7 +399,9 @@ internal class ReelDrag<Ink>(
             peak = 0.0
             sounding = Sounding.NONE
             strayed = strayed ?: now
-            isNear = claude && text.leapt == -1 && wheel.since(-1, now) > maxOf(0.5, wheel.patience * 2)
+            isAbove = false
+            step = 0.0
+            isNear = claude && if (text.leapt == 1) late != 1 else wheel.since(-1, now) > maxOf(0.5, wheel.patience * 2)
         } else {
             span = min(span * 1.5, grid.size * 3.0)
             if (change is ReelText.Change.Moved) {
@@ -390,6 +413,11 @@ internal class ReelDrag<Ink>(
                 sounding = Sounding.NONE
             }
             peak = maxOf(peak, climbed)
+        }
+        if (went) {
+            isNear = false
+            isAbove = true
+            span = grid.size * 3.0
         }
         if (text.leapt != null && (misses || looksBack)) span = min(span, sight)
     }
@@ -461,7 +489,8 @@ internal class ReelDrag<Ink>(
         val back = if (stays) -1 else -way
         // Those that were seen are above, and not found as far as they can be: then they are on the other side.
         val climbs = back > 0 && !looksBack
-        val isFar = climbs && climbed > if (isNear) maxOf(60.0, view * 2.5) else 300.0
+        val farthest = if (isNear) maxOf(60.0, view * 2.5) else if (climbs && !isAbove) 300.0 else Double.POSITIVE_INFINITY
+        val isFar = !stays && !looksBack && climbed * back > farthest
         // As long as it goes, it is on its way: over a slow line that takes its time. Where nothing came at all since it was asked, that can be
         // the line, which stands still: then it is no end, and more would only come together with the rest.
         val since = lost ?: now
@@ -486,6 +515,7 @@ internal class ReelDrag<Ink>(
                 lost = now
                 heard = now
                 looksBack = true
+                isAbove = false
                 sounding = Sounding.NONE
                 wheel.anew()
             } else {
@@ -505,18 +535,23 @@ internal class ReelDrag<Ink>(
         // It can go too far: there its rows are known. Too little would take as long again.
         val need = back * span - if (now - heard > wheel.patience) wheel.owed else wheel.ahead
         if (need * back <= 0) return true
-        // Over an even line it passes them at worst once, and is found on its way back. Over any other it goes one step at a time.
+        // Over an even line it passes them at worst once, and is found on its way back. Over any other it goes one step at a time. From its end
+        // it only goes up: there it never passes them, and a step is as long as they allow, in as many packets as that takes.
         val isEven = !isCareful && !looksBack
-        if (!isEven && !wheel.settled(now)) return true
+        if (wheel.settled(now)) step = sight
+        else if (!isEven && (!isAbove || step < 1)) return true
         val isGentle = climbs && isNear
+        val sent = wheel.ahead
         val notches = wheel.notches(
-            need, view, now, exactly = false, if (isGentle) ReelWheel.Pace.GENTLE else ReelWheel.Pace.FULL,
-            if (isEven && !isGentle) Double.POSITIVE_INFINITY else sight)
+            if (isAbove && !isEven) back * min(abs(need), step) else need, view, now, exactly = false,
+            if (isGentle) ReelWheel.Pace.GENTLE else ReelWheel.Pace.FULL,
+            if (isEven && !isGentle && !isAbove) Double.POSITIVE_INFINITY else sight)
+        step -= abs(wheel.ahead - sent)
         return notches == 0 || send(notches)
     }
 
     /** How far it can go at once without passing all of the known rows. */
-    private val sight get() = maxOf(6.0, text.sight - 1.0)
+    private val sight get() = maxOf(6.0, (if (isAbove) text.climb else text.sight) - 1.0)
 
     /** Answers come late, and not all of them: what the program was asked for is only known to be done once it stands. */
     private val isCareful get() = claude && (wheel.isSlow || misses)

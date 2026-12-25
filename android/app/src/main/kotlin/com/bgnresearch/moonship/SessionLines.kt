@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -167,6 +168,8 @@ internal fun lasting(so: Boolean, of: Any, already: Boolean = false): Boolean {
     LaunchedEffect(of, so, lifecycle) {
         if (!so) late = false
         else if (!late) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // The app's first picture can take a busy phone longer than that. It stands once the next one begins.
+            repeat(2) { withFrameNanos {} }
             delay(450)
             late = true
         }

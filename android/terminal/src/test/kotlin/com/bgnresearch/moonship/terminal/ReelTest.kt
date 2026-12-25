@@ -349,6 +349,20 @@ class ReelTest {
     }
 
     /**
+     * It can go further by itself than its view is high, and against what it was asked. The few rows at its edge that were seen before, too few
+     * to be found by them, tell on which side of those it stands.
+     */
+    @Test fun aFewRowsAtItsEdgeTellOnWhichSideTheProgramStands() {
+        for (way in listOf(1, -1)) {
+            val text = ReelText(long(500))
+            for (step in 1..5) assertEquals(ReelText.Change.Moved(5 * way), text.take(long(500 - 5 * step * way), way))
+            assertEquals(ReelText.Change.Moved(-15 * way), text.take(long(500 - 10 * way), -way, leapt = -way))
+            assertEquals(ReelText.Change.Leapt, text.take(long(500 - 34 * way), -way, leapt = -way))
+            assertEquals(way, text.leapt)
+        }
+    }
+
+    /**
      * A text of Claude Code over its input, [up] rows from its end. What it lays over the last row by itself is known by its own words, which end
      * with an arrow. Below the text stands a [list], if one does.
      */

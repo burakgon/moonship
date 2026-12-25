@@ -729,8 +729,9 @@ internal class ReelText<Ink>(
             lay()
             return Change.Torn
         }
-        // What it leaps over on its way back lies on the same side.
-        val way = was?.way ?: if (direction < 0) -1 else 1
+        // What it leaps over on its way back lies on the same side. A few of its rows can tell on which that is: it goes up by itself, too, as it is
+        // called down.
+        val way = was?.way ?: beside(next) ?: if (direction < 0) -1 else 1
         if (was == null) place += way * FAR
         isle = Isle(null, way)
         seek()
@@ -784,6 +785,32 @@ internal class ReelText<Ink>(
         return isle == null && inner.count { it - place in seen } >= enough(inner.count)
     }
 
+    /**
+     * On which side of all that was seen a grid stands that shows too few of those rows to be found by them: 1 where its last rows are the oldest
+     * of them, -1 where its first rows are the newest. Null where neither is so, or both are.
+     */
+    private fun beside(grid: List<Row<Ink>>): Int? {
+        val area = area ?: return null
+        val seen = seen ?: return null
+        val inner = if (area.count > 3) area.first + 1 until area.last else area
+        /** How many different rows say so, if it is by so [many] that the two overlap there. */
+        fun alike(many: Int, way: Int): Int {
+            val shared = if (way > 0) inner.last - many + 1..inner.last else inner.first until inner.first + many
+            val place = if (way > 0) shared.first - seen.first else shared.last - seen.last
+            val words = HashSet<Long>()
+            for (row in shared) {
+                val there = rows[row - place]?.row?.words ?: continue
+                if (there != grid[row].row.words) return 0
+                if (there != 0L) words += there
+            }
+            return words.size
+        }
+        fun most(way: Int) = (2..min(inner.count, seen.count)).maxOfOrNull { alike(it, way) } ?: 0
+        val older = most(1)
+        val newer = most(-1)
+        return if (maxOf(older, newer) < 2 || older == newer) null else if (older > newer) 1 else -1
+    }
+
     /** Among how many of the known rows a grid that shows so [many] of the text has to stand to be known by them: some few are alike anywhere. */
     private fun enough(many: Int) = maxOf((many + 2) / 3, min(many, 6))
 
@@ -795,6 +822,17 @@ internal class ReelText<Ink>(
             val seen = seen
             val many = (area?.count ?: 0).let { if (it > 3) it - 2 else it }
             return if (seen == null) 0 else maxOf(1, seen.count + many - 2 * enough(many))
+        }
+
+    /**
+     * How far it can go up at most, from below the known rows, and not be beyond the oldest of them: what Claude Code never drew it leaps over,
+     * and over all of them with that.
+     */
+    val climb: Int
+        get() {
+            val area = area ?: return 0
+            val seen = seen ?: return 0
+            return maxOf(1, seen.count - enough(if (area.count > 3) area.count - 2 else area.count))
         }
 
     /** The program came back over what it had leapt: its rows meet those that were seen, and all follow each other. */
