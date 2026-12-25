@@ -98,7 +98,7 @@ struct Told {
 impl Told {
     fn of_this(words: &[&str]) -> Self {
         let whole = crate::login::at_the_screen();
-        let environment = std::env::vars_os().filter(|(name, _)| if whole { !name.to_str().is_some_and(crate::core::foreign) } else { says_where(name) });
+        let environment = std::env::vars_os().filter(|(name, _)| !name.to_str().is_some_and(crate::core::foreign) && (whole || says_where(name)));
         Self {
             words: words.iter().map(OsString::from).collect(),
             folder: std::env::current_dir().unwrap_or_else(|_| "/".into()),

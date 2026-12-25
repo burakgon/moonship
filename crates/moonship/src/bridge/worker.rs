@@ -831,6 +831,7 @@ pub enum Begun {
 
 /// Keeps the link to `host` until it is stopped.
 pub fn supervise(host: &Host, begun: Begun) -> io::Result<()> {
+    crate::apart::for_itself();
     let paths = Paths::for_host(host)?;
     let Some(lock) = paths.claim()? else { return Ok(()) };
     paths.settle();
@@ -843,6 +844,7 @@ pub fn supervise(host: &Host, begun: Begun) -> io::Result<()> {
 /// where this one gets no answer. One that has no connection just then has
 /// nothing to lose, and gives way at once.
 pub fn take_over(host: &Host) -> io::Result<()> {
+    crate::apart::for_itself();
     let paths = Paths::for_host(host)?;
     // Of two Apps that start at once, one does it.
     let turn = File::options().write(true).create(true).truncate(false).mode(0o600).open(paths.file("turn"))?;

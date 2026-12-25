@@ -355,6 +355,8 @@ moonship status                 # every agent and what it does
 
 An agent can start a server, read its output later and leave it running for you.
 
+On a Mac, what you allow Moonship under **Privacy & Security** in System Settings, such as a folder or the local network, holds for the programs in its Terminals.
+
 ## Start workspaces from a script
 
 ```sh

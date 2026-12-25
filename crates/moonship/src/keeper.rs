@@ -60,7 +60,11 @@ const GRACE: Duration = Duration::from_secs(1);
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();
     let keeper = match std::env::var(HANDOFF_VAR) {
-        Ok(fd) => Keeper::restore(runtime, handoff::parse_fd(&fd)?)?,
+        Ok(fd) => {
+            // An earlier version did not see to that.
+            crate::apart::for_itself();
+            Keeper::restore(runtime, handoff::parse_fd(&fd)?)?
+        }
         Err(_) => {
             sys::close_inherited(&[])?;
             // A Keeper started anew goes on in a process of its own, whose
@@ -68,8 +72,11 @@ pub fn run() -> io::Result<()> {
             // once: whatever started it, as the App does, never waits to
             // collect it, nor holds it among its processes. A Keeper handed
             // off to stays the process it was, its programs' parent.
-            if !sys::fork_apart()? {
-                return Ok(());
+            if !crate::apart::is_for_itself() {
+                if !sys::fork_apart()? {
+                    return Ok(());
+                }
+                crate::apart::for_itself();
             }
             match Keeper::start(runtime)? {
                 Some(keeper) => keeper,
@@ -428,6 +435,7 @@ impl Keeper {
             .env(link::VERSION_VAR, link::VERSION.to_string())
             .env_remove(crate::core::HANDOFF_VAR)
             .env_remove(HANDOFF_VAR)
+            .env_remove(crate::apart::ITSELF)
             .stdin(Stdio::null())
             .spawn();
         sys::set_cloexec(listener, true)?;

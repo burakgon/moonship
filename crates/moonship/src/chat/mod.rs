@@ -830,6 +830,7 @@ fn follow(terminal: &str) -> Result<(), String> {
     if UnixStream::connect(&path).is_ok() {
         return Ok(());
     }
+    crate::apart::for_itself();
     let (watch, told) = drive::watch::Watch::open(terminal)?;
     let known = |agent: &str, name: &str| (agent.to_owned(), name.to_owned());
     let (mut agent, mut name) = match told.agent.as_str() {

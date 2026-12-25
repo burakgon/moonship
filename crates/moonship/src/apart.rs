@@ -15,7 +15,11 @@ use crate::launchd as system;
 use crate::runtime::Runtime;
 #[cfg(target_os = "linux")]
 use crate::scope as system;
+#[cfg(target_os = "macos")]
+use std::ffi::CString;
 use std::io;
+#[cfg(target_os = "macos")]
+use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 use std::process::Child;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -23,6 +27,10 @@ use std::time::{Duration, Instant};
 
 /// For tests only: `on` has a lab begin things apart as well.
 const SWITCH: &str = "MOONSHIP_TEST_APART";
+
+/// Which process began its own program again to answer for itself: its
+/// number, so that no other one takes it for its own.
+pub const ITSELF: &str = "MOONSHIP_FOR_ITSELF";
 
 /// How long the system may take: somebody waits for a Terminal. Of two that
 /// are begun because it was only slow, one goes on.
@@ -73,6 +81,33 @@ pub fn begin_here(exe: &Path, words: &[&str]) -> bool {
 /// process of its own, which goes on once this one has ended.
 pub fn run(args: &[&str]) -> io::Result<()> {
     system::apart(args)
+}
+
+/// Whether this process answers for itself already (`for_itself`).
+pub fn is_for_itself() -> bool {
+    cfg!(target_os = "macos") && std::env::var(ITSELF).is_ok_and(|pid| pid == std::process::id().to_string())
+}
+
+/// Has macOS hold this process responsible for itself and for all that it
+/// begins, in place of whoever began it: what the person allows Moonship, as
+/// their folders, the network at home or the microphone, holds for what runs
+/// in a Terminal and for the ssh of a link, and what is asked is asked in
+/// Moonship's name. By itself that is so only while the window lives that began
+/// them. Once it has ended, as `moonship apart` has at once, each program
+/// answers for itself alone.
+///
+/// It is said as a program begins, so this process begins its own again, and
+/// goes on here only where it did, or cannot: to be called by one that stays,
+/// before it has made or read anything.
+pub fn for_itself() {
+    #[cfg(target_os = "macos")]
+    if !is_for_itself()
+        && let Ok(exe) = crate::beside::own()
+        && let Some(words) = std::iter::once(exe.as_os_str().to_owned()).chain(std::env::args_os().skip(1)).map(|word| CString::new(word.into_vec()).ok()).collect::<Option<Vec<_>>>()
+    {
+        let why = crate::sys::exec_for_itself(&words[0], &words, &crate::handoff::environment_with(ITSELF, std::process::id()));
+        eprintln!("moonship: macOS goes on asking for whoever began this: {why}");
+    }
 }
 
 /// What a Keeper's or a chat's command began goes on in another process, and

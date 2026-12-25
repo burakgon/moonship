@@ -141,6 +141,11 @@ fn exec_as(exe: &Path, role: &str, var: &str, state: RawFd) -> io::Error {
         Ok(role) => role,
         Err(e) => return e,
     };
+    sys::exec(&path.clone(), &[path, role], &environment_with(var, state.unsigned_abs()))
+}
+
+/// This process's environment, with `number` for `var`.
+pub fn environment_with(var: &str, number: u32) -> Vec<CString> {
     let mut envp: Vec<CString> = std::env::vars_os()
         .filter(|(key, _)| key != var)
         .filter_map(|(key, value)| {
@@ -150,8 +155,8 @@ fn exec_as(exe: &Path, role: &str, var: &str, state: RawFd) -> io::Error {
             CString::new(entry).ok()
         })
         .collect();
-    envp.push(CString::new(format!("{var}={state}")).expect("no NUL in a variable name and a number"));
-    sys::exec(&path.clone(), &[path, role], &envp)
+    envp.push(CString::new(format!("{var}={number}")).expect("no NUL in a variable name and a number"));
+    envp
 }
 
 /// The message inside `bytes` if they are exactly one frame, whatever its

@@ -95,7 +95,12 @@ pub const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();
     let core = match std::env::var(HANDOFF_VAR) {
-        Ok(fd) => Core::restore(runtime, handoff::parse_fd(&fd)?)?,
+        Ok(fd) => {
+            // The Keeper answers for a Core that it begins. One of an earlier
+            // version may have nobody left who does.
+            crate::apart::for_itself();
+            Core::restore(runtime, handoff::parse_fd(&fd)?)?
+        }
         Err(_) => Core::start(runtime)?,
     };
     core.serve()
@@ -3509,13 +3514,15 @@ fn reported(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
 /// Whether the variable `name` belongs to another terminal, which neither
 /// Moonship nor its programs carry.
 pub fn foreign(name: &str) -> bool {
-    const FOREIGN: [&str; 11] = [
+    const FOREIGN: [&str; 12] = [
         "TMUX", "TMUX_PANE", "STY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "WINDOWID", "TERM_SESSION_ID",
         // Another terminal's secret too: the protocol forbids passing it on.
         "OSC7577_TOKEN", "PROGRAM_RESUME_TOKEN",
         // Whose command opened it: what runs there is run for no one else,
         // and a server of Codex's that starts there would keep it for ever.
         codex::THREAD,
+        // Said of one process alone.
+        crate::apart::ITSELF,
     ];
     // HC_ is herdr-core's: by HC_SCOPE it ends whatever carries it, once
     // the programs it started are gone.

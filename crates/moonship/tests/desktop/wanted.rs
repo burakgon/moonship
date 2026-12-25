@@ -313,22 +313,31 @@ fn removing_a_computer_that_is_away_ends_its_link_and_it_never_comes_back() {
     assert!(std::fs::read_dir(lab.here.0.join("config/bridges")).unwrap().flatten().all(|entry| entry.file_name() != ".studio.link"));
 }
 
-/// What a Mac ends with an app that is forced to quit: the numbers of the
-/// coalitions these processes are in, which are only read here.
+/// What macOS has these processes for, which is only read here: the
+/// coalition each is in, which it ends as a whole with an app that is forced
+/// to quit, and the process that answers for it where a program wants what is
+/// the person's.
 #[cfg(target_os = "macos")]
-fn coalitions(pids: &[u32]) -> Vec<u64> {
+fn as_macos_has_them(pids: &[u32]) -> (Vec<u64>, Vec<u32>) {
     // `struct proc_pidcoalitioninfo`, by `PROC_PIDCOALITIONINFO`.
-    const READS: &str = "import ctypes,sys\nlib=ctypes.CDLL('/usr/lib/libproc.dylib')\nfor pid in sys.argv[1:]:\n  told=(ctypes.c_uint64*5)()\n  print(told[0] if lib.proc_pidinfo(int(pid),20,ctypes.c_uint64(0),told,ctypes.sizeof(told)) else 0)";
+    const READS: &str = "import ctypes,sys\nlib=ctypes.CDLL(None)\nfor pid in map(int,sys.argv[1:]):\n  told=(ctypes.c_uint64*5)()\n  lib.proc_pidinfo(pid,20,ctypes.c_uint64(0),told,ctypes.sizeof(told))\n  print(told[0],lib.responsibility_get_pid_responsible_for_pid(pid))";
     let out = Command::new("/usr/bin/python3").args(["-I", "-c", READS]).args(pids.iter().map(u32::to_string)).output().unwrap();
-    String::from_utf8(out.stdout).unwrap().lines().map(|line| line.parse().unwrap()).collect()
+    String::from_utf8(out.stdout).unwrap().lines().map(|line| line.split_once(' ').unwrap()).map(|(coalition, who)| (coalition.parse::<u64>().unwrap(), who.parse::<u32>().unwrap())).unzip()
 }
 
 /// Nothing is ended here by its coalition: this window is in that of whoever
 /// runs the test. What the numbers say is enough, and that all of it outlives
-/// its window.
+/// its window. Moonship's own programs answer for all of it, before and after.
+///
+/// Out of reach of the network, as the whole suite runs on a Mac, this is in
+/// a sandbox, and launchd takes no job from there. Then all of it is begun as
+/// the window's own, which this shows; that launchd begins it outside shows
+/// where this runs by itself, without one.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_mac_that_ends_the_window_with_all_it_began_leaves_the_terminals_and_the_links() {
+    // No sandbox can be begun within one.
+    let sealed = !Command::new("/usr/bin/sandbox-exec").args(["-p", "(version 1)(allow default)", "/usr/bin/true"]).output().unwrap().status.success();
     let lab = Lab::connected(&[]);
     // The window is to begin all of it.
     lab.here.ok(&["shutdown"]);
@@ -351,11 +360,16 @@ fn a_mac_that_ends_the_window_with_all_it_began_leaves_the_terminals_and_the_lin
     until(|| std::fs::read_to_string(lab.here.0.join("told")).is_ok_and(|told| told.ends_with('\n')));
     let shell: u32 = std::fs::read_to_string(lab.here.0.join("shell")).unwrap().trim().parse().unwrap();
     let link = lab.held()["studio"];
-    let ours = [app.child.id(), pid("keeper.pid"), pid("core.pid"), shell, link];
-    let [window, keeper, core, terminal, linked] = coalitions(&ours)[..] else { panic!("{ours:?}") };
+    let below = Command::new("pgrep").args(["-P", &link.to_string()]).output().unwrap();
+    let ssh: u32 = String::from_utf8(below.stdout).unwrap().lines().next().unwrap().parse().unwrap();
+    let ours = [app.child.id(), pid("keeper.pid"), pid("core.pid"), shell, link, ssh];
+    let (coalitions, answers) = as_macos_has_them(&ours);
+    let [window, keeper, core, terminal, linked, dials] = coalitions[..] else { panic!("{ours:?}") };
     assert!(window != 0 && keeper != 0 && linked != 0, "{ours:?}");
-    assert!(window != keeper && window != linked, "{window} {keeper} {linked}");
-    assert_eq!((core, terminal), (keeper, keeper));
+    assert_eq!((window == keeper, window == linked), (sealed, sealed), "{window} {keeper} {linked}, in a sandbox: {sealed}");
+    assert_eq!((core, terminal, dials), (keeper, keeper, linked));
+    let own = [ours[1], ours[1], ours[1], link, link];
+    assert_eq!(answers[1..], own, "{ours:?}");
     // Its programs have what the window was given, as when it began them.
     assert_eq!(std::fs::read_to_string(lab.here.0.join("told")).unwrap(), "a b=c\n");
     // The jobs that began them are over, and nothing of them is left.
@@ -371,6 +385,13 @@ fn a_mac_that_ends_the_window_with_all_it_began_leaves_the_terminals_and_the_lin
     lab.here.ok(&["write", &id, "echo still $((40+2))\r"]);
     until_written(&lab.here, &id, "still 42");
     assert!(lab.online("studio") && lab.held()["studio"] == link);
+    assert_eq!(as_macos_has_them(&ours[1..]).1, own);
+    // As after an update, which puts the new program in the place of theirs.
+    lab.here.ok(&["handoff"]);
+    lab.here.ok(&["open", "sh", "-c", "echo $$ > \"$HOME/later\"; exec sleep 60"]);
+    until(|| std::fs::read_to_string(lab.here.0.join("later")).is_ok_and(|told| told.ends_with('\n')));
+    let later: u32 = std::fs::read_to_string(lab.here.0.join("later")).unwrap().trim().parse().unwrap();
+    assert_eq!(as_macos_has_them(&[ours[1], ours[2], later]).1, [ours[1], ours[2], ours[1]]);
 }
 
 /// On Linux it is the app's unit that is ended whole: systemd begins what is

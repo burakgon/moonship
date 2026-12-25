@@ -1,5 +1,6 @@
 //! Darwin process metadata, socket credentials and event delivery.
 use super::*;
+use std::ffi::c_short;
 use std::io::Read;
 
 #[repr(C)]
@@ -44,6 +45,18 @@ unsafe extern "C" {
     fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
     fn notify_register_file_descriptor(name: *const c_char, fd: *mut c_int, flags: c_int, token: *mut c_int) -> u32;
     fn notify_cancel(token: c_int) -> u32;
+    fn posix_spawnattr_init(attributes: *mut *mut c_void) -> c_int;
+    fn posix_spawnattr_setflags(attributes: *mut *mut c_void, flags: c_short) -> c_int;
+    fn posix_spawnattr_destroy(attributes: *mut *mut c_void) -> c_int;
+    fn posix_spawn(
+        pid: *mut Pid,
+        path: *const c_char,
+        actions: *const c_void,
+        attributes: *const *mut c_void,
+        argv: *const *const c_char,
+        envp: *const *const c_char,
+    ) -> c_int;
+    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
 /// `PROC_PIDTBSDINFO`: a process's `struct proc_bsdinfo`.
@@ -491,6 +504,46 @@ impl Drop for Network {
         // SAFETY: the token is this one's own, and given back once.
         unsafe { notify_cancel(self.token) };
     }
+}
+
+/// As `exec`, and this process answers for itself from then on, and for all
+/// that it begins: macOS goes by who does where a program wants the person's
+/// folders, the network at home or the microphone. The call is in none of
+/// Apple's headers, though Chromium and LLDB make it as well, so it is looked
+/// for by its name: where it is not there, this fails.
+pub fn exec_for_itself(path: &CStr, argv: &[CString], envp: &[CString]) -> io::Error {
+    /// `RTLD_DEFAULT`: whatever is loaded.
+    const ANYWHERE: *mut c_void = ptr::without_provenance_mut(usize::MAX - 1);
+    /// `POSIX_SPAWN_SETEXEC`: in this process, not in a new one.
+    const IN_PLACE: c_short = 0x40;
+    // SAFETY: a name that ends, and only looked up.
+    let found = unsafe { dlsym(ANYWHERE, c"responsibility_spawnattrs_setdisclaim".as_ptr()) };
+    if found.is_null() {
+        return io::ErrorKind::Unsupported.into();
+    }
+    // SAFETY: what Chromium declares it as (base/process/launch_mac.cc).
+    let disclaim: unsafe extern "C" fn(*mut *mut c_void, c_int) -> c_int = unsafe { std::mem::transmute(found) };
+    let (argv, envp) = (pointers(argv), pointers(envp));
+    let mut attributes = ptr::null_mut();
+    // SAFETY: the attributes are made before anything is done with them, and
+    // given back once; every other pointer is to a NUL-terminated string or
+    // an array that ends with NULL, and all of it outlives the calls.
+    let failed = unsafe {
+        let made = posix_spawnattr_init(&mut attributes);
+        if made != 0 {
+            return io::Error::from_raw_os_error(made);
+        }
+        let mut failed = posix_spawnattr_setflags(&mut attributes, IN_PLACE);
+        if failed == 0 {
+            failed = disclaim(&mut attributes, 1);
+        }
+        if failed == 0 {
+            failed = posix_spawn(ptr::null_mut(), path.as_ptr(), ptr::null(), &attributes, argv.as_ptr(), envp.as_ptr());
+        }
+        posix_spawnattr_destroy(&mut attributes);
+        failed
+    };
+    io::Error::from_raw_os_error(failed)
 }
 
 /// PID of the process that connected this local stream, or that holds the

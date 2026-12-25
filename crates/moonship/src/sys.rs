@@ -885,12 +885,16 @@ pub fn adopt(fd: RawFd) -> io::Result<OwnedFd> {
 /// `CommandExt::exec`, which first resets SIGPIPE to its default, after
 /// which a daemon dies the next time it writes to a peer that has gone.
 pub fn exec(path: &CStr, argv: &[CString], envp: &[CString]) -> io::Error {
-    let argv: Vec<*const c_char> = argv.iter().map(|a| a.as_ptr()).chain([std::ptr::null()]).collect();
-    let envp: Vec<*const c_char> = envp.iter().map(|e| e.as_ptr()).chain([std::ptr::null()]).collect();
+    let (argv, envp) = (pointers(argv), pointers(envp));
     // SAFETY: every pointer is to a NUL-terminated string, both arrays end
     // with NULL, and all of it outlives the call.
     unsafe { execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr()) };
     io::Error::last_os_error()
+}
+
+/// The array a system call takes for `words`, which are to outlive it.
+fn pointers(words: &[CString]) -> Vec<*const c_char> {
+    words.iter().map(|word| word.as_ptr()).chain([ptr::null()]).collect()
 }
 
 /// Starts a new session, so the process is no longer tied to the terminal of
