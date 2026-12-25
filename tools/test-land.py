@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = pathlib.Path(__file__).resolve().parent
 SAYS = '''import json, pathlib, sys
@@ -111,6 +112,15 @@ def main():
     assert "mac: 2 passed" in world.land(tree, "--result", "mac", world.folder / "log", "HEAD")[0] and [one["commit"] for one in world.kept("mac")] == [head]
     world.write(world.folder / "log", FELL)
     assert "fell: a::two" in world.land(tree, "--result", "mac", world.folder / "log", "HEAD", code=1)[0]
+
+    # Another fetches in main's checkout as the branch lands there: it is on main all the same, and the checkout comes along a moment later.
+    tree = world.branch({"README.md": "three"})
+    held = world.home / ".git/refs/remotes/origin/main.lock"
+    held.parent.mkdir(parents=True, exist_ok=True)
+    held.touch()
+    threading.Timer(2, held.unlink).start()
+    said, _ = world.land(tree, "--push")
+    assert "is on main" in said and world.is_main(tree) and (world.home / "README.md").read_text() == "three", said
 
     # What is not ready for others.
     assert "the history is not ready" in world.land(world.branch({"crates/a.rs": "five"}, "fixup! Do one thing"), "--push", code=1)[0]

@@ -170,7 +170,15 @@ class Land:
         hand.run("git", "-C", self.tree, "push", "-q", self.conf["public"], f"{self.head}:refs/heads/main")
         # The checkout of main goes along where nothing is changed there.
         if git(self.home, "branch", "--show-current") == "main" and not git(self.home, "status", "--porcelain", "--untracked-files=no"):
-            hand.run("git", "-C", self.home, "pull", "-q", "--ff-only")
+            # Main has it by now, whatever comes of this: another that fetches there in the same moment only holds it up.
+            for wait in (1, 2, 4, 0):
+                try:
+                    hand.run("git", "-C", self.home, "pull", "-q", "--ff-only")
+                    break
+                except Stop as why:
+                    if not wait:
+                        return f"{self.head}, but {self.home} did not come along: {why}"[:300]
+                    time.sleep(wait)
         return self.head
 
 
