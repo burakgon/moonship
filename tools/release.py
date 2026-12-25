@@ -54,9 +54,12 @@ export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH
 cargo build --locked --release -p moonship --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl --target-dir target/static
 test "$(target/static/x86_64-unknown-linux-musl/release/moonship --version)" = "Moonship VERSION"
 """
-# The Linux package's own, for the system's libraries.
+# The Linux package's own, for the system's libraries. Chromium is unpacked beside it, by the sum that its script names: that takes half a minute, and the package waits for all of it.
 OWN = """
+(echo "$(sed -n 's/^hash=//p' tools/chromium-linux.sh)  $CEF_ARCHIVE" | sha256sum -c -
+rm -rf target/cef-sdk; mkdir target/cef-sdk; tar -xf "$CEF_ARCHIVE" --strip-components 1 -C target/cef-sdk) & chromium=$!
 cargo build --locked --release -p moonship
+wait "$chromium"
 test "$(target/release/moonship --version)" = "Moonship VERSION"
 """
 CLIENT = """
@@ -64,11 +67,12 @@ sh tools/bundle-linux.sh client
 cat target/linux-VERSION/client.txt
 """
 PACKAGE = """
+export CEF_SDK=/src/target/cef-sdk
 TAR_OPTIONS='--format=gnu --sort=name' sh tools/bundle-linux.sh signed
 cd target/linux-VERSION
 file=Moonship-VERSION-linux-x86_64.tar.xz
 # What the package leaves out without a word where it is not there: both helpers, for everyone to run.
-for name in moonship-hear moonship-draw; do tar -tvf $file moonship/bin/$name | grep '^-rwxr-xr-x '; done
+test "$(tar -tvf $file moonship/bin/moonship-hear moonship/bin/moonship-draw | tee /dev/stderr | grep -c '^-rwxr-xr-x ')" = 2
 python3 -I /src/tools/test-linux-install.py $file
 """
 NO_KEY = "not in a trial: an installed Moonship for Linux takes nothing with another key than the releases'"
@@ -154,12 +158,12 @@ class Release:
             Step("apple", self.apple, ("app",), 110, line=True),
             Step("archives", self.archives, ("apple",), 40),
             Step("updates", self.updates, ("archives", "earlier", "mac-program"), 30),
-            Step("image", self.image, ("apple",), 120, line=True),
-            Step("linux-package", self.linux_package, ("list", "helpers", "linux-own"), 120),
+            Step("image", self.image, ("apple",), 165, line=True),
+            Step("linux-package", self.linux_package, ("list", "helpers", "linux-own"), 90),
             Step("packages", self.packages, ("app-tests", "archives", "updates", "image", "linux-package"), 5),
             # The last release takes this one, with a program at work in a Terminal, on each system; and other computers take their program from it.
             Step("update-mac", self.proof("update-mac", "local"), ("archives",), 40),
-            Step("update-linux", self.proof("update-linux", ""), ("linux-package",), 60),
+            Step("update-linux", self.proof("update-linux", ""), ("linux-package",), 75),
             Step("computers", self.proof("computers", ""), ("app",), 20),
             *[Step(name, self.long(name), (one["after"],), one["may"]) for name, one in self.conf.get("long", {}).items()],
             Step("proofs", lambda hand: None, ("packages", "update-mac", "update-linux", "computers", *self.conf.get("long", {}), "linux-tests", "mac-tests", "mac-clippy"), 1),
@@ -168,7 +172,7 @@ class Release:
             Step("main", self.to_main, ("range",), 10, line=True),
             Step("draft", self.draft, ("main",), 10, line=True),
             Step("send-programs", self.send("moonship-server-linux-x86_64.gz", "moonship-server-linux-aarch64.gz", "moonship-server-macos-arm64.gz"), ("draft", "list"), 60, line=True),
-            Step("send-linux", self.send(f"Moonship-{self.version}-linux-x86_64.tar.xz", "linux-x86_64.txt", "linux-x86_64.txt.sig", "linux-release.pem"), ("draft", "linux-package"), 90, line=True),
+            Step("send-linux", self.send(f"Moonship-{self.version}-linux-x86_64.tar.xz", "linux-x86_64.txt", "linux-x86_64.txt.sig", "linux-release.pem"), ("draft", "linux-package"), 110, line=True),
             Step("send-archives", self.send(f"Moonship-{self.version}.zip", f"Moonship-{self.version}.tar.xz"), ("draft", "archives"), 120, line=True),
             Step("send-updates", self.send("*.delta", "update.txt", "release-notes.md"), ("draft", "updates"), 60, line=True),
             Step("send-image", self.send("Moonship.dmg"), ("draft", "image"), 60, line=True),
