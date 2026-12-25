@@ -46,11 +46,11 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
     }
     val shown = fleet.panelOf.takeIf { want -> tabs.any { it.first == want } } ?: tabs.firstOrNull()?.first ?: "files"
     Column(modifier.testTag("side-panel")) {
-        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
+        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             items(tabs, key = { it.first }) { (id, label) ->
                 val on = shown == id
-                Box(Modifier.height(36.dp).clip(RoundedCornerShape(10.dp)).background(if (on) activeTab else Color.Transparent)
+                Box(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(10.dp)).background(if (on) activeTab else Color.Transparent)
                     .clickable(role = Role.Tab) { fleet.panelOf = id }.semantics { selected = on }
                     .testTag("panel-$id").padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                     Text(label, fontSize = 14.5.sp, color = if (on) ink.text else ink.muted, maxLines = 1)
