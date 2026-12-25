@@ -510,6 +510,7 @@ fn a_repository_whose_folder_goes_while_it_is_chosen_is_shown_as_gone() {
     both.app.click("ship-repository 1");
     both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
     both.write_message("Draw it once");
+    until(|| along::message(&mut both.app) == "Draw it once");
     let away = both.host.0.join("server-away");
     let stirs = |both: &mut Both| both.host.ok(&["write", "1", "/bin/sleep 0.2\r"]);
     std::fs::rename(&both.server, &away).unwrap();
