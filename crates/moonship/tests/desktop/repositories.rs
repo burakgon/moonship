@@ -2008,7 +2008,7 @@ fn the_pull_request_of_the_second_opens_in_the_window_that_has_the_workspace() {
     is_there(app);
     app.ask("focus in");
     app.click("button bell");
-    until(|| app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains(" | Two |")));
+    until(|| app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains(" | server #8 ")));
     app.click("bell-row 0");
     is_there(app);
 }

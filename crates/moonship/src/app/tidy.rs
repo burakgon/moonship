@@ -629,35 +629,40 @@ pub struct Of<'a> {
     /// The workspace by its name, and the project it is in.
     pub workspace: &'a str,
     pub project: &'a str,
+    /// The repository, where the project has several.
+    pub repository: Option<&'a str>,
+    /// The words of the news, without that one's name before them.
+    pub words: &'a str,
 }
 
 impl<'a> Of<'a> {
     /// Of one in the list. The project's own folder goes by the project's
     /// name: the list calls it by its branch, and "#8 main" says nothing.
-    pub fn listed(mark: Option<&'a pull_marks::Mark>, ws: &'a Workspace) -> Self {
-        Of { mark, workspace: if ws.main() { &ws.project } else { &ws.name }, project: &ws.project }
+    pub fn listed(n: &'a Read, mark: Option<&'a pull_marks::Mark>, ws: &'a Workspace) -> Self {
+        Of { mark, workspace: if ws.main() { &ws.project } else { &ws.name }, project: &ws.project, ..Of::unknown(n) }
     }
 
     /// Of one the list does not have: what its computer said it is about.
     pub fn unknown(n: &'a Read) -> Self {
-        Of { mark: None, workspace: &n.about, project: &n.about }
+        Of { mark: None, workspace: &n.about, project: &n.about, repository: None, words: &n.body }
     }
 }
 
-/// News of a pull request is headed by the pull request, by its number and,
-/// where the computer's list has it, its title: what happened to it alone,
-/// "It conflicts with its base", leaves a person guessing which one. The
-/// project is where it is of, as on the phones, and not the tab of an agent.
+/// News of a pull request is headed by the pull request, by its repository
+/// where there are several, its number and, where the computer's list has it,
+/// its title: what happened to it alone, "It conflicts with its base", leaves
+/// a person guessing which one. The project is where it is of, as on the
+/// phones, and not the tab of an agent.
 pub fn said(n: &Read, of: &Of<'_>) -> Said {
-    let first = n.body.lines().next().unwrap_or_default();
-    let plain = || Said { title: n.title.clone(), place: n.about.clone(), line: first.to_owned() };
+    let line = |words: &str| words.lines().next().unwrap_or_default().to_owned();
+    let plain = || Said { title: n.title.clone(), place: n.about.clone(), line: line(&n.body) };
     if n.kind != Kind::Checks || crate::notifications::from_program(&n.about) {
         return plain();
     }
     let Some((repository, number)) = pull_marks::at(&n.link) else { return plain() };
     // What its words leave out is in its title: that the agent was not told,
     // or all of it where it has no words. Nothing is said twice.
-    let line = match (first, n.title.strip_suffix(", and the agent was not told")) {
+    let line = match (&*line(of.words), n.title.strip_suffix(", and the agent was not told")) {
         ("", _) => n.title.clone(),
         (first, Some(what)) if first.starts_with("The agent was not told") => format!("{what}. {first}"),
         (first, Some(_)) => format!("{}. {first}", n.title),
@@ -667,7 +672,8 @@ pub fn said(n: &Read, of: &Of<'_>) -> Said {
     let called = named.map_or(of.workspace, |mark| &mark.title);
     // The project's own folder is called as the project is: that once.
     let place = if of.project == called { String::new() } else { of.project.to_owned() };
-    Said { title: format!("#{number} {called}").trim_end().to_owned(), place, line }
+    let number = pull_marks::called(of.repository, number);
+    Said { title: format!("{number} {called}").trim_end().to_owned(), place, line }
 }
 
 /// The bell's rows, with what `of` knows of the pull requests in them.
@@ -1084,10 +1090,11 @@ mod tests {
             keep_in: None,
             checkout: None,
             named: false,
+            repositories: vec![],
         };
         let (work, own) = (listed("Draw faster", "/work/orbit/draw-faster"), listed("main", "/code/orbit"));
         let of = |ws, n: &Read| {
-            let Said { title, place, line } = said(n, &Of::listed(pulls.get(&n.workspace), ws));
+            let Said { title, place, line } = said(n, &Of::listed(n, pulls.get(&n.workspace), ws));
             (title, place, line)
         };
         let says = |n: &Read| of(&work, n);
@@ -1112,6 +1119,15 @@ mod tests {
         assert_eq!(says(&untold).2, "Checks failed, and the agent was not told. Terminal 4 holds no conversation.");
         let reason = "The agent was not told: no agent runs in a Terminal of this workspace.";
         assert_eq!(says(&Read { body: reason.into(), ..untold }).2, format!("Checks failed. {reason}"));
+        // With several repositories in the project it says which, before the
+        // number and not once more before the words.
+        let merged = read("Merged", "server: Merged into main.", "w1", 12, "Measuring");
+        let of = |mark| {
+            let Said { title, place, line } = said(&merged, &Of { mark, workspace: "Sign in", project: "orbit", repository: Some("server"), words: "Merged into main." });
+            (title, place, line)
+        };
+        assert_eq!(of(pulls.get("w1")), three("server #12 Draw less", "orbit", "Merged into main."));
+        assert_eq!(of(None), three("server #12 Sign in", "orbit", "Merged into main."));
         assert_eq!(says(&read("Checks failed", "", "w1", 12, "orbit")).2, "Checks failed");
         // What a program says stays its own words, and so does what is of no
         // pull request.

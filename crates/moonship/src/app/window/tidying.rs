@@ -14,11 +14,7 @@ use crate::rows::{Put, Row};
 
 /// What a computer's list knows of the workspace that news are of.
 fn known<'a>(bar: Option<&'a Bar>, n: &'a Read) -> tidy::Of<'a> {
-    let mark = bar.and_then(|bar| bar.pulls.get(&n.workspace));
-    match bar.and_then(|bar| bar.projects.find(&n.workspace)) {
-        Some(ws) => tidy::Of::listed(mark, ws),
-        None => tidy::Of { mark, ..tidy::Of::unknown(n) },
-    }
+    bar.map_or_else(|| tidy::Of::unknown(n), |bar| bar.news_of(n))
 }
 
 /// The title and the words of the system's own notification, which has no

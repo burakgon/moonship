@@ -164,8 +164,8 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_systems_notification(
 
 /// What the watcher saw of the pull request of one repository of several,
 /// and that no agent was told of it: the bell's list and the system's
-/// notification name the repository before the words, under the title that
-/// every repository has.
+/// notification are headed by the pull request as those of every repository
+/// are, with this one's name before the number.
 #[test]
 fn news_of_one_repository_of_several_names_it_in_the_bell_and_in_the_systems_notification() {
     let host = Client::new();
@@ -199,15 +199,15 @@ fn news_of_one_repository_of_several_names_it_in_the_bell_and_in_the_systems_not
     let mut said: Vec<Vec<&str>> = posted.lines().map(|line| line.split('\t').skip(3).collect()).collect();
     // Two that come at once ring the newest first.
     said.sort();
-    let untold = "Orbit: The agent was not told";
-    assert!(matches!(said[..], [ref failed, ref told] if failed[..] == ["Checks failed", "Orbit: CI / test failed."] && told[0] == "Checks failed, and the agent was not told" && told[1].starts_with(untold)), "{posted}");
+    let untold = "Checks failed. The agent was not told";
+    assert!(matches!(said[..], [ref failed, ref told] if failed[0].starts_with("Orbit #128 ") && failed[1] == "CI / test failed." && told[0].starts_with("Orbit #128 ") && told[1].starts_with(untold)), "{posted}");
     app.ask("focus in");
     app.click("button bell");
     see(&mut app, "\nbell-row 1 ");
     let scene = app.scene();
     let row = |at: usize| scene.lines().find(|line| line.starts_with(&format!("bell-row {at} "))).unwrap();
-    assert!(row(1).contains(" | Checks failed | ") && row(1).ends_with(" | Orbit: CI / test failed."), "{scene}");
-    assert!(row(0).contains(" | Checks failed, and the agent was not told | ") && row(0).contains(&format!(" | {untold}")), "{scene}");
+    assert!(row(1).contains("unread | Orbit #128 ") && row(1).ends_with("CI / test failed."), "{scene}");
+    assert!(row(0).contains("unread | Orbit #128 ") && row(0).contains(untold), "{scene}");
     // It goes by the repository's own id, and rings with its workspace's
     // row: with that one muted the next only comes into the list.
     let list = host.ok(&["projects", "list"]);
