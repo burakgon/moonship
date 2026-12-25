@@ -70,6 +70,33 @@ class ReelTest {
         return rows(words + "" + "prompt", ground)
     }
 
+    /**
+     * What Claude Code writes before the finger's first answer is there has its text go to newer rows. What the finger took hold of stays
+     * under it all the same.
+     */
+    @Test fun whatIsWrittenBeforeTheFirstAnswerIsKnownToBeText() {
+        // A finger that only rests there asked for nothing: the text goes on.
+        val rests = ReelText(page(20), leaps = true)
+        assertEquals(ReelText.Change.None, rests.take(page(26), 1))
+        assertNull(rests.band)
+        val text = ReelText(page(20), leaps = true)
+        assertEquals(ReelText.Change.Moved(-6), text.take(page(26), 1, asked = true))
+        assertEquals(-6, text.place)
+        assertEquals(0..9, text.band)
+        assertEquals(-6..0, text.reach)
+        for (row in 0..9) assertEquals("row ${row + 20}", text[row]?.ink)
+        assertEquals(ReelText.Change.Moved(1), text.take(page(25), 1))
+        // Of another program it is not known yet that it scrolls.
+        val other = ReelText(page(20))
+        assertEquals(ReelText.Change.None, other.take(page(26), 1, asked = true))
+        assertNull(other.band)
+        // Some rows of a list below it are not the text.
+        fun list(first: Int) = rows(List(9) { "row $it" } + List(4) { "to do ${first + it}" } + "" + "prompt")
+        val few = ReelText(list(1), leaps = true)
+        assertEquals(ReelText.Change.None, few.take(list(2), 1, asked = true))
+        assertNull(few.band)
+    }
+
     /** Lines of a change have a ground of their own, as what a program lays over its text has. That one stays while the text goes. */
     @Test fun aLineOfAChangeAtTheEdgeGoesWithTheTextAndWhatLiesOverItStays() {
         val changed = setOf(20, 28)

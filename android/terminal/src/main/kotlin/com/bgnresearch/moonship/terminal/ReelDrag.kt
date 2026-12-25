@@ -288,7 +288,7 @@ internal class ReelDrag<Ink>(
         misses = misses || skips
         isAnew = false
         val ahead = abs(wheel.ahead)
-        when (val change = text.take(rows, way, turned = wheel.asks(-way), leapt)) {
+        when (val change = text.take(rows, way, turned = wheel.asks(-way), asked = asks, leapt)) {
             // Its mark went on, and the text did not. A scroll bar that comes is no mark.
             ReelText.Change.None -> if (differs && asks && !trusted && !answered && rows.indices.any { changes(rows[it].row, grid[it].row) }) isMenu = true
             is ReelText.Change.Moved -> {

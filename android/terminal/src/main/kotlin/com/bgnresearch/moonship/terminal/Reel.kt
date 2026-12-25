@@ -312,10 +312,11 @@ internal class ReelText<Ink>(
     val measured: Int get() = band?.let { band -> oldest?.let { band.first - it } } ?: place
 
     /**
-     * The program shows [next]. It was asked to go in that direction, and where the finger has [turned] in the other, too. Where it shows none
-     * of the rows that it showed, it [leapt] that way.
+     * The program shows [next]. It was asked to go in that direction, and where the finger has [turned] in the other, too. A finger that
+     * [asked] for rows holds the text: one that only rests on it lets that go on. Where it shows none of the rows that it showed, it [leapt]
+     * that way.
      */
-    fun take(next: List<Row<Ink>>, direction: Int, turned: Boolean = false, leapt: Int? = null): Change {
+    fun take(next: List<Row<Ink>>, direction: Int, turned: Boolean = false, asked: Boolean = false, leapt: Int? = null): Change {
         if (next.size != grid.size) return Change.Torn
         val before = LongArray(grid.size) { grid[it].row.words }
         val after = LongArray(next.size) { next[it].row.words }
@@ -329,8 +330,9 @@ internal class ReelText<Ink>(
             if (if (there == null) knows(to) else there != to) return lose(next, leapt ?: direction)
         }
         // The first answer goes the way that the finger went. Text that moves the other way before it is the program's own: new output at its
-        // end.
-        if (found != null && (moves || turned || found.distance * direction > 0)) {
+        // end. Claude Code is known to scroll, and where most of the grid goes that is its text: what the finger took hold of stays under it.
+        val written = leaps && asked && found != null && found.rows.count() * 2 > next.size
+        if (found != null && (moves || turned || written || found.distance * direction > 0)) {
             // A part of the text that made room for something is no scroll of all of it.
             if (moves && old != null && found.most.count * 2 < old.count) return lose(next, leapt ?: direction)
             val new = spread(found, before, after, next)
