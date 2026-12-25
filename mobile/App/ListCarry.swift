@@ -20,6 +20,8 @@ struct ListPlace: Hashable {
     private(set) var places = 0
     /// The row that was held last: let go of where it was, it opens its menu.
     private(set) var held: ListPlace?
+    /// How many times one was held: each has a menu of its own.
+    private(set) var holds = 0
     /// So long it is held over a heading before the two come together.
     static let dwell: TimeInterval = 0.5
 
@@ -38,7 +40,10 @@ struct ListPlace: Hashable {
     @ObservationIgnored private var since: TimeInterval = 0
 
     /// A row is in the hand, and may be let go of where it is.
-    func lift(_ place: ListPlace) { (away, held) = (place, place) }
+    func lift(_ place: ListPlace) {
+        (away, held) = (place, place)
+        holds += 1
+    }
 
     /// The finger goes on with a thing; with nothing, where a row is only
     /// carried about.

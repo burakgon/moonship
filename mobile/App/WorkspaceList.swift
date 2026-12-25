@@ -1851,12 +1851,32 @@ private struct RowMenu<Items: View>: ViewModifier {
             .background(alignment: .bottom) { if held { door } }
     }
 
+    private var door: some View { RowDoor(items: items).equatable().id(fleet.moving.holds) }
+}
+
+/// What a row that is held opens its menu with. The menu stays as it was when
+/// the row was taken hold of, whatever the list is told meanwhile: where a menu
+/// is made anew while a finger is down on it, that press is lost. What of it
+/// looks for itself is kept apart from the rest for the same reason, as in
+/// `MuteItem`.
+struct RowDoor<Items: View>: View, Equatable {
+    @State private var items: Items
+
+    init(@ViewBuilder items: () -> Items) { _items = State(initialValue: items()) }
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { true }
+
     /// On glass of its own, which nobody sees: the system has a menu grow out
     /// of the glass its button lies on, and takes that from sight while the menu
     /// is open. Beside the work the whole list lies on one.
-    private var door: some View {
+    var body: some View {
         GlassEffectContainer {
-            Menu(content: items) { Color.clear.frame(height: 1) }.glassEffect(.clear, in: .rect)
+            Menu {
+                items
+            } label: {
+                Color.clear.frame(height: 1)
+            }
+            .glassEffect(.clear, in: .rect)
         }
         .opacity(0.02).allowsHitTesting(false).accessibilityHidden(true)
     }

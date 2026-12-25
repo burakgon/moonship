@@ -233,52 +233,77 @@ struct GroupChoice: View {
     var flat = false
 
     var body: some View {
-        if !arranger.ready {
-            Button("Move to Group", systemImage: Self.symbol) { arranger.say(.older) }
-        } else if flat {
-            ForEach(arranger.groups.filter { $0.id != entry.group?.id }) { group in
-                Button("Move to Group \(group.name)") { arranger.put(entry.root, in: group.id) }
-            }
-            if entry.group != nil { Button("Move Out of Its Group") { arranger.put(entry.root, in: nil) } }
-            if entry.top == nil { new }
-        } else {
-            Menu("Move to Group", systemImage: Self.symbol) {
-                let groups = arranger.groups
-                if !groups.isEmpty {
-                    Section {
-                        ForEach(groups) { group in
-                            choice(group.id) {
-                                Label {
-                                    Text(verbatim: group.name)
-                                } icon: {
-                                    GroupDot.picture(group.colour)
+        Offered(
+            ready: arranger.ready, groups: arranger.groups, root: entry.root, its: entry.group?.id,
+            pinned: entry.top != nil, flat: flat, arranger: arranger
+        )
+        .equatable()
+    }
+
+    /// Kept apart from what else the list is told, as a press on an open menu
+    /// is lost where it is made anew meanwhile.
+    private struct Offered: View, Equatable {
+        let ready: Bool
+        let groups: [ProjectGroup]
+        let root: String
+        /// The group it is in.
+        let its: String?
+        let pinned: Bool
+        let flat: Bool
+        let arranger: ListArranger
+
+        nonisolated static func == (a: Self, b: Self) -> Bool {
+            a.ready == b.ready && a.groups == b.groups && a.root == b.root && a.its == b.its && a.pinned == b.pinned
+                && a.flat == b.flat && a.arranger.host === b.arranger.host
+        }
+
+        var body: some View {
+            if !ready {
+                Button("Move to Group", systemImage: Self.symbol) { arranger.say(.older) }
+            } else if flat {
+                ForEach(groups.filter { $0.id != its }) { group in
+                    Button("Move to Group \(group.name)") { arranger.put(root, in: group.id) }
+                }
+                if its != nil { Button("Move Out of Its Group") { arranger.put(root, in: nil) } }
+                if !pinned { new }
+            } else {
+                Menu("Move to Group", systemImage: Self.symbol) {
+                    if !groups.isEmpty {
+                        Section {
+                            ForEach(groups) { group in
+                                choice(group.id) {
+                                    Label {
+                                        Text(verbatim: group.name)
+                                    } icon: {
+                                        GroupDot.picture(group.colour)
+                                    }
                                 }
                             }
                         }
+                        Section { choice(nil) { Text("No Group") } }
                     }
-                    Section { choice(nil) { Text("No Group") } }
+                    Section { new }
                 }
-                Section { new }
             }
         }
-    }
 
-    private static let symbol = "rectangle.3.group"
+        private static let symbol = "rectangle.3.group"
 
-    private func choice(_ id: String?, _ label: () -> some View) -> some View {
-        Toggle(isOn: Binding(get: { entry.group?.id == id }, set: { _ in arranger.put(entry.root, in: id) }), label: label)
-    }
-
-    /// The new group's name stands in its heading. What is pinned stands on
-    /// top of the list without one, and nothing would tell of the group.
-    private var new: some View {
-        Button {
-            arranger.fleet.panel = .name(.newGroup(arranger.host.id, [entry.root]))
-        } label: {
-            Label("New Group…", systemImage: "plus")
-            if entry.top != nil { Text("What is pinned stands above every group: unpin it first") }
+        private func choice(_ id: String?, _ label: () -> some View) -> some View {
+            Toggle(isOn: Binding(get: { its == id }, set: { _ in arranger.put(root, in: id) }), label: label)
         }
-        .disabled(entry.top != nil)
+
+        /// The new group's name stands in its heading. What is pinned stands on
+        /// top of the list without one, and nothing would tell of the group.
+        private var new: some View {
+            Button {
+                arranger.fleet.panel = .name(.newGroup(arranger.host.id, [root]))
+            } label: {
+                Label("New Group…", systemImage: "plus")
+                if pinned { Text("What is pinned stands above every group: unpin it first") }
+            }
+            .disabled(pinned)
+        }
     }
 }
 

@@ -119,6 +119,18 @@ import XCTest
         return find(window)
     }
 
+    /// What opens the menu of a row that is held, from the top down.
+    var rowDoors: [UIControl] {
+        func lists(_ view: UIView) -> [UICollectionView] {
+            ((view as? UICollectionView).map { [$0] } ?? []) + view.subviews.flatMap(lists)
+        }
+        return lists(window).flatMap(\.visibleCells).flatMap(\.menuButtons)
+            .sorted { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }
+    }
+
+    /// The rows of the menu that is open.
+    var menuRows: Set<ObjectIdentifier> { scene?.menuRows ?? [] }
+
     /// Whether the window says these words to VoiceOver.
     func says(_ words: String) -> Bool { heard { $0.accessibilityLabel == words } != nil }
 
@@ -243,5 +255,17 @@ import XCTest
             XCTFail(otherwise, line: line)
             throw CancellationError()
         }
+    }
+}
+
+extension UIWindowScene {
+    /// The rows of the menu that is open, each as the very view that takes a
+    /// finger: another one once the menu is made anew. While it opens there are
+    /// two of each, of which one goes.
+    @MainActor var menuRows: Set<ObjectIdentifier> {
+        func rows(_ view: UIView) -> [UIView] {
+            "\(type(of: view))".contains("ContextMenuCellContentView") ? [view] : view.subviews.flatMap(rows)
+        }
+        return Set(windows.flatMap(rows).map { ObjectIdentifier($0) })
     }
 }

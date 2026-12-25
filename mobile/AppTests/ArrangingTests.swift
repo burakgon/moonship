@@ -118,6 +118,54 @@ import XCTest
         XCTAssertNil(marking.said)
     }
 
+    /// The menu of a row that was held stays the one that was opened, whatever
+    /// the list is told of other rows and of this one: made anew under a finger
+    /// it would lose the press, and an agent at work has news all the time.
+    func testTheMenuOfARowStaysAsItWasOpenedWhateverTheListIsTold() async throws {
+        let stage = try await stage(Order())
+        defer { stage.close() }
+        let host = stage.host
+        host.layout.list = ListState()
+        let page = ListPage(host.entries)
+        let rows = page.rows.filter { row in
+            switch row.kind {
+            case .group: true
+            case .project: ["shop", "orbit"].contains(page.entries[row.entry].project)
+            default: false
+            }
+        }
+        XCTAssertEqual(rows.count, 3, "\(page.rows.map(\.id))")
+        var doors = [UIControl]()
+        for (at, row) in rows.enumerated() {
+            stage.fleet.moving.lift(ListPlace(host: host.id, row: row.id))
+            stage.fleet.moving.rest()
+            // Those of the row before are there until the list is drawn again.
+            try await stage.until("Nothing opens the menu of \(row.id)") {
+                !stage.rowDoors.isEmpty && !stage.rowDoors.contains(where: doors.contains)
+            }
+            doors = stage.rowDoors
+            let door = try XCTUnwrap(doors.last)
+            door.performPrimaryAction()
+            try await stage.until("The menu of \(row.id) does not open") { stage.menuRows.count > 1 }
+            try await Task.sleep(for: .milliseconds(600))
+            let opened = stage.menuRows
+
+            // An agent says something, another row is put away, another one is
+            // mute, and the computer's list is read again.
+            host.facts[3]?.message = "News \(at)"
+            host.layout.list?.marks[.terminal(TerminalID(90 + at))] = RowMark(put: .done, at: 1, why: .person)
+            host.layout.list?.muted.insert("\(90 + at)")
+            host.projects.refresh(on: host)
+            try await Task.sleep(for: .milliseconds(400))
+            let now = stage.menuRows
+            XCTAssertTrue(
+                !now.isEmpty && now.isSubset(of: opened), "The menu of \(row.id) was made anew: \(opened) \(now)")
+
+            for menu in door.interactions.compactMap({ $0 as? UIContextMenuInteraction }) { menu.dismissMenu() }
+            try await stage.until("The menu of \(row.id) does not close") { stage.menuRows.isEmpty }
+        }
+    }
+
     /// What was let go of somewhere stands there at once, and stays as the
     /// computer's own list has it there. Where it is not done it goes back,
     /// and that is said.

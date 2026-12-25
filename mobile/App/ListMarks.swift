@@ -239,8 +239,31 @@ struct RowMarkItems: View {
 
     var body: some View {
         if host.keepsList {
-            let mark = host.mark(row)
-            switch host.putAway(row) {
+            Offered(
+                put: host.putAway(row), mark: host.mark(row), host: host, row: row, marking: marking, grouped: grouped,
+                snooze: snooze
+            )
+            .equatable()
+        }
+    }
+
+    /// Kept apart from what else the list is told, as a press on an open menu
+    /// is lost where it is made anew meanwhile.
+    private struct Offered: View, Equatable {
+        let put: PutAway?
+        let mark: RowMark?
+        let host: Computer
+        let row: MarkedRow
+        let marking: ListMarking
+        let grouped: Bool
+        let snooze: () -> Void
+
+        nonisolated static func == (a: Self, b: Self) -> Bool {
+            a.put == b.put && a.mark == b.mark && a.host === b.host && a.row == b.row && a.grouped == b.grouped
+        }
+
+        var body: some View {
+            switch put {
             case .done?:
                 Button("Mark as Not Done", systemImage: "arrow.uturn.backward") {
                     marking.restore(host, row, words: String(localized: "Back in the list."))
@@ -269,18 +292,18 @@ struct RowMarkItems: View {
                 }
             }
         }
-    }
 
-    /// Mark as Done, Snooze and, for a workspace, Archive: none of them asks
-    /// but Snooze, until when.
-    @ViewBuilder private var marks: some View {
-        Button("Mark as Done", systemImage: "checkmark.circle") { marking.done(host, row) }
-            .accessibilityIdentifier("row-done")
-        Button("Snooze", systemImage: "clock", action: snooze)
-            .accessibilityIdentifier("row-snooze")
-        if row.isWorkspace {
-            Button("Archive", systemImage: "archivebox") { marking.archive(host, row) }
-                .accessibilityIdentifier("row-archive")
+        /// Mark as Done, Snooze and, for a workspace, Archive: none of them asks
+        /// but Snooze, until when.
+        @ViewBuilder private var marks: some View {
+            Button("Mark as Done", systemImage: "checkmark.circle") { marking.done(host, row) }
+                .accessibilityIdentifier("row-done")
+            Button("Snooze", systemImage: "clock", action: snooze)
+                .accessibilityIdentifier("row-snooze")
+            if row.isWorkspace {
+                Button("Archive", systemImage: "archivebox") { marking.archive(host, row) }
+                    .accessibilityIdentifier("row-archive")
+            }
         }
     }
 }
@@ -293,8 +316,25 @@ struct MuteItem: View {
 
     var body: some View {
         let muted = host.layout.list?.muted.contains(row.word) == true
-        Button(muted ? "Unmute Notifications" : "Mute Notifications", systemImage: muted ? "bell" : "bell.slash") {
-            marking.mute(host, row, !muted)
+        Offered(muted: muted, host: host, row: row, marking: marking).equatable()
+    }
+
+    /// Kept apart from what else the list is told, as a press on an open menu
+    /// is lost where it is made anew meanwhile.
+    private struct Offered: View, Equatable {
+        let muted: Bool
+        let host: Computer
+        let row: MarkedRow
+        let marking: ListMarking
+
+        nonisolated static func == (a: Self, b: Self) -> Bool {
+            a.muted == b.muted && a.host === b.host && a.row == b.row
+        }
+
+        var body: some View {
+            Button(muted ? "Unmute Notifications" : "Mute Notifications", systemImage: muted ? "bell" : "bell.slash") {
+                marking.mute(host, row, !muted)
+            }
         }
     }
 }

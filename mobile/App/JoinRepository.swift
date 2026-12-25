@@ -141,25 +141,43 @@ struct JoinItems: View {
     let flat: Bool
 
     var body: some View {
-        let more = host.joins.offer(item)
-        if flat {
-            ForEach(more) { one in button(one, RepositoryWords.of(String(localized: "Add Repository"), one.name)) }
-        } else if !more.isEmpty {
-            Menu("Add Repository", systemImage: "folder.badge.plus") {
-                ForEach(more) { one in
-                    button(one, (more + item.repos).short(one))
-                        .accessibilityIdentifier("row-add-\(one.name)")
-                }
-            }
-            .accessibilityIdentifier("row-add-repository")
-        }
+        Offered(more: host.joins.offer(item), host: host, item: item, marking: marking, flat: flat).equatable()
     }
 
-    private func button(_ one: ProjectRepository, _ words: String) -> some View {
-        Button {
-            host.joins.join(one, to: item, marking: marking)
-        } label: {
-            Text(verbatim: words)
+    /// Kept apart from what else the list is told, as a press on an open menu
+    /// is lost where it is made anew meanwhile.
+    private struct Offered: View, Equatable {
+        let more: [ProjectRepository]
+        let host: Computer
+        let item: ProjectWorkspace
+        let marking: ListMarking
+        let flat: Bool
+
+        nonisolated static func == (a: Self, b: Self) -> Bool {
+            a.more == b.more && a.host === b.host && a.item.id == b.item.id && a.item.repos == b.item.repos
+                && a.flat == b.flat
+        }
+
+        var body: some View {
+            if flat {
+                ForEach(more) { one in button(one, RepositoryWords.of(String(localized: "Add Repository"), one.name)) }
+            } else if !more.isEmpty {
+                Menu("Add Repository", systemImage: "folder.badge.plus") {
+                    ForEach(more) { one in
+                        button(one, (more + item.repos).short(one))
+                            .accessibilityIdentifier("row-add-\(one.name)")
+                    }
+                }
+                .accessibilityIdentifier("row-add-repository")
+            }
+        }
+
+        private func button(_ one: ProjectRepository, _ words: String) -> some View {
+            Button {
+                host.joins.join(one, to: item, marking: marking)
+            } label: {
+                Text(verbatim: words)
+            }
         }
     }
 }
