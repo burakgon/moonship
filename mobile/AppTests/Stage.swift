@@ -131,8 +131,22 @@ import XCTest
     /// The rows of the menu that is open.
     var menuRows: Set<ObjectIdentifier> { scene?.menuRows ?? [] }
 
+    /// The second lines that the bars of the sheet have from their pages. What
+    /// holds a stack has the line of its page as well, and no bar shows it.
+    var barLines: [String] {
+        func pages(_ page: UIViewController) -> [UIViewController] { [page] + page.children.flatMap(pages) }
+        let shown = (over.map(pages) ?? []).filter { $0.parent is UINavigationController }
+        return shown.map(\.navigationItem).compactMap { item in
+            item.attributedSubtitle.map { String($0.characters) } ?? item.subtitle
+        }.filter { !$0.isEmpty }
+    }
+
     /// Whether the window says these words to VoiceOver.
     func says(_ words: String) -> Bool { heard { $0.accessibilityLabel == words } != nil }
+    /// All that it says to it where these words are a part of that.
+    func said(with words: String) -> String? {
+        heard { $0.accessibilityLabel?.contains(words) == true }?.accessibilityLabel
+    }
 
     /// Whether a control of that name is there and takes a press.
     func takes(_ id: String) -> Bool {
@@ -249,10 +263,10 @@ import XCTest
         field.insertText(words)
     }
 
-    func until(_ otherwise: String, line: UInt = #line, _ met: () -> Bool) async throws {
+    func until(_ otherwise: @autoclosure () -> String, line: UInt = #line, _ met: () -> Bool) async throws {
         for _ in 0..<200 where !met() { try await Task.sleep(for: .milliseconds(50)) }
         guard met() else {
-            XCTFail(otherwise, line: line)
+            XCTFail(otherwise(), line: line)
             throw CancellationError()
         }
     }

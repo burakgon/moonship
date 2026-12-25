@@ -1,9 +1,17 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// Whether the bar over a page is its own. The column beside the work has
+    /// none: what a page there gave its bar stood in the session's, under its
+    /// tabs.
+    @Entry var ownBar = true
+}
+
 extension View {
     /// What stands under a page's title in its bar; an empty one is no line.
     /// `beside` is how many buttons stand at the bar's end, and a sheet has
-    /// its own at both: the line stays between them.
+    /// its own at both: the line stays between them. A page that has no bar of
+    /// its own (`ownBar`) says it itself.
     func barSubtitle(_ words: String?, beside buttons: Int = 1, sheet: Bool = false) -> some View {
         modifier(BarSubtitle(words: words ?? "", buttons: buttons, sheet: sheet))
     }
@@ -19,11 +27,14 @@ private struct BarSubtitle: ViewModifier {
     let buttons: Int
     let sheet: Bool
     @Environment(Fleet.self) private var fleet: Fleet?
+    @Environment(\.ownBar) private var ownBar
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.wordsGround) private var ground
     @State private var width: CGFloat = 0
 
     func body(content: Content) -> some View {
+        // A sheet has its own, also one that a page of the column opened.
+        let words = ownBar || sheet ? words : ""
         content
             .navigationSubtitle(
                 Text(verbatim: type.isAccessibilitySize ? "" : words).foregroundStyle(Ink.secondary)

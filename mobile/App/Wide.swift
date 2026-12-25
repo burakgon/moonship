@@ -170,6 +170,7 @@ private struct ColumnStack<Page: View>: View {
     }
 
     var body: some View {
-        NavigationStack(path: $open.pages) { page.opensWorkPages() }.environment(\.columnPages, open)
+        NavigationStack(path: $open.pages) { page.opensWorkPages() }
+            .environment(\.columnPages, open).environment(\.ownBar, false)
     }
 }

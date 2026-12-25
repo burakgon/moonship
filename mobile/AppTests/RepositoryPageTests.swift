@@ -100,6 +100,38 @@ import XCTest
             [["files", web, String(format: "%064x", 2)], ["files", server, String(format: "%064x", 3)]])
     }
 
+    /// The column beside the work has no bar of its own: what a page there gave
+    /// its bar stood in the session's, under the tabs. A request says itself of
+    /// which repository it is.
+    func testTheSessionsBarHasNothingOfARequestBesideTheWork() async throws {
+        let request: [String: Any] = ["number": 12, "head": "abc", "branch": "in", "base": "main"]
+        let there = try await ToldRepositories(
+            "beside", row: 1,
+            make: { [self] in
+                var answers = $0
+                answers["pull-page"] = { _ in Told.text(["version": 1, "pull": request]) }
+                stage = try await Stage(answers)
+                return stage.computer
+            })
+        let tool = stage.host.inspectorTool
+        defer {
+            stage.host.inspectorTool = tool
+            stage.close()
+        }
+        let several = try XCTUnwrap(stage.host.projects.repositories(of: there.terminal, on: stage.host))
+        there.arrive(at: several)
+        try await stage.until("They are not looked at") { several.pull?.number == 12 }
+        stage.host.inspectorTool = .pull
+        stage.show(WidePanel(host: stage.host, terminal: there.terminal))
+        let line = "#12 · in → main"
+        var heading: String { stage.said(with: line) ?? "nothing" }
+        try await stage.until("The request says “\(heading)”") { heading.contains("web " + line) }
+        try await stage.until("The session's bar says \(stage.barLines)") { stage.barLines.isEmpty }
+        // Its files open over the work, and have the bar for themselves.
+        try await stage.press("pull-files")
+        try await stage.until("The bar over them says \(stage.barLines)") { stage.barLines.contains("web #12") }
+    }
+
     /// Six more have no changes: they are one row, until it is pressed.
     func testThoseWithoutChangesOpenFromOneRow() async throws {
         _ = try await page(["a", "b", "c", "d"])

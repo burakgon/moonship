@@ -12,6 +12,7 @@ struct PullRequestPage: View {
     var repository: Data?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.ownBar) private var ownBar
     @PageStack private var stack
     @State private var handing: HandedWords?
     /// The request as it stood when merging it was asked about.
@@ -34,7 +35,7 @@ struct PullRequestPage: View {
         List {
             if let page = book.page {
                 Section {
-                    heading(page)
+                    heading(page, called: ownBar ? nil : book.called)
                     beside(page, book)
                     untold(book)
                     facts(page, book)
@@ -78,7 +79,8 @@ struct PullRequestPage: View {
 
     // MARK: What it is
 
-    private func heading(_ page: PullPage) -> some View {
+    /// `called`: how it goes where no bar says of which repository it is.
+    private func heading(_ page: PullPage, called: String?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: page.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             // At the largest sizes its branches go under how it stands.
@@ -92,7 +94,8 @@ struct PullRequestPage: View {
                     Text(verbatim: PullWords.state(page.state))
                 }
                 .foregroundStyle(PullLook.ink(page.state)).fixedSize()
-                Text(verbatim: "#\(page.number) · \(page.branch) → \(page.base)").foregroundStyle(Ink.secondary)
+                Text(verbatim: "\(called ?? "#\(page.number)") · \(page.branch) → \(page.base)")
+                    .foregroundStyle(Ink.secondary)
             }
             .font(.subheadline)
         }
