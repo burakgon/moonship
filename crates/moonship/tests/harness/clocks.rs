@@ -36,6 +36,7 @@ const THEIRS: &[(&str, usize)] = &[
     ("tests/desktop/talking.rs", 1),
     ("tests/desktop/versions.rs", 1),
     ("tests/e2e.rs", 13),
+    ("tests/network/flows.rs", 1),
     ("tests/projects/together.rs", 1),
     ("tests/usage/mod.rs", 1),
     ("tests/versions/mod.rs", 1),

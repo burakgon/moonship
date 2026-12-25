@@ -552,6 +552,8 @@ fn a_phone_sees_in_the_list_of_projects_that_something_changed() {
     // Whoever follows the projects there hears of a change at once.
     let mut follows = std::os::unix::net::UnixStream::connect(pair.there.0.join("r/core.sock")).unwrap();
     follows.write_all(&[&1u32.to_le_bytes()[..], &[19]].concat()).unwrap();
+    // A time of its own, as it is to show that nothing more is said: what
+    // comes at the beginning is heard out before the phone does anything.
     follows.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
     let mut heard = move || {
         let mut length = [0; 4];

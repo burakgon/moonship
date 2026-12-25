@@ -89,8 +89,9 @@ struct ThroughTests {
         let fixture = try Fixture()
         defer { fixture.clean() }
         // It says back what it hears, and once that ends a good deal more.
+        // What the phone wants stands in no order.
         let script = """
-            die unless "@ARGV" eq 'bridge through' && $said eq '{"computer":"studio","what":"files"}';
+            die unless "@ARGV" eq 'bridge through' && $said =~ /"computer":"studio"/ && $said =~ /"what":"files"/;
             print '1'; while (sysread(STDIN, my $heard, 65536)) { print $heard } print 'x' x 3_000_000;
             """
         let (listener, port) = try await serve(script, fixture)
