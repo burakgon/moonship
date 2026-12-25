@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -74,7 +75,7 @@ internal class SelectedDocument private constructor(
 }
 
 /** Keep incomplete files inside the private cache. A content URI is granted
- * only for a finished export, on an explicit Share or Open gesture. */
+ * only for a finished export, on an explicit Share, Open or Copy gesture. */
 internal class SharedDocument private constructor(val file: File, val mime: String) : Closeable {
     private var granted = false
     val size get() = file.length()
@@ -90,6 +91,13 @@ internal class SharedDocument private constructor(val file: File, val mime: Stri
         intent.clipData = ClipData.newRawUri(name, uri)
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         context.startActivity(Intent.createChooser(intent, null))
+        granted = true
+    }
+
+    /** On the clipboard as the file it is: only an app that pastes it may read it. Android 13 and later show what was copied by themselves. */
+    fun copy(context: Context) {
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".exports", file)
+        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newUri(context.contentResolver, name, uri))
         granted = true
     }
 

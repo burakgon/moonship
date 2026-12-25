@@ -48,6 +48,33 @@ pub fn write(path: &Path, width: usize, height: usize, bgrx: &[u8]) -> Result<()
     Ok(())
 }
 
+/// An image as `render` gives one, in the bytes of a PNG.
+pub fn encode(width: usize, height: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    if rgba.len() != width * height * 4 || rgba.is_empty() {
+        return Err("incomplete image".into());
+    }
+    let os = os()?;
+    let kind = cf::string("public.png")?;
+    // SAFETY: as in `write`; the data the image is written into is read
+    // within its length once that is done.
+    unsafe {
+        let space = Cf::take((os.cg.CGColorSpaceCreateWithName)(os.cg.kCGColorSpaceSRGB)).ok_or("no sRGB")?;
+        let provider = Cf::take((os.cg.CGDataProviderCreateWithData)(std::ptr::null_mut(), rgba.as_ptr().cast(), rgba.len(), std::ptr::null())).ok_or("cannot read the pixels")?;
+        let image = Cf::take((os.cg.CGImageCreate)(width, height, 8, 32, width * 4, space.as_ptr(), ALPHA_PREMULTIPLIED_LAST, provider.as_ptr(), std::ptr::null(), false, 0)).ok_or("cannot make the image")?;
+        let data = Cf::take((os.cf.CFDataCreateMutable)(std::ptr::null(), 0)).ok_or("cannot hold the image")?;
+        let destination = Cf::take((os.io.CGImageDestinationCreateWithData)(data.as_ptr(), kind.as_ptr(), 1, std::ptr::null())).ok_or("cannot write the image")?;
+        (os.io.CGImageDestinationAddImage)(destination.as_ptr(), image.as_ptr(), std::ptr::null());
+        if !(os.io.CGImageDestinationFinalize)(destination.as_ptr()) {
+            return Err("cannot write the image".into());
+        }
+        let (bytes, length) = ((os.cf.CFDataGetBytePtr)(data.as_ptr()), (os.cf.CFDataGetLength)(data.as_ptr()));
+        if bytes.is_null() || length <= 0 {
+            return Err("cannot write the image".into());
+        }
+        Ok(std::slice::from_raw_parts(bytes, length as usize).to_vec())
+    }
+}
+
 /// Writes an image held in `bytes`, of any kind ImageIO reads, as a PNG.
 pub fn convert(bytes: &[u8], path: &Path) -> Result<(), String> {
     let os = os()?;

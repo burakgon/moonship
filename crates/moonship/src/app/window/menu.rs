@@ -11,6 +11,9 @@ use crate::app::sidebar::{Action, Holds, Thing, Tab, documents::Action as Docume
 use crate::app::talk::Hit;
 use std::rc::Rc;
 
+/// The keys that copy, as a menu's line shows them.
+const COPY_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+C" } else { "⌘C" };
+
 /// The numbers of their items, beside the commands of the menu bar.
 const FIRST: isize = 1 << 18;
 const LAST: isize = (1 << 18) + 4095;
@@ -713,13 +716,19 @@ impl Viewer {
     /// What else can be done with the file in front, under its "…": find
     /// in it and go to a line, with their keys; a note and who changed the
     /// line; its views where the head has no room for them; its path and
-    /// reading it again; where else it shows.
-    pub(super) fn more_menu(&mut self, view: View, under: Rect) {
+    /// reading it again; where else it shows. A right click on a picture has
+    /// it at the pointer.
+    pub(super) fn more_menu(&mut self, view: View, under: Option<Rect>) {
         use crate::app::files::Item;
         let mut menu = Menu::new();
         let Some(file) = self.files.as_deref() else { return };
         let items = file.items();
         let of = |kinds: &'static [Item]| items.iter().filter(move |(_, item, _)| kinds.contains(item));
+        for &(title, item, _) in of(&[Item::CopyPicture]) {
+            menu.add(title, Offer::File(item));
+            menu.key(COPY_KEY);
+        }
+        menu.rule();
         for &(title, item, _) in of(&[Item::Find, Item::GoTo]) {
             match item {
                 Item::Find => menu.keyed(title, Offer::File(item), Command::Find),
@@ -759,7 +768,7 @@ impl Viewer {
             }
         }
         menu.end();
-        self.offer_at(view, menu, Some(under));
+        self.offer_at(view, menu, under);
     }
 
     /// What a control of the settings card chooses from.
@@ -1360,10 +1369,12 @@ impl Viewer {
                 }
             }
             Offer::File(item) => {
-                let did = self.files.as_deref_mut().map(|file| file.choose(view, item));
-                // The notes have a menu of their own, or go to an agent.
-                if let Some(crate::app::files::Outcome::Notes(press)) = did {
-                    self.notes_pressed(view, press);
+                use crate::app::files::Outcome;
+                match self.files.as_deref_mut().map(|file| file.choose(view, item)) {
+                    // The notes have a menu of their own, or go to an agent.
+                    Some(Outcome::Notes(press)) => self.notes_pressed(view, press),
+                    Some(Outcome::Picture(file)) => self.copy_picture(view, file),
+                    _ => {}
                 }
             }
             Offer::SearchHere(here) => {
@@ -1429,7 +1440,8 @@ impl Viewer {
                 let _ = self.requests.send((Request::Tab { id, at: 0 }, None));
             }
             Offer::Pick(id, key) => {
-                self.talks.picked(&self.connection, id, &key);
+                self.talks.picked(view, &self.connection, id, &key);
+                self.chat_wants(view);
                 view.request_frame();
             }
             Offer::Said(id, hit) => {

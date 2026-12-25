@@ -259,7 +259,7 @@ private struct ChatDrawingPage: View {
             ZStack {
                 Color.clear.contentShape(.rect).onTapGesture(perform: tapped)
                 if let picture {
-                    ChatZoom(image: picture, close: $close, tapped: tapped).id(ObjectIdentifier(picture))
+                    ChatZoom(image: picture, file: file, close: $close, tapped: tapped).id(ObjectIdentifier(picture))
                         .accessibilityElement().accessibilityLabel(Text(verbatim: one.name + ", " + one.text))
                         .accessibilityAddTraits(.isImage).accessibilityIdentifier("look-diagram")
                 }

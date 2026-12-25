@@ -147,6 +147,8 @@ pub enum Event {
     Left,
     /// The wheel or the trackpad scrolled.
     Scroll(Scroll),
+    /// Two fingers on the trackpad went apart or together, or tapped twice.
+    Pinch(Pinch),
     /// The window became the key window, or stopped being it.
     Focus(bool),
     /// Some of the window came to show on a screen, or none of it shows
@@ -248,6 +250,18 @@ pub struct Scroll {
     pub modifiers: usize,
 }
 
+/// Two fingers that ask to see something closer, or from further away.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pinch {
+    /// How many times as large what is under them gets, since the last of
+    /// these. None for two fingers that tapped twice: closer, or all of it
+    /// again.
+    pub by: Option<f64>,
+    /// Where, in pixels from the view's top left.
+    pub x: f64,
+    pub y: f64,
+}
+
 /// What the pointer looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pointer {
@@ -259,6 +273,9 @@ pub enum Pointer {
     ResizeDown,
     /// Over a link a click opens.
     Link,
+    /// Over what can be moved by dragging it; and while it is.
+    Grab,
+    Grabbing,
 }
 
 /// A menu of the menu bar: its title and its items.

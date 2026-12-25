@@ -190,6 +190,7 @@ methods! {
     fn scrolling_delta_x() -> f64 = Instance c"NSEvent" c"scrollingDeltaX";
     fn scrolling_delta_y() -> f64 = Instance c"NSEvent" c"scrollingDeltaY";
     fn has_precise_scrolling_deltas() -> bool = Instance c"NSEvent" c"hasPreciseScrollingDeltas";
+    fn magnification() -> f64 = Instance c"NSEvent" c"magnification";
     fn event_with_cg_event(event: *const c_void) -> Id = Class c"NSEvent" c"eventWithCGEvent:";
     fn convert_point_from_view(point: CGPoint, view: Id) -> CGPoint = Instance c"NSView" c"convertPoint:fromView:";
     fn convert_point_to_view(point: CGPoint, view: Id) -> CGPoint = Instance c"NSView" c"convertPoint:toView:";
@@ -208,6 +209,8 @@ methods! {
     fn column_resize_cursor() -> Id = Class c"NSCursor" c"columnResizeCursor";
     fn row_resize_cursor() -> Id = Class c"NSCursor" c"rowResizeCursor";
     fn pointing_hand_cursor() -> Id = Class c"NSCursor" c"pointingHandCursor";
+    fn open_hand_cursor() -> Id = Class c"NSCursor" c"openHandCursor";
+    fn closed_hand_cursor() -> Id = Class c"NSCursor" c"closedHandCursor";
     fn shared_workspace() -> Id = Class c"NSWorkspace" c"sharedWorkspace";
     fn open_url_in(url: Id) -> bool = Instance c"NSWorkspace" c"openURL:";
     fn select_file(path: Id, root: Id) -> bool = Instance c"NSWorkspace" c"selectFile:inFileViewerRootedAtPath:";
@@ -335,6 +338,8 @@ pub fn set_pointer(pointer: Pointer) {
             Pointer::ResizeAcross => column_resize_cursor(class),
             Pointer::ResizeDown => row_resize_cursor(class),
             Pointer::Link => pointing_hand_cursor(class),
+            Pointer::Grab => open_hand_cursor(class),
+            Pointer::Grabbing => closed_hand_cursor(class),
         };
         if !cursor.is_null() {
             set_cursor(cursor);
@@ -1726,6 +1731,19 @@ impl View {
         })
     }
 
+    /// Puts a picture on the pasteboard Copy uses, in the bytes of a PNG.
+    pub fn set_pasteboard_picture(self, png: &[u8]) -> Result<(), String> {
+        let (kind, data) = (cf::string("public.png")?, cf::data(png)?);
+        let pasteboard = self.pasteboard()?;
+        objc::autoreleasepool(|| {
+            // SAFETY: a live pasteboard and data.
+            unsafe {
+                clear_contents(pasteboard);
+                if set_data_for_type(pasteboard, data.as_id(), kind.as_id()) { Ok(()) } else { Err("the pasteboard refused the picture".into()) }
+            }
+        })
+    }
+
     /// The picture on the pasteboard Paste uses, written to a PNG file of
     /// its own in a private folder: a PNG as it is, a TIFF, as a screenshot
     /// to the clipboard may be, made a PNG. Its path; none without one.
@@ -1762,15 +1780,7 @@ impl View {
         if state_of(self.0).pasteboard_name.borrow().is_none() {
             return Err("no pasteboard of its own".into());
         }
-        let pasteboard = self.pasteboard()?;
-        let (kind, data) = (cf::string("public.png")?, cf::data(png)?);
-        objc::autoreleasepool(|| {
-            // SAFETY: a live pasteboard and data.
-            unsafe {
-                clear_contents(pasteboard);
-                if set_data_for_type(pasteboard, data.as_id(), kind.as_id()) { Ok(()) } else { Err("the pasteboard refused the picture".to_owned()) }
-            }
-        })?;
+        self.set_pasteboard_picture(png)?;
         // SAFETY: a live view, which implements the method.
         unsafe { paste_message(self.0, std::ptr::null_mut()) };
         Ok(())
@@ -2006,6 +2016,12 @@ impl View {
                 Ok(())
             })
         }
+    }
+
+    /// Hands the view two fingers on the trackpad: for tests. The window
+    /// server makes such an event out of a real one alone.
+    pub fn pinch(self, by: Option<f64>, x: f64, y: f64) {
+        deliver(self.0, Event::Pinch(Pinch { by, x, y }));
     }
 
     /// The global display point at which an event without a window has
@@ -2996,6 +3012,8 @@ callbacks! {
     fn mouse_moved(event: Id) = Instance c"NSResponder" c"mouseMoved:";
     fn mouse_exited(event: Id) = Instance c"NSResponder" c"mouseExited:";
     fn scroll_wheel(event: Id) = Instance c"NSResponder" c"scrollWheel:";
+    fn magnify(event: Id) = Instance c"NSResponder" c"magnifyWithEvent:";
+    fn smart_magnify(event: Id) = Instance c"NSResponder" c"smartMagnifyWithEvent:";
     fn paste(sender: Id) = Instance c"NSTextView" c"paste:";
     fn dragging_entered(sender: Id) -> usize = Protocol c"NSDraggingDestination" c"draggingEntered:";
     fn perform_drag_operation(sender: Id) -> bool = Protocol c"NSDraggingDestination" c"performDragOperation:";
@@ -3405,6 +3423,23 @@ extern "C" fn scroll_wheel(this: Id, _: Sel, event: Id) {
         }
     };
     deliver(this, Event::Scroll(scroll));
+}
+
+extern "C" fn magnify(this: Id, _: Sel, event: Id) {
+    // SAFETY: a live magnification event sent to a live view.
+    let by = 1. + unsafe { magnification(event) };
+    pinched(this, event, Some(by));
+}
+
+extern "C" fn smart_magnify(this: Id, _: Sel, event: Id) {
+    pinched(this, event, None);
+}
+
+fn pinched(this: Id, event: Id, by: Option<f64>) {
+    let scale = state_of(this).size.get().2;
+    // SAFETY: a live event of the trackpad sent to a live view.
+    let point = unsafe { convert_point_from_view(this, location_in_window(event), std::ptr::null_mut()) };
+    deliver(this, Event::Pinch(Pinch { by, x: point.x * scale, y: point.y * scale }));
 }
 
 extern "C" fn paste(this: Id, _: Sel, _: Id) {

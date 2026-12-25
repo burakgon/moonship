@@ -85,6 +85,7 @@ framework! {
         fn CFURLCreateFromFileSystemRepresentation(allocator: CFTypeRef, path: *const u8, length: CFIndex, directory: u8) -> CFTypeRef;
         fn CFDataGetTypeID() -> CFTypeID;
         fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, length: CFIndex) -> CFTypeRef;
+        fn CFDataCreateMutable(allocator: CFTypeRef, capacity: CFIndex) -> CFTypeRef;
         fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
         fn CFDataGetLength(data: CFTypeRef) -> CFIndex;
         fn CFNumberGetTypeID() -> CFTypeID;
@@ -235,6 +236,7 @@ framework! {
     pub struct ImageIO = c"/System/Library/Frameworks/ImageIO.framework/ImageIO";
     fn {
         fn CGImageDestinationCreateWithURL(url: CFTypeRef, kind: CFTypeRef, count: usize, options: CFTypeRef) -> CFTypeRef;
+        fn CGImageDestinationCreateWithData(data: CFTypeRef, kind: CFTypeRef, count: usize, options: CFTypeRef) -> CFTypeRef;
         fn CGImageDestinationAddImage(destination: CFTypeRef, image: CFTypeRef, properties: CFTypeRef);
         fn CGImageDestinationFinalize(destination: CFTypeRef) -> bool;
         fn CGImageSourceCreateWithURL(url: CFTypeRef, options: CFTypeRef) -> CFTypeRef;

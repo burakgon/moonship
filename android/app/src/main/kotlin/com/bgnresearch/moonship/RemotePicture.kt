@@ -14,20 +14,25 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.scale
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.kit.MenuRows
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Pan only as far as the scaled image extends. Anchor a pinch or double
- * tap at the point the user touched, including letterboxed images. */
+ * tap at the point the user touched, including letterboxed images. A finger held on it opens its [menu] there. */
 @Composable
-internal fun ZoomPicture(bitmap: Bitmap, label: String, modifier: Modifier = Modifier, identity: Any = bitmap) {
+internal fun ZoomPicture(bitmap: Bitmap, label: String, modifier: Modifier = Modifier, identity: Any = bitmap, menu: MenuRows.() -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    var held by remember(identity) { mutableStateOf<Offset?>(null) }
     val zoomIn = t(R.string.picture_zoom_in)
     val zoomOut = t(R.string.picture_zoom_out)
     BoxWithConstraints(modifier.clipToBounds()) {
@@ -55,7 +60,10 @@ internal fun ZoomPicture(bitmap: Bitmap, label: String, modifier: Modifier = Mod
                 )
             }
             .pointerInput(identity, extent) {
-                detectTapGestures(onDoubleTap = { zoom(it, Offset.Zero, if (scale == 1f) 2.5f else 1f / scale) })
+                detectTapGestures(onLongPress = { spot ->
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    held = spot
+                }, onDoubleTap = { zoom(it, Offset.Zero, if (scale == 1f) 2.5f else 1f / scale) })
             }
             .pointerInput(identity, extent) {
                 detectTransformGestures { center, move, factor, _ -> zoom(center, move, factor) }
@@ -66,5 +74,6 @@ internal fun ZoomPicture(bitmap: Bitmap, label: String, modifier: Modifier = Mod
                 translationX = pan.x
                 translationY = pan.y
             })
+        MenuAt(held, { held = null }, menu)
     }
 }

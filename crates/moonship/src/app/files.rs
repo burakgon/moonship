@@ -21,6 +21,7 @@ use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
     connection::{Connection, Retry},
+    lens::Zoom,
     menus::Command,
     question::{Question, Tone, Words},
     sidebar::{Rect, Stand},
@@ -83,6 +84,8 @@ enum Action {
     Fit,
     Prior,
     Following,
+    /// The picture itself, to paste elsewhere.
+    CopyPicture,
     CopyPath,
     Reveal,
     /// Opened in the editor used last, or the menu of the others.
@@ -145,6 +148,7 @@ enum Action {
 /// What the menu of "…" offers that the file does itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
+    CopyPicture,
     Reload,
     Preview,
     Source,
@@ -188,6 +192,8 @@ pub enum Outcome {
     Ask(String),
     /// The menu of "…", under it.
     Menu(Rect),
+    /// The picture in front goes to the clipboard, as its file has it.
+    Picture(Arc<Vec<u8>>),
     /// The file shown in Finder, by its path on this computer.
     Reveal(String),
     /// A link of its Markdown to the web or to mail.
@@ -438,6 +444,25 @@ impl Files {
         }
         let e = self.current()?;
         Some((e.field.selection().is_some_and(|(a, z)| a < z), self.table.is_none() && self.writing.is_none()))
+    }
+
+    /// Whether a right click at a pixel is on a picture that can be copied.
+    pub fn picture_at(&self, x: f64, y: f64) -> bool {
+        self.last_body.is_some_and(|body| body.contains(x, y))
+            && self.opening.is_none()
+            && self.dialog == Dialog::None
+            && self.editor.is_none()
+            && self.seen.as_ref().is_some_and(|seen| seen.file.is_some())
+    }
+
+    /// The picture in front, where the keys are its, larger or smaller: what
+    /// does so with the text elsewhere. Whether it was for a picture.
+    pub fn zoom_picture(&mut self, view: View, how: Zoom) -> bool {
+        let looks = !self.terminal_focus && !self.panel_focus && self.opening.is_none() && self.dialog == Dialog::None && self.editor.is_none();
+        let Some((body, seen)) = self.last_body.zip(self.seen.as_mut()).filter(|(_, seen)| looks && seen.picture().is_some()) else { return false };
+        seen.zoom(body, how);
+        view.request_frame();
+        true
     }
 
     /// Whether the head's notes are to be told again: at once after a
@@ -1432,6 +1457,9 @@ impl Files {
     pub fn items(&self) -> Vec<(&'static str, Item, bool)> {
         let text = self.editor.is_some() && self.outside.is_none();
         let mut items = Vec::new();
+        if self.editor.is_none() && self.seen.as_ref().is_some_and(|seen| seen.file.is_some()) {
+            items.push(("Copy Picture", Item::CopyPicture, false));
+        }
         if text || self.big().is_some() {
             items.extend([("Find…", Item::Find, false), ("Go to Line…", Item::GoTo, false)]);
         }
@@ -1470,6 +1498,7 @@ impl Files {
             return Outcome::Stay;
         }
         let action = match item {
+            Item::CopyPicture => Action::CopyPicture,
             Item::Reload => Action::Check,
             Item::Preview => Action::Preview,
             Item::Source => Action::Source,
@@ -1707,10 +1736,10 @@ impl Files {
                 let body = self.last_body.unwrap_or(body);
                 if let Some(seen) = &mut self.seen {
                     let how = match a {
-                        ZoomIn => seen::Zoom::In,
-                        ZoomOut => seen::Zoom::Out,
-                        _ if seen.zoomed() => seen::Zoom::Fit,
-                        _ => seen::Zoom::Actual,
+                        ZoomIn => Zoom::In,
+                        ZoomOut => Zoom::Out,
+                        _ if seen.zoomed() => Zoom::Whole,
+                        _ => Zoom::Actual,
                     };
                     seen.zoom(body, how);
                 }
@@ -1721,6 +1750,12 @@ impl Files {
                 }
             }
             Prior | Following => self.flip(view, a == Following),
+            CopyPicture => {
+                if let Some(file) = self.seen.as_ref().and_then(|seen| seen.file.clone()) {
+                    self.say("Copied");
+                    return Outcome::Picture(file);
+                }
+            }
             CopyPath => {
                 if let Some((_, full)) = self.places() {
                     let _ = view.set_pasteboard_text(&full);

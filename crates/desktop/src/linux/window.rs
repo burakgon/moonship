@@ -61,6 +61,10 @@ library!(c"libgtk-4.so.1",
     gtk_widget_add_tick_callback(widget:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr)->i32,data:Ptr,free:Ptr) -> u32;
     gtk_widget_get_clipboard(widget:Ptr) -> Ptr;
     gdk_clipboard_set_text(clipboard:Ptr,s:*const c_char);
+    gdk_clipboard_set_content(clipboard:Ptr,provider:Ptr) -> i32;
+    gdk_content_provider_new_for_bytes(mime:*const c_char,bytes:Ptr) -> Ptr;
+    g_bytes_new(data:*const u8,size:usize) -> Ptr;
+    g_bytes_unref(bytes:Ptr);
     gdk_clipboard_get_formats(clipboard:Ptr) -> Ptr;
     gdk_content_formats_get_mime_types(formats:Ptr,count:*mut usize) -> *const *const c_char;
     gdk_clipboard_read_text_async(clipboard:Ptr,cancel:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr),data:Ptr);
@@ -202,6 +206,8 @@ struct State {
     fullscreen: Cell<bool>,
     minimized: Cell<bool>,
     clipboard: RefCell<Option<String>>,
+    /// The picture on it in place of words, a PNG.
+    clipboard_picture: RefCell<Option<Vec<u8>>>,
     clipboard_waits: Cell<bool>,
     /// The questions the clipboard has not answered yet.
     asked: RefCell<Vec<usize>>,
@@ -218,6 +224,8 @@ struct State {
     titles: RefCell<HashMap<isize, String>>,
     tip: Tip,
     pointer: Cell<(f64, f64)>,
+    /// How far apart two fingers were last, to how they began.
+    apart: Cell<f64>,
     pressed: Cell<input::Buttons>,
     /// The press, or the button let go of, that GTK hands round now is told.
     told: Cell<bool>,
@@ -646,6 +654,7 @@ impl Window {
                 fullscreen: Cell::new(false),
                 minimized: Cell::new(false),
                 clipboard: RefCell::default(),
+                clipboard_picture: RefCell::default(),
                 clipboard_waits: Cell::default(),
                 asked: RefCell::default(),
                 pasting: Cell::default(),
@@ -658,6 +667,7 @@ impl Window {
                 titles: RefCell::default(),
                 tip: Tip::default(),
                 pointer: Cell::default(),
+                apart: Cell::new(1.),
                 pressed: Cell::default(),
                 told: Cell::new(false),
                 down: RefCell::default(),
@@ -1195,6 +1205,10 @@ impl View {
         })
         .map_or_else(closed, Ok)
     }
+    /// Hands the view two fingers on the trackpad: for tests.
+    pub fn pinch(self, by: Option<f64>, x: f64, y: f64) {
+        self.at(|_| emit(Event::Pinch(Pinch { by, x, y })));
+    }
     pub fn use_private_pasteboard(self, _: &str) -> Result<(), String> {
         self.at(|s| s.clipboard.replace(Some(String::new())));
         Ok(())
@@ -1235,6 +1249,7 @@ impl View {
         self.at(|active| {
             if let Some(private) = active.clipboard.borrow_mut().as_mut() {
                 *private = s.into();
+                active.clipboard_picture.take();
             } else {
                 unsafe {
                     gdk_clipboard_set_text(gtk_widget_get_clipboard(active.area), name(s).as_ptr());
@@ -1242,6 +1257,28 @@ impl View {
             }
         })
         .map_or_else(closed, Ok)
+    }
+    /// Puts a picture on the clipboard, in the bytes of a PNG: whoever asks
+    /// for one is given these.
+    pub fn set_pasteboard_picture(self, png: &[u8]) -> Result<(), String> {
+        self.at(|active| {
+            if let Some(private) = active.clipboard.borrow_mut().as_mut() {
+                private.clear();
+                active.clipboard_picture.replace(Some(png.to_vec()));
+                return Ok(());
+            }
+            // SAFETY: GLib copies the bytes; the provider holds them and the
+            // clipboard the provider, after both are let go of here.
+            unsafe {
+                let bytes = g_bytes_new(png.as_ptr(), png.len());
+                let provider = gdk_content_provider_new_for_bytes(c"image/png".as_ptr(), bytes);
+                g_bytes_unref(bytes);
+                let took = gdk_clipboard_set_content(gtk_widget_get_clipboard(active.area), provider) != 0;
+                g_object_unref(provider);
+                if took { Ok(()) } else { Err("the clipboard refused the picture".to_owned()) }
+            }
+        })
+        .unwrap_or_else(closed)
     }
     /// A delayed clipboard provider must never deliver text, or the
     /// keystrokes behind it, to a different terminal or computer.
@@ -1261,6 +1298,13 @@ impl View {
     }
     pub fn read_paste(self) {
         let Some((_here, s)) = self.enter() else { return };
+        let picture = s.clipboard_picture.borrow().clone();
+        if let Some(png) = picture {
+            if let Err(reason) = self.paste_picture(&png) {
+                eprintln!("moonship: {reason}");
+            }
+            return;
+        }
         let own = s.clipboard.borrow().clone();
         let private = own.is_some();
         if let Some(content) = own.filter(|_| !s.clipboard_waits.get()) {
@@ -1434,6 +1478,8 @@ pub fn set_pointer(pointer: Pointer) {
         Pointer::ResizeAcross => c"col-resize",
         Pointer::ResizeDown => c"row-resize",
         Pointer::Link => c"pointer",
+        Pointer::Grab => c"grab",
+        Pointer::Grabbing => c"grabbing",
     };
     unsafe {
         gtk_widget_set_cursor_from_name(s.area, cursor.as_ptr());

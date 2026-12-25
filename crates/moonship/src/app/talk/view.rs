@@ -324,7 +324,7 @@ pub struct Talk {
     /// The item the pointer is over, where it can be copied; and what was
     /// copied last, which says so for a moment.
     pub over: Option<String>,
-    copied: Option<(String, Instant)>,
+    pub(super) copied: Option<(String, Instant)>,
     /// The message Send Again was pressed on last, and when.
     pub(super) sent_again: Option<(String, Instant)>,
     pressed: Option<Hit>,
@@ -373,8 +373,11 @@ pub struct Talk {
     pub(super) looking: Option<super::looking::Which>,
     pub(super) look_hover: Option<super::looking::Spot>,
     pub(super) look_pressed: Option<super::looking::Spot>,
-    /// What was asked of it before its bytes were here, done as they come.
-    pub(super) look_asked: Option<&'static str>,
+    /// How close it is looked at, and where.
+    pub(super) look_lens: crate::app::lens::Lens,
+    /// What was asked of which picture before its bytes were here, done as
+    /// they come.
+    pub(super) look_asked: Option<(super::looking::Which, &'static str)>,
     pub(super) waker: desktop::window::Waker,
     /// The head, the rail, the strip and the card about the conversation.
     pub(super) reading: super::reading::Reading,
@@ -431,8 +434,9 @@ pub enum Want {
     Terminal(u32),
     Clipboard(String),
     /// A picture of the conversation, by its name, to be opened as the
-    /// system opens one.
+    /// system opens one; and one to be copied.
     Picture(String, std::sync::Arc<Vec<u8>>),
+    CopyPicture(std::sync::Arc<Vec<u8>>),
     /// What reading a conversation asks: a menu, a new name.
     Reading(super::reading::Read),
     /// A command of Moonship's the window does, typed in the chat of a
@@ -560,6 +564,7 @@ impl Talk {
             looking: None,
             look_hover: None,
             look_pressed: None,
+            look_lens: Default::default(),
             look_asked: None,
             reading: Default::default(),
             takeback: Default::default(),
@@ -1219,6 +1224,11 @@ impl Talk {
     /// Puts words into the clipboard; the button of `what` says so.
     fn copy(&mut self, what: String, text: String) {
         self.wants.push(Want::Clipboard(text));
+        self.has_copied(what);
+    }
+
+    /// The button of `what` says for a moment that it copied.
+    pub(super) fn has_copied(&mut self, what: String) {
         self.copied = Some((what, Instant::now()));
         self.waker.wake_after(COPIED + std::time::Duration::from_millis(5));
     }
@@ -1570,6 +1580,10 @@ impl Talk {
         self.foot = None;
         self.turns = false;
         self.pictures.begin();
+        // One to copy or to open is fetched wherever the chat stands.
+        if self.look_asked.is_some() {
+            self.look_came();
+        }
         self.plans.begin();
         p.fill(frame.room, 0., tint(t.background, 0xff));
         if self.marking.is_some() || self.looks() {

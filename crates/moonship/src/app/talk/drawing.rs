@@ -215,8 +215,13 @@ impl One {
     /// Draws it over a rectangle: as it was painted last, until it is
     /// painted so large and in its last colors.
     pub fn paint(&self, p: &mut Paint<'_, '_>, r: Rect) {
+        self.paint_from(p, r, r.width);
+    }
+
+    /// Draws it over a rectangle from a picture of it `wide` pixels wide.
+    fn paint_from(&self, p: &mut Paint<'_, '_>, r: Rect, wide: i32) {
         let Some(list) = self.list() else { return };
-        let width = list.wide(r.width.into());
+        let width = list.wide(wide.into());
         let mut painted = self.painted.borrow_mut();
         let fits = |one: &Painted| Arc::ptr_eq(&one.of, &list) && one.width.abs_diff(width) <= 1;
         if !painted.iter().any(fits) {
@@ -265,14 +270,15 @@ impl One {
     }
 
     /// Draws it alone, large, over a rectangle as wide for its height as
-    /// `large` says.
-    pub fn paint_large(&self, p: &mut Paint<'_, '_>, t: &Theme, waker: &Waker, r: Rect) {
+    /// `large` says, from a picture of it `wide` pixels wide.
+    pub fn paint_large(&self, p: &mut Paint<'_, '_>, t: &Theme, waker: &Waker, r: Rect, wide: i32) {
         self.ask(waker, t, POINTS, f64::INFINITY, p.scale);
         let Some(list) = self.list() else { return };
         let paper = self.colors.get().map_or(t.background, |colors| colors.paper);
         p.fill(r, super::feed::THUMB_RADIUS, tint(paper, 0xff));
-        let around = (AROUND * f64::from(r.width) / (list.width + 2. * AROUND)).round() as i32;
-        self.paint(p, Rect { x: r.x + around, y: r.y + around, width: r.width - 2 * around, height: r.height - 2 * around });
+        let inside = |whole: i32| whole - 2 * (AROUND * f64::from(whole) / (list.width + 2. * AROUND)).round() as i32;
+        let around = (r.width - inside(r.width)) / 2;
+        self.paint_from(p, Rect { x: r.x + around, y: r.y + around, width: r.width - 2 * around, height: r.height - 2 * around }, inside(wide));
     }
 
     /// Has a picture of it made for the system to open, as `file` gives it

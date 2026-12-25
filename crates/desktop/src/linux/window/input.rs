@@ -52,6 +52,8 @@ library!(c"libgtk-4.so.1",
     gtk_event_controller_scroll_new(flags:u32) -> Ptr;
     gtk_event_controller_scroll_get_unit(controller:Ptr) -> i32;
     gtk_gesture_click_new() -> Ptr;
+    gtk_gesture_zoom_new() -> Ptr;
+    gtk_gesture_get_bounding_box_center(gesture:Ptr,x:*mut f64,y:*mut f64) -> i32;
     gtk_gesture_single_set_button(gesture:Ptr,button:u32);
     gtk_gesture_single_get_current_button(gesture:Ptr) -> u32;
     gtk_gesture_set_state(gesture:Ptr,state:i32) -> i32;
@@ -137,6 +139,10 @@ pub(super) unsafe fn install(s: &State) {
         let wheel = gtk_event_controller_scroll_new(3);
         connect(wheel, c"scroll", scroll as *const ());
         gtk_widget_add_controller(s.area, wheel);
+        let fingers = gtk_gesture_zoom_new();
+        connect(fingers, c"begin", pinch_begins as *const ());
+        connect(fingers, c"scale-changed", pinch as *const ());
+        gtk_widget_add_controller(s.area, fingers);
         // Files before words: who offers files offers their paths as words
         // too, and a target for each would take the words.
         let target = gtk_drop_target_new(0, 1);
@@ -1521,6 +1527,22 @@ extern "C" fn scroll(g: Ptr, dx: f64, dy: f64, window: Ptr) -> i32 {
         modifiers: mask_mods | sides,
     }));
     1
+}
+extern "C" fn pinch_begins(_: Ptr, _: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    state().apart.set(1.);
+}
+/// GTK says how far apart the fingers are to how they began.
+extern "C" fn pinch(g: Ptr, apart: f64, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    let s = state();
+    if !apart.is_finite() || apart <= 0. {
+        return;
+    }
+    let by = Some(apart / s.apart.replace(apart));
+    let (mut x, mut y, scale) = (0., 0., here().size().2);
+    let (x, y) = if unsafe { gtk_gesture_get_bounding_box_center(g, &raw mut x, &raw mut y) } != 0 { (x * scale, y * scale) } else { s.pointer.get() };
+    emit(Event::Pinch(Pinch { by, x, y }));
 }
 extern "C" fn dropped(_: Ptr, value: *const Value, x: f64, y: f64, window: Ptr) -> i32 {
     let Some(_here) = Here::of(window) else { return 0 };

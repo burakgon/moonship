@@ -129,6 +129,72 @@ fn a_chat_zoomed_out_of_a_split_has_its_head_under_the_line_that_leads_back() {
     assert!(!scene.contains("\nzoomed ") && scene.contains(&format!("\nheader {id} ")), "{scene}");
 }
 
+/// Two fingers, the wheel, a double click and the keys bring a large picture
+/// closer where the pointer is, dragging moves it, and it is copied as a
+/// picture: by its keys, its button, a right click, and one on its tile.
+#[test]
+fn a_large_picture_comes_closer_moves_and_is_copied() {
+    let host = Client::new();
+    play(&host, &format!(
+        "{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{}",
+        format_args!(r#"{{"after":0,"set":[{{"id":"u1","kind":"user","text":"Look at it","files":[],"state":"sent"}},{{"id":"t1","kind":"turn","began":-70000}},{}]}}"#,
+            looked("one", "/tmp/Orbit/shots/first run.png", &[(800, 500), (600, 400)]))
+    ));
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-picture one/0 ");
+    app.click("talk-picture one/0");
+    see(&mut app, "\ntalk-look one/0 ");
+    let look = |app: &mut App| rect_of(&app.scene(), "talk-look one/0 ");
+    let whole @ [x, y, w, h] = look(&mut app);
+    // What the fingers are over stays under them.
+    let (px, py) = (x + w * 5 / 8, y + h * 3 / 8);
+    app.ask(&format!("pinch {px} {py} 4"));
+    see(&mut app, "\ntalk-look-closer ");
+    let [x2, y2, w2, h2] = look(&mut app);
+    assert!((w2 - 4 * w).abs() <= 4 && (h2 - 4 * h).abs() <= 4, "{}", app.scene());
+    assert!((px - x2 - w2 * 5 / 8).abs() <= 4 && (py - y2 - h2 * 3 / 8).abs() <= 4, "{}", app.scene());
+    // Dragged it goes along, and letting go closes nothing.
+    let mouse = |app: &mut App, kind: &str, x: i32, y: i32, clicks: u8| app.ask(&format!("mouse {kind} 0 {x} {y} {clicks}"));
+    mouse(&mut app, "down", px, py, 1);
+    mouse(&mut app, "drag", px + 60, py + 30, 1);
+    mouse(&mut app, "up", px + 60, py + 30, 1);
+    assert_eq!(look(&mut app), [x2 + 60, y2 + 30, w2, h2]);
+    // A wheel, the keys that make the text larger, and all of it again.
+    app.ask(&format!("wheel {px} {py} 1"));
+    let nearer = look(&mut app)[2];
+    assert!(nearer > w2, "{}", app.scene());
+    app.ask("smaller");
+    assert!(look(&mut app)[2] < nearer, "{}", app.scene());
+    app.ask("actual-size");
+    assert!(look(&mut app) == whole && !app.scene().contains("\ntalk-look-closer "), "{}", app.scene());
+    for closer in [true, false] {
+        for (kind, clicks) in [("down", 1), ("up", 1), ("down", 2), ("up", 2)] {
+            mouse(&mut app, kind, px, py, clicks);
+        }
+        assert_eq!(look(&mut app) != whole, closer, "{}", app.scene());
+    }
+    // Another begins whole.
+    app.ask(&format!("pinch {px} {py} tap"));
+    app.click("talk-look-button after");
+    see(&mut app, "\ntalk-look one/1 ");
+    assert!(!app.scene().contains("\ntalk-look-closer "), "{}", app.scene());
+    // Copied by its keys or from its menu, it is pasted as a picture.
+    app.ask("copy");
+    see(&mut app, "\ntalk-look-copied");
+    app.ask(&format!("mouse down 1 {px} {py}"));
+    assert_eq!(app.menu(), ["Copy", "Open", "Mark Up"]);
+    app.choose("Copy");
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !app.scene().contains("\ntalk-look "));
+    app.ask("paste-copied");
+    see(&mut app, "\ntalk-dock mark-up-0 ");
+    // And so is one from its tile, large or not.
+    assert!(app.menu_of("talk-picture one/0").contains(&"Copy Picture".to_owned()), "{}", app.scene());
+    app.choose("Copy Picture");
+    app.ask("paste-copied");
+    see(&mut app, "\ntalk-dock mark-up-1 ");
+}
+
 /// A picture large in a Pane of a split has a head of its own on the Pane's
 /// line, whose cross closes the picture and not the Pane; what has no room
 /// there is under its "…".
@@ -169,7 +235,7 @@ fn a_large_picture_in_a_split_has_its_own_head_and_its_cross_keeps_the_pane() {
     app.click("talk-picture one/0");
     see(&mut app, "\ntalk-look-button more ");
     assert!(!app.scene().contains("\ntalk-look-button mark-up "), "{}", app.scene());
-    assert_eq!(app.menu_from("talk-look-button more"), ["Open", "Mark Up"]);
+    assert_eq!(app.menu_from("talk-look-button more"), ["Copy", "Open", "Mark Up"]);
     app.choose("Mark Up");
     // At once, or as soon as the picture has come.
     until(|| !app.scene().contains("\ntalk-look "));
@@ -4439,8 +4505,8 @@ fn what_an_agent_looked_at_is_under_its_step_and_large_on_a_press() {
     until(|| !app.scene().contains("\ntalk-look "));
     app.click(last.rsplit_once(' ').unwrap().0.split(' ').take(2).collect::<Vec<_>>().join(" ").as_str());
     see(&mut app, &format!("\ntalk-look many/{} ", many - 1));
-    // Beside the buttons over it: Open is the first of them.
-    let [x, y, ..] = rect_of(&app.scene(), "talk-look-button open ");
+    // Beside the buttons over it: Copy is the first of them.
+    let [x, y, ..] = rect_of(&app.scene(), "talk-look-button copy ");
     app.ask(&format!("mouse down 0 {} {}", x - 60, y + 10));
     app.ask(&format!("mouse up 0 {} {}", x - 60, y + 10));
     until(|| !app.scene().contains("\ntalk-look "));

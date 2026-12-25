@@ -424,7 +424,7 @@ internal fun drawingKind(kind: String?): Int = when (kind) {
 /** How much of the words' colour the card of what is drawn, or of code, has. */
 internal const val CARD = .06f
 
-/** A diagram large, over the app, on a card in the colours it has in its chat: closer with two fingers or two taps, down to close, Share. */
+/** A diagram large, over the app, on a card in the colours it has in its chat: closer with two fingers or two taps, down to close, Copy and Share. */
 @Composable
 internal fun ChatDrawingLook(one: ChatDrawing, close: () -> Unit) {
     val context = LocalContext.current
@@ -450,6 +450,6 @@ internal fun ChatDrawingLook(one: ChatDrawing, close: () -> Unit) {
     var bars by remember { mutableStateOf(true) }
     var closer by remember { mutableStateOf(false) }
     LookFrame(closer, close, bar = { if (bars) LookBar(name, null, file, close) }) {
-        LookZoom(picture, "$name, ${one.text}", "look-diagram", closer = { closer = it }, tapped = { bars = !bars })
+        LookZoom(picture, "$name, ${one.text}", "look-diagram", file, closer = { closer = it }, tapped = { bars = !bars })
     }
 }

@@ -1,6 +1,7 @@
 //! A picture of the conversation, large, in the chat's place, under the
 //! head every page has: the one pressed, and those before and after it a
-//! key away. A diagram too, alone.
+//! key away. A diagram too, alone. It is looked at through a lens (`lens`),
+//! which brings it closer, and it is copied as a picture.
 
 use super::drawing::{self, One};
 use super::feed::{self, Picture};
@@ -10,6 +11,7 @@ use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
+    lens::{self, Lens, Sight, Zoom},
     page::{self, Bit, Button, Head, HeadLaid, Lit, Part},
     renderer::{Align, Mark},
     sidebar::Rect,
@@ -26,9 +28,12 @@ const LEFT: u16 = 0x7b;
 const RIGHT: u16 = 0x7c;
 /// Between its head and the picture.
 const UNDER_HEAD: f64 = 12.;
-/// What its head offers, the first of them the first under "…" where there
-/// is no room: the system's own viewer, and a copy marked up for the field.
-const OFFERS: [(&str, &str, &str); 2] = [("open", "Open", "look:open"), ("mark-up", "Mark Up", "look:mark")];
+/// What its head and a right click on it offer, the first of them the first
+/// under "…" where there is no room: the picture on the clipboard, the
+/// system's own viewer, and a copy marked up for the field.
+const OFFERS: [(&str, &str, &str); 3] = [("copy", "Copy", COPY), ("open", "Open", "look:open"), ("mark-up", "Mark Up", "look:mark")];
+const COPY: &str = "look:copy";
+const COPY_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+C" } else { "⌘C" };
 /// A pane narrower than this has the arrows below the picture, not beside it.
 const NARROW: f64 = 560.;
 
@@ -56,15 +61,32 @@ struct Places {
     head: HeadLaid,
     before: Option<Rect>,
     after: Option<Rect>,
-    picture: Rect,
+    /// The picture whole, and what there is to look at.
+    whole: Rect,
+    sight: Sight,
+}
+
+/// How its head is: how close it is looked at, where it is not whole, and
+/// whether it was just copied.
+#[derive(Clone, Copy, Default)]
+struct Shows {
+    closer: Option<f64>,
+    copied: bool,
 }
 
 /// Its head: the picture's name, how large it is and which it is of them.
-fn with_head<R>(one: &Picture, at: usize, count: usize, then: impl FnOnce(&Head<'_>) -> R) -> R {
-    let (sizes, of) = (format!("{} × {}", one.width, one.height), format!("{} of {count}", at + 1));
+fn with_head<R>(one: &Picture, at: usize, count: usize, shows: Shows, then: impl FnOnce(&Head<'_>) -> R) -> R {
+    let closer = shows.closer.map_or(String::new(), |scale| format!(" · {}%", (scale * 100.).round()));
+    let (sizes, of) = (format!("{} × {}{closer}", one.width, one.height), format!("{} of {count}", at + 1));
     let state = [Bit::new(&of), Bit::new(&sizes).tail()];
-    let plain = OFFERS.map(|(_, words, _)| Button::words(words));
+    let copy = if shows.copied { Button::icon(Icon::Check, "Copied") } else { Button { key: COPY_KEY, ..Button::icon(Icon::Copy, "Copy") } };
+    let plain = OFFERS.map(|(_, words, key)| if key == COPY { copy } else { Button::words(words) });
     then(&Head { name: &one.name, state: if count > 1 { &state } else { &state[1..] }, plain: &plain, close: true, ..Head::default() })
+}
+
+/// The key that copies picture `n` of item `id`, for a menu over its tile.
+pub fn copy_of(id: &str, n: usize) -> String {
+    format!("{COPY}:{n}:{id}")
 }
 
 /// Whether a key pastes: Control and V, which no menu has on Linux.
@@ -72,9 +94,9 @@ fn pastes(key: &Key) -> bool {
     cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0 && key.base.eq_ignore_ascii_case("v")
 }
 
-fn places(frame: &Frame, one: &Picture, at: usize, count: usize) -> Places {
+fn places(frame: &Frame, one: &Picture, at: usize, count: usize, shows: Shows) -> Places {
     let (area, px) = (frame.area, |v: f64| (v * frame.scale).round() as i32);
-    let head = with_head(one, at, count, |head| page::head_at(Rect { height: px(head.high()), ..area }, head, frame.scale));
+    let head = with_head(one, at, count, shows, |head| page::head_at(Rect { height: px(head.high()), ..area }, head, frame.scale));
     let top = head.rect.y + head.rect.height + px(UNDER_HEAD);
     let narrow = area.width < px(NARROW);
     let (side, foot) = match (count > 1, narrow) {
@@ -87,7 +109,12 @@ fn places(frame: &Frame, one: &Picture, at: usize, count: usize) -> Places {
     // As large as goes, and no larger than a point for each of its pixels.
     let by = (f64::from(canvas.width) / one.width).min(f64::from(canvas.height) / one.height).min(frame.scale);
     let (width, height) = ((one.width * by).round().max(1.) as i32, (one.height * by).round().max(1.) as i32);
-    let picture = Rect { x: canvas.x + (canvas.width - width) / 2, y: canvas.y + (canvas.height - height) / 2, width, height };
+    let whole = Rect { x: canvas.x + (canvas.width - width) / 2, y: canvas.y + (canvas.height - height) / 2, width, height };
+    // Closer it has all there is under the head.
+    let under = head.rect.y + head.rect.height;
+    let view = Rect { y: under, height: (area.y + area.height - under).max(1), ..area };
+    let half = |start: i32, size: i32| f64::from(start) + f64::from(size) / 2.;
+    let sight = Sight { view, middle: (half(canvas.x, canvas.width), half(canvas.y, canvas.height)), size: (one.width, one.height), whole: by, least: by };
     let middle = area.x + area.width / 2;
     let (before, after, y) = if narrow {
         (middle - px(44.), middle + px(4.), canvas.y + canvas.height + px(8.))
@@ -95,7 +122,13 @@ fn places(frame: &Frame, one: &Picture, at: usize, count: usize) -> Places {
         (area.x + px(8.), area.x + area.width - px(48.), canvas.y + (canvas.height - px(40.)) / 2)
     };
     let arrow = |x: i32| Rect { x, y, width: px(40.), height: px(40.) };
-    Places { head, before: (at > 0).then(|| arrow(before)), after: (at + 1 < count).then(|| arrow(after)), picture }
+    Places { head, before: (at > 0).then(|| arrow(before)), after: (at + 1 < count).then(|| arrow(after)), whole, sight }
+}
+
+/// The part of a rectangle that is in another.
+fn within(r: Rect, of: Rect) -> Rect {
+    let (x, y) = (r.x.max(of.x), r.y.max(of.y));
+    Rect { x, y, width: ((r.x + r.width).min(of.x + of.width) - x).max(0), height: ((r.y + r.height).min(of.y + of.height) - y).max(0) }
 }
 
 impl Talk {
@@ -111,7 +144,7 @@ impl Talk {
 
     pub(super) fn show_large(&mut self, which: Which) {
         self.looking = Some(which);
-        (self.look_hover, self.look_asked) = (None, None);
+        (self.look_hover, self.look_asked, self.look_lens) = (None, None, Lens::default());
     }
 
     /// Whether a picture is shown large; not once its item is gone.
@@ -120,9 +153,22 @@ impl Talk {
             self.looking = None;
         }
         if self.looking.is_none() {
-            self.look_asked = None;
+            // Closed, it is only copied still.
+            self.look_asked.take_if(|(_, key)| *key != COPY);
         }
         self.looking.is_some()
+    }
+
+    /// How its head is now.
+    fn look_shows(&self) -> Shows {
+        Shows { closer: self.look_lens.chosen(), copied: self.copied.as_ref().is_some_and(|(what, _)| what == COPY) }
+    }
+
+    /// Where its parts are, and where the picture is through the lens.
+    fn look_places(&self, frame: &Frame, one: &Picture, at: usize, count: usize) -> (Places, Rect) {
+        let places = places(frame, one, at, count, self.look_shows());
+        let picture = if self.look_lens.sized() { self.look_lens.place(&places.sight) } else { places.whole };
+        (places, picture)
     }
 
     /// The picture shown large, which of them it is, and how many there are.
@@ -152,20 +198,20 @@ impl Talk {
 
     fn spot(&self, frame: &Frame, x: f64, y: f64) -> Option<Spot> {
         let (one, at, count) = self.looked()?;
-        let places = places(frame, &one, at, count);
+        let (places, picture) = self.look_places(frame, &one, at, count);
         let on = |r: Option<Rect>| r.is_some_and(|r| r.contains(x, y));
         Some(match () {
             () if places.head.rect.contains(x, y) => places.head.spots.at(x as i32, y as i32).map_or(Spot::Beside, Spot::Head),
             () if on(places.before) => Spot::Before,
             () if on(places.after) => Spot::After,
-            () if on(Some(places.picture)) => Spot::Picture,
+            () if on(Some(picture)) => Spot::Picture,
             () => Spot::Beside,
         })
     }
 
     /// Whether the button of its head at a pixel is not on the screen yet.
     fn head_unseen(&self, frame: &Frame, x: f64, y: f64) -> bool {
-        self.looked().is_some_and(|(one, at, count)| places(frame, &one, at, count).head.unseen(x, y))
+        self.looked().is_some_and(|(one, at, count)| self.look_places(frame, &one, at, count).0.head.unseen(x, y))
     }
 
     /// A picture marked up, or one shown large, takes an event. Whether one
@@ -175,15 +221,28 @@ impl Talk {
         self.marking.is_some() && self.mark_input(view, frame, event) || self.looks() && self.look_input(view, frame, event)
     }
 
+    /// Has the lens over it do something. What it answers.
+    fn look_through<T>(&mut self, frame: &Frame, then: impl FnOnce(&mut Lens, &Sight) -> T) -> Option<T> {
+        let (one, at, count) = self.looked()?;
+        let sight = self.look_places(frame, &one, at, count).0.sight;
+        Some(then(&mut self.look_lens, &sight))
+    }
+
     /// What the person does while one is shown large: whether it was for
     /// the picture.
     fn look_input(&mut self, view: View, frame: &Frame, event: &Event) -> bool {
-        match event {
+        let moves = self.look_through(frame, |lens, sight| lens.sized() && lens.moves(sight)) == Some(true);
+        let by_control = if cfg!(target_os = "linux") { super::of_the_menu(event).filter(|event| *event == Event::Copy) } else { None };
+        match by_control.as_ref().unwrap_or(event) {
             Event::Mouse(m) => {
                 let spot = self.spot(frame, m.x, m.y);
                 match m.kind {
                     MouseKind::Moved => {
-                        desktop::window::set_pointer(if matches!(spot, Some(Spot::Picture | Spot::Beside) | None) { Pointer::Arrow } else { Pointer::Link });
+                        desktop::window::set_pointer(match spot {
+                            Some(Spot::Picture | Spot::Beside) if moves => Pointer::Grab,
+                            Some(Spot::Picture | Spot::Beside) | None => Pointer::Arrow,
+                            _ => Pointer::Link,
+                        });
                         if self.look_hover == spot {
                             return true;
                         }
@@ -191,9 +250,36 @@ impl Talk {
                         view.tool_tip(self.look_tip(frame, m.x, m.y).as_deref());
                     }
                     MouseKind::Down if self.head_unseen(frame, m.x, m.y) => {}
-                    MouseKind::Down if m.button == 0 => self.look_pressed = spot,
+                    // What its head offers, at the pointer.
+                    MouseKind::Down if m.second() => {
+                        if matches!(spot, Some(Spot::Picture | Spot::Beside)) {
+                            self.look_menu(None, |_| true);
+                        }
+                    }
+                    MouseKind::Down if m.button == 0 => {
+                        self.look_pressed = spot;
+                        if matches!(spot, Some(Spot::Picture | Spot::Beside)) {
+                            self.look_through(frame, |lens, sight| {
+                                if m.clicks == 2 && spot == Some(Spot::Picture) {
+                                    lens.toggle(sight, (m.x, m.y));
+                                }
+                                lens.hold(sight, m.x, m.y);
+                            });
+                        }
+                    }
+                    MouseKind::Dragged if moves => {
+                        if self.look_through(frame, |lens, sight| lens.drag(sight, m.x, m.y)) != Some(true) {
+                            return true;
+                        }
+                        desktop::window::set_pointer(Pointer::Grabbing);
+                    }
                     MouseKind::Up if m.button == 0 => {
                         let pressed = self.look_pressed.take();
+                        // Moved, it is no press beside it.
+                        if self.look_lens.release() {
+                            desktop::window::set_pointer(Pointer::Grab);
+                            return true;
+                        }
                         match spot.filter(|_| pressed == spot) {
                             Some(Spot::Head(Part::Close) | Spot::Beside) => self.looking = None,
                             Some(Spot::Head(Part::Plain(n))) => self.look_offer(OFFERS[n].2),
@@ -216,7 +302,19 @@ impl Talk {
                 _ => return true,
             },
             Event::Text(text) if text == " " => self.looking = None,
-            Event::Key(_) | Event::Scroll(_) | Event::Copy => return true,
+            Event::Scroll(s) => {
+                if self.look_through(frame, |lens, sight| lens.scroll(sight, s, frame.scale)) != Some(true) {
+                    return true;
+                }
+            }
+            Event::Pinch(p) => {
+                self.look_through(frame, |lens, sight| lens.pinch(sight, p));
+            }
+            Event::Command(n) if let Some(how) = Zoom::asked(*n) => {
+                self.look_through(frame, |lens, sight| lens.step(sight, how));
+            }
+            Event::Copy => self.look_offer(COPY),
+            Event::Key(_) => return true,
             Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Drop { .. } => return self.write_on(view),
             _ => return false,
         }
@@ -235,40 +333,59 @@ impl Talk {
     /// What the part of the head under the pointer says of itself.
     fn look_tip(&self, frame: &Frame, x: f64, y: f64) -> Option<String> {
         let (one, at, count) = self.looked()?;
-        page::head_tip(&places(frame, &one, at, count).head, x as i32, y as i32)
+        page::head_tip(&self.look_places(frame, &one, at, count).0.head, x as i32, y as i32)
     }
 
     /// What has no room in the head, under its "…".
     fn look_more(&mut self, frame: &Frame) {
         let Some((one, at, count)) = self.looked() else { return };
-        let head = places(frame, &one, at, count).head;
-        let lines = OFFERS.iter().enumerate().filter(|(n, _)| head.folded.contains(&Part::Plain(*n)));
-        let lines = lines.map(|(_, (_, words, key))| ((*words).to_owned(), false, (*key).to_owned())).collect();
-        self.wants.push(Want::Pick(self.terminal, lines, head.spots.rect(Part::More)));
+        let head = self.look_places(frame, &one, at, count).0.head;
+        self.look_menu(head.spots.rect(Part::More), |n| head.folded.contains(&Part::Plain(n)));
     }
 
-    /// Does what the head or its "…" offers, by its key: has the system
-    /// open the picture, or marks a copy of it up for the field. One still
-    /// on its way does it as it comes.
+    /// A menu of what can be done with it, under a place or at the pointer.
+    fn look_menu(&mut self, under: Option<Rect>, has: impl Fn(usize) -> bool) {
+        let lines = OFFERS.iter().enumerate().filter(|(n, _)| has(*n));
+        let lines = lines.map(|(_, (_, words, key))| ((*words).to_owned(), false, (*key).to_owned())).collect();
+        self.wants.push(Want::Pick(self.terminal, lines, under));
+    }
+
+    /// Does what its head or a menu offers, by its key: puts the picture on
+    /// the clipboard, has the system open it, or marks a copy of it up for
+    /// the field. One still on its way does it as it comes. A tile's key
+    /// (`copy_of`) names the picture, which is not shown large for it.
     pub(super) fn look_offer(&mut self, key: &str) {
-        let Some((.., key)) = OFFERS.iter().find(|(.., of)| *of == key) else { return };
-        self.look_asked = Some(key);
-        if let Some(Which::Drawing(_, one)) = &self.looking {
+        let named = key.strip_prefix(COPY).and_then(|rest| rest.strip_prefix(':')?.split_once(':')).and_then(|(n, id)| Some(Which::Picture(id.to_owned(), n.parse().ok()?)));
+        let Some((.., key)) = OFFERS.iter().find(|(.., of)| *of == key || named.is_some() && *of == COPY) else { return };
+        let Some(which) = named.or_else(|| self.looking.clone()) else { return };
+        if let Which::Drawing(_, one) = &which {
             one.make_file();
         }
+        self.look_asked = Some((which, key));
         self.look_came();
     }
 
-    /// Does what was asked of the picture shown large, once it is here.
+    /// Does what was asked of a picture, once it is here.
     pub(super) fn look_came(&mut self) {
-        let Some(key) = self.look_asked else { return };
-        let Some((one, ..)) = self.looked() else { return };
-        let bytes = match &self.looking {
-            Some(Which::Drawing(_, one)) => one.file(),
-            _ => self.pictures.bytes(&one.id, one.n),
+        let Some((which, key)) = self.look_asked.clone() else { return };
+        let bytes = match &which {
+            Which::Drawing(_, one) => one.file(),
+            Which::Picture(id, n) => {
+                // What is nowhere any more never comes.
+                if self.pictures.gone(id, *n) {
+                    self.look_asked = None;
+                }
+                self.pictures.bytes(id, *n)
+            }
         };
         let Some(bytes) = bytes else { return };
         self.look_asked = None;
+        if key == COPY {
+            self.wants.push(Want::CopyPicture(bytes));
+            self.has_copied(COPY.to_owned());
+            return;
+        }
+        let Some((one, ..)) = self.looked() else { return };
         if key == "look:mark" {
             self.looking = None;
             self.mark_up_bytes(one.name, bytes);
@@ -279,16 +396,29 @@ impl Talk {
 
     pub fn paint_look(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) {
         let Some((one, at, count)) = self.looked() else { return };
-        let (c, places, px) = (&t.chrome, places(frame, &one, at, count), |v: f64| (v * frame.scale).round() as i32);
+        let ((places, r), px) = (self.look_places(frame, &one, at, count), |v: f64| (v * frame.scale).round() as i32);
+        let c = &t.chrome;
         let source = Source::Item(one.id.clone(), one.n);
-        let r = places.picture;
-        let (width, height) = (r.width.max(0) as usize, r.height.max(0) as usize);
+        let (width, height) = (places.whole.width.max(0) as usize, places.whole.height.max(0) as usize);
         let drawing = if let Some(Which::Drawing(_, one)) = &self.looking { Some(one.clone()) } else { None };
+        let closer = self.look_lens.sized();
+        // Closer, what is past the page is not drawn.
+        if closer {
+            p.marks.push(Mark::Clip(Some(places.sight.view)));
+        }
+        let made = lens::made((one.width, one.height), r.width.into());
         if let Some(one) = &drawing {
             feed::edge(p, r, c.label);
-            one.paint_large(p, t, &self.waker, r);
+            one.paint_large(p, t, &self.waker, r, if closer { made.0 as i32 } else { r.width });
         }
-        let shown = if drawing.is_some() { None } else { self.pictures.want(&self.waker, &source, width, height, feed::THUMB_RADIUS * frame.scale) };
+        let shown = if drawing.is_some() {
+            None
+        } else {
+            // As it was whole, until it is there with more of its own pixels.
+            let whole = self.pictures.want(&self.waker, &source, width, height, feed::THUMB_RADIUS * frame.scale);
+            let sharp = if closer { self.pictures.want(&self.waker, &source, made.0, made.1, 0.) } else { None };
+            sharp.or(whole)
+        };
         match shown {
             None if drawing.is_some() => {}
             Some(key) => {
@@ -296,7 +426,7 @@ impl Talk {
                 p.marks.push(Mark::Picture { key, x: r.x, y: r.y, width: r.width as u16, height: r.height as u16 });
             }
             None => {
-                p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x0f));
+                p.fill(within(r, places.sight.view), feed::THUMB_RADIUS, tint(c.label, 0x0f));
                 let why = if self.pictures.gone(&one.id, one.n) {
                     Some("The picture is no longer there.")
                 } else {
@@ -310,6 +440,9 @@ impl Talk {
                     p.text(line, why, Style::Entry, Align::Center, c.secondary);
                 }
             }
+        }
+        if closer {
+            p.marks.push(Mark::Clip(None));
         }
         // Those beside it come meanwhile, for the next key.
         let album = self.album();
@@ -325,9 +458,13 @@ impl Talk {
             Some(Spot::Head(part)) => Some(part),
             _ => None,
         });
-        with_head(&one, at, count, |head| page::head(p, &places.head, head, lit, t, &mut page::quiet));
+        with_head(&one, at, count, self.look_shows(), |head| page::head(p, &places.head, head, lit, t, &mut page::quiet));
         for (place, spot, icon) in [(places.before, Spot::Before, Icon::Left), (places.after, Spot::After, Icon::Right)] {
             if let Some(place) = place {
+                // Over a picture that comes under them they stay in sight.
+                if closer {
+                    p.fill(place, 8., tint(t.background, 0xd8));
+                }
                 p.fill(place, 8., tint(c.label, if hover == Some(spot) { 0x24 } else { 0 }));
                 p.sized(place, icon, 20., c.secondary);
             }
@@ -337,9 +474,15 @@ impl Talk {
     /// The picture shown large, in words, for the control channel.
     pub fn describe_look(&self, frame: &Frame, out: &mut String) {
         let Some((one, at, count)) = self.looked() else { return };
-        let places = places(frame, &one, at, count);
-        let r = places.picture;
+        let (places, r) = self.look_places(frame, &one, at, count);
         let _ = writeln!(out, "talk-look {}/{} {} {} {} {} {} {} × {} {} of {count}", one.id, one.n, r.x, r.y, r.width, r.height, one.name, one.width, one.height, at + 1);
+        if let Some(scale) = self.look_lens.chosen() {
+            let v = places.sight.view;
+            let _ = writeln!(out, "talk-look-closer {} {} {} {} {}%", v.x, v.y, v.width, v.height, (scale * 100.).round());
+        }
+        if self.look_shows().copied {
+            out.push_str("talk-look-copied\n");
+        }
         let head = |part: Part| places.head.spots.rect(part);
         let offers = OFFERS.iter().enumerate().map(|(n, (name, ..))| (*name, head(Part::Plain(n))));
         let others = [("more", head(Part::More)), ("close", head(Part::Close)), ("before", places.before), ("after", places.after)];

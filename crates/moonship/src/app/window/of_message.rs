@@ -30,6 +30,7 @@ impl Viewer {
                     menu.add("Copy Path", Offer::Copy(whole));
                 }
             }
+            Some(Hit::Picture(id, n)) => menu.add("Copy Picture", Offer::Pick(terminal, crate::app::talk::looking::copy_of(&id, n))),
             _ => {}
         }
         if let Some(message) = item.and_then(|item| self.talks.message(&self.connection, terminal, item)) {

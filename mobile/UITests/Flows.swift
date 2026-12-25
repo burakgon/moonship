@@ -5561,6 +5561,16 @@ final class Flows: XCTestCase {
         XCTAssertTrue(large.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(button("look-share").exists)
         capture("A picture large", fold: false)
+        // Copied by its button, which says so, and by a finger held on it.
+        button("look-copy").tap()
+        let copied = app.buttons.matching(NSPredicate(format: "identifier == 'look-copy' AND label == 'Copied'")).firstMatch
+        XCTAssertTrue(copied.waitForExistence(timeout: 3), app.debugDescription)
+        large.press(forDuration: 0.9)
+        let copy = app.menuItems["Copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+        capture("A finger held on it", fold: false)
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), app.debugDescription)
         func shows(_ words: String) {
             let there = NSPredicate(format: "label == %@", words)
             XCTAssertEqual(
@@ -5578,11 +5588,16 @@ final class Flows: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         capture("The next one", fold: false)
         // Closer, a swipe moves the picture and not the page.
-        large.doubleTap()
-        Thread.sleep(forTimeInterval: 0.8)
-        capture("Closer", fold: false)
-        large.doubleTap()
-        Thread.sleep(forTimeInterval: 0.8)
+        for closer in ["fingers", "taps"] {
+            if closer == "fingers" { large.pinch(withScale: 2.5, velocity: 3) } else { large.doubleTap() }
+            Thread.sleep(forTimeInterval: 0.8)
+            capture("Closer by \(closer)", fold: false)
+            drag(CGVector(dx: 0.6, dy: 0.5), CGVector(dx: 0.4, dy: 0.5))
+            Thread.sleep(forTimeInterval: 0.6)
+            XCTAssertEqual(place.label, "2 of 7", closer)
+            large.doubleTap()
+            Thread.sleep(forTimeInterval: 0.8)
+        }
         drag(CGVector(dx: 0.2, dy: 0.5), CGVector(dx: 0.8, dy: 0.5))
         shows("1 of 7")
         // Drawn down, it goes.
@@ -5596,6 +5611,13 @@ final class Flows: XCTestCase {
         button("look-close").tap()
         XCTAssertTrue(place.waitForNonExistence(timeout: 5), app.debugDescription)
         capture("Back in the chat", fold: false)
+        // A small one offers the same to a finger held on it.
+        pictures.element(boundBy: 0).press(forDuration: 0.9)
+        let share = app.buttons["Share…"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 5), app.debugDescription)
+        capture("A finger held on a small one", fold: false)
+        app.collectionViews.buttons["Copy"].firstMatch.tap()
+        XCTAssertTrue(share.waitForNonExistence(timeout: 5), app.debugDescription)
 
         // A photo the person sends stands over their words: Add, then Photo….
         button("chat-attach").tap()

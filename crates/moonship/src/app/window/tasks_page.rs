@@ -301,13 +301,23 @@ impl Viewer {
         }
     }
 
+    /// The next wake for a page whose signs turn, `every` so often: asked for
+    /// once, however often something else has the window drawn until then.
+    pub(super) fn wake_for_signs(&self, view: View, every: Duration) {
+        let now = Instant::now();
+        if self.sign_due.get().is_none_or(|due| due <= now) {
+            self.sign_due.set(Some(now + every));
+            view.waker().wake_after(every);
+        }
+    }
+
     pub(super) fn draw_tasks_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if let Some(page) = &self.tasks_page {
             if let Some(at) = page.draw(self.middle_room(), self.glyphs.scale, &self.theme, over) {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
             if page.turns() {
-                view.waker().wake_after(std::time::Duration::from_millis(500));
+                self.wake_for_signs(view, Duration::from_millis(500));
             }
         }
     }

@@ -123,10 +123,26 @@ impl Viewer {
     // A project card owns all text and composition until dismissed. Losing
     // the terminal disables operations but leaves unsaved text selectable.
     pub(super) fn file_input(&mut self, view: View, event: &Event) -> bool {
+        // What makes the text larger makes a picture larger that is in front.
+        if let Event::Command(n) = event
+            && let Some(how) = crate::app::lens::Zoom::asked(*n)
+            && self.files.as_deref_mut().is_some_and(|f| f.zoom_picture(view, how))
+        {
+            return true;
+        }
         if self.for_terminal(event) || self.for_window(event) {
             return false;
         }
         let area = self.file_area();
+        // On a picture it is what "…" offers.
+        if let Event::Mouse(m) = event
+            && m.kind == MouseKind::Down
+            && m.second()
+            && self.files.as_deref().is_some_and(|f| f.picture_at(m.x, m.y))
+        {
+            self.more_menu(view, None);
+            return true;
+        }
         // A right press, or Control and a press on a Mac, over its text:
         // the menu of what can be done there.
         if let Event::Mouse(m) = event
@@ -169,6 +185,7 @@ impl Viewer {
             | Event::Drop { .. }
             | Event::Left
             | Event::Scroll(_)
+            | Event::Pinch(_)
             | Event::Copy
             | Event::Command(_) => (f.input(view, event, area, self.glyphs.scale, &self.theme), true),
             _ => return false,
@@ -214,7 +231,11 @@ impl Viewer {
                 return handled;
             }
             Outcome::Menu(under) => {
-                self.more_menu(view, under);
+                self.more_menu(view, Some(under));
+                return handled;
+            }
+            Outcome::Picture(file) => {
+                self.copy_picture(view, file);
                 return handled;
             }
             Outcome::Reveal(full) => {

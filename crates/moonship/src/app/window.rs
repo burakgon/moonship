@@ -21,6 +21,7 @@ mod projects;
 mod shipping;
 mod starting;
 mod given;
+mod copying;
 mod new_work;
 mod dropping;
 mod failure_bar;
@@ -94,7 +95,7 @@ mod roads;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::UnixStream;
@@ -647,6 +648,8 @@ fn open(
         starting: Default::default(),
         repositories: Default::default(),
         given: Default::default(),
+        copying: None,
+        sign_due: Default::default(),
         dropping: Default::default(),
         stopping: None,
         helpers: Default::default(),
@@ -1401,6 +1404,10 @@ pub(super) struct Viewer {
     /// What was asked about the Git repositories of a project.
     repositories: repositories::Repositories,
     given: given::Given,
+    /// A picture on its way to the clipboard.
+    copying: copying::Copying,
+    /// When the wake comes that a page whose signs turn asked for.
+    sign_due: Cell<Option<Instant>>,
     dropping: dropping::Dropping,
     /// An agent told to stop so that its conversation goes on as a chat.
     stopping: Option<forms::Stopping>,
@@ -1599,7 +1606,7 @@ impl Handler for Viewer {
         if (claim_before || claim_after) && !matches!(event, Event::Focus(_) | Event::Resized { .. }) {
             self.tell_used();
         }
-        let passive = matches!(&event, Event::Frame | Event::Scroll(_) | Event::Left | Event::Copy)
+        let passive = matches!(&event, Event::Frame | Event::Scroll(_) | Event::Pinch(_) | Event::Left | Event::Copy)
             || matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Moved);
         let press = matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down);
         let release = matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Up);
@@ -2157,6 +2164,7 @@ impl Viewer {
                 }
                 super::talk::Want::Clipboard(_) => {}
                 super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
+                super::talk::Want::CopyPicture(bytes) => self.copy_picture(view, bytes),
                 super::talk::Want::Reading(read) => self.reading_asks(view, read),
                 super::talk::Want::Slash(id, name, words) => self.slash(view, id, &name, &words),
                 super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
@@ -2351,6 +2359,7 @@ impl Viewer {
                 }
                 self.tend_starts(view);
                 self.tend_given(view);
+                self.tend_copying(view);
                 self.tend_project_flags(view);
                 self.tend_repositories(view);
                 self.tend_arranging(view);
@@ -2906,6 +2915,8 @@ impl Viewer {
                     None => {}
                 }
             }
+            // Only a picture comes closer, and it has taken it.
+            Event::Pinch(_) => {}
             Event::Scroll(_) if self.renaming.is_some() => {}
             Event::Scroll(scroll) => {
                 if let Some(bar) = &mut self.bar && bar.owns(scroll.x)
@@ -4521,7 +4532,7 @@ impl Viewer {
         if let Some(text) = self.connection.identity_notice() {
             self.draw_identity_notice(&mut over, &text);
             self.showing_identity = true;
-            view.waker().wake_after(Duration::from_millis(500));
+            self.wake_for_signs(view, Duration::from_millis(500));
         }
         self.draw_fall(&mut over);
         self.draw_sent_notes(&mut over);
@@ -5002,11 +5013,18 @@ impl Viewer {
                 view.copy();
             }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
+            // Two fingers on the trackpad: so many times as large, or a tap.
+            ["pinch", x, y, by] => reply(number(x).and_then(|x| Ok((x, number(y)?, if *by == "tap" { None } else { Some(number(by)?) }))).map(|(x, y, by)| view.pinch(by, x, y))),
             // A move sideways: pixels of a trackpad, or lines of a wheel.
             ["wheel-sideways", x, y, dx, how @ ("pixels" | "lines")] => reply(number(x).and_then(|x| Ok((x, number(y)?, number(dx)?))).and_then(|(x, y, dx)| view.scroll(dx, 0, *how == "pixels", x, y))),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
             // Lines pasted at once, each `\n` a line's end.
             ["paste-lines", ..] => reply(view.paste(&line.split_once(' ').map_or("", |(_, text)| text).replace("\\n", "\n"))),
+            // Paste, of what was copied here.
+            ["paste-copied"] => {
+                view.read_paste();
+                reply(Ok(()));
+            }
             // A picture on the pasteboard, alone, from a PNG file, and Paste.
             ["paste-picture", ..] => reply(std::fs::read(line.split_once(' ').map_or("", |(_, path)| path)).map_err(|e| e.to_string()).and_then(|png| view.paste_picture(&png))),
             ["paste-file", ..] => reply(view.paste_file(line.split_once(' ').map_or("", |(_, path)| path))),
@@ -5272,6 +5290,7 @@ impl Viewer {
                 Pointer::ResizeAcross => "resize-across",
                 Pointer::ResizeDown => "resize-down",
                 Pointer::Link => "link",
+                Pointer::Grab | Pointer::Grabbing => "grab",
             }),
             ["appearance", look @ ("light" | "dark" | "system")] => {
                 let dark = match *look {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,6 +21,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,6 +64,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -71,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -90,9 +94,12 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatRefusal
+import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.MenuRows
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -473,8 +480,12 @@ private fun PictureTile(room: ChatRoom, tile: ChatTiles.Tile) {
     val label = t(R.string.chat_picture, said(picture.name))
     val loaded = t(R.string.chat_picture_loaded)
     val shape = RoundedCornerShape(8.dp)
+    val file = shelf.files[picture.id]
+    val out = pictureOut()
+    var held by remember { mutableStateOf(false) }
     Box(Modifier.size(tile.wide.dp, tile.high.dp).clip(shape).background(ink.text.copy(alpha = .06f))
-        .clickable(role = Role.Button) { room.looking = picture }
+        .combinedClickable(role = Role.Button, onLongClickLabel = if (file == null) null else t(R.string.more),
+            onLongClick = if (file == null) null else ({ held = true })) { room.looking = picture }
         .semantics { contentDescription = label; if (seen != null) stateDescription = loaded }
         .testTag("chat-picture"), contentAlignment = Alignment.Center) {
         if (seen != null) Image(seen, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
@@ -485,6 +496,47 @@ private fun PictureTile(room: ChatRoom, tile: ChatTiles.Tile) {
                 color = ink.quiet, fontSize = unscaled(11.5f), maxLines = 1)
         }
         Box(Modifier.fillMaxSize().border(1.dp, ink.text.copy(alpha = .14f), shape))
+        if (file != null) MenuPopup(held, { held = false }) { picture({ out.copy(file) }, { out.share(file) }) }
+    }
+}
+
+/** Gives a chat's picture to other apps: a copy of its own, since the chat's go with the chat. */
+internal class PictureOut(private val context: Context, private val scope: CoroutineScope) {
+    fun copy(file: File) = give(file) { it.copy(context) }
+    fun share(file: File) = give(file) { it.present(context, share = true) }
+
+    private fun give(file: File, to: (SharedDocument) -> Unit) {
+        scope.launch {
+            try {
+                val shared = SharedDocument.create(context, file.name)
+                withContext(Dispatchers.IO) { file.copyTo(shared.file, overwrite = true) }
+                to(shared)
+            } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+        }
+    }
+}
+
+@Composable
+internal fun pictureOut(): PictureOut {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    return remember(context, scope) { PictureOut(context, scope) }
+}
+
+/** What a finger held on a picture offers. */
+internal fun MenuRows.picture(copy: () -> Unit, share: () -> Unit) = group {
+    item(t(R.string.copy), G.Copy, "picture-copy", onClick = copy)
+    item(t(R.string.share), G.Share2, "picture-share", onClick = share)
+}
+
+/** The menu of something large, where the finger was [held] on it. */
+@Composable
+internal fun BoxScope.MenuAt(held: Offset?, dismiss: () -> Unit, rows: MenuRows.() -> Unit) {
+    // On its way out it stays where it was.
+    val last = remember { arrayOf(Offset.Zero) }
+    if (held != null) last[0] = held
+    Box(Modifier.align(Alignment.TopStart).offset { IntOffset(last[0].x.roundToInt(), last[0].y.roundToInt()) }) {
+        MenuPopup(held != null, dismiss, rows = rows)
     }
 }
 
@@ -500,7 +552,7 @@ internal fun ChatFileChip(name: String, modifier: Modifier = Modifier) {
 
 /** A picture large, over the app, and from there every other of the
  * conversation: a swipe to the next one, two fingers or two taps to come
- * closer, down to close, Share. */
+ * closer, down to close, Copy and Share, and a finger held on it for both. */
 @Composable
 internal fun ChatLook(room: ChatRoom, picture: ChatPicture, close: () -> Unit) {
     // Those there were when it was pressed: none comes in between.
@@ -567,12 +619,19 @@ internal fun LookFrame(closer: Boolean, close: () -> Unit, beside: ((Int) -> Uni
     }
 }
 
-/** What is seen large by its [name], its [place] among others where it has one, the way back, and Share once its [file] is here. */
+/** What is seen large by its [name], its [place] among others where it has one, the way back, and Copy and Share once its [file] is here. */
 @Composable
 internal fun LookBar(name: String, place: String?, file: File?, close: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val out = pictureOut()
     val ground = Color(0xD91C1C1E)
+    var copies by remember(file) { mutableIntStateOf(0) }
+    var copied by remember(file) { mutableStateOf(false) }
+    LaunchedEffect(file, copies) {
+        if (copies > 0) {
+            delay(1_600)
+            copied = false
+        }
+    }
     @Composable fun button(glyph: G, label: String, tag: String, press: () -> Unit) =
         Box(Modifier.size(44.dp).clip(CircleShape).background(ground).border(1.dp, Color.White.copy(alpha = .12f), CircleShape)
             .clickable(role = Role.Button, onClick = press).semantics { contentDescription = label }.testTag(tag), contentAlignment = Alignment.Center) {
@@ -591,15 +650,11 @@ internal fun LookBar(name: String, place: String?, file: File?, close: () -> Uni
                     fontSize = 12.5.sp, lineHeight = 16.sp)
             }
         }
-        if (file == null) Box(Modifier.size(44.dp))
-        else button(G.Share2, t(R.string.share), "look-share") {
-            scope.launch {
-                try {
-                    val shared = SharedDocument.create(context, file.name)
-                    withContext(Dispatchers.IO) { file.copyTo(shared.file, overwrite = true) }
-                    shared.present(context, share = true)
-                } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
-            }
+        // The room of both, so that the name stays where it is.
+        if (file == null) Box(Modifier.size(100.dp, 44.dp))
+        else {
+            button(if (copied) G.Check else G.Copy, t(if (copied) R.string.copied else R.string.copy), "look-copy") { out.copy(file); copied = true; copies++ }
+            button(G.Share2, t(R.string.share), "look-share") { out.share(file) }
         }
     }
 }
@@ -645,19 +700,28 @@ private fun LookPage(shelf: ChatShelf, picture: ChatPicture, seen: Boolean, clos
         broken = read == null
     }
     val why = shelf.lost[picture.id]?.let { said(it) } ?: if (broken) t(R.string.chat_picture_broken) else null
-    LookZoom(image, t(R.string.chat_picture, said(picture.name)), "look-picture", seen, closer, tapped, why)
+    LookZoom(image, t(R.string.chat_picture, said(picture.name)), "look-picture", file, seen, closer, tapped, why)
 }
 
-/** A picture ([whole]) in the middle of its place: closer with two fingers or two taps, and whole again once it is no longer [seen]. Until it is
- * here, that it is waited for, or [why] it does not come. */
+/** A picture ([whole]) in the middle of its place: closer with two fingers or two taps, and whole again once it is no longer [seen]. A finger held on it
+ * offers what can be done with its [file]. Until it is here, that it is waited for, or [why] it does not come. */
 @Composable
-internal fun LookZoom(whole: ImageBitmap?, label: String, tag: String, seen: Boolean = true, closer: (Boolean) -> Unit, tapped: () -> Unit, why: String? = null) {
+internal fun LookZoom(whole: ImageBitmap?, label: String, tag: String, file: File?, seen: Boolean = true, closer: (Boolean) -> Unit, tapped: () -> Unit, why: String? = null) {
     val lens = remember { ChatLens() }
+    val out = pictureOut()
+    val haptic = LocalHapticFeedback.current
+    val here by rememberUpdatedState(file)
+    var held by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(seen) { if (!seen) lens.back() }
     // Each listens for itself: a touch is heard by both from the first one on.
     Box(Modifier.fillMaxSize()
         .pointerInput(whole) {
-            detectTapGestures(onTap = { tapped() }, onDoubleTap = { spot ->
+            detectTapGestures(onTap = { tapped() }, onLongPress = { spot ->
+                if (whole != null && here != null) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    held = spot
+                }
+            }, onDoubleTap = { spot ->
                 if (whole != null) closer(lens.come(size, whole, if (lens.closer) 1f / lens.by else 3f, spot))
             })
         }
@@ -682,5 +746,6 @@ internal fun LookZoom(whole: ImageBitmap?, label: String, tag: String, seen: Boo
             why != null -> Text(why, Modifier.padding(24.dp), color = Color.White.copy(alpha = .75f), fontSize = 16.sp)
             else -> WorkSign(size = 26.dp)
         }
+        MenuAt(held, { held = null }) { picture({ here?.let(out::copy) }, { here?.let(out::share) }) }
     }
 }

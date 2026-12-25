@@ -9,6 +9,7 @@ mod browser_page;
 mod browser_elements;
 pub mod glyphs;
 mod kept;
+mod lens;
 mod line_notes;
 mod keys;
 mod look;

@@ -1,6 +1,7 @@
 import ImageIO
 import MoonshipBridge
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A picture of a conversation: one its agent looked at or a tool gave it, or
 /// one sent with a message.
@@ -371,6 +372,13 @@ private struct ChatTileView: View {
             .contentShape(.rect(cornerRadius: 8))
         }
         .buttonStyle(.plain)
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: 8))
+        .contextMenu {
+            if let file = shelf.files[picture.id] {
+                Button("Copy", systemImage: "doc.on.doc") { PictureCopy.copy(file) }
+                ShareLink(item: file) { Label("Share…", systemImage: "square.and.arrow.up") }
+            }
+        }
         .accessibilityLabel(Text("Picture, \(picture.name)"))
         .accessibilityValue(shelf.tiles[picture.id] == nil ? Text("") : Text("Loaded"))
         .accessibilityIdentifier("chat-picture")
@@ -395,15 +403,38 @@ struct ChatFileChip: View {
     }
 }
 
+/// Puts a picture on the pasteboard as the file it is, so that it is pasted as
+/// sharp as it came. One of a kind that other apps may not read goes as a PNG.
+enum PictureCopy {
+    @MainActor static func copy(_ file: URL) {
+        Task {
+            guard let kinds = await kinds(of: file) else { return }
+            UIPasteboard.general.setItems([kinds])
+        }
+    }
+
+    /// What is put there, by its type.
+    @concurrent static func kinds(of file: URL) async -> [String: Data]? {
+        guard let data = try? Data(contentsOf: file), let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let type = CGImageSourceGetType(source) as String?
+        else { return nil }
+        if type == UTType.png.identifier || type == UTType.jpeg.identifier { return [type: data] }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil), let png = UIImage(cgImage: image).pngData()
+        else { return nil }
+        // Where what moves can be pasted, it goes on moving.
+        return type == UTType.gif.identifier ? [type: data, UTType.png.identifier: png] : [UTType.png.identifier: png]
+    }
+}
+
 /// What is looked at large, over the app: two fingers or two taps to come
-/// closer, down to close, and over it a bar with its name and Share. It is
-/// dark in every theme: a picture is seen best so, and its bar stays readable
-/// whatever lies under it.
+/// closer, down to close, and over it a bar with its name, Copy and Share. It
+/// is dark in every theme: a picture is seen best so, and its bar stays
+/// readable whatever lies under it.
 struct LookFrame<Pages: View>: View {
     let name: String
     /// Which of how many it is.
     var place: Text?
-    /// Its file, once it is there to be shared.
+    /// Its file, once it is there to be copied and shared.
     let file: URL?
     /// It is seen closer than whole.
     let close: Bool
@@ -412,6 +443,9 @@ struct LookFrame<Pages: View>: View {
     @ViewBuilder let pages: (_ still: Bool) -> Pages
     /// How far it was drawn down.
     @State private var pull: CGFloat = 0
+    /// How often one was copied, which its button says for a moment.
+    @State private var copies = 0
+    @State private var copied = false
     @Environment(\.dismiss) private var dismiss
 
     // Reckoned each time: a generic type keeps no static of its own.
@@ -424,9 +458,27 @@ struct LookFrame<Pages: View>: View {
             .simultaneousGesture(drawnDown)
             .background { Color.black.opacity(1 - min(0.7, pull / 500)).ignoresSafeArea() }
             .overlay(alignment: .top) { if bars && pull == 0 { bar } }
+            .background {
+                // A keyboard copies it, with the bar out of sight too.
+                Button("Copy", action: copy).keyboardShortcut("c").disabled(file == nil).hidden()
+            }
+            .sensoryFeedback(.success, trigger: copies)
+            .onChange(of: file) { copied = false }
+            .task(id: copies) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(1.6))
+                if !Task.isCancelled { copied = false }
+            }
             .presentationBackground(.clear)
             .preferredColorScheme(.dark)
             .statusBarHidden(!bars)
+    }
+
+    private func copy() {
+        guard let file else { return }
+        PictureCopy.copy(file)
+        copied = true
+        copies += 1
     }
 
     private var bar: some View {
@@ -452,6 +504,13 @@ struct LookFrame<Pages: View>: View {
             .padding(.horizontal, 18).frame(minHeight: 44).glassEffect(glass, in: .capsule)
             .frame(maxWidth: .infinity)
             if let file {
+                Button(action: copy) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+                        .chatFont(size: 16, weight: .medium)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain).glassEffect(glass, in: .circle)
+                .accessibilityLabel(copied ? Text("Copied") : Text("Copy")).accessibilityIdentifier("look-copy")
                 ShareLink(item: file) {
                     Image(systemName: "square.and.arrow.up").chatFont(size: 16, weight: .medium)
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
@@ -459,7 +518,8 @@ struct LookFrame<Pages: View>: View {
                 .buttonStyle(.plain).glassEffect(glass, in: .circle)
                 .accessibilityLabel("Share").accessibilityIdentifier("look-share")
             } else {
-                Color.clear.frame(width: 44, height: 44)
+                // The room of both, so that the name stays where it is.
+                Color.clear.frame(width: 100, height: 44)
             }
         }
         .foregroundStyle(.white)
@@ -556,7 +616,7 @@ private struct ChatLookPage: View {
         ZStack {
             Color.clear.contentShape(.rect).onTapGesture(perform: tapped)
             if let image {
-                ChatZoom(image: image, close: $close, tapped: tapped)
+                ChatZoom(image: image, file: shelf.files[picture.id], close: $close, tapped: tapped)
                     .accessibilityElement().accessibilityLabel(Text("Picture, \(picture.name)"))
                     .accessibilityAddTraits(.isImage).accessibilityIdentifier("look-picture")
             } else if let why = shelf.lost[picture.id].map(ChatWords.local)
@@ -579,23 +639,31 @@ private struct ChatLookPage: View {
     }
 }
 
-/// A picture as large as its place, and closer.
+/// A picture as large as its place, and closer. A finger held on it copies it.
 struct ChatZoom: UIViewRepresentable {
     let image: UIImage
+    /// Its file, once it is there to be copied.
+    let file: URL?
     @Binding var close: Bool
     let tapped: () -> Void
 
     func makeUIView(context: Context) -> Lens {
         let lens = Lens(image: image)
         lens.tapped = tapped
+        lens.file = file
         lens.seen = { [$close] closer in if $close.wrappedValue != closer { $close.wrappedValue = closer } }
         return lens
     }
-    func updateUIView(_ lens: Lens, context: Context) { lens.tapped = tapped }
+    func updateUIView(_ lens: Lens, context: Context) {
+        lens.tapped = tapped
+        lens.file = file
+    }
 
-    final class Lens: UIScrollView, UIScrollViewDelegate {
+    final class Lens: UIScrollView, UIScrollViewDelegate, @MainActor UIEditMenuInteractionDelegate {
         var tapped: () -> Void = {}
         var seen: (Bool) -> Void = { _ in }
+        var file: URL?
+        private lazy var held = UIEditMenuInteraction(delegate: self)
         private let picture: UIImageView
         private var room = CGSize.zero
 
@@ -615,6 +683,8 @@ struct ChatZoom: UIViewRepresentable {
             once.require(toFail: twice)
             addGestureRecognizer(twice)
             addGestureRecognizer(once)
+            addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(hold)))
+            addInteraction(held)
         }
 
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -646,6 +716,19 @@ struct ChatZoom: UIViewRepresentable {
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
             middle()
             seen(zoomScale > 1.01)
+        }
+
+        @objc private func hold(_ press: UILongPressGestureRecognizer) {
+            guard press.state == .began, file != nil else { return }
+            held.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: press.location(in: self)))
+        }
+        func editMenuInteraction(
+            _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            guard let file else { return nil }
+            return UIMenu(children: [
+                UIAction(title: String(localized: "Copy"), image: UIImage(systemName: "doc.on.doc")) { _ in PictureCopy.copy(file) }
+            ])
         }
 
         @objc private func tap() { tapped() }

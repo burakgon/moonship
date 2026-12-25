@@ -430,7 +430,7 @@ impl Viewer {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
             if PullsPage::turns(&self.pulls) {
-                view.waker().wake_after(std::time::Duration::from_millis(400));
+                self.wake_for_signs(view, std::time::Duration::from_millis(400));
             }
         }
     }

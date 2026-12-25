@@ -39,6 +39,7 @@ library!(c"libpng16.so.16",
     png_image_finish_read(image: *mut Image, background: Ptr, buf: *mut u8, stride: i32, palette: Ptr) -> i32;
     png_image_free(image: *mut Image);
     png_image_write_to_file(image: *mut Image, name: *const c_char, convert: i32, buf: *const u8, stride: i32, palette: Ptr) -> i32;
+    png_image_write_to_memory(image: *mut Image, memory: *mut u8, size: *mut usize, convert: i32, buf: *const u8, stride: i32, palette: Ptr) -> i32;
 );
 
 pub fn write(path: &Path, width: usize, height: usize, bgrx: &[u8]) -> Result<(), String> {
@@ -59,6 +60,37 @@ pub fn write(path: &Path, width: usize, height: usize, bgrx: &[u8]) -> Result<()
         return Err(image.reason());
     }
     Ok(())
+}
+
+/// An image as `render` gives one, in the bytes of a PNG.
+pub fn encode(width: usize, height: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let mut image = Image::new();
+    image.width = width.try_into().map_err(|_| "image too wide")?;
+    image.height = height.try_into().map_err(|_| "image too tall")?;
+    image.format = 3; // PNG_FORMAT_RGBA
+    if rgba.is_empty() || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(rgba.len()) {
+        return Err("incomplete image".into());
+    }
+    // A PNG's colors are not multiplied by how much is seen of them.
+    let mut plain = rgba.to_vec();
+    for px in plain.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        if a != 0 && a != 255 {
+            for c in &mut px[..3] {
+                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    // More than it can take where nothing in it gets shorter.
+    let mut size = rgba.len() + rgba.len() / 50 + height + 4096;
+    let mut out = vec![0; size];
+    // SAFETY: `plain` holds exactly width * height pixels of four bytes, and
+    // `out` as many as `size` says.
+    if unsafe { png_image_write_to_memory(&raw mut image, out.as_mut_ptr(), &raw mut size, 0, plain.as_ptr(), 0, ptr::null_mut()) } == 0 {
+        return Err(image.reason());
+    }
+    out.truncate(size);
+    Ok(out)
 }
 
 pub fn read(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {

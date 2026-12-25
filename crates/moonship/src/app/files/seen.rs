@@ -13,6 +13,7 @@ use crate::app::{
     connection::Connection,
     glyphs::Style,
     icons::Icon,
+    lens::{Lens, Sight, Zoom},
     renderer::{self, Align, Mark},
     sidebar::Rect,
 };
@@ -25,8 +26,8 @@ const MOST_PIXELS: usize = 60_000_000;
 /// The widest or tallest picture given to the screen: a larger one is made
 /// smaller first.
 const SIDE: usize = 8192;
-/// The steps of zoom, in pixels of the screen for one of the picture.
-const STEPS: [f64; 13] = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 1., 1.5, 2., 3., 4., 6., 8.];
+/// As small as a picture gets: pixels of the screen for one of its own.
+const LEAST: f64 = 0.05;
 
 /// Pixels of a PDF's page for a point of it, and the most on either side:
 /// a page is never more than 4096 × 4096 pixels, 64 MB, whatever size it
@@ -357,11 +358,10 @@ pub struct Seen {
     /// The pictures of its folder, in order, by path.
     pub(super) pictures: Vec<String>,
     pub(super) pages: Option<Pages>,
-    /// Pixels of the screen for one of the picture; none to fit.
-    zoom: Option<f64>,
-    /// Where the middle of the picture is from the middle of the view.
-    pan: (f64, f64),
-    grab: Option<((f64, f64), (f64, f64))>,
+    /// The picture as the file has it, to copy: of a picture alone.
+    pub(super) file: Option<Arc<Vec<u8>>>,
+    /// How close it is looked at, and where.
+    lens: Lens,
 }
 
 /// A file on its way to be seen.
@@ -421,7 +421,7 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str, waker: 
     };
     let first = read(0)?;
     let info = first.info.clone();
-    let mut seen = Seen { path: path.to_owned(), info: info.clone(), shown: Shown::Other("Not a text file"), big: None, pictures: vec![], pages: None, zoom: None, pan: (0., 0.), grab: None };
+    let mut seen = Seen { path: path.to_owned(), info: info.clone(), shown: Shown::Other("Not a text file"), big: None, pictures: vec![], pages: None, file: None, lens: Lens::default() };
     let pdf = first.data.starts_with(b"%PDF-");
     if !picture_bytes(&first.data) && !pdf {
         // Text is read a part at a time, up to 2 GB.
@@ -473,6 +473,7 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str, waker: 
     let (width, height, pixels) = smaller(width, height, pixels);
     let clear = pixels.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
     seen.shown = Shown::Picture(given(width, height, pixels, clear));
+    seen.file = Some(Arc::new(data));
     // The other pictures of its folder, to go through with the arrows.
     let folder = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     let listed = if folder.is_empty() { Ok(Answer::Entries(vec![])) } else { ask(Act::Folder { path: folder.to_owned(), hidden: false }) };
@@ -555,79 +556,34 @@ impl Seen {
         }
     }
 
-    /// Pixels of the screen for one of the picture, in the view `body`.
-    fn scale(&self, body: Rect) -> f64 {
-        let Some(p) = self.picture() else { return 1. };
-        self.zoom.unwrap_or_else(|| {
-            let fit = (f64::from(body.width) / p.width as f64).min(f64::from(body.height) / p.height as f64);
-            fit.clamp(0.01, 1.)
-        })
+    /// What there is to look at in the view `body`.
+    fn sight(&self, body: Rect) -> Option<Sight> {
+        let p = self.picture()?;
+        let size = (p.width as f64, p.height as f64);
+        let whole = (f64::from(body.width) / size.0).min(f64::from(body.height) / size.1).clamp(0.01, 1.);
+        let middle = (f64::from(body.x) + f64::from(body.width) / 2., f64::from(body.y) + f64::from(body.height) / 2.);
+        Some(Sight { view: body, middle, size, whole, least: LEAST })
     }
 
     /// Where the picture is drawn.
     fn place(&self, body: Rect) -> Option<Rect> {
-        let p = self.picture()?;
-        let s = self.scale(body);
-        let (w, h) = ((p.width as f64 * s).round(), (p.height as f64 * s).round());
-        // Never further than it may go: a page just turned asks for its top.
-        let room = |size: f64, view: i32| ((size - f64::from(view)) / 2.).max(0.);
-        let (rx, ry) = (room(w, body.width), room(h, body.height));
-        let x = f64::from(body.x) + (f64::from(body.width) - w) / 2. + self.pan.0.clamp(-rx, rx);
-        let y = f64::from(body.y) + (f64::from(body.height) - h) / 2. + self.pan.1.clamp(-ry, ry);
-        Some(rect(x.round() as i32, y.round() as i32, w as i32, h as i32))
-    }
-
-    /// The picture moved by as much as it is larger than the view, never
-    /// more.
-    fn keep_in(&mut self, body: Rect) {
-        let Some(p) = self.picture() else { return };
-        let s = self.scale(body);
-        let room = |size: f64, view: i32| ((size * s - f64::from(view)) / 2.).max(0.);
-        let (rx, ry) = (room(p.width as f64, body.width), room(p.height as f64, body.height));
-        self.pan = (self.pan.0.clamp(-rx, rx), self.pan.1.clamp(-ry, ry));
+        Some(self.lens.place(&self.sight(body)?))
     }
 
     /// Whether it is shown at a size of its own rather than to fit.
     pub(super) fn zoomed(&self) -> bool {
-        self.zoom.is_some()
+        self.lens.sized()
+    }
+
+    /// Has the lens over the picture do something. What it answers.
+    fn look<T>(&mut self, body: Rect, then: impl FnOnce(&mut Lens, &Sight) -> T) -> Option<T> {
+        let sight = self.sight(body)?;
+        Some(then(&mut self.lens, &sight))
     }
 
     /// Larger or smaller by a step, or to fit, or at its own size.
     pub(super) fn zoom(&mut self, body: Rect, how: Zoom) {
-        let now = self.scale(body);
-        self.zoom = match how {
-            Zoom::Fit => None,
-            Zoom::Actual => Some(1.),
-            Zoom::In => Some(STEPS.iter().copied().find(|&s| s > now + 1e-6).unwrap_or(8.)),
-            Zoom::Out => Some(STEPS.iter().rev().copied().find(|&s| s < now - 1e-6).unwrap_or(0.05)),
-        };
-        if self.zoom.is_none() {
-            self.pan = (0., 0.);
-        } else {
-            let ratio = self.scale(body) / now;
-            self.pan = (self.pan.0 * ratio, self.pan.1 * ratio);
-        }
-        self.keep_in(body);
-    }
-
-    pub(super) fn scroll(&mut self, body: Rect, dx: f64, dy: f64) {
-        self.pan = (self.pan.0 + dx, self.pan.1 + dy);
-        self.keep_in(body);
-    }
-
-    pub(super) fn grab(&mut self, x: f64, y: f64) {
-        self.grab = Some(((x, y), self.pan));
-    }
-
-    pub(super) fn drag(&mut self, body: Rect, x: f64, y: f64) -> bool {
-        let Some(((x0, y0), (px0, py0))) = self.grab else { return false };
-        self.pan = (px0 + x - x0, py0 + y - y0);
-        self.keep_in(body);
-        true
-    }
-
-    pub(super) fn release(&mut self) {
-        self.grab = None;
+        self.look(body, |lens, sight| lens.step(sight, how));
     }
 
     /// Another page of a PDF, `by` pages away, drawn while the page shown
@@ -678,17 +634,15 @@ impl Seen {
         let Some((to, picture)) = came else { return false };
         pages.at = to;
         self.shown = Shown::Picture(picture);
-        // From its top: as far down as the next frame keeps it in.
-        self.pan = (self.pan.0, if self.zoom.is_some() { 1e9 } else { 0. });
+        self.lens.begin();
         true
     }
 
     /// The wheel at a page's end turns to the next or the one before.
     pub(super) fn wheel(&mut self, view: desktop::window::View, body: Rect, dy: f64, scale: f64) {
-        let before = self.pan.1;
-        self.scroll(body, 0., dy);
+        let went = self.look(body, |lens, sight| lens.slide(sight, 0., dy)).map_or(0., |(_, went)| went);
         let Some(pages) = &mut self.pages else { return };
-        if (self.pan.1 - before).abs() > 0.5 || dy == 0. {
+        if went.abs() > 0.5 || dy == 0. {
             pages.wheel = 0.;
             return;
         }
@@ -721,20 +675,12 @@ impl Seen {
         if let Some(big) = &self.big {
             return big.describe(b, out);
         }
-        let zoom = self.zoom.map_or("fit".to_owned(), |z| format!("{}%", (z * 100.).round()));
+        let zoom = self.lens.chosen().map_or("fit".to_owned(), |z| format!("{}%", (z * 100.).round()));
         let place = self.place(b.body).map(|r| r.to_string()).unwrap_or_default();
         let kind = if self.pages.is_some() { "pdf" } else if self.picture().is_some() { "picture" } else { "other" };
         let at = self.pictures.iter().position(|p| *p == self.path).map_or(0, |i| i + 1);
         let _ = writeln!(out, "files seen {kind} {} {zoom} {at}/{} {place}", self.facts(), self.pictures.len());
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Zoom {
-    Fit,
-    Actual,
-    In,
-    Out,
 }
 
 impl Files {
@@ -759,7 +705,7 @@ impl Files {
             let ink = c.theme.chrome.label;
             let zoom_in = rect(end - p(28.), middle(p(24.)), p(28.), p(24.));
             c.button(ZoomIn, zoom_in, "+", Style::Message, ink);
-            let label = match seen.zoom {
+            let label = match seen.lens.chosen() {
                 None => "Fit".to_owned(),
                 Some(z) => format!("{}%", (z * 100.).round()),
             };
@@ -857,18 +803,27 @@ impl Files {
                     (_, "w") if command => a = Some(Action::Close),
                     (_, "+" | "=") if !command => seen.zoom(body, Zoom::In),
                     (_, "-") if !command => seen.zoom(body, Zoom::Out),
-                    (_, "0") if !command => seen.zoom(body, Zoom::Fit),
+                    (_, "0") if !command => seen.zoom(body, Zoom::Whole),
                     (_, "1") if !command => seen.zoom(body, Zoom::Actual),
+                    // The menus on Linux copy with Shift; here nothing is
+                    // typed, and Control alone copies too.
+                    (_, "c") if cfg!(target_os = "linux") && command => a = Some(Action::CopyPicture),
                     _ => {}
                 }
             }
+            Event::Copy => a = Some(Action::CopyPicture),
+            Event::Pinch(p) if body.contains(p.x, p.y) => {
+                seen.look(body, |lens, sight| lens.pinch(sight, p));
+            }
             Event::Scroll(s) if body.contains(s.x, s.y) => {
-                if s.modifiers & (modifiers::OPTION | modifiers::COMMAND) != 0 && s.dy != 0. {
-                    seen.zoom(body, if s.dy > 0. { Zoom::In } else { Zoom::Out });
-                } else {
+                // The wheel goes through a PDF's pages, unless a key is held.
+                let held = s.modifiers & (modifiers::OPTION | modifiers::COMMAND | modifiers::CONTROL) != 0;
+                if seen.pages.is_some() && !held {
                     let unit = if s.precise { b.scale } else { 40. * b.scale };
-                    seen.scroll(body, s.dx * unit, 0.);
+                    seen.look(body, |lens, sight| lens.slide(sight, s.dx * unit, 0.));
                     seen.wheel(view, body, s.dy * unit, b.scale);
+                } else {
+                    seen.look(body, |lens, sight| lens.scroll(sight, s, b.scale));
                 }
             }
             Event::Command(n) if crate::app::menus::Command::numbered(*n) == Some(crate::app::menus::Command::CloseTerminal) => a = Some(Action::Close),
@@ -879,17 +834,23 @@ impl Files {
                     MouseKind::Down if m.button == 0 => {
                         self.pressed = hit;
                         if hit == Some(Action::Code) {
-                            seen.grab(m.x, m.y);
-                            if m.clicks == 2 {
-                                seen.zoom(body, if seen.zoom.is_none() { Zoom::Actual } else { Zoom::Fit });
-                            }
+                            seen.look(body, |lens, sight| {
+                                if m.clicks == 2 {
+                                    lens.toggle(sight, (m.x, m.y));
+                                }
+                                lens.hold(sight, m.x, m.y);
+                            });
                         }
                     }
                     MouseKind::Dragged => {
-                        seen.drag(body, m.x, m.y);
+                        if seen.look(body, |lens, sight| lens.drag(sight, m.x, m.y) && lens.moves(sight)) == Some(true) {
+                            desktop::window::set_pointer(desktop::window::Pointer::Grabbing);
+                        }
                     }
                     MouseKind::Up if m.button == 0 => {
-                        seen.release();
+                        if seen.lens.release() && seen.look(body, |lens, sight| lens.moves(sight)) == Some(true) {
+                            desktop::window::set_pointer(desktop::window::Pointer::Grab);
+                        }
                         if let Some(action) = self.pressed.take().filter(|p| Some(*p) == hit && *p != Action::Code) {
                             a = Some(action);
                         }
@@ -898,8 +859,10 @@ impl Files {
                         if self.hover != hit {
                             self.hover = hit;
                         }
+                        let moves = seen.look(body, |lens, sight| lens.moves(sight)) == Some(true);
                         view.tool_tip(self.tip(hit, m.x, m.y).as_deref());
                         desktop::window::set_pointer(match hit {
+                            Some(Action::Code) if moves => desktop::window::Pointer::Grab,
                             Some(Action::Code) | None => desktop::window::Pointer::Arrow,
                             _ => desktop::window::Pointer::Link,
                         });

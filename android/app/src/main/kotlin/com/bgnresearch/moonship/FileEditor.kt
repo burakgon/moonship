@@ -52,7 +52,9 @@ internal fun PreviewScreen(fleet: Fleet, page: FileBrowser, preview: FilePreview
                     }
                 }
             }
-            bitmap != null -> ZoomPicture(bitmap, file.name, Modifier.weight(1f).fillMaxWidth())
+            bitmap != null -> ZoomPicture(bitmap, file.name, Modifier.weight(1f).fillMaxWidth()) {
+                picture({ preview.document.copy(context) }, { open(true) })
+            }
             else -> Column(Modifier.weight(1f).fillMaxWidth().padding(28.dp),
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Glyph(G.File, size = 42.dp)
