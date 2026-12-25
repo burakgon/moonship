@@ -7884,7 +7884,7 @@ final class Flows: XCTestCase {
         XCTAssertFalse(app.buttons["row-add-web"].exists || app.buttons["row-add-server"].exists, app.debugDescription)
         capture("What a piece of work can still get", fold: false)
         menuButton("docs").tap()
-        XCTAssertTrue(holds(element("list-said"), "docs was added.", timeout: 60), app.debugDescription)
+        XCTAssertTrue(said("docs was added.").waitForExistence(timeout: 60), app.debugDescription)
         capture("A repository was added", fold: false)
         // Nothing is left to add.
         row.press(forDuration: 1.2)
@@ -8228,7 +8228,8 @@ final class Flows: XCTestCase {
         _ = menuButton("docs")
         picture("join-menu")
         menuButton("docs").tap()
-        XCTAssertTrue(holds(element("list-said"), either("docs was", "docs ekl"), timeout: 60), app.debugDescription)
+        XCTAssertTrue(
+            said(either("docs was added.", "docs eklendi.")).waitForExistence(timeout: 60), app.debugDescription)
         picture("joined")
     }
 
