@@ -2513,6 +2513,42 @@ struct EngineTests {
         #expect(other.text.contains("Türkçe"))
     }
 
+    /// As Claude Code shows its pictures: fit in the middle of a box of cells,
+    /// each cell its own part, and nothing else is drawn there.
+    @Test func anImageIsDrawnOnTheCellsPrintedForIt() throws {
+        let rows = ["\u{305}", "\u{30d}"]
+        let columns = ["\u{305}", "\u{30d}", "\u{30e}", "\u{310}"]
+        func cells(_ row: Int, from: Int) -> String {
+            columns[from...].map { "\u{10eeee}" + rows[row] + $0 }.joined()
+        }
+        // Red over blue, in a box of four columns and two rows.
+        let pixels = Data([255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255])
+        let screen = Screen(8, 5)
+        screen.feed(Data("\u{1b}_Ga=T,U=1,i=7,f=24,s=2,v=2,c=4,r=2,q=2;\(pixels.base64EncodedString())\u{1b}\\".utf8))
+        // Its second row above, without the first column; its first two rows below that.
+        screen.feed(Data("\u{1b}[38;5;7m\u{1b}[1;1H\(cells(1, from: 1))\u{1b}[4;1H\(cells(0, from: 0))".utf8))
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
+        let cell = painter.cell
+        let rect = CGRect(x: 0, y: 0, width: cell.width * 8, height: cell.height * 5)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(bounds: rect, format: format).image { output in
+            _ = painter.draw(
+                screen, in: rect, using: output.cgContext, selection: nil, match: nil, cursor: false, scale: 2)
+        }
+        let drawn = try #require(image.cgImage)
+        func value(_ col: CGFloat, _ row: CGFloat) throws -> [UInt8] {
+            try colorSample(drawn, x: Int(col * cell.width * 2), y: Int(row * cell.height * 2))
+        }
+        let ground = try value(7.5, 2.5)
+        #expect(try value(1, 0.5) == [0, 0, 255, 255])
+        #expect(try value(2, 3.4) == [255, 0, 0, 255])
+        for (col, row) in [(3.5, 0.5), (4.5, 3.4), (2, 1.5), (2, 4.5)] as [(CGFloat, CGFloat)] {
+            #expect(try value(col, row) == ground)
+        }
+    }
+
     @Test func boxAndBlockCellsMeetAtFractionalAdvances() throws {
         for density: CGFloat in [2, 3] {
             let screen = Screen(8, 4)

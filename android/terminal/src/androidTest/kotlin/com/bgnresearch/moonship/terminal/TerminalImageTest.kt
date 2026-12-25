@@ -36,6 +36,33 @@ class TerminalImageTest {
         }
     }
 
+    /** As Claude Code shows its pictures: fit in the middle of a box of cells, each cell its own part, nothing else drawn. */
+    @Test fun anImageIsDrawnOnTheCellsPrintedForIt() = onMain {
+        val rows = charArrayOf('\u0305', '\u030d')
+        val columns = charArrayOf('\u0305', '\u030d', '\u030e', '\u0310')
+        fun cells(row: Int, from: Int) = (from until 4).joinToString("") { "\udbfb\udeee" + rows[row] + columns[it] }
+        // Red over blue, as wide as high, in a box of four by two cells: 40 by 40 of its 40 by 40 pixels.
+        val pixels = ByteArray(2 * 2 * 3) { i -> if (i < 6) (if (i % 3 == 0) -1 else 0) else (if (i % 3 == 2) -1 else 0) }
+        val sent = "\u001b_Ga=T,U=1,i=7,f=24,s=2,v=2,c=4,r=2,q=2;" + Base64.encodeToString(pixels, Base64.NO_WRAP) + "\u001b\\"
+        // Its second row above, without the first column; its first row two rows below.
+        val text = "\u001b[38;5;7m\u001b[1;1H" + cells(1, 1) + "\u001b[4;1H" + cells(0, 0) + "\u001b[m"
+        TerminalScreen(8, 5, initial = (sent + text).encodeToByteArray()).use { screen ->
+            assertEquals(2, screen.frame.imageCount)
+            val shown = Bitmap.createBitmap(80, 100, Bitmap.Config.ARGB_8888)
+            val drawer = TerminalImages {}
+            drawer.draw(Canvas(shown), screen, screen.frame, 10, 20, behind = true)
+            assertEquals(Color.BLUE, shown.getPixel(5, 12))
+            assertEquals(Color.BLUE, shown.getPixel(25, 15))
+            assertEquals(Color.RED, shown.getPixel(5, 65))
+            assertEquals(Color.RED, shown.getPixel(35, 66))
+            assertEquals(0, shown.getPixel(35, 12))
+            assertEquals(0, shown.getPixel(45, 65))
+            assertEquals(0, shown.getPixel(20, 30))
+            assertEquals(0, shown.getPixel(20, 90))
+            drawer.clear()
+        }
+    }
+
     @Test fun repeatedPlacementsShareOneImageAndTwoPagesFitTheBudget() {
         val count = 1024
         val placements = LongArray(count * TerminalFrame.IMAGE)
