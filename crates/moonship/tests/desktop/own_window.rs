@@ -190,6 +190,22 @@ pub(super) fn quiet(app: &mut App, window: u32) -> u64 {
     before
 }
 
+/// The same where time is short: a fifth of a second is enough. The main
+/// window looks after its computers once a second, for ever, and asked in
+/// steps that keep time with that it seems never to rest.
+#[track_caller]
+pub(super) fn rests(app: &mut App, window: u32) -> u64 {
+    let (mut before, deadline) = (woken(app, window), patience());
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let now = woken(app, window);
+        if std::mem::replace(&mut before, now) + 1 == now {
+            return now;
+        }
+        assert!(std::time::Instant::now() < deadline, "window {window} never rests");
+    }
+}
+
 /// It rings by what the window in front holds: a Terminal one sees there
 /// nowhere, one that window has by its sound, and any other by the system's
 /// notification. Once each time, and by the main window alone.

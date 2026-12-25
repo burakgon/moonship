@@ -609,7 +609,7 @@ fn a_window_is_woken_once_for_each_look_at_the_file_in_front() {
 /// the one they were written in hears of both.
 #[test]
 fn notes_for_an_agent_in_another_window_are_given_to_it_there() {
-    use super::own_window::{comes_forward, listed, named, open, quiet, within, woken};
+    use super::own_window::{comes_forward, listed, named, open, rests, within, woken};
     let given = |agent_apart: bool| {
         let host = Client::new();
         project(&host);
@@ -632,7 +632,7 @@ fn notes_for_an_agent_in_another_window_are_given_to_it_there() {
             until(|| sent_card(app).as_deref() == Some("1 note added to the message"));
         });
         until(|| within(&mut app, written, file_notes) == ["2-2 sent Why second?"]);
-        let before = quiet(&mut app, written);
+        let before = rests(&mut app, written);
         if !within(&mut app, agent, |app| app.answer("click-on button notes-sent-undo")).starts_with("ok") {
             return false;
         }
