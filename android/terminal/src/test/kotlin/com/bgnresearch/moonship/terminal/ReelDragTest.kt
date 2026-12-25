@@ -682,6 +682,51 @@ class ReelDragTest {
         assertTrue("${now - lifted} s", now - lifted < 0.6)
     }
 
+    /**
+     * Claude Code can be asked for rows and be silent for a while: the line stands still, or it has no more that way. The next finger finds the
+     * text held for so long, but a tap is the program's as soon as the text is at rest.
+     */
+    @Test fun aLineThatIsSilentHoldsNoTapBack() {
+        val text = document(600, 5)
+        var top = 400
+        var fed = 1L
+        var hears = true
+        val drag = ReelDrag(object : ReelProgram<String> {
+            override val fed get() = fed
+            override val draws = false
+            override val listens = true
+            override fun rows() = List(33) { ReelText.Row(ReelTrial.Line(ReelTrial.Kind.TEXT, 0, text[top + it]).row, text[top + it]) }
+            override fun turn(notches: Int): Boolean {
+                if (hears) {
+                    top -= notches
+                    fed++
+                }
+                return true
+            }
+        }, touched = 6, claude = true, friction = ReelTrial.FRICTION, latency = 0.02)
+        var now = 1.0
+        fun goesOn(): Boolean {
+            now += 1 / 60.0
+            drag.outputChanged(now)
+            return drag.frame(1 / 60.0, now)
+        }
+        for (frame in 1..90) {
+            if (frame == 60) hears = false
+            drag.move(0.2)
+            assertTrue(goesOn())
+            assertFalse("it is dragged", drag.isStill)
+        }
+        drag.release(0.0, 3.0, now)
+        val lifted = now
+        var still: Double? = null
+        while (goesOn()) {
+            if (drag.isStill && still == null) still = now - lifted
+            assertTrue(now < lifted + 4)
+        }
+        assertTrue("$still s", still!! < 1.2)
+        assertTrue("${now - lifted} s", now - lifted in 2.0..3.0)
+    }
+
     /** What never ends a frame is not waited for as long: after a second it is read as it goes. */
     @Test fun aProgramThatNeverEndsAFrameIsReadOn() {
         val text = document(600, 5)

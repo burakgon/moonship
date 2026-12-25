@@ -66,6 +66,8 @@ internal class ProgramScroll(
     val memory get() = drag.memory?.let { Memory(screen, columns, rows, it) }
     /** Whether it is to be drawn in place of the screen. */
     val shows get() = drag.shows
+    /** The text is at rest, and only what could come yet is waited for. */
+    val isStill get() = drag.isStill
     /** The rows of the screen that show the text; the others stand. */
     val band: IntRange get() = drag.text.band ?: IntRange.EMPTY
     /** How far the finger pulls at an end of the text, in rows: more than 0 above the first one. */

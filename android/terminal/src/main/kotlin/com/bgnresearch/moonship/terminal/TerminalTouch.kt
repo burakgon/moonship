@@ -79,6 +79,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             mode = Mode.IGNORE
             return@Runnable
         }
+        handOver()
         mode = Mode.SELECT
         view.parent?.requestDisallowInterceptTouchEvent(true)
         if (view.style.haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -147,7 +148,8 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private fun down(e: MotionEvent): Boolean {
         if (view.width <= 0 || view.height <= 0) return false
         pages.cancelLink()
-        stoppedByTouch = pages.moving || program != null
+        // Text that is at rest is not stopped, though its program is waited for yet.
+        stoppedByTouch = pages.moving || program?.isStill == false
         coast.hold(e.eventTime / 1000.0)
         interrupt()?.hold()
         startX = e.x
@@ -316,8 +318,10 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         // It only held the text.
         if (finished != Mode.PROGRAM) program?.letGo()
         when (finished) {
-            Mode.TAP -> if (!stoppedByTouch && hypot(x - startX, y - startY) <= config.scaledTouchSlop)
+            Mode.TAP -> if (!stoppedByTouch && hypot(x - startX, y - startY) <= config.scaledTouchSlop) {
+                handOver()
                 view.tap(contact, contactRow)
+            }
             Mode.SWIPE -> {
                 // VelocityTracker can estimate a negative derivative at the
                 // end of a slowing swipe even when every sample went forward.
@@ -495,6 +499,12 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         program = null
     }
 
+    /** The same for text that is at rest, as the program shows it: what the finger does next is not for that text. */
+    private fun handOver() {
+        memory = (program ?: return).memory
+        drop()
+    }
+
     private fun halt() {
         precisionPan = false
         view.removeCallbacks(endPrecisionPan)
@@ -512,12 +522,13 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
 
     /**
      * Whether a finger, or text that glides after it, can go on over the [next] screen: it is the same one, sent anew by the computer because this
-     * phone came behind what the program draws. What is marked, and the history, are of the screen before it.
+     * phone came behind what the program draws. What is marked, and the history, are of the screen before it, and images have other numbers.
      */
     fun mayGoOn(next: TerminalScreen): Boolean {
         val screen = view.screen ?: return false
         return next.columns == screen.columns && next.rows == screen.rows && next.alternate == screen.alternate &&
-            next.tracksMouse == screen.tracksMouse && !view.readingHistory && mode != Mode.SELECT && mode != Mode.PAN && mode != Mode.ROWS
+            next.tracksMouse == screen.tracksMouse && screen.frame.imageCount == 0 && next.frame.imageCount == 0 &&
+            !view.readingHistory && mode != Mode.SELECT && mode != Mode.PAN && mode != Mode.ROWS
     }
 
     /** The [next] screen has taken the place of the one that all of this began on. */

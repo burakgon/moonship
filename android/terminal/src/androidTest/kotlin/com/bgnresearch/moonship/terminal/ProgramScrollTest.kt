@@ -365,6 +365,47 @@ class ProgramScrollTest {
         }
     }
 
+    /** Claude Code can be silent for a while, and what it was asked for can still come. Once its text is at rest a tap there is its own all the same. */
+    @Test fun aTapOnTextAtRestIsTheProgramsThoughItIsSilent() {
+        lateinit var pager: Pager
+        lateinit var screen: TerminalScreen
+        lateinit var view: TerminalView
+        var y = 200f
+        fun moves(answers: Boolean) {
+            onMain {
+                y += 40f
+                view.event(MotionEvent.ACTION_MOVE, 200f, y)
+                if (answers) pager.answer()
+            }
+            awaitFrames(1)
+        }
+        try {
+            onMain {
+                screen = TerminalScreen(COLUMNS, ROWS, initial = MODES)
+                pager = object : Pager(screen) { override fun showsClaudeCode() = true }
+                pager.show(60)
+                view = terminalView(screen, pager)
+                view.fit(COLUMNS * view.painter.cellWidth, ROWS * view.painter.cellHeight)
+                view.event(MotionEvent.ACTION_DOWN, 200f, y)
+            }
+            repeat(8) { moves(answers = true) }
+            repeat(4) { moves(answers = false) }
+            onMain { view.event(MotionEvent.ACTION_UP, 200f, y) }
+            assertTrue("${pager.top}", pager.top < 60)
+            SystemClock.sleep(1600)
+            val sent = pager.writes.size
+            onMain { view.event(MotionEvent.ACTION_DOWN, 200f, 200f); view.event(MotionEvent.ACTION_UP, 200f, 200f) }
+            awaitFrames()
+            assertEquals(pager.writes.drop(sent).toString(), 1, pager.writes.size - sent)
+            assertTrue(pager.writes.last(), pager.writes.last().startsWith("\u001b[<0;"))
+        } finally {
+            onMain {
+                view.release()
+                screen.close()
+            }
+        }
+    }
+
     /** Its mark goes where the finger does, a row for a row, and a flick is not for it. */
     @Test fun aQuestionGetsOneNotchForEachRowOfTheFinger() = onMain {
         TerminalScreen(COLUMNS, ROWS, initial = MODES).use { screen ->

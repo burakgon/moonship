@@ -108,6 +108,12 @@ internal class ReelDrag<Ink>(
     private var looksBack = false
     /** Over how many rows it is brought back at once. */
     private var span = 0.0
+    /**
+     * The text is at rest and nothing more is seen to come: a tap is the program's. An answer can be waited for all the same, where the line is
+     * silent.
+     */
+    var isStill = false
+        private set
 
     /** How many rows the text is shown down from where it was at first. */
     val place get() = motion.place
@@ -182,6 +188,7 @@ internal class ReelDrag<Ink>(
 
     /** A finger comes down while the text glides: it holds it. */
     fun hold(now: Double) {
+        isStill = false
         motion.hold(now)
         wheel.anew()
         if (!wheel.waits) {
@@ -380,8 +387,9 @@ internal class ReelDrag<Ink>(
         val band = text.band
         // A late answer moves nothing that is shown where the program never gave one. Where nothing at all was heard since it was asked, it can be
         // on its way yet: a finger that comes down meanwhile has this text to hold.
-        val done = if (answered || trusted) wheel.settled(now) && wheel.quiet(now) && !(isSilent(now) && sinceAsked(now) < 2.5) else !wheel.waits
-        if (done && motion.rests(0.005) && (motion.goal == text.place.toDouble() || band == null)) return false
+        isStill = motion.rests(0.005) && (motion.goal == text.place.toDouble() || band == null) &&
+            if (answered || trusted) wheel.settled(now) && wheel.quiet(now) else !wheel.waits
+        if (isStill && (!answered && !trusted || !isSilent(now) || sinceAsked(now) >= 2.5)) return false
         if (band != null) {
             // Some screens of rows on either side: they are come back over, and what a program shows after it leapt is found among them.
             val top = band.first - motion.place
