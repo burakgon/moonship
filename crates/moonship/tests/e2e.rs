@@ -1824,6 +1824,94 @@ fn a_viewer_reading_promptly_is_shown_a_large_screen_once_however_busy_the_progr
     }
 }
 
+/// Reads what a viewer is sent as a line of `rate` bytes a second would,
+/// until `until`, and has `heard` told of each frame as it is whole.
+fn read_slowly(viewer: &mut std::os::unix::net::UnixStream, rate: f64, until: Instant, mut heard: impl FnMut(u8, &[u8])) {
+    use std::io::Read as _;
+    viewer.set_nonblocking(true).unwrap();
+    let (mut held, mut had, begun) = (Vec::new(), 0, Instant::now());
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+        let mut piece = vec![0; ((begun.elapsed().as_secs_f64() * rate) as usize).saturating_sub(had).min(4096)];
+        let Ok(n) = viewer.read(&mut piece) else {
+            // Nothing was there: the time that went is no room for later.
+            had = (begun.elapsed().as_secs_f64() * rate) as usize;
+            continue;
+        };
+        had += n;
+        held.extend_from_slice(&piece[..n]);
+        while held.len() >= 4 && held.len() >= 4 + u32::from_le_bytes(held[..4].try_into().unwrap()) as usize {
+            let len = u32::from_le_bytes(held[..4].try_into().unwrap()) as usize;
+            heard(held[4], &held[5..4 + len]);
+            held.drain(..4 + len);
+        }
+    }
+    viewer.set_nonblocking(false).unwrap();
+}
+
+/// A program that draws sixty frames of 4 KB a second on the alternate
+/// screen, as an agent under a finger that flicks, each with its time.
+const DRAWS: &str = r#"$| = 1; print "\e[?1049h"; <STDIN>; for (1 .. 60 * shift) { print "\e[H", "\e[38;5;99m" x 400, sprintf("at %.3f;", time); sleep 1 / 60 } <STDIN>"#;
+
+#[test]
+fn a_viewer_on_a_narrow_line_sees_what_a_program_drew_a_moment_ago_and_not_a_second_ago() {
+    let ms = Moonship::new();
+    let id = ms.open(&["perl", "-MTime::HiRes=time,sleep", "-e", DRAWS, "7"]);
+    let mut viewer = attach(&ms, &id);
+    let _ = read_screen(&mut viewer);
+    ms.ok(&["write", &id, "\r"]);
+    // It is known for a slow one after the first second.
+    let (mut screens, mut late, known) = (0, Vec::new(), Instant::now() + Duration::from_millis(1500));
+    read_slowly(&mut viewer, 100_000.0, Instant::now() + Duration::from_secs(6), |tag, body| {
+        screens += usize::from(tag == 8);
+        let text = String::from_utf8_lossy(body);
+        if Instant::now() > known
+            && let Some((_, at)) = text.rsplit_once("at ")
+            && let Some(at) = at.split(';').next().and_then(|at| at.parse::<f64>().ok())
+        {
+            late.push(std::time::UNIX_EPOCH.elapsed().unwrap().as_secs_f64() - at);
+        }
+    });
+    late.sort_by(f64::total_cmp);
+    let of = |part: usize| (late[late.len() * part / 100] * 1000.0) as u32;
+    eprintln!("{} frames, {} ms old in the middle, {} in nine of ten, {} at most; {screens} whole screens", late.len(), of(50), of(90), of(99));
+    assert!(late.len() > 60 && of(90) < 450, "of ten frames one is {} ms old", of(90));
+}
+
+#[test]
+fn a_viewer_on_a_narrow_line_gets_every_line_a_shell_prints_in_a_burst() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; seq -f 'line %05.0f of what a shell prints in one go' 1 1500; read y"]);
+    let mut viewer = attach(&ms, &id);
+    let _ = read_screen(&mut viewer);
+    ms.ok(&["write", &id, "\r"]);
+    let (mut screens, mut text) = (0, Vec::new());
+    read_slowly(&mut viewer, 60_000.0, Instant::now() + Duration::from_secs(4), |tag, body| {
+        screens += usize::from(tag == 8);
+        if tag == 6 {
+            text.extend_from_slice(&body[4..]);
+        }
+    });
+    let text = String::from_utf8_lossy(&text);
+    assert_eq!(screens, 0, "its screen was sent anew");
+    assert_eq!((1..=1500).filter(|n| !text.contains(&format!("line {n:05} "))).count(), 0, "lines that never came");
+}
+
+#[test]
+fn a_viewer_reading_promptly_gets_each_frame_and_no_screen_of_a_program_that_draws() {
+    let ms = Moonship::new();
+    let id = ms.open(&["perl", "-MTime::HiRes=time,sleep", "-e", DRAWS, "3"]);
+    let mut viewer = attach(&ms, &id);
+    let _ = read_screen(&mut viewer);
+    ms.ok(&["write", &id, "\r"]);
+    let (mut screens, mut frames) = (0, 0);
+    read_slowly(&mut viewer, 10_000_000.0, Instant::now() + Duration::from_secs(4), |tag, body| {
+        screens += usize::from(tag == 8);
+        frames += body.windows(3).filter(|part| part == b"at ").count();
+    });
+    assert_eq!((screens, frames), (0, 180), "whole screens and frames");
+}
+
 #[test]
 fn a_program_is_told_the_size_its_screen_has_however_large_the_size_asked_for() {
     let ms = Moonship::new();

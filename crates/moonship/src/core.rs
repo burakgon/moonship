@@ -56,6 +56,17 @@ const RESUME_BELOW: usize = 256 << 10;
 /// program wait.
 const VIEWER_BEHIND: usize = 48 << 10;
 
+/// What a program draws on the alternate screen is a picture, which leaves no
+/// history: once it has waited this long for a viewer, that is sent the screen
+/// afresh as soon as it has got what it is owed.
+const VIEWER_LATE: Duration = Duration::from_millis(100);
+
+/// What the socket of a viewer is given at a time from then on, once most of
+/// what it held is read, and for how long: a full one is half a second of what
+/// a narrow line carries.
+const SLOW_PIECE: usize = 8 << 10;
+const SLOW_FOR: Duration = Duration::from_secs(10);
+
 /// Stop at a complete frame when a single PTY read exceeds the viewer
 /// budget. A slow connection must not drain an entire burst to resync.
 const VIEWER_PIECE: usize = 32 << 10;
@@ -157,11 +168,36 @@ struct Peer {
     /// Bytes of screens queued since the outbox was last empty: a viewer
     /// is behind only when it owes more than these and `VIEWER_BEHIND`.
     screens: usize,
+    /// How long the last of them was.
+    screen: usize,
+    /// Since when it is owed something, and when it last waited for that
+    /// for `VIEWER_LATE`.
+    owed: Option<Instant>,
+    waited: Option<Instant>,
 }
 
 impl Peer {
     fn new(stream: UnixStream) -> Self {
-        Peer { stream, inbox: Queue::default(), outbox: Queue::default(), screens: 0 }
+        Peer { stream, inbox: Queue::default(), outbox: Queue::default(), screens: 0, screen: 0, owed: None, waited: None }
+    }
+
+    /// Whether what a program draws is late for it, and more than the screen
+    /// that would take its place.
+    fn late(&mut self) -> bool {
+        self.waits() && self.outbox.len() > self.screens + self.screen
+    }
+
+    fn waits(&mut self) -> bool {
+        let waits = self.owed.is_some_and(|since| since.elapsed() >= VIEWER_LATE);
+        if waits {
+            self.waited = Some(Instant::now());
+        }
+        waits
+    }
+
+    /// Whether it waited a moment ago: its socket is not filled then.
+    fn slow(&self) -> bool {
+        self.waited.is_some_and(|at| at.elapsed() < SLOW_FOR)
     }
 
     fn behind(&self) -> bool {
@@ -170,7 +206,7 @@ impl Peer {
 
     fn queue_output(&mut self, bytes: &[u8]) {
         let head = wire::output_head(bytes.len());
-        if self.outbox.is_empty() {
+        if self.outbox.is_empty() && !self.slow() {
             // Straight into the socket without copying into the
             // outbox; only what the socket does not take waits there.
             let sent = self
@@ -206,12 +242,20 @@ impl Peer {
         }
     }
 
-    /// Writes what is owed as far as the socket takes it now: `Ok(true)` if
-    /// something is left, `Err` if the other side has gone.
+    /// Writes what is owed as far as the socket takes it now, or a piece of it
+    /// to a slow one: `Ok(true)` if the socket is to tell when it takes more,
+    /// `Err` if the other side has gone.
     fn send(&mut self) -> io::Result<bool> {
+        let slow = self.slow();
         while !self.outbox.is_empty() {
-            match self.stream.write(self.outbox.as_slice()) {
-                Ok(n) => self.outbox.take(n),
+            let piece = if slow { SLOW_PIECE.min(self.outbox.len()) } else { self.outbox.len() };
+            match self.stream.write(&self.outbox.as_slice()[..piece]) {
+                Ok(n) => {
+                    self.outbox.take(n);
+                    if slow {
+                        return Ok(true);
+                    }
+                }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(true),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
@@ -1875,14 +1919,21 @@ impl Core {
                 if left {
                     let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
                 }
-                let drained = client.outbox.is_empty();
-                if drained {
+                if client.outbox.is_empty() {
                     client.screens = 0;
+                    client.owed = None;
+                } else {
+                    client.owed.get_or_insert_with(Instant::now);
+                    if client.slow() {
+                        client.waits();
+                    }
                 }
                 if client.outbox.len() < RESUME_BELOW {
                     self.resume_drained();
                 }
-                if drained {
+                // A slow one gets its next screen once this piece is read, as
+                // the screen is then.
+                if !left {
                     self.catch_up(fd);
                 }
             }
@@ -2123,7 +2174,8 @@ impl Core {
         for piece in screen.chunks(SCREEN_PIECE) {
             peer.outbox.push_output(piece);
         }
-        peer.screens += peer.outbox.len() - before;
+        peer.screen = peer.outbox.len() - before;
+        peer.screens += peer.screen;
         self.flush(client);
     }
 
@@ -2383,12 +2435,13 @@ impl Core {
         });
         let watchers = t.watchers.clone();
         let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
+        let draws = t.screen.modes().alt_screen;
         if !viewers.is_empty() || !watchers.is_empty() {
             for fd in viewers {
                 if let Some(client) = self.clients.get_mut(&fd) {
                     for piece in display.chunks(VIEWER_PIECE) {
                         client.queue_output(piece);
-                        if client.behind() {
+                        if client.behind() || draws && client.late() {
                             // Mark it before flush: a reader can catch up
                             // immediately and needs the rest of this burst.
                             if let Some(t) = self.terminals.get_mut(&id) {
@@ -2397,7 +2450,10 @@ impl Core {
                             break;
                         }
                     }
-                    if !client.outbox.is_empty() {
+                    if client.slow() {
+                        client.owed.get_or_insert_with(Instant::now);
+                        let _ = self.kq.change(fd as usize, sys::EVFILT_WRITE, sys::EV_ADD | sys::EV_ONESHOT, 0);
+                    } else if !client.outbox.is_empty() {
                         self.flush(fd);
                     }
                 }
