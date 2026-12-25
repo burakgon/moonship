@@ -139,8 +139,12 @@ A scheduled task tells an agent the same words once, every few hours, on weekday
 
 - **On your other computers.** Add a computer with its SSH address. If Moonship is not on it yet, one press puts it there, and after an update one press brings all of them up to date. Its workspaces stand in the same list, and everything on this page works there. If the connection breaks, the programs go on, their last screen stays in view, and Moonship connects again by itself until you disconnect. [How to connect computers](docs/bridges.md).
 - **On your phone.** Scan the code of **Connect a Phone…** and the same list is on your iPhone, iPad or Android device, with your other computers in it if you like. Answer an agent on the train, read the diff, push, and start the next task. On a wide or folding phone the list and the work stand side by side. [iPhone and iPad](mobile/README.md) · [Android](android/README.md) · [Türkçe](mobile/KULLANIM.md). For now you build the apps from source.
-
 - **One map of all of it.** Settings › **Computers and Phones** shows which phone has which computer, with a line for each. Press a phone and tick what it may reach, or draw the line yourself.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.png">
+  <img src="docs/images/map-light.png" alt="The map: four computers in a row, mac-mini, MacBook Pro, studio and pc, and under them two phones, iPhone 17 Pro and iPad Air. Each is a tile with its name and whether it is online. A line joins each two that are connected, green while it is in use and grey while it is not. Under the map stands: Every phone has all 4 computers.">
+</picture>
 
 ## Nothing dies
 

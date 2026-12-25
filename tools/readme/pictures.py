@@ -5,7 +5,8 @@
 Two Moonships of their own in folders of their own, sample projects, and
 stand-ins for the agents, which show a screen, say what they do and tell
 what a plan has left. Nothing of yours is read. Ask before you replace the
-stand-ins by real agents: they cost money and show what is yours.
+stand-ins by real agents: they cost money and show what is yours. The map
+of computers and phones is map.sh's.
 
 It relies on its own login shell finding the stand-ins first: its .zshrc
 puts their folder before those /etc/paths.d adds (Homebrew's, where your
