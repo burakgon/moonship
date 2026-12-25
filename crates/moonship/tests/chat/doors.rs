@@ -234,7 +234,13 @@ fn before_the_first_message_is_a_new_conversation_and_undo_has_the_old_one() {
         let new = field(&answer, "session").unwrap();
         let shown = if from_there {
             types(&ms, &id, "one, better");
-            client.until(|l| l.contains("You said: one, better")).join("\n") + &turn(&mut client, "done")
+            // A busy computer may have the chat there only as that is over: all of it is one line then, or its answer is told
+            // right after its end.
+            let mut shown = turn(&mut client, "done");
+            if !shown.contains("You said: one, better") {
+                shown += &client.until(|l| l.contains("You said: one, better")).join("\n");
+            }
+            shown
         } else {
             send(&mut client, "one, better");
             turn(&mut client, "done")
