@@ -193,6 +193,29 @@ internal class TerminalRowTest : ShellTour() {
         ui.waitUntil(8_000) { ime() > 0 }
     }
 
+    /** Up or put away, so the keyboard is found again by who was in another app and comes back by Moonship's own sign, also where the line went meanwhile. Android
+     * raises it by itself for a window that is come to so, and takes it from a Terminal that has not got its line again. */
+    @Test fun theKeyboardIsAsItWasAfterAnotherApp() {
+        val owner = shell()
+        for ((up, lost) in listOf(true to false, false to false, true to true, false to true)) {
+            if (ime() > 0 != up) tap("terminal-keyboard")
+            ui.waitUntil(8_000) { ime() > 0 == up }
+            // What Android takes by itself, it takes in the first moments.
+            Thread.sleep(1_600)
+            shell("input keyevent KEYCODE_HOME")
+            ui.waitUntil(8_000) { !ui.runOnUiThread { ui.activity.hasWindowFocus() } }
+            Thread.sleep(1_500)
+            if (lost) main { host.bridge?.stop(LinkException(Failure.Ended)) }
+            shell("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${context.packageName}/com.bgnresearch.moonship.MainActivity")
+            ui.waitUntil(15_000) { ui.runOnUiThread { ui.activity.hasWindowFocus() && owner.view?.inputEnabled == true } }
+            if (up) ui.waitUntil("the keyboard that was up is there again, lost line $lost", 5_000) { ime() > 0 }
+            for (moment in 1..15) {
+                Thread.sleep(100)
+                assertEquals("the keyboard after another app, where it was ${if (up) "up" else "put away"}, lost line $lost", up, ime() > 0)
+            }
+        }
+    }
+
     @Test fun theDirectionKeyAndTheKeyboardsKeyAreInSightOnEveryWidth() {
         shell()
         val height = bounds("terminal-attach").height

@@ -92,7 +92,8 @@ private fun SeenWatch(state: WorkspaceState) {
 
 /** A Terminal remembers whether its keyboard is up, and brings it back when it is seen anew; who puts it away has it away. Android takes
  * it by itself as the window is made anew, when the device folds or turns: a moment before the old one goes, and again as the new one
- * gets the focus. Then nobody has put it away. */
+ * gets the focus; and when the person goes to another app, which shows here only on the way back, before the window has the focus or the
+ * Terminal its line again. Then nobody has put it away. */
 @Composable
 private fun KeyboardWatch(host: Computer) {
     val up = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -105,9 +106,11 @@ private fun KeyboardWatch(host: Computer) {
         val session = host.selectedSession
         val settled = seen.since > 0 && (seen.own || now - seen.since > 1_500)
         if (up) {
-            if (session?.view?.isFocused == true) session.keyboard = true
+            // Before the window has the focus it is the other app's that one comes from.
+            if (focused && session?.view?.isFocused == true) session.keyboard = true
             seen.own = seen.up == false && seen.since > 0
-        } else if (seen.up == true && settled && session?.keyboard == true && !session.recovering && session.error == null) {
+        } else if (seen.up == true && settled && focused && session?.keyboard == true && session.view?.inputEnabled != false && !session.recovering &&
+            session.error == null) {
             session.keyboard = false
             seen.lost = session
             seen.at = now

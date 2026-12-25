@@ -255,7 +255,9 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
     LaunchedEffect(session, selected, keyboard, enabled, epoch, elsewhere) {
         if (selected && enabled && !elsewhere && session.inputEpoch == epoch) {
             val target = session.view
-            if (keyboard) target?.requestKeyboard() else target?.requestFocus()
+            // It has the focus also where the window's is still to come, as on the way back from another app: the keyboard is for it then.
+            target?.requestFocus()
+            if (keyboard) target?.requestKeyboard()
         }
     }
     // A window that was made anew, as the device folded or turned, is given no keyboard before it has the focus itself.
