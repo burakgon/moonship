@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
@@ -190,7 +191,8 @@ private fun RepositoryTick(one: StartSeveral.One, why: String?, from: String?, f
             }
             Text(one.short, Modifier.padding(vertical = 9.dp), color = if (one.ticked) ink.text else ink.muted, style = ChangesRow.name)
         }
-        Box { if (why != null) NameText(why, Modifier.tagged("start-why-" + one.name).padding(end = Measure.margin, bottom = 9.dp), ink.muted, Type.second) }
+        // Read aloud it goes with the name.
+        Box { if (why != null) NameText(why, Modifier.tagged("start-why-" + one.name).semantics { hideFromAccessibility() }.padding(end = Measure.margin, bottom = 9.dp), ink.muted, Type.second) }
         Box {
             if (from != null) Row(Modifier.clickable(onClickLabel = t(R.string.place_branches), role = Role.Button, onClick = open).tagged("start-from-" + one.name)
                 .semantics(mergeDescendants = true) { contentDescription = "$name, $from" }.heightIn(min = Measure.target).padding(end = Measure.margin),

@@ -70,7 +70,9 @@ internal fun PullScreen(fleet: Fleet, page: PullPage, go: (Repositories.Request)
     val pull = page.pull
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().testTag("pull-page")) {
-        Top(page.called ?: t(R.string.pull_title), visibleText(page.ws.name),
+        // Before it is read it is said whose it is, where the workspace has several.
+        val of = page.ws.called(page.of).takeIf { page.called == null }
+        Top(page.called ?: t(R.string.pull_title), listOfNotNull(of, visibleText(page.ws.name)).joinToString(" · "),
             if (LocalAsTab.current) null else ({ Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } })) {
             Tool(G.RefreshCw, t(R.string.pull_refresh), Modifier.testTag("pull-refresh")) { page.load() }
             if (pull != null) Tool(G.ExternalLink, t(R.string.pull_github)) { context.openOut(pull.text("url")) }

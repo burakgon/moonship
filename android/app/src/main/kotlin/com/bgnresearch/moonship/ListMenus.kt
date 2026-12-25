@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ListRow
+import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.MenuGroup
@@ -113,11 +114,12 @@ private fun MenuRows.startRows(page: ListPage, host: Computer, ws: WorkspaceInfo
         item(t(R.string.home_new_tab), G.Plus, "row-new-tab") { host.projects.open(fleet, ws) }
         item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { fleet.newBranch(host, ws) }
         val more = host.joins.offer(ws)
-        fun MenuGroup.offer(words: (String) -> String) {
-            for (one in more) item(words((more + ws.repositories).short(one)), tag = "row-add-${one.name}") { host.joins.join(ws, one) }
+        fun MenuGroup.offer(words: (ProjectRepository) -> String) {
+            for (one in more) item(words(one), tag = "row-add-${one.name}") { host.joins.join(ws, one) }
         }
+        // Read aloud its name is whole.
         if (more.isNotEmpty()) more(t(R.string.repository_add), G.FolderPlus, "row-add-repository",
-            flat = { offer { t(R.string.repository_says, t(R.string.repository_add), it) } }) { group { offer { it } } }
+            flat = { offer { t(R.string.repository_says, t(R.string.repository_add), visibleText(it.name)) } }) { group { offer((more + ws.repositories)::short) } }
     }
     host.board.pull(ws)?.let { item(t(R.string.home_pull, it.number), G.GitPullRequest, "row-pull", note = ws.short(it.of)) { fleet.open(PullPage(host, ws, of = it.of)) } }
 }
