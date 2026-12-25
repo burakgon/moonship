@@ -69,8 +69,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val working = room.state?.working == true
     val compacting = room.state?.phase == "compacting"
     val shows = prefs.chatSteps
-    val rows = remember(room.items, room.more, room.opened.toMap(), working, shows) {
-        chatRows(begun(room.items, room.more), room.opened, working, shows).asReversed()
+    val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows) {
+        chatRows(begun(room.items, room.more, room.floor), room.opened, working, shows, room.floor.takeIf { room.more }).asReversed()
     }
     val list = rememberLazyListState()
     val hand = rememberHand(list)
@@ -98,11 +98,12 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         follow = true
         list.scrollToItem(0)
     }
-    // Older items come before the top is reached; what is in view stays where it is. A turn that is longer than what came of it is read up to its beginning,
+    // Older items come before the top of the part that is here is reached; what is in view stays where it is. A turn that is longer than what came of it is read up to its beginning,
     // so that it folds as every other. What came may be no row yet: then more of it is asked for.
-    val nearTop by remember(rows.size) { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= rows.size - 8 } }
+    val top = remember(rows) { rows.indexOf(ChatRow.Between).let { if (it < 0) rows.size else it } }
+    val nearTop by remember(top) { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= top - 8 } }
     val amid = remember(room.items) { room.items.none { it.kind == "turn" } && room.items.any { it.turn != null || it.within != null } }
-    LaunchedEffect(nearTop || amid, room.ready, rows.size, room.items.size) { if ((nearTop || amid) && room.ready) room.older() }
+    LaunchedEffect(nearTop || amid, room.ready, rows.size, room.items.size, room.floor) { if ((nearTop || amid) && room.ready) room.older() }
     // A step opened from the strip comes into view.
     LaunchedEffect(room.goTo, rows) {
         val key = room.goTo ?: return@LaunchedEffect
@@ -160,9 +161,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         CompositionLocalProvider(LocalDraws provides draws) { ChatRowView(room, session, state, row, link) }
                     }
-                    if (room.loadingOlder) item("older") {
-                        Box(Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) { TurningRing(size = 18.dp) }
-                    }
+                    if (room.loadingOlder) item("older") { Older() }
                 }
                 if (room.items.isEmpty() && waits.isEmpty()) NothingSaid(room, session)
                 // Not over the one line a phone held sideways keeps while one writes.
@@ -184,6 +183,12 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     PlanNoteSheet(state.fleet, room)
     // Where its plan ran out in the middle of the work, the other one is told to go on with it.
     if (room.continuing) ContinuePicker(room, null, room.app(R.string.going_go_on_words).takeIf { room.hindrance == Hindrance.Plan }) { room.continuing = false }
+}
+
+/** Where older items are on their way. */
+@Composable
+private fun Older(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) { TurningRing(size = 18.dp) }
 }
 
 /** The way back to a conversation's end. It lies over the words, so it stands off from them on every theme's ground: with a ground and an edge of
@@ -274,6 +279,7 @@ internal fun ChatRowView(
         is ChatRow.Note -> NoteRow(room, row.item)
         is ChatRow.Lost -> LostRow(room, row.turn)
         is ChatRow.Other -> Text(said(row.item.title), Modifier.padding(vertical = 8.dp), color = ink.muted, style = Type.row)
+        ChatRow.Between -> Older(Modifier.testTag("chat-between"))
     }
 }
 

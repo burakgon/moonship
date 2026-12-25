@@ -54,6 +54,56 @@ class ChatRowsTest {
 
     private fun step(id: String, at: Int, rest: String) = """{"id":"$id","kind":"step","at":$at,"verb":"run","title":"Ran","what":"ls",$rest}"""
 
+    /** What is told while something lies before the part held without a gap, which begins at [floor]. */
+    private fun parted(floor: Double, vararg set: String, opened: Map<String, Boolean> = emptyMap(), working: Boolean = false): List<String> =
+        chatRows(begun(items(set.joinToString(",")), more = true, floor), opened, working, floor = floor).map { row ->
+            when (row) {
+                is ChatRow.Fold -> "line of ${row.turn.id}, ${row.steps} steps"
+                is ChatRow.Foot -> "foot of ${row.turn.id}"
+                is ChatRow.Run -> "run of ${row.items.size}"
+                else -> row.key
+            }
+        }
+
+    /** Steps [from] to [to] of turn [turn], each at its number. */
+    private fun steps(from: Int, to: Int, turn: String) = (from..to).map { step("s$it", it, """"state":"done","turn":"$turn"""") }.toTypedArray()
+
+    @Test fun aRunningTurnFoldsThoughItsBeginningIsOnItsWayAndNothingStandsOverTheGap() {
+        val turn = """{"id":"t1","kind":"turn","at":2}"""
+        // Of before the part only what its rows lie in: neither the message of hours ago nor a step that was looked at stands over it.
+        val far = arrayOf("""{"id":"u","kind":"user","at":1,"text":"Go"}""", turn, *steps(5, 5, "t1"))
+        assertEquals(listOf("run of 7", "ss18", "ss19", "ss20"), parted(11.0, *far, *steps(11, 20, "t1"), working = true))
+        // An agent asked long before still works, and its last step is of now: it is seen to, and what lies between is on its way.
+        val agent = """{"id":"a","kind":"step","at":3,"verb":"agent","title":"Agent","what":"Look","state":"doing","turn":"t1"}"""
+        val own = """{"id":"in","kind":"step","at":12.5,"verb":"run","title":"Ran","what":"ls","state":"done","turn":"t1","in":"a"}"""
+        assertEquals(listOf("sa", "sin", "between", "run of 7", "ss18", "ss19", "ss20"), parted(11.0, turn, agent, own, *steps(11, 20, "t1"), working = true))
+        // All of it here, it is one run, and nothing is on its way.
+        assertEquals(listOf("ss3", "ss4", "ss5"), told(turn, *steps(3, 5, "t1"), working = true).map { it.replace("step ", "s") })
+    }
+
+    @Test fun aTurnWhoseBeginningIsOnItsWaySaysNoCountAndWhereSomethingIsMissing() {
+        val turn = """{"id":"t1","kind":"turn","at":2,"ms":9000,"end":"done","files":2}"""
+        val words = """{"id":"w","kind":"text","at":21,"text":"It is done","turn":"t1"}"""
+        val next = """{"id":"u2","kind":"user","at":22,"text":"Thanks"},{"id":"t2","kind":"turn","at":23}"""
+        assertEquals(listOf("line of t1, 0 steps", "between", "tw", "foot of t1", "uu2"), parted(11.0, turn, *steps(11, 20, "t1"), words, next))
+        assertEquals(listOf("line of t1, 0 steps", "between", *(11..20).map { "ss$it" }.toTypedArray(), "tw", "foot of t1", "uu2"),
+            parted(11.0, turn, *steps(11, 20, "t1"), words, next, opened = mapOf("t1" to true)))
+        // Of one whose steps are all on their way nobody knows that it did nothing but answer.
+        assertEquals(listOf("line of t1, 0 steps", "between", "tw", "foot of t1"), parted(21.0, turn, words))
+        // One that is here whole says how many, whatever lies before it.
+        assertEquals(listOf("line of t1, 10 steps", "tw", "foot of t1"), parted(2.0, turn, *steps(11, 20, "t1"), words))
+    }
+
+    @Test fun ofATurnThatIsNotHereAtAllNothingIsShownUnderOneThatIs() {
+        val far = """{"id":"t0","kind":"turn","at":1,"ms":5000,"end":"done"}"""
+        val server = """{"id":"b","kind":"step","at":2,"verb":"run","title":"Run","what":"serve","state":"doing","background":true,"turn":"t0"}"""
+        val turn = """{"id":"t2","kind":"turn","at":30}"""
+        val ask = """{"id":"q","kind":"ask","at":3,"of":"choose","state":"open","turn":"t0"}"""
+        // The end of the turn before is not shown until its beginning came. What was started long before and goes on is, with the turn it lies in.
+        assertEquals(listOf("line of t0, 0 steps", "sb", "between", "ss31"), parted(11.0, far, server, ask, *steps(11, 20, "t1"), turn, *steps(31, 31, "t2"), working = true))
+        assertEquals(listOf("q", "s11"), begun(items(listOf(ask, *steps(11, 11, "t1")).joinToString(",")), more = true, 11.0).map { it.id })
+    }
+
     @Test fun aFoldedTurnKeepsThePicturesOfItsStepsAndOfItsAgents() {
         val shown = """"pictures":[{"type":"image/png","bytes":9,"w":80,"h":60}],"state":"done","turn":"t1""""
         val set = """{"id":"t1","kind":"turn","at":1,"ms":9000,"end":"done"},""" +

@@ -22,6 +22,8 @@ class ChatItem internal constructor(val json: JSONObject, val text: String, val 
     val state: String get() = json.optString("state")
     val open: Boolean get() = json.optBoolean("open")
     val title: String get() = json.optString("title")
+    /** Whether it is not over: a question waits for its answer, a message for its turn, or a step goes on. What stands over the composer tells of these. */
+    val unsettled: Boolean get() = kind == "ask" && state == "open" || kind == "user" && state == "waiting" || kind == "step" && state == "doing"
 
     internal fun grown(text: String = this.text, out: String = this.out) = ChatItem(json, text, out)
 
@@ -213,6 +215,19 @@ class ChatLine(
     val items: List<ChatItem> get() = order
     fun item(id: String): ChatItem? = byId[id]
 
+    /** The place (`at`) of the first item of the part held without a gap up to the end. Before it lie those that came alone: a question still open, the
+     * turn of items held, the step of a sub-agent they are in. What is between them and this part is not held. None until a first part is here whole. */
+    var floor: Double? = null
+        private set
+    /** Whether something lies before [floor]; taken to be so until a first part or a page says. */
+    var more = true
+        private set
+    /** The first item held without a gap up to the end: a page is asked for from here. From the first held, all between a turn told anew and the last items
+     * would never come. */
+    val first: ChatItem? get() = order.firstOrNull(::follows)
+    /** Whether all that came after [item] is held, and so all that is in it. */
+    fun follows(item: ChatItem): Boolean = floor.let { it == null || item.at >= it }
+
     var onChange: (ChatChange) -> Unit = {}
     var onEnd: (LinkException) -> Unit = {}
 
@@ -222,6 +237,10 @@ class ChatLine(
     private var inbox = ByteArrayOutputStream()
     private val waiting = LinkedHashMap<String, Pending>()
     private var pageAsked = false
+    /** Items that grew and are not held: each was asked for whole once. */
+    private val passed = HashSet<String>()
+    /** The first part of this epoch is still coming: the next `ready` ends it. */
+    private var beginning = true
     /** Items made whole by an answer within a batch, told with it. */
     private val later = HashSet<String>()
 
@@ -240,7 +259,7 @@ class ChatLine(
         refused = null
         dropDrafts(LinkException(Failure.Offline))
         inbox = ByteArrayOutputStream()
-        val hello = JSONObject().put("hello", 1).put("app", app).put("by", by).put("last", last.coerceIn(1, 500))
+        val hello = JSONObject().put("hello", 1).put("app", app).put("by", by).put("last", last.coerceIn(1, 500)).put("around", true)
         epoch?.let { hello.put("since", JSONObject().put("epoch", it).put("n", n)) }
         val opening = ByteArrayOutputStream()
         opening.write(line(hello))
@@ -337,25 +356,30 @@ class ChatLine(
     /** The item whole: a long diff or output, or the true text after growth that didn't fit. */
     suspend fun whole(id: String): ChatItem {
         val item = ChatItem.of(ask(JSONObject().put("do", "item").put("id", id)).getJSONObject("item"))
+        if (passes(item)) return item
         put(item)
         onChange(ChatChange(false, setOf(item.id), emptySet(), false, false))
         return item
     }
 
-    /** Up to [count] items before the first held one; false when none are left. */
+    /** Up to [count] items before [first]; false when none are left. */
     suspend fun older(count: Int = 40): Boolean {
         if (pageAsked) return true
         pageAsked = true
         try {
-            val first = order.firstOrNull()?.id
             val request = JSONObject().put("do", "page").put("count", count.coerceIn(1, 200))
-            if (first != null) request.put("before", first)
+            val from = first?.id
+            if (from != null) request.put("before", from)
             val answer = ask(request)
+            // Asked again on the next connection it may be of an epoch before: what it brings does not reach to where this part begins.
+            if (first?.id != from) return more
             val got = answer.optJSONArray("items").objects().map(ChatItem::of)
             val changed = HashSet<String>()
             for (item in got) if (byId[item.id] == null) { put(item); changed.add(item.id) }
-            if (changed.isNotEmpty()) onChange(ChatChange(false, changed, emptySet(), false, false))
-            return answer.optBoolean("more")
+            got.minOfOrNull { it.at }?.let { floor = minOf(it, floor ?: it) }
+            more = answer.optBoolean("more")
+            onChange(ChatChange(false, changed, emptySet(), false, false))
+            return more
         } finally {
             pageAsked = false
         }
@@ -411,6 +435,10 @@ class ChatLine(
                 state = null
                 draft = null
                 n = 0
+                floor = null
+                more = true
+                beginning = true
+                passed.clear()
                 change.reset = true
                 change.items.clear()
                 change.gone.clear()
@@ -449,6 +477,7 @@ class ChatLine(
         json.optJSONArray("set")?.let { set ->
             for (item in set.objects()) {
                 val made = try { ChatItem.of(item) } catch (_: LinkException) { continue }
+                if (passes(made)) continue
                 put(made)
                 change.items.add(made.id)
                 change.gone.remove(made.id)
@@ -460,15 +489,28 @@ class ChatLine(
             change.state = true
         }
         if (json.optBoolean("ready")) {
+            if (beginning) {
+                // It brought the last items, and those they came in or the state names, which can be far older. Fewer than were asked for are all there are.
+                floor = order.getOrNull((order.size - last).coerceAtLeast(0))?.at
+                more = order.size >= last
+                beginning = false
+            }
             ready = true
             change.ready = true
         }
     }
 
+    /** Whether [item], told anew, is from before the part held without a gap and nothing here asks for it: a page brings it as it is then. In front of that
+     * part it would stand as if nothing lay between. */
+    private fun passes(item: ChatItem): Boolean = more && !follows(item) && !item.unsettled && byId[item.id] == null &&
+        order.none { it.turn == item.id || it.within == item.id }
+
     /** Text appended where the length matches; else the item is asked for whole. */
     private fun grow(grow: JSONObject, change: Batch) {
         val id = grow.optString("id")
         val item = byId[id]
+        // One from before the part held is looked at once: it goes on, or comes with its page.
+        if (item == null && !passed.add(id)) return
         val from = grow.optInt("from", -1)
         val piece = grow.optString("text", grow.optString("out"))
         val isOut = !grow.has("text") && grow.has("out")
@@ -480,9 +522,11 @@ class ChatLine(
                 val request = JSONObject().put("do", "item").put("id", id).put("key", UUID.randomUUID().toString())
                 waiting[request.getString("key")] = Pending(request, CompletableDeferred()) { answer ->
                     val whole = ChatItem.of(answer.getJSONObject("item"))
-                    put(whole)
-                    // Told after this batch, as its own change.
-                    later.add(whole.id)
+                    if (!passes(whole)) {
+                        put(whole)
+                        // Told after this batch, as its own change.
+                        later.add(whole.id)
+                    }
                 }
                 pipe?.write(line(request))
             }

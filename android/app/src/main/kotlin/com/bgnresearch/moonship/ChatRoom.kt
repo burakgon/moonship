@@ -72,6 +72,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** Older items may be asked for. */
     var more by mutableStateOf(true)
         private set
+    /** Where the part held without a gap up to the end begins ([ChatLine.floor]). */
+    var floor by mutableStateOf<Double?>(null)
+        private set
     var loadingOlder by mutableStateOf(false)
         private set
     /** Bumps on every change, for whoever follows the end. */
@@ -288,9 +291,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         }
         hello = line.hello
         ready = line.ready
+        more = line.more
+        floor = line.floor
         if (change.reset) {
             opened.clear()
-            more = true
             back.forget()
         }
         // The message was gone back to elsewhere: there is nothing to ask of it any more.
@@ -369,7 +373,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         loadingOlder = true
         host.scope.launch {
             try {
-                more = line.older(60)
+                line.older(60)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -521,6 +525,8 @@ internal sealed interface ChatRow {
     /** A turn that ended with a failure of its own. */
     data class Lost(val turn: ChatItem) : ChatRow { override val key get() = "l" + turn.id }
     data class Other(val item: ChatItem) : ChatRow { override val key get() = "o" + item.id }
+    /** The place of what is on its way: between what is held from long before and the part held without a gap up to the end. */
+    data object Between : ChatRow { override val key get() = "between" }
 }
 
 /** How much of the work a chat shows (0.29, as the window's "Chats show"). */
@@ -615,12 +621,23 @@ internal fun offers(note: ChatItem): List<JSONObject> =
 private fun inSight(note: ChatItem, failed: Boolean, after: Boolean) = failed || takebackNote(note) || offers(note).isNotEmpty() ||
     note.json.optString("of") in setOf("compact", "cut", "again") || after && note.json.optString("tone") in setOf("warn", "bad")
 
-/** What is shown of [items] while [more] of them may come before these: of a turn whose beginning is not here yet nothing, for its rows would fold as
- * that came, under what is being read. All of it where no other turn is here. */
-internal fun begun(items: List<ChatItem>, more: Boolean): List<ChatItem> {
-    val turn = items.indexOfFirst { it.kind == "turn" }
-    if (!more || turn < 0) return items
-    return items.subList(items.subList(0, turn).indexOfLast { it.turn != null || it.within != null } + 1, items.size)
+/** What is shown of [items] while [more] of them may come before the part held without a gap, which begins at [floor]: of a turn whose beginning is not
+ * here yet nothing, for its rows would fold as that came, under what is being read. All of it where no other turn is here. Of what is held from before that
+ * part only what its rows lie in, and what is not over. */
+internal fun begun(items: List<ChatItem>, more: Boolean, floor: Double? = null): List<ChatItem> {
+    if (!more) return items
+    val at = if (floor == null) 0 else items.indexOfFirst { it.at >= floor }.let { if (it < 0) items.size else it }
+    val before = items.subList(0, at)
+    val part = items.subList(at, items.size)
+    val here = before.mapTo(HashSet()) { it.id }
+    val turn = part.indexOfFirst { it.kind == "turn" }.coerceAtLeast(0)
+    val shown = part.subList(part.subList(0, turn).indexOfLast { it.turn?.let { turn -> turn !in here } ?: (it.within != null && it.within !in here) } + 1, part.size)
+    if (before.isEmpty()) return shown
+    val holds = HashSet<String>()
+    fun lies(item: ChatItem) = listOfNotNull(item.turn, item.within).forEach(holds::add)
+    shown.forEach(::lies)
+    before.asReversed().forEach { if (it.id in holds || it.unsettled) lies(it) }
+    return before.filter { it.id in holds || it.unsettled } + shown
 }
 
 /** A step that failed, was stopped or refused, or whose command ended with another code than 0 (feed.rs `went_wrong`). */
@@ -631,8 +648,9 @@ internal fun wentWrong(item: ChatItem) = item.kind == "step" && (item.state in s
  * its last words, unless [opened], and keeps what was said into it with its
  * answer; a running one folds the steps in a row beyond the last three. Open
  * cards, waiting messages and the plan are not rows: they stand over the
- * composer. [shows] is how much of the work shows. */
-internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working: Boolean, shows: String = Shows.EVERYTHING): List<ChatRow> {
+ * composer. [shows] is how much of the work shows. [floor]: where the part held
+ * without a gap begins, while something lies before it. */
+internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working: Boolean, shows: String = Shows.EVERYTHING, floor: Double? = null): List<ChatRow> {
     val messages = shows == Shows.MESSAGES
     val wrong = shows == Shows.HIDE
     // The step an open approval is for stays out of the feed until it is answered.
@@ -646,8 +664,23 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
     val agents = items.filter { it.within != null }.groupBy { it.within!! }
     val rows = ArrayList<ChatRow>()
     val lastTurn = turns.values.lastOrNull()?.id
+    fun held(item: ChatItem) = floor == null || item.at >= floor
+    var gap = floor != null
+    // Said once, before the first row of the part held without a gap, where rows of what lies long before are over it.
+    fun between() {
+        if (gap && rows.isNotEmpty()) rows.add(ChatRow.Between)
+        gap = false
+    }
+    // No run of steps goes over that place.
+    fun work(own: List<ChatItem>, running: Boolean) {
+        val from = own.indexOfFirst(::held).let { if (it < 0) own.size else it }
+        addAll(rows, own.subList(0, from), agents, opened, running, shows)
+        if (from < own.size) between()
+        addAll(rows, own.subList(from, own.size), agents, opened, running, shows)
+    }
     for (item in items) {
         if (item.within != null) continue
+        if (held(item)) between()
         when (item.kind) {
             "user" -> if (item.id !in inside) row(item, 0, agents, opened)?.let(rows::add)
             "turn" -> {
@@ -657,20 +690,23 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     val open = opened[item.id] == true
                     // One that did nothing but answer, or compact the conversation, has no line of its own; where only messages show, neither has one
                     // that went well.
+                    // While its beginning is on its way nobody knows, nor how many steps it holds.
+                    val whole = held(item)
                     val plain = item.json.optString("end") == "done" &&
-                        (messages || own.all { it.kind == "text" || it.kind == "user" || quick(it) || decided(it) || compacted(it) })
+                        (messages || whole && own.all { it.kind == "text" || it.kind == "user" || quick(it) || decided(it) || compacted(it) })
                     val line = rows.size
                     if (!plain || open) rows.add(ChatRow.Fold(item, open,
                         if (open || messages) emptyList() else members[item.id].orEmpty().filter { it.kind == "step" }.flatMap(ChatPicture::of),
-                        own.count { it.kind == "step" }))
+                        if (whole) own.count { it.kind == "step" } else 0))
                     val last = own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }
                     val tells = item.json.optInt("files") > 0 || ChatRan.told(item)
                     if (open) {
                         val from = rows.size
-                        addAll(rows, own, agents, opened, running = false, shows)
+                        work(own, running = false)
                         val words = if (last == null) null else (from until rows.size).firstOrNull { (rows[it] as? ChatRow.Words)?.item === last }
                         if (words != null) rows.add(words + 1, ChatRow.Foot(item, last)) else if (tells) rows.add(ChatRow.Foot(item, null))
                     } else {
+                        if (own.any(::held)) between()
                         // Right under the last words, or under the turn's line where it said none: what it left running in the background, in sight until
                         // it ends (where only messages show, once opened from the strip), and the turn's foot.
                         fun under() {
@@ -716,7 +752,7 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     val ended = Ended.of(item)
                     if (ended == Ended.Unseen || ended == Ended.Failed && own.none { it.kind == "note" && !takebackNote(it) && !compacted(it) })
                         rows.add(ChatRow.Lost(item))
-                } else addAll(rows, own, agents, opened, running = true, shows)
+                } else work(own, running = true)
             }
             else -> if (item.turn == null || turns[item.turn] == null) row(item, 0, agents, opened)?.let(rows::add)
         }

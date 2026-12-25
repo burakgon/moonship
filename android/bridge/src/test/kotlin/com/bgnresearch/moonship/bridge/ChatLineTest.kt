@@ -325,6 +325,108 @@ class ChatGrowthTest {
         assertEquals(Failure.Offline, line.problem?.failure)
     }
 
+    /** Items [from] to [to] of a conversation in one turn, which is its first item. */
+    private fun part(from: Int, to: Int) = (from..to).joinToString(",") { k ->
+        if (k == 1) """{"id":"i1","kind":"turn","at":1,"began":5}""" else """{"id":"i$k","kind":"step","at":$k,"verb":"run","state":"done","turn":"i1"}"""
+    }
+
+    @Test fun aPageIsAskedForFromThePartHeldWithoutAGapWhateverOlderCame() = runBlocking<Unit> {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        fun connect() = line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        val hello = """{"hello":1,"chat":"c","epoch":"e1","agent":"claude","name":"Claude Code","folder":"/f"}"""
+        connect()
+        assertTrue("it asks for the turns the last items came in", loop.said.single().getBoolean("around"))
+        // The last ones, the turn they came in, and a question from before.
+        say(hello, """{"n":8,"set":[${part(1, 1)},{"id":"i9","kind":"ask","at":9,"state":"open","turn":"i1"},${part(961, 1000)}]}""")
+        assertNull("no part is here whole yet", line.floor)
+        say("""{"n":9,"ready":true}""")
+        assertEquals(listOf("i961", true, 42), listOf(line.first?.id, line.more, line.items.size))
+        assertTrue(!line.follows(line.item("i1")!!) && line.follows(line.item("i961")!!))
+        // Told anew the turn and the question are held, and the part begins where it began.
+        say("""{"n":10,"set":[{"id":"i1","kind":"turn","at":1,"began":5,"files":3}]}""", """{"n":11,"set":[{"id":"i9","kind":"ask","at":9,"state":"answered","turn":"i1"}]}""")
+        assertEquals(listOf("i961", 3, "answered"), listOf(line.first?.id, line.item("i1")!!.json.getInt("files"), line.item("i9")!!.state))
+        // One from between that nothing here lies in comes with its page; what waits or goes on is held at once.
+        say("""{"n":12,"set":[${part(500, 500)}]}""")
+        assertNull(line.item("i500"))
+        assertEquals(12, line.n)
+        say("""{"n":13,"set":[{"id":"i600","kind":"user","at":600,"state":"waiting"},{"id":"i601","kind":"step","at":601,"state":"doing","turn":"i1"}]}""")
+        assertEquals(listOf("i1", "i9", "i600", "i601", "i961"), line.items.take(5).map { it.id })
+        assertEquals("i961", line.first?.id)
+        fun page() = loop.said.last { it.optString("do") == "page" }
+        fun answer(items: String, more: Boolean) = say("""{"re":"${page().getString("key")}","ok":true,"items":[$items],"more":$more}""")
+        launch(start = CoroutineStart.UNDISPATCHED) { assertTrue(line.older(60)) }.also { answer(part(901, 960), true) }.join()
+        assertEquals("i961", page().getString("before"))
+        assertEquals(listOf("i901", 104), listOf(line.first?.id, line.items.size))
+        // A connection that comes back brings what changed, and the part begins where it did.
+        connect()
+        say(hello, """{"n":14,"set":[${part(1, 1)},${part(1001, 1050)}]}""", """{"n":14,"ready":true}""")
+        assertEquals(listOf("i901", true), listOf(line.first?.id, line.more))
+        launch(start = CoroutineStart.UNDISPATCHED) { assertTrue(!line.older(200)) }.also { answer(part(1, 900), false) }.join()
+        assertEquals("i901", page().getString("before"))
+        assertEquals(listOf("i1", false, 1050), listOf(line.first?.id, line.more, line.items.size))
+        assertTrue(line.follows(line.item("i1")!!) && line.items.zipWithNext().all { (a, b) -> a.at < b.at })
+        // With nothing left before it what is put in at the very front is held.
+        say("""{"n":15,"set":[{"id":"i1-task","kind":"note","at":0.5}]}""")
+        assertEquals("i1-task", line.items.first().id)
+        // Another epoch has a first part of its own: of fewer items than were asked for there are no others.
+        connect()
+        say(hello.replace("e1", "e2"))
+        assertEquals(listOf(null, true), listOf(line.floor, line.more))
+        say("""{"n":1,"set":[${part(1, 39)}]}""", """{"n":1,"ready":true}""")
+        assertEquals(listOf("i1", false), listOf(line.first?.id, line.more))
+        // An older computer leaves the turn out of it: told anew it is held, as what is here lies in it.
+        connect()
+        say(hello.replace("e1", "e3"), """{"n":1,"set":[${part(961, 1000)}]}""", """{"n":1,"ready":true}""", """{"n":2,"set":[${part(1, 1)}]}""")
+        assertEquals(listOf("i1", "i961"), listOf(line.items.first().id, line.first?.id))
+    }
+
+    @Test fun aPageAskedForInAnEpochBeforeMovesNothing() = runBlocking<Unit> {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        fun connect() = line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        fun first(epoch: String, from: Int, to: Int) =
+            say("""{"hello":1,"chat":"c","epoch":"$epoch"}""", """{"n":2,"set":[${part(from, to)}]}""", """{"n":2,"ready":true}""")
+        connect()
+        first("e1", 101, 140)
+        val page = launch(start = CoroutineStart.UNDISPATCHED) { line.older(60) }
+        val asked = loop.said.last { it.optString("do") == "page" }.getString("key")
+        // The program behind it began anew before it answered, and the page is asked for again: up to where the part began then.
+        connect()
+        first("e2", 961, 1000)
+        assertEquals(2, loop.said.count { it.optString("key") == asked })
+        say("""{"re":"$asked","ok":true,"items":[${part(41, 100)}],"more":true}""")
+        page.join()
+        assertEquals(listOf("i961", true, 40), listOf(line.first?.id, line.more, line.items.size))
+    }
+
+    @Test fun whatGrowsFarBeforeIsAskedForOnceAndHeldWhereItGoesOn() {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        fun asked(id: String) = loop.said.filter { it.optString("do") == "item" && it.optString("id") == id }
+        say("""{"hello":1,"chat":"c","epoch":"e1"}""", """{"n":2,"set":[${part(961, 1000)}]}""", """{"n":2,"ready":true}""")
+        // What a sub-agent writes there comes with its page.
+        say("""{"n":3,"grow":{"id":"i500","from":3,"text":"more"}}""")
+        say("""{"re":"${asked("i500").single().getString("key")}","ok":true,"item":{"id":"i500","kind":"text","at":500,"text":"So more","in":"i400"}}""")
+        say("""{"n":4,"grow":{"id":"i500","from":7,"text":"!"}}""")
+        assertNull(line.item("i500"))
+        assertEquals("i961", line.items.first().id)
+        assertEquals(1, asked("i500").size)
+        // A server that was started there still runs: it is told of over the composer.
+        say("""{"n":5,"grow":{"id":"i600","from":3,"out":"up"}}""")
+        say("""{"re":"${asked("i600").single().getString("key")}","ok":true,"item":{"id":"i600","kind":"step","at":600,"state":"doing","background":true,"out":"It is up"}}""")
+        say("""{"n":6,"grow":{"id":"i600","from":8,"out":"!"}}""")
+        assertEquals("It is up!", line.item("i600")!!.out)
+        assertEquals("i961", line.first?.id)
+    }
+
     @Test fun growthThatDoesNotFitAsksForTheItemWholeAndAnotherEpochDropsAll() {
         val loop = Loop()
         var receive: (ByteArray) -> Unit = {}
