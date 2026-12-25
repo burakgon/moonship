@@ -5,6 +5,7 @@
 use super::*;
 use crate::app::computers::Also;
 use crate::app::question::{Question, Tone, Words};
+use allowing::{Allowing, Found};
 use crate::network::{
     self, Change,
     picture::{self, Id, Picture, Stands},
@@ -16,6 +17,8 @@ const AGAIN: Duration = Duration::from_secs(1);
 /// What a look found: the network, and, where it followed a change, why that
 /// was not made.
 struct Seen {
+    /// When it began to look.
+    read: Instant,
     picture: Picture,
     changed: Option<Result<(), String>>,
 }
@@ -34,6 +37,15 @@ pub(super) struct Network {
     /// As it was last seen, for the page to be there at once when it opens
     /// again.
     last: Option<Picture>,
+    /// What agents ask for.
+    pub(super) allowing: Allowing,
+}
+
+/// What agents ask for now. A small file says whether they do, and only then
+/// the network is read: beside the window's own thread alone.
+pub(super) fn asks() -> Found {
+    let read = Instant::now();
+    Source::new().asks().map_or(Found { read, known: None }, |picture| Found::of(read, &picture))
 }
 
 /// The network itself; or, for tests, one that is only in memory.
@@ -58,6 +70,15 @@ impl Source {
         network::picture()
     }
 
+    /// The network, where an agent asks for something of it.
+    fn asks(&mut self) -> Option<Picture> {
+        #[cfg(debug_assertions)]
+        if let Some(stage) = &mut self.stage {
+            return Some(stage.picture());
+        }
+        (!network::asks::waiting().is_empty()).then(network::picture)
+    }
+
     fn change(&mut self, change: Change) -> Result<(), String> {
         #[cfg(debug_assertions)]
         if let Some(stage) = &mut self.stage {
@@ -77,10 +98,11 @@ impl Looks {
             let (mut last, mut wish) = (None, None);
             loop {
                 let changed = wish.take().map(|change| source.change(change));
+                let read = Instant::now();
                 let picture = source.picture();
                 if changed.is_some() || last.as_ref() != Some(&picture) {
                     last = Some(picture.clone());
-                    if tell.send(Seen { picture, changed }).is_ok() {
+                    if tell.send(Seen { read, picture, changed }).is_ok() {
                         waker.wake();
                     }
                 }
@@ -106,10 +128,13 @@ impl Viewer {
             self.network.looks = Looks::begin(view);
         }
         let mut refused = Vec::new();
+        let mut asks = None;
         if let Some(looks) = &mut self.network.looks {
-            for Seen { picture, changed } in looks.seen.try_iter() {
+            for Seen { read, picture, changed } in looks.seen.try_iter() {
                 looks.owed -= usize::from(changed.is_some()).min(looks.owed);
-                if let Some(Err(why)) = changed {
+                // Whoever answered an agent first has done it: a later
+                // answer is none, and not wrong.
+                if let Some(Err(why)) = changed.filter(|made| made.as_ref().is_err_and(|why| why != network::asks::OVER)) {
                     match &mut self.computers {
                         Some(card) if shows => card.map.refused(why),
                         // The page is gone: it is said over what is in front.
@@ -119,6 +144,7 @@ impl Viewer {
                 if let Some(card) = &mut self.computers {
                     card.map.take(picture.clone());
                 }
+                asks = Some(Found::of(read, &picture));
                 self.network.last = Some(picture);
             }
             if !shows && looks.owed == 0 {
@@ -127,6 +153,9 @@ impl Viewer {
         }
         for why in refused {
             self.toast_failed(view, why);
+        }
+        if let Some(found) = asks {
+            self.asks_told(view, found);
         }
         if !shows {
             return;
@@ -138,6 +167,11 @@ impl Viewer {
         {
             view.request_frame();
         }
+    }
+
+    /// Whether a change is not told of yet: the next frame hears of it.
+    pub(super) fn network_owes(&self) -> bool {
+        self.network.looks.as_ref().is_some_and(|looks| looks.owed > 0)
     }
 
     /// The network as it was last seen: a page that opens begins with it.
@@ -156,8 +190,10 @@ impl Viewer {
         });
         if !sent {
             self.network.looks = None;
-            if let Some(card) = &mut self.computers {
-                card.map.refused("It could not be changed now. Try again.".into());
+            let why = "It could not be changed now. Try again.";
+            match &mut self.computers {
+                Some(card) => card.map.refused(why.into()),
+                None => self.toast_failed(view, why),
             }
         }
         view.request_frame();

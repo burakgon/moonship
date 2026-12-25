@@ -207,6 +207,18 @@ impl Slot {
         Rect { y: self.frame.y + top, height: (self.frame.height - top).max(0), ..self.frame }
     }
 
+    /// Whether something at `r` would lie over the page.
+    fn met_by(self, r: Rect) -> bool {
+        let page = self.page_rect();
+        r.x < page.x + page.width && page.x < r.x + r.width && r.y < page.y + page.height && page.y < r.y + r.height
+    }
+
+    /// The same page from under a card on.
+    fn under(self, card: Rect, scale: f64) -> Self {
+        let from = card.y + card.height + (12. * scale).round() as i32;
+        Self { notice: from - self.frame.y - self.line, ..self }
+    }
+
     /// The line that says elements are pointed at in the page, while they
     /// are: under the strip, or under the page's own line.
     pub fn notice_line(self) -> Option<Rect> {
@@ -752,15 +764,29 @@ impl Browsers {
         turned
     }
 
+    /// Whether a page stands where `r` is.
+    pub fn meets(&self, r: Rect) -> bool {
+        self.slots.iter().any(|slot| slot.met_by(r))
+    }
+
     // No messages, string formatting or allocations on ordinary keystrokes.
-    pub fn sync(&mut self, view: View, covered: bool, scale: f64, dragging: bool) {
+    // Nothing is drawn over a page: one that `card` stands on begins under it.
+    pub fn sync(&mut self, view: View, covered: bool, card: Option<Rect>, scale: f64, dragging: bool) {
         let dragging = dragging && !self.slots.is_empty();
         if self.dragging != dragging {
             let _ = view.browser(if dragging { "drag-on" } else { "drag-off" });
             self.dragging = dragging;
         }
         self.covered = covered;
-        let slots = if covered { &[][..] } else { &self.slots };
+        let under: Vec<Slot>;
+        let slots: &[Slot] = match card.filter(|card| self.meets(*card)) {
+            _ if covered => &[],
+            Some(card) => {
+                under = self.slots.iter().map(|slot| if slot.met_by(card) { slot.under(card, scale) } else { *slot }).collect();
+                &under
+            }
+            None => &self.slots,
+        };
         if self.sent == slots && (slots.is_empty() || self.scale == scale) {
             return;
         }
@@ -872,6 +898,21 @@ mod tests {
         let keys = [700, 702, 703].map(|number| here.key(number).unwrap());
         assert_eq!(keys.map(|key| here.page(key)), [Some(700), Some(702), Some(703)]);
         assert_eq!(turned, [(keys[0], keys[2])]);
+    }
+
+    /// Nothing is drawn over a page: one that a card stands on begins under
+    /// it, and one beside it stays as it is.
+    #[test]
+    fn a_page_makes_room_for_a_card_that_stands_on_it() {
+        let rect = |x, y, width, height| Rect { x, y, width, height };
+        let slot = |frame: Rect| Slot { page: 700, key: 1, side: Side::Right, frame, line: 40, divider: Rect::default(), zoom: false, corners: 0, parent: frame, notice: 0 };
+        let (card, whole, beside) = (rect(740, 48, 448, 300), slot(rect(200, 40, 1000, 800)), slot(rect(200, 40, 500, 800)));
+        assert!(whole.met_by(card) && !beside.met_by(card));
+        assert_eq!(whole.under(card, 2.).page_rect(), rect(200, 372, 1000, 468));
+        // One that begins under the card has room, and a low one goes whole.
+        let low = slot(rect(200, 330, 1000, 200));
+        assert!(!low.met_by(card));
+        assert_eq!(slot(rect(200, 40, 1000, 200)).under(card, 2.).page_rect().height, 0);
     }
 
     /// The pages of two workspaces of one project have the same title: the

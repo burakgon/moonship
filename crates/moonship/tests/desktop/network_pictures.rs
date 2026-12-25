@@ -228,6 +228,49 @@ fn pictures_of_the_map() {
     }
 }
 
+/// What an agent asks, as it comes while a person works: over a Terminal,
+/// wide and narrow, over Settings, and with the keys on an answer.
+#[test]
+#[ignore = "takes pictures: MAP_PICTURES=FOLDER cargo test --test bridges -- --ignored network_pictures"]
+fn pictures_of_an_agents_question() {
+    let lab = Lab::connected(&["studio", "mac-mini", "pc"]);
+    let pictures = Pictures::new(&lab.here);
+    let (wide, narrow, small) = ("1280 860", "760 860", "480 860");
+    let work = r"printf '\033[1m$\033[0m moonship network connect \047iPhone 17 Pro\047 studio mac-mini pc\nA person is asked now. Their answer makes the change.\n\n'; printf '%s\n' '   Compiling orbit v1.4.0' '    Finished `dev` profile in 41.20s' '     Running unittests src/main.rs' '' 'running 1582 tests' 'test result: ok. 1582 passed; 0 failed' ''; exec cat";
+    lab.here.ok(&["open", "--", "sh", "-c", work]);
+    for word in ["asked", "asked-all", "asked-less"] {
+        let name = format!("ask-{word}");
+        if !pictures.wants(&name) {
+            continue;
+        }
+        std::fs::write(&pictures.network, word).unwrap();
+        let mut app = App::launch(lab.command(&["app", "--control"]).env("MOONSHIP_TEST_NETWORK", &pictures.network));
+        app.ask(&format!("resize {wide}"));
+        until(|| app.scene().contains("\nnetwork-ask card "));
+        app.ask("mouse move 0 2 2");
+        pictures.take(&mut app, &name, wide, &["dark", "light", "oled"]);
+        for size in [narrow, small, "1280 560"] {
+            let name = if size == "1280 560" { format!("{name}-low") } else { name.clone() };
+            pictures.take(&mut app, &name, size, &BOTH);
+        }
+        if word != "asked" {
+            continue;
+        }
+        app.ask(&format!("resize {wide}"));
+        pause(400);
+        app.click("network-ask card");
+        for _ in 0..2 {
+            app.ask("key down 30 0 09 09 09");
+        }
+        app.ask("mouse move 0 2 2");
+        pictures.take(&mut app, &format!("{name}-keys"), wide, &BOTH);
+        app.ask("settings general");
+        until(|| app.scene().contains("\nsetting card "));
+        pictures.take(&mut app, &format!("{name}-settings"), wide, &BOTH);
+        pictures.take(&mut app, &format!("{name}-settings"), small, &BOTH);
+    }
+}
+
 /// The card that connects a phone in each of its steps, what a phone may do
 /// here, and the question before one is removed.
 #[test]

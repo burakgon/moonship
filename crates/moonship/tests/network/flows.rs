@@ -8,14 +8,14 @@ use std::os::unix::fs::DirBuilderExt;
 use std::process::Stdio;
 
 /// Two phones of one model, each by the id that its app made.
-const PHONE: &str = "8f1c02d47ab95e3360cc1f2a9b7e54d1";
-const SECOND: &str = "0c4f6d2e8a1b4c5d9e7f3a2b1c0d9e8f";
+pub(super) const PHONE: &str = "8f1c02d47ab95e3360cc1f2a9b7e54d1";
+pub(super) const SECOND: &str = "0c4f6d2e8a1b4c5d9e7f3a2b1c0d9e8f";
 
 /// The certificate that Direct let a phone in by, as the App tells it and as
 /// Direct keeps it.
 const PIN: [&str; 2] = ["abababababababababababababababababababababababababababababababab", "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s="];
 
-struct Phone<'a> {
+pub(super) struct Phone<'a> {
     here: &'a Client,
     id: &'static str,
     /// What it is told by whoever began what the phone runs.
@@ -24,7 +24,7 @@ struct Phone<'a> {
 
 impl<'a> Phone<'a> {
     /// Signed in over SSH, on a connection of its own.
-    fn ssh(here: &'a Client, id: &'static str) -> Self {
+    pub(super) fn ssh(here: &'a Client, id: &'static str) -> Self {
         Self { here, id, came: ("SSH_CONNECTION", format!("192.0.2.9 {} 192.0.2.1 22", 50_000 + u32::from(id.as_bytes()[0]))) }
     }
 
@@ -42,7 +42,7 @@ impl<'a> Phone<'a> {
 
     /// What it says, and all that it reads then.
     #[track_caller]
-    fn says(&self, wants: &str) -> String {
+    pub(super) fn says(&self, wants: &str) -> String {
         let out = given(self.command(&["network", "phone"]), &message(&self.told(wants)));
         assert!(out.status.success(), "{out:?}");
         text(&out.stdout)
@@ -169,7 +169,7 @@ fn untouched(here: &Client) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
 }
 
 /// This computer with studio, and what is SSH's here.
-fn pair() -> Pair {
+pub(super) fn pair() -> Pair {
     let pair = Pair::new();
     std::fs::create_dir_all(pair.here.0.join(".ssh")).unwrap();
     std::fs::write(pair.here.0.join(".ssh/authorized_keys"), "ssh-ed25519 AAAA phone\n").unwrap();
@@ -546,11 +546,11 @@ fn a_program_in_a_terminal_here_speaks_for_no_phone() {
 
 /// What a program in a Terminal here runs: its words and how it ended, once it
 /// has.
-struct Asks(PathBuf);
+pub(super) struct Asks(PathBuf);
 
 impl Asks {
     /// `moonship` with these words of a shell's.
-    fn of(here: &Client, words: &str) -> Self {
+    pub(super) fn of(here: &Client, words: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let out = here.0.join(format!("asks-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
         let (bin, file) = (env!("CARGO_BIN_EXE_moonship"), out.display());
@@ -558,18 +558,18 @@ impl Asks {
         Self(out)
     }
 
-    fn ends(&self) -> String {
+    pub(super) fn ends(&self) -> String {
         written(&self.0)
     }
 
-    fn waits(&self) -> bool {
+    pub(super) fn waits(&self) -> bool {
         !self.0.exists()
     }
 }
 
 /// The question that a phone shows, waited for: its number, and all of it.
 #[track_caller]
-fn question(phone: &Phone) -> (u64, String) {
+pub(super) fn question(phone: &Phone) -> (u64, String) {
     let mut told = String::new();
     until(|| {
         told = phone.says("");

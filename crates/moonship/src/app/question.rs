@@ -3,6 +3,7 @@
 //! question of the window looks and answers alike.
 use super::{
     card::{Paint, tint},
+    computers::map::glimpse::Glimpse,
     glyphs::Style,
     renderer::{Align, Mark},
     sidebar::Rect,
@@ -29,6 +30,18 @@ pub enum Part {
     Check,
     /// A third answer, at the other end: what loses what the first keeps.
     Other,
+    /// The × of one that stands at the edge: it is put away with no answer.
+    Away,
+}
+
+/// Where a question stands that came unasked: by the window's right edge or
+/// by the left one of what a person works in, under the tabs. In pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Aside {
+    pub x: i32,
+    pub y: i32,
+    /// Whether `x` is its right edge.
+    pub right: bool,
 }
 
 /// What its parts are called where tests read them.
@@ -43,6 +56,11 @@ pub struct Question {
     words: Words,
     pub title: String,
     pub lines: Vec<(Tone, String)>,
+    /// What it is about, drawn, under the lines: a phone and its computers.
+    picture: Option<Glimpse>,
+    /// It has no window for itself: it dims nothing, and has a × to put it
+    /// away.
+    aside: Option<Aside>,
     /// Files or commands as they are typed, in a quiet block under the
     /// lines; and what is said under it.
     pub block: Vec<String>,
@@ -90,10 +108,12 @@ struct Layout {
     /// is read to its end.
     title: Vec<(String, Rect)>,
     lines: Vec<Line>,
+    picture: Option<Rect>,
     block: Option<Rect>,
     code: Vec<(String, Rect)>,
     after: Vec<Line>,
     check: Option<Rect>,
+    away: Option<Rect>,
     cancel: Option<Rect>,
     other: Option<Rect>,
     accept: Rect,
@@ -144,6 +164,8 @@ impl Question {
             words,
             title,
             lines,
+            picture: None,
+            aside: None,
             block: Vec::new(),
             after: Vec::new(),
             check: None,
@@ -185,6 +207,23 @@ impl Question {
         self
     }
 
+    /// With what it is about, drawn.
+    pub fn drawn(mut self, picture: Glimpse) -> Self {
+        self.picture = Some(picture);
+        self
+    }
+
+    /// At the window's edge, over what goes on there.
+    pub fn stand(&mut self, aside: Aside) {
+        self.aside = Some(aside);
+    }
+
+    /// Whether another says the same: what it asks, its lines and what is
+    /// drawn of it.
+    pub fn says_as(&self, other: &Self) -> bool {
+        (&self.title, &self.lines, &self.picture) == (&other.title, &other.lines, &other.picture)
+    }
+
     /// Return must not lose anything by itself.
     pub fn settle(&mut self) {
         self.focus = Some(if self.danger() && self.cancel.is_some() { Part::Cancel } else { Part::Accept });
@@ -201,6 +240,11 @@ impl Question {
         self.focus = None;
     }
 
+    /// Whether Return gives an answer now, the one that has the ring.
+    pub fn leads(&self) -> bool {
+        self.focus.is_some()
+    }
+
     fn danger(&self) -> bool {
         self.lines.iter().any(|(tone, _)| *tone == Tone::Lost)
     }
@@ -209,9 +253,12 @@ impl Question {
         let px = |n: f64| (n * scale).round() as i32;
         // Wider for a command that would not fit, as far as is readable.
         let code = self.block.iter().map(|line| Style::Code.wide(line)).fold(0., f64::max);
-        let width = px((code + 60.).clamp(420., 480.)).min(size.0 as i32 - 2 * px(12.)).max(0);
+        let drawn = self.picture.as_ref().map_or(0., Glimpse::wide);
+        let width = px((code + 60.).max(drawn + 2. * 18.).clamp(420., 480.)).min(size.0 as i32 - 2 * px(12.)).max(0);
         let wide = width - 2 * px(18.);
-        let mut titled = even(&self.title, Style::Headline, f64::from(wide) / scale);
+        // Its × stands beside its first line.
+        let titles = wide - if self.aside.is_some() { px(24.) } else { 0 };
+        let mut titled = even(&self.title, Style::Headline, f64::from(titles) / scale);
         if titled.len() > TITLE_ROWS {
             // The last of them holds the rest, cut at its end.
             titled.truncate(TITLE_ROWS);
@@ -230,6 +277,16 @@ impl Question {
             laid
         };
         let lines = said(&self.lines, &mut high);
+        let most = size.1 as i32 - self.aside.map_or(px(8.), |aside| aside.y) - px(8.);
+        // The picture is the first thing a low window goes without: the
+        // question says all that it shows. At the edge it leaves nearly half
+        // of the window to what a person does there.
+        let room = if self.aside.is_some() { size.1 as i32 * 11 / 20 } else { most };
+        let picture = self.picture.as_ref().map(|picture| px(picture.high())).filter(|tall| high + tall + px(14. + 53.) <= room).map(|tall| {
+            let at = high + px(5.);
+            high = at + tall + px(9.);
+            (at, tall)
+        });
         let shown = self.block.len().min(BLOCK_ROWS);
         let block = (!self.block.is_empty()).then(|| {
             let at = high + px(3.);
@@ -244,12 +301,13 @@ impl Question {
         high += px(11.);
         let buttons = high;
         high += px(28. + 14.);
-        let most = size.1 as i32 - 2 * px(8.);
         // A very low window gives up lines, never the answers.
         let cut = (high - most).max(0);
-        // In the middle of the window, a little over it, as dialogs stand.
-        let card = super::look::dialog_at(size, high.min(most), scale);
-        let card = Rect { x: (size.0 as i32 - width) / 2, width, ..card };
+        let card = match self.aside {
+            Some(Aside { x, y, right }) => Rect { x: if right { x - width } else { x }, y, width, height: high.min(most).max(0) },
+            // In the middle of the window, a little over it, as dialogs stand.
+            None => Rect { x: (size.0 as i32 - width) / 2, width, ..super::look::dialog_at(size, high.min(most), scale) },
+        };
         let (x, y) = (card.x + px(18.), card.y);
         let buttons = y + buttons - cut;
         let label = |text: &str| super::look::button_wide(text, false, scale).max(px(72.));
@@ -283,7 +341,7 @@ impl Question {
         let title = titled
             .into_iter()
             .enumerate()
-            .map(|(i, row)| (self.title[row].trim_end().to_owned(), Rect { x, y: y + px(18. + 22. * i as f64), width: wide, height: px(22.) }))
+            .map(|(i, row)| (self.title[row].trim_end().to_owned(), Rect { x, y: y + px(18. + 22. * i as f64), width: titles, height: px(22.) }))
             // The first is there however low the window is.
             .filter(|(_, r)| r.y == y + px(18.) || fits(r))
             .collect();
@@ -291,11 +349,13 @@ impl Question {
             card,
             title,
             lines: place(lines),
+            picture: picture.map(|(at, height)| Rect { x, y: y + at, width: wide, height }).filter(|r| fits(r)),
             // In a low window, as much of it as there is room for.
             block: block.map(|r| Rect { height: r.height.min(buttons - px(6.) - r.y), ..r }).filter(|r| r.height > px(18.)),
             code,
             after: place(after),
             check: check.map(|at| Rect { x, y: y + at - cut, width: wide, height: px(22.) }).filter(|r| r.y > y + px(30.)),
+            away: self.aside.map(|_| Rect { x: card.x + width - px(8. + 28.), y: y + px(18. + 11. - 14.), width: px(28.), height: px(28.) }),
             cancel,
             other,
             accept,
@@ -306,7 +366,18 @@ impl Question {
         let check = layout.check.map(|r| (Part::Check, r));
         let cancel = layout.cancel.map(|r| (Part::Cancel, r));
         let other = layout.other.map(|r| (Part::Other, r));
-        cancel.into_iter().chain(other).chain([(Part::Accept, layout.accept)]).chain(check).find(|(_, r)| r.contains(x, y)).map(|(part, _)| part)
+        let away = layout.away.map(|r| (Part::Away, r));
+        cancel.into_iter().chain(other).chain([(Part::Accept, layout.accept)]).chain(check).chain(away).find(|(_, r)| r.contains(x, y)).map(|(part, _)| part)
+    }
+
+    /// Whether a pixel of the window is the card's.
+    pub fn inside(&self, x: f64, y: f64, size: (usize, usize), scale: f64) -> bool {
+        self.place(size, scale).contains(x, y)
+    }
+
+    /// Where the card stands.
+    pub fn place(&self, size: (usize, usize), scale: f64) -> Rect {
+        self.lay_out(size, scale).card
     }
 
     fn press(&mut self, part: Part) -> Option<Part> {
@@ -340,7 +411,7 @@ impl Question {
                 }
                 let at = self.focus.and_then(|focus| order.iter().position(|part| *part == focus));
                 match key.code {
-                    0x35 => return Some(Part::Cancel),
+                    0x35 => return Some(if self.aside.is_some() { Part::Away } else { Part::Cancel }),
                     0x30 | 0x7b | 0x7c => {
                         let next = match at {
                             Some(at) if back || key.code == 0x7b => (at + order.len() - 1) % order.len(),
@@ -392,10 +463,18 @@ impl Question {
         let c = &theme.chrome;
         let layout = self.lay_out(size, scale);
         let mut p = Paint { marks, scale };
-        look::scrim(&mut p, size, theme);
+        if self.aside.is_none() {
+            look::scrim(&mut p, size, theme);
+        }
         look::float(&mut p, layout.card, Float::Dialog, theme);
         for (text, r) in &layout.title {
             p.text(*r, text, Style::Headline, Align::Start, c.label);
+        }
+        if let Some(r) = layout.away {
+            look::cross(&mut p, r, self.hover == Some(Part::Away), theme);
+        }
+        if let (Some(r), Some(picture)) = (layout.picture, &self.picture) {
+            picture.draw(&mut p, r, theme);
         }
         if let Some(block) = layout.block {
             p.fill(block, 8., tint(c.label, 0x0c));
@@ -456,7 +535,7 @@ impl Question {
             Some(Part::Accept) => accept,
             Some(Part::Check) => "check",
             Some(Part::Other) => self.other.as_ref().map_or("other", |(_, name)| name),
-            None => "none",
+            Some(Part::Away) | None => "none",
         };
         let name = card.split(' ').next().unwrap_or(card);
         let mut out = format!("{card} {} {focus} {}\n", layout.card, self.title);
@@ -467,6 +546,9 @@ impl Question {
             out.push_str(&format!("{name} {other} {r}\n"));
         }
         out.push_str(&format!("{name} {accept} {}{}\n", layout.accept, if self.waits { " off" } else { "" }));
+        if let Some(r) = layout.away {
+            out.push_str(&format!("{name} away {r}\n"));
+        }
         if let (Some(r), Some((words, ticked))) = (layout.check, &self.check) {
             out.push_str(&format!("{name} helpers-{} {r} {words}\n", if *ticked { "on" } else { "off" }));
         }
@@ -478,6 +560,9 @@ impl Question {
         let mut out = self.places(size, scale);
         for (tone, text) in &self.lines {
             out.push_str(&format!("{name}-says {tone:?} {text}\n"));
+        }
+        if let (Some(r), Some(picture)) = (self.lay_out(size, scale).picture, &self.picture) {
+            out.push_str(&picture.describe(r, scale));
         }
         for line in &self.block {
             out.push_str(&format!("{name}-file {line}\n"));
@@ -589,6 +674,63 @@ mod tests {
                 assert!(other.x >= three.card.x && other.x + other.width < between.x && between.x + between.width < three.accept.x, "{w}x{h}");
                 let above = layout.lines.iter().chain(&layout.after).map(|(_, _, r, _)| *r).chain(layout.code.iter().map(|(_, r)| *r)).chain(layout.block);
                 assert!(above.into_iter().all(|r| r.y + r.height <= cancel.y), "{w}x{h}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_stands_over_the_answers_and_goes_where_there_is_no_room_for_both() {
+        use crate::app::computers::map::glimpse::{Shown, Tie};
+        use crate::network::picture::Kind;
+        let shown = |kind, name: &str| Shown { kind, name: name.into() };
+        let picture = Glimpse { phone: shown(Kind::Phone, "iPhone 17 Pro"), computers: vec![(shown(Kind::Laptop, "MacBook Pro"), Tie::Kept), (shown(Kind::Desktop, "studio"), Tie::New)] };
+        let question = asked(&[(Tone::Plain, "Claude Code asks for it, in moonship.")]).drawn(picture);
+        for scale in [1., 1.5, 2.] {
+            let laid = |w: f64, h: f64| question.lay_out(((w * scale) as usize, (h * scale) as usize), scale);
+            let tall = laid(1280., 800.);
+            let r = tall.picture.unwrap();
+            let last = tall.lines.last().unwrap().2;
+            assert!(r.y >= last.y + last.height && r.y + r.height <= tall.accept.y && r.x > tall.card.x);
+            let low = laid(480., 300.);
+            assert!(low.picture.is_none() && low.lines.len() == 1);
+            assert!(low.accept.y + low.accept.height <= low.card.y + low.card.height);
+        }
+    }
+
+    #[test]
+    fn one_at_the_edge_keeps_its_cross_beside_its_words_and_the_window_for_who_works_there() {
+        use crate::app::computers::map::glimpse::{Shown, Tie};
+        use crate::network::picture::Kind;
+        let shown = |kind, name: &str| Shown { kind, name: name.into() };
+        let picture = Glimpse { phone: shown(Kind::Phone, "iPhone 17 Pro"), computers: vec![(shown(Kind::Laptop, "MacBook Pro"), Tie::Kept), (shown(Kind::Desktop, "studio"), Tie::New)] };
+        let mut question = asked(&[(Tone::Plain, "Claude Code asks for it, in moonship.")]).drawn(picture);
+        question.title = "Connect iPhone 17 Pro with studio, mac-mini, build-01, atölye and render-farm-frankfurt?".into();
+        question.unasked();
+        for scale in [1., 1.5, 2.] {
+            let px = |n: f64| (n * scale) as i32;
+            for (w, h, picture) in [(1280., 860., true), (480., 860., true), (1280., 420., false), (320., 230., false)] {
+                for right in [true, false] {
+                    let (size, x) = ((px(w) as usize, px(h) as usize), if right { px(w) - px(12.) } else { px(12.) });
+                    question.stand(Aside { x, y: px(60.), right });
+                    let laid = question.lay_out(size, scale);
+                    let (card, away) = (laid.card, laid.away.unwrap());
+                    assert_eq!((if right { card.x + card.width } else { card.x }, card.y), (x, px(60.)), "{w}x{h}");
+                    assert!(card.x >= 0 && card.x + card.width <= size.0 as i32 && card.y + card.height <= size.1 as i32, "{w}x{h}: {card:?}");
+                    assert!(laid.title.iter().all(|(_, r)| r.x + r.width <= away.x), "{w}x{h}");
+                    assert!(away.x + away.width <= card.x + card.width && away.y >= card.y && laid.accept.y + laid.accept.height <= card.y + card.height, "{w}x{h}");
+                    assert_eq!(laid.picture.is_some(), picture, "{w}x{h}");
+                    // With its picture it leaves nearly half of the window.
+                    assert!(!picture || card.height <= size.1 as i32 * 11 / 20, "{w}x{h}: {card:?}");
+                    // It dims nothing: all it draws is its own.
+                    let mut marks = Vec::new();
+                    question.draw(size, scale, &crate::app::theme::DARK, &mut marks);
+                    assert!(!marks.iter().any(|mark| matches!(mark, Mark::Rect { width, height, .. } if (usize::from(*width), usize::from(*height)) == size)), "{w}x{h}");
+                    // Its cross and Esc say neither yes nor no.
+                    let at = |kind| Event::Mouse(desktop::window::Mouse { kind, button: 0, x: f64::from(away.x + away.width / 2), y: f64::from(away.y + away.height / 2), modifiers: 0, clicks: 1 });
+                    assert_eq!((question.input(&at(MouseKind::Down), size, scale), question.input(&at(MouseKind::Up), size, scale)), (None, Some(Part::Away)));
+                    assert_eq!(question.input(&key(0x35), size, scale), Some(Part::Away));
+                    assert_eq!(question.input(&key(0x24), size, scale), None);
+                }
             }
         }
     }

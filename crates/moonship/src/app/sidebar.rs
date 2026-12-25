@@ -1593,6 +1593,12 @@ impl Bar {
         self.sidebar.contains(id) || self.browsers.page(id).is_some()
     }
 
+    /// The number of the list as its Core told it last: another one as soon
+    /// as something of its projects is another, or of what its phones reach.
+    pub fn list_revision(&self) -> u64 {
+        self.sidebar.projects_revision
+    }
+
     /// What is in front: the page keys go to, else the Terminal.
     pub fn selection(&self) -> Option<u32> {
         self.browsers.selection().or_else(|| self.focus())

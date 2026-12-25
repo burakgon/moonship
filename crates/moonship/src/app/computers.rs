@@ -666,6 +666,16 @@ impl Computers {
         matches!(self.face, Face::List)
     }
 
+    /// Whether the map and its bar are in sight, which has what an agent
+    /// asks for.
+    pub fn map_in_sight(&self, machines: &[Machine], size: (usize, usize), scale: f64) -> bool {
+        if self.inside.is_none() || !self.listing() {
+            return false;
+        }
+        let laid = self.list_layout(&self.rows(machines), size, scale);
+        laid.map.is_some_and(|map| map.bar.y >= laid.list.y && map.bar.y + map.bar.height <= laid.list.y + laid.list.height)
+    }
+
     /// What was written in it for a new computer, as it goes away.
     pub fn into_draft(self) -> Option<Form> {
         match self.face {

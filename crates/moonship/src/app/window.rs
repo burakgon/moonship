@@ -75,6 +75,7 @@ mod browser_more;
 mod sent_notes;
 mod forward;
 mod network;
+mod allowing;
 mod phones;
 mod temp;
 mod unfit;
@@ -1673,15 +1674,10 @@ impl Handler for Viewer {
         if claim_after && !navigating {
             self.claim_size();
         }
-        // A file or a diff beside a Terminal leaves the pages there in sight.
-        let covered = self.starting.writing() || self.tool_in_front() || self.middle_open() || self.bar.as_ref().is_some_and(Bar::file_replaces_terminal);
-        // Minimized, or closed while others are open, it shows none: a page
-        // has a window of its own on a Mac, which would come on the screen
-        // alone.
-        let away = view.minimized() || self.main() && windows::main_away();
+        self.settle_allowing(view);
+        let (covered, card) = (self.pages_covered(view), self.allowing_place());
         if let Some(bar) = &mut self.bar {
-            let behind = bar.over_card();
-            bar.browsers.sync(view, covered || behind || away, self.glyphs.scale, bar.dragging());
+            bar.browsers.sync(view, covered, card, self.glyphs.scale, bar.dragging());
         }
         // The find bar is the Pane's keys go to: it closes as they go to
         // another.
@@ -1701,6 +1697,20 @@ impl Handler for Viewer {
 }
 
 impl Viewer {
+    /// Whether no page of the browser is in sight where one stands.
+    fn pages_covered(&self, view: View) -> bool {
+        // A file or a diff beside a Terminal leaves the pages there in sight.
+        self.starting.writing()
+            || self.tool_in_front()
+            || self.middle_open()
+            || self.bar.as_ref().is_some_and(|bar| bar.file_replaces_terminal() || bar.over_card())
+            // Minimized, or closed while others are open, it shows none: a
+            // page has a window of its own on a Mac, which would come on the
+            // screen alone.
+            || view.minimized()
+            || self.main() && windows::main_away()
+    }
+
     /// Tells the bar at the window's bottom what the plans of the computer
     /// in front have left, and asks them anew when it is time: only while
     /// this window keeps up, and never while the bar is off.
@@ -2231,6 +2241,9 @@ impl Viewer {
         if self.frame_input(view, &event) {
             return;
         }
+        if self.allowing_input(view, &event) {
+            return;
+        }
         self.tree_pointed(view, &event);
         if self.voice_input(view, &event) {
             return;
@@ -2340,6 +2353,10 @@ impl Viewer {
                 self.tend_pull_page(view);
                 if self.main() {
                     self.tend_pulls(view);
+                    self.tend_allowing(view);
+                }
+                if self.network_owes() {
+                    view.request_frame();
                 }
                 self.tend_pull_marks(view);
                 self.tend_writer(view);
@@ -4099,6 +4116,7 @@ impl Viewer {
         if let Some(f) = self.files.as_ref().filter(|_| !middle) { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = self.changes.as_ref().filter(|_| !middle) { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
+        rows.push_str(&self.describe_allowing());
         self.describe_floating(&mut rows);
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
@@ -4523,6 +4541,7 @@ impl Viewer {
         self.draw_usage(&mut over);
         self.draw_awake(&mut over);
         self.draw_tidy(view, &mut over);
+        self.draw_allowing(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);

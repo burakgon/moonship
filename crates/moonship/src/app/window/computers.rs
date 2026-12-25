@@ -1405,7 +1405,7 @@ impl Viewer {
             let _ = self.requests.send((Request::Focused { id, focused: false }, None));
         }
         current.look(None);
-        current.browsers.sync(view, true, self.glyphs.scale, false);
+        current.browsers.sync(view, true, None, self.glyphs.scale, false);
         if current.browsers.active.is_some() {
             let _ = view.browser("focus-terminal");
         }

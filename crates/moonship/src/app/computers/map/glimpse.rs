@@ -65,6 +65,23 @@ impl Over<'_> {
 }
 
 impl Glimpse {
+    /// How wide it is with a tile for each computer, in points.
+    pub fn wide(&self) -> f64 {
+        self.computers.len() as f64 * (WIDE + GAP) - GAP
+    }
+
+    /// How high it stands well, in points: its two rows, and between them
+    /// the room in which its lines are seen to go from one to the other.
+    pub fn high(&self) -> f64 {
+        2. * self.tall() + 46.
+    }
+
+    /// How high its tiles are, in points: all as the longest name wants it.
+    fn tall(&self) -> f64 {
+        let names = self.computers.iter().map(|(shown, _)| &shown.name).chain([&self.phone.name]);
+        if names.into_iter().any(|name| in_two(name, Style::Section, NAME).len() > 1) { HIGH + NAME_LINE } else { HIGH }
+    }
+
     /// Who has a tile where so many fit: the last is for all that have none.
     fn over(&self, fit: usize) -> Vec<Over<'_>> {
         let all = self.computers.iter().map(|(shown, tie)| Over::One(shown, *tie));

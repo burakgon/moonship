@@ -846,7 +846,7 @@ fn counts_words(plus: usize, minus: usize) -> String {
 /// How long after another button came to a place of a head a press there is
 /// still one meant for the button before it: a hand does not turn back
 /// sooner.
-const SETTLE: Duration = Duration::from_millis(350);
+pub const SETTLE: Duration = Duration::from_millis(350);
 
 /// The buttons of a head: where, and which.
 type Buttons = Vec<(Rect, String)>;

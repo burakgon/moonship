@@ -124,6 +124,22 @@ pub fn named(word: &str) -> Option<Picture> {
             asked.asks.push(Ask { id: 7, by: "Claude Code".into(), project: "moonship".into(), phone: phone(0), adds: (1..4).map(computer).collect(), leaves: vec![], all: false, until: 0 });
             asked
         }
+        // One that asks for all of many computers, and one for fewer.
+        "asked-all" => {
+            let mut asked = everything(9, 2);
+            for n in 2..9 {
+                asked = asked.without(&phone(1), &computer(n));
+            }
+            asked.devices[10].all = false;
+            asked.lines.extend((2..9).map(|n| Line { ends: [phone(1), computer(n)], how: How::Asked(8) }));
+            asked.asks.push(Ask { id: 8, by: "Codex".into(), project: String::new(), phone: phone(1), adds: (2..9).map(computer).collect(), leaves: vec![], all: true, until: 0 });
+            asked
+        }
+        "asked-less" => {
+            let mut asked = four();
+            asked.asks.push(Ask { id: 9, by: "Claude Code".into(), project: "moonship".into(), phone: phone(1), adds: vec![], leaves: vec![computer(1), computer(3)], all: false, until: 0 });
+            asked
+        }
         "older" => {
             let mut older = four();
             for n in 1..4 {

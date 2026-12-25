@@ -308,8 +308,13 @@ fn what_an_agent_asks_for_is_allowed_by_a_press_and_not_by_a_stray_return() {
     bar_says(&mut app, "Claude Code asks: ");
     send_key(&mut app, RETURN, 0);
     assert_eq!(drawn(&mut app, PRO, "computer:pc").as_deref(), Some("asked"));
-    press(&mut app, "Allow");
-    until(|| drawn(&mut app, PRO, "computer:pc").as_deref() == Some("idle"));
+    // A press counts once the answers have stood there for a moment.
+    until(|| {
+        if offers(&mut app).last().is_some_and(|words| words == "Allow") {
+            press(&mut app, "Allow");
+        }
+        drawn(&mut app, PRO, "computer:pc").as_deref() == Some("idle")
+    });
 }
 
 /// The folder that answers in the place of Moonship's own way for phones.

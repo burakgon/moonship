@@ -143,7 +143,7 @@ impl Files {
     fn answer(&mut self, event: &Event, scale: f64) -> Option<Action> {
         let (question, saves) = self.question.as_mut()?;
         Some(match question.input(event, self.window, scale)? {
-            Part::Cancel => Action::Cancel,
+            Part::Cancel | Part::Away => Action::Cancel,
             Part::Accept if *saves => Action::SaveThen,
             Part::Accept | Part::Other => Action::Discard,
             Part::Check => return None,

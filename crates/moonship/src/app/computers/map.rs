@@ -26,6 +26,7 @@ use crate::app::{
     glyphs::Style,
     icons::Icon,
     look::{self, Kind, State},
+    page::SETTLE,
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::{Rgb, Theme, scale as measure},
@@ -137,6 +138,9 @@ enum Badge {
 #[derive(Clone, Debug)]
 struct Held {
     spot: Option<Spot>,
+    /// What the button of the bar did as it was pressed: another one can
+    /// come to its place while it is held.
+    does: Option<Does>,
     from: Point,
     to: Point,
     /// It was drawn far enough to be a line.
@@ -160,6 +164,13 @@ struct Offer {
     does: Does,
     words: &'static str,
     kind: Kind,
+}
+
+impl Offer {
+    /// The agent's question that it answers.
+    fn answers(&self) -> Option<u64> {
+        if let Does::Act(Act::Change(Change::Answer(id, _))) = self.does { Some(id) } else { None }
+    }
 }
 
 /// How a device stands, as its tile says it.
@@ -236,6 +247,14 @@ pub struct Map {
     at_once: bool,
     /// The room the map had when it was last seen to.
     room: (i32, i32),
+    /// Where the bar has the answers to an agent's question, and since when.
+    answers: Option<(Vec<(Rect, u64)>, Instant)>,
+}
+
+/// What a button of the bar does, where that is what is pressed.
+fn does_of<'a>(spot: Option<&Spot>, laid: &'a Laid) -> Option<&'a Does> {
+    let Some(Spot::Button(n)) = spot else { return None };
+    laid.offers.get(*n).map(|(_, offer)| &offer.does)
 }
 
 /// A device's sign.
@@ -920,7 +939,7 @@ impl Map {
                     field.dragging = true;
                 }
                 self.hover = spot.clone();
-                self.held = Some(Held { spot, from: at, to: at, drawn: false });
+                self.held = Some(Held { does: does_of(spot.as_ref(), laid).cloned(), spot, from: at, to: at, drawn: false });
                 None
             }
             MouseKind::Dragged | MouseKind::Moved if self.held.is_some() => {
@@ -960,7 +979,7 @@ impl Map {
                     self.drawn = Some([from.clone(), to]);
                     return self.does(act);
                 }
-                if self.hover != held.spot {
+                if self.hover != held.spot || does_of(held.spot.as_ref(), laid) != held.does.as_ref() {
                     return None;
                 }
                 match held.spot {
@@ -980,6 +999,12 @@ impl Map {
             }
             _ => None,
         }
+    }
+
+    /// Whether the answers to an agent's question have stood where they are
+    /// for long enough.
+    fn still(&self) -> bool {
+        self.answers.as_ref().is_some_and(|(_, since)| since.elapsed() >= SETTLE)
     }
 
     /// Whether a press that began on the map is held.
@@ -1071,6 +1096,9 @@ impl Map {
                 None
             }
             Spot::Name => None,
+            // An agent asks unasked: a press just as its question comes was
+            // meant for what the bar had before.
+            Spot::Button(n) if laid.offers.get(*n)?.1.answers().is_some() && !self.still() => None,
             Spot::Button(n) => match laid.offers.get(*n)?.1.does.clone() {
                 Does::Name(id) => {
                     self.name(id);
@@ -1165,10 +1193,9 @@ impl Map {
             _ if returns => {
                 // What an agent asks is not allowed by a Return that was
                 // meant for something else.
-                let asked = |offer: &Offer| matches!(offer.does, Does::Act(Act::Change(Change::Answer(..))));
                 match (&at, laid.offers.last()) {
                     (What::More(row), _) => (true, self.press(&Spot::More(*row), laid)),
-                    (_, Some((_, offer))) if asked(offer) => (true, None),
+                    (_, Some((_, offer))) if offer.answers().is_some() => (true, None),
                     (_, Some(_)) => (true, self.press(&Spot::Button(laid.offers.len() - 1), laid)),
                     (What::Device(id), None) => (true, self.press(&Spot::Device(id.clone()), laid)),
                 }
@@ -1290,6 +1317,10 @@ impl Map {
         // Until the network is read there is nothing.
         if !self.read {
             return;
+        }
+        let answers: Vec<(Rect, u64)> = laid.offers.iter().filter_map(|(r, offer)| Some((*r, offer.answers()?))).collect();
+        if self.answers.as_ref().is_none_or(|(there, _)| *there != answers) {
+            self.answers = Some((answers, Instant::now()));
         }
         // A new line grows from the device that was pressed, and else from
         // its first end.
@@ -2058,6 +2089,48 @@ mod tests {
         assert_eq!(map.chosen, Some(Chosen::Device(Id::Here)));
         map.take(before);
         assert_eq!(map.chosen, Some(Chosen::Device(Id::Here)));
+    }
+
+    #[test]
+    fn no_press_that_was_meant_for_something_else_answers_an_agent() {
+        let seen = |map: &mut Map| {
+            let laid = laid(map);
+            map.tend(&laid, true, &crate::app::theme::DARK);
+        };
+        let main = |map: &Map| {
+            let (r, offer) = laid(map).offers.pop().unwrap();
+            (r, offer.words)
+        };
+        let stood = |map: &mut Map| {
+            let since = &mut map.answers.as_mut().unwrap().1;
+            *since = since.checked_sub(SETTLE).unwrap();
+        };
+        let mut map = map("asked");
+        let (r, words) = main(&map);
+        let at = middle_of(r);
+        assert_eq!(words, "Allow");
+        // Nobody has seen it yet, and then it has only just come.
+        assert_eq!(press(&mut map, at), None);
+        seen(&mut map);
+        assert_eq!(press(&mut map, at), None);
+        stood(&mut map);
+        seen(&mut map);
+        assert_eq!(press(&mut map, at), Some(Act::Change(Change::Answer(7, true))));
+
+        // One that is held as the question comes to its place was meant for
+        // what stood there, however long it is held.
+        let mut map = self::map("undecided");
+        seen(&mut map);
+        let (r, words) = main(&map);
+        let at = middle_of(r);
+        assert_eq!((words, mouse(&mut map, MouseKind::Down, at)), (CONNECT_ALL, None));
+        map.take(made_up::named("asked").unwrap());
+        seen(&mut map);
+        stood(&mut map);
+        let (r, words) = main(&map);
+        assert!(words == "Allow" && r.contains(at.0, at.1), "{words} {r:?} {at:?}");
+        assert_eq!(mouse(&mut map, MouseKind::Up, at), None);
+        assert_eq!(press(&mut map, at), Some(Act::Change(Change::Answer(7, true))));
     }
 
     #[test]

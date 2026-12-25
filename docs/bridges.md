@@ -266,8 +266,12 @@ one that you add next year. You type nothing: no address, no password, no code.
 
 An agent can do it when you ask for it: “connect my iPhone with studio”. It
 asks you first, in this window and on every phone that is here, and nothing
-changes until you press **Allow**. At a shell, `moonship network` lists what is
-connected with what, and `moonship network help` says how to change it.
+changes until you press **Allow**. In the window that is a small card at its
+edge, with the change drawn on it. What you type goes on to your terminal
+meanwhile. The × puts the card away without an answer: the question stays on
+the map and on the phones until it is ten minutes old. At a shell,
+`moonship network` lists what is connected with what, and
+`moonship network help` says how to change it.
 
 Terminals, agents, files and pages of web servers are there as if the phone had
 reached that computer by itself, whatever Moonship is on it. Only screens are
