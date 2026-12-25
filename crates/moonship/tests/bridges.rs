@@ -1459,6 +1459,12 @@ impl App {
     fn ask(&mut self, command: &str) -> String {
         let answer = self.answer(command);
         assert!(answer.starts_with("ok"), "{command}: {}", answer.replace("\\n", "\n"));
+        // This it takes in only after it has answered. What a test does then
+        // outside the window must not overtake it: the next answer comes
+        // after it.
+        if ["visible ", "focus "].iter().any(|word| command.starts_with(word)) {
+            self.answer("untold");
+        }
         answer + "\n"
     }
     /// What the window answers, also that it cannot.

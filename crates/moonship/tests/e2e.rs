@@ -375,6 +375,20 @@ impl AppWindow {
     /// ended answers nothing.
     #[track_caller]
     fn ask(&mut self, line: &str) -> String {
+        let answer = self.answer(line);
+        // Whether it is on screen and has the keys a window takes in only
+        // after it has answered. What a test does then outside of it, such as
+        // an Agent that comes to wait, must not overtake that: its next
+        // answer comes after it.
+        let at = if line.starts_with("window ") { line.match_indices(' ').nth(1).map_or(0, |(at, _)| at + 1) } else { 0 };
+        if ["visible ", "focus "].iter().any(|word| line[at..].starts_with(word)) {
+            self.answer(&format!("{}untold", &line[..at]));
+        }
+        answer
+    }
+
+    #[track_caller]
+    fn answer(&mut self, line: &str) -> String {
         let given = writeln!(self.child.stdin.as_mut().unwrap(), "{line}");
         let again = self.again.take();
         match given.map_or(Err(std::sync::mpsc::RecvTimeoutError::Disconnected), |()| self.replies.recv_timeout(Duration::from_secs(60))) {
@@ -383,7 +397,7 @@ impl AppWindow {
                 Some(mut again) if refused::refused(&mut self.child) => {
                     *self = AppWindow::attend(&mut again);
                     self.again = None;
-                    self.ask(line)
+                    self.answer(line)
                 }
                 _ => String::new(),
             },

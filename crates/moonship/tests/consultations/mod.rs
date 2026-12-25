@@ -751,10 +751,7 @@ fn an_async_result_waits_in_the_openers_inbox_until_it_is_collected() {
         "-c",
         r#"
 id=$(moonship ask --async codex review) || exit 1
-for i in {1..30}; do
-  moonship inbox --json | grep -q 'Ready for review' && break
-  sleep .08
-done
+until moonship inbox --json | grep -q 'Ready for review'; do sleep .08; done
 moonship history "$id" >/dev/null || exit 2
 moonship inbox --json | grep -q "$id" || exit 3
 echo 'inbox ready'
