@@ -834,8 +834,8 @@ void forgetDeadElementFolders(void) {
   tellState(self);
 }
 - (void)loadStarted {
+  BOOL changed = self.errorCount || self.sounding.count || self.typed;
   self.typed = self.unloaded = NO;
-  BOOL changed = self.errorCount || self.sounding.count;
   [self.errors removeAllObjects];
   self.errorCount = 0;
   [self.sounding removeAllObjects];
@@ -853,7 +853,8 @@ void forgetDeadElementFolders(void) {
     @"errors" : @(self.errorCount),
     @"elements" : @(self.elements.count),
     @"dropped" : @(self.elementsDropped),
-    @"pointing" : @(self.pickingMany)
+    @"pointing" : @(self.pickingMany),
+    @"typed" : @(self.typed)
   };
 }
 - (void)pickElement {
@@ -993,6 +994,7 @@ void forgetDeadElementFolders(void) {
   }
   if ([event isEqual:@"Runtime.bindingCalled"] && [info[@"name"] isEqual:@"__moonshipTyped"]) {
     self.typed = YES;
+    tellState(self);
     return;
   }
   // A frame of another process: covered while pointing lasts.

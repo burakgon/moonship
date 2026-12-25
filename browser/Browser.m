@@ -1773,9 +1773,6 @@ void moonship_browser_submit_v2(const char *computer, unsigned owner, const void
     });
   }
 }
-void moonship_browser_submit_v1(unsigned owner, const void *input, size_t length, int fd) {
-  moonship_browser_submit_v2("", owner, input, length, fd);
-}
 
 static NSString *actionResult;
 static NSString *profileNext;

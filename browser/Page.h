@@ -24,7 +24,8 @@ typedef NS_ENUM(unsigned, PageNews) {
   PageShow,
   PageNew,
   PageReconcile,
-  // Its profile, sound, mute or count of errors changed: asked by `state`.
+  // Its profile, sound, mute or count of errors changed, or whether something
+  // was typed in it: asked by `state`.
   PageState,
   // Elements were pointed at, or pointing ended: asked by `elements`.
   PageElements,
