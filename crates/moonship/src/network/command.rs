@@ -207,7 +207,7 @@ fn named<'a>(network: &'a Picture, said: &str) -> Result<&'a Device, String> {
     if phones.is_empty() {
         return Err(match &network.unread {
             Some(why) => why.clone(),
-            None => format!("No phone is connected with {} yet.", this()),
+            None => format!("No phone is connected with {} itself. What one reaches through another computer is changed on that one.", this()),
         });
     }
     let wanted = said.trim().to_lowercase();

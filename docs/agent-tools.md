@@ -160,7 +160,7 @@ moonship network connect 'iPhone 17 Pro' --all
 moonship network disconnect 'iPhone 17 Pro' studio
 ```
 
-- A phone is meant by its name, or by a part of it that only one has. `this` is the one the user writes from: the only phone, or the only one that is connected at that moment. Among several, ask the user which one they mean.
+- A phone is meant by its name, or by a part of it that only one has. `this` is the one the user writes from: the only phone, or the only one that is connected at that moment. Among several, ask the user which one they mean. Each computer knows the phones that are connected with it: what one reaches through another computer is changed on that one.
 - A person allows each change, in Moonship's window or on any phone that is connected here. Tell the user to look there. Nothing changes before that, and nothing by silence: a question ends after ten minutes.
 - The command waits 100 seconds for the answer, or as long as `--wait SECONDS` says. The question stands on after that. The same command again goes on waiting for it, and an answer counts also while none waits.
 - After a No, what was in the question is refused for ten minutes without asking anybody.
