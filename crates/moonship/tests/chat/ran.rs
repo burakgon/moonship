@@ -198,6 +198,47 @@ fn a_run_names_its_repository_in_a_chat_and_in_a_terminal() {
     }
 }
 
+/// The line of a step names the way from the chat's folder where its command
+/// goes into another repository of the project by its whole path, and the
+/// command stays whole in the step: in a chat of its own and in a Terminal.
+#[test]
+fn a_step_in_another_repository_says_the_way_there_in_a_chat_and_in_a_terminal() {
+    let (ms, all) = two("claude", super::claude::STAND_IN);
+    super::doors::told(&ms, "repositories", "2");
+    prints(&ms, PASSED);
+    std::fs::create_dir(all[1].join("api")).unwrap();
+    let begin = |more: &str| ms.open(&["sh", "-c", &format!("cd '{}' && exec {more}", all[0].display())]);
+    let [own, there, inside] = [all[0].clone(), all[1].clone(), all[1].join("api")].map(|at| format!("cd {} && cargo test", at.display()));
+    let shorts = [(&own, Some("cargo test")), (&there, Some("cd ../server && cargo test")), (&inside, None)];
+    let says = |told: &str| {
+        for (what, short) in shorts {
+            let ran = |item: &&str| item.contains(r#""kind":"step""#) && item.contains(&format!(r#""what":"{what}""#));
+            let step = told.split(r#"{"id":""#).filter(ran).last().unwrap_or_else(|| panic!("{told}"));
+            assert_eq!(field(step, "short").as_deref(), short, "{what}: {step}");
+        }
+    };
+    let id = begin(&format!("'{}' chat --agent claude", ms.dir.join("moonship").display()));
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let mut lines = String::new();
+    for (what, _) in shorts {
+        let words = format!("checks 0 {what}");
+        lines += &client.ask_lines(&format!(r#"{{"do":"send","text":{words:?},"when":"now"}}"#)).join("\n");
+        recorded_of(&mut client, &mut lines, &words);
+    }
+    says(&lines);
+    let id = begin("claude");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    for (n, (what, _)) in shorts.into_iter().enumerate() {
+        ms.ok(&["write", &id, &format!("checks 0 {what}\r")]);
+        ms.wait_for_screen(&id, |rows| rows.iter().filter(|r| r.contains("ran cd ")).count() > n);
+    }
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let mut lines = first.join("\n");
+    recorded_of(&mut client, &mut lines, &format!("checks 0 {inside}"));
+    says(&lines);
+}
+
 /// No repository, so nobody looks at the files: what ran is told all the
 /// same, and the command that may have changed some is named.
 #[test]

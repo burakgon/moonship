@@ -606,7 +606,7 @@ fn holds(at: &str, folder: &str) -> bool {
 
 /// The way from one folder to another: "." for itself, `server` for one
 /// inside it, `../server` for one beside it.
-pub(super) fn way(from: &str, to: &str) -> String {
+pub(crate) fn way(from: &str, to: &str) -> String {
     let parts = |path: &str| Path::new(path).components().filter_map(|part| if let Component::Normal(name) = part { name.to_str().map(str::to_owned) } else { None }).collect::<Vec<_>>();
     let (from, to) = (parts(from), parts(to));
     let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();

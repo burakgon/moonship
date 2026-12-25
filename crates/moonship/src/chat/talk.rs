@@ -9,6 +9,7 @@ use super::drive::{Driver, ELSEWHERE, Event, Message};
 use super::journal::{self, Journal, Seen};
 use super::js::{self, J};
 use super::pictures::{self, Shelf};
+use super::several;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -70,6 +71,10 @@ const BEHIND: usize = 64;
 pub const RESTARTED: &str = "Moonship was restarted.";
 /// Where an answer was cut short by a message sent into its turn (0.29).
 pub const CUT: &str = "Cut short by the message you sent.";
+
+/// How long the project's repositories are taken for those that were found:
+/// the steps of a long conversation come all at once.
+const FOUND: Duration = Duration::from_secs(1);
 
 /// How the chat itself is named on the message it sends at its plan's
 /// reset: the phones say so under it.
@@ -273,6 +278,9 @@ pub struct Talk {
     times: Option<times::Times>,
     /// What is noted of the steps for what ran in each turn.
     ran: ran::Notes,
+    /// When the folders of the project's repositories were found, for the
+    /// lines of commands, and which they are.
+    repositories: Option<(Instant, Vec<String>)>,
     /// What a new chat that goes on from an answer of it is told in parts,
     /// until the last: the item it asked for, and the copy up to there.
     copying: Option<(String, Copied)>,
@@ -442,6 +450,7 @@ impl Talk {
             since: f64::NEG_INFINITY,
             times: None,
             ran: ran::Notes::default(),
+            repositories: None,
             copying: None,
             keeps_first: false,
             going: going_on::GoingOn::default(),
@@ -949,7 +958,8 @@ impl Talk {
             item.set("cut", cut);
         }
         // A command that first goes into the chat's own folder is named
-        // without that in a step's line; `what` stays whole.
+        // without that in a step's line, and one that goes into another
+        // repository of the project with the way there; `what` stays whole.
         // So is a command asked to run, in the row of the list only: the
         // card shows `code` whole.
         let field = match (item.str("kind"), item.str("verb"), item.str("title")) {
@@ -958,13 +968,25 @@ impl Talk {
             _ => None,
         };
         if let Some(field) = field {
-            let folder = self.head.str("folder").unwrap_or_default();
-            match item.str(field).and_then(|what| super::drive::short(what, folder)) {
+            match item.str(field).and_then(|command| self.short(command)) {
                 Some(short) => item.set("short", short),
                 None => drop(item.remove("short")),
             }
         }
         Some(item)
+    }
+
+    /// `command` as a line has it, where that is shorter.
+    fn short(&mut self, command: &str) -> Option<String> {
+        let folder = self.head.str("folder").unwrap_or_default();
+        let known = &mut self.repositories;
+        super::drive::short(command, folder).or_else(|| {
+            super::drive::beside(command, folder, || {
+                known.take_if(|(found, _)| found.elapsed() >= FOUND);
+                let found = || several::of(std::path::Path::new(folder)).into_iter().map(|place| place.folder.display().to_string()).collect();
+                &known.get_or_insert_with(|| (Instant::now(), found())).1
+            })
+        })
     }
 
     /// What follows an item: a turn that begins, or ends. A new turn lets
@@ -3730,6 +3752,34 @@ mod tests {
         assert_eq!((step.str("what"), step.str("short")), (Some("cd /w/orbit && python3 -m unittest"), Some("python3 -m unittest")));
         t.put(request(r#"{"id":"s1","kind":"step","verb":"run","title":"Ran","what":"ls","state":"done"}"#));
         assert_eq!(t.item("s1").unwrap().get("short"), None);
+    }
+
+    /// In a project with several repositories a command that goes into another
+    /// one says the way there, on its step and in the row of the list where it
+    /// is asked for; what runs stays whole.
+    #[test]
+    fn a_step_in_another_repository_says_the_way_there_and_keeps_its_command_whole() {
+        use crate::chat::several::tests::{place, tell};
+        let mut t = talk("beside");
+        t.head.set("folder", "/w/acme/web");
+        let ran = |t: &mut Tried, what: &str| {
+            t.put(J::obj().with("id", "s1").with("kind", "step").with("verb", "run").with("title", "Ran").with("what", what).with("state", "done"));
+            let step = t.item("s1").unwrap();
+            assert_eq!(step.str("what"), Some(what));
+            step.str("short").map(str::to_owned)
+        };
+        let there = r#"cd "/w/acme/server" && npm test"#;
+        // Of a project with one repository there is no other.
+        assert_eq!(ran(&mut t, there), None);
+        let mut t = talk("beside");
+        t.head.set("folder", "/w/acme/web");
+        tell(&["web", "server"].map(|name| place(name, name, &std::path::Path::new("/w/acme").join(name))));
+        assert_eq!(ran(&mut t, there).as_deref(), Some("cd ../server && npm test"));
+        assert_eq!(ran(&mut t, "cd /w/acme/web && npm test").as_deref(), Some("npm test"));
+        assert_eq!(ran(&mut t, "cd /w/acme && npm test"), None);
+        t.put(J::obj().with("id", "a1").with("kind", "ask").with("of", "allow").with("title", "Run this command?").with("code", there).with("state", "open"));
+        let ask = t.item("a1").unwrap();
+        assert_eq!((ask.str("code"), super::super::show::asked(&ask).as_str()), (Some(there), "Run cd ../server && npm test?"));
     }
 
     #[test]

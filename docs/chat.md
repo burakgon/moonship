@@ -605,8 +605,11 @@ has no `turn`; a message sent into a running turn has it.
             one of image/png, image/jpeg, image/gif, image/webp, read from what they are and not from what they are
             called; {"do":"picture"} gives them. One that is none of these, or is broken, is not among them.
             `what` is a path in the folder, a command, words searched; `short` a command for the line, without a leading
-            `cd` into the chat's own folder, `what` staying whole. `diff` is unified, at most 64 KB; `out` at most 4 KB of
-            the end here, `cut` how much is missing; {"do":"item"} gives up to 1 MB.
+            `cd` into the chat's own folder, `what` staying whole. One that goes into another repository of the project
+            by its whole path has the way there from the chat's folder instead, where that is shorter:
+            `cd "/…/server" && npm test` is `cd ../server && npm test`. A step that is opened or copied gives `what`, or
+            `short` where `what` ends with it. `diff` is unified, at most 64 KB; `out` at most 4 KB of the end here,
+            `cut` how much is missing; {"do":"item"} gives up to 1 MB.
             `"background":true,"began"` for a step that goes on by itself (a sub-agent or a command started in the
             background, or moved there later): it stays `doing`, its turn ended or not, until the agent says how it
             ended; `ms` counts from `began`. A command's `out` and `exit` are then the end of what it printed. A

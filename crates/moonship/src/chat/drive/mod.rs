@@ -40,19 +40,25 @@ fn line(text: &str) -> &str {
     text.trim().lines().next().unwrap_or_default()
 }
 
-/// A command without the `cd` into the chat's own folder it begins with,
-/// as agents write in front of nearly every command in a worktree:
-/// `cd "/…/orbit" && python3 -m unittest` is `python3 -m unittest`. Also
-/// `cd "$(git rev-parse --show-toplevel)"`, quoted or not, before `&&` or
-/// `;`. None when it begins otherwise.
-pub fn short(command: &str, folder: &str) -> Option<String> {
+/// The `cd` a command begins with, before `&&` or `;`.
+struct Goes<'a> {
+    /// Into which folder, as the shell reads its name, and as it is written.
+    to: String,
+    name: &'a str,
+    /// What is written behind that name, and the command that comes then.
+    behind: &'a str,
+    then: &'a str,
+}
+
+/// Where a command goes first. None when it begins otherwise.
+fn goes(command: &str) -> Option<Goes<'_>> {
     let rest = command.trim_start().strip_prefix("cd")?;
     if !rest.starts_with([' ', '\t']) {
         return None;
     }
     let rest = rest.trim_start();
     // The folder named, as the shell reads it.
-    let (target, after) = if let Some(quoted) = rest.strip_prefix('"') {
+    let (to, behind) = if let Some(quoted) = rest.strip_prefix('"') {
         let end = quoted.find('"')?;
         (quoted[..end].to_owned(), &quoted[end + 1..])
     } else if let Some(quoted) = rest.strip_prefix('\'') {
@@ -77,18 +83,42 @@ pub fn short(command: &str, folder: &str) -> Option<String> {
         }
         (target, &rest[end..])
     };
-    let after = after.trim_start();
-    let after = after.strip_prefix("&&").or_else(|| after.strip_prefix(';'))?.trim_start();
-    if after.is_empty() {
+    let then = behind.trim_start();
+    let then = then.strip_prefix("&&").or_else(|| then.strip_prefix(';'))?.trim_start();
+    (!then.is_empty()).then(|| Goes { to, name: &rest[..rest.len() - behind.len()], behind, then })
+}
+
+/// A folder by one name, as the Mac has two for `/tmp`.
+fn bare(folder: &str) -> &str {
+    let folder = folder.trim_end_matches('/');
+    folder.strip_prefix("/private").filter(|rest| rest.starts_with("/tmp") || rest.starts_with("/var")).unwrap_or(folder)
+}
+
+/// A command without the `cd` into the chat's own folder it begins with,
+/// as agents write in front of nearly every command in a worktree:
+/// `cd "/…/orbit" && python3 -m unittest` is `python3 -m unittest`. Also
+/// `cd "$(git rev-parse --show-toplevel)"`, quoted or not, before `&&` or
+/// `;`. None when it begins otherwise.
+pub fn short(command: &str, folder: &str) -> Option<String> {
+    let goes = goes(command)?;
+    let ours = !bare(folder).is_empty() && bare(&goes.to) == bare(folder);
+    (goes.to == "$(git rev-parse --show-toplevel)" || ours).then(|| goes.then.to_owned())
+}
+
+/// A command that goes into one of the project's `repositories` first, with
+/// the way there from the chat's folder in place of the whole path, for which
+/// a narrow line has no room: `cd "/…/server" && npm test` is
+/// `cd ../server && npm test`. Typed there it does the same. None where it
+/// goes elsewhere, or where the way is no shorter.
+pub fn beside<'a>(command: &str, folder: &str, repositories: impl FnOnce() -> &'a [String]) -> Option<String> {
+    let goes = goes(command).filter(|goes| goes.to.starts_with('/') && folder.starts_with('/'))?;
+    let to = bare(&goes.to);
+    if !repositories().iter().any(|one| bare(one) == to) {
         return None;
     }
-    let ours = |path: &str| {
-        let path = path.trim_end_matches('/');
-        let folder = folder.trim_end_matches('/');
-        let bare = |p: &str| p.strip_prefix("/private").filter(|p| p.starts_with("/tmp") || p.starts_with("/var")).unwrap_or(p).to_owned();
-        !folder.is_empty() && bare(path) == bare(folder)
-    };
-    (target == "$(git rev-parse --show-toplevel)" || ours(&target)).then(|| after.to_owned())
+    let way = quoted(&way(bare(folder), to));
+    // One that begins so is an option to `cd`.
+    (!way.starts_with('-') && way.chars().count() < goes.name.chars().count()).then(|| format!("cd {way}{}", goes.behind))
 }
 
 #[cfg(test)]
@@ -107,6 +137,37 @@ mod tests {
         assert_eq!(short(&format!("cd \"{folder}\"")), None);
         assert_eq!(short("cdk deploy && ls"), None);
         assert_eq!(short("python3 -m unittest"), None);
+    }
+
+    /// One that goes into another repository of the project says the way there
+    /// from the chat's folder: what a person could type there, for the same.
+    #[test]
+    fn a_command_in_another_repository_is_named_with_the_way_there() {
+        let all = ["/w/Acme Work/web", "/w/Acme Work/server", "/w/Acme Work/My App", "/w/Acme Work/web/engine", "/private/tmp/lab/it's", "/w/-x", "/other/disk/far/away/docs"].map(str::to_owned);
+        let said = |folder: &str, command: &str| super::beside(command, folder, || &all);
+        let from = |folder: &'static str| move |command: &str| said(folder, command);
+        let web = from("/w/Acme Work/web");
+        assert_eq!(web("cd \"/w/Acme Work/server\" && npm test").as_deref(), Some("cd ../server && npm test"));
+        // As it is written, but for the folder.
+        assert_eq!(web("cd '/w/Acme Work/server/'; npm test -- \"a  b\"\nls").as_deref(), Some("cd ../server; npm test -- \"a  b\"\nls"));
+        assert_eq!(web(" cd  /w/Acme\\ Work/server&&npm test").as_deref(), Some("cd ../server&&npm test"));
+        // A name a shell would read as something else stands in quotes.
+        assert_eq!(web("cd \"/w/Acme Work/My App\" && npm test").as_deref(), Some("cd '../My App' && npm test"));
+        assert_eq!(from("/tmp/lab/web")("cd \"/tmp/lab/it's\" && ls").as_deref(), Some(r"cd '../it'\''s' && ls"));
+        // One inside the other, either way, and a chat above them all.
+        assert_eq!(web("cd \"/w/Acme Work/web/engine\" && make").as_deref(), Some("cd engine && make"));
+        assert_eq!(from("/w/Acme Work/web/engine")("cd \"/w/Acme Work/web\" && make").as_deref(), Some("cd .. && make"));
+        assert_eq!(from("/w/Acme Work")("cd \"/w/Acme Work/server\" && npm test").as_deref(), Some("cd server && npm test"));
+        // Where the way is as long as the whole path, or an option to `cd`,
+        // it stays.
+        assert_eq!(web("cd /other/disk/far/away/docs && ls"), None);
+        assert_eq!(from("/w")("cd /w/-x && ls"), None);
+        // So does whatever is no repository's own folder, a cd alone, and
+        // one written as a way already.
+        for as_it_is in ["cd \"/w/Acme Work/server/api\" && npm test", "cd \"/w/Acme Work/serve\" && npm test", "cd \"/w/Acme Work\" && npm test", "cd \"/w/Acme Work/server\"", "cd ../server && npm test", "cd \"/w/Acme Work/server\"/api && ls", "npm test"] {
+            assert_eq!(web(as_it_is), None, "{as_it_is}");
+        }
+        assert_eq!(said("", "cd \"/w/Acme Work/server\" && npm test"), None);
     }
 
     /// One rule for every agent (0.29): a picture of at most 5 MB whole, a
@@ -321,6 +382,8 @@ fn plan_file(path: &std::path::Path) -> Option<String> {
 use super::js::J;
 use super::talk::Back;
 use crate::agents::folders::Folders;
+use crate::mcp_list::given::quoted;
+use crate::projects::repositories::way;
 use std::os::fd::RawFd;
 use std::time::Instant;
 

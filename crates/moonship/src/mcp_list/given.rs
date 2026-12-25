@@ -143,7 +143,7 @@ fn words(words: Vec<String>) -> J {
 }
 
 /// A word of a shell's line.
-pub(super) fn quoted(word: &str) -> String {
+pub(crate) fn quoted(word: &str) -> String {
     let plain = |c: u8| c.is_ascii_alphanumeric() || b"-_./".contains(&c);
     if !word.is_empty() && word.bytes().all(plain) { word.to_owned() } else { format!("'{}'", word.replace('\'', r"'\''")) }
 }

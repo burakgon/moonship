@@ -258,12 +258,22 @@ fn is_setup(id: &str) -> bool {
 }
 
 /// What is copied of an item: its words as they were written, or what a
-/// step ran or looked at, as its line shows it.
+/// step ran or looked at. A command leaves out the `cd` into the chat's own
+/// folder, as its line does; one whose line has the way into another
+/// repository is copied as it ran.
 pub fn copied(item: &Item) -> &str {
     match item.kind.as_str() {
-        "step" => item.j.str("short").filter(|s| !s.is_empty()).unwrap_or(item.str("what")),
+        "step" => {
+            let what = item.str("what");
+            line_of(item).filter(|line| what.is_empty() || what.ends_with(line)).unwrap_or(what)
+        }
         _ => item.str("text"),
     }
+}
+
+/// A command as the line of its step has it, where that is shorter.
+fn line_of(item: &Item) -> Option<&str> {
+    item.j.str("short").filter(|line| !line.is_empty())
 }
 
 /// "+42" and "−7", and whether it says what came: the lines of a change, each
@@ -1545,12 +1555,13 @@ impl<'a> Builder<'a> {
         // says it can be.
         let stop = spins && j.flag("stop");
         // A command's line leaves out the `cd` into the chat's own folder,
-        // and what has no room on it: opened, that stands over its output.
+        // names another repository by the way there, and has no room for
+        // all: opened, the command stands whole over its output.
         let whole = copied(item).trim_end();
-        let what = whole.lines().next().unwrap_or_default().to_owned();
+        let what = line_of(item).unwrap_or(whole).trim_end().lines().next().unwrap_or_default().to_owned();
         let (from, to) = step_room(width - indent, &verb_text, &right, stop);
         let across = || if what.is_ascii() { what.len() as f64 * text::wide(Style::Mono, "0") } else { text::wide(Style::Mono, &what) };
-        let cut = verb == "run" && (what.len() < whole.len() || across() > to - from);
+        let cut = verb == "run" && (what != whole || across() > to - from);
         let opens = has("diff") || has("out") || cut || !kids.is_empty();
         // A new workspace's setup shows what it says while it runs and
         // once it failed, as a Terminal would; a press closes it.
@@ -2297,6 +2308,25 @@ mod tests {
         opened.toggle(&Act::Step("r".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built)[0], "step Ran cargo test");
+    }
+
+    /// The line of a command that goes into another repository says the way
+    /// there. What ran, whole, is what opens under it and what is copied.
+    #[test]
+    fn a_command_in_another_repository_opens_whole_and_is_copied_whole() {
+        let step = |more: &str| format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0}},{{"id":"r","kind":"step","turn":"t","at":2,"verb":"run","title":"Ran","what":"cd \"/w/Acme Work/server\" && npm test","short":"cd ../server && npm test","state":"done","exit":0{more}}}]}}"#);
+        for (more, under) in [("", ""), (r#","out":"ok""#, "\nok")] {
+            let c = conversation(&[&step(more)]);
+            let mut opened = Opened::default();
+            assert_eq!(kinds(&build(&c, &mut Cache::default(), &opened, 600., 0.)), ["step Ran cd ../server && npm test"]);
+            opened.toggle(&Act::Step("r".into()));
+            let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
+            assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Ran cd ../server && npm test".to_owned(), format!("cd \"/w/Acme Work/server\" && npm test{under}")]);
+            assert_eq!(copied(c.get("r").unwrap()), "cd \"/w/Acme Work/server\" && npm test");
+        }
+        // Into the chat's own folder nothing of it is lost.
+        let own = conversation(&[&step("").replace("cd ../server && npm test", "npm test")]);
+        assert_eq!(copied(own.get("r").unwrap()), "npm test");
     }
 
     /// The real lab of 0.29 (C10): a message not sent says why, whatever
