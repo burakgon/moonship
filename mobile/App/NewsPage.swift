@@ -25,7 +25,7 @@ struct NewsPage: View {
                 NewRow(
                     sign: "laptopcomputer.and.iphone", name: "All your computers on your phone",
                     detail:
-                        "Connect it with one and press Add All: the others that this one is connected with are here too, without a password."
+                        "Connect it with one and press Add All: the others that this one is connected with are here too, without a password. A map shows them all."
                 )
                 NewRow(
                     sign: "folder.badge.plus", name: "Several repositories in one project",

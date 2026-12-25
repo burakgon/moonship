@@ -35,23 +35,25 @@ press **Connect**.
 
 A phone that is connected with one computer can have every other one that
 this computer is connected with. Press **Add All** in the row over your
-agents: no password and no address is asked for. Terminals, chats, files and
-the pages of their servers are there as on any computer. They go through the
-one in between, so they are there while that one is; where it sleeps, its row
-says that the others are reached through it. Screens are the exception: the
-phone shows those of a Mac that it reaches directly.
+agents, or on the map: no password and no address is asked for. Terminals,
+chats, files and the pages of their servers are there as on any computer.
+They go through the one in between, so they are there while that one is;
+where it sleeps, its row says that the others are reached through it. Screens
+are the exception: the phone shows those of a Mac that it reaches directly.
 
-**More → Computers** lists each computer with how it is and the one thing
-that it needs. Under them stand those that another computer of yours has and
-this phone has not, each with **Add**; and then this phone by its name, which
-your computers show too: tap it to give it another.
+**More → Computers** begins with a map: this phone at the foot, its computers
+over it, and a line to each. Green is connected, dashed amber is on its way,
+grey is not connected now. A pale one with a plus is a computer that another
+one of yours has and this phone has not: tap it to add it. Tap the phone to
+give it a name, which your computers show too.
 
-A tap on a computer opens its page: which way it is reached, its name and
-address, sign-in, Diagnostics, **Disconnect** and **Remove Computer…**, and
-under **Details** what carries the connection. One that is reached through
-another gets an address of its own with **Enter Its Address…**. It stays the
-computer that it is, with all you wrote for it, and is there without the other
-one too. For one that is not reached, **Why Can't I Connect?** says what was
+Under the map stands each computer with how it is and the one thing that it
+needs. A tap opens its page: which way it is reached, its name and address,
+sign-in, Diagnostics, **Disconnect** and **Remove Computer…**, and under
+**Details** what carries the connection. One that is reached through another
+gets an address of its own with **Enter Its Address…**. It stays the computer
+that it is, with all you wrote for it, and is there without the other one
+too. For one that is not reached, **Why Can't I Connect?** says what was
 tried, what answered and what to look at.
 
 Removing a computer removes this phone there as well, and takes along the

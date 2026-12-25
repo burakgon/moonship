@@ -1,9 +1,9 @@
 import MoonshipBridge
 import SwiftUI
 
-/// The computers: each with how it stands, what it asks of the person where it
-/// asks for something, and its page; those that they have for this phone; and
-/// this phone by the name that they show. A new one is added from the bar.
+/// The computers: the map of what is connected with this phone and what could
+/// be, and each of them with how it stands, what it asks of the person where
+/// it asks for something, and its page. A new one is added from the bar.
 struct ComputersPage: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.morePages) private var pages
@@ -15,18 +15,13 @@ struct ComputersPage: View {
             if fleet.delivered != nil {
                 Section { DeliveredLine().listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
             }
-            if !fleet.computers.isEmpty { Section { ForEach(fleet.computers) { row($0) } } }
+            if !fleet.computers.isEmpty {
+                Section { MapCard().listRowInsets(EdgeInsets()) }
+                Section { ForEach(fleet.computers) { row($0) } }
+            }
             if !unreached.isEmpty {
                 // Its long word stays whole at the largest sizes.
                 Section { why.lineLimit(2).minimumScaleFactor(0.7).accessibilityIdentifier("why-not-connected") }
-            }
-            if !fleet.offers.isEmpty { Section { offered } }
-            if !fleet.computers.isEmpty {
-                Section {
-                    phone
-                } footer: {
-                    Text("Your computers show this name.")
-                }
             }
         }
         .accessibilityIdentifier("computers-page")
@@ -41,45 +36,6 @@ struct ComputersPage: View {
         }
         .navigationTitle("Computers").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { AddComputer() } }
-        .asksDeviceName(of: .phone)
-    }
-
-    /// This phone, by its name. A press gives it another.
-    private var phone: some View {
-        let own = ThisPhone.shared
-        return Button {
-            fleet.askName(of: .phone)
-        } label: {
-            WayRow(name: own.kind == .tablet ? "This iPad" : "This iPhone") {
-                Text(verbatim: own.name).lineLimit(1).truncationMode(.middle)
-            }
-        }
-        .buttonStyle(.plain).accessibilityIdentifier("phone-name")
-    }
-
-    /// What the computers have for this phone: one comes by itself, or all of
-    /// them with one press. While the one that has them is away none does.
-    @ViewBuilder private var offered: some View {
-        let ready = fleet.offers.filter(\.ready)
-        let count = ready.reduce(0) { $0 + $1.rows.count }
-        let comes = ready.contains(where: \.comes)
-        ForEach(fleet.offers, id: \.host.id) { offer in
-            ForEach(offer.rows, id: \.name) { row in
-                ComputerRow(
-                    name: row.title, symbol: row.kind.symbol, title: offer.ready ? "Add" : nil,
-                    said: "Add \(row.title)", tag: "add-" + row.name, busy: offer.host.neighbours.comes(row.name)
-                ) {
-                    fleet.use(offer, only: row)
-                } line: {
-                    Text("\(offer.host.profile.name) is connected with it").foregroundStyle(Ink.secondary)
-                }
-            }
-        }
-        if count > 1 {
-            Button("Add All \(count)") { for offer in ready { fleet.use(offer) } }
-                .foregroundStyle(comes ? Ink.secondary : Brand.blue)
-                .disabled(comes).accessibilityIdentifier("add-all")
-        }
     }
 
     /// Why one is not reached; where that is so of several, first which.
@@ -108,15 +64,8 @@ struct ComputersPage: View {
                 name: host.profile.name, symbol: host.profile.device.symbol,
                 // The way to one that is reached through another stands in its line.
                 account: fleet.needsAccount(host) && host.profile.byItself ? host.profile.accountLabel : nil,
-                title: stand.need.title
-            ) {
-                act(stand.need, on: host)
-            } line: {
-                let words = fleet.waiting(on: host) ?? stand.line(through: host.throughName)
-                StandLine(dot: stand.dot, words: words, ink: stand.asks ? Ink.waitingText : Ink.secondary)
-                    // Its dot says that it is connected where the words do not.
-                    .accessibilityElement().accessibilityLabel(Text(verbatim: stand.said(words)))
-            }
+                stand: stand, line: fleet.waiting(on: host) ?? stand.line(through: host.throughName)
+            ) { act(stand.need, on: host) }
         }
         .accessibilityIdentifier("computer-" + host.profile.name)
     }
@@ -134,19 +83,13 @@ struct ComputersPage: View {
 
 /// A computer's row: what it is, its name, how it stands, and by name the one
 /// thing it needs. Its account stands under a name that another has too.
-private struct ComputerRow<Line: View>: View {
+private struct ComputerRow: View {
     let name: String
     let symbol: String
-    var account: String?
-    /// What can be done with it.
-    let title: LocalizedStringKey?
-    /// The same aloud, where the name of the row is not read with it.
-    var said: LocalizedStringKey?
-    var tag = "computer-act"
-    /// That is being done: a ring turns in its place.
-    var busy = false
+    let account: String?
+    let stand: ComputerStand
+    let line: String
     let act: () -> Void
-    @ViewBuilder let line: Line
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -166,15 +109,16 @@ private struct ComputerRow<Line: View>: View {
                         .lineLimit(large ? nil : 1).truncationMode(.middle)
                 }
                 // Whole: that others are reached through one that is away stands at its end.
-                line.font(.subheadline)
+                StandLine(dot: stand.dot, words: line, ink: stand.asks ? Ink.waitingText : Ink.secondary)
+                    .font(.subheadline)
+                    // Its dot says that it is connected where the words do not.
+                    .accessibilityElement().accessibilityLabel(Text(verbatim: stand.said(line)))
             }
             if !large { Spacer(minLength: 4) }
-            if busy {
-                ProgressView().controlSize(.small).accessibilityLabel("Connecting")
-            } else if let title {
+            if let title = stand.need.title {
                 Button(action: act) { Text(title).fixedSize() }
                     .buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.weight(.medium))
-                    .accessibilityLabel(Text(said ?? title)).accessibilityIdentifier(tag)
+                    .accessibilityIdentifier("computer-act")
             }
         }
         .accessibilityElement(children: .contain)

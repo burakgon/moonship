@@ -2195,7 +2195,7 @@
 
 /* What is new since 0.38, on the page of that name */
 "All your computers on your phone" = "Bütün bilgisayarlarınız telefonunuzda";
-"Connect it with one and press Add All: the others that this one is connected with are here too, without a password." = "Birine bağlanıp Tümünü Ekle’ye dokunun: onun bağlı olduğu ötekiler de parolasız burada.";
+"Connect it with one and press Add All: the others that this one is connected with are here too, without a password. A map shows them all." = "Birine bağlanıp Tümünü Ekle’ye dokunun: onun bağlı olduğu ötekiler de parolasız burada. Harita hepsini gösterir.";
 "Several repositories in one project" = "Bir projede birkaç depo";
 "Put a website and its server into one project on the computer: one agent, one new branch and one Changes page for both." = "Bilgisayarda bir web sitesiyle sunucusunu tek projede toplayın: ikisi için tek ajan, tek yeni dal ve tek Değişiklikler sayfası.";
 "An agent can sleep" = "Ajanlar uyuyabilir";
@@ -2321,7 +2321,7 @@
 "It has a Helper." = "Bir yardımcısı var.";
 "It is waking." = "Şu an uyandırılıyor.";
 
-/* The computers of this phone and of its computers: what is offered, what changed, an agent's question */
+/* The computers of this phone and of its computers: the map, what is offered, what changed, an agent's question */
 "Another computer" = "Başka bir bilgisayar";
 "Another computer answers at %@" = "%@ adresinde başka bir bilgisayar yanıt veriyor";
 "Another computer answers at this address. Look the address up on your computer." = "Bu adreste başka bir bilgisayar yanıt veriyor. Adrese bilgisayarınızda bakın.";

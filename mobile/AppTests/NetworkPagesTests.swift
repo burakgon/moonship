@@ -5,7 +5,7 @@ import XCTest
 @testable import Moonship
 
 /// What a person sees and presses of the network, in the app's window: the line
-/// over the agents, the computers' pages, and what an agent asks.
+/// over the agents, the map, a computer's page, and what an agent asks.
 @MainActor final class NetworkPagesTests: XCTestCase {
     private var called: String?
     private var passed = Set<Data>()
@@ -115,60 +115,46 @@ import XCTest
         XCTAssertEqual(host.neighbours.script?.told.last, [.join])
     }
 
-    // MARK: The page of the computers
+    // MARK: The map
 
-    func testOneOfThemIsPutOnThisPhoneByItself() async throws {
+    func testAComputerIsPutOnThisPhoneByItsPlusOnTheMap() async throws {
         let (stage, _) = try await open("three")
         defer { stage.close() }
         computers(on: stage)
-        try await stage.press("add-pc")
+        try await stage.press("map-add-pc")
         try await stage.until("It is not on this phone") { stage.fleet.computers.contains { $0.profile.name == "pc" } }
-        // It stands among the computers now, and there is no more to add of it.
+        // In the list it stands with its way, and on the map it is no more to add.
         try await stage.until("It is not in the list") { stage.has("computer-pc") }
-        XCTAssertFalse(stage.has("add-pc"))
-        XCTAssertEqual(stage.label("add-studio"), said("Add \("studio")"))
-        try await stage.press("add-all")
+        XCTAssertFalse(stage.has("map-add-pc"))
+        XCTAssertEqual(stage.label("map-add-studio"), said("Add \("studio")"))
+        try await stage.press("map-add-all")
         try await stage.until("The others are not on this phone") { stage.fleet.computers.count == 5 }
-        try await stage.until("There is still one to add") { !stage.has("add-all") && !stage.has("add-studio") }
+        try await stage.until("There is still one to add") { !stage.has("map-add-all") }
     }
 
-    func testNoneIsAddedWhileTheComputerThatHasThemIsAway() async throws {
-        let (stage, host) = try await open("three")
-        defer { stage.close() }
-        computers(on: stage)
-        try await stage.until("They are not offered") { stage.has("add-studio") && stage.has("add-all") }
-        host.disconnect(permanent: false)
-        host.missed()
-        try await stage.until("They can be added still") { !stage.has("add-studio") && !stage.has("add-all") }
-        XCTAssertTrue(stage.says(said("\("MacBook Pro") is connected with it")))
-    }
-
-    func testThisPhoneIsGivenItsNameUnderTheComputers() async throws {
+    func testThisPhoneIsGivenItsNameOnTheMap() async throws {
         let (stage, host) = try await open("one")
         defer { stage.close() }
         computers(on: stage)
-        // Its row is read as one: what it is, then its name.
-        try await stage.until("This phone is not there") { stage.said(with: ThisPhone.shared.model) != nil }
-        try await stage.press("phone-name")
+        try await stage.until("This phone is not on the map") { stage.label("map-phone") == ThisPhone.shared.model }
+        try await stage.press("map-phone")
         let field = try await stage.question()
         XCTAssertEqual(field.text, ThisPhone.shared.model)
         XCTAssertEqual(field.placeholder, ThisPhone.shared.model)
         try await stage.write("Pocket", in: field)
         try stage.press(said("Save"), of: XCTUnwrap(stage.over as? UIAlertController))
-        try await stage.until("The page does not show it") { stage.said(with: "Pocket") != nil }
+        try await stage.until("The map does not show it") { stage.label("map-phone") == "Pocket" }
         try await stage.until("The computer does not hear of it") { host.neighbours.script?.phone == "Pocket" }
         // Left empty it goes by its model again.
         try await stage.until("The question is still there") { stage.over == nil }
-        try await stage.press("phone-name")
+        try await stage.press("map-phone")
         let again = try await stage.question()
         XCTAssertTrue(again.becomeFirstResponder())
         try await Task.sleep(for: .milliseconds(100))
         again.selectAll(nil)
         again.deleteBackward()
         try stage.press(said("Save"), of: XCTUnwrap(stage.over as? UIAlertController))
-        try await stage.until("It keeps the name") {
-            stage.said(with: ThisPhone.shared.model) != nil && stage.said(with: "Pocket") == nil
-        }
+        try await stage.until("It keeps the name") { stage.label("map-phone") == ThisPhone.shared.model }
         XCTAssertNil(ThisPhone.shared.given)
     }
 

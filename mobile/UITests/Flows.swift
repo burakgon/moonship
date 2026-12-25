@@ -10107,21 +10107,21 @@ final class Flows: XCTestCase {
         XCTAssertFalse(app.buttons["computer-MacBook Pro"].exists)
     }
 
-    /// On the page of the computers one of them is put on this phone by itself,
-    /// and this phone is given its name.
-    func testAComputerIsPutOnThisPhoneByItselfAndThisPhoneIsNamed() throws {
+    /// On the map one of them is put on this phone by itself, and this phone is
+    /// given its name.
+    func testTheMapPutsAComputerOnThisPhoneAndNamesIt() throws {
         startAt("network:three,more:computers")
-        let one = app.buttons["add-studio"].firstMatch
-        XCTAssertTrue(one.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertEqual(one.label, "Add studio")
-        XCTAssertEqual(button("add-all").label, "Add All 3")
-        capture("What the computers have for this phone")
-        one.tap()
-        XCTAssertTrue(one.waitForNonExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(app.buttons["computer-studio"].waitForExistence(timeout: 4), app.debugDescription)
-        XCTAssertEqual(button("add-all").label, "Add All 2")
-        XCTAssertTrue(scrolled(to: app.buttons["phone-name"].firstMatch), app.debugDescription)
-        button("phone-name").tap()
+        let pale = app.buttons["map-add-studio"].firstMatch
+        XCTAssertTrue(pale.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertGreaterThanOrEqual(min(pale.frame.width, pale.frame.height), 44)
+        XCTAssertEqual(button("map-add-all").label, "Add All 3")
+        capture("The map")
+        pale.tap()
+        XCTAssertTrue(pale.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(scrolled(to: app.buttons["computer-studio"].firstMatch), app.debugDescription)
+        for _ in 0..<4 where !app.buttons["map-phone"].isHittable { presentedContent().swipeDown() }
+        XCTAssertEqual(button("map-add-all").label, "Add All 2")
+        button("map-phone").tap()
         let naming = app.alerts.firstMatch
         XCTAssertTrue(naming.waitForExistence(timeout: 4), app.debugDescription)
         capture("The name of this phone", fold: false)
@@ -10129,7 +10129,7 @@ final class Flows: XCTestCase {
         naming.buttons["Save"].firstMatch.tap()
         XCTAssertTrue(said(" of Mine").waitForExistence(timeout: 5), app.debugDescription)
         // Left empty, it goes by its model again.
-        button("phone-name").tap()
+        button("map-phone").tap()
         XCTAssertTrue(naming.waitForExistence(timeout: 4), app.debugDescription)
         naming.textFields.firstMatch.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
         naming.buttons["Save"].firstMatch.tap()

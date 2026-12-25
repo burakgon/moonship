@@ -36,25 +36,27 @@ eklenmez, hiçbir yere bağlanılmaz.
 ### Bütün bilgisayarlarınız
 
 Bir bilgisayara bağlı telefon, o bilgisayarın bağlı olduğu bütün ötekilere de
-kavuşabilir. Ajanlarınızın üstündeki satırda **Tümünü Ekle**’ye dokunun:
-parola da adres de sorulmaz. Terminal’ler, sohbetler, dosyalar ve sunucuların
-sayfaları her bilgisayardaki gibi buradadır. Aradaki bilgisayar üzerinden
-gelirler; o açıkken onlar da vardır. O uyuyorsa satırı, ötekilere onun
-üzerinden ulaşıldığını söyler. Ekranlar bunun dışındadır: telefon yalnızca
-doğrudan ulaştığı bir Mac’in ekranlarını gösterir.
+kavuşabilir. Ajanlarınızın üstündeki satırda ya da haritada **Tümünü Ekle**’ye
+dokunun: parola da adres de sorulmaz. Terminal’ler, sohbetler, dosyalar ve
+sunucuların sayfaları her bilgisayardaki gibi buradadır. Aradaki bilgisayar
+üzerinden gelirler; o açıkken onlar da vardır. O uyuyorsa satırı, ötekilere
+onun üzerinden ulaşıldığını söyler. Ekranlar bunun dışındadır: telefon
+yalnızca doğrudan ulaştığı bir Mac’in ekranlarını gösterir.
 
-**Diğer → Bilgisayarlar** her bilgisayarı durumuyla ve gereken tek şeyle
-listeler. Altlarında, başka bir bilgisayarınızda olup bu telefonda olmayanlar
-**Ekle** ile durur. En altta bu telefon adıyla durur; bilgisayarlarınız da bu
-adı gösterir. Başka bir ad vermek için ona dokunun.
+**Diğer → Bilgisayarlar** bir haritayla başlar: altta bu telefon, üstünde
+bilgisayarları ve her birine bir çizgi. Yeşil bağlı, kesikli sarı bağlanıyor,
+gri şu an bağlı değil demektir. Artı işaretli soluk bir bilgisayar, başka bir
+bilgisayarınızda olup bu telefonda olmayandır; eklemek için dokunun. Telefona
+bir ad vermek için telefona dokunun; bilgisayarlarınız da bu adı gösterir.
 
-Bir bilgisayara dokununca sayfası açılır: hangi yoldan bağlı olduğu, adı ve
-adresi, giriş, Tanılama, **Bağlantıyı Kes** ve **Bilgisayarı Kaldır…**;
-bağlantıyı neyin taşıdığı da **Ayrıntılar**’dadır. Başka bir bilgisayar
-üzerinden bağlı olana **Adresini Girin…** ile kendi adresini verebilirsiniz.
-Aynı bilgisayar olarak kalır, ona yazdıklarınız da durur; öteki bilgisayar
-olmadan da buradadır. Ulaşılamayan bir bilgisayarda **Neden Bağlanamıyorum?**
-neyin denendiğini, neyin yanıt verdiğini ve neye bakacağınızı söyler.
+Haritanın altında her bilgisayar, durumu ve gereken tek şeyle durur. Satırına
+dokununca sayfası açılır: hangi yoldan bağlı olduğu, adı ve adresi, giriş,
+Tanılama, **Bağlantıyı Kes** ve **Bilgisayarı Kaldır…**; bağlantıyı neyin
+taşıdığı da **Ayrıntılar**’dadır. Başka bir bilgisayar üzerinden bağlı olana
+**Adresini Girin…** ile kendi adresini verebilirsiniz. Aynı bilgisayar olarak
+kalır, ona yazdıklarınız da durur; öteki bilgisayar olmadan da buradadır.
+Ulaşılamayan bir bilgisayarda **Neden Bağlanamıyorum?** neyin denendiğini,
+neyin yanıt verdiğini ve neye bakacağınızı söyler.
 
 Bir bilgisayarı kaldırmak bu telefonu oradan da kaldırır ve yalnızca onun
 üzerinden bağlı olanları yanında götürür. Telefon bilgisayarda kaldırıldıysa

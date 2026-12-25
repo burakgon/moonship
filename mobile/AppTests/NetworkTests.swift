@@ -117,7 +117,7 @@ import Testing
         // Its page closes, and another computer is in front.
         #expect(room.names == ["Mac", "pc"] && room.fleet.panel == nil && room.fleet.current === mac)
         #expect(room.fleet.news?.words == said("\("studio") is no longer on this phone"))
-        // It is not offered in the row the next moment, and can be put back on the page of the computers.
+        // It is not offered in the row the next moment, and can be put back on the map.
         #expect(room.fleet.offering == nil && room.fleet.offers.map { $0.rows.map(\.name) } == [["studio"]])
         mac.neighbours.script?.turn { $0.rows[0].yours = true }
         try await room.ask(mac)
@@ -203,7 +203,7 @@ import Testing
         script.turn { $0.rows.append(Row("orion")) }
         try await room.ask(mac)
         #expect(fleet.offering?.rows.map(\.name) == ["orion"] && fleet.offering?.all == false)
-        // Those of a computer that is away wait, last on the page.
+        // Those of a computer that is away wait, last on the map.
         mac.state = .suspended
         #expect(fleet.offers.map { $0.host.profile.name } == ["Desk", "Mac"])
         #expect(fleet.offers.map(\.ready) == [true, false] && fleet.offering == nil)
@@ -217,7 +217,7 @@ import Testing
         script.takes = .milliseconds(60)
         let mac = try await room.computer("Mac", script)
         let offer = try #require(fleet.offering)
-        // One of them by itself, on the page of the computers.
+        // One of them by its own plus, on the map.
         fleet.use(offer, only: offer.rows[1])
         try await until { mac.neighbours.comes("pc") }
         #expect(!mac.neighbours.comes("studio") && fleet.offers.first?.comes == true)
@@ -336,7 +336,7 @@ import Testing
         #expect(script.told.last == [.leave(["studio"])] && mac.profile.phone?.leaving == nil)
         #expect(room.names == ["Mac", "pc"] && fleet.offering == nil)
         #expect(fleet.offers.map { $0.rows.map(\.name) } == [["studio"]])
-        // Added by itself it comes back.
+        // Its plus on the map brings it back.
         let offer = try #require(fleet.offers.first)
         fleet.use(offer, only: offer.rows.first)
         try await until { room.named("studio") != nil }
@@ -663,6 +663,45 @@ import Testing
         #expect(settled.counts(after(2350)))
         settled.rests(false, after(3000))
         #expect(!settled.counts(after(4000)))
+    }
+
+    // MARK: The map
+
+    @Test func theMapShowsThoseOnThisPhoneAndThenThoseThatCouldBe() async throws {
+        let room = Room()
+        defer { room.close() }
+        let fleet = room.fleet
+        let script = ScriptedNetwork([
+            Row("studio", yours: true), Row("pc", state: "away", yours: true), Row("nas"), Row("lab", reached: false),
+        ])
+        let mac = try await room.computer("Mac", script)
+        try await until { room.named("studio")?.online == true && room.named("pc")?.state == .suspended }
+        #expect(fleet.mapped.map(\.name) == ["Mac", "studio", "pc", "nas"])
+        #expect(fleet.mapped.map(\.stand) == [.connected, .connected, .away, .offered])
+        let words = ["Connected", "Connected", "Not connected", "Add"].map { said(.init($0)) }
+        #expect(fleet.mapped.map(\.words) == words)
+        #expect(fleet.mapped.map(\.acts) == [true, true, true, true])
+        // Nobody changes place while it is looked at, whatever becomes of one.
+        var places = MapPlaces()
+        places.keep(fleet.mapped)
+        let order = places.order(fleet.mapped).map(\.id)
+        script.rows.append(Row("orion"))
+        fleet.use(try #require(fleet.offers.first), only: fleet.offers.first?.rows.first)
+        try await until { room.named("nas") != nil }
+        #expect(places.order(fleet.mapped).map(\.name) == ["Mac", "studio", "pc", "nas", "orion"])
+        #expect(Array(places.order(fleet.mapped).map(\.id).prefix(4)) == order)
+        // While the computer that has it is away one cannot be added.
+        mac.state = .suspended
+        let pale = try #require(fleet.mapped.last)
+        #expect(pale.name == "orion" && !pale.acts && pale.words == said("Not connected"))
+    }
+
+    @Test func aComputerThatIsSavedTwiceStandsTwice() async throws {
+        let room = Room()
+        defer { room.close() }
+        for _ in 0..<2 { _ = try await room.computer("Mac", ScriptedNetwork()) }
+        let ids = room.fleet.mapped.map(\.id)
+        #expect(ids.count == 2 && Set(ids).count == 2)
     }
 
     // MARK: Screens
