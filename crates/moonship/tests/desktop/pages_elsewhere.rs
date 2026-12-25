@@ -582,3 +582,64 @@ fn a_page_taken_into_ones_own_profile_is_lost_to_its_computer_and_a_removed_comp
     until(|| app.row("studio.Orbit").is_none());
     assert_eq!(drops(&mut app), both);
 }
+
+/// Settings › Browser has studio's browser under the person's own profiles,
+/// with its pages and the one thing to do with it. Cleared, its page opens
+/// again in its place, signed out, and what is the person's own is let alone.
+/// Its row goes with a computer that is removed, also while one looks at it.
+#[test]
+fn settings_has_the_browser_of_another_computer_which_is_cleared_there_and_goes_with_it() {
+    let pair = Pair::new();
+    let agent = Agent::of(&pair.there, "Orbit");
+    let mut app = at(&pair, &agent);
+    app.back_to("local.Orbit");
+    until(|| shown(&mut app).len() == 1);
+    let own = shown(&mut app).remove(0).0;
+    in_front(&mut app, "studio.Orbit", &agent);
+    let (number, place) = agent.opens("http://localhost:3000/flights");
+    assert!(!place.is_empty());
+    until(|| shown(&mut app).len() == 1);
+    let folder = |app: &mut App| {
+        let told = app.ask("page computers");
+        told.split("\"folder\":\"").nth(1).unwrap_or_else(|| panic!("{told}")).split('"').next().unwrap().to_owned()
+    };
+    let was = folder(&mut app);
+
+    app.ask("command 370");
+    see(&mut app, " Other Computers\n");
+    see(&mut app, "\nbrowser-button row-default ");
+    app.click("browser-button row-@studio");
+    see(&mut app, "\nbrowser-button clear ");
+    let scene = app.scene();
+    assert!(scene.contains(" chosen=@studio"), "{scene}");
+    // It is no profile: it has no name of the person's, takes no pages of
+    // projects and no sign-ins, and is not deleted.
+    for other in ["browser-field name", "browser-button new-pages", "browser-button projects", "browser-button import", "browser-button delete"] {
+        assert!(!scene.contains(&format!("\n{other} ")), "{other}: {scene}");
+    }
+    app.click("browser-button clear");
+    see(&mut app, "Clear the data of studio’s browser?");
+    see(&mut app, "Its page stays open, signed out.");
+    see(&mut app, "Sign-ins of a browser on studio itself stay.");
+    app.click("browser-clear clear");
+    until(|| matches!(&agent.list()[..], [page] if *page != number));
+    // What it kept went with its folder: it has another one.
+    until(|| !app.ask("page computers").contains(&was));
+    assert_ne!(folder(&mut app), was);
+
+    // Its page is where it was, and the person's own is the same one still.
+    in_front(&mut app, "studio.Orbit", &agent);
+    until(|| shown(&mut app).iter().map(|(_, place)| place.as_str()).eq([format!("beside {} |", agent.id).as_str()]));
+    app.back_to("local.Orbit");
+    until(|| shown(&mut app).iter().map(|(number, _)| number).eq([&own]));
+
+    app.ask("command 370");
+    see(&mut app, "\nbrowser-button row-@studio ");
+    app.click("browser-button row-@studio");
+    see(&mut app, " chosen=@studio");
+    pair.run(&["bridge", "remove", "studio"]);
+    until(|| !app.scene().contains("\nbrowser-button row-@studio "));
+    // The page follows the list as it is drawn next.
+    see(&mut app, " chosen=default");
+    assert!(!app.scene().contains("\nbrowser-caption "), "{}", app.scene());
+}
