@@ -1,8 +1,10 @@
-"""Tries tools/suite.py: what counts again, and what never may.
+"""Tries tools/suite.py: what counts again, and what never may; and the way over GitHub's Macs, without one.
 
     python3 -I tools/test-suite.py
 
-Cargo is a stand-in that hands out small scripts as test programs; the tree they stand on is a real one, in Git.
+Cargo is a stand-in that hands out small scripts as test programs; the tree they stand on is a real one, in Git. GitHub
+is one too, beside a repository in a folder, and what a machine over there does is tried here with a program that plays
+the tests.
 """
 import json
 import os
@@ -12,11 +14,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from land import read  # noqa: E402
+import suite  # noqa: E402
+from land import content, read  # noqa: E402
 
 CARGO = '''#!/usr/bin/python3 -I
 import json, os, pathlib, sys
@@ -90,7 +94,7 @@ class Lab:
 ALL = ["bridges", "e2e", "moonship", "screen", "vt"]
 
 
-def main():
+def what_counts():
     # macOS says /var for a folder in /private/var: the short socket names do not matter here, one name for it does.
     lab = Lab(pathlib.Path(tempfile.mkdtemp(prefix="suite-")).resolve() / "lab")
 
@@ -179,7 +183,228 @@ def main():
     assert lab.run("vt")[1] == []
 
     shutil.rmtree(lab.folder.parent)
-    print("tools/suite.py: what stands on the same counts, and nothing else")
+
+
+# GitHub, as `gh` gives it: a run for the branch, its five jobs, and what each left. The last one of them left nothing the
+# first time it is asked for.
+GH = """#!{python} -I
+import json, os, pathlib, subprocess, sys
+folder, asked = pathlib.Path({folder!r}), sys.argv[1:]
+if asked[0] == "api" and "/runs?branch=" in asked[1]:
+    branch = asked[1].split("branch=")[1].split("&")[0]
+    refs = subprocess.run(["git", "-C", str(folder / "public.git"), "for-each-ref", "--format=%(refname)"], capture_output=True, text=True).stdout.split()
+    assert f"refs/heads/{{branch}}" in refs and f"refs/heads/{{branch}}-plan" in refs, refs
+    plan = subprocess.run(["git", "-C", str(folder / "public.git"), "show", f"{{branch}}-plan:plan.json"], capture_output=True, text=True).stdout
+    (folder / "plan.json").write_text(plan)
+    print(json.dumps({{"workflow_runs": [{{"id": 7, "html_url": "https://github.com/somebody/thing/actions/runs/7"}}]}}))
+elif asked[0] == "api":
+    print(json.dumps({{"jobs": [{{"name": f"part {{n}}", "status": "completed"}} for n in range(1, 6)]}}))
+elif asked[:2] == ["run", "download"]:
+    number, to, late = asked[asked.index("-n") + 1].split("-")[1], pathlib.Path(asked[asked.index("-D") + 1]), folder / "late"
+    if number == "5" and not late.exists():
+        late.touch()
+        sys.exit("no artifact matches any of the names")
+    to.mkdir(parents=True)
+    (to / "result.json").write_text((folder / f"part-{{number}}.json").read_text())
+"""
+
+# A program of tests, as libtest is one: by its name a test is well, falls, hangs or ends them all.
+HAS = ["a", "asked for", "b", "falls", "long"]
+PLAYS = f"""
+import json, sys, time
+def says(**event): print(json.dumps(event), flush=True)
+if "--list" in sys.argv:
+    for name in {HAS}: says(type="test", event="discovered", name=name, ignore=name == "asked for")
+    sys.exit()
+names = sys.argv[sys.argv.index("--exact") + 1:]
+says(type="suite", event="started", test_count=len(names))
+for name in names:
+    says(type="test", event="started", name=name)
+    if name.startswith("hangs"): time.sleep(60)
+    if name.startswith("ends"): sys.exit(1)
+    if name.startswith("falls"): says(type="test", name=name, event="failed", exec_time=0.5, stdout="not as it must be\\n")
+    else: says(type="test", name=name, event="ok", exec_time=0.25)
+says(type="suite", event="ok", passed=len(names))
+"""
+
+
+def left(every, ran, asleep="", **fell):
+    """What a machine left of a program that has `every` test, of which it `ran` these."""
+    return {"every": every.split(), "asleep": asleep.split(), "came": {name: ["failed" if name in fell else "ok", 1.5] for name in ran.split()},
+            "alone": fell, "output": {name: f"thread '{name}' panicked\ntest another ... FAILED\nerror: not as it must be" for name in fell}}
+
+
+def shares():
+    """Each test runs on one machine and once, also one that nobody knew of, and none does that is gone."""
+    times = {"moonship": {"a": 0.1}, "bridges": {f"b{n}": float(n % 13) for n in range(90)}, "e2e": {f"e{n}": float(n % 7) for n in range(70)} | {"long": 60.0}}
+    parts = suite.plan(times)
+    load = [sum(times[of][name] for of, names in part.items() for name in names) for part in parts[1:]]
+    assert max(load) - min(load) <= 12 and parts[0]["moonship"] == ["a"], load
+    for of, gone in (("moonship", "a"), ("bridges", "b7"), ("e2e", "e3")):
+        every = [name for name in times[of] if name != gone] + [f"new{n}" for n in range(9)]
+        ran = [name for number, names in enumerate(suite.MACHINES) if of in names for name in suite.share(of, every, parts, number)]
+        assert sorted(ran) == sorted(every), (of, ran)
+
+
+def the_whole_way(folder):
+    git = lambda *words, at=folder / "tree": subprocess.run(["git", "-C", str(at), *words], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "init", "-q", "--bare", str(folder / "public.git")], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(folder / "tree")], check=True)
+    git("config", "user.name", "Somebody")
+    git("config", "user.email", "somebody@example.com")
+    (folder / "tree/tools").mkdir()
+    for tool in ("suite.py", "land.py", "road.py"):
+        (folder / "tree/tools" / tool).write_text((HERE / tool).read_text())
+    git("add", ".")
+    git("commit", "-qm", "What is public")
+    git("push", "-q", str(folder / "public.git"), "HEAD:main")
+    (folder / "tree/.github/workflows").mkdir(parents=True)
+    (folder / "tree/.github/workflows/mac.yml").write_text("on: push\n")
+    git("add", ".")
+    git("commit", "-qm", "What is not public yet")
+    commit, passed = git("rev-parse", "HEAD"), folder / "home/target/parity/passed"
+    passed.mkdir(parents=True)
+    (passed / "times-mac.json").write_text(json.dumps({"e2e": {"waits": 61.0, "short": 1.0}}))
+    (folder / "here.json").write_text(json.dumps({"home": str(folder / "home"), "public": "https://github.com/somebody/thing.git", "range": ["sh", "-c", "echo a name to be read; exit 1"]}))
+    (folder / "bin").mkdir()
+    for name, words in (("gh", GH.format(python=sys.executable, folder=str(folder))), ("rustc", "#!/bin/sh\necho 'rustc 1.99.1 (abc 2026-12-01)'\n")):
+        (folder / "bin" / name).write_text(words)
+        (folder / "bin" / name).chmod(0o755)
+    env = {**os.environ, "PATH": f"{folder / 'bin'}:{os.environ['PATH']}", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{folder / 'public.git'}.insteadOf", "GIT_CONFIG_VALUE_0": "https://github.com/somebody/thing.git"}
+
+    def mac(*words):
+        done = subprocess.run([sys.executable, "-I", str(folder / "tree/tools/suite.py"), "mac", "--here", str(folder / "here.json"), *words], env=env, capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr
+
+    first = {"moonship": left("u1 u2", "u1 u2", "asked"), "macos": left("m", "m"), "projects": left("p", "p")}
+    others = lambda two, **fell: [{"bridges": left("b1 b2 b3 b4", one, **({} if one != two else fell)), "e2e": left("short waits", also)} for one, also in (("b1", "short"), ("b2", "waits"), ("b3", ""), ("b4", ""))]
+
+    def leaves(*parts):
+        for n, programs in enumerate(parts, 1):
+            (folder / f"part-{n}.json").write_text(json.dumps({"programs": programs, "steps": {"build": 90, "whole": 300}, "said": "error: as it was built\n"}))
+
+    leaves(first, *others("b2", b2="4 of 5 right alone"))
+
+    # What somebody has to read first goes nowhere.
+    code, said = mac()
+    assert code == 2 and "a name to be read" in said and git("ls-remote", str(folder / "public.git")).count("\n") == 1, said
+
+    # A test that fell is told by its name, with its words, and the branch is gone.
+    code, said = mac("--checked")
+    known = json.loads((passed / f"{content(folder / 'tree', commit, 'linux')}-mac.json").read_text())
+    assert code == 1 and "test b2 ... FAILED (4 of 5 right alone)" in said, said
+    assert known["fell"] == {"b2": "4 of 5 right alone"} and known["passed"] == 9 and known["counts"] == {"moonship": 2, "macos": 1, "projects": 1, "bridges": 3, "e2e": 2}, known
+    assert "panicked" in known["output"]["b2"] and known["commit"] == commit and known["run"].endswith("/7") and known["minutes"]["machine 1"] == {"build": 1.5, "whole": 5.0}, known
+    assert "refs/heads/suite/" not in git("ls-remote", str(folder / "public.git")), "the branch stands there still"
+    asked = json.loads((folder / "plan.json").read_text())
+    assert asked["rust"] == "1.99.1" and asked["long"] == ["waits"] and sorted(sum((part.get("e2e", []) for part in asked["parts"]), [])) == ["short", "waits"], asked
+    # land.py reads the same from the log.
+    assert read(pathlib.Path(known["log"]).read_text()) == (9, ["b2"], [])
+    assert "b2" not in json.loads((passed / "times-mac.json").read_text())["bridges"]
+
+    # It is tried again, since one fell; what then passed is known from there on.
+    leaves(first, *others(""))
+    code, said = mac("--checked")
+    assert code == 0 and "10 passed" in said, said
+    code, said = mac()
+    assert code == 0 and "known since" in said, said
+
+    # One that did not run is no good result, and neither is a machine that left none.
+    leaves({"moonship": left("u1 u2", "u1 u2")}, *others("")[:3], {})
+    code, said = mac("--checked", "--anew", "all")
+    known = json.loads((passed / f"{content(folder / 'tree', commit, 'linux')}-mac.json").read_text())
+    assert code == 1 and known["fell"] == dict.fromkeys(["macos, whole", "projects, whole", "b4"], "did not run"), known["fell"]
+    assert len(read(pathlib.Path(known["log"]).read_text())[2]) == 3
+
+
+def a_machine(folder):
+    """One that hangs or ends its program takes no other with it, and one that fell is tried again alone."""
+    (folder / "plays.py").write_text(PLAYS)
+    machine = suite.Machine.__new__(suite.Machine)
+    with open(folder / "log", "w+") as machine.log:
+        sealed = {}
+
+        def starts(program, *words, seal=True):
+            sealed.update(dict.fromkeys(words[words.index("--exact") + 1:], seal))
+            return [sys.executable, "-I", str(folder / "plays.py"), *words], {}
+
+        machine.starts = starts
+        suite.HANGS = 1
+        came = machine.tests("e2e", ["a", "ends here", "b", "falls", "hangs here", "c"], 6, time.monotonic() + 60)
+        assert {name: how for name, (how, _, _) in came.items()} == {"a": "ok", "ends here": "ended the program of the tests", "b": "ok", "falls": "failed", "hangs here": "hung", "c": "ok"}, came
+        assert came["falls"][1:] == (0.5, "not as it must be\n") and came["a"][1] == 0.25, came
+        assert machine.alone("e2e", "falls", time.monotonic() + 60) == "0 of 5 right alone"
+        assert machine.alone("e2e", "a", time.monotonic() + 60) == "5 of 5 right alone"
+        # One that takes no seal runs without it and by itself, also where it is tried again.
+        suite.OUTSIDE = {"bare", "falls bare"}
+        came = suite.once(machine, "e2e", ["a", "bare", "long", "falls bare"], ["long"], time.monotonic() + 60)
+        assert sorted(came) == ["a", "bare", "falls bare", "long"] and {name for name in came if not sealed[name]} == suite.OUTSIDE, (came, sealed)
+        sealed.clear()
+        assert machine.alone("e2e", "falls bare", time.monotonic() + 60) == "0 of 5 right alone" and sealed == {"falls bare": False}
+        # With no time left nothing is said to have run that did not.
+        assert machine.tests("e2e", ["a", "b"], 6, time.monotonic()) == {}
+        assert machine.alone("e2e", "a", time.monotonic()) == "not run again"
+        suite.HANGS = 60
+        at = time.monotonic()
+        assert list(machine.tests("e2e", ["a", "hangs here", "b"], 6, at + 1)) == ["a"] and time.monotonic() - at < 5
+        # Nor once nobody waits for it.
+        suite.gone.set()
+        assert machine.tests("e2e", ["a"], 6, time.monotonic() + 60) == {}
+        suite.gone.clear()
+
+
+def a_part(folder):
+    """What a machine does from its first word to the file that it leaves."""
+    (folder / "plays.py").write_text(PLAYS)
+    ran, built, looks = [], [], []
+    (folder / "plays").write_text(f"#!/bin/sh\nexec '{sys.executable}' -I '{folder / 'plays.py'}' \"$@\"\n")
+    (folder / "plays").chmod(0o755)
+
+    def builds(words, first, **how):
+        built.append((" ".join(words), first[0]))
+        return [suite.Program({"executable": str(folder / "plays"), "manifest_path": str(folder / "Cargo.toml"), "target": {"name": name, "kind": ["test"], "src_path": f"{folder}/tests/{name}.rs"}})
+                for name in words[3::2]], {}
+
+    class Played(suite.Machine):
+        def run(self, *words, env=None):
+            ran.append(" ".join(words))
+            return True
+
+        def sealed(self, *words):
+            return list(words) or ["the seal"]
+
+        def asked(self, *words, **how):
+            plan = {"rust": "1.99.1", "parts": [{}, {"e2e": ["long", "gone"], "bridges": ["a"]}, {"bridges": ["b"]}, {}, {}], "long": ["long"]}
+            if words[0] == "iostat":
+                # Others have the disk the first two times that it is looked at.
+                time.sleep(0.1)
+                looks.append(words)
+                return f"disk0\nKB/t tps MB/s\n 9.0 10 1.0\n" + "64.0 900 {}\n".format(180.5 if len(looks) < 3 else 0.5) * 3
+            return {"rustup": "/rust/bin/cargo\n", "git": json.dumps(plan)}.get(words[0]) or super().asked(*words, **how)
+
+    os.environ.update({"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_REF": "refs/heads/main", "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "somebody/thing",
+                       "GITHUB_STEP_SUMMARY": str(folder / "page"), "USER": "somebody"})
+    suite.Machine, suite.built, suite.LAB, suite.LEFT = Played, builds, folder / "lab", folder / "left"
+    suite.part(2)
+    came = json.loads((folder / "left/result.json").read_text())
+    assert "why" not in came and set(came["steps"]) == {"prepare", "build", "settle", "bridges", "e2e", "whole"}, came
+    # Its own of those that somebody is given, and of the others every fourth.
+    came = came["programs"]
+    assert set(came["bridges"]["came"]) == {"a", "falls"} and set(came["e2e"]["came"]) == {"long", "a"}, came
+    assert came["bridges"]["alone"] == {"falls": "0 of 5 right alone"} and came["e2e"]["asleep"] == ["asked for"], came
+    assert (folder / "page").read_text() == "3 passed, 1 fell\n- `falls`: 0 of 5 right alone\n\n"
+    assert built == [("-p moonship --test bridges --test e2e", "the seal")] and any("mdutil" in words for words in ran), (built, ran)
+    # It began once the disk was quiet.
+    assert sum(look[1] == "-d" for look in looks) == 3, looks
+
+
+def main():
+    what_counts()
+    shares()
+    for tried in (the_whole_way, a_machine, a_part):
+        with tempfile.TemporaryDirectory() as folder:
+            tried(pathlib.Path(folder).resolve())
+    print("tools/suite.py: what stands on the same counts, and nothing else; and GitHub's Macs are asked and heard as they must be")
 
 
 if __name__ == "__main__":

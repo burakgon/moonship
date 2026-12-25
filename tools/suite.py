@@ -17,6 +17,17 @@ those as they run, also the ones of other programs, and for them they count too.
 an .rs file of the tree belongs into the sources.
 
 A program that did not come to its end is no result, and nothing of it is kept.
+
+  tools/suite.py mac [COMMIT]           the Mac's programs on GitHub's own Macs, for a commit of this repository (HEAD)
+    --checked                           one that is not public yet, and that somebody has read as such
+    --anew all                          also where it is known how that goes
+
+The commit goes to a branch of its own, suite/..., for which .github/workflows/mac.yml has five Macs run the tests of
+these programs, each a part of them. What came of it is written down in target/parity/passed, with the whole log beside
+it, and the branch is taken away again. This result, too, counts for the files it was found for. Asked again for a
+commit that is being tried, it waits for that. Ended before its time, it has the machines end too. It ends with 0 where
+every test passed, with 1 where one fell or did not run, and with 2 where it could not try them. No job over there ever
+fails, whatever fell: GitHub would write a mail for each.
 """
 import argparse
 import concurrent.futures
@@ -26,19 +37,30 @@ import json
 import os
 import pathlib
 import platform
+import queue
 import re
+import resource
 import shlex
+import shutil
+import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from land import PARTS  # noqa: E402
+from land import HERE, PARTS, content, git  # noqa: E402
+from road import Stop  # noqa: E402
 
 KEPT = 12  # of each program, the last ones that counted
 CARGO = ["cargo", "test", "--offline", "--locked"]
+
+
+def say(*words):
+    print(time.strftime("%H:%M:%S"), *words, flush=True)
 
 
 @functools.lru_cache(maxsize=None)
@@ -87,6 +109,23 @@ class Program:
         self.line = f"     Running {'unittests ' if self.inside else ''}{self.source} ({self.path})"
 
 
+def built(words, first=(), **how):
+    """The test programs that cargo builds for these words, in its own order, and by crate those that they start; `first` stands before cargo itself."""
+    # What cargo tells of its programs has a way of its own: with all else in between, a line could break and a program be missed.
+    child = subprocess.Popen([*first, *CARGO, *words, "--no-run", "--message-format=json-render-diagnostics"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, **how)
+    programs, starts = [], {}
+    for line in child.stdout:
+        told = json.loads(line)
+        if told["reason"] == "compiler-artifact" and told.get("executable"):
+            if told["profile"]["test"]:
+                programs.append(Program(told))
+            elif set(told["target"]["kind"]) & {"bin", "example"}:
+                starts.setdefault(pathlib.Path(told["manifest_path"]).parent, []).append(told["executable"])
+    if child.wait():
+        raise subprocess.CalledProcessError(child.returncode, "cargo")
+    return sorted(programs, key=lambda one: (str(one.crate), not one.inside, one.source)), starts
+
+
 class Suite:
     def __init__(self, asked):
         self.asked, self.root = asked, pathlib.Path.cwd()
@@ -95,26 +134,16 @@ class Suite:
 
     def say(self, *words):
         with self.lock:
-            print(time.strftime("%H:%M:%S"), *words, flush=True)
+            say(*words)
 
     def build(self):
-        """The test programs in cargo's own order, and by crate those that they start."""
         began = time.time()
-        # What cargo tells of its programs has a way of its own: with all else in between, a line could break and a program be missed.
-        child = subprocess.Popen([*CARGO, *shlex.split(self.asked.cargo or "--workspace"), "--no-run", "--message-format=json-render-diagnostics"],
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=sys.stdout.fileno(), text=True)
-        programs, starts = [], {}
-        for line in child.stdout:
-            told = json.loads(line)
-            if told["reason"] == "compiler-artifact" and told.get("executable"):
-                if told["profile"]["test"]:
-                    programs.append(Program(told))
-                elif set(told["target"]["kind"]) & {"bin", "example"}:
-                    starts.setdefault(pathlib.Path(told["manifest_path"]).parent, []).append(told["executable"])
-        if child.wait():
-            sys.exit(child.returncode)
+        try:
+            found = built(shlex.split(self.asked.cargo or "--workspace"), stderr=sys.stdout.fileno())
+        except subprocess.CalledProcessError as broken:
+            sys.exit(broken.returncode)
         self.say(f"built in {time.time() - began:.0f} s")
-        return sorted(programs, key=lambda one: (str(one.crate), not one.inside, one.source)), starts
+        return found
 
     def stands_on(self, program, starts, all):
         """What a result of it is made from, in words."""
@@ -194,17 +223,556 @@ class Suite:
         return 1 if self.fell or self.cut or docs else 0
 
 
+# ------------------------------------------------------ the Mac's, on GitHub's Macs: here
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORKFLOW = ".github/workflows/mac.yml"
+# The programs of the Mac's suite, with what cargo builds each from: a package, and what of it.
+MACS = {
+    "moonship": ("moonship", "--bin", "moonship"),
+    "macos": ("macos", "--lib"),
+    "projects": ("moonship", "--test", "projects"),
+    "bridges": ("moonship", "--test", "bridges"),
+    "e2e": ("moonship", "--test", "e2e"),
+}
+# Which of them each machine runs. What several have is shared out by how long each test took the last time.
+MACHINES = [["moonship", "macos", "projects"], *[["bridges", "e2e"]] * 4]
+# Tests of e2e that take longer than this, in seconds, run beside all others of theirs from the beginning: one that comes
+# last has the machine wait with it.
+LONG = 40
+
+
+class Here:
+    """This computer's own: where the repository is for everybody, what reads a range before it goes there, and where
+    results are kept."""
+
+    def __init__(self, file):
+        first = pathlib.Path(re.search(r"^worktree (.*)$", git(ROOT, "worktree", "list", "--porcelain"), re.M)[1])
+        file = pathlib.Path(file or first / HERE)
+        self.conf = json.loads(file.read_text()) if file.exists() else {}
+        self.passed = pathlib.Path(self.conf.get("home", first)) / "target/parity/passed"
+        self.times = self.passed / "times-mac.json"
+        self.public = self.conf.get("public") or re.search(r'^repository = "(.*)"$', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+        self.name = re.search(r"github\.com/(.+?)(?:\.git)?/?$", self.public)[1]
+
+    def github(self, path):
+        """What GitHub's API says; a network that is away for a moment ends nothing."""
+        for wait in (2, 5, 15, 30, 60, None):
+            done = subprocess.run(["gh", "api", f"repos/{self.name}/{path}"], capture_output=True, text=True)
+            if not done.returncode:
+                return json.loads(done.stdout)
+            if wait is None:
+                raise Stop(f"GitHub: {done.stderr.strip()[-300:]}")
+            time.sleep(wait)
+
+    def push(self, *refs, may_fail=False):
+        return git(ROOT, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "push", "-q", self.public, *refs, may_fail=may_fail)
+
+    def fit(self, commit, checked):
+        """Nothing goes there that is not fit for everybody."""
+        git(ROOT, "fetch", "-q", self.public, "+refs/heads/main:refs/land/main")
+        if checked or git(ROOT, "merge-base", "--is-ancestor", commit, "refs/land/main", may_fail=True) is not None:
+            return
+        since = git(ROOT, "merge-base", commit, "refs/land/main")
+        said = "look at what it would show to everybody"
+        if "range" in self.conf:
+            done = subprocess.run([word.format(tree=ROOT, main=since, head=commit) for word in self.conf["range"]], capture_output=True, text=True)
+            if not done.returncode:
+                return
+            said = done.stdout.strip()
+        raise Stop(f"{since[:9]}..{commit[:9]} is not public yet, --checked says that somebody has read it:\n{said}")
+
+
+def plan(times):
+    """Who runs what: the longest tests first, each goes to the machine that has the least to do by then."""
+    parts, load = [{name: [] for name in names} for names in MACHINES], [0.0] * len(MACHINES)
+    for seconds, program, test in sorted(((seconds, program, test) for program in MACS for test, seconds in times.get(program, {}).items()), key=lambda one: (-one[0], one[1:])):
+        least = min((number for number, names in enumerate(MACHINES) if program in names), key=load.__getitem__)
+        parts[least][program].append(test)
+        load[least] += seconds
+    return parts
+
+
+def mac(asked):
+    here, began = Here(asked.here), time.time()
+    commit = git(ROOT, "rev-parse", "--verify", f"{asked.commit}^{{commit}}")
+    kept = here.passed / f"{content(ROOT, commit, 'linux')}-mac.json"
+    if kept.exists() and not asked.anew and not (known := json.loads(kept.read_text()))["fell"]:
+        print(f"{known['passed']} passed, known since {known['at']}\nlog: {known['log']}")
+        return 0
+    if git(ROOT, "cat-file", "-e", f"{commit}:{WORKFLOW}", may_fail=True) is None:
+        raise Stop(f"{commit[:9]} has no {WORKFLOW}: set it on a main that has it")
+    there = [line.split("\t") for line in git(ROOT, "ls-remote", here.public, "refs/heads/suite/*").splitlines()]
+    branch = next((ref.removeprefix("refs/heads/") for at, ref in there if at == commit), None)
+    if not branch:
+        here.fit(commit, asked.checked)
+        rust = re.match(r"rustc ([0-9.]+) ", subprocess.run(["rustc", "--version"], cwd=ROOT, capture_output=True, text=True).stdout)
+        times = json.loads(here.times.read_text()) if here.times.exists() else {}
+        asks = {"rust": rust[1], "parts": plan(times), "long": [name for name, seconds in times.get("e2e", {}).items() if seconds > LONG]}
+        blob = git(ROOT, "hash-object", "-w", "--stdin", stdin=json.dumps(asks, indent=0))
+        sheet = git(ROOT, "commit-tree", git(ROOT, "mktree", stdin=f"100644 blob {blob}\tplan.json\n"), "-m", "Share the tests out among the machines")
+        branch = f"suite/{commit[:9]}-{time.strftime('%H%M%S')}"
+        here.push(f"{commit}:refs/heads/{branch}", f"{sheet}:refs/heads/{branch}-plan")
+    try:
+        run, parts = wait(here, commit, branch, began)
+    finally:
+        here.push(f":refs/heads/{branch}", f":refs/heads/{branch}-plan", may_fail=True)
+    return write(here, kept, commit, run, parts, began)
+
+
+def wait(here, commit, branch, began):
+    """What each machine left, once all of them are done."""
+    while not (runs := here.github(f"actions/runs?branch={branch}&event=push")["workflow_runs"]):
+        if time.time() - began > 180:
+            raise Stop("GitHub began nothing for the branch within three minutes")
+        time.sleep(3)
+    run = runs[0]
+    say(f"{commit[:9]} is tried: {run['html_url']}")
+    parts, folder = {}, pathlib.Path(tempfile.mkdtemp(prefix="suite-"))
+    try:
+        while True:
+            jobs = here.github(f"actions/runs/{run['id']}/jobs?per_page=50")["jobs"]
+            for job in jobs:
+                number = int(job["name"].split()[-1])
+                if job["status"] == "completed" and number not in parts:
+                    parts[number] = part = left_by(here, run, number, folder)
+                    came = [how for one in part["programs"].values() for how, _ in one["came"].values()]
+                    say(f"machine {number} is done: {came.count('ok')} passed, {len(came) - came.count('ok')} fell" + (f"; {part['why']}" if "why" in part else ""))
+            if len(parts) == len(jobs) >= len(MACHINES):
+                return run, parts
+            if time.time() - began > 45 * 60:
+                raise Stop("not all of them were done after 45 minutes")
+            time.sleep(5)
+    finally:
+        shutil.rmtree(folder)
+
+
+def left_by(here, run, number, folder):
+    for pause in (0, 5, 15):
+        time.sleep(pause)
+        got = subprocess.run(["gh", "run", "download", str(run["id"]), "-R", here.name, "-n", f"part-{number}", "-D", str(folder / f"{number}-{pause}")], capture_output=True, text=True)
+        file = folder / f"{number}-{pause}" / "result.json"
+        if file.exists():
+            return json.loads(file.read_text())
+    return {"programs": {}, "steps": {}, "said": "", "why": f"it left no result: {got.stderr.strip()[-200:]}"}
+
+
+def join(parts):
+    """One result out of all parts, each test once, by its name; and the log of it, in the words of cargo."""
+    fell, output, counts, times, lines = {}, {}, {}, {}, []
+    for program in MACS:
+        shares = [part["programs"][program] for _, part in sorted(parts.items()) if program in part["programs"]]
+        every, asleep = (sorted({name for share in shares for name in share[kind]}) for kind in ("every", "asleep"))
+        came = {name: result for share in shares for name, result in share["came"].items()}
+        missing = [name for name in every if name not in came] if every else [f"{program}, whole"]
+        counts[program] = sum(how == "ok" for how, _ in came.values())
+        times[program] = {name: seconds for name, (how, seconds) in sorted(came.items()) if how == "ok"}
+        fell |= {name: how for share in shares for name, how in share["alone"].items()} | {name: "did not run" for name in missing}
+        output |= {name: words for share in shares for name, words in share["output"].items()}
+        lines += [f"     Running {program} (target/debug/deps/{program})", "", f"running {len(every) + len(asleep)} tests"]
+        lines += [f"test {name} ... {'ignored' if name in asleep else 'ok' if came[name][0] == 'ok' else 'FAILED'}" for name in sorted([*came, *asleep])]
+        down = len(came) - counts[program]
+        lines += ["", f"test result: {'FAILED' if down else 'ok'}. {counts[program]} passed; {down} failed; {len(asleep)} ignored; 0 measured; 0 filtered out", ""]
+        lines += [f"NOT RUN: {name}" for name in missing]
+    apart = lambda title, words: [f"=== {title}", *(f"| {line}" for line in words.splitlines()), ""]
+    lines += [line for name, words in output.items() for line in apart(f"{name}: {fell[name]}", words)]
+    lines += [line for number, part in sorted(parts.items()) for line in apart(f"what machine {number} said", part["said"])]
+    return fell, output, counts, times, "\n".join(lines)
+
+
+def write(here, kept, commit, run, parts, began):
+    fell, output, counts, times, log = join(parts)
+    at = here.passed / "logs" / f"mac-{commit[:9]}-{time.strftime('%H%M%S')}.log"
+    at.parent.mkdir(parents=True, exist_ok=True)
+    minutes = {"whole": round((time.time() - began) / 60, 1)} | {f"machine {number}": {name: round(took / 60, 1) for name, took in part["steps"].items()} for number, part in sorted(parts.items())}
+    result = {"part": "mac", "commit": commit, "passed": sum(counts.values()), "fell": fell, "stand": {}, "log": str(at), "at": time.strftime("%Y-%m-%d %H:%M"),
+              "counts": counts, "output": output, "minutes": minutes, "run": run["html_url"]}
+    at.write_text(f"{commit} on GitHub's Macs, {run['html_url']}\n{json.dumps(minutes)}\n\n{log}\n")
+    kept.write_text(json.dumps(result, indent=1))
+    if not any(how == "did not run" for how in fell.values()):
+        here.times.write_text(json.dumps(times, indent=0))
+    say(f"{result['passed']} passed ({', '.join(f'{program} {count}' for program, count in counts.items())}), {len(fell)} fell, in {minutes['whole']} minutes")
+    for name, how in list(fell.items())[:30]:
+        print(f"test {name} ... FAILED ({how})")
+    print(f"log: {at}")
+    return 1 if fell else 0
+
+
+# ------------------------------------------------------ the Mac's, on GitHub's Macs: there
+
+# A folder of the run's own, with a short name: the path of a socket has room for 103 letters on a Mac.
+LAB = pathlib.Path("/private/tmp/lab")
+LEFT = ROOT / "target/part"
+# Tests at a time: a machine has three cores.
+AT_ONCE = 6
+# In seconds: a test that takes longer hangs; after so much of a part no test begins, and what fell is run again for so
+# much more at the most; and the tests wait for others to be done with the disk.
+HANGS, ENOUGH, AGAIN, SETTLES = 300, 22 * 60, 4 * 60, 90
+# No network but loopback, for whatever builds or runs a test. The resolver's line stands first: after the loopback's it
+# would take that away too. ps runs outside: it is setuid, and a program in a sandbox may start no such one.
+SEAL = """(version 1)
+(allow default)
+(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+(deny network-outbound (remote ip "*:*"))
+(allow network-outbound (remote ip "localhost:*"))
+(allow process-exec (literal "/bin/ps") (with no-sandbox))
+"""
+# These run without it: launchd takes no job from a program in a sandbox. They reach nothing but a stand-in for ssh.
+OUTSIDE = {"desktop::wanted::a_mac_that_ends_the_window_with_all_it_began_leaves_the_terminals_and_the_links"}
+# Apple's tools without a whole Xcode.
+TOOLS = "/Library/Developer/CommandLineTools"
+gone = threading.Event()
+
+
+def proof():
+    """Within the seal: nothing off this machine is reached or looked up, and that is known at once; loopback works."""
+    def reached(host, port, family):
+        with socket.socket(family, socket.SOCK_STREAM) as far:
+            far.settimeout(5)
+            return far.connect_ex((host, port)) == 0
+
+    def known(host):
+        try:
+            return {entry[4][0] for entry in socket.getaddrinfo(host, 9, proto=socket.IPPROTO_TCP)}
+        except OSError:
+            return set()
+
+    def echoes(host, family):
+        with socket.create_server((host, 0), family=family) as server, socket.create_connection(server.getsockname()[:2], 5) as client:
+            with server.accept()[0] as there:
+                client.sendall(b"ping")
+                return there.recv(4) == b"ping"
+
+    began = time.monotonic()
+    far = [reached("192.0.2.1", 9, socket.AF_INET), reached("2001:db8::1", 9, socket.AF_INET6), known("example.com"), known("github.com")]
+    took = time.monotonic() - began
+    near = [echoes("127.0.0.1", socket.AF_INET), echoes("::1", socket.AF_INET6), known("localhost") and known("localhost") <= {"127.0.0.1", "::1"}]
+    print(f"off this machine, in {took:.1f} s: {far}; on it: {near}")
+    return took < 3 and not any(far) and all(near)
+
+
+class Machine:
+    """One of GitHub's Macs: a home for the tests that has nothing else in it, and what is built and run there."""
+
+    def __init__(self, log):
+        self.log, self.steps, self.programs = log, {}, {}
+        for folder in (LAB, LAB / "home", LAB / "tmp", LAB / "home/run", LAB / "home/config", LAB / "home/state"):
+            folder.mkdir(mode=0o700)
+        (LAB / "seal").write_text(SEAL)
+        self.env = {
+            "HOME": str(LAB / "home"), "CFFIXED_USER_HOME": str(LAB / "home"), "TMPDIR": str(LAB / "tmp"), "CARGO_HOME": str(LAB / "home/.cargo"),
+            "MOONSHIP_RUNTIME_DIR": str(LAB / "home/run"), "MOONSHIP_SETTINGS": str(LAB / "home/config/settings"), "MOONSHIP_RESTORE": str(LAB / "home/state/restore"),
+            "USER": os.environ["USER"], "LOGNAME": os.environ["USER"], "SHELL": "/bin/zsh", "LANG": "en_US.UTF-8", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            # Built once, and no debugger ever looks into it.
+            "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_DEV_STRIP": "none",
+            # A test of a chat that fell says what the chat had told it.
+            "CHAT_TRACE": "1",
+        }
+        most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+        resource.setrlimit(resource.RLIMIT_NOFILE, (min(most, 65536), most))
+
+    def note(self, *words):
+        print(time.strftime("%H:%M:%S"), *words, file=self.log, flush=True)
+
+    def step(self, name, work):
+        began = time.monotonic()
+        try:
+            return work()
+        finally:
+            self.steps[name] = round(time.monotonic() - began, 1)
+            say(f"{name} took {self.steps[name]} s")
+
+    def run(self, *words, env=None):
+        """Whether a program ended well. What it says is in the log."""
+        self.note("$", *words)
+        return not subprocess.run(words, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT).returncode
+
+    def asked(self, *words, env=None, cwd=ROOT):
+        return subprocess.run(words, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self.log, text=True).stdout
+
+    def prepare(self, rust):
+        for words in ("sw_vers", "sysctl machdep.cpu.brand_string hw.ncpu hw.memsize", "xcode-select -p", "xcrun --show-sdk-version", "csrutil status", "launchctl managername"):
+            self.run(*words.split())
+        # A Mac that is a guest puts its timers together: a sleep of 16 ms lasts 60 there.
+        self.run("sudo", "-n", "sysctl", "-w", "kern.timer.coalescing_enabled=0")
+        # What a Mac does by itself in the minutes after it came up, forty programs at once, holds the disk so that a read
+        # takes seconds: the first perl or git of a test took more than a minute. None of it is begun without this
+        # scheduler. Spotlight reads whatever is built. Both take a while to end, and nothing here waits for that.
+        for words in ("launchctl bootout system/com.apple.dasd", "mdutil -a -i off"):
+            threading.Thread(target=self.run, args=("sudo", "-n", *words.split()), daemon=True).start()
+        self.run("rustup", "toolchain", "install", rust, "--profile", "minimal", "--no-self-update")
+        cargo = self.asked("rustup", "which", "--toolchain", rust, "cargo").strip()
+        if not cargo:
+            raise Stop(f"there is no Rust {rust}")
+        self.env["PATH"] = f"{pathlib.Path(cargo).parent}:{self.env['PATH']}"
+        self.run("rustc", "--version", env=self.env)
+
+    def settle(self):
+        """Nothing but the tests is to be waited for: the system's programs that they start are read by then, and others are
+        done with the disk, or a minute and a half is over."""
+        # /usr/bin/git and its like ask at each start for the tools that were chosen; a whole Xcode begins others for that.
+        self.run("sudo", "-n", "xcode-select", "-s", TOOLS)
+        self.run("sh", "-c", f"cat /bin/* /sbin/* /usr/bin/* /usr/sbin/* > /dev/null; find /System/Library/Perl {TOOLS}/usr/bin/git {TOOLS}/usr/libexec/git-core -type f -exec cat {{}} + > /dev/null")
+        until = time.monotonic() + SETTLES
+        while time.monotonic() < until:
+            # KB at a time, times and MB a second of each disk: since the Mac came up, and then in each of three seconds.
+            seconds = [line.split() for line in self.asked("iostat", "-d", "-w", "1", "-c", "4").splitlines()[3:]]
+            busy = [sum(map(float, second[2::3])) for second in seconds]
+            self.note("MB a second, by others:", busy)
+            if max(busy, default=0) < 20:
+                break
+
+    def heed(self, over):
+        """Writes down every ten seconds how busy the disk and the processors are, how many Terminals there are, of 511 at
+        most, how many of our programs, and which of all have the most of the processors, for whoever looks why a test
+        fell; and who has the Terminals where they are many."""
+        many = 100
+        while not over.is_set():
+            busy = self.asked("iostat", "-w", "10", "-c", "2").splitlines()[-1:]
+            if not over.is_set():
+                terminals = sum(name.startswith("ttys") and len(name) == 7 for name in os.listdir("/dev"))
+                every = re.findall(r"^ *(\S+) (.+)$", self.asked("ps", "-axro", "pcpu=,comm="), re.M)
+                ours = sum(name.endswith("/moonship") for _, name in every)
+                most = ", ".join(f"{pathlib.Path(name).name} {share}" for share, name in every[:6])
+                self.note("busy:", *busy, "|", terminals, "Terminals", ours, "programs |", most)
+                if terminals > many:
+                    many = 2 * terminals
+                    self.note("programs:", self.asked("ps", "-axo", "pid,ppid,tty,etime,command")[:40000])
+
+    def beat(self, over):
+        """Writes down where the machine itself stood still, as a guest does whose host has no time for it: a second that
+        lasted longer."""
+        while not over.is_set():
+            began = time.monotonic()
+            time.sleep(1)
+            if (late := time.monotonic() - began - 1) > 2:
+                self.note(f"stood still for {late:.0f} s")
+
+    def sealed(self, *words):
+        return ["/usr/bin/sandbox-exec", "-f", str(LAB / "seal"), *words]
+
+    def build(self, names):
+        """The program with its own tests in it apart from the one that the others start: the two at once take more memory
+        than there is."""
+        for package in dict.fromkeys(MACS[name][:2] for name in names):
+            words = ["-p", package[0], *(word for name in names if MACS[name][:2] == package for word in MACS[name][1:])]
+            self.note("$", *CARGO, *words)
+            self.programs |= {one.name: one for one in built(words, self.sealed(), cwd=ROOT, env=self.env, stderr=self.log)[0]}
+
+    def starts(self, name, *words, seal=True):
+        """How a test program is started so that it says the seconds of each test, and its words where it falls, in a form
+        that a program can read."""
+        one = self.programs[name]
+        words = [one.path, "-Z", "unstable-options", "--format", "json", *words]
+        return self.sealed(*words) if seal else words, {"cwd": one.crate, "env": {**self.env, "CARGO_MANIFEST_DIR": str(one.crate), "RUSTC_BOOTSTRAP": "1"}}
+
+    def listed(self, name):
+        """Every test of a program, and those that wait to be asked for by their name."""
+        words, how = self.starts(name, "--list")
+        said = self.asked(*words, **how)
+        tests = [event for line in said.splitlines() if line.startswith("{") and (event := json.loads(line)).get("event") == "discovered"]
+        return [test["name"] for test in tests if not test["ignore"]], [test["name"] for test in tests if test["ignore"]]
+
+    def tests(self, program, names, at_once, until):
+        """How each of these ended, after how many seconds and with which words."""
+        came, left = {}, list(names)
+        while left and time.monotonic() < until and not gone.is_set():
+            got = self.once(program, left, at_once, until)
+            if not got:
+                break
+            # One that hung, or ended the program, took others with it: those are begun anew.
+            came.update(got)
+            left = [name for name in left if name not in got]
+        return came
+
+    def once(self, program, names, at_once, until):
+        """One program with these tests, until its end or until one of them hangs."""
+        words, how = self.starts(program, "--report-time", f"--test-threads={at_once}", "--exact", *names, seal=not OUTSIDE.issuperset(names))
+        child = subprocess.Popen(words, **how, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self.log, text=True, errors="replace", start_new_session=True)
+        said, came, running, why = queue.Queue(), {}, {}, None
+
+        def read():
+            for line in child.stdout:
+                said.put(line)
+            said.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+        while not why:
+            try:
+                line = said.get(timeout=2)
+            except queue.Empty:
+                # Something that a test left behind may hold the pipe open.
+                line = None if child.poll() is not None else ""
+            if line is None:
+                why = "ended the program of the tests"
+            elif line.startswith("{"):
+                event = json.loads(line)
+                kind, name = event.get("event"), event.get("name")
+                if event.get("type") == "suite" and kind in ("ok", "failed"):
+                    break
+                if kind == "started" and name:
+                    running[name] = time.monotonic()
+                elif kind in ("ok", "failed") and running.pop(name, None):
+                    came[name] = (kind, round(event.get("exec_time", 0), 2), event.get("stdout", "") + event.get("message", ""))
+            now = time.monotonic()
+            hung = {name: began for name, began in running.items() if now - began > HANGS}
+            if hung:
+                running, why = hung, "hung"
+                self.note("running:", self.asked("ps", "-axo", "pid,ppid,etime,time,command")[:20000])
+            elif now > until or gone.is_set():
+                running, why = {}, "no time was left"
+        if why:
+            self.note(f"{program}: {why}: {', '.join(running)}")
+            came.update({name: (why, round(time.monotonic() - began, 2), why) for name, began in running.items()})
+        try:
+            child.wait(0.1 if why else 10)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        child.wait()
+        return came
+
+    def alone(self, program, name, until):
+        """A test that fell five times more, with nothing beside it: whether it is the test, the load or the code is
+        easier to say then."""
+        right = turns = 0
+        while turns < 5 and time.monotonic() < until and not gone.is_set():
+            came = self.once(program, [name], 1, until).get(name)
+            turns += came is not None
+            right += came is not None and came[0] == "ok"
+        return f"{right} of {turns} right alone" if turns else "not run again"
+
+
+def public():
+    return f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+
+
+def watch():
+    """Ends the tests once the branch is gone: nobody waits for them any more. A run that is cancelled in its place would be
+    told to its owner by mail."""
+    ref = os.environ["GITHUB_REF"]
+    while ref.startswith("refs/heads/suite/") and not gone.wait(15):
+        if subprocess.run(["git", "ls-remote", "--exit-code", public(), ref], capture_output=True).returncode == 2:
+            say("nobody waits for this any more")
+            gone.set()
+
+
+def shares(machine):
+    """The compiler to take, and who runs what, as plan() has it. A run begun by hand has neither."""
+    if machine.run("git", "fetch", "-q", "--depth=1", public(), f"{os.environ['GITHUB_REF']}-plan"):
+        return json.loads(machine.asked("git", "show", "FETCH_HEAD:plan.json"))
+    return {"rust": re.search(r'^rust-version = "(.*)"$', (ROOT / "Cargo.toml").read_text(), re.M)[1], "parts": [{} for _ in MACHINES], "long": []}
+
+
+def share(program, every, parts, number):
+    """The tests of a program that are this machine's: those it was given, and of new ones, which nobody was, every so
+    many."""
+    having = [other for other, names in enumerate(MACHINES) if program in names]
+    given = {name for other in having for name in parts[other].get(program, [])}
+    return [name for name in parts[number].get(program, []) if name in every] + [name for name in every if name not in given][having.index(number)::len(having)]
+
+
+def tell(result):
+    """On the page of the run, whose jobs all end well: what fell, for whoever looks there."""
+    came = [how for one in result["programs"].values() for how, _ in one["came"].values()]
+    fell = [f"- `{name}`: {how}" for one in result["programs"].values() for name, how in one["alone"].items()]
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page:
+        print(f"{came.count('ok')} passed, {len(fell)} fell", *fell, result.get("why", ""), sep="\n", file=page)
+
+
+def once(machine, program, names, long, until):
+    """These tests of a program, each once: the long ones beside all others, and those that take no seal by themselves."""
+    late, outside, came = [name for name in names if name in long], [name for name in names if name in OUTSIDE], {}
+    beside = threading.Thread(target=lambda: late and came.update(machine.tests(program, late, len(late), until)))
+    beside.start()
+    others = machine.tests(program, [name for name in names if name not in (*late, *outside)], AT_ONCE, until)
+    beside.join()
+    return {**others, **came, **machine.tests(program, outside, 1, until)}
+
+
+def tried(machine, asked, number, until):
+    """Every test of a machine's part once; of those that fell, how they do alone."""
+    programs, came = {}, {}
+    for program in MACHINES[number]:
+        every, asleep = machine.listed(program)
+        programs[program] = {"every": every, "asleep": asleep, "came": {}, "alone": {}, "output": {}}
+        mine = share(program, every, asked["parts"], number)
+        came[program] = machine.step(program, lambda: once(machine, program, mine, asked["long"], until))
+    until = time.monotonic() + AGAIN
+    for program, of in programs.items():
+        for name, (how, seconds, words) in came[program].items():
+            of["came"][name] = (how, seconds)
+            if how != "ok":
+                of["output"][name] = words[-20000:]
+                of["alone"][name] = ("" if how == "failed" else f"{how}, ") + machine.alone(program, name, until)
+                say(f"{name} fell after {seconds} s: {of['alone'][name]}")
+        say(f"{program}: {len(of['came']) - len(of['output'])} passed, {len(of['output'])} fell")
+    return programs
+
+
+def part(number):
+    """One machine's part. It changes how the system works, and is for GitHub's own machines alone."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise Stop("this is for one of GitHub's Macs alone")
+    began, over, result = time.monotonic(), threading.Event(), {"programs": {}, "steps": {}}
+    LEFT.mkdir(parents=True)
+    with open(LEFT / "log", "w+", encoding="utf-8", errors="replace") as log:
+        try:
+            machine = Machine(log)
+            result["steps"] = machine.steps
+            threading.Thread(target=watch, daemon=True).start()
+            asked = shares(machine)
+            machine.step("prepare", lambda: machine.prepare(asked["rust"]))
+            machine.step("build", lambda: machine.build(MACHINES[number - 1]))
+            machine.step("settle", machine.settle)
+            if not machine.run(*machine.sealed("/usr/bin/python3", "-I", __file__, "proof"), env=machine.env):
+                raise Stop("the network is not out of reach")
+            for heeds in (machine.heed, machine.beat):
+                threading.Thread(target=heeds, args=(over,), daemon=True).start()
+            result["programs"] = tried(machine, asked, number - 1, began + ENOUGH)
+        except Exception as why:  # Whatever it is: the job ends well, and this is read where the parts are joined.
+            result["why"] = f"{type(why).__name__}: {why}"
+            say(result["why"])
+        over.set()
+        result["steps"]["whole"] = round(time.monotonic() - began, 1)
+        tell(result)
+        log.seek(0)
+        result["said"] = log.read()
+    (LEFT / "result.json").write_text(json.dumps(result))
+
+
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    way = sys.argv[1] if len(sys.argv) > 1 else ""
+    # What the machines over there are asked.
+    if way == "part":
+        return part(int(sys.argv[2]))
+    if way == "proof":
+        return not proof()
     asked = argparse.ArgumentParser(usage=__doc__)
+    if way == "mac":
+        asked.add_argument("commit", nargs="?", default="HEAD")
+        asked.add_argument("--checked", action="store_true")
+        asked.add_argument("--anew", choices=["all"])
+        asked.add_argument("--here", metavar="FILE")
+        # Ended by whoever began it, it still takes the branch away.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
+        return mac(asked.parse_args(sys.argv[2:]))
     asked.add_argument("programs", nargs="*", metavar="PROGRAM")
     asked.add_argument("--build", action="store_true")
     asked.add_argument("--cargo", default="", metavar="WORDS")
     asked.add_argument("--round", action="append", default=[], metavar="NAMES")
     asked.add_argument("--anew", action="append", default=os.environ.get("ANEW", "").split(), metavar="PROGRAM")
     asked.add_argument("--known", metavar="FOLDER")
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    sys.exit(Suite(asked.parse_args()).walk())
+    return Suite(asked.parse_args()).walk()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(main())
+    except Stop as why:
+        print(f"suite.py: {why}", file=sys.stderr)
+        sys.exit(2)

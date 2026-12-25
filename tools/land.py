@@ -43,8 +43,8 @@ def content(tree, commit, part):
     return hashlib.sha256("\n".join(files).encode()).hexdigest()[:16]
 
 
-def git(tree, *words, may_fail=False):
-    done = subprocess.run(["git", "-C", str(tree), *words], capture_output=True, text=True)
+def git(tree, *words, may_fail=False, stdin=None):
+    done = subprocess.run(["git", "-C", str(tree), *words], input=stdin, capture_output=True, text=True)
     if done.returncode and not may_fail:
         raise Stop(f"git {' '.join(words[:2])}: {done.stderr.strip()[-400:]}")
     return done.stdout.strip() if not done.returncode else None
