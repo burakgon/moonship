@@ -7985,6 +7985,8 @@ final class Flows: XCTestCase {
             turkish: environment["MS_TEST_TURKISH"] == "1", large: environment["MS_TEST_LARGE"] == "1", list: true)
         continueAfterFailure = true
         for part in parts.components(separatedBy: ",") {
+            // Said in the log: a fall ends the run, and another one goes on after this part.
+            XCTContext.runActivity(named: "The part \(part)") { _ in }
             switch part {
             case "list": severalInTheList()
             case "changes": severalInChanges()
@@ -8362,7 +8364,9 @@ final class Flows: XCTestCase {
             "writes notes.txt asks, src/app/password.tsx form, ../server/notes.txt asks, ../server/src/password.py check"
         )
         button("chat-send").tap()
-        let files = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chat-files-'")).firstMatch
+        // How many files the turn changed, where, and by how many lines.
+        let files = app.buttons.matching(NSPredicate(format: "label CONTAINS 'server' AND label CONTAINS '+'"))
+            .firstMatch
         XCTAssertTrue(files.waitForExistence(timeout: 60), app.debugDescription)
         keyboardDown()
         toEnd()
