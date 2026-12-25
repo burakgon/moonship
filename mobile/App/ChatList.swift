@@ -109,6 +109,8 @@ extension EnvironmentValues {
     var live: [ChatFeed.Row] = []
     /// Where each of those lies in their cell.
     @ObservationIgnored var places: [String: CGRect] = [:]
+    /// What opens the menus of the messages that wait.
+    let menus = QueueMenus()
 }
 
 /// Older items are on their way.
@@ -156,7 +158,7 @@ struct ChatListRow: View {
                 }
                 .coordinateSpace(.named(cell))
             } else if id == ChatRowStore.queue {
-                ChatQueue(feed: feed).padding(.top, ChatType.between)
+                ChatQueue(feed: feed, menus: store.menus).padding(.top, ChatType.between)
             } else if let row = store.rows[id] {
                 ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
             }
@@ -190,6 +192,8 @@ final class ChatCollectionView: UICollectionView {
     /// It takes another size, or lays its rows out: what moves them then is nobody's
     /// wish.
     private(set) var settles = false
+    /// A message that is held at an end of it takes it along, as a finger does.
+    var carried = false
 
     init(_ layout: ChatListLayout) {
         self.layout = layout
@@ -266,7 +270,7 @@ final class ChatListLayout: UICollectionViewLayout {
     /// It goes there now, and nothing in sight is held.
     var pins: Bool {
         guard stand.follows, let view = collectionView else { return stand.follows }
-        return !view.isTracking && !view.isDecelerating
+        return !view.isTracking && !view.isDecelerating && (view as? ChatCollectionView)?.carried != true
     }
 
     init(stand: ChatStand) {
@@ -534,11 +538,12 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
 
     @objc private func tap() { tapped() }
 
-    /// A tap on what opens a menu is that menu's alone: the keyboard going
-    /// would close it at once.
+    /// A tap on what opens a menu, as the words of a message that waits do, is
+    /// that menu's alone: the keyboard going would close it at once.
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        !sequence(first: touch.view, next: { $0?.superview }).prefix { $0 != nil && $0 !== collection }
-            .contains { $0 is UIControl }
+        !store.menus.hears(touch)
+            && !sequence(first: touch.view, next: { $0?.superview }).prefix { $0 != nil && $0 !== collection }
+                .contains { $0 is UIControl }
     }
 
     // MARK: Following the feed

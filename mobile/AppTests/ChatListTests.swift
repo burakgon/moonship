@@ -204,6 +204,62 @@ import UIKit
         #expect(stand.follows && stand.place == nil)
     }
 
+    /// A finger on the screen, where a list asks what it is on.
+    private final class Finger: UITouch {
+        var at = CGPoint.zero
+        weak var on: UIWindow?
+        override var view: UIView? { on?.hitTest(at, with: nil) }
+        override func location(in view: UIView?) -> CGPoint { on?.convert(at, to: view) ?? at }
+    }
+
+    /// The words of a message that waits open its menu, which the keyboard would
+    /// close as it goes. A tap elsewhere puts that away.
+    @Test func aTapOnTheWordsOfAMessageThatWaitsIsItsMenusAlone() async throws {
+        let (talk, list) = try await chat([began] + words(2, 30))
+        defer { talk.end() }
+        _ = try await talk.wait("First the ring")
+        try await talk.until { talk.frame(saying: "First the ring") != nil && self.atEnd(list) }
+        try await Task.sleep(for: .milliseconds(200))
+        let (finger, tap) = (Finger(), UITapGestureRecognizer())
+        finger.on = list.window
+        let (waits, said) = (
+            try #require(talk.frame(saying: "First the ring")), try #require(talk.frame(saying: "What is said at 30."))
+        )
+        finger.at = CGPoint(x: waits.midX, y: waits.midY)
+        #expect(!list.gestureRecognizer(tap, shouldReceive: finger))
+        finger.at = CGPoint(x: said.midX, y: said.midY)
+        #expect(list.gestureRecognizer(tap, shouldReceive: finger))
+        finger.at = CGPoint(x: 30, y: waits.midY)
+        #expect(list.gestureRecognizer(tap, shouldReceive: finger))
+    }
+
+    /// The end that is followed lets go of the list as a held message takes that along,
+    /// a few points at a time, and holds it again once it is let go of near the end.
+    @Test func aHeldMessageTakesTheListAwayFromItsEnd() async throws {
+        let (talk, list) = try await chat([began] + words(2, 60))
+        defer { talk.end() }
+        let (view, last) = (list.collection, end(of: list))
+        func goes(_ by: CGFloat, times: Int) async throws {
+            for _ in 0..<times {
+                view.contentOffset.y += by
+                view.setNeedsLayout()
+                view.layoutIfNeeded()
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        view.carried = true
+        try await goes(-4, times: 5)
+        #expect(abs(view.contentOffset.y - last + 20) < 1 && talk.feed.stand.follows)
+        view.carried = false
+        try await goes(0, times: 1)
+        #expect(atEnd(list))
+        view.carried = true
+        try await goes(-4, times: 50)
+        view.carried = false
+        try await goes(0, times: 1)
+        #expect(abs(view.contentOffset.y - last + 200) < 1 && !talk.feed.stand.follows)
+    }
+
     /// The keyboard takes room from the list and gives it back: its end stays its
     /// end, and what somebody reads further up stays where it is.
     @Test func theEndAndWhatIsReadStayAsTheKeyboardComesAndGoes() async throws {

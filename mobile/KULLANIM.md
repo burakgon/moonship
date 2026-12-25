@@ -152,9 +152,9 @@ sonunu gördükten sonra çalışır. Alana yazın, **+** ile fotoğraf ve dosya
 gönderin. Ajan çalışırken **Şimdi Gönder** sözünüzü o tura katar, yanındaki
 **Sıraya Al** turun bitmesini bekletir. O sırada söz okumayan bir ajanda
 yalnız Sıraya Al vardır. Bekleyen birkaç mesajdan birini basılı tutup
-sürükleyerek sırasını değiştirirsiniz. Sondaki düğme ajanı durdurur. Alandaki
-ajan işareti
-modu, modeli ve ajanın neler yapabileceğini değiştirir. Bağlantı yokken
+sürükleyerek sırasını değiştirirsiniz; birine dokununca **Düzenle**,
+**Kopyala** ve **Gönderme** çıkar. Sondaki düğme ajanı durdurur. Alandaki ajan
+işareti modu, modeli ve ajanın neler yapabileceğini değiştirir. Bağlantı yokken
 yazdığınız telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü
 penceresi ve telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
 

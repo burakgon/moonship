@@ -242,22 +242,16 @@ extension ChatValue {
 
 /// What waits to be sent, at the conversation's end where it will stand once
 /// sent: each message in outline, what it waits for, Send Now where it can
-/// go before its turn, and in its menu Edit and Don’t Send. Held, one is moved
-/// among the others. What was written without a connection waits here too, on
-/// this phone, until it goes.
+/// go before its turn, and in its menu Edit, Copy and Don’t Send. Held, one is
+/// moved among the others. What was written without a connection waits here too,
+/// on this phone, until it goes.
 struct ChatQueue: View {
     let feed: ChatFeed
+    let menus: QueueMenus
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @State private var all = false
-    /// The message that is held, or glides to its place.
-    @State private var held: HeldMessage?
-    /// What waited as it was taken: that is shown until it stands again.
-    @State private var frozen = [ChatItem]()
-    /// The finger's height as it was taken.
-    @State private var start: CGFloat = 0
-    /// The order it was let go of in, until the chat tells one.
-    @State private var landed: [String]?
+    @State private var carry = QueueCarry()
     /// How tall each message is, and the line of the one being changed.
     @State private var tall = [String: CGFloat]()
 
@@ -265,6 +259,8 @@ struct ChatQueue: View {
     private static let space = "chat-queue"
     private static let changed = "changed"
 
+    /// The message that is held, or glides to its place.
+    private var held: HeldMessage? { carry.held }
     private var moves: Bool { feed.state?.can.contains("move") == true }
     /// One can go before its turn: into the turn at work, where the agent
     /// reads a message meanwhile, or past what holds the queue.
@@ -278,16 +274,8 @@ struct ChatQueue: View {
         !feed.queued.isEmpty || feed.editing != nil || !feed.outbox.isEmpty
     }
 
-    /// The messages in the order they are shown.
-    private var queued: [ChatItem] {
-        if held != nil { return frozen }
-        let queued = feed.queued
-        guard let landed, Set(landed) == Set(queued.map(\.id)) else { return queued }
-        return landed.compactMap { id in queued.first { $0.id == id } }
-    }
-
     var body: some View {
-        let queued = queued
+        let queued = carry.shown(feed)
         let paused = feed.state?.held
         VStack(alignment: .trailing, spacing: Self.gap) {
             if let paused, !queued.isEmpty { heldLine(paused) }
@@ -303,11 +291,14 @@ struct ChatQueue: View {
                 .font(.footnote).buttonStyle(.plain).frame(minHeight: 32)
             }
             let shown = all ? queued : Array(queued.prefix(3))
-            ForEach(Array(shown.enumerated()), id: \.element.id) { at, item in
-                if let editing = feed.editing, editing.moves, editing.place == at { beingChanged }
-                message(item, at: at, among: shown.map(\.id), of: queued.count, waits: paused != nil || noTurn)
+            VStack(alignment: .trailing, spacing: Self.gap) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { at, item in
+                    if let editing = feed.editing, editing.moves, editing.place == at { beingChanged }
+                    message(item, at: at, among: shown.map(\.id), of: queued.count, waits: paused != nil || noTurn)
+                }
+                if let editing = feed.editing, !editing.moves || editing.place >= shown.count { beingChanged }
             }
-            if let editing = feed.editing, !editing.moves || editing.place >= shown.count { beingChanged }
+            .coordinateSpace(.named(Self.space))
             if queued.count > 3 {
                 Button(all ? "Show Fewer" : "\(queued.count - 3) more wait · Show All") {
                     withAnimation(.snappy) { all.toggle() }
@@ -329,59 +320,25 @@ struct ChatQueue: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .coordinateSpace(.named(Self.space))
         .sensoryFeedback(trigger: held?.id) { _, id in
             id != nil && Preferences.shared.haptics ? .impact(weight: .medium) : nil
         }
         .sensoryFeedback(trigger: held?.place) { was, now in
             was != nil && now != nil && Preferences.shared.haptics ? .selection : nil
         }
-        .onChange(of: feed.queued.map(\.id)) { landed = nil }
+        .onChange(of: feed.queued.map(\.id)) { carry.told() }
     }
 
-    /// A message is taken hold of, goes along with the finger, and is let go of.
-    private func hold(_ step: HoldToMove.Step, _ y: CGFloat, _ id: String, among ids: [String]) {
-        switch step {
-        case .began:
-            guard held == nil else { return }
-            let line = feed.editing.map { editing in
-                HeldMessage.Line(place: editing.moves ? editing.place : ids.count, tall: tall[Self.changed] ?? 0)
-            }
-            (frozen, start) = (queued, y)
-            withAnimation(.snappy) {
-                held = HeldMessage(id, of: ids, tall: ids.map { tall[$0] ?? 0 }, gap: Self.gap, line: line)
-            }
-        case .moved:
-            guard var held, held.id == id, !held.rests else { return }
-            let place = held.place
-            held.move(by: y - start)
-            if held.place == place { self.held = held } else { withAnimation(.snappy) { self.held = held } }
-        case .ended, .cancelled:
-            guard let last = held, last.id == id, !last.rests else { return }
-            withAnimation(.snappy) {
-                held?.rest(home: step == .cancelled)
-            } completion: {
-                held = nil
-            }
-            if let held { put(held) }
+    /// A message as it is taken from among those that are shown.
+    private func taken(_ id: String, among ids: [String]) -> HeldMessage? {
+        guard moves else { return nil }
+        let line = feed.editing.map { editing in
+            HeldMessage.Line(place: editing.moves ? editing.place : ids.count, tall: tall[Self.changed] ?? 0)
         }
+        return HeldMessage(id, of: ids, tall: ids.map { tall[$0] ?? 0 }, gap: Self.gap, line: line)
     }
 
-    /// The chat is asked once for the order it was let go of in. What came or
-    /// went meanwhile has its place there too.
-    private func put(_ held: HeldMessage) {
-        let now = feed.queued.map(\.id)
-        let order = held.order.filter(now.contains) + now.filter { !held.ids.contains($0) }
-        guard order != now, let place = order.firstIndex(of: held.id) else { return }
-        landed = order
-        Task {
-            // Taken, the chat tells the new order in a moment.
-            if await move(held.id, to: place).value { try? await Task.sleep(for: .seconds(3)) }
-            if landed == order { withAnimation(.snappy) { landed = nil } }
-        }
-    }
-
-    @discardableResult private func move(_ id: String, to place: Int) -> Task<Bool, Never> {
+    private func move(_ id: String, to place: Int) {
         feed.ask(["do": "move", "id": id, "place": place])
     }
 
@@ -471,8 +428,13 @@ struct ChatQueue: View {
         return VStack(alignment: .trailing, spacing: 4) {
             outline(Self.words(Self.words(item), files: files))
                 .contentShape(.rect(cornerRadius: 18))
+                .background { QueueMenus.Mark(menus: menus) }
+                .onTapGesture { menus.open(item.id) }
                 .gesture(
-                    HoldToMove(among: Self.space, moves: moves && ids.count > 1) { hold($0, $1, item.id, among: ids) }
+                    HoldToMove(among: Self.space, reach: { carry.reach }) { step, y in
+                        let asks = carry.hold(step, y, item.id, of: feed) { taken(item.id, among: ids) }
+                        if asks { menus.open(item.id) }
+                    }
                 )
                 .accessibilityActions { steps(item, at: at, of: count) }
             line {
@@ -512,6 +474,10 @@ struct ChatQueue: View {
         Menu {
             Button("Edit", systemImage: "pencil") { feed.change(item) }
                 .accessibilityIdentifier("chat-queue-edit-\(at)")
+            if !item.text.isEmpty {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+            }
+            Divider()
             Button("Don’t Send", systemImage: "trash", role: .destructive) {
                 feed.ask(["do": "drop", "id": item.id])
             }
@@ -519,6 +485,7 @@ struct ChatQueue: View {
         } label: {
             Image(systemName: "ellipsis").frame(width: 28, height: 32).contentShape(.rect)
         }
+        .background { QueueMenus.Mark(menus: menus, id: item.id) }
         .foregroundStyle(.secondary)
         .accessibilityLabel(Text("Waiting Message"))
         .accessibilityIdentifier("chat-queue-menu-\(at)")

@@ -124,6 +124,13 @@ import Testing
                 return [refusal(key, there ? "It is not waiting any more." : "There is no such message.")]
             }
             told = [what == "drop" ? dropped(id, at) : tell(id) { $0["text"] = line["text"] }]
+        case "move":
+            guard let id = line["id"] as? String, let at = queue.firstIndex(of: id), let place = line["place"] as? Int
+            else { return [refusal(key, "It is not waiting any more.")] }
+            queue.remove(at: at)
+            queue.insert(id, at: min(place, queue.count))
+            open()
+            told = [self.line(["n": 0, "state": state])]
         case "answer":
             guard let id = line["ask"] as? String, asks.contains(id) else { return [refusal(key, "It was withdrawn.")] }
             var given = line.filter { ["choice", "answers", "words"].contains($0.key) }
