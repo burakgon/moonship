@@ -1,5 +1,63 @@
 # Moonship release notes
 
+## 0.43.0 · 2026-12-26
+
+- Connect your phone with one computer, and it reaches all the others. Press Add All on the phone, and every computer that this one is connected with is there: its terminals, chats, files and the pages of its web servers, with no address, password or code to type. Until now each had to be connected with the phone by itself, and one that the phone could not reach from where you were was out of reach.
+- One map shows what is connected with what. Settings › Computers and Phones begins with your computers in one row, your phones in another, and a line between each two that are connected. Press a phone and tick what it may reach, draw a line by hand, or press Connect All.
+- Use the browser of another computer here, in the window in front of you. A page in a workspace of a connected computer is that computer’s: localhost is its own server under its own address, its network and its VPN are reached, and a sign-in that comes back to localhost arrives at the program there that waits for it. The page is drawn here, as sharp as any other.
+- One press sets up your agents for Moonship on all your computers, for every account. The list says “Set Up Agents on 3 Computers” at its foot where it is missing, and one card shows each computer with its agents. After that nothing is left to press: agents, accounts and computers you add later get it too, an update of Moonship brings it up to date, and a computer that was away gets it as it comes back.
+
+### Your computers and phones
+
+- Settings › Computers and Phones lists each phone by its name, with when it was here last. It showed a row of letters and numbers, so that of two phones nobody could tell which was which.
+- Connect a Phone… is a card of the window. On a Mac the phone and the card show the same six digits, and They Match lets it in; Also my 3 other computers gives it the others with it, and Choose… only some of them.
+- With Add All or Connect All the phone also has the computers you add later.
+- An agent can be asked for it: “connect my phone with studio”. It cannot do that by itself. A small card says which agent asks and what would change, here and on your phones, and nothing changes until you press Allow. “moonship network” does the same from a shell.
+- A phone that signs in over SSH stands there too, by its name. It was “SSH client” among the computers, and only while it was connected.
+- Remove… takes a phone off at once, also while it is at work here, and says first which computers it no longer reaches. Where it signed in over SSH your password or its key still opens the account, and Remove… says that too: where you lost the phone, change them.
+- The other computers keep their Moonship, and nothing is written on them. No key and no password of theirs goes to the phone.
+- What you type on another computer while its Moonship is updated arrives, and everything you have open there goes on: the connection goes over to the new Moonship by itself. It was away for a second or two, and what you typed in that moment was lost.
+- Where Moonship on another computer is updated over there while you are connected, the connection goes over by itself within about ten seconds. The window asked you to do it: “Reconnect studio to do this. Moonship there was updated.”
+- The foot of the list says once that a computer is updated. It said so again for six seconds as another computer got its first Moonship.
+- Add a Computer has a tick for its agents, “Set up its agents too”, and is empty once a computer was added. It showed the address of the last one again.
+
+### On your phone (iPhone 151, Android 51)
+
+- Connected with your Mac, the phone says “MacBook Pro has 3 more computers” over your agents, with Add All. More › Computers begins with a map of your computers, and a pale one with a plus is one that you can add. They go through the Mac, so they are there while it is. Only the computer your phone is connected with needs Moonship 0.43.
+- Your phone has a name, and your computers show it. Tap it in More › Computers to change it.
+- Adding a computer shows no fingerprints. At an address that is new to it the phone asks once whether the computer is yours. It knows it from then on and stops if another one answers there. Who wants to compare the key finds it under Details.
+- Removing a computer on the phone removes the phone there too. It stayed in that computer’s list.
+- A phone that was removed on a computer says that the computer no longer knows it, with Connect Again. It tried again and again and did not say why.
+- A computer that is reached through another one can get an address of its own later. It stays the same computer, with its drafts, its groups and its place in the list.
+- On Android “Why Can’t I Connect?” stands under your computers while one is not reached, as on the iPhone: what was tried, what answered, and what to look at there.
+- While you read further up in Claude Code on your phone, a message from another device, or text that moves by itself, holds the text up for much less time. It could stand still for three seconds, rarely for ten.
+- A skill or a command of your agent’s, sent while an approval is open, waits its turn however soon you send it.
+- On an iPad and an open iPhone Duo the bar over your session has the session’s tabs alone. The pull request beside it wrote its repository there, under the tabs; it says so itself now: “web #12 · login → main”.
+
+### The browser of another computer
+
+- An agent on another computer opens its page beside its terminal in the window where you have it, and goes on working in it there. It opened in a window of its own computer, where nobody looked. It reaches the pages of its own computer’s browser and no other page of yours.
+- What you sign in to in those pages stays signed in, on this computer and apart from your browser profiles. Settings › Browser lists each computer’s browser under Other Computers, with Clear Data… for it.
+- A page that is open on that computer’s own screen is a quiet tab here, “Open on studio”. Press it to go on with it here, by the address it is at.
+- While a computer is away its pages stay in sight and say so. They go on once it is back, and what broke off loads again.
+- Profile in such a page’s “…” menu takes it into a profile of yours: from then on it goes out from this computer, and that computer’s agents do not see it.
+- A link to a server of another computer opens by the server’s own address. It got a port of this computer, which a site that checks its address refused. Your default browser still goes by such a port.
+- On Linux a page that asks for a name and a password, as a staging site does, can be signed in to. It showed an error, and closing it ended Moonship.
+
+### Agents
+
+- An account with a folder of its own is set up as the usual one is. It had the hook and the skill only from its first start in a terminal.
+- Antigravity is set up too: it learns what Moonship can do, as the others do.
+- What you changed in a file of Moonship’s stays as you made it, and what you took away stays away. The account’s page in Settings › Agents says so, with Keep Mine, Use Moonship’s and Put It Back.
+- Settings › Agents says of each account whether it is set up for Moonship. Take Moonship Out of These Agents… is in the page’s “…”, for one computer or for all.
+- The first chat with a Codex that has not been told yet whether it may run Moonship’s hook says so, with Approve in Codex…. It ran without the hook and said nothing.
+- Moonship no longer asks about Claude Code’s hook in front of your work.
+- “moonship skill setup”, “remove” and “status” take --everywhere, and “status” takes --json.
+
+### Files
+
+- Moonship says that a file may not be saved also where its repository leaves the project just as the connection broke off the save. It said nothing. What you wrote was still there.
+
 ## 0.42.4 · 2026-12-25
 
 - Updates arrive on a slow line too, here and on your other computers, and so does a Whisper model. A download ends only where nothing comes for a minute, and the next try goes on from there, also after you quit Moonship. It gave up after 5 or 15 minutes and began from nothing each time.
