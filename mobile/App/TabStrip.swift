@@ -76,13 +76,32 @@ struct TabStrip: View {
     private struct FileTab: Identifiable {
         let terminal: Terminal
         let draft: ProjectDraft
+        /// Its path among the files of all repositories.
+        let path: String
         var id: UUID { draft.id }
     }
 
     private var files: [FileTab] {
         host.tabOrder.flatMap { id -> [FileTab] in
             guard let terminal = host.terminals[id] else { return [] }
-            return terminal.projectDrafts.reversed().map { FileTab(terminal: terminal, draft: $0) }
+            return terminal.projectDrafts.reversed().map {
+                FileTab(terminal: terminal, draft: $0, path: host.path(of: $0, in: terminal))
+            }
+        }
+    }
+
+    /// What the tabs of the files with these paths are called: each by its
+    /// name, and by as many of the folders before that as tell it from others.
+    static func names(_ paths: [String]) -> [String] {
+        paths.map { path in
+            let parts = path.split(separator: "/")
+            let others = paths.filter { $0 != path }.map { "/" + $0 }
+            var name = ""
+            for part in parts.reversed() {
+                name = "/" + part + name
+                if !others.contains(where: { $0.hasSuffix(name) }) { break }
+            }
+            return String(name.dropFirst())
         }
     }
 
@@ -113,12 +132,11 @@ struct TabStrip: View {
                 id: .terminal(tab.id), title: title(tab, terminal), sign: sign.sign, agent: sign.agent,
                 shell: sign.shell, testID: "workspace-tab-\(tab.id)", value: host.subtitle(of: tab.target))
         }
+        let files = files
         return terminals
-            + files.map { file in
-                let name = (file.draft.file.path as NSString).lastPathComponent
-                return TabChips<Chip>.Item(
-                    id: .file(file.draft.id), title: ReviewSource.visible(name),
-                    testID: "workspace-file-" + file.draft.file.path,
+            + zip(files, Self.names(files.map(\.path))).map { file, name in
+                TabChips<Chip>.Item(
+                    id: .file(file.draft.id), title: ReviewSource.visible(name), testID: "workspace-file-" + file.path,
                     symbol: file.draft.changed ? "pencil.circle.fill" : "doc.text")
             }
     }

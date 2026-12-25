@@ -316,6 +316,14 @@ extension Computer {
         projects.row(for: terminal.id)?.workspace?.repos ?? []
     }
 
+    /// The path of an open file among those of all repositories: after the
+    /// name of its own, where that is another than the terminal is in.
+    func path(of draft: ProjectDraft, in terminal: Terminal) -> String {
+        let one = repositories(of: terminal).first { SourceFile.same($0.folder, draft.root) }
+        guard let one, !SourceFile.same(one.folder, terminal.facts.folder) else { return draft.file.path }
+        return one.name + "/" + draft.file.path
+    }
+
     /// What files of a terminal's project are on: its own branch, or that of
     /// the repository they were read in by its id.
     struct Stand: Equatable { let branch: Data? }

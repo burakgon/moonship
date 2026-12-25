@@ -118,6 +118,16 @@ import Testing
         #expect(there.terminal.projectDrafts.first?.text.contains("// app") == true)
     }
 
+    /// A tab has the name of its file, and no more of its folders than tell it
+    /// from the others.
+    @Test func filesOfOneNameAreToldApartInTheirTabs() {
+        #expect(TabStrip.names(["src/a/mod.rs", "src/b/mod.rs", "src/lib.rs"]) == ["a/mod.rs", "b/mod.rs", "lib.rs"])
+        #expect(TabStrip.names(["src/draw.rs", "server/src/draw.rs"]) == ["src/draw.rs", "server/src/draw.rs"])
+        #expect(TabStrip.names(["draw.rs", "redraw.rs", "/etc/hosts"]) == ["draw.rs", "redraw.rs", "hosts"])
+        // The same one in two Terminals.
+        #expect(TabStrip.names(["src/draw.rs", "src/draw.rs"]) == ["draw.rs", "draw.rs"])
+    }
+
     /// Over an open file stands which repository it is of, whatever room its
     /// folder has.
     @Test func thePlaceOfAFileBeginsWithItsRepository() {
