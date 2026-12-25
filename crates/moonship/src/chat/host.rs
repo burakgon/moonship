@@ -256,6 +256,9 @@ pub struct Host {
     /// When the chat told the agent's program in front to go, in seconds:
     /// none where it had ended by itself.
     ended_front: Option<u64>,
+    /// When the chat gave its Terminal to it: from then on what is typed
+    /// there is for it.
+    given: Option<Instant>,
     /// When the agent's program in front was started.
     front_begun: Option<std::time::SystemTime>,
     /// The agent's own record of what its program in front holds, read on
@@ -334,6 +337,7 @@ impl Host {
             late: None,
             earlier_told: false,
             ended_front: None,
+            given: None,
             front_begun: None,
             recording: None,
             keeping: None,
@@ -488,6 +492,7 @@ impl Host {
         let mut command = self.driver.terminal()?;
         self.late = None;
         self.ended_front = None;
+        self.given = Some(Instant::now());
         // A Core of before would take what it tells for the Terminal's own
         // agent: it tells only to one that keeps it for the chat (parity).
         held::told_to(&mut command);

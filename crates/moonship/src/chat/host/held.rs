@@ -19,11 +19,13 @@
 //! read only, a sub-agent's and whatever its sandbox could rewrite, Pi
 //! for one without a file and as the person quits it. Only Pi, ended by
 //! the chat (which it does not take back for), holds a new one then.
-//! Where nothing tells, the chat says so once for that return, and goes on
-//! at no reset; an answer that comes later still takes the conversation up
-//! while nothing was sent since. Where the chat's agent still works in the
-//! conversation before, it goes on in the other once it is quiet, and what
-//! is sent meanwhile waits for that.
+//! Where nothing tells and nobody typed there, it held the one it was
+//! started with: one that ends at once has told nothing yet. For how long
+//! nobody did, the Core says. Else the chat says so once for that return,
+//! and goes on at no reset; an answer that comes later still takes the
+//! conversation up while nothing was sent since. Where the chat's agent
+//! still works in the conversation before, it goes on in the other once it
+//! is quiet, and what is sent meanwhile waits for that.
 
 use super::*;
 use crate::chat::drive::{Recorder, Said};
@@ -53,6 +55,10 @@ pub(super) enum Held {
     Unheard,
 }
 
+/// What the Core answered, and whether nobody typed in the Terminal since
+/// the chat gave it to the agent's program.
+type Answer = (Held, bool);
+
 /// What the chat does with it.
 #[derive(Debug, PartialEq)]
 enum Holds {
@@ -71,7 +77,7 @@ enum Holds {
 #[derive(Debug)]
 pub(super) struct Holding {
     /// The Core's answer, while its thread still asks.
-    heard: Option<mpsc::Receiver<Held>>,
+    heard: Option<mpsc::Receiver<Answer>>,
     /// The conversation the Terminal held, which the chat's agent was too
     /// busy to go on in yet.
     then: Option<String>,
@@ -99,6 +105,16 @@ impl Holding {
     /// Whether a conversation to go on in waits for the chat to be quiet.
     pub(super) fn waits(&self) -> bool {
         self.then.is_some()
+    }
+
+    /// What the chat does with what the Core answered. The program that
+    /// nobody typed a word to holds what it was started with, unless its own
+    /// record says that it left that.
+    fn holds(&self, (held, untouched): Answer) -> Holds {
+        match decide(held, self.agent, self.ended, self.said.as_ref(), &self.knew) {
+            Holds::Untold if untouched && !matches!(self.said, Some(Said::Away)) => Holds::Same,
+            holds => holds,
+        }
     }
 }
 
@@ -224,19 +240,29 @@ fn ask(terminal: u32, pid: u32, mark: u64) -> Option<Held> {
     }
 }
 
+/// Whether nobody typed in the Terminal since the chat gave it away at
+/// `given`, as the Core knows it: one of before 0.42.2 does not say.
+fn untouched(terminal: u32, given: Instant) -> bool {
+    let Some(mut core) = core() else { return false };
+    let told = crate::cli::exchange(&mut core, &crate::wire::Request::Held { id: terminal, pid: 0, mark: 0 });
+    let Ok(crate::wire::Reply::Text { text }) = told else { return false };
+    // Measured after its answer: what was typed first of all counts too.
+    text.strip_prefix("still ").and_then(|still| still.parse().ok()).is_some_and(|still| Duration::from_millis(still) >= given.elapsed())
+}
+
 /// Asks until the Core answers whole: `Unheard` once it did not within
 /// `PATIENCE`, then the answer if it still comes within `LATE`.
-fn watch(terminal: u32, pid: u32, mark: u64, tell: &mpsc::Sender<Held>) {
+fn watch(terminal: u32, pid: u32, mark: u64, given: Option<Instant>, tell: &mpsc::Sender<Answer>) {
     let began = Instant::now();
     let mut unheard = false;
     loop {
         if let Some(held) = ask(terminal, pid, mark) {
-            let _ = tell.send(held);
+            let _ = tell.send((held, given.is_some_and(|given| untouched(terminal, given))));
             return;
         }
         if !unheard && began.elapsed() >= PATIENCE {
             unheard = true;
-            if tell.send(Held::Unheard).is_err() {
+            if tell.send((Held::Unheard, false)).is_err() {
                 return;
             }
         }
@@ -327,7 +353,7 @@ impl Host {
         let ended = self.ended_front.take();
         let mut holding = Holding { heard: None, then: None, agent: "", said, knew, ended, sent: self.talk.sent(), untold: false };
         let (Some(agent), Some(terminal)) = (self.driver.tells(), terminal()) else {
-            self.held(Held::Unheard, holding);
+            self.held((Held::Unheard, false), holding);
             return;
         };
         holding.agent = agent;
@@ -335,12 +361,13 @@ impl Host {
         let mark = mark();
         let mark = if self.show.mark(&self.talk.chat, &folder, mark) { mark } else { 0 };
         let (tell, heard) = mpsc::channel();
-        match std::thread::Builder::new().name("chat-held".into()).spawn(move || watch(terminal, pid, mark, &tell)) {
+        let given = self.given.take();
+        match std::thread::Builder::new().name("chat-held".into()).spawn(move || watch(terminal, pid, mark, given, &tell)) {
             Ok(_) => {
                 holding.heard = Some(heard);
                 self.holding = Some(holding);
             }
-            Err(_) => self.held(Held::Unheard, holding),
+            Err(_) => self.held((Held::Unheard, false), holding),
         }
     }
 
@@ -352,11 +379,11 @@ impl Host {
             let held = match heard.try_recv() {
                 Ok(held) => held,
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => Held::Unheard,
+                Err(mpsc::TryRecvError::Disconnected) => (Held::Unheard, false),
             };
             let Some(mut holding) = self.holding.take() else { return };
             // Its thread asks on only after Unheard.
-            if !matches!(held, Held::Unheard) {
+            if !matches!(held.0, Held::Unheard) {
                 holding.heard = None;
             }
             self.held(held, holding);
@@ -376,7 +403,7 @@ impl Host {
             match heard.try_recv() {
                 Ok(held) => {
                     late.heard = None;
-                    if let Holds::Another(session) = decide(held, late.agent, late.ended, late.said.as_ref(), &late.knew) {
+                    if let Holds::Another(session) = late.holds(held) {
                         late.then = Some(session);
                     }
                 }
@@ -416,8 +443,8 @@ impl Host {
     /// The Terminal held what the Core told as `held`: the chat goes on in
     /// that conversation, now or once its agent is quiet, or says that it
     /// cannot tell; then what was said there is read.
-    fn held(&mut self, held: Held, mut holding: Holding) {
-        let holds = decide(held, holding.agent, holding.ended, holding.said.as_ref(), &holding.knew);
+    fn held(&mut self, held: Answer, mut holding: Holding) {
+        let holds = holding.holds(held);
         let mut after = self.talk.last_key();
         match holds {
             Holds::Same => {}
@@ -547,5 +574,24 @@ mod tests {
         assert_eq!(decide(pi, "pi", ended, None, KNEW), Holds::Another(OTHER.into()));
         // Another agent's command is no word on this one's.
         assert_eq!(decide(Held::Told(vec!["codex".into(), "resume".into(), OTHER.into()], 100), "claude", ended, None, KNEW), Holds::Untold);
+    }
+
+    /// Where nobody typed there, what cannot be told is what the program was
+    /// started with: not where it told of another, nor where its own record
+    /// says that it left that one.
+    #[test]
+    fn a_program_that_nobody_typed_a_word_to_held_what_it_was_started_with() {
+        let holds = |held, said, untouched| {
+            let holding = Holding { heard: None, then: None, agent: "claude", said, knew: KNEW.into(), ended: None, sent: 0, untold: false };
+            holding.holds((held, untouched))
+        };
+        for (untouched, same) in [(false, Holds::Untold), (true, Holds::Same)] {
+            assert_eq!(holds(Held::Nothing, None, untouched), same);
+            assert_eq!(holds(Held::Cleared(100), None, untouched), same);
+            assert_eq!(holds(told(KNEW, 100), None, untouched), same);
+            assert_eq!(holds(Held::Nothing, Some(Said::Away), untouched), Holds::Untold);
+            assert_eq!(holds(told(OTHER, 100), None, untouched), Holds::Another(OTHER.into()));
+            assert_eq!(holds(Held::Earlier, None, untouched), Holds::Earlier);
+        }
     }
 }

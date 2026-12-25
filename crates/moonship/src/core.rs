@@ -313,6 +313,8 @@ struct Core {
     /// The path this Core was started from. A Handoff executes whatever
     /// binary is at this path at that moment.
     exe: PathBuf,
+    /// When it was: it knows of nothing that was typed before.
+    began: Instant,
     kq: Kqueue,
     listener: UnixListener,
     keeper: Peer,
@@ -1201,6 +1203,7 @@ impl Core {
             begin: Vec::new(),
             runtime,
             exe,
+            began: Instant::now(),
             kq: Kqueue::new()?,
             listener,
             keeper,

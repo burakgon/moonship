@@ -480,6 +480,33 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
 }
 
+/// Its Terminal is left again before Codex told anything there. It held the
+/// chat's own conversation, and the chat says no more of it, unless somebody
+/// typed there, who may have begun another.
+#[test]
+fn a_terminal_left_at_once_held_the_chats_conversation_unless_somebody_typed_there() {
+    let ms = agents();
+    stand_in(&ms);
+    let (id, mut client, _) = chat(&ms, &[]);
+    send(&mut client, "hello");
+    turn(&mut client, "done");
+    let thread = thread(&ms);
+    std::fs::write(ms.dir.join("home/codex-waits"), "").unwrap();
+    for (before, typed) in [(0, false), (1, true)] {
+        assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+        assert!(comes(|| log(&ms).matches(&format!("argv resume {thread}")).count() > before), "{}", log(&ms));
+        if typed {
+            ms.ok(&["write", &id, "x"]);
+        }
+        assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+        let back = client.until(|line| line.contains(r#""form":"chat""#)).join("\n");
+        send(&mut client, "go on");
+        let back = back + &turn(&mut client, "done");
+        assert!(back.contains("You said: go on") && !back.contains("A new conversation began"), "{back}");
+        assert_eq!(back.contains("does not say which conversation its Terminal holds"), typed, "{back}");
+    }
+}
+
 /// Said in its Terminal before the chat's first message, it begins the
 /// chat's conversation as well: the chat goes on in it.
 #[test]

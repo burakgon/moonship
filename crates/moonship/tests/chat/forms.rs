@@ -144,6 +144,23 @@ fn where_nothing_but_the_hook_says_it_is_the_same_the_chat_says_once_that_it_can
     assert_eq!(shown.matches(UNTOLD).count(), 1, "{shown}");
 }
 
+/// Where nobody typed a word there, it is the same whatever its hook and
+/// its record had time to say.
+#[test]
+fn back_from_a_terminal_that_nobody_typed_in_the_chat_goes_on_and_says_nothing_of_it() {
+    let (ms, id, mut client) = claude_chat();
+    std::fs::write(ms.dir.join("home/no-record"), "").unwrap();
+    let knew = in_its_terminal(&ms, &id, &mut client);
+    ms.ok(&["chat", "form", &id, "chat"]);
+    send(&mut client, "on in the chat");
+    let back = client.until(|l| l.contains("You said: on in the chat")).join("\n");
+    assert!(!back.contains(UNTOLD), "{back}");
+    let last = argvs(&ms).pop().unwrap();
+    assert!(last.contains(&format!("--resume {knew}")), "{last}");
+    let shown = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":200}"#).1.join("\n");
+    assert!(!shown.contains(UNTOLD) && !shown.contains("A new conversation began"), "{shown}");
+}
+
 /// A Claude Code its own Bash tool runs in the Terminal form, `claude -p`
 /// with the same secret and hook, tells of a conversation of its own: that
 /// is not the one the agent's program holds, and the chat does not move.

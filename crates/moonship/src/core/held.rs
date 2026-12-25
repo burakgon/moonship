@@ -185,12 +185,17 @@ impl Core {
     /// `Held`: what program `pid` in Terminal `id` told last in the return
     /// `mark` ends, or what ran first below it, for that Terminal's chat
     /// program alone; any other caller hears nothing, and nothing is
-    /// changed by asking.
+    /// changed by asking. Asked of no program: for how long nobody has typed
+    /// there, as far back as this Core knows.
     pub(super) fn held_told(&self, client: RawFd, id: u32, pid: u32, mark: u64) -> Reply {
         let nothing = Reply::Text { text: String::new() };
         let caller = sys::peer_pid(client).and_then(|caller| Pid::try_from(caller).ok());
         if caller.is_none() || caller != self.chat_program(id) {
             return nothing;
+        }
+        if pid == 0 {
+            let typed = self.terminals.get(&id).and_then(|t| t.written).unwrap_or(self.began);
+            return Reply::Text { text: format!("still {}", typed.elapsed().as_millis()) };
         }
         let kept = self.held.get(&id);
         if mark != 0 && kept.is_none_or(|kept| kept.mark != mark) {

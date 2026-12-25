@@ -9,7 +9,8 @@
 # tells the server to end); files in HOME make it a Codex nobody signed in
 # to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
 # one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late),
-# or one that takes no settings for one conversation (codex-no-config); codex-policy is its person's own rule for
+# or one that takes no settings for one conversation (codex-no-config), or one whose program shows and tells nothing in
+# its Terminal while the file is there (codex-waits); codex-policy is its person's own rule for
 # the environment of its commands, as JSON.
 # With codex-draws in HOME its Terminal is Codex 0.179's own as the lab saw it: a prompt with its hint, a row while
 # an answer runs, and /resume ID and /clear, which take it a moment (codex-swap: the seconds) in which what is typed
@@ -820,6 +821,7 @@ sub key {
 
 if ($daemon) { serve() }
 else {
+    Time::HiRes::sleep(0.01) while -e "$ENV{HOME}/codex-waits";
     system 'stty', $draws ? 'raw' : '-icanon', '-echo', 'min', '1' if -t STDIN;
     opens() unless $alone || $joins;
 }

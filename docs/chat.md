@@ -169,7 +169,10 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   below it, as under a launcher): when it told it, in seconds since 1970 by its own clock, and its command, a line
   each; "clear" and when, where it took that back, which says nothing of which conversation (Codex takes it back for
   one not written down yet, a sub-agent's or under Full Access) but where Pi took it back more than a second before
-  the chat ended it: a new one without a file; nothing where it told nothing.
+  the chat ended it: a new one without a file; nothing where it told nothing. With `pid` 0 it answers for how long nobody
+  typed in that Terminal, as far back as this Core knows, as "still" and the milliseconds (since 0.42.2; one of before
+  answers nothing): where nobody did since the chat gave the Terminal to its agent's program, that held the conversation
+  it was started with, whatever it had time to tell, and the chat does not say that it cannot tell.
   Only the chat program of Terminal `id` is told: any other caller hears nothing, and asking changes nothing. A Core
   of before answers `Failed`, and would take such a report for the Terminal's own agent: the chat asks `Held` with
   pid 0 and mark 0 as it starts and each time it goes to its Terminal form, and its agent's program is given

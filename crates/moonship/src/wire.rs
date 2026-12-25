@@ -212,8 +212,10 @@ pub enum Request {
     /// it, in seconds since 1970 by its own clock, then its command, a line
     /// each; "clear" where it took that back; nothing where it told
     /// nothing, or to any other caller; "waiting" while the chat's report
-    /// with `mark` (not 0) was not heard yet. A Core of before answers
-    /// `Failed`.
+    /// with `mark` (not 0) was not heard yet. With `pid` 0 (0.42.2) for how
+    /// long nobody typed in that Terminal, as far back as this Core knows:
+    /// "still" and the milliseconds; one of before answers nothing. A Core
+    /// of before 0.29 answers `Failed`.
     Held { id: u32, pid: u32, mark: u64 },
     /// Input for the agent of the conversation in Terminal `id`, process
     /// `pid`, as if typed: written only while its process group has the
