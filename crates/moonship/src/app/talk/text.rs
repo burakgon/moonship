@@ -597,21 +597,28 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
 
 /// A folder in one line. Where it is too long its middle goes: its own name
 /// at the end stays whole, and with it as many of the folders before as leave
-/// room for where it begins.
+/// room for where it begins. What is left is measured as it stands there:
+/// signs side by side are not as wide as the sum of them.
 pub fn folder(path: &str, style: Style, room: f64) -> String {
     if wide(style, path) <= room {
         return path.to_owned();
     }
+    let said = |start: usize, from: usize| format!("{}…{}", &path[..start], &path[from..]);
+    let fits = |start: usize, from: usize| wide(style, &said(start, from)) <= room;
     let ends = path.trim_end_matches('/').rmatch_indices('/').map(|(at, _)| at);
     let own = ends.clone().next().unwrap_or(0);
     let from = ends.take_while(|&at| wide(style, &path[at..]) <= room * 0.6).last().unwrap_or(own);
-    let left = room - wide(style, "…") - wide(style, &path[from..]);
-    if left > 0. && from > 0 {
-        return format!("{}…{}", &path[..cut(&path[..from], style, left)], &path[from..]);
+    if from > 0 && fits(0, from) {
+        let left = room - wide(style, "…") - wide(style, &path[from..]);
+        let mut start = if left > 0. { cut(&path[..from], style, left) } else { 0 };
+        while start > 0 && !fits(start, from) {
+            start = path[..start].char_indices().last().map_or(0, |(at, _)| at);
+        }
+        return said(start, from);
     }
     // Its name alone is wider than the line: the end of that.
-    let rest = path.char_indices().map(|(at, _)| at).find(|&at| wide(style, "…") + wide(style, &path[at..]) <= room);
-    format!("…{}", &path[rest.unwrap_or(path.len())..])
+    let rest = path.char_indices().map(|(at, _)| at).find(|&at| fits(0, at));
+    said(0, rest.unwrap_or(path.len()))
 }
 
 /// How many bytes of `text` fit in `room` points, at least one character.
@@ -1255,6 +1262,26 @@ pub fn x_of(run: &Run, n: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// At every width, in every size of the text: signs side by side are not
+    /// as wide as the sum of them, on a Mac above all.
+    #[test]
+    fn a_folder_that_lost_its_middle_is_never_wider_than_its_line() {
+        let paths = ["/Users/ada/Developer/customers/north/web", "/Users/ada/Developer/customers/north/çalışma-alanı-sunucusu", "/srv/AVATAR/Ty/To.WAV/api"];
+        for style in [Style::Message, Style::Body, Style::Mono] {
+            for path in paths {
+                let name = &path[path.rfind('/').unwrap()..];
+                for room in 40..420 {
+                    let room = f64::from(room);
+                    let shown = folder(path, style, room);
+                    assert!(wide(style, &shown) <= room, "{room}: {shown}");
+                    if wide(style, &format!("…{name}")) <= room {
+                        assert!(shown.ends_with(name) && (shown == path || shown.contains('…')), "{room}: {shown}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_number_of_a_list_is_never_cut_and_the_words_stand_in_line() {
