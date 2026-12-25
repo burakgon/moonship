@@ -26,6 +26,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -187,6 +188,25 @@ internal class WorkRowsTest {
         ui.onNodeWithTag("chat-place").assertExists()
         ui.onNodeWithText(why, substring = true).assertExists()
         assertFalse(there("chat-beginning"))
+    }
+
+    /** What follows a conversation may come later than its computer waits for it. As long as the list names that chat, a few times are not believed. */
+    @Test fun aChatThatIsOnlyLateIsWaitedForAndNotSaidToBeGone() {
+        val why = "Terminal 1 holds no chat."
+        draw({ Nothing() }) {}
+        val late = ui.runOnUiThread { ToldChat(ui.activity, follows = true) }
+        main { chat = late }
+        fun refused(over: Boolean) {
+            main { late.beginsAnew(); late.isRefused(why) }
+            assertEquals("it is over", over, late.room.over)
+            ui.onNodeWithTag("chat-place").assertExists()
+            assertEquals("why is said", over, ui.onAllNodesWithText(why, substring = true).fetchSemanticsNodes().isNotEmpty())
+        }
+        repeat(3) { refused(over = false) }
+        // It came. When it is late another time, it is waited for as long again.
+        main { late.beginsAnew(); late.isReady() }
+        repeat(4) { refused(over = false) }
+        refused(over = true)
     }
 
     // How it looks

@@ -272,7 +272,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         line.onEnd = { error ->
             parted()
             ready = false
-            refused = line.refused
+            refused = line.refused?.takeUnless { late() }
             if (over) asks.end()
             ended(error)
         }
@@ -307,6 +307,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         inTerminal.told()
         if (over) asks.end()
         if (change.ready) {
+            missed = 0
             stops.ready()
             back.ready()
         }
@@ -333,6 +334,17 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             connected = false
         }
     }
+
+    /** Whether a chat that is said not to be there is only late: its computer's list names it. One that has much to do needs longer to begin to follow a
+     * conversation than it waits for that. Said a few times in a row, it is believed. */
+    private fun late(): Boolean {
+        val listed = host.sidebar.chats[terminal] ?: host.sidebar.talks[terminal]
+        missed = if (listed == chat && missed < LATE) missed + 1 else 0
+        return missed > 0
+    }
+
+    /** How often in a row it was said not to be there. */
+    private var missed = 0
 
     /** A chat that ended while its Bridge lives tries again, once a second, while it is drawn or something said in it has not gone. */
     private fun ended(error: LinkException) {
@@ -472,6 +484,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     companion object {
         /** The action of a card or a note that leads to the agent's own program. */
         const val TERMINAL = "terminal"
+        /** So many times in a row a chat that the list names is asked for again. */
+        private const val LATE = 4
 
         fun deviceName(app: android.content.Context): String =
             Settings.Global.getString(app.contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
