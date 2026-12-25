@@ -1379,7 +1379,12 @@ impl Viewer {
         let Some(job) = self.told_of() else {
             let host = self.fleet.connecting_to().unwrap_or_default();
             let there = host == self.connection.name() && !self.connection.stale();
-            return (if there { "Reading the projects…".into() } else { format!("Connecting to {host}…") }, false);
+            let called = match host {
+                "local" if cfg!(target_os = "macos") => "this Mac",
+                "local" => "this computer",
+                name => name,
+            };
+            return (if there { "Reading the projects…".into() } else { format!("Connecting to {called}…") }, false);
         };
         if job.asks() {
             return (format!("Answer {} first. What you sent goes in then.", job.label), false);

@@ -366,6 +366,29 @@ fn a_press_kept_for_a_computer_that_is_disconnected_meanwhile_says_so() {
     works_in(&mut app, &pair, "local.Atlas", "2", "still-here");
 }
 
+/// This one has a name of its own in what the window says, and none that only
+/// Moonship knows.
+#[test]
+fn a_press_that_waits_for_this_computer_calls_it_what_a_person_does() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.back_to("studio.Atlas");
+    works_in(&mut app, &pair, "studio.Atlas", "2", "there");
+    pair.here.ok(&["shutdown"]);
+    until(|| app.row("local.Atlas").is_none());
+    app.click("computer-new local");
+    let mut waits = Vec::new();
+    until(|| {
+        let scene = app.scene();
+        waits.extend(scene.lines().find_map(|line| line.strip_prefix("opening connecting ")?.splitn(5, ' ').nth(4)).map(str::to_owned));
+        scene.contains("active-computer local ") && scene.contains("\npane ") && !scene.contains("\nopening ")
+    });
+    waits.dedup();
+    let here = if cfg!(target_os = "macos") { "Connecting to this Mac…" } else { "Connecting to this computer…" };
+    assert_eq!(waits.first().map(String::as_str), Some(here), "{waits:?}");
+    assert!(waits.iter().all(|says| [here, "Reading the projects…"].contains(&says.as_str())), "{waits:?}");
+}
+
 /// Under another Keeper the number a row had is another Terminal's.
 #[test]
 fn a_press_kept_for_a_computer_that_began_anew_goes_to_the_workspace_and_not_to_the_number() {
