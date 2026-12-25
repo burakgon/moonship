@@ -55,6 +55,8 @@ internal interface ChangesDesk {
     fun list()
     /** Looks at the workspace, and with [github] at what GitHub says. [again]: something was done to it, so a look begun before is old. */
     fun look(workspace: String, github: Boolean, again: Boolean)
+    /** Looks once more at one whose last look did not go. That is forgotten: a step that needs to know waits for the new answer. */
+    fun retry(workspace: String)
     /** Returns once the newest look at the computer itself is there. */
     suspend fun looked(workspace: String)
     /** The folder of a repository is gone: nothing that was read of it is true of it any more. */

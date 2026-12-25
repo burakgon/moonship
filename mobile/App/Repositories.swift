@@ -355,7 +355,9 @@ final class Repositories {
     private func settle() {
         guard !all.isEmpty else { return }
         if !settled && !looks.isEmpty { choose() }
-        for one in all where isWhole(one.id.key) && host?.projects.ships[one.id.key] == nil { read(one) }
+        for one in all where isWhole(one.id.key) {
+            if host?.projects.ships[one.id.key] == nil || hasFailed(one.id.key) { read(one) }
+        }
         show()
     }
 
@@ -380,14 +382,22 @@ final class Repositories {
         }
     }
 
+    /// The last look at it did not go.
+    private func hasFailed(_ key: Data) -> Bool { host?.projects.troubles[key] != nil }
+
+    /// Reads one anew where that is so: it may be over.
+    private func retry(_ one: ProjectRepository) {
+        read(one)
+        host?.projects.forgive(one.id.key)
+    }
+
     private func show() {
         guard !shown, let host, looked || late && !host.canInteract else { return }
         shown =
             late
             || all.allSatisfy { one in
                 let key = one.id.key
-                guard isWhole(key) else { return true }
-                return host.projects.ships[key] != nil || host.projects.troubles[key] != nil
+                return !isWhole(key) || host.projects.ships[key] != nil || hasFailed(key)
             }
     }
 
@@ -553,9 +563,7 @@ final class Repositories {
     var field: Together? { writing.flatMap { together(push: false, of: $0) } }
 
     /// They are all read whole, but those that cannot be.
-    func isRead(_ step: Together) -> Bool {
-        step.keys.allSatisfy { isRead($0) || host?.projects.troubles[$0] != nil }
-    }
+    func isRead(_ step: Together) -> Bool { step.keys.allSatisfy { isRead($0) || hasFailed($0) } }
 
     /// A step for several can begin.
     var ready: Bool { round == nil && host?.canInteract == true && book(chosen)?.step == nil }
@@ -574,7 +582,9 @@ final class Repositories {
         writing = step.keys
         keyboard = true
         focusRequests += 1
-        for one in all where step.keys.contains(one.id.key) && !isRead(one.id.key) { read(one) }
+        for one in all where step.keys.contains(one.id.key) {
+            if hasFailed(one.id.key) { retry(one) } else if !isRead(one.id.key) { read(one) }
+        }
     }
 
     /// The field is to take the keyboard: once each time it is opened.
@@ -681,6 +691,8 @@ final class Repositories {
         var said = went.isEmpty ? [] : [RepositoryWords.done(did, went)]
         if let stop {
             go(to: stop.key)
+            // Why it could not be read may be over by the next press.
+            if hasFailed(stop.key), let one = all.first(where: { $0.id.key == stop.key }) { retry(one) }
             let left = step.keys.drop { $0 != stop.key }.map { name(of: $0) }
             said.append(RepositoryWords.stopped(did, left, stop.ended))
         }

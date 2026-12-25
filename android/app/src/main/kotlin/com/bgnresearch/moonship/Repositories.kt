@@ -367,7 +367,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     private fun settle() {
         if (!settled && looks.isNotEmpty()) choose()
-        for (one in all) if (isWhole(one.id) && desk.ship(one.id) == null) read(one)
+        for (one in all) if (isWhole(one.id) && (desk.ship(one.id) == null || desk.failure(one.id) != null)) read(one)
         show()
     }
 
@@ -546,7 +546,9 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         message.choose()
         writing = step.ids
         asksKeyboard++
-        for (one in all) if (one.id in step.ids && !isRead(one.id)) read(one, again = desk.ship(one.id) != null)
+        for (one in all) if (one.id in step.ids) {
+            if (desk.failure(one.id) != null) desk.retry(one.id) else if (!isRead(one.id)) read(one, again = desk.ship(one.id) != null)
+        }
     }
 
     /** Puts the field away; what was written in it stays for the next time. */
@@ -638,7 +640,11 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     /** Says how far it got: where it went, and where it did not. The one it stopped at is chosen. */
     private fun end(step: Together, went: List<String>, stop: Stop?) {
-        if (stop != null) goTo(stop.id)
+        if (stop != null) {
+            goTo(stop.id)
+            // Why it could not be read may be over by the next press.
+            if (desk.failure(stop.id) != null) desk.retry(stop.id)
+        }
         val first = if (went.isEmpty()) null else RepositoryWords.done(step.push, went)
         val last = stop?.let { at -> RepositoryWords.stopped(step.push, step.ids.dropWhile { it != at.id }.map(::name), at.ended) }
         tell(if (first != null && last != null) Say.all(first, " ", last) else first ?: last)

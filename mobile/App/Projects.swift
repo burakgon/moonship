@@ -217,6 +217,10 @@ final class Projects {
         }
     }
 
+    /// It is looked at once more: why the last look did not go is forgotten,
+    /// so that a step that needs to know waits for the new answer.
+    func forgive(_ key: Data) { if looks[key] != nil { troubles[key] = nil } }
+
     private func store(_ status: ShipStatus, for key: Data) {
         ships[key] = status
         troubles[key] = nil

@@ -59,6 +59,18 @@ import Testing
         }
     }
 
+    /// From now on `name` cannot be read whole, until what this gives back is
+    /// called.
+    private func breaks(_ name: String, _ there: ToldRepositories) throws -> () -> Void {
+        let answer = try #require(there.computer.answers["ship"])
+        let id = there.repositories[try there.at(name)].id
+        there.computer.answers["ship"] = { words in
+            let isAsked = words[1] == id && !words.contains("--repositories")
+            return answer(words).map { isAsked ? "Git did not answer in time." : $0 }
+        }
+        return { there.computer.answers["ship"] = answer }
+    }
+
     // MARK: What stands there
 
     @Test func theFirstWithChangesIsChosenAndTheButtonNamesIt() async throws {
@@ -732,10 +744,7 @@ import Testing
     @Test func oneThatCannotBeReadStopsACommitInAll() async throws {
         let there = try await both()
         defer { there.stop() }
-        let answer = try #require(there.computer.answers["ship"])
-        there.computer.answers["ship"] = { [server = there.repositories[1].id] words in
-            words[1] == server && !words.contains("--repositories") ? "Git did not answer in time." : answer(words)
-        }
+        let mend = try breaks("server", there)
         let several = try await there.open()
         try await commitAll("Both", there, several)
         #expect(there.did == ["commit web: Both"] && there.names([several.chosen]) == ["server"])
@@ -745,11 +754,76 @@ import Testing
                 "web commit edildi. server commit edilmedi: "))
         #expect(several.message.text == "Both" && several.field?.names == ["server"])
         // As soon as it is read again it goes there too.
-        there.computer.answers["ship"] = answer
+        mend()
         several.look()
         try await there.computer.until { there.book("server").ship != nil }
         try await commitAll("Both", there, several)
         #expect(there.did.last == "commit server: Both")
+    }
+
+    /// One that could not be read before is read once more for a commit in
+    /// all, whichever is chosen by then: why that did not go may be over.
+    @Test(arguments: ["web", "server"]) func aFailureThatIsOverHoldsUpNoCommitInAll(_ name: String) async throws {
+        let there = try await both()
+        defer { there.stop() }
+        let several = try await there.open()
+        several.turn(to: there.key(name))
+        try await there.computer.until { there.book(name).ship != nil }
+        let mend = try breaks(name, there)
+        await several.refresh()
+        #expect(there.host.projects.troubles[there.key(name)] == "Git did not answer in time.")
+        several.turn(to: there.key("web"))
+        mend()
+        try await commitAll("Both", there, several)
+        #expect(there.did == ["commit web: Both", "commit server: Both"])
+    }
+
+    /// Nor does what stopped one hold up the next press: it is read once more
+    /// as soon as it stops there.
+    @Test(arguments: ["web", "server"]) func theNextPressGoesOnWhereACommitInAllStopped(_ name: String) async throws {
+        let there = try await both()
+        defer { there.stop() }
+        let several = try await there.open()
+        several.write(try #require(several.together(push: false)))
+        try await there.computer.until {
+            several.field.map(several.isRead) == true && several.ready && several.takesPress
+        }
+        several.message = CommitWords(text: "Both", proposed: "")
+        let mend = try breaks(name, there)
+        await several.refresh()
+        try await there.computer.until { there.host.projects.troubles[there.key(name)] != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        there.holds = ["ship " + name]
+        several.commit()
+        try await there.computer.until { several.round == nil }
+        #expect(there.names([several.chosen]) == [name] && there.did == (name == "web" ? [] : ["commit web: Both"]))
+        #expect(there.host.projects.troubles[there.key(name)] == nil)
+        mend()
+        there.release()
+        try await commitAll("Both", there, several)
+        #expect(there.did == ["commit web: Both", "commit server: Both"])
+    }
+
+    /// The next look at all of them reads it again by itself, and once.
+    @Test func whatCouldNotBeReadIsReadAgainWithTheNextLook() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let several = try await there.open()
+        let web = there.key("web")
+        func reads() -> Int {
+            there.computer.asked("ship").count { Data($0[1].utf8) == web && !$0.contains("--repositories") }
+        }
+        let mend = try breaks("web", there)
+        await several.refresh()
+        try await Task.sleep(for: .milliseconds(100))
+        let before = reads()
+        await several.looked()
+        try await there.computer.until { reads() > before }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(reads() == before + 1 && there.host.projects.troubles[web] == "Git did not answer in time.")
+        mend()
+        await several.looked()
+        try await there.computer.until { there.host.projects.troubles[web] == nil }
     }
 
     /// Nor one where Git began to wait meanwhile, as in the middle of a merge.

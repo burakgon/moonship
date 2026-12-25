@@ -135,6 +135,10 @@ internal open class ChangesComputer(override val scope: CoroutineScope, val answ
             }
         }
     }
+    override fun retry(workspace: String) {
+        look(workspace, github = false, again = true)
+        if (workspace in looks) failures.remove(workspace)
+    }
     override suspend fun looked(workspace: String) {
         while (true) (looks[workspace]?.takeUnless { it.there.isCompleted } ?: return).there.await()
     }

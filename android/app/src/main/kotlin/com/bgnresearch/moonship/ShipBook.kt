@@ -175,6 +175,10 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
         host.scope.launch { host.projects.refresh() }
     }
     override fun look(workspace: String, github: Boolean, again: Boolean) = read(workspace, github, again)
+    override fun retry(workspace: String) {
+        read(workspace, force = true)
+        if (workspace in looks) failures.remove(workspace)
+    }
     override suspend fun looked(workspace: String) {
         while (true) (looks[workspace]?.takeUnless { it.there.isCompleted } ?: return).there.await()
     }

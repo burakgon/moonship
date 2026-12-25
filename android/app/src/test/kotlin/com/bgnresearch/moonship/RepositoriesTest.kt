@@ -55,6 +55,16 @@ class RepositoriesTest {
         until { several.round == null }
     }
 
+    /** From now on [name] cannot be read whole, until what this gives back is called. */
+    private fun ToldRepositories.breaks(name: String): () -> Unit {
+        val answer = checkNotNull(answers["ship"])
+        answers["ship"] = { words -> answer(words)?.let { if (words[1] == id(name) && "--repositories" !in words) "Git did not answer in time." else it } }
+        return { answers["ship"] = answer }
+    }
+
+    /** How often [name] was asked for whole. */
+    private fun ToldRepositories.reads(name: String) = asked("ship").count { it[1] == id(name) && "--repositories" !in it }
+
     // What stands there.
 
     @Test fun theFirstWithChangesIsChosenAndTheButtonNamesIt() {
@@ -623,19 +633,74 @@ class RepositoriesTest {
 
     /** One that cannot be read is not left out without a word: it goes no further than there, and the message waits. */
     @Test fun oneThatCannotBeReadStopsACommitInAll() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
-        val answer = checkNotNull(answers["ship"])
-        answers["ship"] = { words -> if (words[1] == id("server") && "--repositories" !in words) "Git did not answer in time." else answer(words) }
+        val mend = breaks("server")
         open()
         commitAll("Both")
         assertEquals(listOf("commit web: Both") to "server", did to chosen)
         assertEquals("Committed in web. server was not committed: Git did not answer in time.", says(several.said).first)
         assertEquals("Both" to listOf("server"), several.message.text to several.field?.names)
         // As soon as it is read again it goes there too.
-        answers["ship"] = answer
+        mend()
         several.look()
         until { changes("server").ship != null }
         commitAll("Both")
         assertEquals("commit server: Both", did.last())
+    }
+
+    /** One that could not be read before is read once more for a commit in all, whichever is chosen by then: why that did not go may be over. */
+    @Test fun aFailureThatIsOverHoldsUpNoCommitInAll() {
+        for (name in listOf("web", "server")) withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
+            open()
+            several.turn(id(name))
+            until { changes(name).ship != null }
+            val mend = breaks(name)
+            several.refresh()
+            assertEquals("Git did not answer in time.", says(failure(id(name))).first)
+            several.turn(id("web"))
+            mend()
+            commitAll("Both")
+            assertEquals(listOf("commit web: Both", "commit server: Both"), did)
+        }
+    }
+
+    /** Nor does what stopped one hold up the next press: it is read once more as soon as it stops there. */
+    @Test fun theNextPressGoesOnWhereACommitInAllStopped() {
+        for (name in listOf("web", "server")) withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
+            open()
+            several.write(checkNotNull(several.together(push = false)))
+            until { several.field?.let(several::isRead) == true && several.ready && several.takesPress }
+            several.message.type("Both")
+            val mend = breaks(name)
+            several.refresh()
+            until { failure(id(name)) != null }
+            idle()
+            holds += "ship $name"
+            several.commit()
+            until { several.round == null }
+            assertEquals(name to if (name == "web") listOf() else listOf("commit web: Both"), chosen to did)
+            assertNull(failure(id(name)))
+            mend()
+            answerAll()
+            commitAll("Both")
+            assertEquals(listOf("commit web: Both", "commit server: Both"), did)
+        }
+    }
+
+    /** The next look at all of them reads it again by itself, and once. */
+    @Test fun whatCouldNotBeReadIsReadAgainWithTheNextLook() = withRepositories("beside", 1) {
+        open()
+        val mend = breaks("web")
+        several.refresh()
+        idle()
+        val before = reads("web")
+        several.looked()
+        until { reads("web") > before }
+        delay(100)
+        assertEquals(before + 1, reads("web"))
+        assertEquals("Git did not answer in time.", says(failure(id("web"))).first)
+        mend()
+        several.looked()
+        until { failure(id("web")) == null }
     }
 
     /** Nor one where Git began to wait meanwhile, as in the middle of a merge. */
