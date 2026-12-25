@@ -66,6 +66,7 @@ file models.rs
 file network/direct.rs
 file network/mod.rs
 file network/picture.rs
+file network/command.rs
 file network/joining.rs
 file palette.rs
 file phones.rs
@@ -105,6 +106,11 @@ For Moonship:
 
 # An agent is told it, or an agent’s own program says it and Moonship only reads it.
 Moonship does not answer %s
+A person said no to this.
+Do not ask for it again before %s have passed, and then only if they want it.
+%s questions wait for an answer already.
+Ask again when a person has answered them.
+%s minutes
 No output from the command.
 Command output:
 Message from
