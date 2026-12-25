@@ -677,7 +677,10 @@ fn a_core_left_behind_by_an_update_updates_its_agents_in_a_terminal() {
     }
     press_update(&mut app, "local.codex", "0.178.0 → 0.179.0");
     until(|| app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Update Codex")));
-    assert!(!app.scene().contains("malformed request"), "{}", app.scene());
+    // What a computer refuses stands in a notice. The whole picture is not
+    // looked at: it has the commits of this repository too.
+    let refused = |app: &mut App| app.scene().lines().any(|line| line.starts_with("toast "));
+    assert!(!refused(&mut app), "{}", app.scene());
     until(|| updates(&host.0).len() == 1);
     let_them_go(&host);
     until(|| line(&mut app, "foot-updates ").is_empty());
