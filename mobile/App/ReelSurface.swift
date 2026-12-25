@@ -268,11 +268,12 @@ extension ProgramScroll {
         let (text, band) = (text, text.band ?? 0..<0)
         pictures.begin(painter, scale: scale, ratio: height / painter.cell.height)
         if shows {
+            let face = text.face(at: place)
             surface.show(
                 on: view, area: area, scale: scale, row: height,
                 background: painter.ground(reversed: text.grid.first?.ink.grid.reverse == true),
-                rows: text.grid.count, band: band, shift: place * height,
-                grid: { pictures.picture(text.grid[$0], caret: caret) },
+                rows: face.grid.count, band: face.band, shift: place * height,
+                grid: { pictures.picture(face.grid[$0], caret: caret) },
                 text: { text[$0].flatMap { pictures.picture($0) } })
         } else {
             pictures.warm(from: 0, by: 1, count: text.grid.count, until: deadline) { text.grid[$0] }

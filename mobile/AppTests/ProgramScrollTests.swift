@@ -10,9 +10,10 @@ extension ProgramScroll {
     func move(_ points: CGFloat) { move(points, speed: points * 60) }
 }
 
-/// Claude Code in full screen under a finger, as measured (2.1.357): how far a
-/// notch of the wheel goes, in how many frames, and which words it lays over the
-/// text and when. What the phone shows is read from its layers, row by row.
+/// Claude Code in full screen under a finger, as measured (2.1.358): how far a
+/// notch of the wheel goes, in how many frames, where it leaps, and which words it
+/// lays over the text and when. What the phone shows is read from its layers, row
+/// by row.
 @MainActor @Suite(.serialized)
 struct ProgramScrollTests {
     struct Row: Equatable {
@@ -120,6 +121,10 @@ struct ProgramScrollTests {
         /// When its words come over the text again; nil while they stand there.
         private var words: Double?
         private var laid = false
+        /// The first row that it ever drew: how high the messages above are it only
+        /// guesses.
+        private lazy var drawn = top
+        private(set) var leaps = 0
         /// It answers: every so many seconds a row more. Who reads at the end goes on
         /// with it, and nobody else does.
         private let every: Double
@@ -130,14 +135,19 @@ struct ProgramScrollTests {
         private var takes: Double
         private var dice: Dice
         private var came = [(notches: Int, time: Double)]()
+        /// How often, once its text went down, that goes some rows up by itself a moment
+        /// later.
+        private let slips: Double
+        private var slides = false
 
         init(
-            _ text: [String], view: Int, set: Double = 1, count: Int? = nil, every: Double = .infinity,
-            cost: Double = 0, seed: UInt64 = 1
+            _ text: [String], view: Int, from: Int? = nil, set: Double = 1, count: Int? = nil,
+            every: Double = .infinity, cost: Double = 0, slips: Double = 0, seed: UInt64 = 1
         ) {
             (self.set, self.every, line) = (set, every, 1 + every)
-            (self.cost, takes, dice) = (cost, cost, Dice(state: seed))
+            (self.cost, takes, dice, self.slips) = (cost, cost, Dice(state: seed), slips)
             super.init(text, view: view, count: count)
+            if let from { (top, laid) = (from, true) }
         }
 
         override func wheel(_ notches: Int, at time: Double) {
@@ -161,6 +171,7 @@ struct ProgramScrollTests {
         }
 
         private var own: Double {
+            guard !slides else { return next + 0.005 }
             guard cost > 0 else { return min(top == target ? .infinity : next, words ?? .infinity) }
             return (top != target || words != nil ? next : came.first.map { max(next, $0.time) } ?? .infinity) + takes
         }
@@ -182,15 +193,31 @@ struct ProgramScrollTests {
                 }
                 (next, takes) = (now, cost * (0.5 + dice.next()))
             }
+            if slides {
+                slides = false
+                top = max(0, top - 5 - dice.next(view - 11))
+                target = top
+                next += 0.0045
+                return
+            }
             if let words, words <= next || top == target {
                 next = max(next, words)
                 self.words = nil
                 laid = true
                 return
             }
-            // It glides: three quarters of the way with every frame.
+            // It glides: three quarters of the way with every frame. Where that takes
+            // more than one frame up to what it never drew, it leaps far beyond.
             let left = abs(target - top)
-            top += (target > top ? 1 : -1) * min(left, max(4, (left * 3) >> 2))
+            if target < drawn, left > 4 {
+                leaps += 1
+                top = max(0, top - 38 - dice.next(119))
+                target = top
+            } else {
+                top += (target > top ? 1 : -1) * min(left, max(4, (left * 3) >> 2))
+                slides = slips > 0 && direction > 0 && top == target && dice.next() < slips
+            }
+            drawn = min(drawn, top)
             if top == count - view {
                 (words, laid) = (nil, false)
             } else if !laid, words == nil {
@@ -296,8 +323,8 @@ struct ProgramScrollTests {
         /// frame, in rows.
         var astray = 0.0
         var step = 0.0
-        /// The most rows that it went back by itself after the last finger was
-        /// lifted. That it gives way beyond the rows it has is none of them.
+        /// The most rows that it went back by itself, under a finger that goes on the
+        /// other way or after the last one was lifted.
         var back = 0.0
         var packets = [(time: Double, notches: Int)]()
         /// When the finger came down, and how far it went, in rows.
@@ -438,7 +465,7 @@ struct ProgramScrollTests {
         var (finger, others) = (finger, others)
         // When the finger came down, and when it was lifted.
         var (down, up) = (0.0, Double?.none)
-        var most = -Double.infinity
+        var (most, heads) = (-Double.infinity, 0.0)
         while seen.seconds < (up ?? down + 5) + lifted + 0.2 {
             seen.seconds += 1.0 / 60
             let time = start + seen.seconds
@@ -509,13 +536,13 @@ struct ProgramScrollTests {
             stage.look(wheel, from: top, &seen)
             seen.step = max(seen.step, Double(abs(wheel.place - place)))
             place = wheel.place
-            if up != nil, others.isEmpty {
-                let known = wheel.text.reach
-                let at =
-                    max(Double(known.lowerBound), min(Double(known.upperBound), Double(place)))
-                    * (finger.speed < 0 ? -sign : sign)
-                most = max(most, at)
-                seen.back = max(seen.back, most - at)
+            let goes = finger.speed < 0 ? -sign : sign
+            if goes != heads { (heads, most) = (goes, -.infinity) }
+            if up == nil || others.isEmpty {
+                most = max(most, Double(place) * goes)
+                seen.back = max(seen.back, most - Double(place) * goes)
+            } else {
+                most = -.infinity
             }
             if up == nil, down == 0 { seen.astray = max(seen.astray, abs(Double(place - begin) - way)) }
         }
@@ -665,6 +692,31 @@ struct ProgramScrollTests {
                 #expect(seen.back < 1.1, "\(name): \(seen.back) rows back")
                 memory = seen.memory
             }
+        }
+    }
+
+    /// As the text of Claude Code came to rest further down, it can go some rows up by
+    /// itself. No notch did that, and none goes further for it: where that was believed,
+    /// the program was asked for too little ever after, and the text went to where it
+    /// stood, against the finger.
+    @Test(arguments: 1...12, [0.012, 0.09, 0.18])
+    func aTextThatWentUpByItselfTellsNothingOfTheWheel(_ seed: Int, trip: Double) throws {
+        var dice = Dice(state: UInt64(seed) &* 9_176 &+ 3)
+        func finger() -> Finger {
+            Finger(
+                name: "", speed: [18.0, 60, 120][dice.next(3)] * (dice.next(10) < 6 ? -1 : 1),
+                seconds: 0.1 + dice.next() * 0.5, lets: dice.next(2) == 0, after: 0.05 + dice.next() * 0.9)
+        }
+        let claude = Claude(
+            Self.conversation(700, seed: UInt64(seed)), view: 33, from: 300, slips: 0.3, seed: UInt64(seed))
+        let stage = try Stage(claude)
+        defer { stage.session.fleet.shutdown() }
+        var memory: ProgramScroll.Memory?
+        for _ in 0..<3 {
+            let seen = try drag(finger(), then: [finger(), finger()], stage, trip: trip, memory: memory)
+            #expect(seen.wrong == 0, "\(seen.first)")
+            #expect(seen.back < 1.1, "\(seen.back) rows back")
+            memory = seen.memory
         }
     }
 

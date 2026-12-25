@@ -89,6 +89,18 @@ final class ProgramScroll {
     private var follows: TimeInterval?
     /// When the finger let go.
     private var released: TimeInterval?
+    /// Since when the program is where no row leads to those that are known, and how
+    /// often that came about.
+    private var lost: TimeInterval?
+    private var leaps = 0
+    /// The last notches were not to take the program beyond the rows that are known.
+    private var stayed = false
+    /// It is looked for on the other side now.
+    private var looksBack = false
+    /// Over how many rows it is brought back at once.
+    private var span: CGFloat = 0
+    /// Claude Code leaps some forty to a hundred and sixty rows.
+    private static let leap: CGFloat = 50
 
     /// How many rows the text is shown down from where it was at first.
     var place: CGFloat { motion.place }
@@ -117,11 +129,12 @@ final class ProgramScroll {
         isHalf = grid.synchronized
         var known = memory
         if isHalf || known?.grid !== grid || known?.columns != grid.columns || known?.lines != grid.rows { known = nil }
-        var text = known?.text.again(rows) ?? ReelText(rows)
-        if let area = text.area, !area.contains(Int(hit.cell.row)) { text = ReelText(rows) }
         claude = grid.alternate && AgentName.program(terminal.facts) == "claude"
+        if known?.wheel.grows != claude { known = nil }
+        var text = known?.text.again(rows) ?? ReelText(rows, leaps: claude)
+        if let area = text.area, !area.contains(Int(hit.cell.row)) { text = ReelText(rows, leaps: claude) }
         motion = ReelMotion(view: CGFloat(text.area?.count ?? Int(grid.rows)), at: CGFloat(text.place))
-        if let known, known.wheel.grows == claude, claude || text.area != nil {
+        if let known, claude || text.area != nil {
             wheel = known.wheel.again(known: text.area != nil)
         } else {
             wheel = ReelWheel(grows: claude)
@@ -274,7 +287,7 @@ final class ProgramScroll {
         if !grid.synchronized { unfinished = nil }
         let rows = painter.rows(of: grid)
         if isHalf {
-            (isHalf, changed, text) = (false, true, ReelText(rows))
+            (isHalf, changed, text) = (false, true, ReelText(rows, leaps: claude))
             return
         }
         let differs = !(changed && trusted) && zip(rows, text.grid).contains { $0.row.look != $1.row.look }
@@ -284,7 +297,9 @@ final class ProgramScroll {
         // New output has text go to newer rows where it ends: not where Claude Code
         // shows that there are more.
         let was = text.grid
-        switch text.take(rows, direction: way, turned: wheel.asks(-way)) {
+        let leapt = wheel.heeded(at: now)
+        let ahead = abs(wheel.ahead)
+        switch text.take(rows, direction: way, turned: wheel.asks(-way), leapt: leapt) {
         case .none:
             // Its mark went on, and the text did not.
             if differs, asks, !trusted, !answered { isMenu = true }
@@ -305,9 +320,11 @@ final class ProgramScroll {
             if rows < 0, shows ? atBottom : grows {
                 ownMoves += rows
             } else {
-                if !answered, let asked = wheel.asked { wheel.allow(now - asked) }
+                if !answered, !claude || wheel.heeds(rows, at: now), let asked = wheel.asked { wheel.allow(now - asked) }
                 let answers = wheel.went(rows, at: now, known: shows)
-                ownMoves = answers ? 0 : ownMoves + rows
+                // The text of Claude Code goes some rows up by itself now and then. It is
+                // not to be seen there.
+                ownMoves = answers || claude && rows > 0 ? 0 : ownMoves + rows
                 // It shows that the text had not ended there. Claude Code says so
                 // itself, but as long as it never did, new output looks the same.
                 if answers, !claude || text.marked || rows < -2 {
@@ -317,11 +334,25 @@ final class ProgramScroll {
             }
             answered = true
             trusted = true
+        case .leapt:
+            if rose < 0 || leapt == 1 { rose = now }
+            wheel.leapt(at: now, known: leapt != nil && stayed)
+            leaps += 1
+            (answered, trusted, ownMoves) = (true, true, 0)
+            // Not for the finger: it is what the program shows now.
+            if leapt == nil { text.alight(at: Int(motion.place.rounded())) } else { begins = false }
         case .torn:
             wheel.forget()
             answered = true
-            let first = text.band.map { CGFloat($0.lowerBound) - motion.place } ?? 0
-            text.keep(Int(first.rounded(.down)), Int(first.rounded(.up)) + Int(lines))
+            text.alight(at: Int(motion.place.rounded()))
+        }
+        if text.leapt == nil {
+            (lost, looksBack) = (nil, false)
+        } else if lost == nil {
+            // Notches that came together can have taken another program no further than they go.
+            (lost, span) = (now, claude ? Self.leap : ahead + view)
+        } else {
+            span = min(span * 1.5, CGFloat(lines) * 3)
         }
     }
 
@@ -350,7 +381,7 @@ final class ProgramScroll {
         let end = CGFloat(text.place)
         if guessed, goesOn == true { (stays, guessed) = (false, false) }
         let isSeen = atBottom(now)
-        let isThere = ends(-1) || isSeen
+        let isThere = text.leapt == nil && (ends(-1) || isSeen)
         if isThere, motion.wanted < end - 0.3 {
             (stays, guessed) = (true, !isSeen && (guessed || !stays))
         } else if motion.phase == .held, pull > 0.5, !isThere || motion.wanted > end + 0.3 {
@@ -359,14 +390,15 @@ final class ProgramScroll {
         guard drive(terminal, now) else { return false }
         // A late answer moves nothing that is shown where the program never gave one.
         if motion.rests(within: 0.005), motion.goal == CGFloat(text.place) || text.band == nil,
-            answered || trusted ? wheel.settled(at: now) : !wheel.waits
+            answered || trusted ? wheel.settled(at: now) && wheel.quiet(at: now) : !wheel.waits
         {
             return false
         }
         if let band = text.band {
-            // Two screens of rows on either side are enough to come back over.
+            // Some screens of rows on either side: they are come back over, and what a
+            // program shows after it leapt is found among them.
             let top = CGFloat(band.lowerBound) - motion.place
-            let more = CGFloat(band.count) * 3
+            let more = CGFloat(band.count) * 20
             text.keep(Int((top - more).rounded(.down)), Int((top + CGFloat(band.count) + more).rounded(.up)))
         }
         return true
@@ -377,15 +409,48 @@ final class ProgramScroll {
         let known = text.reach
         return .init(
             older: CGFloat(known.upperBound), newer: CGFloat(known.lowerBound),
-            view: CGFloat(text.band?.count ?? Int(lines)),
-            first: ends(1), last: ends(-1), fast: text.band == nil)
+            view: CGFloat(text.band?.count ?? Int(lines)), first: ends(1), last: ends(-1))
     }
 
     /// Whether the text has no more rows that way. A program that did not scroll
     /// at all, as far as is known, has none on either side.
     private func ends(_ way: Int) -> Bool { wheel.ended == way || wheel.ended != 0 && !answered && !trusted }
 
+    /// The program leapt over rows, as Claude Code does where a long message comes in
+    /// sight. It comes back over them until those that it shows follow the known ones:
+    /// so no row of the text is missing, and each stands where it belongs. One that
+    /// turns whole pages does not get there.
+    ///
+    /// Where the text stays at its end, the program goes there from wherever it leapt.
+    /// Until then nothing of what it shows on its way is seen.
+    private func bringBack(_ terminal: Terminal, _ way: Int, _ now: TimeInterval) -> Bool {
+        let back = stays ? -1 : -way
+        if now - (lost ?? now) > max(1.5, wheel.latency * 6) || ends(back) || !claude && leaps > 2 {
+            if claude, !looksBack, !stays {
+                // It is not on that side: then it is on the other one.
+                text.turnRound()
+                (lost, looksBack) = (now, true)
+                wheel.anew()
+            } else {
+                wheel.forget()
+                text.alight(at: Int(motion.place.rounded()))
+                (lost, looksBack) = (nil, false)
+            }
+            return true
+        }
+        // It can go too far: there its rows are known. Too little would take as long again.
+        let need = CGFloat(back) * span - wheel.ahead
+        guard need * CGFloat(back) > 0 else { return true }
+        let notches = wheel.notches(for: need, view: view, at: now, exactly: false, pace: .full)
+        return notches == 0 || send(notches, terminal)
+    }
+
+    /// How many rows show the text at least. What Claude Code lays over the first and
+    /// the last of them can come at any moment, and takes them away.
+    private var view: CGFloat { CGFloat(text.area.map { $0.count - (wheel.grows ? 2 : 0) } ?? Int(lines)) }
+
     private func drive(_ terminal: Terminal, _ now: TimeInterval) -> Bool {
+        if let way = text.leapt { return bringBack(terminal, way, now) }
         let there = CGFloat(text.place) + wheel.ahead
         var need: CGFloat = 0
         var exactly = false
@@ -420,6 +485,8 @@ final class ProgramScroll {
             need = motion.wanted + sign * lead - there
             // It is not called back for a finger that only rests.
             guard need * sign > 0 else { return true }
+            // An end where only an answer was late is none.
+            if wheel.ended == Int(sign), abs(pull) > 0.5, wheel.since(Int(sign), now) > 0.4 { wheel.anew() }
         } else if motion.phase == .held {
             // A finger that only holds the text finds the program where it is
             // shown, once it selects a word there.
@@ -466,18 +533,47 @@ final class ProgramScroll {
                 need = motion.goal - there
             }
             exactly = true
-            // The last of the way goes one answer at a time.
+            // The last of the way goes one answer at a time. Where the program went too far, a
+            // notch goes further than was thought: the next ones tell how far once it stood still.
             if need == 0 || wheel.waits(against: need) || abs(need) < 10 && !wheel.settled(at: now) { return true }
+            if motion.phase != .coasting, need * CGFloat(wheel.turned) < 0, !wheel.knows { return true }
         }
         let lands = exactly && motion.phase != .held
-        // What Claude Code lays over the first and the last row of its text can
-        // come at any moment, and takes them away.
-        let view = CGFloat(text.area.map { $0.count - (wheel.grows ? 2 : 0) } ?? Int(lines))
-        let notches = wheel.notches(for: need, view: view, at: now, exactly: exactly)
+        var pace = ReelWheel.Pace.even
+        if claude, leaps > 0, !wheel.isProven {
+            // A notch can go further than was thought: a few tell, once the program stands still.
+            guard wheel.knows else { return true }
+            pace = .few
+        } else if claude {
+            // Where the rows that lie between are known, no frame needs one of the last:
+            // it is found by what it says. But once it went too far there, each has to
+            // follow the last.
+            let known = text.reach
+            let far = need > 0 ? CGFloat(known.upperBound) - there : CGFloat(known.lowerBound) - there
+            let sure = CGFloat(text.measured) - there
+            if view >= 10, abs(need) >= view, far * need > 0, abs(far) >= view {
+                (need, pace) = (need > 0 ? min(need, far) : max(need, far), wheel.misled > 0 ? .even : .full)
+            } else if need > 0, sure >= ReelWheel.step {
+                need = min(need, sure)
+            } else if need > 0 {
+                // Above what it ever showed it goes so little at once that it does not leap.
+                pace = .gentle
+            }
+        }
+        let notches = wheel.notches(for: need, view: view, at: now, exactly: exactly, pace: pace)
+        if notches != 0 {
+            let known = text.reach
+            let far = (need > 0 ? CGFloat(known.upperBound) : CGFloat(known.lowerBound)) - there
+            stayed = far * need > 0 && abs(far) >= abs(need)
+        }
         if notches == 0 {
             // A coast runs into the end of the text by itself.
             let runs = motion.phase == .coasting && wheel.ended != 0
-            if lands, !runs, wheel.settled(at: now), !wheel.rests(at: now) { motion.land(on: CGFloat(text.place)) }
+            if lands, !runs, wheel.settled(at: now), !wheel.rests(at: now) {
+                let one = abs(need) >= 1 ? wheel.tries(need, at: now) : 0
+                if one != 0 { return send(one, terminal) }
+                motion.land(on: CGFloat(text.place))
+            }
             return true
         }
         if exactly, !lands {

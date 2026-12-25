@@ -23,8 +23,11 @@ struct RowTranslation: Equatable {
 
     /// `known` are the rows that moved last: of those it is known that they do.
     /// An answer to notches from before a turn still moves the other way.
+    ///
+    /// A program that `leaps` can show a page with none of its rows: a few that say the
+    /// same by chance, as the lines of two tables, are no move there.
     static func measure(
-        _ before: [UInt64], _ after: [UInt64], direction: Int, known: Range<Int>? = nil
+        _ before: [UInt64], _ after: [UInt64], direction: Int, known: Range<Int>? = nil, leaps: Bool = false
     ) -> Self? {
         guard before.count == after.count, before.count >= 3, direction != 0 else { return nil }
         let window = known ?? before.indices
@@ -38,6 +41,7 @@ struct RowTranslation: Equatable {
         }
         let most = last - start - (known == nil ? 1 : 0)
         guard most > 0 else { return nil }
+        let view = last - start + 1
         let sign = direction < 0 ? -1 : 1
         var best: (shift: Int, rows: ClosedRange<Int>)?
         var highest = 0
@@ -47,12 +51,13 @@ struct RowTranslation: Equatable {
                 var end = 0
                 var hits = 0
                 var misses = 0
-                var varied = false
+                // Up to three that differ.
+                var words = [UInt64]()
                 for index in (start + max(0, -shift))...(last - max(0, shift)) {
                     if before[index] != after[index + shift] {
                         misses += 1
                     } else if before[index] != 0 && before[index] != after[index] {
-                        varied = varied || first.map { before[$0] != before[index] } == true
+                        if words.count < 3, !words.contains(before[index]) { words.append(before[index]) }
                         first = first ?? index
                         end = index
                         hits += 1
@@ -61,10 +66,13 @@ struct RowTranslation: Equatable {
                 // A blinking cursor, completion popup or repeated separator
                 // alone is insufficient evidence of a scrolling document. Of a few
                 // rows that are known to scroll, one can be all that has words.
-                guard let first,
-                    hits >= 2 && misses <= hits / 2 + 1 && (varied || hits >= 4) || known != nil && misses == 0
-                else { continue }
-                let score = hits * 3 - misses
+                let rows = view - step
+                let isTold =
+                    leaps && view > 8
+                    ? rows * 4 >= view && misses <= max(2, hits / 4) && words.count >= min(3, max(1, rows / 4))
+                    : hits >= 2 && misses <= hits / 2 + 1 && (words.count > 1 || hits >= 4) || known != nil && misses == 0
+                guard let first, isTold else { continue }
+                let score = hits * 3 - misses * (leaps && view > 8 ? 3 : 1)
                 if score > highest {
                     highest = score
                     best = (shift, min(first, first + shift)...max(end, end + shift))
@@ -118,10 +126,25 @@ struct ReelText<Ink> {
         case none
         /// It went down by so many rows, or up.
         case moved(Int)
-        /// It is a place that the rows seen do not lead to.
+        /// It leapt over rows that it did not show: how many is known once it has come
+        /// back to those that were seen.
+        case leapt
+        /// It is another page altogether.
         case torn
     }
 
+    /// Rows that the program shows since it leapt. They are numbered by themselves,
+    /// far away from the others, until they meet those.
+    private struct Isle {
+        let rows: ClosedRange<Int>?
+        /// The way that the program leapt: 1 to older rows, -1 to newer ones.
+        let way: Int
+    }
+    private static var far: Int { 1_000_000 }
+
+    /// The program can leap over rows, as Claude Code does. That one lays its words
+    /// over both ends of the text, or over none.
+    private let leaps: Bool
     private(set) var grid: [Row]
     /// How many rows the text has gone down since the first grid.
     private(set) var place = 0
@@ -132,15 +155,25 @@ struct ReelText<Ink> {
     /// It was seen to move here, not only in an earlier drag.
     private(set) var moves = false
     private var rows = [Int: Row]()
+    /// Those of them that follow each other without a gap: only they are shown.
     private var seen: ClosedRange<Int>?
-    /// Those of them that were seen since the program went further than its rows
-    /// could tell. The others are not where they belong.
-    private var sure: ClosedRange<Int>?
+    /// Between which places the program stood: there it showed the text itself, but
+    /// for the rows that it lays its words over.
+    private var been = 0...0
+    private var isle: Isle?
+    /// The oldest row that the program ever showed of this text. Claude Code only
+    /// guesses how high what is above it is, and can leap there.
+    private var oldest: Int?
+    /// Which way the program leapt, while it is not known by how many rows.
+    var leapt: Int? { isle?.way }
     /// Whether the program lays something over the first row of the text, and over
     /// the last (Claude Code the message that the text belongs to, and its “Jump
     /// to bottom”). That has a ground, but so have the lines of a change, and a
     /// message in the text has the very same one: what is known of the row tells.
     private(set) var over = (first: false, last: false)
+    /// What Claude Code laid over the first row last, and over the last one.
+    private var lid: Row?
+    private var foot: Row?
     /// Something was seen to lie over the last row.
     private(set) var marked = false
     /// Whether something lies there now cannot be told: it could be a row of the
@@ -152,11 +185,12 @@ struct ReelText<Ink> {
     /// `area` is where the text was in an earlier drag, if that can be told. What
     /// lies over it now is not known: a row that has a ground of its own is not
     /// taken for one of the text.
-    init(_ grid: [Row], area: Range<Int>? = nil) {
+    init(_ grid: [Row], area: Range<Int>? = nil, leaps: Bool = false) {
         self.grid = grid
+        self.leaps = leaps
         if let area, area.count > 3, area.upperBound <= grid.count {
             self.area = area
-            over = (Self.stands(grid, area.lowerBound), Self.stands(grid, area.upperBound - 1))
+            covers(area)
             unsure = over.last
             lay()
         }
@@ -165,6 +199,13 @@ struct ReelText<Ink> {
     /// Whether a row has a ground: something can lie over it.
     private static func stands(_ grid: [Row], _ row: Int) -> Bool {
         grid.indices.contains(row) && grid[row].row.ground != 0
+    }
+
+    /// What can lie over the ends of the text in `area`, where nothing was seen of it yet.
+    private mutating func covers(_ area: Range<Int>) {
+        let first = Self.stands(grid, area.lowerBound)
+        let last = Self.stands(grid, area.upperBound - 1)
+        over = (first && (last || !leaps), last && (first || !leaps))
     }
 
     /// Whether something lies over that row of the grid. Where the row of the text
@@ -177,27 +218,48 @@ struct ReelText<Ink> {
     /// Row `n` of the text, if it was seen.
     subscript(_ n: Int) -> Row? { rows[n] }
 
+    /// What stands on the display where the text is shown at `shown`: the rows of the
+    /// grid, and which of them show the text in their place.
+    ///
+    /// What cannot be told from a row of the text does not stand still where that one is
+    /// known. The program is at its end before its text is there: what it laid over a
+    /// row stays as long as the one under that was never seen.
+    func face(at shown: CGFloat) -> (grid: [Row], band: Range<Int>) {
+        guard let area, var band else { return (grid, 0..<0) }
+        let last = area.upperBound - 1
+        let above = rows[Int((CGFloat(area.lowerBound) - shown + 0.001).rounded(.down))]
+        let below = rows[Int((CGFloat(last) - shown - 0.001).rounded(.up))]
+        if unsure {
+            let low = above != nil && rows[area.lowerBound - place] == nil ? area.lowerBound : band.lowerBound
+            band = low..<(below != nil ? area.upperBound : band.upperBound)
+        }
+        let top = band.lowerBound == area.lowerBound && above == nil ? lid : nil
+        let bottom = band.upperBound == area.upperBound && below == nil ? foot : nil
+        guard top != nil || bottom != nil else { return (grid, band) }
+        var face = grid
+        if let top { face[area.lowerBound] = top }
+        if let bottom { face[last] = bottom }
+        return (face, (band.lowerBound + (top == nil ? 0 : 1))..<(band.upperBound - (bottom == nil ? 0 : 1)))
+    }
+
     /// The same text once more, at the next drag. What was seen of it counts as
     /// long as the grid says what it said.
     func again(_ now: [Row]) -> Self {
-        guard let area, now.count == grid.count else { return Self(now) }
+        guard let area, now.count == grid.count else { return Self(now, leaps: leaps) }
         // What the program lays over the text comes a moment after that stands: it
         // can have been too late for the drag before.
         let inner = area.count > 3 ? area.dropFirst().dropLast() : area
         guard inner.allSatisfy({ now[$0].row.words == grid[$0].row.words }) else {
             let under = area.upperBound < now.count
             let same = !under || now[area.upperBound].row.words == grid[area.upperBound].row.words
-            var text = Self(now, area: same ? area : nil)
+            var text = Self(now, area: same ? area : nil, leaps: leaps)
             text.marked = marked
             text.word = word
             text.unsure = text.over.last && now[area.upperBound - 1].row.ground != word
             return text
         }
         var text = self
-        if let sure {
-            text.rows = rows.filter { sure.contains($0.key) }
-            text.seen = sure
-        }
+        if text.isle != nil { text.alight(at: 0) }
         text.stay(now)
         return text
     }
@@ -205,36 +267,51 @@ struct ReelText<Ink> {
     /// How far the text can be shown up, and down, without a row that is not
     /// known: as `place`.
     var reach: ClosedRange<Int> {
-        guard let band, let seen else { return place...place }
-        let older = band.lowerBound - seen.lowerBound
-        let newer = band.upperBound - 1 - seen.upperBound
-        return min(newer, older)...max(newer, older)
+        guard band != nil, let area, let seen else { return place...place }
+        // What lies over the first and the last row goes where the text ends: there is no
+        // place that shows it all only with those.
+        let newer = min(been.lowerBound, area.upperBound - 1 - seen.upperBound)
+        return newer...max(been.upperBound, area.lowerBound - seen.lowerBound)
     }
+
+    /// Up to which place Claude Code knows how high its text is.
+    var measured: Int { band.flatMap { band in oldest.map { band.lowerBound - $0 } } ?? place }
 
     /// The program shows `next`. It was asked to go in that direction, and where the
     /// finger has `turned`, in the other one, too.
-    mutating func take(_ next: [Row], direction: Int, turned: Bool = false) -> Change {
+    ///
+    /// Where it shows none of the rows that it showed, it `leapt` that way.
+    mutating func take(_ next: [Row], direction: Int, turned: Bool = false, leapt: Int? = nil) -> Change {
         guard next.count == grid.count else { return .torn }
         let before = grid.map(\.row.words)
         let after = next.map(\.row.words)
+        let old = area
         let found =
             before == after
-            ? nil : RowTranslation.measure(before, after, direction: direction, known: moves ? band : nil)
+            ? nil : RowTranslation.measure(before, after, direction: direction, known: moves ? band : nil, leaps: leaps)
+        if leaps, moves, let found, let old, abs(found.distance) * 2 > old.count, let there = self.found(in: next),
+            there != place + found.distance
+        {
+            // Few rows tell of so long a way. Where all of them were seen before, that tells more.
+            return lose(next, leapt ?? direction)
+        }
         // The first answer goes the finger's way. Text that moves the other way
         // before it is the program's own: new output at its end.
         if let found, moves || turned || found.distance * direction > 0 {
             // A part of the text that made room for something is no scroll of all of it.
-            if moves, let area, found.most.count * 2 < area.count { return tear(next, direction) }
-            let (was, isFirst) = (grid, area == nil)
+            if moves, let old, found.most.count * 2 < old.count { return lose(next, leapt ?? direction) }
+            let was = grid
             let new = spread(found, before, after, next)
             area = new
-            if isFirst {
+            if old == nil {
                 // Of the grid before it cannot be told yet what lay over its text.
-                over = (Self.stands(was, new.lowerBound), Self.stands(was, new.upperBound - 1))
+                covers(new)
                 lay()
             }
             grid = next
+            if let old, isle == nil { grew(from: old, to: new, was) }
             place += found.distance
+            if isle == nil { been = min(been.lowerBound, place)...max(been.upperBound, place) }
             func covered(_ row: Int, newest: Bool) -> Bool {
                 // Where new rows come in, the one that was there went on with
                 // the text. At the other end, one from the text came there.
@@ -242,10 +319,31 @@ struct ReelText<Ink> {
                 return new.contains(from) && new.contains(to) && before[from] != after[to]
             }
             let (first, last) = (new.lowerBound, new.upperBound - 1)
+            let lidded = old != nil && over.first
             over.last = lies(last, before: covered(last, newest: found.distance < 0))
             // Both words are there, or none.
             over.first = lies(first, before: over.last || covered(first, newest: found.distance > 0))
-            if isFirst, found.distance > 0, !over.last {
+            if leaps, found.distance < 0 {
+                // The one above went as the text came to its end: so did the one below, and
+                // what stands there is the last row of the text. It goes as well where the
+                // message that it tells of comes to the first row itself.
+                if lidded, !over.first, over.last, rows[last - place] == nil, next[last].row.ground != word,
+                    next[first].row.ground != lid?.row.ground
+                {
+                    over.last = false
+                }
+                // Its last row went on with the text: no word lay there, and so none lay over
+                // the first. Or the word below is there and the one above is not: here it
+                // has none.
+                if old == nil, !over.first,
+                    !covered(last, newest: true) || over.last && was[first].row.ground != next[first].row.ground
+                {
+                    let start = first - place + found.distance
+                    rows[start] = was[first]
+                    seen = seen.map { min($0.lowerBound, start)...$0.upperBound }
+                }
+            }
+            if old == nil, found.distance > 0, !over.last {
                 // The word below does not go while the text leaves its end: none was there.
                 let end = last - place + found.distance
                 rows[end] = was[last]
@@ -259,15 +357,40 @@ struct ReelText<Ink> {
             moves = true
             widen(was)
             lay()
+            meet()
             return .moved(found.distance)
         }
-        if before != after, let area, !RowTranslation.stays(before, after, in: area) {
-            if moves { return tear(next, direction) }
+        if leaps, old == nil, found == nil, let low = before.indices.first(where: { before[$0] != after[$0] }),
+            let high = before.indices.last(where: { before[$0] != after[$0] }), high - low >= 8,
+            !RowTranslation.stays(before, after, in: low..<high + 1)
+        {
+            // It leapt with its very first answer: what changed is its text.
+            area = low..<high + 1
+            covers(low..<high + 1)
+            lay()
+            return lose(next, leapt ?? direction)
+        }
+        if before != after, let old, !RowTranslation.stays(before, after, in: old) {
+            if moves || isSame(next, but: old) { return lose(next, leapt ?? direction) }
             // Not the page that the earlier drag was on.
-            (self.area, band, rows, seen, sure) = (nil, nil, [:], nil, nil)
+            (area, band, rows, seen, isle, oldest) = (nil, nil, [:], nil, nil, nil)
+            been = place...place
         }
         stay(next)
         return .none
+    }
+
+    /// More of the grid than was thought is text: those rows showed it until now, too.
+    private mutating func grew(from old: Range<Int>, to new: Range<Int>, _ was: [Row]) {
+        let below = old.upperBound..<max(old.upperBound, new.upperBound)
+        let above = min(old.lowerBound, new.lowerBound)..<old.lowerBound
+        for row in Array(below) + above.reversed() where was[row].row.ground == 0 {
+            for n in [been.lowerBound, been.upperBound, place].map({ row - $0 }) where rows[n] == nil {
+                rows[n] = was[row]
+                if let known = seen, n == known.lowerBound - 1 { seen = n...known.upperBound }
+                if let known = seen, n == known.upperBound + 1 { seen = known.lowerBound...n }
+            }
+        }
     }
 
     /// The text stands, and something can have come over it.
@@ -309,33 +432,122 @@ struct ReelText<Ink> {
         self.area = (area.lowerBound - (first ? 1 : 0))..<(area.upperBound + (last ? 1 : 0))
     }
 
-    /// The program went further than its rows can tell: what it shows now is
-    /// taken to follow what it showed.
-    private mutating func tear(_ next: [Row], _ direction: Int) -> Change {
-        place += (direction < 0 ? -1 : 1) * (area?.count ?? 0)
+    /// Whether the rows beside the text say what they said: it is the same page.
+    private func isSame(_ next: [Row], but area: Range<Int>) -> Bool {
+        let beside = grid.indices.filter { !area.contains($0) && grid[$0].row.words != 0 }
+        return !beside.isEmpty && beside.count { next[$0].row.words == grid[$0].row.words } * 2 > beside.count
+    }
+
+    /// The grid shows none of the rows that it showed. They can be among those that
+    /// were seen; otherwise the program leapt over some, or this is another page.
+    private mutating func lose(_ next: [Row], _ direction: Int) -> Change {
+        guard let area else { return .torn }
+        let (stood, was, isSame) = (place, isle, isSame(next, but: area))
         grid = next
-        if let area {
-            over.first = over.first && Self.stands(grid, area.lowerBound)
-            over.last = over.last && Self.stands(grid, area.upperBound - 1)
-            unsure = over.last && grid[area.upperBound - 1].row.ground != word
+        // Where it leapt to is not its end: its words are there.
+        over.first = (over.first || leaps) && Self.stands(grid, area.lowerBound)
+        over.last = (over.last || leaps) && Self.stands(grid, area.upperBound - 1)
+        unsure = over.last && grid[area.upperBound - 1].row.ground != word
+        moves = true
+        if let far = was?.rows { rows = rows.filter { !far.contains($0.key) } }
+        isle = nil
+        if let there = found(in: grid) {
+            place = there
+            over.last = lies(area.upperBound - 1, before: over.last)
+            over.first = lies(area.lowerBound, before: over.first)
+            tells(area)
+            lay()
+            return was == nil ? .moved(there - stood) : .leapt
         }
-        sure = nil
+        guard isSame else {
+            (rows, seen, oldest, lid, foot) = ([:], nil, nil, nil, nil)
+            been = place...place
+            lay()
+            return .torn
+        }
+        // What it leaps over on its way back lies on the same side.
+        let way = was?.way ?? (direction < 0 ? -1 : 1)
+        if was == nil { place += way * Self.far }
+        isle = Isle(rows: nil, way: way)
         lay()
-        sure = band.map { ($0.lowerBound - place)...($0.upperBound - 1 - place) }
-        return .torn
+        return .leapt
+    }
+
+    /// Where the rows of that grid were seen before, as `place`, if that can be told.
+    private func found(in grid: [Row]) -> Int? {
+        guard let area, let seen else { return nil }
+        // What the program lays over the first row and the last is none of the text.
+        let inner = area.count > 3 ? area.dropFirst().dropLast() : area
+        var known = [UInt64: [Int]]()
+        for n in seen { if let words = rows[n]?.row.words, words != 0 { known[words, default: []].append(n) } }
+        var votes = [Int: Int]()
+        for row in inner { for n in known[grid[row].row.words] ?? [] { votes[row - n, default: 0] += 1 } }
+        var best: (place: Int, score: Int)?
+        var isOne = true
+        for (place, count) in votes where count >= 4 && count * 3 >= best?.score ?? 0 {
+            var (hits, misses, both, words) = (0, 0, 0, Set<UInt64>())
+            for row in inner {
+                guard seen.contains(row - place), let there = rows[row - place]?.row.words else { continue }
+                both += 1
+                if there != grid[row].row.words {
+                    misses += 1
+                } else if there != 0 {
+                    hits += 1
+                    words.insert(there)
+                }
+            }
+            let score = hits * 3 - misses * 6
+            guard both * 3 >= inner.count, words.count >= 3, misses * 4 <= hits, score >= best?.score ?? 1 else { continue }
+            isOne = score != best?.score
+            best = (place, score)
+        }
+        return isOne ? best?.place : nil
+    }
+
+    /// The program came back over what it had leapt: its rows meet those that were
+    /// seen, and all follow each other.
+    private mutating func meet() {
+        guard let far = isle?.rows, let there = found(in: grid) else { return }
+        let shift = place - there
+        for n in far { if let row = rows.removeValue(forKey: n) { rows[n + shift] = row } }
+        isle = nil
+        place = there
+        seen = seen.map { min($0.lowerBound, far.lowerBound + shift)...max($0.upperBound, far.upperBound + shift) }
+        lay()
+    }
+
+    /// The text goes on from what the program shows now, which stands at `there`:
+    /// it does not come back to the rows seen before, or this is another page.
+    mutating func alight(at there: Int) {
+        if let far = isle?.rows {
+            rows = rows.filter { far.contains($0.key) }
+            (isle, seen, oldest) = (nil, far, far.lowerBound)
+            been = place...place
+        }
+        let shift = place - there
+        been = (been.lowerBound - shift)...(been.upperBound - shift)
+        rows = Dictionary(uniqueKeysWithValues: rows.map { ($0.key + shift, $0.value) })
+        seen = seen.map { ($0.lowerBound + shift)...($0.upperBound + shift) }
+        oldest = oldest.map { $0 + shift }
+        place = there
     }
 
     /// Only the rows of the text from `first` to `last`, and those of the grid,
     /// are still needed.
     mutating func keep(_ first: Int, _ last: Int) {
-        guard let band, let seen else { return }
+        guard isle == nil, let band, let seen else { return }
         let low = max(seen.lowerBound, min(first, band.lowerBound - place))
         let high = min(seen.upperBound, max(last, band.upperBound - 1 - place))
-        guard low <= high, low > seen.lowerBound || high < seen.upperBound else { return }
+        // Not one by one, with every frame.
+        guard low <= high, max(low - seen.lowerBound, seen.upperBound - high) > band.count else { return }
         rows = rows.filter { low <= $0.key && $0.key <= high }
         self.seen = low...high
-        sure = sure.map { max($0.lowerBound, low)...min($0.upperBound, high) }
+        been = max(been.lowerBound, band.upperBound - 1 - high)...min(been.upperBound, band.lowerBound - low)
     }
+
+    /// It is not on the side where it was looked for: the program leapt the other way, or
+    /// over all that was seen as it came back.
+    mutating func turnRound() { isle = isle.map { Isle(rows: $0.rows, way: -$0.way) } }
 
     /// Where the text is, after it moved: wherever it was seen to, less the rows
     /// at its ends that did not though the text beside them did.
@@ -368,13 +580,18 @@ struct ReelText<Ink> {
         let covered = area.count > 3
         band = (area.lowerBound + (covered && over.first ? 1 : 0))..<(area.upperBound - (covered && over.last ? 1 : 0))
         guard let band else { return }
+        if leaps, over.first, over.last, !unsure { (lid, foot) = (grid[area.lowerBound], grid[area.upperBound - 1]) }
         for row in band { rows[row - place] = grid[row] }
         let now = (band.lowerBound - place)...(band.upperBound - 1 - place)
-        func with(_ known: ClosedRange<Int>) -> ClosedRange<Int> {
-            min(known.lowerBound, now.lowerBound)...max(known.upperBound, now.upperBound)
+        func with(_ known: ClosedRange<Int>?) -> ClosedRange<Int> {
+            min(known?.lowerBound ?? now.lowerBound, now.lowerBound)...max(known?.upperBound ?? now.upperBound, now.upperBound)
         }
-        seen = seen.map(with) ?? now
-        sure = sure.map(with)
+        if let isle {
+            self.isle = Isle(rows: with(isle.rows), way: isle.way)
+        } else {
+            seen = with(seen)
+            oldest = min(oldest ?? now.lowerBound, now.lowerBound)
+        }
     }
 }
 
@@ -400,15 +617,13 @@ struct Owed {
 }
 
 /// Where the text is shown, in rows: more where it has gone down. It is under
-/// the finger, coasts after it, gives way at its ends and comes to rest on a
-/// whole row, by the numbers of every other list on iOS. It never waits for the
-/// program: where rows are still on their way, it runs a little past them.
+/// the finger, coasts after it by the numbers of every other list on iOS, and
+/// comes to rest on a whole row. It shows no place that it does not know: where
+/// rows are still on their way it stands and goes after them as they come, and
+/// where the text ends it stands. So it never goes back by itself.
 struct ReelMotion {
     /// 0.998 of the speed is left after each millisecond.
     static let decay: CGFloat = 2.002
-    /// How many rows the text runs past those that have arrived, at most. Of a
-    /// few rows only a part of one.
-    static let grace: CGFloat = 3
     /// A flick takes it no further than so many times what is seen of it: where a
     /// question leaves a few rows, a short one would run to the very top.
     static let far: CGFloat = 5
@@ -421,8 +636,6 @@ struct ReelMotion {
         var view: CGFloat
         var first = false
         var last = false
-        /// It is not known yet which rows move.
-        var fast = false
     }
 
     enum Phase: Equatable { case held, coasting, landing, bouncing }
@@ -455,15 +668,7 @@ struct ReelMotion {
     func rests(within rows: CGFloat) -> Bool { phase != .held && abs(goal - place) <= rows }
 
     private func shown(_ at: CGFloat, _ ends: Ends) -> CGFloat {
-        func past(_ over: CGFloat, _ end: Bool) -> CGFloat {
-            guard !ends.fast, ends.view > 0 else { return 0 }
-            if end { return ends.view * (1 - 1 / (over * 0.55 / ends.view + 1)) }
-            let grace = min(Self.grace, ends.view / 8)
-            return grace * -expm1(-over / grace)
-        }
-        if at > ends.older { return ends.older + past(at - ends.older, ends.first) }
-        if at < ends.newer { return ends.newer - past(ends.newer - at, ends.last) }
-        return at
+        max(ends.newer, min(ends.older, at))
     }
 
     /// Goes on from where the text is shown.
@@ -476,8 +681,8 @@ struct ReelMotion {
     /// The finger went on by so many rows.
     mutating func drag(_ rows: CGFloat) {
         guard rows != 0, rows.isFinite else { return }
-        if rows * heading < 0, wanted > ends.older && !ends.first || wanted < ends.newer && !ends.last {
-            // It turns round while the text waits: what it was ahead is let go.
+        if rows * heading < 0, wanted > ends.older || wanted < ends.newer {
+            // It turns round while the text stands: what it was ahead is let go.
             start(at: place)
         }
         heading = rows < 0 ? -1 : 1
@@ -601,12 +806,14 @@ struct ReelMotion {
             wanted += copysign(min(abs(left), abs(left) * -expm1(-16 * dt) + 0.5 * dt), left)
         }
         if phase == .bouncing {
-            // The spring of a list that ran into its end.
+            // It goes after an end that goes on, and never past it.
             let rate: CGFloat = 11
             let off = place - goal
             let push = speed + rate * off
-            place = goal + (off + push * dt) * exp(-rate * dt)
+            let next = goal + (off + push * dt) * exp(-rate * dt)
             speed = (push - rate * (off + push * dt)) * exp(-rate * dt)
+            place = (next - goal) * off > 0 ? next : goal
+            if place == goal { speed = 0 }
             (wanted, owed) = (place, Owed())
             if abs(place - goal) < 0.004, abs(speed) < 0.2 {
                 (place, wanted, speed) = (goal, goal, 0)
@@ -615,7 +822,15 @@ struct ReelMotion {
             return
         }
         _ = owed.pay(dt, least: 0.002)
-        place = shown(wanted, ends) - owed.way
+        let aim = shown(wanted, ends)
+        place = aim - owed.way
+        // And not to where no rows are known, as after a finger that turned round. Where
+        // they are gone it comes back the same way.
+        if place > ends.older && place > before || place < ends.newer && place < before {
+            place = place > before ? max(before, ends.older) : min(before, ends.newer)
+            owed = Owed()
+            owed.add(aim - place)
+        }
         speed = (place - before) / dt
     }
 }
@@ -627,12 +842,30 @@ struct ReelWheel {
     /// No more notches than these go at once.
     static let most = 16
 
+    /// Claude Code goes so many rows with one frame. Where it takes two for a way, it
+    /// leaps over a message above that it had only guessed the height of (2.1.358).
+    static let step: CGFloat = 4
+
+    /// How much goes at once.
+    enum Pace {
+        /// So few that they tell how far it goes for one.
+        case few
+        /// No more than what Claude Code goes with one frame.
+        case gentle
+        case even
+        /// As much as leaves rows to know.
+        case full
+    }
+
     /// Notches that left together. The program reads them in turn.
     private struct Packet {
         let time: TimeInterval
         let notches: Int
-        /// How far the program is to go for it.
+        /// How far the program is to go for it, and by how many gaits.
         var rows: CGFloat
+        let gaits: CGFloat
+        /// It left so long after the last that it cannot follow that closely.
+        let apart: Bool
         /// Since when it is waited for: the program had others to read before.
         var since: TimeInterval
         /// It had its time. An answer can come yet.
@@ -690,6 +923,11 @@ struct ReelWheel {
     /// When the text last went on, and when it did for notches.
     private var moved = -TimeInterval.infinity
     private var heeded = -TimeInterval.infinity
+    /// How many rows it went for them then.
+    private var stepped = 0
+    /// Since when it is asked to go on and does not, and how many times it was, each once
+    /// the one before had its time.
+    private var called: (since: TimeInterval, times: Int) = (0, 0)
     /// When the way to the computer let go of notches that it had held up: those
     /// sent now would follow them closely.
     private var held = -TimeInterval.infinity
@@ -697,10 +935,27 @@ struct ReelWheel {
     private var gone = 0
     /// When the last notches for older rows left, and those for newer ones.
     private var asks = (older: -TimeInterval.infinity, newer: -TimeInterval.infinity)
+    /// When each packet of the last few seconds left that can be read yet, and which way
+    /// it went.
+    private var left = [(time: TimeInterval, way: Int)]()
     private var unanswered = 0
     /// Notches sent, how far those go by themselves, and how many rows the program
     /// went for them, since it last stood still.
     private var tally: (notches: Int, gaits: CGFloat, rows: Int) = (0, 0, 0)
+    /// When the first of those left.
+    private var counted: TimeInterval = 0
+    /// Whether that tells how far it goes for one: not from where it leapt or began anew
+    /// until it stands still, as some of what it goes is for notches from before.
+    private var tells = true
+    var knows: Bool { tells }
+    /// Whether it was seen at all how far it goes for one.
+    private(set) var isProven = false
+    /// Whether a few notches alone told that, or one was asked to.
+    private var isExact = false
+    /// How often in a row it went further than that all the same.
+    private var beyond = 0
+    /// How often it went further than it was meant to.
+    private(set) var misled = 0
     /// What the last time that it stood still told, if that was less.
     private var less: (stride: CGFloat, even: Bool) = (0, false)
     /// Whether an answer was seen. Before one, a few notches could go a whole screen.
@@ -719,6 +974,7 @@ struct ReelWheel {
         wheel.forget()
         wheel.anew()
         wheel.stale = nil
+        (wheel.called, wheel.stepped) = ((0, 0), 0)
         wheel.sure = sure && known
         return wheel
     }
@@ -746,27 +1002,52 @@ struct ReelWheel {
     func asks(_ way: Int) -> Bool {
         rest * CGFloat(way) > 0 || sent.contains { $0.rows * CGFloat(way) > 0 }
     }
+    /// Which way the program went where it shows now what nobody saw yet, as far as
+    /// notches can tell: those that left a moment ago are still on their way. It can be
+    /// both after a turn: then it is to older rows (1), as those below were shown
+    /// before. nil if it went by itself.
+    func heeded(at now: TimeInterval) -> Int? {
+        let can = left.filter { now - $0.time >= least * 0.8 && now - $0.time < span }
+        return can.contains { $0.way > 0 } ? 1 : can.isEmpty ? nil : -1
+    }
     /// Nothing that was sent can still come, and the program stands. What the way
     /// to the computer brings together goes further than it was meant to.
     func settled(at now: TimeInterval) -> Bool {
         rest == 0 && sent.allSatisfy { $0.isLate && !isDue($0, now) } && now - heeded > min(0.3, max(0.02, pause * 1.5))
     }
     /// Whether an answer to one that had its time can still come.
-    private func isDue(_ packet: Packet, _ now: TimeInterval) -> Bool {
-        now - packet.time < max(0.4, patience * 2.5)
-    }
+    private func isDue(_ packet: Packet, _ now: TimeInterval) -> Bool { now - packet.time < span }
+    private var span: TimeInterval { max(0.4, patience * 2.5) }
     /// Notches that follow each other closely add up, on the way too, and those that
     /// the program reads in one go. What it has not read in time it would read with
     /// all that came since.
-    func rests(at now: TimeInterval) -> Bool {
+    ///
+    /// Claude Code is not waited for where it draws what it never showed: there it goes
+    /// a few rows at a time, however long the way to it is, and what it leaps over
+    /// because some came together is come back for.
+    func rests(at now: TimeInterval, pace: Pace = .even) -> Bool {
         if gain == .even { return now - last < 0.012 }
-        return now - last < 0.045 || now - held < 0.045 - least || sent.contains { $0.isLate ? isDue($0, now) : isSlow }
+        return now - last < 0.045 || now - held < 0.045 - least
+            || sent.contains { $0.isLate ? isDue($0, now) : isSlow && pace == .even }
     }
     /// It takes so long that what comes one after the other is read in one go.
     private var isSlow: Bool { pause > 0.03 || latency - least > 0.06 }
     /// How long after a frame that moved the text what the program lays over it can
     /// come: one that takes its time does so with its next frame.
     var moment: TimeInterval { isSlow ? patience : 0.1 }
+
+    /// The program leapt: how far it went for what it had read cannot be told. What
+    /// left since then is still on its way. Where it was to stay among rows that are
+    /// `known`, a notch goes further than was thought.
+    mutating func leapt(at now: TimeInterval, known: Bool = false) {
+        if known { (isProven, misled) = (false, misled + 1) }
+        let soon = now - least * 0.8
+        sent.removeAll { $0.time <= soon }
+        (rest, most, tally, unanswered, ended, began) = (0, 0, (0, 0, 0), 0, 0, nil)
+        tells = false
+        called.times = 0
+        (moved, heeded) = (now, now)
+    }
 
     /// How far the notch goes that follows so many closely.
     private func furthest(_ notch: Int, _ stride: CGFloat) -> CGFloat {
@@ -777,11 +1058,12 @@ struct ReelWheel {
     /// how far they do, and how it goes on from there. Of the `view` rows that show
     /// its text some have to stay, or it cannot be told how far it went.
     private func count(
-        _ need: CGFloat, view: CGFloat, at now: TimeInterval, exactly: Bool
+        _ need: CGFloat, view: CGFloat, at now: TimeInterval, exactly: Bool, pace: Pace
     ) -> (notches: Int, rows: CGFloat, gait: CGFloat, gaits: CGFloat) {
         let sign = need < 0 ? -1 : 1
         // One that takes its time gets more at once: it reads them in one go anyway.
-        let most = max(3, view * (isSlow ? 0.8 : 0.4))
+        let most =
+            pace == .few ? 2 : pace == .gentle ? Self.step : max(3, view * (pace == .full ? 2 : isSlow ? 0.8 : 0.4))
         let way = min(abs(need), max(sure ? most : min(most, 2), stride))
         // The way to the computer can bring what was sent of late together: then
         // it is one long run, and its longest frame must leave rows to know. Claude
@@ -789,7 +1071,14 @@ struct ReelWheel {
         // is more. Before the first answer it is not known how many rows the text has.
         var run = sent.reduce(0) { $1.rows * need > 0 && (!$1.isLate || isDue($1, now)) ? $0 + $1.notches : $0 }
         var worst = (0..<run).reduce(max(0, rest * CGFloat(sign))) { $0 + furthest($1, stride) }
-        let room = min(sure ? .infinity : 3, max(1, view - 4) / (grows && view >= 8 ? 0.75 : 1))
+        let leaves: CGFloat =
+            switch pace {
+            case .few: 3
+            case .full: .infinity
+            case .gentle where view >= 10: .infinity
+            default: max(1, view - 4) / (grows && view >= 8 ? 0.75 : 1)
+            }
+        let room = min(sure ? .infinity : 3, leaves)
         var gait = self.gait
         var gaits: CGFloat = 0
         var rows: CGFloat = 0
@@ -817,11 +1106,13 @@ struct ReelWheel {
 
     /// The notches to send now to have the program `need` rows further than those
     /// on their way bring it, more than none for older rows.
-    mutating func notches(for need: CGFloat, view: CGFloat, at now: TimeInterval, exactly: Bool) -> Int {
-        guard need != 0, !rests(at: now) else { return 0 }
+    mutating func notches(
+        for need: CGFloat, view: CGFloat, at now: TimeInterval, exactly: Bool, pace: Pace = .even
+    ) -> Int {
+        guard need != 0, !rests(at: now, pace: pace) else { return 0 }
         let sign = need < 0 ? -1 : 1
         guard ended != sign else { return 0 }
-        let (n, rows, gait, gaits) = count(need, view: view, at: now, exactly: exactly)
+        let (n, rows, gait, gaits) = count(need, view: view, at: now, exactly: exactly, pace: pace)
         guard n > 0 else { return 0 }
         send(n * sign, rows: rows * CGFloat(sign), gaits: gaits * CGFloat(sign), at: now)
         self.gait = gait
@@ -834,6 +1125,19 @@ struct ReelWheel {
         send(notches, rows: CGFloat(notches) * stride, gaits: CGFloat(notches), at: now)
     }
 
+    /// The program is not where it is to go, `need` rows on, and for each notch it goes
+    /// further than that, as far as was seen. One alone tells whether it does, where none
+    /// did yet.
+    mutating func tries(_ need: CGFloat, at now: TimeInterval) -> Int {
+        let sign = need < 0 ? -1 : 1
+        guard grows, !isExact, stride > 1, ended != sign else { return 0 }
+        isExact = true
+        let notches = (turned == sign ? 1 : 2) * sign
+        send(notches, rows: stride * CGFloat(sign), gaits: CGFloat(sign), at: now)
+        gait = 1
+        return notches
+    }
+
     private mutating func send(_ notches: Int, rows: CGFloat, gaits: CGFloat, at now: TimeInterval) {
         let sign = notches < 0 ? -1 : 1
         if sign != turned { (unanswered, tally) = (0, (0, 0, 0)) }
@@ -841,17 +1145,39 @@ struct ReelWheel {
         if !waits, began.map({ $0.way != sign || now - $0.time >= 2 }) ?? true {
             began = now - heeded > patience ? (now, sign) : nil
         }
-        sent.append(.init(time: now, notches: abs(notches), rows: rows, since: now))
+        if sent.allSatisfy(\.isLate) { called = (now, called.times + 1) }
+        let apart = now - last > 0.045 + latency - least
+        sent.append(.init(time: now, notches: abs(notches), rows: rows, gaits: abs(gaits), apart: apart, since: now))
+        if tally.notches == 0 { counted = now }
         tally.notches += notches
         tally.gaits += gaits
         (turned, last) = (sign, now)
+        left.removeAll { now - $0.time > 5 }
+        left.append((now, sign))
         if sign > 0 { asks.older = now } else { asks.newer = now }
     }
 
     /// How long ago the last notches left, for older rows (1) or newer ones (-1).
     func since(_ way: Int, _ now: TimeInterval) -> TimeInterval { now - (way > 0 ? asks.older : asks.newer) }
-    /// How long ago the program last went on for notches.
-    func stood(_ now: TimeInterval) -> TimeInterval { now - heeded }
+    /// How long the program has not gone on. Where the text of Claude Code went elsewhere
+    /// by itself, that is one it was called back from: it did not come only once it was
+    /// asked again.
+    func stood(_ now: TimeInterval) -> TimeInterval {
+        guard grows else { return now - heeded }
+        return called.times > 1 ? now - called.since : 0
+    }
+
+    /// Its text stood for a while: once it came to rest further down, Claude Code can have
+    /// it go some rows up by itself.
+    func quiet(at now: TimeInterval) -> Bool { !grows || now - moved > min(0.3, max(0.12, latency - least)) }
+
+    /// Whether notches can have had it go so many rows: some that it can have read, or
+    /// those before, of whose way each frame goes a part of what is left.
+    func heeds(_ rows: Int, at now: TimeInterval) -> Bool {
+        let way = CGFloat(rows)
+        return rest * way > 0 || sent.contains { $0.rows * way > 0 && $0.time <= now - least * 0.8 }
+            || stepped * rows > 0 && abs(rows) <= abs(stepped) && now - heeded <= max(0.05, pause * 3)
+    }
 
     /// The text went on by so many rows. Whether notches had it go: new output has
     /// it go to newer rows, where the program is not `known` to have more of them.
@@ -863,6 +1189,11 @@ struct ReelWheel {
         unanswered = 0
         (moved, gone) = (now, rows < 0 ? -1 : 1)
         ended = 0
+        // It reads them in turn: those the other way that left before the ones that it
+        // goes on for are done.
+        if let first = self.left.firstIndex(where: { $0.way == gone && now - $0.time >= least * 0.8 }) {
+            self.left.removeFirst(first)
+        }
         // An answer can take its time, and the program go further for the last
         // notches than was thought. But not so long after them, once none is left
         // that it could still answer.
@@ -878,10 +1209,19 @@ struct ReelWheel {
         // How far it was to go before this frame: from so many rows to so many.
         let whole = eases ? Self.eased(went) : went...went
         let before = max(0, rest * way)
-        time(rows, goesOn: before > 0 && went <= before + 1, at: now)
+        if grows, !heeds(rows, at: now) {
+            // No more comes of it.
+            (rest, most) = (0, 0)
+            return rows < 0
+        }
+        // What comes long after the last frame, and as late as an answer, is that answer.
+        let isAnswer = now - heeded > least && sent.contains(where: answered)
+        time(rows, goesOn: before > 0 && went <= before + 1 && !isAnswer, at: now)
         // It reads them in turn: what left before those that it goes on for is done,
         // and what left after them is still on its way, as long as they took.
         var told = before > 0 ? max(before, min(most, whole.lowerBound)) : 0
+        let open = sent.filter { !$0.isLate || isDue($0, now) }
+        let alone = open.count == 1 && open[0].apart && rest == 0 && answered(open[0]) ? open[0] : nil
         // What is long past its time never had an answer, or had one that was not
         // understood: this one is for those after it.
         while sent.count > 1, sent[0].isLate, !isDue(sent[0], now), answered(sent[1]) { sent.removeFirst() }
@@ -899,6 +1239,7 @@ struct ReelWheel {
         }
         if before > 0, run == 0 { odd = 0 }
         for n in sent.indices { (sent[n].isLate, sent[n].since) = (false, now) }
+        (called.times, stepped) = (0, rows)
         // Where answer after answer finds one that is older than they take, with
         // another behind it, that one was answered without being understood, or
         // never. The way to the computer only holds some up for a moment. A slow
@@ -917,16 +1258,34 @@ struct ReelWheel {
         most = whole.upperBound - went
         if !sure, gain != .grows, run > 0 {
             // The first answer tells how far it goes for one, before it stands still.
-            raise(to: (went / CGFloat(run)).rounded(.down))
+            goes(max(stride, (went / CGFloat(run)).rounded(.down)))
         }
-        if tally.notches * rows > 0 { tally.rows += rows }
-        if let pace { raise(to: pace) }
-        if gain != .grows, abs(tally.notches) == 1 {
+        if tally.notches * rows > 0, counted <= soon { tally.rows += rows }
+        if grows, tells, went < Self.step, let alone, let exact = each(alone, went) {
+            goes(exact)
+            (isExact, isProven, beyond) = (true, true, 0)
+        } else if let pace {
+            beyond = pace > stride && isExact ? beyond + 1 : beyond
+            if pace > stride, isExact, beyond < 2 {
+                // Its text went on by itself as well.
+                tells = false
+            } else {
+                goes(max(stride, pace))
+                isProven = true
+                // Answer after answer brings less than it should.
+                let waiting = sent.reduce(0) { $1.rows * left > 0 ? $0 + $1.gaits : $0 }
+                let due = abs(tally.gaits) - waiting - abs(rest) / stride
+                if grows, due >= 4, abs(CGFloat(tally.rows)) < due * stride * 0.6 {
+                    goes(min(stride, max(1, (abs(CGFloat(tally.rows)) / due).rounded())))
+                }
+            }
+        }
+        if tells, gain != .grows, abs(tally.notches) == 1 {
             // One notch alone tells how far it goes for one.
             stride = max(stride, abs(CGFloat(tally.rows)))
             rest = 0
         }
-        if gain == .unknown, went - told > spare + 0.5, abs(tally.notches) > 2 { gain = .grows }
+        if tells, gain == .unknown, went - told > spare + 0.5, abs(tally.notches) > 2 { gain = .grows }
         if !waits || abs(tally.rows) >= 3 { sure = true }
         return true
     }
@@ -952,12 +1311,19 @@ struct ReelWheel {
         heeded = now
     }
 
-    /// It goes further for a notch than was thought, and so for those on their way.
-    private mutating func raise(to each: CGFloat) {
-        guard each > stride else { return }
+    /// How far Claude Code goes for one notch if it `went` so few rows for that packet:
+    /// they are all of its way, as they come with one frame.
+    private func each(_ packet: Packet, _ went: CGFloat) -> CGFloat? {
+        let notches = packet.notches - (packet.gaits < CGFloat(packet.notches) ? 1 : 0)
+        return [1, 2, 3].first { each in (0..<notches).reduce(CGFloat(0)) { $0 + furthest($1, each) } == went }
+    }
+
+    /// It goes so far for a notch, other than was thought, and so for those on their way.
+    private mutating func goes(_ each: CGFloat) {
+        guard each != stride else { return }
         for n in sent.indices { sent[n].rows *= each / stride }
         if !eases { rest *= each / stride }
-        stride = each
+        (stride, isExact) = (each, false)
     }
 
     /// Notches that were not answered in time are not waited for any more. After
@@ -971,7 +1337,7 @@ struct ReelWheel {
         // The program goes all of a way in one go. Where it stands for a while, what
         // is left of it was reckoned wrong. One that goes a part with each frame takes
         // as long for the next as for an answer; how Claude Code goes on is known.
-        let still = isSlow ? max(0.5, pause * 6, eases ? 0 : patience) : max(0.1, pause * 4)
+        let still = isSlow ? min(1.5, max(0.5, pause * 6, eases ? 0 : patience)) : max(0.1, pause * 4)
         if rest != 0, now - heeded > (many == nil && seen(rest < 0 ? -1 : 1) ? max(still, long) : still) {
             rest = 0
             odd += 1
@@ -990,9 +1356,9 @@ struct ReelWheel {
             if unanswered >= many + (!grows && gone == -way ? 1 : 0) + (goesOn ? 3 : 0) { ended = way }
         }
         // An answer that can still come is for these notches, and none for the next.
-        if !waits, now - last > patience, tally.notches != 0, !sent.contains(where: { isDue($0, now) }) {
-            if ended == 0 { learn() }
-            tally = (0, 0, 0)
+        if !waits, now - last > patience, tally.notches != 0 || !tells, !sent.contains(where: { isDue($0, now) }) {
+            if tells, ended == 0 { learn() }
+            (tally, tells) = ((0, 0, 0), true)
         }
     }
 
@@ -1003,6 +1369,7 @@ struct ReelWheel {
         let (notches, gaits) = (abs(CGFloat(tally.notches)), abs(tally.gaits))
         let rows = abs(CGFloat(tally.rows))
         guard rows > 0 else { return }
+        beyond = 0
         if !grows, notches >= 4, rows > notches * stride * 1.25 {
             gain = .grows
         } else if !grows, gaits >= notches * 2, rows < notches * stride * 1.1 {
@@ -1020,7 +1387,9 @@ struct ReelWheel {
     /// it. Notches that it read in one go went further than they were meant to: it
     /// goes no further for one than all of them in one run tell.
     private var pace: CGFloat? {
-        guard gain == .grows, abs(tally.rows) >= 3 || abs(tally.gaits) >= 3, abs(tally.gaits) >= 1 else { return nil }
+        guard tells, gain == .grows, abs(tally.rows) >= 3 || abs(tally.gaits) >= 3, abs(tally.gaits) >= 1 else {
+            return nil
+        }
         let rows = abs(CGFloat(tally.rows))
         if rows < abs(tally.gaits) * stride * 0.6 { return max(1, (rows / abs(tally.gaits)).rounded()) }
         func most(_ stride: CGFloat) -> CGFloat {
@@ -1036,7 +1405,7 @@ struct ReelWheel {
     mutating func forget() {
         for n in sent.indices { sent[n].isLate = true }
         rest = 0
-        tally = (0, 0, 0)
+        (tally, tells) = ((0, 0, 0), false)
     }
 
     /// The program is seen to stand at that end of its text: what is on its way

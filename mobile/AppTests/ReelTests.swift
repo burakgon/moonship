@@ -87,11 +87,73 @@ struct ReelTests {
         #expect(RowTranslation.measure(one[1], words(["", "", "z", ""]), direction: 1, known: 0..<4) == nil)
     }
 
+    /// Twelve rows of a long text from there on, over a prompt.
+    private func page(_ top: Int, _ prompt: String = "prompt") -> [ReelText<Int>.Row] {
+        rows((0..<12).map { "row \($0 + top)" } + ["", prompt])
+    }
+
+    /// Claude Code leaps over what it had only guessed the height of. The rows seen
+    /// before stay where they are until those of the program meet them again.
+    @Test func aTextThatLeaptIsPutTogetherOnTheWayBack() {
+        for way in [1, -1] {
+            var text = ReelText(page(500))
+            #expect(text.take(page(500 - 2 * way), direction: way) == .moved(2 * way))
+            let (place, reach) = (text.place, text.reach)
+            // None of the rows is one of those seen: how far it went cannot be told.
+            #expect(text.take(page(500 - 80 * way), direction: way, leapt: way) == .leapt)
+            #expect(text.leapt == way && text.band == 0..<12)
+            // It goes on, and comes back a part of the way. Meanwhile it can leap again.
+            #expect(text.take(page(500 - 83 * way), direction: way) == .moved(3 * way))
+            #expect(text.take(page(500 - 70 * way), direction: -way, leapt: -way) == .leapt)
+            #expect(text.leapt == way)
+            var at = 70
+            while text.leapt != nil, at > 0 {
+                at -= 5
+                #expect(text.take(page(500 - at * way), direction: -way) == .moved(-5 * way))
+            }
+            // As soon as enough of them are seen both are one text.
+            #expect(at == 5, "\(at)")
+            #expect(text.place == place + (at - 2) * way)
+            #expect(text.reach.contains(reach.lowerBound) && text.reach.contains(reach.upperBound))
+            for row in (500 - 70)...(500 + 70) where text[row - 500] != nil {
+                #expect(text[row - 500]?.row.words == words(["row \(row)"])[0], "\(row)")
+            }
+        }
+        // It lands among the rows that were seen: nothing is to be looked for.
+        var text = ReelText(page(500))
+        for top in stride(from: 495, through: 450, by: -5) { _ = text.take(page(top), direction: 1) }
+        #expect(text.take(page(490), direction: -1, leapt: -1) == .moved(-40))
+        #expect(text.leapt == nil && text.place == 10 && text.reach == 0...50)
+        // Where it does not get back, the text goes on from what is there.
+        #expect(text.take(page(100), direction: 1, leapt: 1) == .leapt)
+        text.alight(at: 7)
+        #expect(text.leapt == nil && text.place == 7 && text.reach == 7...7)
+        #expect(text.take(page(98), direction: 1) == .moved(2))
+        #expect(text.reach == 7...9)
+    }
+
+    /// Rows that come again and again are no place that was seen.
+    @Test func aTextIsOnlyFoundAgainWhereItsRowsTellOnePlace() {
+        func table(_ top: Int) -> [ReelText<Int>.Row] {
+            rows((0..<12).map { ["──", "a", "──", "b"][($0 + top) % 4] } + ["", "prompt"])
+        }
+        var text = ReelText(page(500))
+        _ = text.take(page(498), direction: 1)
+        #expect(text.take(table(0), direction: 1, leapt: 1) == .leapt)
+        #expect(text.take(table(1), direction: 1) == .moved(-1) || text.leapt == 1)
+        #expect(text.leapt == 1)
+        // From there on its rows are looked for, and found by what they say.
+        #expect(text.take(page(490), direction: -1, leapt: -1) == .leapt)
+        #expect(text.take(page(493), direction: -1) == .moved(-3))
+        #expect(text.leapt == nil && text.place == 7)
+    }
+
     @Test func aTextThatTheRowsSeenDoNotLeadToBeginsAnew() {
-        var text = ReelText(rows((0..<12).map { "row \($0 + 20)" } + ["", "prompt"]))
-        #expect(text.take(rows((0..<12).map { "row \($0 + 18)" } + ["", "prompt"]), direction: 1) == .moved(2))
-        #expect(text.take(rows((0..<12).map { "other \($0)" } + ["", "prompt"]), direction: 1) == .torn)
-        #expect(text.band == 0..<12)
+        var text = ReelText(page(20))
+        #expect(text.take(page(18), direction: 1) == .moved(2))
+        // Another page, with another prompt.
+        #expect(text.take(rows((0..<12).map { "other \($0)" } + ["", "question"]), direction: 1) == .torn)
+        #expect(text.band == 0..<12 && text.leapt == nil)
         // The next drag knows the rows of this one as long as the grid says the same.
         let same = text.again(text.grid)
         #expect(same.place == text.place && same.reach == same.place...same.place)
@@ -180,11 +242,11 @@ struct ReelTests {
                     motion.step(
                         1 / rate, within: .init(older: sign > 0 ? far : 0, newer: sign > 0 ? 0 : -far, view: 30))
                     let now = (motion.place - place) * rate
-                    // It runs a little past the rows, never back, and no frame
-                    // leaps ahead of the one before.
+                    // It never runs past the rows, nor back, and no frame leaps
+                    // ahead of the one before.
                     #expect(now * sign >= -0.001)
                     #expect(abs(now - speed) / rate < 1)
-                    #expect(motion.place * sign <= far + ReelMotion.grace)
+                    #expect(motion.place * sign <= far + 0.001)
                     (place, speed) = (motion.place, now)
                 }
                 #expect(abs(place * sign - 10) < 0.05)
@@ -220,17 +282,33 @@ struct ReelTests {
         #expect(owed.way == 0 && abs(paid - 9) < 0.001)
     }
 
-    @Test func theTextGivesWayAtItsEndAndComesBack() {
-        var motion = ReelMotion(view: 30)
-        let ends = ReelMotion.Ends(older: 4, newer: 0, view: 30, first: true)
-        for _ in 0..<60 {
-            motion.drag(0.5)
+    /// It gives no way beyond its end, from where it would come back by itself. That is
+    /// what a program shows whose text goes on: rows that were seen, and gone again.
+    @Test func theTextStandsAtItsEnd() {
+        for isKnown in [true, false] {
+            var motion = ReelMotion(view: 30)
+            let ends = ReelMotion.Ends(older: 4, newer: 0, view: 30, first: isKnown)
+            var place: CGFloat = 0
+            func goes() {
+                motion.step(1.0 / 60, within: ends)
+                #expect(motion.place >= place && motion.place <= 4)
+                place = motion.place
+            }
+            for _ in 0..<60 {
+                motion.drag(0.5)
+                goes()
+            }
+            #expect(place > 3.9)
+            // A finger that turns round there takes it along at once.
+            motion.drag(-0.5)
             motion.step(1.0 / 60, within: ends)
+            #expect(abs(motion.place - place + 0.5) < 0.1)
+            place = motion.place
+            motion.release(40, at: 1, least: 7)
+            for _ in 0..<90 { goes() }
+            #expect(place == 4)
+            #expect(motion.rests(within: 0.001) == isKnown)
         }
-        #expect(motion.place > 8 && motion.place < 20)
-        motion.release(40, at: 1, least: 7)
-        for _ in 0..<90 { motion.step(1.0 / 60, within: ends) }
-        #expect(motion.place == 4 && motion.rests(within: 0.001))
     }
 
     /// A flick that ran into what looked as the end goes on once there are more rows,
@@ -245,8 +323,11 @@ struct ReelTests {
             var motion = ReelMotion(view: 30)
             motion.release(sign * 80, at: 1, least: 7)
             #expect(motion.goal == sign * 40)
-            for _ in 0..<frames { motion.step(1.0 / 60, within: ends(9, true)) }
-            #expect(motion.phase == (frames > 200 ? .landing : .bouncing) && motion.goal == sign * 9)
+            for _ in 0..<frames {
+                motion.step(1.0 / 60, within: ends(9, true))
+                #expect(motion.place * sign <= 9)
+            }
+            #expect([.landing, .bouncing].contains(motion.phase) && motion.goal == sign * 9)
             var place = motion.place * sign
             for _ in 0..<240 {
                 motion.step(1.0 / 60, within: ends(200, false))
@@ -257,8 +338,8 @@ struct ReelTests {
         }
     }
 
-    /// A finger far beyond an end that is known flings the text away from there, as
-    /// any other list. One whose flick does not reach back to that end only lets go.
+    /// A finger far beyond an end that is known flings the text away from there. One
+    /// whose flick does not reach back to that end only lets go.
     @Test(arguments: [1, -1] as [CGFloat]) func aFlickLeadsAwayFromFarBeyondAKnownEnd(sign: CGFloat) {
         let ends =
             sign > 0
@@ -272,7 +353,7 @@ struct ReelTests {
                 motion.step(1.0 / 60, within: ends)
             }
             var place = motion.place * sign
-            #expect(place < -5)
+            #expect(place == 0)
             motion.release(sign * speed, at: 1, least: 7)
             for _ in 0..<240 {
                 motion.step(1.0 / 60, within: ends)
@@ -308,6 +389,43 @@ struct ReelTests {
     }
 
     // MARK: The wheel
+
+    /// Above what it ever drew Claude Code leaps where it is to go further than with one
+    /// frame. Where all is known, or nothing has to be, it goes as fast as it can.
+    @Test func claudeCodeGoesGentlyWhereItNeverWas() {
+        func sent(_ pace: ReelWheel.Pace) -> (rows: CGFloat, packets: Int) {
+            var wheel = ReelWheel(grows: true)
+            _ = wheel.notches(for: 1, view: 30, at: 1, exactly: false)
+            #expect(wheel.went(1, at: 1.02, known: true))
+            var (rows, packets) = (CGFloat(0), 0)
+            for tick in 0..<30 {
+                let time = 1.1 + Double(tick) / 60
+                let before = wheel.ahead
+                guard wheel.notches(for: 200, view: 30, at: time, exactly: false, pace: pace) > 0
+                else { continue }
+                (rows, packets) = (max(rows, wheel.ahead - before), packets + 1)
+            }
+            return (rows, packets)
+        }
+        #expect(sent(.gentle).rows <= ReelWheel.step)
+        // It does not wait for an answer to go on: over a long way none would come in time.
+        #expect(sent(.gentle).packets >= 9)
+        #expect(sent(.full).rows > 30 && sent(.full).packets >= 9)
+    }
+
+    /// Notches that left a moment ago are no reason for what the program shows now.
+    @Test func aLeapBelongsToTheNotchesThatCanBeAnswered() {
+        var wheel = ReelWheel(grows: true)
+        wheel.allow(0.2)
+        #expect(wheel.heeded(at: 1) == nil)
+        #expect(wheel.notches(for: 4, view: 30, at: 1, exactly: false, pace: .gentle) > 0)
+        #expect(wheel.heeded(at: 1.1) == nil && wheel.heeded(at: 1.21) == 1)
+        #expect(wheel.notches(for: -9, view: 30, at: 1.3, exactly: false) < 0)
+        #expect(wheel.heeded(at: 1.35) == 1)
+        // The last one up can come late, too. Once it cannot, it went down.
+        #expect(wheel.heeded(at: 1.6) == 1 && wheel.heeded(at: 1.99) == -1)
+        #expect(wheel.heeded(at: 9) == nil)
+    }
 
     @Test func claudeCodeGetsItsNotchesApartAndOneMoreAfterATurn() {
         var wheel = ReelWheel(grows: true)
