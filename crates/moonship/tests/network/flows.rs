@@ -536,6 +536,132 @@ fn a_program_in_a_terminal_here_speaks_for_no_phone() {
     assert!(computer(&phone.says(""), "studio").contains(r#""yours":false"#));
 }
 
+/// What a program in a Terminal here runs: its words and how it ended, once it
+/// has.
+struct Asks(PathBuf);
+
+impl Asks {
+    /// `moonship` with these words of a shell's.
+    fn of(here: &Client, words: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let out = here.0.join(format!("asks-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+        let (bin, file) = (env!("CARGO_BIN_EXE_moonship"), out.display());
+        here.ok(&["open", "--", "sh", "-c", &format!("'{bin}' {words} > '{file}.now' 2>&1; echo \"exit $?\" >> '{file}.now'; mv '{file}.now' '{file}'; sleep 300")]);
+        Self(out)
+    }
+
+    fn ends(&self) -> String {
+        written(&self.0)
+    }
+
+    fn waits(&self) -> bool {
+        !self.0.exists()
+    }
+}
+
+/// The question that a phone shows, waited for: its number, and all of it.
+#[track_caller]
+fn question(phone: &Phone) -> (u64, String) {
+    let mut told = String::new();
+    until(|| {
+        told = phone.says("");
+        !told.contains(r#""asks":[]"#)
+    });
+    let (_, asks) = told.split_once(r#""asks":["#).unwrap();
+    let ask = asks.split_once("]}").map_or(asks, |(ask, _)| ask).to_owned();
+    (revision(&ask, "id"), ask)
+}
+
+#[test]
+fn what_an_agent_wants_connected_happens_once_a_person_allows_it_on_any_phone() {
+    let pair = pair();
+    let kept = untouched(&pair.here);
+    let (phone, second) = (Phone::ssh(&pair.here, PHONE), Phone::ssh(&pair.here, SECOND));
+    phone.says("");
+    // The second of its model is the one that came later, by the second.
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    second.says("");
+    let yours = |phone: &Phone| computer(&phone.says(""), "studio").contains(r#""yours":true"#);
+
+    // Each phone that is here shows it, and knows whether it is the one.
+    let asks = Asks::of(&pair.here, "network connect 'iPhone 17 Pro' studio");
+    let (id, ask) = question(&phone);
+    assert!(ask.contains(r#""phone":"iPhone 17 Pro","you":true,"adds":["studio"],"leaves":[],"all":false"#), "{ask}");
+    assert!(ask.contains(r#""by":"A program""#), "{ask}");
+    let (same, ask) = question(&second);
+    assert!(same == id && ask.contains(r#""phone":"iPhone 17 Pro","you":false"#), "{ask}");
+    assert!(asks.waits() && !yours(&phone), "nothing happens by a question");
+    // The same command again, as after one that was cut short, is the same
+    // question.
+    let again = Asks::of(&pair.here, "network connect 'iPhone 17 Pro' studio --wait 0");
+    let waits = again.ends();
+    assert!(waits.contains("Nobody has answered yet.") && waits.ends_with("exit 1\n"), "{waits}");
+    assert_eq!(question(&phone).0, id);
+
+    // The first answer counts, whichever phone it is given on.
+    let answered = second.says(&format!(r#"{{"answer":{id},"yes":true}}"#));
+    assert!(answered.contains(r#""asks":[],"failed":[]"#), "{answered}");
+    assert_eq!(asks.ends(), "iPhone 17 Pro has studio now.\nexit 0\n");
+    assert!(yours(&phone) && !yours(&second));
+    let late = phone.says(&format!(r#"{{"answer":{id},"yes":false}}"#));
+    assert!(late.contains(r#""failed":[{"what":"answer","computer":"","why":"Nobody waits for this answer any more."}]"#) && yours(&phone), "{late}");
+    assert_eq!(Asks::of(&pair.here, "network connect 'iPhone 17 Pro' studio").ends(), "iPhone 17 Pro has studio already.\nexit 0\n");
+
+    // A No holds, and is not got round by asking for more.
+    let asks = Asks::of(&pair.here, "network connect 'iPhone 17 Pro 2' --all");
+    let (id, ask) = question(&second);
+    assert!(ask.contains(r#""you":true,"adds":["studio"],"leaves":[],"all":true"#), "{ask}");
+    assert!(!yours(&second));
+    second.says(&format!(r#"{{"answer":{id},"yes":false}}"#));
+    let no = asks.ends();
+    assert!(no.contains("A person said no.") && no.ends_with("exit 1\n") && !yours(&second), "{no}");
+    let no = Asks::of(&pair.here, "network connect 'iPhone 17 Pro 2' studio").ends();
+    assert!(no.contains("A person said no to this.") && no.ends_with("exit 1\n"), "{no}");
+    assert!(second.says("").contains(r#""asks":[]"#));
+
+    // What only a person does, and one who does it at a shell.
+    let refused = Asks::of(&pair.here, "network rename 'iPhone 17 Pro' Mine").ends();
+    assert!(refused.contains("give a phone another name") && refused.ends_with("exit 1\n"), "{refused}");
+    let person = |args: &[&str]| pair.run(&[&["network"], args].concat());
+    assert_eq!(person(&["disconnect", "iPhone 17 Pro", "studio"]), "iPhone 17 Pro no longer has studio.\n");
+    assert!(!yours(&phone));
+    assert_eq!(person(&["rename", "iPhone 17 Pro 2", "Alex\u{2019}s", "phone"]), "iPhone 17 Pro 2 is called Alex\u{2019}s phone now.\n");
+    let list = person(&[]);
+    assert!(list.contains("\nPhones\n") && list.contains("Alex\u{2019}s phone") && list.contains("studio"), "{list}");
+    assert_eq!(untouched(&pair.here), kept);
+}
+
+/// The same by the tools that an agent's own program calls.
+#[test]
+fn an_agents_tools_tell_of_the_network_and_ask_the_person_too() {
+    let pair = pair();
+    let phone = Phone::ssh(&pair.here, PHONE);
+    phone.says("");
+    let call = |name: &str, with: &str| format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"moonship_{name}","arguments":{with}}}}}"#);
+    let start = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}"#;
+    let runs = |lines: &[&str]| {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let file = pair.here.0.join(format!("calls-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+        let begun = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        std::fs::write(&file, format!("{start}\n{begun}\n{}\n", lines.join("\n"))).unwrap();
+        Asks::of(&pair.here, &format!("mcp --stdio < '{}'", file.display()))
+    };
+    let told = runs(&[r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#, &call("network", "{}")]).ends();
+    for tool in ["moonship_network", "moonship_network_connect", "moonship_network_disconnect"] {
+        assert!(told.contains(&format!(r#""name":"{tool}""#)), "{tool}: {told}");
+    }
+    assert!(told.contains("iPhone 17 Pro") && told.contains("studio"), "{told}");
+    let asks = runs(&[&call("network_connect", r#"{"phone":"iPhone","computers":"studio"}"#)]);
+    let (id, _) = question(&phone);
+    assert!(asks.waits());
+    phone.says(&format!(r#"{{"answer":{id},"yes":true}}"#));
+    let done = asks.ends();
+    assert!(done.contains(r#""status":"done","message":"iPhone 17 Pro has studio now.""#) || done.contains(r#""message":"iPhone 17 Pro has studio now.","status":"done""#), "{done}");
+    let neither = runs(&[&call("network_disconnect", r#"{"phone":"iPhone"}"#)]).ends();
+    assert!(neither.contains("Name the computers, or say all."), "{neither}");
+    assert!(computer(&phone.says(""), "studio").contains(r#""yours":true"#));
+}
+
 /// The number by which a phone sees that something changed stands in the list
 /// that every phone has read again when it changes, and only where a phone
 /// can ask more.

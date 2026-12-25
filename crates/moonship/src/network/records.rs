@@ -177,10 +177,12 @@ impl Record {
     }
 
     /// Takes these from it: one that had all keeps the others of `saved`,
-    /// and gets none by itself that is added later. Where nobody had decided
+    /// and gets none by itself that is added later. Where none of these is
+    /// here it had none of them, and keeps all. Where nobody had decided
     /// which it has, it is decided by this: none.
     pub fn loses(&mut self, names: &[String], saved: &[String]) {
         let had = match &self.computers {
+            Some(Which::All) if !names.iter().any(|name| saved.contains(name)) => return,
             Some(Which::All) => saved.to_vec(),
             Some(Which::These(kept)) => kept.clone(),
             None => Vec::new(),
@@ -646,6 +648,9 @@ mod tests {
         phone.gets(&saved(&["studio"]));
         assert_eq!(phone.computers, Some(Which::All));
         assert!(phone.may("one that is added tomorrow"));
+        // One that is gone from here was none of them.
+        phone.loses(&saved(&["gone"]), &saved(&["studio", "pc", "attic"]));
+        assert_eq!(phone.computers, Some(Which::All));
         // Without one of them it has the others, and no longer all.
         phone.loses(&saved(&["pc"]), &saved(&["studio", "pc", "attic"]));
         assert_eq!(phone.computers, these(&["studio", "attic"]));

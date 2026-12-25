@@ -8,8 +8,9 @@
 //! a person's answer to an agent's question passed on. What it may do is in
 //! its record alone (`records`), never in what it says.
 
+use super::asks::{self, Question};
 use super::connection::Connection;
-use super::message::{self, Answer, Failed, Here, Phone, Reached, State, Told, Want, Which, You};
+use super::message::{self, Answer, Asked, Failed, Here, Phone, Reached, State, Told, Want, Which, You};
 use super::records::{self, Kept, Record, of_pin};
 use super::{changing, direct, me, phones, revision};
 use crate::bridge::known::{self, Known, Link};
@@ -93,17 +94,24 @@ fn answer(told: &Told, connection: Option<&Connection>) -> Result<(Answer, Optio
     if let (Some(connection), Heard::Known(_)) = (connection, &heard.phone) {
         connection.is(&told.phone.id);
     }
-    for (_ask, _yes) in heard.answers.drain(..) {
-        heard.failed.push(Failed { what: "answer", computer: String::new(), why: "Nobody waits for this answer any more.".into() });
+    for (ask, yes) in heard.answers.drain(..) {
+        if let Err(why) = asks::answer(ask, yes, super::allowed) {
+            heard.failed.push(Failed { what: "answer", computer: String::new(), why });
+        }
     }
     // The number first: what changes from here on makes it another one, and
     // the phone asks again.
     let revision = revision::now();
+    let phones = phones::all().all;
     let (record, you) = match heard.phone {
         Heard::Removed => (None, None),
         Heard::Known(record) => {
-            let name = phones::all().all.into_iter().find(|phone| phone.record.id == record.id).map(|phone| phone.name);
-            let you = You { name: name.unwrap_or_else(|| records::called(std::slice::from_ref(&record)).remove(0)), all: record.computers == Some(Which::All) };
+            // As it is by now: what it has just allowed may be about itself.
+            let (name, record) = match phones.iter().find(|phone| phone.record.id == record.id) {
+                Some(phone) => (phone.name.clone(), phone.record.clone()),
+                None => (records::called(std::slice::from_ref(&record)).remove(0), record),
+            };
+            let you = You { name, all: record.computers == Some(Which::All) };
             (Some(record), Some(you))
         }
         Heard::Unread(record) => {
@@ -111,13 +119,29 @@ fn answer(told: &Told, connection: Option<&Connection>) -> Result<(Answer, Optio
             (Some(record), Some(you))
         }
     };
-    let computers = match &record {
-        Some(record) => known::all()?.iter().map(|computer| reached(computer, record, &here)).collect(),
-        None => Vec::new(),
+    let (computers, asks) = match &record {
+        Some(record) => {
+            let computers = known::all()?;
+            (computers.iter().map(|computer| reached(computer, record, &here)).collect(), asked(asks::waiting(), &record.id, &phones, &computers))
+        }
+        None => (Vec::new(), Vec::new()),
     };
     let (system, kind) = me::about();
     let here = Here { id: me::id()?, name: here, kind, system: system.into(), moonship: crate::update::Version::current().to_string() };
-    Ok((Answer { revision, here, you, computers, asks: Vec::new(), failed: heard.failed }, heard.goes))
+    Ok((Answer { revision, here, you, computers, asks, failed: heard.failed }, heard.goes))
+}
+
+/// What agents ask a person for, as the phone with this id is told: it shows
+/// each question, also one about another phone.
+fn asked(waiting: Vec<Question>, id: &str, phones: &[phones::Phone], computers: &[Known]) -> Vec<Asked> {
+    let phone = |id: &str| phones.iter().find(|phone| phone.record.id == id);
+    let there = |name: &str| computers.iter().any(|computer| computer.name == name);
+    let still = waiting.into_iter().filter_map(|question| question.still(|id| phone(id).is_some(), there));
+    still
+        .filter_map(|Question { id: ask, by, project, wish, .. }| {
+            Some(Asked { id: ask, by, project, phone: phone(&wish.phone)?.name.clone(), you: wish.phone == id, adds: wish.adds, leaves: wish.leaves, all: wish.all })
+        })
+        .collect()
 }
 
 /// A saved computer as this phone is told of it.

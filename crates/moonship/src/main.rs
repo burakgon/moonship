@@ -351,7 +351,7 @@ fn bundled()->bool{update::running_bundle().is_some()}
 /// lines there, and for `assign` those of `ask`, whose options it takes. None
 /// for what is no command, or answers for itself.
 fn help_of(words: &[&str]) -> Option<String> {
-    const OWN: [&str; 9] = ["agent", "bridge", "browser", "hear", "help", "mcp", "projects", "review", "tasks"];
+    const OWN: [&str; 10] = ["agent", "bridge", "browser", "hear", "help", "mcp", "network", "projects", "review", "tasks"];
     if !matches!(words.len(), 1 | 2) || OWN.contains(&words[0]) {
         return None;
     }
@@ -408,6 +408,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship projects help            create, share and delete workspaces
        moonship tasks list               scheduled tasks on this computer as JSON
        moonship tasks help               schedule words for an agent, run and pause them
+       moonship network [--json]         computers and phones, and what is connected
+       moonship network help             connect a phone with other computers of here
        moonship review [changes|patch|revisions|worktrees] [--json]
                                          inspect this Terminal’s Git project
        moonship capabilities [topic] [--json]

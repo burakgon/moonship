@@ -287,13 +287,17 @@ impl Snapshot {
         let own = self.context.as_ref().is_some_and(|c| c.terminal != 0);
         let managed = own && !self.context.as_ref().is_some_and(Context::interactive);
         match topic {
-            "setup" | "connections" if remote => (
+            "setup" | "connections" | "network" if remote => (
                 "local-only",
                 "Open a Terminal on that computer to inspect that installation.",
             ),
             "setup" | "connections" => (
                 "available",
                 "Inspect first. Change settings or connect a computer only with authorization.",
+            ),
+            "network" => (
+                "available",
+                "Look freely. A person allows what you connect or disconnect, and it happens only then.",
             ),
             "review" if self.review && own && !remote => (
                 "available",
@@ -505,6 +509,19 @@ pub const TOPICS: &[Topic] = &[
         detail: "Never fall back to a different computer. Remote agent commands require the known --parent on that computer.",
     },
     Topic {
+        key: "network",
+        description: "See the computers and phones, and what a phone reaches through this computer",
+        commands: &[
+            "network",
+            "network --json",
+            "network connect PHONE COMPUTER",
+            "network connect PHONE --all",
+            "network disconnect PHONE COMPUTER",
+            "network help",
+        ],
+        detail: "Change it only when the user asks. PHONE is its name or a part that only one has. A person allows each change in Moonship's window or on a phone, so tell them to look there. The command waits 100 seconds, and the same command again goes on waiting for the same answer. After a No do not ask again unless the user wants it. Only a person names or removes a phone, or connects a new one.",
+    },
+    Topic {
         key: "review",
         description: "Inspect changed files, diffs, branches, commits and Git worktrees",
         commands: &[
@@ -590,7 +607,7 @@ impl Snapshot {
             return Vec::new();
         }
         if self.destination.is_some()
-            && matches!(t.key, "signals" | "browser" | "setup" | "connections")
+            && matches!(t.key, "signals" | "browser" | "setup" | "connections" | "network")
         {
             return Vec::new();
         }

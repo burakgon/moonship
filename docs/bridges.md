@@ -264,6 +264,11 @@ this one is connected with. Press **Connect All** on the map, or **Add All** on
 the phone; or tick only those it should have. With all of them it also has the
 one that you add next year. You type nothing: no address, no password, no code.
 
+An agent can do it when you ask for it: “connect my iPhone with studio”. It
+asks you first, in this window and on every phone that is here, and nothing
+changes until you press **Allow**. At a shell, `moonship network` lists what is
+connected with what, and `moonship network help` says how to change it.
+
 Terminals, agents, files and pages of web servers are there as if the phone had
 reached that computer by itself, whatever Moonship is on it. Only screens are
 not: a phone sees those of a Mac that it is connected with itself.

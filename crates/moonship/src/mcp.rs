@@ -1,6 +1,7 @@
 //! A local MCP endpoint. It never listens on a port, launches Moonship,
 //! or asks for credentials. A client inherits the scope of its real PTY.
 //! The per-request version and the legacy handshake share one tool set.
+mod network;
 mod pages;
 mod project;
 mod schema;

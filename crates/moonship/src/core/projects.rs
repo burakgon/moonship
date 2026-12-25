@@ -149,6 +149,8 @@ impl Core {
             }
             ["list-changed"] => {
                 self.projects.changed();
+                // It may be that an agent asks a person for something.
+                crate::network::asks::keeps_time();
                 Ok(Reply::Text { text: String::new() })
             }
             ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {

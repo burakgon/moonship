@@ -205,6 +205,8 @@ The user uses them too.
 
 Use a Bridge only when the user asks to work on that computer. Run `moonship bridge list` and check its name and address. Prefix each remote Terminal command with `moonship --on NAME`, including `layout`, `open`, `read`, `write`, and `wait`. Terminal numbers are local to a computer. Never substitute a local command if the Bridge is unavailable. After a lost connection, read the screen before considering another write. The first write may already have reached its program. Disconnecting a Bridge leaves the programs on the host running. Browser controls are local to an App.
 
+A phone reaches the computers of this one through it: `moonship network` lists both. When the user asks for it, connect them with `moonship network connect PHONE COMPUTER`, and tell the user to allow it in Moonship's window or on a phone.
+
 ## Open a link or test a web app
 
 Inside a Moonship Terminal, prefer the built-in Chromium browser for

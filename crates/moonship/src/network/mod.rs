@@ -9,12 +9,16 @@
 //!   Direct lets in; `phones`: the two together.
 //! - `connection`: which phone a process here works for.
 //! - `joining`: connecting a new one with this Mac.
+//! - `command`: `moonship network`, for a person and for an agent; `asks`:
+//!   what a person is asked to allow an agent.
 //! - `me`: what this computer is.
 //! - `revision`: the number by which a phone sees that something changed.
 //!
 //! The other computers are `bridge::known`, and the way of a phone to one of
 //! them is `bridge::through`.
 
+pub mod asks;
+pub mod command;
 pub mod connection;
 pub mod direct;
 pub mod joining;
@@ -26,6 +30,7 @@ pub mod picture;
 pub mod records;
 pub mod revision;
 
+use asks::{Question, Wish};
 use crate::bridge::{
     self,
     known::{self, Known, Link},
@@ -33,14 +38,17 @@ use crate::bridge::{
 };
 use message::Which;
 use phones::Phone;
-use picture::{Device, How, Id, Kind, Line, Picture, Stands};
+use picture::{Ask, Device, How, Id, Kind, Line, Picture, Stands};
 use records::{Kept, Record, Records, of_pin};
 
 /// `moonship network …`.
 pub fn run(args: &[&str]) -> Result<(), String> {
+    if bridge::selected().is_some() {
+        return Err("Each computer keeps its own phones: run moonship network in a Terminal there.".into());
+    }
     match args {
         ["phone"] => phone::run(),
-        _ => Err("moonship network phone is what a phone says here.".into()),
+        _ => command::run(args),
     }
 }
 
@@ -95,7 +103,28 @@ pub fn picture() -> Picture {
         }
     }
     lines.extend(phones.garbled.iter().map(|id| Line { ends: [Id::Phone(id.clone()), Id::Here], how: How::Idle }));
-    Picture { revision, devices, lines, asks: Vec::new(), unread }
+    let mut picture = Picture { revision, devices, lines, asks: Vec::new(), unread };
+    for question in asks::waiting() {
+        asks_for(&mut picture, question);
+    }
+    picture
+}
+
+/// Puts what an agent asks for into the picture: a line for each computer
+/// that the phone would get. Nobody is asked of a phone or a computer that is
+/// not here any more.
+fn asks_for(picture: &mut Picture, question: Question) {
+    let there = |id: Id| picture.device(&id).is_some();
+    let Some(question) = question.still(|phone| there(Id::Phone(phone.into())), |computer| there(Id::Computer(computer.into()))) else { return };
+    let Question { id, by, project, wish, until, .. } = question;
+    let ids = |names: Vec<String>| names.into_iter().map(Id::Computer).collect::<Vec<_>>();
+    let ask = Ask { id, by, project, phone: Id::Phone(wish.phone), adds: ids(wish.adds), leaves: ids(wish.leaves), all: wish.all, until };
+    for computer in &ask.adds {
+        if picture.line(&ask.phone, computer).is_none() {
+            picture.lines.push(Line { ends: [ask.phone.clone(), computer.clone()], how: How::Asked(ask.id) });
+        }
+    }
+    picture.asks.push(ask);
 }
 
 /// How the line between this computer and another stands: none where a
@@ -206,8 +235,28 @@ pub fn change(change: Change) -> Result<(), String> {
         }),
         Change::Remove(Id::Phone(id)) => remove(&id),
         Change::All(..) | Change::Rename(..) | Change::Remove(_) => Err("Only a phone has that.".into()),
-        Change::Answer(..) => Err("Nobody waits for this answer any more.".into()),
+        Change::Answer(id, yes) => asks::answer(id, yes, allowed),
     }
+}
+
+/// Does what a person allowed, or wants at a shell: the phone gets the one and
+/// loses the other. A computer that was removed since is no longer to be had,
+/// and then nothing is changed.
+fn allowed(wish: &Wish) -> Result<(), String> {
+    let saved = saved()?;
+    if let Some(gone) = wish.adds.iter().find(|name| !saved.contains(name)) {
+        return Err(format!("{} has no computer called {gone} any more.", me::name()));
+    }
+    of(&wish.phone, |record| {
+        if wish.all {
+            record.computers = Some(Which::All);
+        }
+        record.gets(&wish.adds);
+        if !wish.leaves.is_empty() {
+            record.loses(&wish.leaves, &saved);
+        }
+        Ok(())
+    })
 }
 
 /// Which two of the map a change is about.
