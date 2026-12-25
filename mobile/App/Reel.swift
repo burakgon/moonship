@@ -903,6 +903,8 @@ struct ReelWheel {
     private struct Packet {
         let time: TimeInterval
         let notches: Int
+        /// So many of them only turn it round: Claude Code goes no row for the first.
+        let idle: Int
         /// How far the program is to go for it, and by how many gaits.
         var rows: CGFloat
         let gaits: CGFloat
@@ -1205,7 +1207,10 @@ struct ReelWheel {
         }
         if sent.allSatisfy(\.isLate) { called = (now, called.times + 1) }
         let apart = now - last > 0.045 + latency - least
-        sent.append(.init(time: now, notches: abs(notches), rows: rows, gaits: abs(gaits), apart: apart, since: now))
+        sent.append(
+            .init(
+                time: now, notches: abs(notches), idle: grows && turned == -sign ? 1 : 0, rows: rows,
+                gaits: abs(gaits), apart: apart, since: now))
         if tally.notches == 0 { counted = now }
         tally.notches += notches
         tally.gaits += gaits
@@ -1290,7 +1295,7 @@ struct ReelWheel {
         var run = 0
         while told + 0.5 < whole.lowerBound, let next = sent.firstIndex(where: answered) {
             if next > 0 { (told, run) = (0, 0) }
-            run += sent[next].notches
+            run += sent[next].notches - sent[next].idle
             let one = (0..<run).reduce(CGFloat(0)) { $0 + furthest($1, stride) }
             told = isSlow && gain == .grows ? max(told + abs(sent[next].rows), one) : told + abs(sent[next].rows)
             sent.removeFirst(next + 1)

@@ -546,6 +546,25 @@ struct ReelTests {
         #expect(other.gain == .grows)
     }
 
+    /// The first notch after a turn only turns Claude Code round. Once the others are
+    /// answered nothing is waited for, over a slow line either.
+    @Test func aTurnThatIsAnsweredLeavesNothingToCome() {
+        var wheel = ReelWheel(grows: true, stride: 1)
+        wheel.allow(0.02)
+        wheel.allow(0.3)
+        #expect(wheel.isSlow)
+        #expect(wheel.notches(for: 3, view: 31, at: 1, exactly: true) > 0)
+        #expect(wheel.went(3, at: 1.3, known: true) == true)
+        #expect(wheel.notches(for: -4, view: 31, at: 1.4, exactly: true) == -5)
+        #expect(wheel.went(-4, at: 1.7, known: true) == true)
+        #expect(wheel.ahead == 0)
+        // Without a turn as many can go further, and the rest of it comes with the next
+        // frame.
+        #expect(wheel.notches(for: -6, view: 31, at: 1.8, exactly: true) == -5)
+        #expect(wheel.went(-4, at: 2.1, known: true) == true)
+        #expect(wheel.ahead == -2)
+    }
+
     /// What the way to the computer held up is an answer all the same. Text that
     /// goes on long after the last notches is new output.
     @Test func aLateAnswerIsOneAndNewOutputIsNone() {

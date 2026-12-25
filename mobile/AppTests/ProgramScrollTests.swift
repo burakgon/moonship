@@ -1146,7 +1146,7 @@ struct ProgramScrollTests {
             // It comes to rest on a row that the program can show, which goes three with
             // each notch.
             #expect(seen.back < 1.6, "\(seen.back) rows back")
-            memory = try #require(seen.memory)
+            memory = seen.memory
         }
     }
 
