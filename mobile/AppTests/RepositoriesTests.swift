@@ -688,6 +688,26 @@ import Testing
         #expect(server.result == "Brought 1 file back." && server.stash == nil)
     }
 
+    /// One file is kept before its changes go, two are: each question says so
+    /// in words of its own.
+    @Test func theQuestionBeforeADiscardSpeaksOfOneFileAsOfOne() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        _ = try await there.open()
+        let server = there.book("server")
+        var said = [String]()
+        for paths in [#"["db.rs"]"#, #"["db.rs","rows.rs"]"#] {
+            there.computer.answers["discard"] = { _ in
+                #"{"version":1,"key":"\#(ScriptedComputer.key)","paths":\#(paths)}"#
+            }
+            server.take(.discard)
+            try await there.computer.until { server.question != nil && server.step == nil }
+            said.append(try #require(server.question?.message.components(separatedBy: "\n\n").last))
+            server.question = nil
+        }
+        #expect(Set(said).count == 2)
+    }
+
     /// The form of the second one's pull request is written in as that of the
     /// first comes, and something goes wrong there.
     @Test func aFormThatIsWrittenStaysUntilItIsPutAway() async throws {
