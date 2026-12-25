@@ -616,9 +616,10 @@ impl Agents {
         for at in which {
             self.tell(at, vec!["away".into()], waker);
         }
-        // Of one that is not there it goes from this page alone.
+        // Of one that is not there it goes from this page alone, until that
+        // is back and tells it again.
         for section in self.sections.iter_mut().filter(|section| section.lost) {
-            section.updates.clear();
+            section.take_updates("");
         }
         self.names_left = false;
         self.close_output();
@@ -715,7 +716,7 @@ impl Agents {
                 [at] if self.sections[*at].lost => self.sections[*at].away("The rest goes on"),
                 _ => String::new(),
             };
-            let less = away.split_once(". ").map_or("", |(less, _)| less).to_owned();
+            let less = away.split_once(". ").map_or(away.trim_end_matches('.'), |(less, _)| less).to_owned();
             let away = if away.is_empty() { away } else { format!(". {away}") };
             return Some(Whole { marked, words: format!("{doing} {}", agents(total)), on, tail: format!("{done} of {total} done{failed}{away}"), less, below: false, share });
         }

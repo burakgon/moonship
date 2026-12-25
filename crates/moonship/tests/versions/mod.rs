@@ -497,6 +497,26 @@ fn a_question_is_answered_in_its_terminal_and_stopping_the_command_stops_no_upda
     }
 }
 
+/// Another Core takes over in the middle, after a crash and as Moonship
+/// itself is updated: the Keeper holds the Terminal, which is in no list
+/// then either, and the Core that is there at the end is told how it went.
+#[test]
+fn an_update_goes_on_while_another_core_takes_over_and_stays_in_no_list() {
+    let ms = updatables();
+    let waits = ms.dir.join("home/update-waits");
+    std::fs::write(&waits, "").unwrap();
+    let mut said = Said::by(&ms, &["codex"]);
+    assert_eq!(said.next(), "Codex 0.178.0 → 0.179.0: updating…");
+    ms.crash_core();
+    assert_eq!(sidebar_rows(&ms), Vec::<String>::new());
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(sidebar_rows(&ms), Vec::<String>::new());
+    std::fs::remove_file(&waits).unwrap();
+    assert_eq!(said.next(), "Codex is updated to 0.179.0");
+    assert!(said.child.wait().unwrap().success());
+}
+
 /// A window of before 0.42.2 asks for a Terminal in front, and has it.
 #[test]
 fn an_update_runs_in_a_terminal_the_person_sees_and_tells_the_version_it_brought() {

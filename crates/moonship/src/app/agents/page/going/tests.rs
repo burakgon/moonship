@@ -458,6 +458,12 @@ fn a_computer_that_is_lost_keeps_what_it_told_and_says_that_it_goes_on_there() {
     // Back again it tells how it went.
     assert!(page.hear(1, Some(&updates::told(&[one(1, "claude", "Claude Code", State::Done)])), &waker));
     assert!(page.describe(WIDE, 2.).contains("Claude Code is updated to 0.179.0 on studio"));
+    // Put away while nothing is heard of it, it is told again once it is.
+    let goes = updates::told(&[one(1, "claude", "Claude Code", State::Runs)]);
+    assert!(page.hear(1, Some(&goes), &waker) && page.hear(1, None, &waker));
+    page.press_away(&waker);
+    assert_eq!(page.goings().count(), 0);
+    assert!(page.hear(1, Some(&goes), &waker) && page.turns());
 }
 
 #[test]
