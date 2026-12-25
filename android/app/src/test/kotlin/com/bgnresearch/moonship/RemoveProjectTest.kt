@@ -26,9 +26,9 @@ class RemoveProjectTest {
             WorkspaceInfo("x", "other", "/other", "main", "/other", "main", listOf(9)))
         ProjectDirectory { throw LinkException(Failure.Remote, "Unknown Projects command.") }.removal("/orbit", ProjectListing(rows))
     }
-    private fun Removal.says(changed: Boolean = false, words: Boolean = false, files: List<String> = emptyList(), working: List<String> = emptyList(),
+    private fun Removal.says(changed: Boolean = false, words: Boolean = false, working: List<String> = emptyList(),
         names: List<String> = listOf("zsh", "Fix login", "npm run dev", "Codex", "Pi", "top", "vim").take(tabs.size), rows: List<String> = listOf("orbit", "Fix login").take(this.rows.size),
-        folders: Int = this.rows.size) = lines(changed, words, files, working, names, rows, folders, "studio").map { it.first }
+        folders: Int = this.rows.size) = lines(changed, words, working, names, rows, folders, "studio").map { it.first }
     private val row = Say.some(R.plurals.remove_rows, 1, "orbit")
     private val stays = Say.of(R.string.delete_kept)
 
@@ -55,10 +55,10 @@ class RemoveProjectTest {
     @Test fun whatIsLostAndWhoStillWorksStandFirst() {
         val removal = told(tabs = "1,2")
         val rest = removal.says()
-        val lines = removal.lines(changed = true, words = true, files = listOf("draw.rs"), working = listOf("Codex"), names = listOf("zsh", "Codex"), rows = listOf("orbit"), folders = 1, computer = "studio")
-        assertEquals(listOf(Say.of(R.string.remove_changed) to Weight.Warns, Say.of(R.string.session_close_words) to Weight.Lost, Say.of(R.string.session_close_files, "draw.rs") to Weight.Lost,
-            Say.of(R.string.delete_working_one, "Codex") to Weight.Warns), lines.take(4))
-        assertEquals(rest.drop(1), lines.drop(5).map { it.first })
+        val lines = removal.lines(changed = true, words = true, working = listOf("Codex"), names = listOf("zsh", "Codex"), rows = listOf("orbit"), folders = 1, computer = "studio")
+        assertEquals(listOf(Say.of(R.string.remove_changed) to Weight.Warns, Say.of(R.string.session_close_words) to Weight.Lost,
+            Say.of(R.string.delete_working_one, "Codex") to Weight.Warns), lines.take(3))
+        assertEquals(rest.drop(1), lines.drop(4).map { it.first })
         assertEquals(Say.some(R.plurals.home_still_working, 3), removal.says(working = listOf("Codex", "Pi", "Claude")).first())
     }
 

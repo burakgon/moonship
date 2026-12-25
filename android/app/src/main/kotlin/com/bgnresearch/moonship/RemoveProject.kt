@@ -72,14 +72,12 @@ internal class RemoveProject(val host: Computer, val root: String, val name: Str
 internal enum class Weight { Lost, Warns, Plain }
 
 /** What the question says, each line a sentence of its own, in the order of what matters most: what is lost, who still works there, what closes, what
- * goes, and what stays. [names] and [rows] are what the person knows the tabs and the rows by, [folders] how many the rows have between them, and [files] those with
- * something not saved. */
-internal fun Removal.lines(changed: Boolean, words: Boolean, files: List<String>, working: List<String>, names: List<String>, rows: List<String>, folders: Int, computer: String): List<Pair<Say, Weight>> {
+ * goes, and what stays. [names] and [rows] are what the person knows the tabs and the rows by, and [folders] how many the rows have between them. */
+internal fun Removal.lines(changed: Boolean, words: Boolean, working: List<String>, names: List<String>, rows: List<String>, folders: Int, computer: String): List<Pair<Say, Weight>> {
     if (waits) return listOf(Say.some(R.plurals.remove_close_first, tabs.size, computer) to Weight.Plain)
     return buildList {
         if (changed) add(Say.of(R.string.remove_changed) to Weight.Warns)
         if (words) add(Say.of(R.string.session_close_words) to Weight.Lost)
-        if (files.isNotEmpty()) add(Say.of(R.string.session_close_files, files.joinToString()) to Weight.Lost)
         if (working.size == 1) add(Say.of(R.string.delete_working_one, working.first()) to Weight.Warns)
         else if (working.isNotEmpty()) add(Say.some(R.plurals.home_still_working, working.size) to Weight.Warns)
         if (tabs.isNotEmpty()) add(Say.some(R.plurals.remove_tabs, tabs.size, listed(names, tabs.size)) to Weight.Plain)
@@ -115,10 +113,10 @@ internal fun listed(names: List<String>, count: Int): Any {
 }
 
 /** What is known here of what goes, in lines. */
-private fun RemoveProject.lines(plan: Removal, untitled: String): List<Pair<Say, Weight>> {
+private fun RemoveProject.lines(plan: Removal): List<Pair<Say, Weight>> {
     val sessions = plan.tabs.mapNotNull(host.sessions::get)
     val rows = plan.rows.mapNotNull { id -> host.projects.listing.workspaces.firstOrNull { it.id == id } }
-    return plan.lines(changed, words = sessions.any { it.holdsWords }, files = sessions.flatMap { it.unwrittenFiles(untitled) }.distinct().map(::visibleText),
+    return plan.lines(changed, words = sessions.any { it.holdsWords },
         working = sessions.filter { it.signal == Signal.Working }.map { visibleText(it.tabTitle) }, names = sessions.map { visibleText(it.tabTitle) },
         rows = rows.mapIndexed { at, row -> visibleText(if (at == 0 && row.folder == row.root) row.project else row.displayName) }, folders = rows.distinctBy { it.folder }.size,
         computer = visibleText(host.profile.name))
@@ -127,9 +125,8 @@ private fun RemoveProject.lines(plan: Removal, untitled: String): List<Pair<Say,
 @Composable
 internal fun RemoveSheet(fleet: Fleet, page: RemoveProject) {
     val plan = page.plan
-    val untitled = t(R.string.file_new)
     // As it was when it was told: its tabs leave the list one by one while they close.
-    val lines = remember(plan) { plan?.let { page.lines(it, untitled) } }.orEmpty().map { (line, weight) ->
+    val lines = remember(plan) { plan?.let { page.lines(it) } }.orEmpty().map { (line, weight) ->
         said(line) to when (weight) { Weight.Lost -> ink.danger; Weight.Warns -> ink.warning; Weight.Plain -> ink.muted }
     }
     val problem = page.error?.let { saidSentences(it) } ?: page.problem?.let { t(it) } ?: if (plan != null && !page.current) t(R.string.space_updated) else null

@@ -72,6 +72,7 @@ class DeviceModelTest {
             assertTrue(source.isFile)
             assertFalse(source.readText().contains(value))
             assertEquals(value, Vault(context).read(label))
+            assertEquals(listOf(label), Vault(context).names(label))
             val original = source.readBytes()
             copy.writeBytes(original)
             assertTrue(runCatching { vault.read("$label-x") }.isFailure)
@@ -84,6 +85,27 @@ class DeviceModelTest {
         }
         assertFalse(source.exists())
         assertFalse(copy.exists())
+    }
+
+    @Test fun aDraftOfAFileIsFoundAgainForItsComputerAloneAndCannotBeReadInItsRecord() = runBlocking {
+        val context = test.targetContext
+        fun draft(name: String) = KeptFile(UUID.randomUUID().toString(), FileOwner(UUID.randomUUID().toString(), "alex", "here", emptyList()),
+            "/orbit", name, "one\n", "1", crlf = false, "confidential\n", 3, 1)
+        val (mine, other) = draft("Mine.txt") to draft("Other.txt")
+        val archive = FileArchive(Vault(context))
+        val record = File(context.noBackupFilesDir, "file-${mine.owner.computer}-${mine.id}.vault")
+        try {
+            archive.store(mine, 1)
+            archive.store(other, 1)
+            for (word in listOf("confidential", "Mine.txt", "alex")) assertFalse(word, record.readText().contains(word))
+            assertEquals(listOf(mine), FileArchive(Vault(context)).drafts(mine.owner.computer))
+        } finally {
+            archive.forget(mine.owner.computer)
+        }
+        assertFalse(record.exists())
+        assertEquals(listOf(other), FileArchive(Vault(context)).drafts(other.owner.computer))
+        archive.forget(other.owner.computer)
+        assertTrue(FileArchive(Vault(context)).drafts(other.owner.computer).isEmpty())
     }
 
     @Test fun numberedFramesPublishOnlyWhenCompleteAndNeverReuseBrokenData() {

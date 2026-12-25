@@ -38,6 +38,8 @@ import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.RemoteFile
 import com.bgnresearch.moonship.bridge.RemoteRevision
 import com.bgnresearch.moonship.bridge.Shell
+import com.bgnresearch.moonship.kit.Answer
+import com.bgnresearch.moonship.kit.AskBeside
 import com.bgnresearch.moonship.kit.foot
 import java.text.DateFormat
 import java.util.Date
@@ -62,7 +64,6 @@ internal fun FilesScreen(fleet: Fleet, page: FileBrowser) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { page.choose(it) }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { page.choose(it) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { page.exportTo(it) }
-    val editor = page.editor
     val preview = page.preview
     BackHandler { page.back(fleet) }
 
@@ -94,15 +95,12 @@ internal fun FilesScreen(fleet: Fleet, page: FileBrowser) {
         }
     }
 
-    if (editor != null) {
-        FileEditor(page, editor) { page.back(fleet) }
-        return
-    }
+    LaunchedEffect(page.host.shelf.writes, page.online, page.busy) { page.freshen() }
 
     val canDrop = !page.busy && page.online && page.upload == null && page.preview == null
     Box(Modifier.fillMaxSize().dragAndDropTarget({ canDrop && page.alone == null }, target)) {
         if (page.alone != null) {
-            if (preview != null) PreviewScreen(page, preview, expanded = false) { page.back(fleet) }
+            if (preview != null) PreviewScreen(fleet, page, preview, expanded = false) { page.back(fleet) }
             else FileWaits(page.alone, page.host, page.busy, page.problem, page::look) { page.back(fleet) }
         } else TwoPanes(
             showDetail = preview != null,
@@ -126,8 +124,8 @@ internal fun FilesScreen(fleet: Fleet, page: FileBrowser) {
                 )
             },
             detail = { expanded ->
-                if (preview != null) PreviewScreen(page, preview, expanded) { page.back(fleet) }
-                else FolderDetails(page)
+                if (preview != null) PreviewScreen(fleet, page, preview, expanded) { page.back(fleet) }
+                else FolderDetails(fleet, page)
             },
         )
         if (drop) Box(
@@ -195,6 +193,7 @@ private fun FileList(
     var search by remember { mutableStateOf(page.query.isNotEmpty()) }
     var options by remember { mutableStateOf(false) }
     var newFolder by remember { mutableStateOf(false) }
+    var newFile by remember { mutableStateOf(false) }
     var go by remember { mutableStateOf(false) }
     val enabled = page.online && !page.busy
     val entries = remember(folder, page.hidden, page.query) {
@@ -210,6 +209,8 @@ private fun FileList(
     val apart = repositories.mapTo(HashSet()) { it.folder }
     LaunchedEffect(several) { several?.look() }
     val here = if (apart.isEmpty()) entries else entries.filter { it.path !in apart }
+    val drafts = if (search) emptyList() else page.drafts(entries)
+    val now = System.currentTimeMillis()
     val list = rememberLazyListState()
     LaunchedEffect(folder?.path, page.query) { list.scrollToItem(0) }
     // The day in the phone's own words, the time of day as Moonship writes it.
@@ -250,12 +251,6 @@ private fun FileList(
                 Glyph(G.ChevronDown, tint = ink.quiet, size = 16.dp)
             }
         }
-        page.draft?.let { draft ->
-            Detail(
-                t(R.string.file_resume), Modifier.testTag("resume-draft").background(ink.tint.copy(alpha = 0.07f)),
-                subtitle = draft.name, icon = G.SquarePen, enabled = !page.busy,
-            ) { page.resume() }
-        }
         val progress = page.transfer
         if (progress != null) TransferBar(progress, page::cancelTask)
         else if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -263,6 +258,14 @@ private fun FileList(
         else ErrorNote(page.problem?.let { t(it) }) { page.visit(page.location) }
 
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
+            if (drafts.isNotEmpty()) {
+                item("drafts") { Section(t(R.string.doc_device), Modifier.padding(horizontal = 13.dp)) }
+                items(drafts, key = { "draft " + it.id }) { draft ->
+                    DraftRow(fleet, page, draft, now)
+                    Rule()
+                }
+                if (repositories.isEmpty() && here.isNotEmpty()) item("files") { Section(t(R.string.repositories_here), Modifier.padding(horizontal = 13.dp)) }
+            }
             if (repositories.isNotEmpty()) {
                 item("repositories") { Section(t(R.string.repositories), Modifier.padding(horizontal = 13.dp)) }
                 items(repositories, key = { "repository " + it.id }) { one ->
@@ -271,7 +274,8 @@ private fun FileList(
                 }
                 if (here.isNotEmpty()) item("here") { Section(t(R.string.repositories_here), Modifier.padding(horizontal = 13.dp)) }
             }
-            if (here.isEmpty() && !page.busy && folder != null && (repositories.isEmpty() || entries.isEmpty())) item {
+            if (here.isEmpty() && !page.busy && folder != null && (repositories.isEmpty() || entries.isEmpty()) &&
+                drafts.none { it.folder == folder.path }) item {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -282,11 +286,12 @@ private fun FileList(
             }
             items(here, key = { it.path }) { entry ->
                 val isCurrent = entry == page.preview?.entry
+                val draft = page.draft(entry)
                 val summary = when {
                     entry.link -> t(R.string.file_link)
                     entry.directory -> null
-                    else -> listOfNotNull(byteSize(entry.size), entry.modified?.let { dates.format(Date(it * 1000)) + " " + timeOfDay(it * 1000) })
-                        .joinToString("  ·  ")
+                    else -> listOfNotNull(byteSize(entry.size), entry.modified?.let { dates.format(Date(it * 1000)) + " " + timeOfDay(it * 1000) },
+                        if (draft != null) t(R.string.file_draft) else null).joinToString("  ·  ")
                 }
                 Row(
                     Modifier.fillMaxWidth().background(if (isCurrent) ink.layer else ink.base)
@@ -294,6 +299,7 @@ private fun FileList(
                             role = Role.Button, onLongClick = { page.selected = entry }, enabled = !page.busy,
                             onClick = {
                                 when {
+                                    draft != null -> page.write(fleet, draft)
                                     entry.directory -> page.visit(entry.path)
                                     entry.regular && (entry.size ?: Long.MAX_VALUE) <= 32 shl 20 -> page.open(entry)
                                     else -> page.selected = entry
@@ -322,7 +328,7 @@ private fun FileList(
                 newFolder = true
             }
             Tool(G.SquarePen, t(R.string.file_new), Modifier.testTag("new-file"), enabled = enabled && folder != null) {
-                page.edit()
+                newFile = true
             }
             Tool(G.Image, t(R.string.file_photo), enabled = enabled, onClick = photo)
             Tool(G.ClipboardPaste, t(R.string.file_paste), enabled = enabled, onClick = paste)
@@ -347,10 +353,11 @@ private fun FileList(
             Detail(t(R.string.folder_current), icon = G.Terminal, enabled = enabled) { go = false; page.visit(page.initial) }
         }
     }
-    if (newFolder) FilenameSheet(t(R.string.folder_new), "", t(R.string.create), { newFolder = false }) {
+    if (newFolder) FilenameSheet(t(R.string.folder_new), t(R.string.create), { newFolder = false }) {
         newFolder = false
         page.makeFolder(it)
     }
+    if (newFile) NewFile(fleet, page) { newFile = false }
     if (options) Sheet(t(R.string.options), { options = false }) {
         Group {
             Toggle(t(R.string.file_hidden), page.hidden, icon = G.Eye) { page.hidden = it }
@@ -385,16 +392,61 @@ private fun RepositoryFolder(one: ProjectRepository, changed: Boolean, enabled: 
     }
 }
 
+/** What is written on this phone in a file that has no row of its own here. */
 @Composable
-internal fun FilenameSheet(title: String, initial: String, button: String, dismiss: () -> Unit, submit: (String) -> Unit) {
+private fun DraftRow(fleet: Fleet, page: FileBrowser, draft: ProjectEditor, now: Long) {
+    var asked by remember(draft) { mutableStateOf<Boolean?>(null) }
+    val context = LocalContext.current
+    Row(Modifier.fillMaxWidth().combinedClickable(role = Role.Button, enabled = !page.busy, onLongClick = { asked = false }) { page.write(fleet, draft) }
+        .testTag("resume-file").padding(start = 19.dp, end = 6.dp).heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(G.SquarePen, tint = ink.tint)
+        Column(Modifier.weight(1f).padding(horizontal = 13.dp, vertical = 9.dp)) {
+            Text(visibleText(draft.name), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
+            Text(visibleText(abbreviate(draft.folder)) + "  ·  " + agoShort(draft.written / 1000, now), fontSize = 13.sp, lineHeight = 18.sp, color = ink.muted,
+                maxLines = 3, overflow = TextOverflow.MiddleEllipsis)
+        }
+        Tool(G.Ellipsis, t(R.string.options) + " " + visibleText(draft.name), Modifier.testTag("resume-file-options"), enabled = !page.busy, color = ink.muted) { asked = false }
+    }
+    val discarded = t(R.string.doc_discarded)
+    val undo = t(R.string.undo)
+    when (asked) {
+        null -> Unit
+        false -> Sheet(visibleText(draft.name), { asked = null }) {
+            CopyText(visibleText(draft.whole))
+            Group {
+                Detail(t(R.string.file_copy), icon = G.Copy) {
+                    asked = null
+                    context.copy(draft.whole)
+                    page.host.notice = R.string.copied
+                }
+                Rule()
+                Detail(t(R.string.file_discard), Modifier.testTag("project-discard"), icon = G.Trash, danger = true) { asked = true }
+            }
+        }
+        true -> AskBeside(t(R.string.doc_discard_ask, visibleText(draft.name)),
+            listOf(Answer(t(R.string.file_discard), "project-discard-confirm") { fleet.discard(draft, discarded, undo) }), { asked = null }, tag = "project-discard-ask")
+    }
+}
+
+/** Asks for the name of a new text file. One that is there already is not begun anew. */
+@Composable
+private fun NewFile(fleet: Fleet, page: FileBrowser, dismiss: () -> Unit) {
+    val names = page.listing?.files.orEmpty().mapTo(HashSet()) { it.name }
+    FilenameSheet(t(R.string.file_new), t(R.string.create), dismiss, { if (it in names) t(R.string.doc_taken, visibleText(it)) else null }) {
+        dismiss()
+        page.create(fleet, it)
+    }
+}
+
+/** Asks for a name. [wrong] says why one cannot be taken. */
+@Composable
+internal fun FilenameSheet(title: String, button: String, dismiss: () -> Unit, wrong: @Composable (String) -> String? = { null }, submit: (String) -> Unit) {
     Sheet(title, dismiss) {
-        var name by remember { mutableStateOf(initial) }
-        val valid = Shell.validName(name)
-        Field(name, t(R.string.name), Modifier.testTag("name-input"), focus = true,
-            invalid = !valid && name.isNotEmpty()) { name = it }
-        if (!valid && name.isNotEmpty()) ErrorNote(t(R.string.file_invalid_name))
-        else if (initial.isNotEmpty()) CopyText(t(R.string.file_exclusive))
-        Action(button, Modifier.testTag("name-submit"), enabled = valid && initial != name) { submit(name) }
+        var name by remember { mutableStateOf("") }
+        val why = if (name.isEmpty()) null else if (!Shell.validName(name)) t(R.string.file_invalid_name) else wrong(name)
+        Field(name, t(R.string.name), Modifier.testTag("name-input"), focus = true, invalid = why != null) { name = it }
+        ErrorNote(why)
+        Action(button, Modifier.testTag("name-submit"), enabled = name.isNotEmpty() && why == null) { submit(name) }
     }
 }
 
@@ -421,7 +473,9 @@ internal fun TransferBar(progress: FileProgress, cancel: () -> Unit) {
 }
 
 @Composable
-private fun FolderDetails(page: FileBrowser) {
+private fun FolderDetails(fleet: Fleet, page: FileBrowser) {
+    var newFile by remember { mutableStateOf(false) }
+    if (newFile) NewFile(fleet, page) { newFile = false }
     Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally) {
         Glyph(G.FolderOpen, tint = ink.quiet, size = 54.dp)
@@ -429,7 +483,7 @@ private fun FolderDetails(page: FileBrowser) {
         Text(page.location, maxLines = 5, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
         CopyText(page.host.profile.name)
         Spacer(Modifier.height(18.dp))
-        TextButton(onClick = { page.edit() }, enabled = !page.busy && page.online && page.listing != null) {
+        TextButton(onClick = { newFile = true }, enabled = !page.busy && page.online && page.listing != null) {
             Glyph(G.SquarePen, size = 18.dp)
             Spacer(Modifier.width(8.dp))
             Text(t(R.string.file_new))
@@ -451,7 +505,7 @@ private fun EntrySheet(fleet: Fleet, page: FileBrowser, entry: RemoteFile) {
                     Rule()
                 }
                 if ((entry.size ?: Long.MAX_VALUE) <= RemoteRevision.LIMIT) {
-                    Detail(t(R.string.file_edit), icon = G.Pencil, enabled = page.online) { hide(); page.edit(entry) }
+                    Detail(t(R.string.file_edit), icon = G.Pencil, enabled = page.online) { hide(); page.edit(fleet, entry) }
                     Rule()
                 }
                 Detail(t(R.string.file_download), icon = G.Download, enabled = page.online && entry.size != null) {

@@ -24,8 +24,6 @@
     <string name="session_close_may_run">Terminal’i kapatırsanız çalışan işlemler sona erebilir.</string>
     <string name="session_close_detaches">İstemci bağlantısı kesilir. Oturum bilgisayarda açık kalır.</string>
     <string name="session_close_words">Orada yazıp göndermedikleriniz kaybolur.</string>
-    <string name="session_close_files">%1$s içinde yazdıklarınız kaydedilmedi. Sekmeyle birlikte gider.</string>
-    <string name="session_close_helper_files">Yardımcılarla birlikte %1$s içinde yazıp kaydetmedikleriniz de gider.</string>
     <plurals name="session_helpers">
         <item quantity="one">Yardımcısı da onunla kapanır: %2$s.</item>
         <item quantity="other">%1$d yardımcısı da onunla kapanır: %2$s.</item>

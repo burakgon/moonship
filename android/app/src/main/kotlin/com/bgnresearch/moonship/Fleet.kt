@@ -308,6 +308,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
             stacks.all.filterIsInstance<PrivatePanel>().forEach { it.hide() }
             app.drafts.flush()
             app.starts.keep()
+            app.keepFiles()
         }
         if (!value && settings.locked) locked = true
         if (value) refreshNetwork()
@@ -519,7 +520,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
 
     fun forget(host: Computer) {
         gone(host)
-        app.forget(host.id)
+        app.forget(host.id) { notice = R.string.doc_left_behind }
     }
 
     /** Nothing of a computer that is no more stays open, in no place. */

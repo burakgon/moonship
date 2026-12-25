@@ -122,11 +122,11 @@ internal fun <T : Any> LossQuestion(title: String, looks: String, seen: T?, line
 private fun lines(host: Computer, row: WorkspaceInfo, seen: Deletion): List<Pair<String, Color>> {
     val sessions = row.terminals.mapNotNull(host.sessions::get)
     val working = sessions.filter { it.signal == Signal.Working }.map { visibleText(it.tabTitle) }
-    val unsaved = sessions.sumOf { session -> session.documents.count { it.dirty } }
+    // Drafts stay on this phone, and have no file left to be saved to.
+    val unsaved = (row.repositories.map { it.folder } + row.folder).flatMap(host.shelf::under).distinct().size
     val say = LossWords(appWords(), row.repositories)
     return buildList {
         for (words in say.lost(seen)) add(words to ink.danger)
-        // Where the folder stays, what is not saved can still be saved there.
         if (unsaved > 0 && seen.folder == "deleted") add(pluralStringResource(R.plurals.home_unsaved, unsaved, unsaved) to ink.danger)
         if (seen.folder != "kept" && host.ships.holds(row)) add(t(R.string.changes_words_go) to ink.danger)
         if (working.size == 1) add(t(R.string.delete_working_one, working.first()) to ink.warning)

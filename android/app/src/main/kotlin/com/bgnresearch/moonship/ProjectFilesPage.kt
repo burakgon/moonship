@@ -5,13 +5,9 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import com.bgnresearch.moonship.bridge.DocumentException
 import com.bgnresearch.moonship.bridge.DocumentIssue
-import com.bgnresearch.moonship.bridge.Project
 import com.bgnresearch.moonship.bridge.ProjectCatalog
-import com.bgnresearch.moonship.bridge.ProjectDocument
 import com.bgnresearch.moonship.bridge.ProjectDocuments
 import com.bgnresearch.moonship.bridge.ProjectRepository
-import com.bgnresearch.moonship.bridge.Reply
-import com.bgnresearch.moonship.bridge.Request
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -23,7 +19,7 @@ internal val DocumentIssue.message: Int get() = when (this) {
     DocumentIssue.Large -> R.string.doc_large
     DocumentIssue.ProjectSize -> R.string.doc_project_size
     DocumentIssue.Access -> R.string.doc_access
-    DocumentIssue.Conflict -> R.string.doc_conflict
+    DocumentIssue.Conflict -> R.string.doc_there_changed
     DocumentIssue.Unknown -> R.string.doc_unknown
     DocumentIssue.Busy -> R.string.doc_busy
     DocumentIssue.Offline -> R.string.project_offline
@@ -32,43 +28,46 @@ internal val DocumentIssue.message: Int get() = when (this) {
     DocumentIssue.Mixed -> R.string.doc_mixed
 }
 
-internal enum class DocumentJob { Catalog, Open, Save, Check, Excerpt }
+internal enum class DocumentJob { Catalog, Open, Excerpt }
 
 /** The text files of the folder a Terminal is in, and where its project has several repositories those of the others: they are looked for among all,
  * and each is opened and saved in its own. For one [repository] that is named it is about the files of that one alone, wherever the Terminal is. */
 internal class ProjectFilesPage(
     val terminal: Session, initial: ExactFile? = null, val tab: WorkspaceFile? = null,
     private val workspace: Fleet? = null, val repository: ProjectRepository? = null,
+    /** A file that was read already, in Files or before: the page is this one, and nothing is looked for in it. */
+    given: ProjectEditor? = null,
 ) : TaskPanel() {
     val host = terminal.host
+    val desk: SourceDesk = TerminalDesk(terminal)
+    private val shelf = host.shelf
     private val home = FilePlace(repository?.folder ?: terminal.facts.folder, repository)
     val folder get() = home.folder
 
     /** The others whose files can be opened here, too. */
     private val others get() = if (repository == null) terminal.repositories else emptyList()
 
-    /** Where an open file is read and saved; none where that is no longer of this project. */
-    private fun place(of: ProjectEditor): FilePlace? = of.place.takeIf { at ->
-        if (at.repository == null) home.repository == null && at.folder == folder
-        else (listOfNotNull(repository) + others).any { it.id == at.repository.id }
-    }
-
-    /** A file with changes that are not saved can be opened here again. */
-    fun holds(of: ProjectEditor) = place(of) != null
+    /** The repository that a file is in, where the project has several or this page is about one. */
+    private fun repository(of: ProjectEditor) = (listOfNotNull(repository) + others).firstOrNull { it.folder == of.root }
 
     /** The path of the open file as its agent finds it from the folder it began in: "../server/src/lib.rs". */
     fun named(path: String): String {
-        val part = editor?.let { of -> parts.firstOrNull { it.catalog.root == of.source.root } }
-        val one = part?.place?.repository ?: others.firstOrNull { it.name == part?.name }
-        return one?.beside(host.ships)?.path(path) ?: path
+        val editor = editor ?: return path
+        repository(editor)?.beside(host.ships)?.path(path)?.let { return it }
+        // One of another project is found by its whole path alone.
+        return if ((folder.trimEnd('/') + "/").startsWith(editor.root.trimEnd('/') + "/")) path else wholePath(editor.root, path)
     }
 
-    /** A file that is open or was changed as the list has it: "server/src/lib.rs". */
-    fun shown(of: ProjectEditor): String = (if (among.isEmpty()) null else parts.firstOrNull { it.catalog.root == of.source.root })?.shown(of.path) ?: of.shown
+    /** A file as the list has it: "server/src/lib.rs". */
+    fun shown(of: ProjectEditor): String = tab?.shown ?: (if (among.isEmpty()) null else repository(of))?.let { it.name + "/" + of.path } ?: of.path
     private val greeting = host.profile.greeting
     private val account = host.profile.endpoint.user
-    private val drafts get() = terminal.projectDrafts
-    val retained get() = drafts.filter { it.retain && it !== editor }
+
+    /** What is written on this device and not open here: in files of this project first, then in all others of the computer. */
+    val waiting: List<ProjectEditor> get() {
+        val folders = (listOf(folder) + listOfNotNull(catalog?.root) + others.map { it.folder }).map { it.trimEnd('/') + "/" }
+        return shelf.drafts.filter { it !== editor }.sortedBy { draft -> folders.none(draft.whole::startsWith) }
+    }
     private var sourceLink by mutableLongStateOf(host.connectionId)
     private var filterJob: Job? = null
     private var names: ProjectNames? = null
@@ -76,6 +75,7 @@ internal class ProjectFilesPage(
     private var initial = initial
     /** Made for one file, that of a diff or of a conflict: the page is this file, and whoever leaves it is back where it was opened. */
     val alone = initial?.takeIf { tab == null }
+    val single = alone != null || given != null
     /** That file where it has no text to change, as a picture: it is shown as Files shows it. */
     var looked by mutableStateOf<FileBrowser?>(null)
         private set
@@ -101,27 +101,24 @@ internal class ProjectFilesPage(
     var operation by mutableStateOf<DocumentJob?>(null)
         private set
     var overflow by mutableStateOf(false)
-    val sameTarget get() = greeting != null && !terminal.raw && host.profile.greeting == greeting &&
-        host.profile.endpoint.user == account && host.sessions[terminal.id] === terminal && (terminal.active || alone != null) &&
-        ((editor?.let(::place) ?: home).repository != null || terminal.facts.folder == folder) && !terminal.closing && !terminal.ended && terminal.facts.exitStatus == null
+    /** The Terminal is still the one that this page was opened from. */
+    private val stands get() = greeting != null && !terminal.raw && host.profile.greeting == greeting && host.profile.endpoint.user == account &&
+        host.sessions[terminal.id] === terminal && (terminal.active || single) && !terminal.closing && !terminal.ended && terminal.facts.exitStatus == null
+    val sameTarget get() = stands && (home.repository != null || terminal.facts.folder == folder)
     val online get() = sameTarget && host.interactive
     val validListing get() = online && sourceLink == host.connectionId && catalog != null
-    val canRequest get() = !busy && online && editor?.let { place(it) != null } != false
+    val canRequest get() = !busy && online
     val canChoose get() = !busy && validListing && !searching && query.composition == null && hits?.query == query.text.toString()
-    val needsCheck get() = editor?.needsCheck(host.connectionId) == true
-    val canSave get() = canRequest && !needsCheck && editor?.let { it.editable && it.dirty && !it.comparing } == true
-    val canAsk get() = canRequest && !needsCheck && editor?.comparing == false &&
+    val canSave get() = !busy && desk.open && editor?.let { it.savable && !it.saving && !it.showingThere } == true
+    val canAsk get() = !busy && stands && desk.open && editor?.let { !it.comparing && !it.gone } == true &&
         terminal.agent.editable && !terminal.agent.stale(null)
+
+    /** Why the files are not listed. */
     val message: Int? get() = when {
-        overflow -> R.string.doc_large
-        !sameTarget || editor?.let { place(it) == null } == true -> R.string.doc_changed
+        !sameTarget -> R.string.doc_changed
         !online -> R.string.project_offline
-        editor == null && catalog != null && !validListing -> R.string.doc_reconnect
-        problem != null -> problem
-        operation == DocumentJob.Save -> null
-        editor?.issue != null -> editor?.issue?.message
-        needsCheck -> R.string.doc_check_needed
-        else -> null
+        catalog != null && !validListing -> R.string.doc_reconnect
+        else -> problem
     }
 
     init {
@@ -132,8 +129,12 @@ internal class ProjectFilesPage(
                 filter()
             }
         }
+        val there = given ?: tab?.let { shelf.draft(it.absolute) }
         val listing = tab?.takeCatalog()
-        if (listing == null || initial == null || initial.path !in listing) refresh()
+        if (there != null) {
+            this.initial = null
+            show(there, initial?.line)
+        } else if (listing == null || initial == null || initial.path !in listing) refresh()
         else {
             val part = FilePart(home, null, listing)
             parts = listOf(part)
@@ -142,33 +143,19 @@ internal class ProjectFilesPage(
         }
     }
 
-    private fun valid(target: Target) = sameTarget && target.session === terminal && (target.selected || alone != null && target.valid)
+    private fun valid(target: Target) = stands && target.session === terminal && (target.selected || single && target.valid)
 
-    private fun documents(of: FilePlace, target: Target): ProjectDocuments {
-        val send: suspend (Request) -> Reply = { command ->
-            if (!valid(target)) throw DocumentException(DocumentIssue.Changed)
-            host.request(command)
-        }
-        return (if (of.repository == null) Project(terminal.id, of.folder, send) else Project(of.repository.id, of.folder, send)).documents(checkNotNull(greeting))
-    }
+    private fun documents(of: FilePlace, target: Target): ProjectDocuments = terminal.documents(of) { valid(target) && sameTarget }
 
-    private fun perform(kind: DocumentJob, at: FilePlace? = home, block: suspend (Target, ProjectDocuments) -> Unit) {
+    private fun perform(kind: DocumentJob, at: FilePlace = home, block: suspend (Target, ProjectDocuments) -> Unit) {
         if (busy) return
         val target = Target(terminal)
-        if (!valid(target) || greeting == null || at == null || !at.folder.startsWith('/')) {
+        if (!valid(target) || !sameTarget || !at.folder.startsWith('/')) {
             problem = if (online) R.string.doc_changed else R.string.project_offline
             return
         }
-        val editing = editor
         operation = kind
-        run(onError = { error ->
-            val issue = (error as? DocumentException)?.issue ?:
-                if (kind == DocumentJob.Save) DocumentIssue.Unknown else DocumentIssue.Offline
-            if (editing != null && editor === editing) {
-                if (kind == DocumentJob.Save) editing.rejected(issue) else editing.failed(issue)
-            }
-            problem = issue.message
-        }) {
+        run(onError = { error -> problem = ((error as? DocumentException)?.issue ?: DocumentIssue.Offline).message }) {
             try {
                 block(target, documents(at, target))
             } finally {
@@ -177,8 +164,8 @@ internal class ProjectFilesPage(
         }
     }
 
-    private fun guard(target: Target, saving: Boolean = false) {
-        if (!valid(target)) throw DocumentException(if (saving) DocumentIssue.Unknown else DocumentIssue.Changed)
+    private fun guard(target: Target) {
+        if (!valid(target) || !sameTarget) throw DocumentException(DocumentIssue.Changed)
     }
 
     fun refresh() {
@@ -215,7 +202,11 @@ internal class ProjectFilesPage(
         val value = own.catalog
         val input = query.text.toString()
         val listed = parts
-        val recent = terminal.documentRecents.recent { project, path -> listed.firstOrNull { it.catalog.project == project && path in it.catalog }?.shown(path) }
+        val recent = terminal.documentRecents.recent { project, path ->
+            // While nothing is looked for, one that is being written stands above them already.
+            listed.firstOrNull { it.catalog.project == project && path in it.catalog }
+                ?.takeIf { part -> input.isNotBlank() || waiting.none { it.whole == wholePath(part.catalog.root, path) } }?.shown(path)
+        }
         filterJob?.cancel()
         searching = true
         // Never within what listed them: a search that is over at once would open what is wanted while that task still holds the page.
@@ -261,21 +252,20 @@ internal class ProjectFilesPage(
     private fun open(part: FilePart, path: String, line: Int?) {
         val value = part.catalog
         if (!validListing || busy || path !in value) return
+        val whole = wholePath(value.root, path)
         editor?.let { active ->
-            if (active.path == path && active.source.matches(value)) {
+            if (active.whole == whole) {
                 if (line != null) active.current.goto(line)
                 return
             }
-            keep(active)
-            editor = null
-            overflow = false
-        }
-        retained.firstOrNull { it.path == path && it.source.matches(value) }?.let {
-            resume(it)
-            if (line != null) it.draft.goto(line)
-            return
         }
         perform(DocumentJob.Open, part.place) { target, api ->
+            // What was written in it goes on, wherever that was.
+            shelf.ready()
+            shelf.draft(whole)?.let {
+                show(it, line)
+                return@perform
+            }
             val document = try {
                 api.open(value, path)
             } catch (refused: DocumentException) {
@@ -286,29 +276,28 @@ internal class ProjectFilesPage(
             }
             guard(target)
             if (part !in parts || !document.matches(value)) throw DocumentException(DocumentIssue.Changed)
-            editor = ProjectEditor(document, part.place, target.link, line ?: 1)
+            show(shelf.one(SourceFile(document, part.place), value.root), line)
             terminal.documentRecents.add(document.project, document.path)
         }
     }
 
-    fun resume(prior: ProjectEditor) {
-        if (busy || prior !in retained) return
-        editor?.let { keep(it) }
+    /** Opens what is written on this device already, also with no computer in reach. */
+    fun resume(draft: ProjectEditor) {
+        if (!busy) show(draft, null)
+    }
+
+    private fun show(value: ProjectEditor, line: Int?) {
+        shelf.flush()
         overflow = false
         problem = null
-        editor = prior
+        editor = value
+        if (line != null) value.current.goto(line)
     }
 
-    private fun keep(value: ProjectEditor, discard: Boolean = false) {
-        drafts.remove(value)
-        if (!discard && value.retain && host.sessions[terminal.id] === terminal)
-            drafts.add(0, value)
-    }
-
-    fun returnToList(discard: Boolean = false) {
-        val current = editor ?: return
-        if (busy) return
-        keep(current, discard)
+    /** Leaves the file for the list. What is written in it stays a draft on this device. */
+    fun returnToList() {
+        if (editor == null || busy) return
+        shelf.flush()
         editor = null
         overflow = false
         problem = null
@@ -316,49 +305,11 @@ internal class ProjectFilesPage(
     }
 
     fun cancelOrBack(fleet: Fleet) {
-        if (editor != null && !busy && alone == null) returnToList() else fleet.back()
+        if (editor != null && !busy && !single) returnToList() else fleet.back()
     }
 
-    fun save(snapshot: FileSave) {
-        val current = editor ?: return
-        if (!canSave || !valid(snapshot.target) || snapshot.editor !== current || snapshot.original !== current.source ||
-            snapshot.text != current.draft.body
-        ) {
-            problem = R.string.doc_changed
-            return
-        }
-        perform(DocumentJob.Save, place(current)) { target, api ->
-            current.preparing()
-            val saved = api.save(snapshot.original, snapshot.text)
-            guard(target, saving = true)
-            if (editor !== current || current.source !== snapshot.original) throw DocumentException(DocumentIssue.Unknown)
-            current.saved(saved, target.link)
-            current.clearPrevious()
-            host.notice = if (current.dirty) R.string.doc_saved_newer else R.string.doc_saved
-        }
-    }
-
-    fun check() {
-        if (!canRequest) return
-        val current = editor ?: return
-        val original = current.source
-        perform(DocumentJob.Check, place(current)) { target, api ->
-            val disk = api.check(original)
-            guard(target)
-            if (editor !== current || current.source !== original) return@perform
-            current.checked(disk, target.link)
-            if (!current.comparing) host.notice = if (current.dirty) R.string.doc_checked else R.string.doc_equal
-        }
-    }
-
-    fun chooseDisk(value: ProjectDocument, useDisk: Boolean) {
-        val current = editor ?: return
-        if (!canRequest || current.disk !== value || current.checkedLink != host.connectionId) {
-            problem = R.string.doc_check_needed
-            return
-        }
-        current.choose(useDisk)
-        problem = null
+    fun save() {
+        if (canSave) editor?.save(desk)
     }
 
     fun question(kind: String): FileQuestion? {
@@ -381,29 +332,35 @@ internal class ProjectFilesPage(
         fun visible() = if (tab == null) fleet.panel === this
             else fleet.inFront(host) && terminal.document === tab
         fun matches() = valid(question.target) && visible() && editor === question.editor &&
-            current.source === question.original && current.draft.body == question.text &&
+            current.file === question.original && current.text == question.text &&
             current.draft.selection == question.range && agent.text == question.previous && agent.editable && !agent.stale(null)
         if (!canAsk || !matches()) {
             problem = R.string.doc_changed
             return
         }
-        perform(DocumentJob.Excerpt, place(current)) { target, api ->
-            val disk = api.check(question.original)
-            guard(target)
-            if (!matches()) throw DocumentException(DocumentIssue.Changed)
-            if (disk.revision != question.original.revision) {
-                current.checked(disk, target.link)
-                problem = R.string.doc_changed_quote
-                return@perform
+        operation = DocumentJob.Excerpt
+        run(onError = { problem = fileTrouble(it) }) {
+            try {
+                val now = try { desk.read(current) } catch (gone: SourceGone) { if (current.file.isNew) current.file else throw gone }
+                if (!matches()) throw DocumentException(DocumentIssue.Changed)
+                if (now.text != question.original.text) {
+                    current.meet(now)
+                    problem = R.string.doc_changed_quote
+                    return@run
+                }
+                agent.task = false
+                agent.change(question.updated)
+                fleet.composeFor(terminal)
+            } finally {
+                operation = null
             }
-            agent.task = false
-            agent.change(question.updated)
-            fleet.composeFor(terminal)
         }
     }
 
     override fun close() {
-        editor?.let { keep(it) }
+        // A new file in which nothing was written yet was only a name.
+        editor?.let { if (it.file.isNew && it.text.isEmpty() && !it.saving) it.discard() }
+        shelf.flush()
         looked?.close()
         super.close()
     }

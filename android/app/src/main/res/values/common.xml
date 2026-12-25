@@ -50,7 +50,6 @@
     <string name="full_screen">Full Screen</string>
     <string name="exit_full_screen">Exit Full Screen</string>
     <string name="no_results">No results</string>
-    <string name="no_matches">No matches found. Try another word.</string>
     <string name="sign_in">Sign in</string>
     <string name="sign_in_ssh">Sign In with SSH</string>
     <string name="paused">Paused</string>

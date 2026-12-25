@@ -199,7 +199,7 @@ internal fun PanelFiles(fleet: Fleet, terminal: Session, inspector: WorkspaceIns
                     }
                 }
                 val inside = file.path.removePrefix(top.trimEnd('/') + "/")
-                InspectorFile(file, row.depth, inspector, terminal.document?.absolute == file.path, editable,
+                InspectorFile(file, row.depth, inspector, terminal.document?.absolute == file.path, editable, draft = browser.draft(file) != null,
                     path = listOfNotNull(row.top?.name, inside).joinToString("/"), preview = ::preview) {
                     if (terminal.active && browser.online && terminal.workspaceFolder == folder) {
                         if (file.directory) {
@@ -220,7 +220,7 @@ internal fun PanelFiles(fleet: Fleet, terminal: Session, inspector: WorkspaceIns
 
 @Composable
 private fun InspectorFile(
-    file: RemoteFile, depth: Int, inspector: WorkspaceInspector, active: Boolean, editable: Boolean, path: String,
+    file: RemoteFile, depth: Int, inspector: WorkspaceInspector, active: Boolean, editable: Boolean, draft: Boolean, path: String,
     preview: () -> Unit, open: () -> Unit,
 ) {
     val label = visibleText(file.name)
@@ -236,6 +236,7 @@ private fun InspectorFile(
             else Spacer(Modifier.width(14.dp))
             Glyph(if (expanded) G.FolderOpen else file.icon, tint = ink.muted, size = 16.dp)
             Text(label, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (draft) Text(t(R.string.file_draft), color = ink.muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1)
         }
         if (editable) {
             val hint = t(R.string.file_preview) + " · " + label

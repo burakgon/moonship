@@ -29,17 +29,11 @@ internal class FileBrowser private constructor(
     private val target = terminal?.let(::Target)
     private val app = host.app
     private val history = ArrayDeque<String>()
-    private var localDraft by mutableStateOf<DocumentDraft?>(null)
-    private var retained: DocumentDraft?
-        get() = (terminal?.fileDraft ?: localDraft)?.takeIf { it.account == account }
-        set(value) {
-            if (terminal != null) terminal.fileDraft = value else localDraft = value
-        }
-    val draft get() = retained?.takeIf { it.changed || it.uncertain }
+    private val shelf = host.shelf
+    /** How much had been written there as the folder was last read. */
+    private var writes = shelf.writes
     val online get() = host.interactive && host.accountKey == account
     val canPaste get() = target?.selected == true && target.session.acceptsInput
-    var editor by mutableStateOf<DocumentDraft?>(null)
-        private set
     var listing by mutableStateOf(shown)
         private set
     var location by mutableStateOf(initial)
@@ -89,6 +83,23 @@ internal class FileBrowser private constructor(
         listing = current
     }
 
+    /** What is written on this phone and no row here tells of. Where Files opens these are all of the computer's, those that lie there first; in another folder
+     * the ones of it that have no row, as a new file has none. Until a folder is read nobody knows which rows it has. */
+    fun drafts(shown: List<RemoteFile>): List<ProjectEditor> {
+        val folder = listing?.path
+        return if (folder == null || folder == initial || history.isEmpty()) shelf.drafts.sortedBy { draft -> !draft.whole.startsWith((folder ?: initial).trimEnd('/') + "/") }
+        else unlisted(shelf.drafts, folder, shown)
+    }
+
+    fun draft(of: RemoteFile): ProjectEditor? = shelf.drafts.firstOrNull { it.whole == of.path }
+
+    /** A file was written there meanwhile: the folder is read again. */
+    fun freshen() {
+        if (shelf.writes == writes || listing == null || !online || busy) return
+        writes = shelf.writes
+        run { read(location) }
+    }
+
     /** Brings the one file it is about. */
     fun look() = run {
         read(initial)
@@ -102,12 +113,6 @@ internal class FileBrowser private constructor(
 
     fun back(fleet: Fleet) {
         when {
-            editor != null -> if (!busy) {
-                if (draft == null) retained = null
-                editor = null
-                problem = null
-                if (alone != null) fleet.back()
-            }
             alone != null -> fleet.back()
             preview != null -> if (!busy) closePreview()
             transfer != null -> cancelTask()
@@ -157,60 +162,27 @@ internal class FileBrowser private constructor(
         fleet.composeFor(terminal)
     }
 
-    fun resume() {
-        problem = null
-        editor = draft
-    }
-
-    fun discard() {
-        retained = null
-        editor = null
-        problem = null
-    }
-
-    private fun editorError(error: Exception) {
-        problem = when {
-            editor?.uncertain == true -> R.string.file_uncertain
-            error.failure() == Failure.Overflow -> R.string.file_too_large
-            error.failure() == Failure.CannotRead -> R.string.file_binary
-            error.failure() == Failure.FileChanged -> R.string.file_conflict
-            error.failure() == Failure.Conflict -> R.string.file_exists
-            error.failure() == Failure.Denied && editor?.original != null -> R.string.file_permissions
-            error.failure() == Failure.Unsupported -> R.string.file_unsupported
-            else -> error.failure().message()
-        }
-    }
-
-    fun edit(file: RemoteFile? = null, reload: Boolean = false) {
-        val path = file?.parent ?: listing?.path ?: return
-        if (!reload && draft != null) {
+    /** Opens a text file to be changed, with what is already written in it on this phone. */
+    fun edit(fleet: Fleet, file: RemoteFile) {
+        run(onError = { problem = fileTrouble(it) }) {
+            shelf.ready()
+            val draft = shelf.draft(file.path) ?: shelf.one(SourceFile.of(files().revision(file.path)), "")
             closePreview()
-            problem = R.string.file_keep
-            return
-        }
-        run(onError = ::editorError) {
-            val revision = if (file == null) null else files().revision(file.path)
-            val value = DocumentDraft(account, path, revision)
-            closePreview()
-            retained = value
-            editor = value
+            write(fleet, draft)
         }
     }
 
-    fun save(copy: String? = null) {
-        val value = editor ?: return
-        run(onError = ::editorError) {
-            value.save(files(), copy)
-            discard()
-            host.notice = R.string.file_saved
-            try {
-                read(value.folder, remember = true)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                problem = error.failure().message()
-            }
-        }
+    /** Begins a text file in the folder in sight: a draft until it is saved. */
+    fun create(fleet: Fleet, name: String) {
+        val folder = listing?.path ?: return
+        val path = folder.trimEnd('/') + "/" + name
+        write(fleet, shelf.draft(path) ?: shelf.one(SourceFile.new(path), "").also(shelf::note))
+    }
+
+    /** Opens the page of a draft over this one, also with no computer in reach. */
+    fun write(fleet: Fleet, draft: ProjectEditor) {
+        val page = fleet.panel
+        if (terminal != null && (page === this || (page as? ProjectFilesPage)?.looked === this)) fleet.open(ProjectFilesPage(terminal, given = draft))
     }
 
     fun choose(uri: Uri?, release: () -> Unit = {}) {
@@ -331,4 +303,10 @@ internal class FileBrowser private constructor(
         fun of(host: Computer, terminal: Session, path: String) =
             FileBrowser(host, terminal, path.substringBeforeLast('/').ifEmpty { "/" }, null, path.substringAfterLast('/'))
     }
+}
+
+/** Those of [drafts] that lie in a [folder] and have no row among the ones [shown] of it. */
+internal fun unlisted(drafts: List<ProjectEditor>, folder: String, shown: List<RemoteFile>): List<ProjectEditor> {
+    val rows = shown.mapTo(HashSet()) { it.path }
+    return drafts.filter { it.folder == folder && it.whole !in rows }
 }

@@ -39,22 +39,15 @@ internal val Session.holdsWords: Boolean get() {
     return draft.isNotBlank() || room != null && (room.writing.unsaid || room.waiting.isNotEmpty() || room.asks.plans.book.holdsWords)
 }
 
-internal fun Session.unwrittenFiles(untitled: String): Set<String> = buildSet {
-    for (tab in documents) if (tab.dirty || tab.saving) add(tab.shown)
-    for (editor in projectDrafts) if (editor.dirty || editor.requiresCheck) add(editor.shown)
-    fileDraft?.let { if (it.changed || it.uncertain) add(it.name.ifBlank { untitled }) }
-}
-
 /** Closes a tab that was asked to close. Where nothing would be lost with it that Undo does not bring back it goes at once; one in which
- * a program runs, whose helpers are open or that holds what was not sent or saved is asked about first, with all of that by name. */
+ * a program runs, whose helpers are open or that holds what was not sent is asked about first, with all of that by name. What is written in a file stays on
+ * this phone, whichever tab it was opened in. */
 @Composable
 internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -> Unit) {
     val context = LocalContext.current
     val target = intent.target
     val host = target.host
     val helpers = intent.helpers
-    val untitled = t(R.string.file_new)
-    val files = target.session.unwrittenFiles(untitled)
     val words = (helpers + target.session).any { it.holdsWords }
     var foreground by remember(intent) { mutableStateOf<Reply.Foreground?>(null) }
     var asks by remember(intent) { mutableStateOf(false) }
@@ -88,7 +81,7 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
             null
         }
         late.cancel()
-        if (!asks && closesAtOnce(answer?.running, helpers.size, files.size, words)) close(emptyList())
+        if (!asks && closesAtOnce(answer?.running, helpers.size, words)) close(emptyList())
         else {
             if (target.valid) foreground = answer
             asks = true
@@ -99,15 +92,15 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
         add(Answer(t(R.string.session_close_tab), "confirm-action") { close(helpers) })
         if (helpers.isNotEmpty()) add(Answer(t(R.string.session_keep_helpers), "keep-helpers", danger = false) { close(emptyList()) })
     }
-    AskBeside(t(R.string.session_close_title, intent.name), answers, cancel, "close-tab", closeLines(target.session, foreground, files, helpers, words, untitled))
+    AskBeside(t(R.string.session_close_title, intent.name), answers, cancel, "close-tab", closeLines(target.session, foreground, helpers, words))
 }
 
 /** Whether a tab goes without a question. [running] is what its computer says of it, and nothing where it does not say. */
-internal fun closesAtOnce(running: Boolean?, helpers: Int, files: Int, words: Boolean) = running == false && helpers == 0 && files == 0 && !words
+internal fun closesAtOnce(running: Boolean?, helpers: Int, words: Boolean) = running == false && helpers == 0 && !words
 
 /** What closing a tab ends or loses, each in a line of its own. */
 @Composable
-private fun closeLines(session: Session, foreground: Reply.Foreground?, files: Set<String>, helpers: List<Session>, words: Boolean, untitled: String): List<String> = buildList {
+private fun closeLines(session: Session, foreground: Reply.Foreground?, helpers: List<Session>, words: Boolean): List<String> = buildList {
     val facts = session.facts
     val agent = if (facts.status.isEmpty() && !facts.conversation && session.id !in session.host.sidebar.chats) null else AgentProgram.told(facts.app, facts.program)?.label
     val program = agent ?: foreground?.program?.let { visibleText(it.take(80)).agentTitle() }.orEmpty()
@@ -118,8 +111,5 @@ private fun closeLines(session: Session, foreground: Reply.Foreground?, files: S
         else -> add(t(R.string.session_close_runs, program))
     }
     if (words) add(t(R.string.session_close_words))
-    if (files.isNotEmpty()) add(t(R.string.session_close_files, files.joinToString(transform = ::visibleText)))
     if (helpers.isNotEmpty()) add(pluralStringResource(R.plurals.session_helpers, helpers.size, helpers.size, helpers.joinToString { visibleText(it.tabTitle) }))
-    val theirs = helpers.flatMap { it.unwrittenFiles(untitled) }
-    if (theirs.isNotEmpty()) add(t(R.string.session_close_helper_files, theirs.joinToString(transform = ::visibleText)))
 }

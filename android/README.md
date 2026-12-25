@@ -113,6 +113,12 @@ Each repository has its own pull request, “server #8” in the lists, and its 
 
 **New Branch** makes the branch in several of them, each in a folder beside the others, and the agent works in all. Tap it once more for **Repositories**: a tick for each, and at its right the branch it starts from. The next work has the ticks as you left them. A repository you left out joins later: touch and hold the row of the work for **Add Repository**. **Delete…** says of each what is lost, what goes and what stays.
 
+## Files
+
+**Files**, in the **…** of a workspace, has the computer's folders and their files. Tap a file to look at it; one with text has **Edit as Text**. **Find a file in this project** opens one by its name, ready to be changed.
+
+What you write is a draft on the phone, encrypted there, until you choose **Save**. It is still there when you close the file, lose the connection, update the app or restart the phone: **Files** lists it under **On this device** until you save or discard it. If the file has changed on the computer meanwhile, you are asked which of the two to keep, and nothing is written over; **…** shows the computer's. A computer that you remove takes its drafts with it.
+
 ## Browser and screens
 
 The browser opens the computer's pages through the connection. Its empty page is the address field, ready for an address or a port, with the computer's development servers under it. **…** has Refresh, New Tab, Tabs, Find in Page, Share, Desktop Site, Mark Up and Send, and Full Screen.
@@ -148,7 +154,7 @@ The version name comes from the workspace's `../Cargo.toml`; raise `versionCode`
 
 ## What was tested
 
-- Unit tests of the app, the bridge and the terminal: the list's order, where a row that is moved lands, its colours and where each press leads, names of new workspaces, branches, what waits to be started, the ship answer, chosen files, key layouts and diffs. Set `MOONSHIP_TEST_BIN` to a freshly built `moonship` to also run the bridge against a real Core.
+- Unit tests of the app, the bridge and the terminal: the list's order, where a row that is moved lands, its colours and where each press leads, names of new workspaces, branches, what waits to be started, the ship answer, chosen files, drafts of files, key layouts and diffs. Set `MOONSHIP_TEST_BIN` to a freshly built `moonship` to also run the bridge against a real Core.
 - UI tests on emulators against a private test host with a sample of workspaces, agents, a stand-in GitHub CLI and a local remote: the list, a project's page and the start of new work, a session with its tabs, menus, Terminal and chat, a new tab and one that closes, Notifications, Tasks, Changes with commit, push, pull request, conflicts and branches, a project with several repositories from its ticks to its deletion, a project taken out of Moonship, the browser and Settings; on a phone, the cover and the inner screen of a foldable, and a tablet, in light and OLED, in English and Turkish.
 - Not tested here: a physical phone, camera scanning, approving on a real Mac and GitHub itself.
 

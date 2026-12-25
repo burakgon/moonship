@@ -9,7 +9,7 @@ import com.bgnresearch.moonship.kit.Notices
 /** The sentences that only tell what was done, or where something is. Every other one says that something did not work. */
 private val TOLD = setOf(
     R.string.copied, R.string.hand_copied, R.string.commit_done, R.string.folder_created, R.string.file_saved, R.string.project_opened,
-    R.string.doc_saved, R.string.doc_saved_newer, R.string.doc_checked, R.string.doc_equal, R.string.review_staged_done,
+    R.string.doc_saved, R.string.doc_saved_newer, R.string.doc_checked, R.string.review_staged_done,
     R.string.review_unstaged_done, R.string.web_download, R.string.action_runs_elsewhere, R.string.chat_file_elsewhere,
 )
 

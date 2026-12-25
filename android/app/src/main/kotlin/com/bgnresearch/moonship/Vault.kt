@@ -22,7 +22,7 @@ import org.json.JSONArray
 
 /** The AES key cannot be exported. Bind each file name to its authentication
  * tag so a copied draft or profile cannot be opened as another record. */
-class Vault(context: Context, private val draftKey: java.util.UUID? = null) {
+class Vault(context: Context, private val draftKey: java.util.UUID? = null) : Sealed {
     private val folder = context.noBackupFilesDir
     private val alias = context.packageName + (draftKey?.let { ".draft.$it.v1" } ?: ".local.v1")
     private val io = Dispatchers.IO.limitedParallelism(1)
@@ -44,7 +44,14 @@ class Vault(context: Context, private val draftKey: java.util.UUID? = null) {
         return AtomicFile(File(folder, "$name.vault"))
     }
 
-    suspend fun read(name: String): String? = withContext(io) {
+    /** Also one whose writing was cut short, of which only what was there before is left, or only what was to come. */
+    override suspend fun names(start: String): List<String> = withContext(io) {
+        folder.list().orEmpty().filter { it.startsWith(start) }.mapNotNull { file ->
+            file.removeSuffix(".bak").removeSuffix(".new").takeIf { it.endsWith(".vault") }?.removeSuffix(".vault")
+        }.distinct()
+    }
+
+    override suspend fun read(name: String): String? = withContext(io) {
         val store = file(name)
         val data = try {
             store.openRead().use { input ->
@@ -62,7 +69,7 @@ class Vault(context: Context, private val draftKey: java.util.UUID? = null) {
         try { plain.decodeToString(throwOnInvalidSequence = true) } finally { plain.fill(0) }
     }
 
-    suspend fun write(name: String, content: String?) = withContext(io) {
+    override suspend fun write(name: String, content: String?) = withContext(io) {
         val store = file(name)
         if (content == null) {
             store.delete()
@@ -105,6 +112,8 @@ class MoonshipApp : Application() {
     internal val drafts by lazy { DraftCenter(this, scope) }
     /** The new work that is written on this phone and has not started, the same for all windows. */
     internal val starts by lazy { StartDrafts(StartPreferences(this), java.io.File(filesDir, "new-work"), scope).also { it.follow() } }
+    private val fileDrafts by lazy { FileArchive(vault) }
+    private val shelves = HashMap<String, FileShelf>()
     private val records = MutableStateFlow<List<Profile>?>(null)
     val profiles = records.asStateFlow()
     val storageError = MutableStateFlow(false)
@@ -132,12 +141,19 @@ class MoonshipApp : Application() {
                 canSave = true
                 storageError.value = false
                 records.value = saved
+                saved.forEach { shelf(it.id).open(it) }
             } catch (_: Exception) {
                 // Never overwrite a vault that could not be opened.
                 storageError.value = true
             }
         }
     }
+
+    /** What is written on this phone in files of the computer [id], the same for all windows. */
+    internal fun shelf(id: String): FileShelf = shelves.getOrPut(id) { FileShelf(id, fileDrafts, scope) }
+
+    /** The app leaves the screen: it may never come back to it. */
+    internal fun keepFiles() = shelves.values.forEach(FileShelf::flush)
 
     fun update(profile: Profile, adding: Boolean = false) {
         val existing = records.value ?: return
@@ -146,13 +162,19 @@ class MoonshipApp : Application() {
             existing.map { if (it.id == profile.id) profile else it }
         } else existing + profile
         if (changed != existing) save(changed)
+        shelf(profile.id).open(profile)
     }
 
-    fun forget(id: String) {
+    /** Nothing of a computer stays on this phone. [left] is told where what was written in its files could not be deleted. */
+    fun forget(id: String, left: () -> Unit = {}) {
         val existing = records.value ?: return
         drafts.forget(id)
         WorkShelf.of(this).forget(id)
         ChatKeep.forget(ChatPreferences(this), id)
+        shelves.remove(id)?.empty()
+        scope.launch {
+            try { fileDrafts.forget(id) } catch (_: Exception) { left() }
+        }
         save(existing.filter { it.id != id })
     }
 

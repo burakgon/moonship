@@ -241,7 +241,7 @@ internal class ChangesFlowTest : Tour() {
         shot("conflict-save-asked", 500)
         node("project-confirm-save").performScrollTo()
         tap("project-confirm-save")
-        waitFor("it is saved", 20_000) { !page.busy && page.editor?.dirty == false }
+        waitFor("it is saved", 20_000) { page.editor?.let { !it.saving && !it.changed } == true }
         back()
         wait("changes")
         waitFor("it is no longer in conflict", 20_000) { book.ship?.paused?.unresolved?.isEmpty() == true }

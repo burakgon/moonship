@@ -76,6 +76,9 @@ internal class ProjectBuffer(initial: String, line: Int = 1) {
     var canRedo by mutableStateOf(false)
         private set
     var viewport: Int? = null
+
+    /** Told of every change of the text, also of one that is taken back. */
+    var onChange: (() -> Unit)? = null
     var movement by mutableLongStateOf(0)
         private set
 
@@ -85,6 +88,9 @@ internal class ProjectBuffer(initial: String, line: Int = 1) {
     }
 
     fun goto(line: Int) = select(TextRange(lines.start(line)))
+
+    /** The caret stands at [offset] again, where it was left. */
+    fun stand(offset: Int) = select(TextRange(offset))
 
     fun selectLines(first: Int, last: Int, reveal: Boolean = true) {
         val a = minOf(first, last).coerceIn(1, lines.count)
@@ -124,6 +130,7 @@ internal class ProjectBuffer(initial: String, line: Int = 1) {
             canUndo = past.isNotEmpty()
             canRedo = false
             body = value
+            onChange?.invoke()
         }
         select(cursor, reveal = false)
     }
@@ -143,6 +150,7 @@ internal class ProjectBuffer(initial: String, line: Int = 1) {
         }
         canUndo = past.isNotEmpty()
         canRedo = future.isNotEmpty()
+        onChange?.invoke()
     }
 }
 

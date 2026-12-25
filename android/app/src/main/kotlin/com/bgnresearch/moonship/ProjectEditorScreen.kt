@@ -25,12 +25,25 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.bgnresearch.moonship.bridge.Shell
+import com.bgnresearch.moonship.kit.Answer
+import com.bgnresearch.moonship.kit.AnswerPair
+import com.bgnresearch.moonship.kit.AskBeside
+import com.bgnresearch.moonship.kit.AskPlane
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.NameAlert
+import com.bgnresearch.moonship.kit.Net
+import com.bgnresearch.moonship.kit.NetLine
+import com.bgnresearch.moonship.kit.Notice
+import com.bgnresearch.moonship.kit.Status
 import com.bgnresearch.moonship.kit.foot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private enum class SourceDialog { Options, Range, Compare, ConfirmDisk, Discard }
+private enum class SourceDialog { Options, Range, Copy, Discard }
 
 private fun ProjectFilesPage.copyText(context: Context, value: String) {
     try {
@@ -42,58 +55,38 @@ private fun ProjectFilesPage.copyText(context: Context, value: String) {
 }
 
 @Composable
-internal fun DocumentLeave(page: ProjectFilesPage, editor: ProjectEditor, onLeave: () -> Unit = {}, dismiss: () -> Unit) {
-    val context = LocalContext.current
-    var discard by remember { mutableStateOf(false) }
-    if (discard) {
-        Confirm(t(R.string.file_discard), t(R.string.file_discard_body, editor.path), t(R.string.file_discard),
-            { discard = false }, danger = true) { dismiss(); page.returnToList(discard = true); onLeave() }
-        return
-    }
-    Sheet(t(R.string.doc_leave), dismiss) {
-        CopyText(editor.path)
-        CopyText(t(R.string.doc_leave_detail))
-        if (page.host.sessions[page.terminal.id] === page.terminal)
-            Action(t(R.string.doc_keep_draft), Modifier.testTag("project-keep"), icon = G.Pencil) {
-                dismiss()
-                page.returnToList()
-                onLeave()
-            }
-        Action(t(R.string.doc_copy_all), icon = G.Copy, secondary = true) {
-            page.copyText(context, editor.draft.body)
-        }
-        Action(t(R.string.file_discard), Modifier.testTag("project-discard"), icon = G.Trash, secondary = true,
-            danger = true) { discard = true }
-        Action(t(R.string.cancel), secondary = true, onClick = dismiss)
-    }
-}
-
-@Composable
 internal fun ProjectEditorScreen(
     fleet: Fleet,
     page: ProjectFilesPage,
     editor: ProjectEditor,
     expanded: Boolean,
+    /** Its page goes: a draft of a file that is nowhere else was discarded. */
+    gone: () -> Unit,
     back: () -> Unit,
 ) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val buffer = editor.current
-    val source = editor.source
+    val source = editor.file
+    val typing = keyboardUp()
     var dialog by remember(editor) { mutableStateOf<SourceDialog?>(null) }
     var finding by remember(buffer) { mutableStateOf(false) }
-    var proposal by remember(editor) { mutableStateOf<FileSave?>(null) }
+    /** What Save writes, once it was said where. */
+    var proposal by remember(editor) { mutableStateOf<String?>(null) }
     var question by remember(editor) { mutableStateOf<FileQuestion?>(null) }
     val close = { dialog = null }
-    val quoteLabel = t(if (editor.dirty) R.string.doc_quote_draft else R.string.doc_quote_source)
+    val discarded = t(R.string.doc_discarded)
+    val undo = t(R.string.undo)
+    val quoteLabel = t(if (editor.changed) R.string.doc_quote_draft else R.string.doc_quote_source)
     fun unfocus() {
         focus.clearFocus()
         keyboard?.hide()
     }
     fun save() {
         unfocus()
-        if (page.canSave) proposal = FileSave(Target(page.terminal), editor)
+        // One that is not there yet replaces nothing.
+        if (page.canSave) if (editor.file.isNew) page.save() else proposal = editor.text
     }
     fun ask() {
         unfocus()
@@ -107,7 +100,16 @@ internal fun ProjectEditorScreen(
         unfocus()
         finding = false
     }
+    fun discard() {
+        unfocus()
+        if (editor.gone || editor.file.isNew) {
+            fleet.discard(editor, discarded, undo)
+            gone()
+        } else editor.discard()
+    }
 
+    Looks(editor, page.desk)
+    Told(fleet, editor)
     BackHandler(finding, onBack = ::closeSearch)
     Column(Modifier.fillMaxSize().onPreviewKeyEvent { key ->
         if (key.type != KeyEventType.KeyDown) false
@@ -133,23 +135,25 @@ internal fun ProjectEditorScreen(
                 unfocus()
                 dialog = SourceDialog.Options
             }
-            val check = page.needsCheck
-            val label = t(if (check) R.string.doc_check else R.string.save)
-            val action = if (check) "project-check" else "project-save"
+            val label = t(R.string.save)
             TextButton(
-                modifier = Modifier.testTag(action).heightIn(min = 48.dp).semantics { contentDescription = label },
-                enabled = if (check) page.canRequest else page.canSave,
+                modifier = Modifier.testTag("project-save").heightIn(min = 48.dp).semantics { contentDescription = label },
+                enabled = page.canSave,
                 contentPadding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
-                onClick = { if (check) page.check() else save() },
+                onClick = ::save,
             ) {
-                Text(t(if (check) R.string.doc_verify else R.string.save), fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        // What is in sight, where that is not simply the file as it is on the computer.
+        val state = when {
+            editor.showingThere -> t(R.string.doc_on_computer)
+            !source.editable -> t(R.string.doc_read_only)
+            editor.changed -> t(R.string.file_draft)
+            else -> null
+        }
         if (page.tab == null) {
-            val machine = page.host.profile.name
-            val subtitle = if (editor.dirty) t(R.string.file_draft) + " · " + machine else machine
-            Top(editor.path.substringAfterLast('/'), subtitle, {
+            Top(visibleText(editor.name), listOfNotNull(state, visibleText(page.host.profile.name)).joinToString(" · "), {
                 Tool(if (expanded) G.X else G.ArrowLeft, t(R.string.back), Modifier.testTag("project-editor-back"), onClick = back)
             }, tools)
         } else {
@@ -161,26 +165,16 @@ internal fun ProjectEditorScreen(
                     }.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Glyph(G.FolderOpen, tint = ink.muted, size = 16.dp)
-                    Text(visibleText(page.shown(editor)), fontSize = 13.sp, lineHeight = 18.sp,
+                    Text(listOfNotNull(visibleText(page.shown(editor)), state).joinToString(" · "), fontSize = 13.sp, lineHeight = 18.sp,
                         color = ink.muted, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 }
                 tools()
             }
         }
-        if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (editor.comparing) {
-            CompareControls(editor, page.canRequest) { unfocus(); dialog = SourceDialog.Compare }
-        } else if (!source.editable) CopyText(t(R.string.doc_read_only), Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        // That its computer is away is said by the session over a file that is a tab of it, with the way back.
-        val message = page.message?.takeUnless { it == R.string.project_offline && page.tab != null }
-        if (message != null && (!editor.comparing || page.problem != null || !page.online)) {
-            Box(Modifier.fillMaxWidth().heightIn(max = if (largeText) 142.dp else 98.dp)
-                .verticalScroll(rememberScrollState())) {
-                ErrorNote(t(message))
-            }
-        }
+        if (page.busy || editor.saving || editor.checking) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (finding) SourceFind(buffer, editor.editable, ::closeSearch)
         SourceEditor(page, editor, Modifier.fillMaxWidth().weight(1f))
+        Standing(fleet, page, editor, typing, ::unfocus, copy = { dialog = SourceDialog.Copy }) { dialog = SourceDialog.Discard }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val panelWidth = maxWidth
             val line = buffer.span
@@ -220,11 +214,20 @@ internal fun ProjectEditorScreen(
             DocumentAddress(page, editor)
             CopyText(t(R.string.doc_format, buffer.lines.count, if (source.crlf) "CRLF" else "LF"))
             Group {
+                if (editor.comparing) {
+                    Detail(t(if (editor.showingThere) R.string.doc_show_draft else R.string.doc_show_there), Modifier.testTag("project-compare"),
+                        icon = if (editor.showingThere) G.Pencil else G.Laptop) { close(); editor.showingThere = !editor.showingThere }
+                    Rule()
+                }
                 Detail(t(R.string.doc_range), icon = G.ListOrdered, onClick = ::select)
                 Rule()
                 Detail(t(R.string.doc_check), Modifier.testTag("project-refresh-disk"), icon = G.RefreshCw,
-                    enabled = page.canRequest) { close(); page.check() }
+                    enabled = page.desk.open && !editor.saving) { close(); editor.check(page.desk) }
                 Rule()
+                if (editor.root.isEmpty() || !source.editable || editor.copyHelps) {
+                    Detail(t(R.string.file_save_copy), Modifier.testTag("project-copy"), icon = G.Save, enabled = page.desk.open) { dialog = SourceDialog.Copy }
+                    Rule()
+                }
                 if (editor.editable) {
                     Detail(t(R.string.file_indent), icon = G.MoveRight) { buffer.replace("    "); close() }
                     Rule()
@@ -240,60 +243,34 @@ internal fun ProjectEditorScreen(
                 }
                 Rule()
                 Detail(t(R.string.doc_copy_all), icon = G.Copy) { page.copyText(context, buffer.body); close() }
-                if (editor.previous != null && !editor.comparing) {
+                if (editor.previous != null) {
                     Rule()
                     Detail(t(R.string.doc_restore), Modifier.testTag("project-restore"), icon = G.Undo2,
-                        enabled = !page.busy) { close(); editor.restore() }
+                        enabled = !editor.saving) { close(); editor.restore() }
                 }
-                if (editor.retain) {
+                if (editor.changed) {
                     Rule()
                     Detail(t(R.string.file_discard), Modifier.testTag("project-discard"), icon = G.Trash,
-                        enabled = !page.busy, danger = true) { dialog = SourceDialog.Discard }
+                        enabled = !editor.saving, danger = true) { dialog = SourceDialog.Discard }
                 }
             }
             CopyText(t(R.string.doc_editor_hint))
         }
         SourceDialog.Range -> SourceRange(buffer, close)
-        SourceDialog.Compare -> editor.disk?.let { disk ->
-            Sheet(t(R.string.doc_compare), close) {
-                DocumentAddress(page, editor)
-                CopyText(t(R.string.doc_conflict))
-                Group {
-                    Detail(t(R.string.doc_keep), Modifier.testTag("project-keep-edits"), t(R.string.doc_keep_hint),
-                        icon = G.Pencil, enabled = page.canRequest && disk.editable) {
-                        close()
-                        page.chooseDisk(disk, useDisk = false)
-                    }
-                    Rule()
-                    Detail(t(R.string.doc_use_disk), Modifier.testTag("project-use-disk"), t(R.string.doc_disk_hint),
-                        icon = G.Laptop, enabled = page.canRequest, danger = true) { dialog = SourceDialog.ConfirmDisk }
-                }
-                Action(t(R.string.cancel), secondary = true, onClick = close)
-            }
-        }
-        SourceDialog.ConfirmDisk -> editor.disk?.let { disk ->
-            Confirm(t(R.string.doc_use_disk), t(R.string.doc_disk_hint), t(R.string.doc_use_disk), close, danger = true) {
-                close()
-                page.chooseDisk(disk, useDisk = true)
-            }
-        }
-        SourceDialog.Discard -> Confirm(t(R.string.file_discard), t(R.string.file_discard_body, editor.path),
-            t(R.string.file_discard), close, danger = true) {
-            close()
-            page.returnToList(discard = true)
-            if (page.alone != null) fleet.back()
-        }
+        SourceDialog.Copy -> SaveCopy(page, editor, close)
+        SourceDialog.Discard -> AskBeside(t(R.string.doc_discard_ask, visibleText(editor.name)),
+            listOf(Answer(t(R.string.file_discard), "project-discard-confirm", run = ::discard)), close, tag = "project-discard-ask")
         null -> Unit
     }
 
-    proposal?.let { save ->
+    proposal?.let { text ->
         Sheet(t(R.string.doc_save, page.host.profile.name), { proposal = null }) {
             DocumentAddress(page, editor)
             CopyText(t(R.string.doc_save_note))
             Action(t(R.string.save), Modifier.testTag("project-confirm-save"), G.Save,
-                enabled = page.canSave && save.target.selected && save.text == editor.draft.body) {
+                enabled = page.canSave && text == editor.text) {
                 proposal = null
-                page.save(save)
+                page.save()
             }
             Action(t(R.string.cancel), secondary = true) { proposal = null }
         }
@@ -323,35 +300,85 @@ private fun DocumentAddress(page: ProjectFilesPage, editor: ProjectEditor) {
     Group {
         Detail(page.host.profile.name, subtitle = visibleText(page.terminal.facts.label), icon = G.Laptop)
         Rule()
-        Detail(visibleText(editor.path), subtitle = visibleText(editor.source.root), icon = G.FileCode)
+        Detail(visibleText(editor.path), subtitle = visibleText(editor.root), icon = G.FileCode)
     }
 }
 
+/** Asks the computer what it holds as the file comes into sight, the app comes back or the computer is reached anew: it may have changed since it was read. */
 @Composable
-private fun CompareControls(editor: ProjectEditor, enabled: Boolean, choose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().background(ink.warning.copy(alpha = .09f)).padding(horizontal = 7.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        for (disk in listOf(false, true)) {
-            val selected = editor.showingDisk == disk
-            val option = t(if (disk) R.string.doc_disk else R.string.doc_draft)
-            TextButton(onClick = { editor.showingDisk = disk },
-                modifier = Modifier.weight(if (disk) 1.2f else 1f).heightIn(min = 48.dp)
-                    .testTag(if (disk) "project-disk" else "project-mine"),
-                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 5.dp)) {
-                if (!largeText) {
-                    Glyph(if (selected) G.CircleCheck else G.Circle, size = 16.dp)
-                    Spacer(Modifier.width(5.dp))
-                }
-                Text(option, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selected) ink.tint else ink.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        val label = t(R.string.doc_compare)
-        FilledTonalButton(onClick = choose, enabled = enabled, modifier = Modifier.testTag("project-compare")
-            .heightIn(min = 48.dp).semantics { contentDescription = label },
-            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 5.dp)) {
-            Text(t(R.string.doc_decide), fontSize = 14.sp)
-        }
+private fun Looks(editor: ProjectEditor, desk: SourceDesk) {
+    val open = desk.open
+    val inSight = LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+    LaunchedEffect(editor, open, inSight) {
+        if (open && inSight && editor.seen.let { it == null || System.currentTimeMillis() - it !in 0..JUST_READ }) editor.check(desk, quiet = true)
+    }
+}
+
+/** How long a file counts as just read, in ms. */
+private const val JUST_READ = 3_000L
+
+/** Discards a draft whose own page is not in sight, or goes with it. Undo puts it back among those on this phone. */
+internal fun Fleet.discard(draft: ProjectEditor, words: String, undo: String) {
+    draft.discard()
+    draft.notice = null
+    notices.say(Notice(words, undo, tag = "project-told", actionTag = "project-restore-notice") { draft.restore() })
+}
+
+/** What was just done, in the app's own place for that. */
+@Composable
+private fun Told(fleet: Fleet, editor: ProjectEditor) {
+    val notice = editor.notice ?: return
+    val words = when (notice) {
+        ProjectEditor.Notice.Saved -> t(R.string.doc_saved)
+        ProjectEditor.Notice.SavedButNewer -> t(R.string.doc_saved_newer)
+        ProjectEditor.Notice.Checked -> t(R.string.doc_checked)
+        ProjectEditor.Notice.Loaded -> t(R.string.doc_loaded)
+        ProjectEditor.Notice.Discarded -> t(R.string.doc_discarded)
+        is ProjectEditor.Notice.Copied -> t(R.string.doc_copied_as, visibleText(notice.name))
+    }
+    val undo = if (notice == ProjectEditor.Notice.Loaded || notice == ProjectEditor.Notice.Discarded) t(R.string.undo) else null
+    LaunchedEffect(editor, notice) {
+        editor.notice = null
+        // The draft can be taken back until something else was written over the file.
+        val taken = editor.previous
+        fleet.notices.say(Notice(words, undo, tag = "project-told", actionTag = "project-restore-notice", still = { undo == null || editor.previous === taken }) {
+            if (editor.previous === taken) editor.restore()
+        })
+    }
+}
+
+/** The one plane over the text's foot: what is to be chosen, else what keeps the file from being written. */
+@Composable
+private fun Standing(fleet: Fleet, page: ProjectFilesPage, editor: ProjectEditor, typing: Boolean, unfocus: () -> Unit, copy: () -> Unit, discard: () -> Unit) {
+    val beside = Modifier.padding(horizontal = Measure.margin, vertical = 6.dp)
+    val keep = t(R.string.doc_keep)
+    val host = page.host
+    val said = page.problem ?: editor.message
+    when {
+        editor.gone && editor.changed -> AskPlane(Status.Failed, t(R.string.doc_there_gone), beside, "project-gone", folded = typing, unfold = unfocus, answers = {
+            AnswerPair(t(R.string.file_discard), keep, discard, { editor.resolve(load = false) }, plainTag = "project-use-disk", mainTag = "project-keep")
+        })
+        editor.gone -> NetLine(Net.Failed, t(R.string.doc_there_gone), beside, "project-gone", t(R.string.doc_keep_file)) { editor.resolve(load = false) }
+        editor.comparing -> AskPlane(Status.Failed, t(R.string.doc_there_changed), beside, "project-changed", folded = typing, unfold = unfocus, answers = {
+            AnswerPair(t(R.string.doc_use_there), keep, { editor.resolve(load = true) }, { editor.resolve(load = false) },
+                plainTag = "project-use-disk", mainTag = "project-keep")
+        })
+        // Over a file that is a tab of its session, that one says so.
+        !page.desk.open && page.tab == null -> ComputerNet(host, away = true, "project", waysBack(fleet)) {}
+        said == null -> if (editor.changed && host.shelf.unsafe) NetLine(Net.Failed, t(R.string.doc_unsafe), beside, "project-unsafe")
+        said == editor.message && editor.copyHelps -> NetLine(Net.Failed, t(said), beside, "project-message", t(R.string.file_save_copy), onAction = copy)
+        said == editor.message && editor.needsCheck -> NetLine(Net.Failed, t(said), beside, "project-message", t(R.string.doc_verify)) { editor.check(page.desk) }
+        else -> NetLine(Net.Failed, t(said), beside, "project-message")
+    }
+}
+
+/** Asks for the name of a copy beside the file. */
+@Composable
+private fun SaveCopy(page: ProjectFilesPage, editor: ProjectEditor, close: () -> Unit) {
+    val wrong = t(R.string.file_invalid_name)
+    val offered = remember(editor) { editor.copyName }
+    NameAlert(t(R.string.file_save_copy), "", offered, { editor.saveCopy(it.ifEmpty { offered }, page.desk) }, close, "project-copy-name", start = offered) {
+        if (it.isEmpty() || Shell.validName(it)) null else wrong
     }
 }
 

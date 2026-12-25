@@ -23,7 +23,6 @@ import org.junit.Rule
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.bgnresearch.moonship.bridge.DocumentIssue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -65,6 +64,8 @@ internal class ProjectFilesTest : EmulatorClient() {
     private fun picker(): ProjectFilesPage {
         ui.onNodeWithTag("workspace-tools").performClick()
         click("workspace-files")
+        ui.waitUntil(15_000) { ui.onAllNodesWithTag("open-project-file").fetchSemanticsNodes().isNotEmpty() }
+        press("open-project-file")
         waitFor("project picker") { fleet.panel is ProjectFilesPage }
         return ui.runOnUiThread { fleet.panel as ProjectFilesPage }
     }
@@ -118,47 +119,49 @@ internal class ProjectFilesTest : EmulatorClient() {
     }
 
 
+    /** Looks at the other of the two texts that are to be chosen between. */
+    private fun turnOver() {
+        press("project-options")
+        click("project-compare")
+        ui.waitForIdle()
+    }
+
     @Test fun sshConflictCompareKeepAndRestorePreviousDraft() {
         val owner = terminal(false)
         val page = picker()
         val path = "Docs/Conflict.txt"
         val editor = open(page, "conf", path)
         type("Local ", 0)
-        val draft = ui.runOnUiThread { editor.draft.body }
+        val draft = ui.runOnUiThread { editor.text }
         fun external(text: String) = remoteFiles {
             val source = it.revision("$project/$path")
             it.replace(source, text.encodeToByteArray())
         }
         external("Edited elsewhere\n")
         save()
-        waitFor("conflict locks save") { !page.busy && editor.issue == DocumentIssue.Conflict && !page.canSave }
+        waitFor("both are to be chosen between") { !editor.saving && editor.comparing && !page.canSave }
+        assertEquals("Edited elsewhere\n", read(path))
         capture("project-conflict")
-        press("project-check")
-        waitFor("disk loaded separately") { !page.busy && editor.comparing && editor.showingDisk }
-        ui.waitForIdle()
+        turnOver()
         assertEquals("Edited elsewhere\n", ui.runOnUiThread { source().text.toString() })
         capture("project-compare")
-        press("project-mine")
-        ui.waitForIdle()
+        turnOver()
         assertEquals(draft, ui.runOnUiThread { source().text.toString() })
-        press("project-compare")
-        click("project-keep-edits")
-        waitFor("deliberate new base") { page.canSave && editor.draft.body == draft }
+        press("project-keep")
+        waitFor("deliberate new base") { page.canSave && editor.text == draft }
         assertEquals("Edited elsewhere\n", read(path))
         external("Newest\n")
         save()
-        waitFor("second conflict even after review") { !page.busy && editor.issue == DocumentIssue.Conflict }
-        press("project-check")
-        waitFor("compare newest") { !page.busy && editor.comparing }
-        press("project-compare")
-        click("project-use-disk")
-        press("confirm-action")
-        waitFor("computer copy plus recovery") { editor.draft.body == "Newest\n" && editor.previous != null && !page.canSave }
+        waitFor("chosen between again even after that") { !editor.saving && editor.comparing }
+        press("project-use-disk")
+        waitFor("the computer's version, and the draft within reach") { editor.text == "Newest\n" && editor.previous != null && !page.canSave }
         press("project-options")
         click("project-restore")
-        waitFor("previous draft restored") { page.canSave && editor.draft.body == draft }
+        waitFor("the draft is back, and to be chosen between") { editor.text == draft && editor.comparing && !page.canSave }
+        press("project-keep")
+        waitFor("it can be saved") { page.canSave }
         save()
-        waitFor("exact edit confirmed") { !page.busy && !editor.dirty && !editor.requiresCheck && editor.previous == null }
+        waitFor("exact edit confirmed") { !editor.saving && !editor.changed && !editor.needsCheck && editor.previous == null }
         assertEquals(draft, read(path))
         live(owner)
     }
@@ -168,27 +171,23 @@ internal class ProjectFilesTest : EmulatorClient() {
         val page = picker()
         val path = "Docs/Field.txt"
         val editor = open(page, "Field", path)
-        assertEquals("The first line\nThe second line\n", ui.runOnUiThread { editor.draft.body })
+        assertEquals("The first line\nThe second line\n", ui.runOnUiThread { editor.text })
         type("Direct ", 0)
         marker("lost", owner)
         save()
-        waitFor("unknown save result") { !page.busy && editor.issue == DocumentIssue.Unknown && !page.canSave }
-        capture("project-unknown")
+        waitFor("what became of it is looked for without a word") { !editor.saving && !editor.changed && !editor.needsCheck && editor.message == null }
         assertEquals("\uFEFFDirect The first line\r\nThe second line\r\n", read(path))
-        assertEquals(1, events(owner).count { it == "save" })
-        press("project-check")
-        waitFor("read-only verification") { !page.busy && !editor.dirty && !editor.requiresCheck }
         assertEquals(1, events(owner).count { it == "save" })
         type("one ", 0)
         marker("hold", owner)
         save()
-        waitFor("pending one-shot receipt") { page.operation == DocumentJob.Save && editor.requiresCheck }
+        waitFor("pending one-shot receipt") { editor.saving }
         ui.waitUntil(5_000) { read(path).startsWith("\uFEFFone Direct ") }
         type("two ", 0)
         assertTrue(runBlocking(Dispatchers.Main) { host.bridge!!.ping() >= 0 })
         marker("release", owner)
-        waitFor("newer text retained after receipt") { !page.busy && page.canSave && !editor.requiresCheck }
-        assertTrue(ui.runOnUiThread { editor.draft.body.startsWith("two one Direct ") })
+        waitFor("newer text retained after receipt") { !editor.saving && page.canSave && !editor.needsCheck }
+        assertTrue(ui.runOnUiThread { editor.text.startsWith("two one Direct ") })
         assertEquals("\uFEFFone Direct The first line\r\nThe second line\r\n", read(path))
         assertEquals(2, events(owner).count { it == "save" })
         live(owner)
@@ -229,45 +228,38 @@ internal class ProjectFilesTest : EmulatorClient() {
         waitFor("find edited text near end") { editor.draft.span.first == 29_998 }
         press("project-find-close")
         save()
-        waitFor("large save confirmed") { !page.busy && !editor.dirty }
+        waitFor("large save confirmed") { !editor.saving && !editor.changed }
         assertEquals("line for editing\n".repeat(29_997) + "Hello 🪐 " + "line for editing\n".repeat(3), read(path))
         live(owner)
     }
 
 
-    @Test fun staleFolderSelectionAndReconnectNeedFreshVerification() {
+    @Test fun aDraftOutlivesAnotherTerminalALostLinkAndAnotherBranch() {
         val owner = terminal(true)
         val page = picker()
         val path = "Docs/Field.txt"
         val editor = open(page, "field", path)
         val original = read(path)
         type("Local ", 0)
-        val edit = ui.runOnUiThread { editor.draft.body }
-        val snapshot = ui.runOnUiThread { FileSave(Target(owner), editor) }
+        val edit = ui.runOnUiThread { editor.text }
         val quote = ui.runOnUiThread { page.question("Unsaved draft")!! }
-        ui.runOnUiThread { fleet.show(host); host.newTerminal("/home/guest") }
+        ui.runOnUiThread { host.newTerminal("/home/guest") }
         waitFor("a different terminal") { host.selectedSession !== owner && !page.canRequest }
         ui.runOnUiThread {
-            page.save(snapshot)
             page.attach(fleet, quote)
             assertTrue(owner.agent.text.isEmpty() && session.agent.text.isEmpty())
             assertSame(page, fleet.panel)
-            assertFalse(page.canSave)
             host.select(owner.id)
             host.bridge!!.stop(LinkException(Failure.Ended))
         }
-        waitFor("same Keeper new link") { owner === session && page.online && page.needsCheck }
+        waitFor("same Keeper new link") { owner === session && page.online && page.canSave }
         ui.runOnUiThread {
-            page.save(snapshot)
             page.attach(fleet, quote)
             assertTrue(owner.agent.text.isEmpty())
-            assertFalse(page.canSave)
-            assertEquals(edit, editor.draft.body)
+            assertEquals(edit, editor.text)
         }
         assertEquals(original, read(path))
         assertFalse("save" in events(owner))
-        press("project-check")
-        waitFor("fresh successful read") { page.canSave && !editor.requiresCheck }
         // Only the disposable fixture repository in the private host namespace.
         ui.runOnUiThread {
             val command = "git switch -qc alternate && printf 'BRANCH_%s\\n' CHANGED\n"
@@ -278,15 +270,71 @@ internal class ProjectFilesTest : EmulatorClient() {
                 "BRANCH_CHANGED" in (host.request(Request.text(owner.id)) as Reply.Text).text
             }
         }
+        // The file holds the text the draft began from: it is read again there, and written over.
         save()
-        waitFor("changed checkout refused") { !page.busy && editor.issue == DocumentIssue.Changed }
-        assertFalse(ui.runOnUiThread { page.canSave || page.canAsk })
-        press("project-check")
-        waitFor("check still bound to old checkout") { !page.busy && editor.issue == DocumentIssue.Changed }
-        assertEquals(edit, ui.runOnUiThread { editor.draft.body })
-        assertEquals(original, read(path))
-        assertEquals(1, events(owner).count { it == "save" })
+        waitFor("saved where the branch changed") { !editor.saving && !editor.changed && !editor.comparing && editor.message == null }
+        assertEquals("\uFEFFLocal The first line\r\nThe second line\r\n", read(path))
         capture("project-checkout-change")
+    }
+
+    /** Read through its project, and over the file channel, as Files opens it. */
+    @Test fun aFileThatIsGoneThereIsAskedAboutAndWrittenAnewFromItsDraft() {
+        val owner = terminal(true)
+        fun goes(page: ProjectFilesPage, editor: ProjectEditor, path: String) {
+            type("Still here ", 0)
+            val text = ui.runOnUiThread { editor.text }
+            ui.runOnUiThread { assertTrue(host.bridge!!.write(owner.id, "rm $project/$path\n".encodeToByteArray())) }
+            ui.waitUntil(8_000) { runCatching { read(path) }.isFailure }
+            save()
+            waitFor("it is asked about") { !editor.saving && editor.gone && !page.canSave }
+            capture("project-gone-${path.substringAfterLast('/')}")
+            press("project-keep")
+            waitFor("it can be written for the first time") { page.canSave && editor.file.isNew }
+            // It replaces nothing, and is not asked about.
+            press("project-save")
+            waitFor("it is there again") { !editor.saving && !editor.changed && !editor.file.isNew }
+            assertEquals(text, read(path))
+        }
+        val page = picker()
+        goes(page, open(page, "conf", "Docs/Conflict.txt"), "Docs/Conflict.txt")
+        val files = ui.runOnUiThread { fleet.show(host, owner.id); FileBrowser(host, owner).also(fleet::open) }
+        waitFor("the folder") { files.listing?.files?.any { it.name == "README.md" } == true }
+        ui.runOnUiThread { files.edit(fleet, files.listing!!.files.first { it.name == "README.md" }) }
+        waitFor("its editor") { (fleet.panel as? ProjectFilesPage)?.editor?.whole == "$project/README.md" }
+        val other = ui.runOnUiThread { fleet.panel as ProjectFilesPage }
+        waitFor("native editor") { ui.activity.window.decorView.editor() != null }
+        goes(other, ui.runOnUiThread { other.editor!! }, "README.md")
+        live(owner)
+    }
+
+    @Test fun aDraftIsOpenedAgainFromTheListAndFromFiles() {
+        val owner = terminal(true)
+        val path = "Docs/Field.txt"
+        val editor = open(picker(), "field", path)
+        type("Kept ", 0)
+        val edit = ui.runOnUiThread { editor.text }
+        press("project-editor-back")
+        // Over the list, while nothing is looked for in it.
+        press("project-clear")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("project-draft-0").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("project-draft-0").assertIsDisplayed()
+        capture("project-drafts")
+        press("project-draft-0")
+        assertSame(editor, waitForSource(ui.runOnUiThread { fleet.panel as ProjectFilesPage }, path))
+        // Its tab, its row in Files and the draft that is told of there are the same one.
+        ui.runOnUiThread { fleet.show(host, owner.id); fleet.open(FileBrowser(host, owner, "$project/Docs")) }
+        ui.waitUntil(15_000) { ui.onAllNodesWithTag("resume-file").fetchSemanticsNodes().isNotEmpty() }
+        capture("project-drafts-in-files")
+        ui.onNodeWithTag("resume-file").performClick()
+        assertSame(editor, waitForSource(ui.runOnUiThread { fleet.panel as ProjectFilesPage }, path))
+        assertEquals(edit, ui.runOnUiThread { editor.text })
+        press("project-options")
+        click("project-discard")
+        ui.pressOnceSettled("project-discard-confirm")
+        waitFor("the computer's text, and no draft") { !editor.changed && host.shelf.drafts.isEmpty() }
+        press("project-restore-notice")
+        waitFor("taken back") { editor.text == edit && host.shelf.drafts.single() === editor }
+        live(owner)
     }
 
     @Test fun turkishFoldLargeTypeAndNativeSelection() {

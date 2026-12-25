@@ -11,8 +11,7 @@ import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ProjectCatalog
 import com.bgnresearch.moonship.bridge.ProjectRepository
 
-/** Open tabs keep paths only. An inactive editor returns any unsaved buffer
- * to its original terminal's draft list, with the original revision intact.
+/** Open tabs keep paths only. What is written in a file is a draft of its computer's, the same for every tab and page that shows it.
  * [repository]: another one of the project than that of the workspace's own folder, which the file is in. */
 internal class WorkspaceFile(val owner: Session, val root: String, val path: String, val repository: ProjectRepository? = null) {
     val name = path.substringAfterLast('/')
@@ -21,14 +20,12 @@ internal class WorkspaceFile(val owner: Session, val root: String, val path: Str
     private var line: Int? = null
     private var catalog: ProjectCatalog? = null
     private var link = 0L
-    var leaving by mutableStateOf(false)
-    var dirty by mutableStateOf(false)
-    var saving by mutableStateOf(false)
+    val dirty get() = owner.host.shelf.drafts.any { it.whole == absolute }
+    val saving get() = owner.host.shelf.draft(absolute)?.saving == true
 
     fun rememberPosition(editor: ProjectEditor) {
-        // A retained draft already has its exact caret and selection. Only
-        // a fresh file open needs a line when the editor returns.
-        line = if (editor.retain) null else editor.current.span.first
+        // A draft has its own caret. Only a file that is read anew needs a line when the editor returns.
+        line = if (editor.changed) null else editor.current.span.first
     }
 
     /** Its path after the name of its repository, where that is another one. */
@@ -54,7 +51,6 @@ internal class WorkspaceFile(val owner: Session, val root: String, val path: Str
         owner.view?.hideKeyboard()
         owner.cancelInput()
         owner.keyboard = false
-        leaving = false
         if (at != null) line = at
         catalog = listing
         link = host.connectionId
@@ -98,7 +94,6 @@ internal fun WorkspaceEditor(fleet: Fleet, tab: WorkspaceFile) {
     val page = remember(tab) { ProjectFilesPage(session, tab.initial, tab, repository = tab.repository) }
     DisposableEffect(page) {
         onDispose {
-            tab.saving = false
             page.editor?.let(tab::rememberPosition)
             page.close()
         }
@@ -107,27 +102,11 @@ internal fun WorkspaceEditor(fleet: Fleet, tab: WorkspaceFile) {
     val editor = page.editor
     fun back() {
         focus.clearFocus()
-        if (page.operation != DocumentJob.Save) {
-            if (editor?.retain == true) tab.leaving = true else tab.close()
-        }
+        tab.close()
     }
     BackHandler { back() }
-    if (editor != null) {
-        // Both are read here, as this is composed: what only an effect reads does not run it again. So the tab says from the first letter
-        // on that something in it is not saved, and is asked about before it closes.
-        val dirty = remember(editor) { derivedStateOf { editor.dirty } }.value
-        val saving = page.operation == DocumentJob.Save
-        SideEffect {
-            tab.dirty = dirty
-            tab.saving = saving
-        }
-        ProjectEditorScreen(fleet, page, editor, true, ::back)
-        if (tab.leaving && !page.busy) {
-            if (editor.retain) DocumentLeave(page, editor, onLeave = tab::close) { tab.leaving = false }
-            else SideEffect { tab.close() }
-        }
-    } else {
-        if (tab.leaving) SideEffect { tab.close() }
+    if (editor != null) ProjectEditorScreen(fleet, page, editor, true, gone = tab::close, ::back)
+    else {
         Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CopyText(visibleText(tab.shown))
             if (page.busy || page.message == null) LinearProgressIndicator(Modifier.fillMaxWidth())

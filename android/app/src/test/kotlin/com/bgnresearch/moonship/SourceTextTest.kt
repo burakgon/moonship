@@ -6,7 +6,7 @@ import com.bgnresearch.moonship.bridge.RemoteRevision
 import org.junit.Assert.*
 import org.junit.Test
 
-class DocumentDraftTest {
+class SourceTextTest {
     @Test fun preservesNewlinesBomAndMultibyteScalars() {
         for (text in listOf("hello", "\ufeffx\r\ny\r\n", "a\nb\n", "a\rb", "a\nb\r\n", "🌛 merhaba", "")) {
             val original = text.encodeToByteArray()

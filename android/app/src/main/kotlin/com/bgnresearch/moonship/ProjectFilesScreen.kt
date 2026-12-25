@@ -46,7 +46,7 @@ internal fun OpenProjectFile(
 ) {
     val title = t(if (initial == null) R.string.nav_search_project else R.string.doc_open_working)
     val enabled = available && !session.raw && session.active && !session.ended && !session.closing &&
-        session.facts.folder.startsWith('/') && (session.host.interactive || session.projectDrafts.isNotEmpty())
+        session.facts.folder.startsWith('/') && (session.host.interactive || session.host.shelf.drafts.isNotEmpty())
     val launch = {
         dismiss()
         if (session.host.sessions[session.id] === session && session.active)
@@ -74,13 +74,11 @@ internal fun ProjectFilesScreen(fleet: Fleet, page: ProjectFilesPage) {
     val current = page.editor
     val keyboard = LocalSoftwareKeyboardController.current
     val manager = LocalFocusManager.current
-    var leaving by remember(current) { mutableStateOf(false) }
 
     fun back() {
         manager.clearFocus()
         keyboard?.hide()
-        if (current != null && current.retain && !page.busy) leaving = true
-        else page.cancelOrBack(fleet)
+        page.cancelOrBack(fleet)
     }
 
     val looked = page.looked
@@ -89,20 +87,19 @@ internal fun ProjectFilesScreen(fleet: Fleet, page: ProjectFilesPage) {
         return
     }
     BackHandler { back() }
-    if (page.alone != null) {
+    if (page.single) {
         // Its computer was away as it was asked for, or as it was to be opened.
         LaunchedEffect(page.online) { if (page.online && !page.searching && page.editor == null && page.looked == null) page.refresh() }
-        if (current != null) ProjectEditorScreen(fleet, page, current, expanded = false, ::back)
-        else FileWaits(page.alone.path.substringAfterLast('/'), page.host, page.busy || page.searching, page.message, page::refresh, ::back)
+        if (current != null) ProjectEditorScreen(fleet, page, current, expanded = false, gone = { fleet.back() }, ::back)
+        else page.alone?.let { FileWaits(it.path.substringAfterLast('/'), page.host, page.busy || page.searching, page.message, page::refresh, ::back) }
     } else TwoPanes(
         showDetail = current != null,
         master = { expanded -> ProjectPicker(fleet, page, expanded, ::back) },
         detail = { expanded ->
-            if (current != null) ProjectEditorScreen(fleet, page, current, expanded, ::back)
+            if (current != null) ProjectEditorScreen(fleet, page, current, expanded, gone = page::returnToList, ::back)
             else EmptyProjectPanel(page)
         },
     )
-    if (leaving && current != null) DocumentLeave(page, current, onLeave = { if (page.alone != null) fleet.back() }) { leaving = false }
 }
 
 /** One file that is on its way, or why it does not come: until it is there nothing else stands in its place. */
@@ -139,9 +136,10 @@ private fun ProjectPicker(fleet: Fleet, page: ProjectFilesPage, expanded: Boolea
     val listing = page.catalog
     val open = page.editor
     val list = rememberLazyListState()
-    val retained = page.retained
-    val showDrafts = retained.isNotEmpty() && query.text.isBlank()
-    val offset = if (showDrafts) retained.size else 0
+    val waiting = page.waiting
+    val showDrafts = waiting.isNotEmpty() && query.text.isBlank()
+    // The heading over them is a row, too.
+    val offset = if (showDrafts) waiting.size + 1 else 0
     val choosing = open == null || expanded
     val loading = page.operation == DocumentJob.Catalog
 
@@ -156,7 +154,7 @@ private fun ProjectPicker(fleet: Fleet, page: ProjectFilesPage, expanded: Boolea
         if (open != null) {
             manager.clearFocus()
             keyboard?.hide()
-        } else if (!expanded && page.online && retained.isEmpty()) focus.requestFocus()
+        } else if (!expanded && page.online && waiting.isEmpty()) focus.requestFocus()
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -233,15 +231,12 @@ private fun ProjectPicker(fleet: Fleet, page: ProjectFilesPage, expanded: Boolea
             state = list, modifier = Modifier.weight(1f).fillMaxWidth().testTag("project-results"),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
         ) {
-            if (showDrafts) itemsIndexed(retained, key = { i, _ -> "draft-$i" }) { index, editor ->
-                if (index == 0) Section(t(R.string.doc_drafts))
-                Detail(page.shown(editor), Modifier.testTag("project-draft-$index"), icon = G.PencilLine, tone = ink.warning,
-                    subtitle = when {
-                        !page.holds(editor) -> visibleText(editor.source.root)
-                        editor.needsCheck(page.host.connectionId) -> t(R.string.doc_check_needed)
-                        else -> t(R.string.doc_return)
-                    },
-                    enabled = !page.busy) { page.resume(editor) }
+            if (showDrafts) {
+                item("drafts") { Section(t(R.string.doc_device)) }
+                itemsIndexed(waiting, key = { _, editor -> "draft-" + editor.id }) { index, editor ->
+                    Detail(visibleText(editor.name), Modifier.testTag("project-draft-$index"), icon = G.SquarePen, tone = ink.tint,
+                        subtitle = visibleText(abbreviate(editor.folder)), enabled = !page.busy) { page.resume(editor) }
+                }
             }
             if (result.isEmpty()) item {
                 when {

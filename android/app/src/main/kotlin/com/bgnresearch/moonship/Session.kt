@@ -200,10 +200,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     /** What the Terminal's view writes right now was given to it by the app: it goes to the program, whatever field is open. */
     var handsOver = false
         private set
-    var fileDraft by mutableStateOf<DocumentDraft?>(null)
     val documents = mutableStateListOf<WorkspaceFile>()
     var document by mutableStateOf<WorkspaceFile?>(null)
-    val projectDrafts = mutableStateListOf<ProjectEditor>()
     val documentRecents = DocumentRecents()
     val review = ReviewBook()
     var shellName: String = ""
@@ -874,11 +872,9 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         composing = false
         finding = null
         command.clearText()
-        fileDraft = null
         document = null
         documents.clear()
         conversationTitle = ""
-        projectDrafts.clear()
         documentRecents.clear()
     }
 }

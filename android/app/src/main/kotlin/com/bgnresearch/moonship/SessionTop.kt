@@ -75,7 +75,7 @@ internal fun SessionTop(state: WorkspaceState) = OneRow {
                     sleeping.act(state.fleet, offer, ofList = false)
                 } }) { state.close(session) }
             }
-            else file(id)?.let { tab -> fileRows(!tab.saving) { tab.leave() } }
+            else file(id)?.let { tab -> fileRows(!tab.saving) { tab.close() } }
         }
         NewTabControl(state)
         if (current != null && frame.third) HeadControl(G.PanelRight, t(if (fleet.panelOpen) R.string.session_hide_side else R.string.session_show_side), tag = "panel-toggle") {
@@ -154,18 +154,6 @@ private fun chip(file: WorkspaceFile, files: List<WorkspaceFile>) =
         value = if (file.dirty) t(R.string.session_unsaved) else "", tag = "file-tab-${file.path}")
 
 private val WorkspaceFile.chipId get() = "file ${owner.id} $absolute"
-
-/** Closes a file's tab. One with words in it that are not saved comes to the front and asks what becomes of them. */
-internal fun WorkspaceFile.leave() {
-    if (saving) return
-    val inFront = owner.active && owner.document === this
-    if (!inFront && !dirty && owner.projectDrafts.none { it.path == path && it.source.root == root && it.retain }) {
-        close()
-        return
-    }
-    if (!inFront) select()
-    leaving = true
-}
 
 /** A session with no tab open: how it is with the computer in one quiet sentence, and the one thing to do about it. */
 @Composable
