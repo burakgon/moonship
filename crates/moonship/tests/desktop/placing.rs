@@ -179,6 +179,30 @@ fn the_command_line_says_how_to_put_it_there_and_does_it() {
 }
 
 #[test]
+fn a_release_puts_there_what_the_list_written_into_it_names() {
+    let bare = Bare::new("Linux x86_64");
+    let (servers, released) = (bare.here.0.join("servers"), bare.here.0.join("released"));
+    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &released).unwrap();
+    let write = || Command::new("/usr/bin/python3").arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/stamp.py")).arg(servers.join("servers.txt")).arg(&released).output().unwrap();
+    // Written once more, the later list stands in the place of the earlier one.
+    for _ in 0..2 {
+        let wrote = write();
+        assert!(wrote.status.success(), "{}", String::from_utf8_lossy(&wrote.stderr));
+    }
+    // What was fetched before is taken from here, once it is the very one.
+    let caches = if cfg!(target_os = "macos") { "Library/Caches/com.bgnresearch.moonship" } else { ".cache/moonship" };
+    let fetched = bare.here.0.join(caches).join("servers").join(VERSION);
+    std::fs::create_dir_all(&fetched).unwrap();
+    std::fs::copy(servers.join("moonship-server-linux-x86_64.gz"), fetched.join("moonship-server-linux-x86_64.gz")).unwrap();
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+    let path = format!("{}:/usr/bin:/bin", bare.here.0.display());
+    let mut install = bare.here.command_of(&released, &["bridge", "install", "bare"]);
+    let out = install.env("PATH", path).env_remove("MOONSHIP_SERVERS").output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(bare.left(), ["moonship"]);
+}
+
+#[test]
 fn what_stands_in_the_way_is_said_and_nothing_is_left_there() {
     for (system, how, why) in [
         ("Darwin x86_64", "", "Moonship runs on Macs with Apple silicon. bare has an Intel processor."),

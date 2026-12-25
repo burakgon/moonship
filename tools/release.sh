@@ -37,8 +37,11 @@ SIGN=$identity sh tools/servers.sh "$out/servers"
 # target/draw/linux-x86_64 there); the Mac's are built into the bundle.
 sh tools/hear.sh "$out/hear/linux-x86_64" linux-x86_64
 sh tools/draw.sh "$out/draw/linux-x86_64" linux-x86_64
-MOONSHIP_PROGRAMS=$(cat "$out/servers/servers.txt") cargo build --locked --release -p moonship
-sh tools/bundle.sh target/release/moonship "$out" "$identity"
+# The one for Macs among them is this very program, but for the list.
+cp target/release/moonship "$out/moonship"
+python3 -I tools/stamp.py "$out/servers/servers.txt" "$out/moonship"
+sh tools/bundle.sh "$out/moonship" "$out" "$identity"
+rm "$out/moonship"
 app=$out/Moonship.app
 # An older, still open window can read the new release offline. Keep
 # the bundle's file layout compatible with existing delta updaters.

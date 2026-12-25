@@ -7,8 +7,8 @@
 #   tools/servers.sh target/servers
 #   SIGN="Developer ID Application: ..." tools/servers.sh target/servers
 #
-# servers.txt names each with its size and SHA-256. A release is built with
-# that list in it (MOONSHIP_PROGRAMS, in tools/release.sh and
+# servers.txt names each with its size and SHA-256. A release has that list
+# written into it (tools/stamp.py, in tools/release.sh and
 # tools/bundle-linux.sh), the files are published beside it, and Moonship
 # takes nothing that differs from its list.
 set -eu
@@ -35,8 +35,9 @@ for arch in x86_64 aarch64; do
     list "linux-$arch" "target/$target/release/moonship"
 done
 if [ "$(uname -sm)" = 'Darwin arm64' ]; then
-    # It can't put itself on a third computer, as those for Linux can't.
-    env -u MOONSHIP_PROGRAMS cargo build --locked --release -p moonship
+    # It can't put itself on a third computer, as those for Linux can't: no
+    # list is written into it.
+    cargo build --locked --release -p moonship
     program=$out/moonship-macos-arm64
     cp target/release/moonship "$program"
     if [ "${SIGN:-}" ]; then

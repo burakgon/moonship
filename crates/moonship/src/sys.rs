@@ -36,6 +36,13 @@ pub type Pid = i32;
 /// Among how many programs one is looked for.
 const AMONG: usize = 32;
 
+/// What stands in a room of this program's own file that is filled in after it
+/// was compiled. The compiler saw it empty, and may not answer from that.
+pub fn written_later<const N: usize>(room: &'static [u8; N]) -> [u8; N] {
+    // SAFETY: `room` is a whole array of this program.
+    unsafe { std::ptr::read_volatile(room) }
+}
+
 /// The first that `is` holds of among process `front`, those it started and
 /// those they did: itself, or one it waits for.
 pub fn nearest(front: Pid, is: impl Fn(Pid) -> bool) -> Option<Pid> {

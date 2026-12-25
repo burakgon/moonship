@@ -65,7 +65,11 @@ impl Client {
         }
     }
     fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_moonship"));
+        self.command_of(env!("CARGO_BIN_EXE_moonship").as_ref(), args)
+    }
+    /// As `command`, by another file of Moonship's.
+    fn command_of(&self, program: &std::path::Path, args: &[&str]) -> Command {
+        let mut c = Command::new(program);
         c.args(args)
             .env("HOME", &self.0)
             .env("MOONSHIP_SETTINGS", self.0.join("config/settings"))

@@ -4,12 +4,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -sm)" = 'Linux x86_64' ] || { echo 'build the Linux package on x86_64 Linux' >&2; exit 1; }
+cargo build --locked --release -p moonship
 # With the list of what it can put on other computers (tools/servers.sh).
 if [ -s target/servers/servers.txt ]; then
-    MOONSHIP_PROGRAMS=$(cat target/servers/servers.txt)
-    export MOONSHIP_PROGRAMS
+    python3 -I tools/stamp.py target/servers/servers.txt target/release/moonship
 fi
-cargo build --locked --release -p moonship
 version=$(target/release/moonship --version | cut -d' ' -f2)
 out=$PWD/target/linux-$version
 mkdir -p "$out"

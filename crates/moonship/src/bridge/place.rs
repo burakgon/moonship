@@ -19,10 +19,31 @@ use std::{
 };
 
 /// The programs this version can put on another computer, each with its size
-/// and SHA-256, as tools/servers.sh lists them. A release is built with the
-/// list in it and signed as a whole, so that they need no signature of
-/// their own.
-const PROGRAMS: Option<&str> = option_env!("MOONSHIP_PROGRAMS");
+/// and SHA-256, as tools/servers.sh lists them. A release builds them and this
+/// program beside each other, so no list is there yet when this is compiled:
+/// tools/stamp.py writes it into this room of the finished file, before the
+/// release is signed as a whole, so that they need no signature of their own.
+/// Of any other build the room is empty.
+static PROGRAMS: [u8; 1024] = room();
+/// Tells the room from everything else in the file, where it stands once.
+const MARK: &[u8] = b"the programs for other computers:\n";
+
+const fn room() -> [u8; 1024] {
+    let mut room = [0; 1024];
+    let mut at = 0;
+    while at < MARK.len() {
+        room[at] = MARK[at];
+        at += 1;
+    }
+    room
+}
+
+/// The list in this program, once a release has written one into it.
+fn listed() -> Option<String> {
+    let room = crate::sys::written_later(&PROGRAMS);
+    let list = room[MARK.len()..].split(|byte| *byte == 0).next()?;
+    (!list.is_empty()).then(|| String::from_utf8_lossy(list).into_owned())
+}
 const RELEASES: &str = "https://github.com/burakgon/moonship/releases/download";
 /// Longer than this says nothing, the other side is not working.
 const SILENT: Duration = Duration::from_secs(60);
@@ -131,8 +152,8 @@ struct Servers {
 
 impl Servers {
     fn find() -> Result<Servers, String> {
-        if let Some(list) = PROGRAMS {
-            return Ok(Servers { list: list.into(), beside: None });
+        if let Some(list) = listed() {
+            return Ok(Servers { list, beside: None });
         }
         let folder = std::env::var_os("MOONSHIP_SERVERS").map(PathBuf::from).ok_or("This build of Moonship cannot put itself on another computer.")?;
         let list = fs::read_to_string(folder.join("servers.txt")).map_err(|e| format!("no servers.txt: {e}"))?;
