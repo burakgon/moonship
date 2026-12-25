@@ -371,6 +371,12 @@ final class Projects {
         return all.first { $0.id.key == key }.map(all.short)
     }
 
+    /// What a pull request of the repository with this key is called: "#8",
+    /// and where its row has several "server #8".
+    func called(_ number: Int, of key: Data) -> String {
+        [short(key), "#\(number)"].compactMap(\.self).joined(separator: " ")
+    }
+
     /// The repository with this key, of a row that names its repositories.
     func repository(_ key: Data) -> ProjectRepository? {
         row(holding: key)?.workspace?.repos.first { $0.id.key == key }

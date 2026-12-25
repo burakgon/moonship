@@ -119,7 +119,7 @@ private fun MenuRows.startRows(page: ListPage, host: Computer, ws: WorkspaceInfo
         if (more.isNotEmpty()) more(t(R.string.repository_add), G.FolderPlus, "row-add-repository",
             flat = { offer { t(R.string.repository_says, t(R.string.repository_add), it) } }) { group { offer { it } } }
     }
-    host.board.pull(ws)?.let { item(t(R.string.home_pull, it.number), G.GitPullRequest, "row-pull", note = ws.called(it.of)) { fleet.open(PullPage(host, ws, of = it.of)) } }
+    host.board.pull(ws)?.let { item(t(R.string.home_pull, it.number), G.GitPullRequest, "row-pull", note = ws.short(it.of)) { fleet.open(PullPage(host, ws, of = it.of)) } }
 }
 
 /** Taking a workspace away, which is asked first: a folder Moonship made goes, any other stays. A project's own row takes the project with it. */

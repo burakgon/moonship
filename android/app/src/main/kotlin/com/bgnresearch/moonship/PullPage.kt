@@ -67,7 +67,7 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
         ?: number?.let { PullNote(it, "", "", conflict = false, link = link, of = id) }
 
     /** It by its number, after the name of its repository where the workspace has several: "web #12". */
-    val called: String? get() = shown?.let { number -> listOfNotNull(ws.called(of), "#$number").joinToString(" ") }
+    val called: String? get() = shown?.let { ws.called(it, of) }
 
     /** The open ones that go with it, from a branch of the same name in another repository of the workspace. */
     val beside: List<Repositories.Request> get() =

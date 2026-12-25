@@ -263,6 +263,22 @@ class InboxTest {
         assertEquals(listOf(true, false), listOf("gone", server).map { list.isMuted(it, setOf("gone")) })
     }
 
+    /** A long name of a repository is cut in what its pull request is called, in the bell as in every other row and on its page: as on a button, and so
+     * that two of a project are told apart. */
+    @Test fun aLongNameIsCutInWhatARequestIsCalled() {
+        val item = Examples.list(Examples.repositories("lists", "beside")).workspaces[1]
+        val (web, server) = item.repositories
+        assertEquals(listOf("web #12", "server #8", "#3"), listOf(item.called(12, web.id), item.called(8, server.id), item.called(3, "none")))
+        val one = Examples.list(Examples.repositories("lists", "one")).workspaces.first()
+        assertEquals("#7", one.called(7, one.id))
+        val long = item.copy(repositories = listOf(web.copy(name = "customer-payments-service"), server.copy(name = "customer-notifications-service")))
+        assertEquals(listOf("customer-pay…rvice #12", "customer-not…rvice #8"), listOf(long.called(12, web.id), long.called(8, server.id)))
+        val eight = "https://github.com/acme/notifications/pull/8"
+        val told = news(notice(4, "checks", "Checks failed", """"body":"customer-notifications-service: lint failed.","workspace":"${server.id}","link":"$eight"""", at = 1500))
+        val row = computer(told, workspaces = mapOf(item.id to InboxComputer.Place("web", "Fix", repositories = long.repositories.associate { it.name to it.id }))).single()
+        assertEquals(listOf("customer-not…rvice #8 Fix", "lint failed.", Goes.Pull(item.id, 8, eight, server.id)), listOf(row.title, row.line.text, row.goes))
+    }
+
     /** The only repository in a folder without Git is not named, and its request has a note by an id of its own. */
     @Test fun theOnlyRepositoryOfAFolderHasItsOwnNote() {
         for (said in listOf("lint failed.", "web: lint failed.")) {

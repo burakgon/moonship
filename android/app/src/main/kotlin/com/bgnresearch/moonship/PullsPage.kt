@@ -69,7 +69,7 @@ private fun Quiet(words: String) = Text(words, Modifier.padding(horizontal = 8.d
 private fun PullRow(fleet: Fleet, one: WatchedPull, named: Boolean) {
     val (host, ws, pull) = Triple(one.host, one.row, one.pull)
     val number = (pull.opt("number") as? Number)?.toLong() ?: return
-    val called = listOfNotNull(ws.called(one.of), "#$number").joinToString(" ")
+    val called = ws.called(number, one.of)
     val state = pull.optString("state").lowercase()
     val (words, tone) = when {
         state == "merged" -> t(R.string.pull_merged) to ink.quiet

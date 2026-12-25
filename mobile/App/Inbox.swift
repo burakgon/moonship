@@ -538,10 +538,10 @@ struct InboxComputer {
         let workspace = workspaces[home]
         // The only one goes without its name.
         let several = there.count > 1 ? one : nil
+        let short = several.map { RepositoryWords.short($0.key, among: Array(there.keys)) }
         let title = ReviewSource.visible(note?.title ?? "")
         let called = title.isEmpty ? workspace?.name ?? notice.about : title
-        let name = [several.map { ReviewSource.visible($0.key) }, number.map { "#\($0)" }, called]
-            .compactMap(\.self).filter { !$0.isEmpty }
+        let name = [short, number.map { "#\($0)" }, called].compactMap(\.self).filter { !$0.isEmpty }
         let project = workspace?.project ?? ""
         // Of a workspace, or of a repository in it, that is no more: its page
         // of the web is what is left.

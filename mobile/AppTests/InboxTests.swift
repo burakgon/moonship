@@ -485,6 +485,42 @@ extension Refusal {
         #expect(alone.goes == .pull(workspace: row, repository: nil, page: URL(string: eight)))
     }
 
+    /// A long name of a repository is cut in what its pull request is
+    /// called, in the bell as in every other row and on its pages: as on a
+    /// button, and so that two of a project are told apart.
+    @Test func aLongNameIsCutInWhatARequestIsCalled() throws {
+        let host = Computer(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+        func item(_ names: [String]) throws -> ProjectWorkspace {
+            var list = try Told.repositories("lists", "beside")
+            var rows = try #require(list["workspaces"] as? [[String: Any]])
+            let all = rows[1]["repositories"] as? [[String: Any]] ?? []
+            rows[1]["repositories"] = zip(all, names).map { one, name in one.merging(["name": name]) { $1 } }
+            list["workspaces"] = rows
+            host.projects.take(try ProjectCatalog(reading: Data(Told.text(list).utf8)), on: host)
+            return try #require(host.projects.catalog?.workspaces[1])
+        }
+        func called(_ item: ProjectWorkspace) -> [String] {
+            zip(item.repos, [12, 8]).map { host.projects.called($1, of: $0.id.key) }
+        }
+        #expect(called(try item(["web", "server"])) == ["web #12", "server #8"])
+        // One alone goes without its name.
+        #expect(called(try item(["web"])) == ["#12"])
+        let names = ["customer-payments-service", "customer-notifications-service"]
+        let long = try item(names)
+        #expect(called(long) == ["customer-pay…rvice #12", "customer-not…rvice #8"])
+        let (row, server) = (long.id.word, long.repos[1].id)
+        let eight = "https://github.com/acme/notifications/pull/8"
+        var mac = try computer(
+            notice(
+                4, "checks", "Checks failed",
+                #""body":"\#(names[1]): lint failed.","workspace":"\#(server.word)","link":"\#(eight)""#))
+        mac.workspaces = [row: ("web", "Fix")]
+        mac.repositories = [row: [names[0]: long.repos[0].id, names[1]: server]]
+        let its = try #require(mac.rows().first)
+        #expect(its.title == "customer-not…rvice #8 Fix" && its.line == "lint failed.")
+        #expect(its.goes == .pull(workspace: row, repository: server.key, page: URL(string: eight)))
+    }
+
     /// A task an agent made waits for the person's switch, and one that
     /// switched itself off for a look, until that is done.
     @Test func aTasksNewsWaitsUntilItIsLookedAt() throws {

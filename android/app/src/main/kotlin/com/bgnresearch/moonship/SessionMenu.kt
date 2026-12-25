@@ -102,7 +102,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
     return SessionOffers(
         file = document != null, chat = document == null && room != null, named = !session.raw,
         changed = host.projects.active?.let { changedWords(host.ships.looksOf(it).values) },
-        files = host.canUseFiles || !session.raw, pull = ws?.let { row -> host.request(row)?.let { pullWords(it, row.called(it.of), watched = host.board.pulls[it.of] != null) } },
+        files = host.canUseFiles || !session.raw, pull = ws?.let { row -> host.request(row)?.let { pullWords(it, row.called(it.number, it.of), watched = host.board.pulls[it.of] != null) } },
         screens = host.canReadVideo,
         // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
         asChat = document == null && state.otherForm(session) == null && !host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
@@ -128,9 +128,9 @@ private fun changedWords(looks: Collection<RepositoryLook>): String? {
     }
 }
 
-/** A pull request: its number, after the [name] of its repository where there are several, and how it stands where that is [watched] and to be said. */
+/** A pull request: what it is [called], and how it stands where that is [watched] and to be said. */
 @Composable
-private fun pullWords(pull: PullNote, name: String?, watched: Boolean): String {
+private fun pullWords(pull: PullNote, called: String, watched: Boolean): String {
     val state = when {
         !watched -> null
         pull.state == "merged" -> R.string.pull_merged
@@ -143,7 +143,6 @@ private fun pullWords(pull: PullNote, name: String?, watched: Boolean): String {
             else -> null
         }
     }
-    val called = listOfNotNull(name, "#${pull.number}").joinToString(" ")
     return if (state == null) called else called + " · " + t(state)
 }
 

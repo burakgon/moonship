@@ -247,7 +247,7 @@ final class PullBook {
     /// The name of its repository, where the row has several.
     var name: String? { host?.projects.called(key) }
     /// The request by its number, after that name: "web #12".
-    var called: String? { page.map { [name, "#\($0.number)"].compactMap { $0 }.joined(separator: " ") } }
+    var called: String? { page.map { host?.projects.called($0.number, of: key) ?? "#\($0.number)" } }
     var ready: Bool { host?.canInteract == true }
     /// Whether the agent hears of its news by itself; nil where there is
     /// nothing to choose: nobody watches the pull request of another branch.

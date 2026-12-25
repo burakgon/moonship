@@ -320,7 +320,8 @@ internal class InboxComputer(
         val told = words.sentences(said).summaryLine().ifEmpty { title(notice) }
         val called = note?.title?.let(::visibleText).orEmpty().ifEmpty { workspace?.name ?: notice.about }
         // The only one goes without its name.
-        val name = listOf(one?.key?.takeIf { there.size > 1 }.orEmpty(), number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
+        val several = one?.key?.takeIf { there.size > 1 }?.let { RepositoryWords.short(it, there.keys.toList()) }.orEmpty()
+        val name = listOf(several, number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
         return row(item, "pull-$link", InboxRow.Mark.Icon(G.GitPullRequest), name.ifEmpty { title(notice) },
             // The project's own folder is called as the project is: that once.
             workspace?.project?.takeIf { it != called }.orEmpty(),
