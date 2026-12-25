@@ -247,7 +247,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** The command of Moonship's that [words] are, with what follows it: it runs at once, whatever the agent does. */
     fun ours(words: String) = Slash.typed(words, hello?.agent.orEmpty(), state, commands.orEmpty())
     /** Whether [words] are one of the agent's own commands: that is a turn of its own, and waits for it. */
-    fun agents(words: String) = Slash.agents(words, commands.orEmpty())
+    fun agents(words: String) = Slash.agents(words, commands)
 
     fun readCommands() {
         if (ready) offered.read { line.commands() }

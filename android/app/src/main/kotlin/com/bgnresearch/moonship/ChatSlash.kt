@@ -75,8 +75,10 @@ internal class Slash(
             }
         }
 
-        /** Whether [text] is one of the agent's own commands, with what may follow it: one that it lists. */
-        fun agents(text: String, agentCommands: List<JSONObject>): Boolean {
+        /** Whether [text] is one of the agent's own commands, with what may follow it: one that it lists. Until it has told which it has, whatever
+         * begins as one is. */
+        fun agents(text: String, agentCommands: List<JSONObject>?): Boolean {
+            if (agentCommands == null) return text.trimStart().startsWith("/")
             val name = named(text) ?: return false
             return agentCommands.any { nameOf(it) == name }
         }

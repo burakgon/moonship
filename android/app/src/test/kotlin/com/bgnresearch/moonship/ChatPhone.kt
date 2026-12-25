@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
+import org.json.JSONObject
 
 /** What is written in chats, kept for as long as a test goes on: what the phone has of it while the app is not there. */
 internal class KeptWords : ChatStore {
@@ -27,7 +28,9 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
     val line = ChatLine(1, "test", "Ada's phone", meant = "9f".takeIf { follows })
     /** Why requests that were neither a message nor an answer did not go. */
     val refused = ArrayList<String>()
-    val writing: ChatWriting = ChatWriting(line, keep, "Ada's phone", follows, scope, { asks.taking }, { asks.written() }, { it.startsWith("/bench") },
+    /** The agent's own commands, or null until it told them. */
+    var commands: List<JSONObject>? = listOf(JSONObject().put("name", "/bench"))
+    val writing: ChatWriting = ChatWriting(line, keep, "Ada's phone", follows, scope, { asks.taking }, { asks.written() }, { Slash.agents(it, commands) },
         { away, why -> val card = away.card; if (card != null) asks.answered(card, why, away.request.optString("words")) else if (why != null) refused += why }, { "It was not sent." }, clock,
         pause = PAUSE, lull = LULL)
     val asks: ChatAsking = ChatAsking(line, keep, writing, scope, { "It was not sent." }, clock)

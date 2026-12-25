@@ -461,6 +461,22 @@ class ChatCardWordsTest {
         assertEquals("/bench the idle one", phone.words)
     }
 
+    /** Which ones the agent has is asked as the first "/" is written. One that is sent before the answer came, or where none comes, is no answer to an
+     * approval either: a busy computer, or one far away, is slower than a finger. */
+    @Test fun aCommandSentBeforeTheAgentsOwnAreKnownIsNoAnswerToAnApproval() = test {
+        val phone = phone()
+        phone.commands = null
+        program.set(approval())
+        phone.writing.type("/bench the idle one")
+        assertNull(phone.writing.instead)
+        phone.sends()
+        settled()
+        assertTrue(program.did("answer").isEmpty())
+        assertEquals(listOf("/bench the idle one" to "after"), said())
+        assertEquals("a1", phone.asks.card?.item?.id)
+        assertEquals(FieldNote.Queued, phone.writing.note)
+    }
+
     /** A question may ask for one. */
     @Test fun aCommandOfTheAgentIsAnAnswerToAQuestion() = test {
         val phone = phone()

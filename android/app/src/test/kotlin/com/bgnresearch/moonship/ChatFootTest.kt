@@ -96,6 +96,9 @@ class ChatFootTest {
         for (text in listOf("", "/", "bench", "Run /bench", "/benches", "/etc/hosts stays"))
             assertFalse(text, Slash.agents(text, commands))
         assertFalse(Slash.agents("/bench", emptyList()))
+        // It has not told yet which it has.
+        for (text in listOf("/bench", " /bench the idle one", "/etc/hosts stays")) assertTrue(text, Slash.agents(text, null))
+        for (text in listOf("", "bench", "Run /bench")) assertFalse(text, Slash.agents(text, null))
         val state = state(JSONObject())
         assertEquals("the idle one" to "/todos", Slash.typed("/todos\nthe idle one", "claude", state)?.let { it.second to it.first.name })
         assertNull(Slash.typed("/compact", "claude", state))

@@ -39,6 +39,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipe
@@ -252,6 +253,26 @@ internal class FootPiecesTest {
         ui.onNodeWithTag("deny-a1").performClick()
         ui.waitUntil(3_000) { chat.heard("answer").isNotEmpty() }
         assertEquals("deny", chat.heard("answer").single().getString("choice"))
+    }
+
+    /** A command is no reason for a no, also where its agent has not told yet which it has: it waits its turn, and the approval stands. */
+    @Test fun aCommandSentUnderAnApprovalBeforeTheAgentsOwnAreKnownWaitsItsTurn() {
+        lateinit var chat: ToldChat
+        ui.runOnUiThread {
+            chat = ToldChat(ui.activity, "queue", "steer", "stop")
+            chat.waits += "commands"
+            chat.asks(approval("a1", 1))
+        }
+        draw { InWindow(411.dp, 860.dp) { chat.Page(over = 60.dp, under = 24.dp) } }
+        ui.onNodeWithTag("chat-field").performTextInput("/bench the idle one")
+        ui.waitUntil(3_000) { chat.heard("commands").isNotEmpty() }
+        // The button takes no press in the moment it becomes another.
+        Thread.sleep(500)
+        ui.onNodeWithTag("chat-queue-button").performClick()
+        ui.waitUntil(3_000) { chat.heard("send").isNotEmpty() }
+        assertEquals("/bench the idle one" to "after", chat.heard("send").single().let { it.getString("text") to it.getString("when") })
+        assertTrue(chat.heard("answer").isEmpty())
+        assertEquals("a1", chat.room.asking?.id)
     }
 
     /** The field has its room first: a line over it is there whole, or not at all. */
