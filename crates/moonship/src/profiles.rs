@@ -22,6 +22,8 @@
 use crate::agents::{Agent, OFFERED};
 use std::path::{Path, PathBuf};
 
+pub mod elsewhere;
+
 /// What a profile may say, in the order the file is written in.
 pub const KEYS: [&str; 10] = ["name", "program", "home", "arguments", "environment", "model", "effort", "fallback", "hidden", "colour"];
 
@@ -1378,7 +1380,7 @@ impl Profiles {
     }
 }
 
-const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles set <id> fallback [<id>]\nmoonship profiles set <id> hidden yes|no\nmoonship profiles set <id> colour [<colour>]\nmoonship profiles remove <id>\nmoonship profiles always [<folder> [profile <id>|none] [place folder|branch|none]] [--json]\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort,\nfallback, hidden, colour.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nfallback: the profile a start goes to while this one's plan is used up.\nhidden yes leaves it out of every picker; it stays set up and signed in.\ncolour: blue, orange, purple, teal, red, green, pink or yellow.\nalways: what a project starts with in place of the default of all projects, until none.\nlike <id> gives a profile all of that one's but its name, then what follows.";
+const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles set <id> fallback [<id>]\nmoonship profiles set <id> hidden yes|no\nmoonship profiles set <id> colour [<colour>]\nmoonship profiles remove <id>\nmoonship profiles copy <id> --to <computer>\nmoonship profiles always [<folder> [profile <id>|none] [place folder|branch|none]] [--json]\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort,\nfallback, hidden, colour.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nfallback: the profile a start goes to while this one's plan is used up.\nhidden yes leaves it out of every picker; it stays set up and signed in.\ncolour: blue, orange, purple, teal, red, green, pink or yellow.\nalways: what a project starts with in place of the default of all projects, until none.\nlike <id> gives a profile all of that one's but its name, then what follows.\ncopy makes the same profile on a connected computer: its settings, not its\nsign-in, and neither what may be a key nor a path of this one.";
 
 /// Makes another profile of `agent`, called `name`, whole as `said` says
 /// (see `made`), in one write or not at all, and tells its id.
@@ -1527,6 +1529,9 @@ pub(crate) fn told_by_the_core(request: &crate::wire::Request) -> Result<Option<
 /// `moonship profiles`: tells the profiles of this computer as their file
 /// says them, with each problem in it, or changes one. Whether all is well.
 pub fn run(args: &[&str]) -> Result<bool, String> {
+    if let ["copy", id, "--to", to] | ["copy", "--to", to, id] = args {
+        return elsewhere::copy(id, to).map(|()| true);
+    }
     let remote = crate::bridge::selected().is_some();
     // `always … --json` tells the same as JSON, for programs.
     let json = matches!(args, ["always", .., "--json"]);

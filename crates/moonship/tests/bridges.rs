@@ -884,6 +884,85 @@ fn a_profile_is_made_whole_over_there_in_one_request_like_another_and_an_earlier
     assert_eq!(earlier.run(&["--on", "studio", "profiles", "add", "claude", "Work"]), "claude@work\n");
 }
 
+/// A profile of here is made on another computer as it is here, but for its
+/// login, its paths and what may be a key: each of those is named as it
+/// stays. One that is there is left alone, and a program in a Terminal, an
+/// agent among them, copies none.
+#[test]
+fn a_profile_is_copied_to_another_computer_and_what_stays_here_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let pair = Pair::new();
+    let install = |host: &Client, name: &str| {
+        let bin = host.0.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    install(&pair.here, "claude");
+    install(&pair.there, "claude");
+    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
+    let mine = "[claude]\nname = Personal\n\n[claude@work]\nname = Work\nhome = ~/.claude-work\ncolour = orange\nmodel = opus\nfallback = claude\nenvironment = HTTPS_PROXY=http://proxy.example.com:3128 SSL_CERT_FILE=~/work/ca.pem ANTHROPIC_API_KEY=lab-key-of-work\n";
+    std::fs::write(pair.here.0.join("config/profiles"), mine).unwrap();
+    std::fs::create_dir_all(pair.here.0.join(".claude-work")).unwrap();
+    std::fs::write(pair.here.0.join(".claude-work/.credentials.json"), "lab-login-of-work").unwrap();
+    let copy = ["profiles", "copy", "claude@work", "--to", "studio"];
+    let said = pair.run(&copy);
+    let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    assert_eq!(
+        said,
+        format!("claude@work is on studio now.\nSSL_CERT_FILE stays: it is a path on {here}.\nANTHROPIC_API_KEY stays: it may be a key. Give it there on the Agents page of Settings.\nSign in to it there once, on the Agents page of Settings: a login stays on the computer it was made on.\n")
+    );
+    let theirs = || std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap();
+    let made = theirs();
+    for goes in ["[claude@work]\nname = Work\n", "colour = orange", "model = opus", "fallback = claude\n", "HTTPS_PROXY=http://proxy.example.com:3128"] {
+        assert!(made.contains(goes), "{goes} is not in {made}");
+    }
+    for stays in ["lab-key-of-work", "ANTHROPIC_API_KEY", "ca.pem", "/.claude-work"] {
+        assert!(!made.contains(stays), "{stays} is in {made}");
+    }
+    let finds = |host: &Client, words: &str| {
+        let mut folders = vec![host.0.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+                    Ok(kind) if kind.is_file() && std::fs::read(entry.path()).is_ok_and(|text| String::from_utf8_lossy(&text).contains(words)) => return true,
+                    _ => {}
+                }
+            }
+        }
+        false
+    };
+    assert!(finds(&pair.here, "lab-login-of-work") && !finds(&pair.there, "lab-login-of-work") && !finds(&pair.there, "lab-key-of-work"));
+    // Once more, one nobody knows, and an agent that is not there: nothing
+    // changes, and each says why.
+    let refused = |args: &[&str]| {
+        let out = pair.here.command(args).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert!(refused(&copy).contains("Claude Code · Work is on studio already. Nothing was changed there."));
+    assert!(refused(&["profiles", "copy", "claude@none", "--to", "studio"]).contains(&format!("There is no profile claude@none on {here}.")));
+    install(&pair.here, "codex");
+    pair.run(&["profiles", "add", "codex", "Studio"]);
+    assert!(refused(&["profiles", "copy", "codex@studio", "--to", "studio"]).contains("Codex is not installed on studio. Install it there first: moonship --on studio agents install codex"));
+    // A program in a Terminal asks for it, without the Terminal's own
+    // environment.
+    pair.run(&["profiles", "add", "claude", "Third"]);
+    let out = pair.here.0.join("asked");
+    let script = format!(
+        "env -u MOONSHIP_TERMINAL HOME='{h}' MOONSHIP_SETTINGS='{h}/config/settings' MOONSHIP_RUNTIME_DIR='{h}/r' MOONSHIP_RESTORE='{h}/state/restore' PATH='{h}:/usr/bin:/bin' '{}' profiles copy claude@third --to studio > '{o}' 2>&1; echo \"exit $?\" >> '{o}'; sleep 300",
+        env!("CARGO_BIN_EXE_moonship"),
+        h = pair.here.0.display(),
+        o = out.display(),
+    );
+    pair.here.ok(&["open", "--", "/bin/sh", "-c", &script]);
+    until(|| std::fs::read_to_string(&out).is_ok_and(|said| said.contains("exit ")));
+    let said = std::fs::read_to_string(&out).unwrap();
+    assert!(said.contains("exit 1") && said.contains("profile"), "{said}");
+    assert_eq!(theirs(), made);
+}
+
 /// The list of another computer is kept there: its commands are looked for
 /// there, and its agents' own lists are changed there.
 #[test]

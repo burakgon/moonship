@@ -131,6 +131,7 @@ home = ~/.config/moonship/homes/claude-work
 | The same profile as a chat | `moonship open -- chat:claude@work` |
 | Make a profile whole at once | `moonship profiles add claude Nightly program ~/bin/claude-nightly sign-in own model opus` |
 | Make one like another, but for what you say | `moonship profiles add claude "Work 2" like claude@work effort high` |
+| Have the same one on a connected computer: its settings, not its sign-in, and neither keys nor paths | `moonship profiles copy claude@work --to studio` |
 | Sign in apart, or as another profile does | `moonship profiles set claude@work sign-in own`, `… sign-in claude@personal` |
 | Add or replace one variable, or take it away | `moonship profiles set claude@work variable HTTPS_PROXY=http://proxy:3128`, `… variable HTTPS_PROXY` |
 | Start another profile while its plan is used up, or none | `moonship profiles set claude@work fallback claude@personal`, `… fallback` |
