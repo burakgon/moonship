@@ -371,15 +371,16 @@ private fun Said(room: ChatRoom, item: ChatItem, repeat: () -> Unit) {
     }
 }
 
-/** What became of a message that did not surely arrive, [why] over it where that is told, and the same once more. */
+/** What became of a message that did not surely arrive, [why] over it where that is told, and the same once more: under the words where it has no room beside
+ * them. */
 @Composable
 private fun Sent(room: ChatRoom, item: ChatItem, words: String, tint: Color, why: String? = null) {
     Column(Modifier.fillMaxWidth(.84f), horizontalAlignment = Alignment.End) {
         if (why != null) Text(saidSentences(why), Modifier.padding(top = 4.dp).testTag("not-sent-why-${item.id}"), color = ink.muted, style = Type.second, textAlign = TextAlign.End)
         // Once it was said again, that one stands for it.
         if (room.saidAgain(item)) Text(words, Modifier.padding(top = 4.dp), color = tint, style = Type.second)
-        else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(words, Modifier.weight(1f, fill = false), color = tint, style = Type.second)
+        else FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(words, color = tint, style = Type.second)
             WordButton(t(R.string.chat_send_again), "send-again") { room.sendAgain(item) }
         }
     }

@@ -97,6 +97,30 @@ import UIKit
         #expect(large.said.width > widest && large.now.maxX <= window.bounds.maxX, "\(large) \(widest)")
     }
 
+    /// The same of one that did not surely arrive, and of the way to send it again.
+    @Test(arguments: ["unsure", "failed"])
+    func atTheLargestTextWhatBecameOfAMessageHasTheWholeWidth(state: String) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.begin(with: [["id": "u1", "kind": "user", "text": "Draw the ring", "state": state]])
+        try await talk.appear()
+        let window = try #require(talk.field?.window)
+        let words = state == "failed" ? String(localized: "Not sent.") : ChatWords.local("It may have arrived.")
+        func stand() -> (said: CGRect, again: CGRect)? {
+            guard let said = talk.frame(saying: words), let again = talk.frame("chat-send-again") else { return nil }
+            return (said, again)
+        }
+        try await talk.until { stand().map { $0.said.maxX <= $0.again.minX } == true }
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        try await talk.until { stand().map { $0.said.maxY <= $0.again.minY + 1 } == true }
+        try await Task.sleep(for: .milliseconds(300))
+        let large = try #require(stand())
+        let font = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: window.traitCollection)
+        let parts = words.split(separator: " ").map { String($0).size(withAttributes: [.font: font]).width }
+        #expect(large.said.width >= (parts.max() ?? 0).rounded(.down), "\(large) \(parts)")
+        #expect(large.again.maxX <= window.bounds.maxX, "\(large)")
+    }
+
     /// Being changed, a waiting message goes back to its place: neither way is meant.
     @Test func aWaitingMessageThatIsChangedHasOneWayBack() async throws {
         let talk = try await ScriptedChat()

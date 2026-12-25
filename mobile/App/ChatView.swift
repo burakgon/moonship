@@ -734,22 +734,11 @@ struct ChatBubble: View {
                             .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("chat-not-sent-why")
                     }
-                    HStack(spacing: 10) {
-                        Text(
-                            verbatim: item.state == "unsure"
-                                ? ChatWords.local(item["why"]?.string ?? "It may have arrived.")
-                                : String(localized: "Not sent.")
-                        )
-                        .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failedText)
-                        if !feed.over {
-                            Button("Send Again") {
-                                if let chat = terminal.conversation {
-                                    let files = ChatDraftExtras(files: item["files"]?.array ?? [])
-                                    feed.send(item.text, extras: files, after: false, chat: chat)
-                                }
-                            }
-                            .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
-                        }
+                    // Large words have no room beside each other: neither
+                    // breaks in its middle.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { became }
+                        VStack(alignment: .trailing, spacing: 6) { became }
                     }
                 }
                 .font(.caption)
@@ -766,6 +755,24 @@ struct ChatBubble: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// What became of one that did not surely arrive, and the same once more.
+    @ViewBuilder private var became: some View {
+        Text(
+            verbatim: item.state == "unsure"
+                ? ChatWords.local(item["why"]?.string ?? "It may have arrived.") : String(localized: "Not sent.")
+        )
+        .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failedText)
+        if !feed.over {
+            Button("Send Again") {
+                if let chat = terminal.conversation {
+                    let files = ChatDraftExtras(files: item["files"]?.array ?? [])
+                    feed.send(item.text, extras: files, after: false, chat: chat)
+                }
+            }
+            .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
+        }
     }
 }
 

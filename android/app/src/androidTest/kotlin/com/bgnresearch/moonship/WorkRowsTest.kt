@@ -260,6 +260,8 @@ internal class WorkRowsTest {
         val buttons = listOf(R.string.copy, R.string.chat_fork_word, R.string.card_continue_with).map { own().getString(it) }
         val acted = chat!!.room.items.flatMap { item -> listOf("what", "short", "code").map { item.json.optString(it) } + item.out.lines() }
         for (words in ui.cutIn("window")) if (words !in buttons && acted.none { words.trim() in it }) wrong += "$at: “${words.take(40)}” is cut"
+        // No line of a phone holds the name of a setting such as this one.
+        for (words in ui.brokenIn("window")) if ("SKIP_PERMISSIONS" !in words && acted.none { words.trim() in it }) wrong += "$at: “${words.take(40)}” ends a line in a word"
         for (node in ui.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
             val named = node.config.getOrNull(SemanticsProperties.TestTag) ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() ?: "?"
             if (node.size.height < 39 * dp() || node.size.width < 39 * dp()) wrong += "$at: $named is ${node.size} and too small to be pressed"
@@ -282,17 +284,21 @@ internal class WorkRowsTest {
     private fun note(id: String, turn: String, at: Int, tone: String, text: String) = item(id, "note", at).put("turn", turn).put("tone", tone).put("text", text)
     private fun action(id: String, name: String) = JSONObject().put("id", id).put("name", name)
 
-    /** Turns that are over: folded, opened, stopped, one that did not surely arrive, and what a turn left out of sight. */
+    /** Turns that are over: folded, opened, stopped, one with what let a step of it run unasked, messages that did not go or may not have, and what a turn left out of
+     * sight. */
     private fun ToldChat.done() {
         tells(item("u1", "user", 1).put("text", "Leave out what nobody sees").put("state", "sent"), turn("t1").put("at", 2), step("s1", "t1", "edit").put("at", 3),
             words("x1", "t1", "A pane that is not shown is left out of the next frame.").put("at", 4),
             item("u2", "user", 5).put("text", "And the ones behind another window?").put("state", "failed").put("why", "It was not sent: nobody had this chat open for a minute while it waited."),
             turn("t2").put("at", 6).put("end", "stopped").put("files", 1).put("add", 3), step("s2", "t2", "read").put("at", 7).put("title", "Read").put("what", "docs/release notes.md"),
             step("s3", "t2", "edit").put("at", 8).put("title", "Edited").put("add", 1_240).put("del", 386)
+                .put("why", "Allowed without asking, by CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS.")
                 .put("diff", "@@ -1,3 +1,3 @@\n fn draw(&self, frame: &mut Frame) {\n-    for pane in &self.panes { pane.draw(frame) }\n+    for pane in self.shown() { pane.draw(frame) }"),
             words("x2", "t2", "Those too: a pane is drawn where it is seen, whichever window it is in.").put("at", 9),
             item("u3", "user", 10).put("text", "Measure it").put("state", "sent"), turn("t3").put("at", 11).put("files", 12).put("add", 1_240).put("del", 386),
-            step("s4", "t3", "run").put("at", 12), words("x3", "t3", "A frame takes a third of the time it did.").put("at", 13))
+            step("s4", "t3", "run").put("at", 12), words("x3", "t3", "A frame takes a third of the time it did.").put("at", 13),
+            item("u4", "user", 14).put("text", "And on Linux?").put("state", "unsure").put("why", "It may have arrived."),
+            item("u5", "user", 15).put("text", "Every morning").put("state", "failed").put("why", "Its scheduled run ended before its turn came, so it was not sent."))
         room.opened["t2"] = true
         room.opened["s3"] = true
     }
