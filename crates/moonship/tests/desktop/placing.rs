@@ -116,6 +116,17 @@ pub(super) fn program(path: &std::path::Path, script: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Puts a script in the place of the one at `path`, which may be starting just
+/// then: Linux lets nobody write into one that is ("Text file busy").
+pub(super) fn in_its_place(path: &std::path::Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let new = path.with_extension("new");
+    std::fs::write(&new, script).unwrap();
+    crate::stand_ins::ready_to_run(&new);
+    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::rename(&new, path).unwrap();
+}
+
 fn add(app: &mut App) {
     app.ask("computers");
     app.click("computers-add");

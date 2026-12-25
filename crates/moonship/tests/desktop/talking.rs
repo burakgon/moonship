@@ -1437,7 +1437,7 @@ fn what_was_sent_as_the_connection_went_stands_as_not_sent_when_the_window_opens
         let mut app = open(&pair.here);
         let ssh = pair.here.0.join("ssh");
         let through = std::fs::read_to_string(&ssh).unwrap();
-        std::fs::write(&ssh, "#!/bin/sh\nexit 255\n").unwrap();
+        super::placing::in_its_place(&ssh, "#!/bin/sh\nexit 255\n");
         let line = pause_bridge(&pair);
         app.ask(&format!("commit {WORDS}"));
         press(&mut app, 0x24, 0, ["\r"; 3]);
@@ -1447,7 +1447,7 @@ fn what_was_sent_as_the_connection_went_stands_as_not_sent_when_the_window_opens
         let at = kept().expect("kept until it is answered");
         let sent = std::fs::read_to_string(&at).unwrap();
         drop(app);
-        std::fs::write(&ssh, &through).unwrap();
+        super::placing::in_its_place(&ssh, &through);
 
         let mut app = open(&pair.here);
         see(&mut app, "What you wrote was not sent: the connection to the chat was lost before it got there.");
