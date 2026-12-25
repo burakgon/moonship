@@ -11,7 +11,8 @@ A result counts for the content it was found for (target/parity/passed): the sam
 tried twice, here or in a release. A test that fell is run again by its name; whether it may
 stand is for a person to say, and that is kept with the result.
 
-The commands that try are this computer's own: target/parity/release/here.json has them.
+The commands that try are this computer's own: target/parity/release/here.json has them, in the
+repository's own checkout or where --here says.
 """
 import argparse, json, pathlib, re, subprocess, sys, time
 
@@ -48,12 +49,15 @@ def read(said):
 
 
 class Land:
-    def __init__(self, tree, stands):
+    def __init__(self, tree, stands, here=None):
         self.tree = pathlib.Path(git(tree, "rev-parse", "--show-toplevel"))
         # The first worktree is the repository's own checkout; main lives there.
-        self.home = pathlib.Path(re.search(r"^worktree (.*)$", git(self.tree, "worktree", "list", "--porcelain"), re.M).group(1))
-        self.conf = json.loads((self.home / HERE).read_text()) if (self.home / HERE).exists() else {}
-        self.home = pathlib.Path(self.conf.get("home", self.home))
+        first = pathlib.Path(re.search(r"^worktree (.*)$", git(self.tree, "worktree", "list", "--porcelain"), re.M).group(1))
+        here = pathlib.Path(here or first / HERE)
+        if not here.exists():
+            raise Stop(f"{here} is not there: it says how this computer tries a tree (see --here)")
+        self.conf = json.loads(here.read_text())
+        self.home = pathlib.Path(self.conf.get("home", first))
         self.passed = self.home / "target/parity/passed"
         self.stands = dict(one.split(":", 1) for one in stands)
 
@@ -142,9 +146,10 @@ def main():
     asked = argparse.ArgumentParser(usage=__doc__)
     asked.add_argument("tree", nargs="?", default=".")
     asked.add_argument("--push", action="store_true")
+    asked.add_argument("--here", metavar="FILE")
     asked.add_argument("--stands", action="append", default=[], metavar="NAME: WHY")
     asked = asked.parse_args()
-    land = Land(asked.tree, asked.stands)
+    land = Land(asked.tree, asked.stands, asked.here)
     count = land.onto_main()
     parts = land.wanted()
     print(f"{count} commits, {len(land.files)} files, to be tried with: {', '.join(parts) or 'nothing'}", flush=True)
