@@ -12,9 +12,10 @@ final class Flows: XCTestCase {
     }
 
     /// Opens the app on the fixture computer, in the test shell's
-    /// workspace (`list`: on the list of workspaces instead).
+    /// workspace (`list`: on the list of workspaces instead). On a wide screen the
+    /// list is there, unless it is to be `kept` as it was left.
     private func start(
-        turkish: Bool = false, large: Bool = false, list: Bool = false, drafts: Bool = false,
+        turkish: Bool = false, large: Bool = false, list: Bool = false, drafts: Bool = false, kept: Bool = false,
         arguments: [String] = []
     ) throws {
         continueAfterFailure = false
@@ -25,6 +26,7 @@ final class Flows: XCTestCase {
             ] + arguments
         if list { app.launchArguments.append("-MoonshipTestList") }
         if drafts { app.launchArguments.append("-MoonshipTestDrafts") }
+        if !kept { app.launchArguments += ["-list-away", "NO"] }
         // Midnight, Daylight or OLED, as the app keeps it.
         if let theme = ProcessInfo.processInfo.environment["MS_TEST_THEME"] {
             let kept = Data("{\"theme\":\"\(theme)\"}".utf8).map { String(format: "%02x", $0) }.joined()
@@ -1317,16 +1319,26 @@ final class Flows: XCTestCase {
         captureDisplay("Feedback unchanged")
     }
 
-    /// A finger's way over a display: its points, and the seconds from its coming down to each. XCTest's own drags
-    /// go one way at one speed. The events they are made of turn round as well.
+    /// The display something is on. Each of a Duo's is one of its own, with points of its own.
+    private func display(of element: XCUIElement) throws -> Int64 {
+        let shown = try element.snapshot() as AnyObject
+        guard shown.responds(to: NSSelectorFromString("displayID")),
+            let on = shown.value(forKey: "displayID") as? NSNumber
+        else { throw XCTSkip("This XCTest does not say which display it is.") }
+        return on.int64Value
+    }
+
+    /// A finger's way over a display: where it turns or stops, and the seconds from its coming down to each. The
+    /// display goes the way between them itself, and rushes over points that stand closer than its own steps.
+    /// XCTest's own drags go one way at one speed. The events they are made of turn round as well.
     private func finger(
         _ way: [(point: CGPoint, at: TimeInterval)], on display: Int64, lift: TimeInterval
     ) throws {
         try hand([(way, lift)], on: display)
     }
 
-    /// Fingers one after the other, all told to the display in one go: each comes down and leaves to the time of its
-    /// own, however soon after the one before.
+    /// Fingers one after the other, all told to the display in one go. It leaves out the time between them: each
+    /// comes down as the one before is lifted, sooner than one that is told on its own could.
     private func hand(
         _ fingers: [(way: [(point: CGPoint, at: TimeInterval)], lift: TimeInterval)], on display: Int64
     ) throws {
@@ -1373,10 +1385,11 @@ final class Flows: XCTestCase {
     }
 
     /// With MS_TEST_HANDS, a file on this computer, fingers go over the text of the first Terminal as a person's do,
-    /// and a film of the display shows what the text did. `hand NAME` begins a row of them, told to the display in
-    /// one go, so that a finger catches the text while it glides: `touch AT Y [Y SECONDS]… rest SECONDS`, in seconds
-    /// from the hand's beginning and in points below the grid's top. `wait SECONDS` stands behind a hand. MS_TEST_SHOWS
-    /// is what the Terminal shows once its program is there. The times go into the log, with the text after each hand.
+    /// and a film of the display shows what the text did. `hand NAME` begins a row of them: `touch AT Y [Y SECONDS]…
+    /// REST`, in seconds from the hand's beginning and in points below the grid's top. One that comes within 0.3 s of
+    /// the one before is told with it and follows at once, so that a finger catches the text while it glides.
+    /// `wait SECONDS` stands behind a hand. MS_TEST_SHOWS is what the Terminal shows once its program is there. The
+    /// times go into the log, with the text after each hand.
     func testHandsGoOverAText() throws {
         guard let path = ProcessInfo.processInfo.environment["MS_TEST_HANDS"] else {
             throw XCTSkip("Name a file with hands in MS_TEST_HANDS.")
@@ -1389,24 +1402,30 @@ final class Flows: XCTestCase {
             wait(for: [ready], timeout: 60)
         }
         sleep(2)
-        let shown = try grid.snapshot() as AnyObject
-        let ask = NSSelectorFromString("displayID")
-        guard shown.responds(to: ask), let on = shown.value(forKey: "displayID") as? NSNumber else {
-            throw XCTSkip("This XCTest does not say which display it is.")
-        }
+        let on = try display(of: grid)
         let frame = grid.frame
         print("Finger frame \(frame.minX) \(frame.minY) \(frame.width) \(frame.height) of \(app.frame.width)")
+        // Asked once: over a program that writes on, each question takes a while. Both ends of it, as down is
+        // another way on a display that lies on its side.
+        let ends = [0.0, 1].map { grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: $0)).screenPoint }
         func point(_ below: Double) -> CGPoint {
-            grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-                .withOffset(CGVector(dx: 0, dy: min(max(below, 4), frame.height - 4))).screenPoint
+            let part = min(max(below, 4), frame.height - 4) / frame.height
+            return CGPoint(
+                x: ends[0].x + (ends[1].x - ends[0].x) * part, y: ends[0].y + (ends[1].y - ends[0].y) * part)
         }
         var (name, fingers) = ("", [(way: [(point: CGPoint, at: TimeInterval)], lift: TimeInterval)]())
         func go() throws {
             guard !fingers.isEmpty else { return }
-            print("Finger begin \(name) \(Date().timeIntervalSince1970)")
-            try hand(fingers, on: on.int64Value)
+            let from = Date()
+            print("Finger begin \(name) \(from.timeIntervalSince1970)")
+            while let first = fingers.first {
+                // The next ones that come too soon to be waited for are told with it.
+                let more = zip(fingers, fingers.dropFirst()).prefix { $1.way[0].at - $0.lift < 0.3 }.count
+                usleep(UInt32(max(0, first.way[0].at + from.timeIntervalSinceNow) * 1_000_000))
+                try hand(Array(fingers[...more]), on: on)
+                fingers.removeSubrange(...more)
+            }
             print("Finger lift \(name) \(Date().timeIntervalSince1970)")
-            fingers = []
         }
         func ended() {
             guard !name.isEmpty else { return }
@@ -1427,11 +1446,7 @@ final class Flows: XCTestCase {
                 var way = [(point: point(y), at: at)]
                 for leg in stride(from: 2, to: numbers.count - 2, by: 2) {
                     let (to, seconds) = (numbers[leg], numbers[leg + 1])
-                    let steps = max(1, Int(seconds * 120))
-                    for step in 1...steps {
-                        let part = Double(step) / Double(steps)
-                        way.append((point(y + (to - y) * part), at + seconds * part))
-                    }
+                    way.append((point(to), at + seconds))
                     (y, at) = (to, at + seconds)
                 }
                 fingers.append((way, at + (numbers.last ?? 0)))
@@ -1471,12 +1486,7 @@ final class Flows: XCTestCase {
             load == "history"
                 ? !app.sliders["history-position"].firstMatch.exists : !text().contains("Jump to bottom")
         }
-        // Each display of a Duo is one of its own, with points of its own.
-        let shown = try grid.snapshot() as AnyObject
-        let ask = NSSelectorFromString("displayID")
-        guard shown.responds(to: ask), let on = shown.value(forKey: "displayID") as? NSNumber else {
-            throw XCTSkip("This XCTest does not say which display it is.")
-        }
+        let on = try display(of: grid)
         let frame = grid.frame
         print("Finger frame \(frame.minX) \(frame.minY) \(frame.width) \(frame.height) of \(app.frame.width)")
         /// Each leg goes to a height of the grid (0 at its top, 1 at its foot) in so many seconds, without a lift.
@@ -1485,19 +1495,13 @@ final class Flows: XCTestCase {
         ) throws {
             let ends = [from] + legs.map(\.to)
             let points = ends.map { grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: $0)).screenPoint }
-            var way = [(point: points[0], at: TimeInterval(0))]
-            var at = 0.05
-            for (index, leg) in legs.enumerated() {
-                let (a, b, steps) = (points[index], points[index + 1], max(1, Int(leg.seconds * 60)))
-                for step in 1...steps {
-                    let part = Double(step) / Double(steps)
-                    let point = CGPoint(x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part)
-                    way.append((point, at + leg.seconds * part))
-                }
+            var (way, at) = ([(point: points[0], at: TimeInterval(0))], TimeInterval(0))
+            for (leg, point) in zip(legs, points.dropFirst()) {
                 at += leg.seconds
+                way.append((point, at))
             }
             print("Finger begin \(name) \(Date().timeIntervalSince1970)")
-            try finger(way, on: on.int64Value, lift: at + hold)
+            try finger(way, on: on, lift: at + hold)
             print("Finger lift \(name) \(Date().timeIntervalSince1970)")
             usleep(2_200_000)
             print("Finger end \(name) \(Date().timeIntervalSince1970)")
@@ -4970,18 +4974,37 @@ final class Flows: XCTestCase {
         XCTAssertFalse(app.buttons["Move Up"].exists || app.buttons["Move Down"].exists, app.debugDescription)
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).tap()
         XCTAssertTrue(app.buttons["Rename Tab…"].waitForNonExistence(timeout: 5), app.debugDescription)
+        // A finger that comes down on the list as it glides stops it, and holds
+        // nothing however long it stays.
+        let list = app.collectionViews.containing(.button, identifier: orbit).firstMatch
+        func point(_ y: Double) -> CGPoint {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: y)).screenPoint
+        }
+        let (low, high) = (point(0.7), point(0.4))
+        let flick = (0...6).map { step in
+            let part = Double(step) / 6
+            let place = CGPoint(x: low.x + (high.x - low.x) * part, y: low.y + (high.y - low.y) * part)
+            return (point: place, at: part / 10)
+        }
+        try hand([(flick, 0.1), ([(point(0.5), 0.3)], 1.5)], on: display(of: list))
+        XCTAssertFalse(app.buttons["Rename Tab…"].waitForExistence(timeout: 2), app.debugDescription)
+        capture("The list stopped by a finger", fold: false)
+        for _ in 0..<4 where !app.buttons[orbit].firstMatch.isHittable { list.swipeDown() }
+        stands(orbit, fix, asks, review, why)
 
         carry(review, over: asks, at: 0.2)
         stands(orbit, fix, review, asks, why)
         carry(fix, over: why, at: 0.8)
         stands(orbit, review, asks, why, fix)
-        // Out of its folder it may not go: it is back where it was.
+        // Over the heading of its folder it is the first there.
         carry(review, over: orbit, at: 0.3)
-        carry(asks, over: orbit, at: -1.5)
         stands(orbit, review, asks, why, fix)
         capture("Agents moved", fold: false)
         if app.windows.firstMatch.frame.height > 800 {
             let skip = "workspace-row-Skip idle frames", flaky = "workspace-row-Flaky test"
+            stands(orbit, skip, flaky, atlas)
+            // Out of its folder it may not go: it is back where it was.
+            carry(skip, over: atlas, at: 2.2)
             stands(orbit, skip, flaky, atlas)
             carry(flaky, over: skip, at: 0.3)
             stands(orbit, flaky, skip, atlas)
@@ -8199,8 +8222,10 @@ final class Flows: XCTestCase {
             }
         }
         // It says every size that it is given.
-        let grid = try newTestTerminal()
-        app.typeText(
+        let grid = try newTestTerminal(), input = app.textViews["terminal-input"].firstMatch
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 2) { button("keyboard").tap() }
+        XCTAssertTrue(input.waitForExistence(timeout: 5), app.debugDescription)
+        input.typeText(
             "perl -e '$|=1;$SIG{WINCH}=sub{print\"sized \",++$n,\".\\r\\n\"};print\"sized 0.\\r\\n\";sleep 1 while 1'\n"
         )
         func sizes() -> Int {
@@ -8249,7 +8274,7 @@ final class Flows: XCTestCase {
         isAway(true, "Turned back")
         endTestTerminal(grid, immediately: true)
         app.terminate()
-        try start()
+        try start(kept: true)
         isAway(true, "After the app opened again")
         if side.waitForExistence(timeout: 3) {
             XCTAssertEqual(side.label, "Hide Side Panel")
@@ -8850,13 +8875,62 @@ final class Flows: XCTestCase {
         carry(first, to: second, at: 0.8)
         waits(third, second, first)
         capture("Messages moved", fold: false)
-        // Its menu has the rest, and no steps.
-        button("chat-queue-menu-0").tap()
-        XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        // Held and let go of where it was, it has its menu: the rest, and no steps.
+        // The place beside the menu goes by it: the app's own is on a Duo's other display.
+        let edit = app.buttons["Edit"].firstMatch
+        let beside = edit.coordinate(withNormalizedOffset: CGVector(dx: -0.3, dy: 0.5))
+        app.staticTexts[third].firstMatch.press(forDuration: 1)
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["Move Up"].exists || app.buttons["Move Down"].exists, app.debugDescription)
+        capture("A message’s menu", fold: false)
+        beside.tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5), app.debugDescription)
+        waits(third, second, first)
+        // So does a tap on its words, also over the keyboard.
+        for time in 1...4 {
+            element("chat-field").tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+            app.staticTexts[third].firstMatch.tap()
+            XCTAssertTrue(edit.waitForExistence(timeout: 3), "\(time)\n" + app.debugDescription)
+            sleep(1)
+            XCTAssertTrue(edit.exists, "It went again, \(time)\n" + app.debugDescription)
+            beside.tap()
+            XCTAssertTrue(edit.waitForNonExistence(timeout: 5), app.debugDescription)
+            keyboardDown()
+        }
+        app.staticTexts[third].firstMatch.tap()
         menuButton("Don’t Send").tap()
         XCTAssertTrue(app.staticTexts[third].firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
         waits(second, first)
+    }
+
+    /// More waits than there is room for (MS_TEST_CHAT_PLAY=round): the conversation
+    /// goes on by itself under the one that is held, to the first of them. They wait
+    /// on after it: it has a fixture of its own.
+    func testAWaitingMessageGoesOnPastWhatIsSeen() throws {
+        try needs(["MS_TEST_CHAT_PLAY": "round"])
+        try start(list: ProcessInfo.processInfo.environment["MS_TEST_SCENE"] != nil)
+        openPlayed("Waiting")
+        XCTAssertTrue(said("Now make the cover screen").waitForExistence(timeout: 15), app.debugDescription)
+        let names = ["The first", "The second", "The third"]
+        for (at, name) in names.enumerated() {
+            queue(name + String(repeating: "\n", count: 11) + "ends here")
+            XCTAssertTrue(element("chat-queue-card-\(at)").waitForExistence(timeout: 10), app.debugDescription)
+        }
+        keyboardDown()
+        func one(_ name: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        }
+        func top(_ name: String) -> CGFloat { one(name).frame.minY }
+        let feed = element("chat-feed"), list = feed.frame, held = one(names[2])
+        XCTAssertLessThan(top(names[0]), list.minY - 60, app.debugDescription)
+        let place = feed.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: held.frame.midX - list.minX, dy: 8))
+        held.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(
+            forDuration: 1, thenDragTo: place, withVelocity: 260, thenHoldForDuration: 3)
+        comes("\(names.map(top))") { top(names[2]) < top(names[0]) && top(names[0]) < top(names[1]) }
+        XCTAssertGreaterThanOrEqual(top(names[2]), list.minY - 1, app.debugDescription)
+        capture("Before all of them", fold: false)
     }
 
     /// The pictures of the phones' 0.29 (MS_TEST_SCENE=list,
