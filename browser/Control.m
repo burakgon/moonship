@@ -893,6 +893,8 @@ void forgetDeadElementFolders(void) {
 - (void)startObserving {
   [self send:@"Runtime.enable" params:@{}];
   [self send:@"Network.enable" params:@{}];
+  // Without it a script for new documents runs in none.
+  [self inspection:@"Page.enable" params:@{}];
   self.sounding = [NSMutableDictionary dictionary];
   self.elements = [NSMutableArray array];
   self.errors = [NSMutableArray array];

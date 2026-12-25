@@ -214,6 +214,9 @@ def check_moves(ask, run, page, other, type_z):
         retry(lambda: run("eval", page, "field.value").count("z") == 1)
 
     run("cdp", page, "Runtime.evaluate", json.dumps({"expression": "sound.play()", "userGesture": True, "awaitPromise": True}))
+    # Its tab shows a speaker, which the host of macOS tells.
+    if "sound" in ask("page elsewhere features").split():
+        retry(lambda: json.loads(ask(f"page elsewhere state {page}"))["sound"])
     run("click", page, "#field")
     run("type", page, "half a word")
     run("eval", page, "field.setSelectionRange(4, 4), scrollTo(0, 900), hid = 0")
