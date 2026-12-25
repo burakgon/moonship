@@ -460,114 +460,13 @@ struct ChatComposer<Over: View>: View {
         let model = ChatStart.option(feed.state, "model")
         let shownModel = model.flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)
         let profile = host.agentProfiles?.first { $0.id == account }
-        return Menu {
-            whoMenu
-        } label: {
-            HStack(spacing: 5) {
-                AgentTile(agent: agent, size: 22, bare: true)
-                if let shownWord {
-                    Text(verbatim: shownWord).font(.footnote.weight(.medium)).foregroundStyle(Ink.secondary)
-                        .lineLimit(1).fixedSize()
-                }
-            }
-            .padding(.horizontal, shownWord == nil ? 0 : 10)
-            .frame(minWidth: 34, minHeight: 34)
-            .background(Plane.field, in: .capsule)
-            .padding(.horizontal, 3).frame(height: Measure.target)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel(Text(verbatim: profile?.title ?? AgentName.title(agent)))
-        .accessibilityValue(Text(verbatim: [shownModel, word].compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityIdentifier("chat-model")
-    }
-
-    @ViewBuilder private var whoMenu: some View {
-        if let access {
-            modes(access.items, modeChoice(access), locked: access.locked, why: access.why)
-        } else if let mode = ChatStart.option(feed.state, "mode") {
-            if !ChatStart.choices(mode).isEmpty {
-                modes(
-                    ChatStart.choices(mode), optionChoice("mode", mode), locked: ChatStart.locked(mode),
-                    why: ChatStart.why(mode))
-            } else if let why = ChatStart.why(mode) {
-                shut("Mode", why)
-            }
-        }
-        if let model = ChatStart.option(feed.state, "model") {
-            let choices = ChatStart.choices(model)
-            if let why = ChatStart.why(model) {
-                shut("Model", why)
-            } else if ChatStart.locked(model), !choices.isEmpty {
-                shut("Model", ChatStart.shown(model))
-            } else if !choices.isEmpty {
-                Menu {
-                    ChoiceItems(choices: choices, selection: optionChoice("model", model))
-                } label: {
-                    Text("Model")
-                    Text(verbatim: ChatStart.shown(model))
-                }
-            }
-        }
-        if access != nil {
-            Button("What It May Do…", systemImage: "hand.raised") { feed.sheet = .access }
-        }
-    }
-
-    /// An option none of whose choices can be made now, and why, or the one
-    /// in force: a menu in a menu stays bright, whatever is said of it.
-    private func shut(_ name: LocalizedStringKey, _ words: String) -> some View {
-        Button {
-        } label: {
-            Text(name)
-            Text(verbatim: words)
-        }
-        .disabled(true)
-    }
-
-    /// The modes in the menu; over them why none can be chosen now.
-    private func modes(
-        _ choices: [MenuChoice], _ selection: Binding<String>, locked: Bool, why: String?
-    ) -> some View {
-        Section {
-            ChoiceItems(choices: choices, selection: selection).disabled(locked)
-        } header: {
-            if let why { Text(verbatim: why) }
-        }
-    }
-
-    /// The mode chosen in the menu: Plan as one of them, Full Access asked
-    /// once before it is given.
-    private func modeChoice(_ access: ChatAccess) -> Binding<String> {
-        Binding(
-            get: {
-                if let plan = access.plan, plan.on { return plan.id }
-                return access.choices.first { $0.kind == access.current }?.id ?? ""
-            },
-            set: { value in
-                if let plan = access.plan, value == plan.id {
-                    feed.ask(["do": "option", "id": "mode", "value": plan.id])
-                    return
-                }
-                guard let choice = access.choices.first(where: { $0.id == value }) else { return }
-                if choice.kind == "full" && choice.kind != access.current && !feed.fullAccessAsked {
-                    askingFull = choice
-                } else {
-                    feed.ask(["do": "option", "id": "mode", "value": choice.id])
-                }
-            })
-    }
-
-    /// A choice of the chat's own option goes to the chat at once; the menu
-    /// shows it once the chat says so.
-    private func optionChoice(_ id: String, _ option: ChatValue) -> Binding<String> {
-        Binding(
-            get: { option["value"]?.string ?? "" },
-            set: { value in
-                guard !ChatStart.locked(option) else { return }
-                feed.ask(["do": "option", "id": id, "value": value])
-            })
+        let menu = WhoMenu(
+            feed: feed, agent: agent, word: shownWord, access: access, mode: ChatStart.option(feed.state, "mode"),
+            model: model, asksFull: { askingFull = $0 })
+        return menu.equatable()
+            .accessibilityLabel(Text(verbatim: profile?.title ?? AgentName.title(agent)))
+            .accessibilityValue(Text(verbatim: [shownModel, word].compactMap { $0 }.joined(separator: ", ")))
+            .accessibilityIdentifier("chat-model")
     }
 
     /// Send, blue once there is something to send; Stop while the agent
@@ -763,4 +662,132 @@ struct ChatCamera: UIViewControllerRepresentable {
         return picker
     }
     func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
+}
+
+/// The agent's mark with its menu: the mode, the model, and what the agent may
+/// do. It is made anew only where one of these is another: the agent writes
+/// meanwhile, and where an open menu is made anew under a finger, that press is
+/// lost.
+private struct WhoMenu: View, Equatable {
+    let feed: ChatFeed
+    let agent: String
+    /// The mode in one word, where that has room beside the mark.
+    let word: String?
+    let access: ChatAccess?
+    let mode, model: ChatValue?
+    /// Full Access is asked once before it is given.
+    let asksFull: (ChatAccess.Choice) -> Void
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.feed === b.feed && a.agent == b.agent && a.word == b.word && a.access == b.access && a.mode == b.mode
+            && a.model == b.model
+    }
+
+    var body: some View {
+        Menu {
+            rows
+        } label: {
+            HStack(spacing: 5) {
+                AgentTile(agent: agent, size: 22, bare: true)
+                if let word {
+                    Text(verbatim: word).font(.footnote.weight(.medium)).foregroundStyle(Ink.secondary)
+                        .lineLimit(1).fixedSize()
+                }
+            }
+            .padding(.horizontal, word == nil ? 0 : 10)
+            .frame(minWidth: 34, minHeight: 34)
+            .background(Plane.field, in: .capsule)
+            .padding(.horizontal, 3).frame(height: Measure.target)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    @ViewBuilder private var rows: some View {
+        if let access {
+            modes(access.items, modeChoice(access), locked: access.locked, why: access.why)
+        } else if let mode {
+            if !ChatStart.choices(mode).isEmpty {
+                modes(
+                    ChatStart.choices(mode), optionChoice("mode", mode), locked: ChatStart.locked(mode),
+                    why: ChatStart.why(mode))
+            } else if let why = ChatStart.why(mode) {
+                shut("Mode", why)
+            }
+        }
+        if let model {
+            let choices = ChatStart.choices(model)
+            if let why = ChatStart.why(model) {
+                shut("Model", why)
+            } else if ChatStart.locked(model), !choices.isEmpty {
+                shut("Model", ChatStart.shown(model))
+            } else if !choices.isEmpty {
+                Menu {
+                    ChoiceItems(choices: choices, selection: optionChoice("model", model))
+                } label: {
+                    Text("Model")
+                    Text(verbatim: ChatStart.shown(model))
+                }
+            }
+        }
+        if access != nil {
+            Button("What It May Do…", systemImage: "hand.raised") { feed.sheet = .access }
+        }
+    }
+
+    /// An option none of whose choices can be made now, and why, or the one
+    /// in force: a menu in a menu stays bright, whatever is said of it.
+    private func shut(_ name: LocalizedStringKey, _ words: String) -> some View {
+        Button {
+        } label: {
+            Text(name)
+            Text(verbatim: words)
+        }
+        .disabled(true)
+    }
+
+    /// The modes in the menu; over them why none can be chosen now.
+    private func modes(
+        _ choices: [MenuChoice], _ selection: Binding<String>, locked: Bool, why: String?
+    ) -> some View {
+        Section {
+            ChoiceItems(choices: choices, selection: selection).disabled(locked)
+        } header: {
+            if let why { Text(verbatim: why) }
+        }
+    }
+
+    /// The mode chosen in the menu: Plan as one of them, Full Access asked
+    /// once before it is given.
+    private func modeChoice(_ access: ChatAccess) -> Binding<String> {
+        Binding(
+            get: {
+                if let plan = access.plan, plan.on { return plan.id }
+                return access.choices.first { $0.kind == access.current }?.id ?? ""
+            },
+            set: { value in
+                if let plan = access.plan, value == plan.id {
+                    feed.ask(["do": "option", "id": "mode", "value": plan.id])
+                    return
+                }
+                guard let choice = access.choices.first(where: { $0.id == value }) else { return }
+                if choice.kind == "full" && choice.kind != access.current && !feed.fullAccessAsked {
+                    asksFull(choice)
+                } else {
+                    feed.ask(["do": "option", "id": "mode", "value": choice.id])
+                }
+            })
+    }
+
+    /// A choice of the chat's own option goes to the chat at once; the menu
+    /// shows it once the chat says so.
+    private func optionChoice(_ id: String, _ option: ChatValue) -> Binding<String> {
+        Binding(
+            get: { option["value"]?.string ?? "" },
+            set: { value in
+                guard !ChatStart.locked(option) else { return }
+                feed.ask(["do": "option", "id": id, "value": value])
+            })
+    }
 }

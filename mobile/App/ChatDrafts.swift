@@ -476,6 +476,35 @@ struct ChatQueue: View {
     }
 
     private func menu(_ item: ChatItem, at: Int, of count: Int) -> some View {
+        QueueMenu(item: item, at: at, feed: feed).equatable()
+            .background { QueueMenus.Mark(menus: menus, id: item.id) }
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(Text("Waiting Message"))
+            .accessibilityIdentifier("chat-queue-menu-\(at)")
+            .accessibilityActions { steps(item, at: at, of: count) }
+    }
+
+    /// A step up or down the queue, for VoiceOver: a finger takes the message
+    /// itself.
+    @ViewBuilder private func steps(_ item: ChatItem, at: Int, of count: Int) -> some View {
+        if moves {
+            if at > 0 { Button("Move Up") { move(item.id, to: at - 1) } }
+            if at < count - 1 { Button("Move Down") { move(item.id, to: at + 1) } }
+        }
+    }
+}
+
+/// The menu of a message that waits, made anew only for another message or
+/// another place: its agent writes meanwhile, and where an open menu is made
+/// anew under a finger, that press is lost.
+private struct QueueMenu: View, Equatable {
+    let item: ChatItem
+    let at: Int
+    let feed: ChatFeed
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.item == b.item && a.at == b.at && a.feed === b.feed }
+
+    var body: some View {
         Menu {
             Button("Edit", systemImage: "pencil") { feed.change(item) }
                 .accessibilityIdentifier("chat-queue-edit-\(at)")
@@ -489,20 +518,6 @@ struct ChatQueue: View {
             .accessibilityIdentifier("chat-queue-remove-\(at)")
         } label: {
             Image(systemName: "ellipsis").frame(width: 28, height: 32).contentShape(.rect)
-        }
-        .background { QueueMenus.Mark(menus: menus, id: item.id) }
-        .foregroundStyle(.secondary)
-        .accessibilityLabel(Text("Waiting Message"))
-        .accessibilityIdentifier("chat-queue-menu-\(at)")
-        .accessibilityActions { steps(item, at: at, of: count) }
-    }
-
-    /// A step up or down the queue, for VoiceOver: a finger takes the message
-    /// itself.
-    @ViewBuilder private func steps(_ item: ChatItem, at: Int, of count: Int) -> some View {
-        if moves {
-            if at > 0 { Button("Move Up") { move(item.id, to: at - 1) } }
-            if at < count - 1 { Button("Move Down") { move(item.id, to: at + 1) } }
         }
     }
 }

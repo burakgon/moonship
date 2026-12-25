@@ -121,6 +121,39 @@ import UIKit
         #expect(large.again.maxX <= window.bounds.maxX, "\(large)")
     }
 
+    /// Its agent writes while a menu of the chat is open, and that stays as it was opened: made anew
+    /// under a finger it would lose the press. That of a message that waits, and that of who answers.
+    @Test(arguments: ["chat-queue-menu-0", "chat-model"])
+    func aMenuOfTheChatStaysAsItWasOpenedWhileTheAgentWrites(_ id: String) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        let modes = [["id": "ask", "name": "Ask", "access": "ask"], ["id": "full", "name": "Full", "access": "full"]]
+        talk.options = [["id": "mode", "value": "ask", "choices": modes]]
+        try await talk.appear()
+        _ = try await talk.wait("Draw the ring")
+        try await talk.until { talk.shows("chat-queue-menu-0") && talk.shows("chat-model") }
+        let window = try #require(talk.field?.window)
+        let scene = try #require(window.windowScene)
+        let place = try #require(talk.frame(id))
+        let button = try #require(
+            window.menuButtons.first {
+                $0.convert($0.bounds, to: nil).contains(CGPoint(x: place.midX, y: place.midY))
+            })
+        button.performPrimaryAction()
+        try await talk.until { scene.menuRows.count > 1 }
+        try await Task.sleep(for: .milliseconds(600))
+        let opened = scene.menuRows
+        for words in ["It", "It is", "It is drawn."] {
+            talk.say(#"{"n":0,"set":[{"id":"w1","kind":"text","at":90,"text":"\#(words)"}]}"#)
+            try await talk.until { talk.feed.items.contains { $0.id == "w1" && $0.text == words } }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        let now = scene.menuRows
+        #expect(!now.isEmpty && now.isSubset(of: opened), "\(opened) \(now)")
+        for menu in button.interactions.compactMap({ $0 as? UIContextMenuInteraction }) { menu.dismissMenu() }
+        try await talk.until { scene.menuRows.isEmpty }
+    }
+
     /// Being changed, a waiting message goes back to its place: neither way is meant.
     @Test func aWaitingMessageThatIsChangedHasOneWayBack() async throws {
         let talk = try await ScriptedChat()
