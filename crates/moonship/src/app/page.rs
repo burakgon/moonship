@@ -11,7 +11,7 @@
 
 use super::{
     card::{Paint, tint},
-    glyphs::Style,
+    glyphs::{BEFORE_A_CUT, Style},
     icons::Icon,
     look::{self, CLOSE_TIP, Kind, State},
     renderer::Align,
@@ -221,7 +221,7 @@ pub fn cut(style: Style, text: &str, room: i32, scale_: f64) -> String {
     }
     // The longest start that fits with its ellipsis, found by halves: a long
     // text is measured a dozen times, not once for each of its letters.
-    let shown = |end: usize| format!("{}…", text[..end].trim_end());
+    let shown = |end: usize| format!("{}…", text[..end].trim_end_matches(BEFORE_A_CUT));
     let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).skip(1).collect();
     let (mut fits, mut over) = (0, ends.len());
     while fits < over {
@@ -1639,7 +1639,7 @@ mod tests {
             let mut kept = text.to_owned();
             loop {
                 kept.pop();
-                let shown = format!("{}…", kept.trim_end());
+                let shown = format!("{}…", kept.trim_end_matches(BEFORE_A_CUT));
                 if kept.is_empty() {
                     return if wide(Style::Message, "…", SCALE) <= room { "…".into() } else { String::new() };
                 }
@@ -1653,6 +1653,9 @@ mod tests {
                 assert_eq!(cut(Style::Message, text, room, SCALE), one_by_one(text, room), "{text:?} in {room}");
             }
         }
+        // A sentence cut after its point does not end in four.
+        let room = wide(Style::Message, "The key was refused.…", SCALE);
+        assert_eq!(cut(Style::Message, "The key was refused. Check ~/.ssh/config.", room, SCALE), "The key was refused…");
         // What the Core gives back whole, as a refused field of 4,096 bytes.
         let long = "every day at nine ".repeat(240);
         let shown = cut(Style::Message, &long, px(300.), SCALE);

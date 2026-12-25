@@ -252,9 +252,13 @@ impl Style {
 /// `text` up to `end` with an ellipsis for the rest, and without the marks
 /// that would stand before that; none where nothing is left.
 fn cut_at(text: &str, end: usize) -> Option<String> {
-    let kept = text[..end].trim_end_matches([' ', ',', ';', ':', '·', '-', '(']);
+    let kept = text[..end].trim_end_matches(BEFORE_A_CUT);
     (!kept.is_empty()).then(|| format!("{kept}…"))
 }
+
+/// The marks that do not stand before the ellipsis of a cut: a sentence cut
+/// after its point would end in four.
+pub(super) const BEFORE_A_CUT: [char; 9] = [' ', ',', ';', ':', '·', '-', '(', '.', '…'];
 
 impl Style {
     /// Its size in points, and its weight.
