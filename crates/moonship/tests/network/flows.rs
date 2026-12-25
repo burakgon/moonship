@@ -267,8 +267,8 @@ fn a_phone_says_who_it_is_and_gets_a_computer_of_this_one_by_one_press() {
 fn a_phone_works_on_another_computer_through_this_one_as_if_it_had_reached_it_itself() {
     let pair = pair();
     let phone = Phone::ssh(&pair.here, PHONE);
-    // Nobody who is not known, and nothing that was not given.
-    assert_eq!(phone.refused(&["studio"]), "MacBook Pro no longer knows this phone.");
+    // Nobody who has not said who they are, and nothing that was not given.
+    assert_eq!(phone.refused(&["studio"]), "MacBook Pro does not let this phone reach studio.");
     phone.says("");
     assert_eq!(phone.refused(&["studio"]), "MacBook Pro does not let this phone reach studio.");
     phone.says(r#"{"use":["studio"]}"#);
@@ -386,7 +386,14 @@ fn a_phone_over_direct_is_known_by_its_certificate_and_shut_out_once_it_has_its_
         assert_eq!((first.as_slice(), text(&said)), (&b"0"[..], format!(r#"{{"why":"{why}"}}"#)));
     };
     let terminal = r#"{"computer":"studio","what":"terminal"}"#;
-    refused(terminal, "MacBook Pro no longer knows this phone.");
+    refused(terminal, "MacBook Pro does not let this phone reach studio.");
+    // Also where another phone's record could not be read: nobody is to
+    // remove this one for it.
+    let garbled = pair.here.0.join(format!("config/phones/{}.json", "c".repeat(32)));
+    std::fs::create_dir_all(garbled.parent().unwrap()).unwrap();
+    std::fs::write(&garbled, "{").unwrap();
+    refused(terminal, "MacBook Pro does not let this phone reach studio.");
+    std::fs::remove_file(garbled).unwrap();
     phone.says(r#"{"use":["studio"]}"#);
     let (first, greeting) = way(terminal);
     assert_eq!((first.as_slice(), &greeting[..8]), (&b"1"[..], &b"MOONBR01"[..]));
@@ -485,7 +492,7 @@ fn over_ssh_to_a_mac_a_way_is_made_in_the_login_at_its_screen() {
         let out = given(begun(&["bridge", "through", "studio", "--phone", PHONE]), b"");
         assert_eq!((out.status.code(), out.stdout.as_slice(), String::from_utf8(out.stderr).unwrap().trim_end()), (Some(1), &[][..], why));
     };
-    refused("MacBook Pro no longer knows this phone.");
+    refused("MacBook Pro does not let this phone reach studio.");
     phone.says(r#"{"use":["studio"]}"#);
     let out = given(begun(&["bridge", "through", "studio", "web", "5173", "--phone", PHONE]), b"GET / HTTP/1.1\r\n\r\n");
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).ends_with("port 5173"), "{out:?}");

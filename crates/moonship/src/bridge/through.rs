@@ -161,7 +161,7 @@ impl Phone {
     fn goes(&mut self, by: &By, way: &Way) -> Result<(), String> {
         crate::who::told(Some(std::process::id())).refuse(phone::CANNOT)?;
         let (here, name) = (me::name(), &way.computer);
-        let id = known(by, &here)?.id;
+        let id = known(by, name, &here)?.id;
         let host = allowed(&id, name, &here)?;
         let paths = Paths::for_host(&host).map_err(|e| e.to_string())?;
         if let Some(trouble) = waits_for_a_person(&paths) {
@@ -238,35 +238,39 @@ fn comes(from: &File, within: Duration) -> io::Result<bool> {
     }
 }
 
-/// The phone that asks, as it is kept here.
-fn known(by: &By, here: &str) -> Result<Record, String> {
+/// What a phone hears that was not given the computer.
+fn withheld(name: &str, here: &str) -> String {
+    format!("{here} does not let this phone reach {name}.")
+}
+
+/// The phone that asks, as it is kept here. One that has not said yet who it
+/// is has no computer either, and hears no more than that: a record that could
+/// not be read may be another phone's. Whether it is its own it hears by its
+/// first question (`network::phone`), which names it.
+fn known(by: &By, name: &str, here: &str) -> Result<Record, String> {
     let unread = |_| format!("What {here} knows of this phone could not be read. Remove the phone there, and connect it again.");
     let records = Records::own()?;
     let record = match by {
         By::Id(id) if message::is_id(id) => records.one(id).map_err(unread)?,
         By::Id(_) => None,
-        By::Pin(pin) => {
-            let kept = records.all().map_err(unread)?;
-            let record = kept.by_pin(pin).cloned();
-            // It may be the one that cannot be read.
-            if record.is_none() && !kept.unread.is_empty() {
-                return Err(unread(String::new()));
-            }
-            record
-        }
+        By::Pin(pin) => records.all().map_err(unread)?.by_pin(pin).cloned(),
     };
-    record.filter(|record| record.removed.is_none()).ok_or_else(|| format!("{here} no longer knows this phone."))
+    match record {
+        Some(record) if record.removed.is_some() => Err(format!("{here} no longer knows this phone.")),
+        Some(record) => Ok(record),
+        None => Err(withheld(name, here)),
+    }
 }
 
 /// The computer, where the phone may have it now; else why not.
 fn allowed(id: &str, name: &str, here: &str) -> Result<Host, String> {
-    let record = known(&By::Id(id.to_owned()), here)?;
+    let record = known(&By::Id(id.to_owned()), name, here)?;
     let host = Host::load(name).map_err(|_| match Host::saved(name) {
         Ok(_) => Trouble::Unread.says(name, here),
         Err(_) => format!("{here} has no computer called {name} any more."),
     })?;
     if !record.may(name) {
-        return Err(format!("{here} does not let this phone reach {name}."));
+        return Err(withheld(name, here));
     }
     if !Paths::for_host(&host).map_err(|e| e.to_string())?.wanted() {
         return Err(format!("{name} is disconnected on {here}."));
