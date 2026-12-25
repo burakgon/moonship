@@ -55,9 +55,11 @@ def read(said):
         passed += int(tests) - len(names.split())
     broken = re.findall(r"^(?:error(?:\[E\d+\])?: .*|e: .*|.*could not compile .*|NOT RUN.*|lint: .*'(?:Error|Fatal)'.*)$", said, re.M)
     broken += [] if fell else re.findall(r"^BUILD FAILED.*$", said, re.M)
-    # A run that was cut off, by a clock or a network, has begun more programs than it has results of.
-    begun, ended = len(re.findall(r"^ +(?:Running .* \(\S+\)|Doc-tests \S+)$", said, re.M)), len(re.findall(r"^test result: ", said, re.M))
-    broken += [f"cut off: {ended} of {begun} test programs came to an end"] if ended < begun else []
+    # Each program that was begun has its result as the last of its words: where one was cut off, by a clock
+    # or by a network, a test stands behind it (a test that runs another one prints that one's result in between).
+    programs = re.split(r"^ +(?:Running .* \(\S+\)|Doc-tests \S+)$", said, flags=re.M)[1:]
+    whole = [program for program in programs if re.search(r"^test result: (?![\s\S]*^test \S.* \.\.\. )", program, re.M)]
+    broken += [f"cut off: {len(whole)} of {len(programs)} test programs came to an end"] if len(whole) < len(programs) else []
     # "error: test failed" stands for each program with a fallen test: those have their names already.
     return passed, sorted(fell), [line[:200] for line in broken if not re.match(r"error: (test failed|\d+ targets? failed)", line)]
 
