@@ -745,7 +745,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     let mut live = lock(live);
     // Whole and changed, the screen has a frame on its way.
     let was_ready = live.changed && live.owed == 0;
-    let mut anew = false;
+    let (mut anew, mut copied) = (false, false);
     loop {
         let frame = match inbox.peek_frame(wire::MAX_FRAME) {
             Ok(Some(frame)) => frame,
@@ -763,12 +763,12 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
                 live.kept = live.top();
             }
             // Answers to the program's queries come from the Core,
-            // never from here; the clipboard it sets, from here.
+            // never from here; the clipboard it sets, from here: this
+            // person's, whichever computer it runs on.
             for event in live.screen.take_events() {
-                if let vt::Event::Clipboard(text) = event
-                    && !live.connection.remote()
-                {
+                if let vt::Event::Clipboard(text) = event {
                     live.clipboard = Some(text);
+                    copied = true;
                 }
             }
             live.owed = live.owed.saturating_sub(bytes.len() as u64);
@@ -803,7 +803,9 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     }
     // The window is woken as the screen becomes whole and changed; what
     // comes while a frame waits for the display is drawn with that frame.
-    // Woken too when the Terminal ends, or the Core sends the screen anew.
+    // Woken too when the Terminal ends, or the Core sends the screen anew;
+    // and for what is copied, which waits for no frame: a covered window has
+    // none, and the person is about to paste in the one that covers it.
     let done = live.done;
     if live.owed == 0 {
         live.last = None;
@@ -812,7 +814,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
         live.recovering = false;
         live.connection.screen_ready(true);
     }
-    let wake_now = (!was_ready && live.owed == 0) || done || anew;
+    let wake_now = (!was_ready && live.owed == 0) || done || anew || copied;
     drop(live);
     if wake_now {
         wake();

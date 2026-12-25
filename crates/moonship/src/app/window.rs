@@ -2677,7 +2677,7 @@ impl Viewer {
                 if key.code == ESCAPE && key.kind == Some(KeyKind::Down) && !key.composing && self.take_back_here(view) {
                     return;
                 }
-                if self.sleeping_key(view, &key) {
+                if self.sleeping_key(view, &key) || self.pastes_from_here(view, &key) {
                     return;
                 }
                 let Some(pane) = self.panes.get_mut(self.focused) else { return };
@@ -3142,6 +3142,14 @@ impl Viewer {
             self.read_forward(view);
         }
         self.follow_update(view);
+        // What a program shown set the clipboard to.
+        for pane in &self.panes {
+            if let Some(text) = lock(&pane.live).clipboard.take()
+                && let Err(reason) = view.set_pasteboard_text(&text)
+            {
+                eprintln!("moonship: cannot set the clipboard: {reason}");
+            }
+        }
         // A working Agent's arc is due its next step: a millisecond early,
         // the wake for it is not missed.
         if self.next_step.is_some_and(|due| Instant::now() + Duration::from_millis(1) >= due) {
@@ -4591,12 +4599,6 @@ impl Viewer {
             pane.drawn(&live);
             if let Some(rest) = pane.watch_selection(&live, Instant::now()) {
                 view.waker().wake_after(rest);
-            }
-            // What a program shown set the clipboard to.
-            if let Some(text) = live.clipboard.take()
-                && let Err(reason) = view.set_pasteboard_text(&text)
-            {
-                eprintln!("moonship: cannot set the clipboard: {reason}");
             }
         }
         let frame = match drawn {

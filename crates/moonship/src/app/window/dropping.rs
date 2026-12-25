@@ -99,6 +99,21 @@ impl Viewer {
         !covered && !finding && !self.shipping.typing() && !self.seeks_in_tree() && !self.pull_has_keys()
     }
 
+    /// Ctrl+V in an agent on another computer is Paste. The agent would look
+    /// at the clipboard over there, which has nothing of this person's.
+    pub(super) fn pastes_from_here(&mut self, view: View, key: &native::Key) -> bool {
+        let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
+        let paste = held == modifiers::CONTROL && !key.composing && key.base.eq_ignore_ascii_case("v") && matches!(key.kind, Some(KeyKind::Down | KeyKind::Up));
+        let agent = |pane: &Pane| !pane.talk && self.bar.as_ref().is_some_and(|bar| bar.agent_in(pane.id).is_some());
+        if !paste || !self.connection.remote() || !self.panes.get(self.focused).is_some_and(agent) {
+            return false;
+        }
+        if key.kind == Some(KeyKind::Down) && !key.repeat {
+            view.read_paste();
+        }
+        true
+    }
+
     /// A picture pasted with no text: it lies in a file now, whose path is
     /// written as a dropped one's. Not in a Terminal of a computer that
     /// takes no files: that could not read it.

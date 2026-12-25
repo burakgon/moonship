@@ -76,6 +76,28 @@ fn files_dropped_on_a_terminal_of_another_computer_go_over_and_their_paths_there
     until_written(&pair.there, "1", &dropped(&pasted));
 }
 
+/// An agent over there copies what is selected in it by telling its terminal,
+/// and nothing of it came to the clipboard here; and at Ctrl+V it would look
+/// at the clipboard of its own computer, which has nothing of this person's.
+#[test]
+fn an_agent_on_another_computer_copies_to_the_clipboard_here_and_pastes_from_it() {
+    let pair = Pair::new();
+    let folder = pair.there.0.join("Atlas");
+    std::fs::create_dir_all(&folder).unwrap();
+    let script = r"printf '\033]7501;state=idle:app=claude-code\033\\ready\r\n'; read go; printf '\033]52;c;Y29waWVkIHRoZXJl\007'; exec cat";
+    assert!(pair.there.command(&["open", "--", "sh", "-c", script]).current_dir(folder).status().unwrap().success());
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\npane 1 ");
+    until_written(&pair.there, "1", "ready");
+    pair.there.ok(&["write", "1", "\r"]);
+    until(|| app.ask("pasteboard").contains("copied there"));
+    for kind in ["down", "up"] {
+        app.ask(&format!("key {kind} 9 40000 16 76 76"));
+    }
+    until_written(&pair.there, "1", "copied there");
+}
+
 /// On this computer the path of a picture from the clipboard is written, as
 /// a dropped file's, for every agent and the shell; so is that of a file
 /// copied in the Finder, whose name alone the clipboard has as text.

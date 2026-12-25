@@ -35,7 +35,10 @@ and agent hook paths cannot target a Bridge, and no program does by one what
 moves the browser of the other computer. That browser's pages are drawn in the
 person's window here and go out from there over a stream each
 ([ADR-0073](0073-a-computers-browser-is-that-computers-in-whichever-window-it-is-drawn.md)). A remote
-program cannot set the local clipboard through terminal output. Agent
+program sets the local clipboard through terminal output as one here does,
+and never reads it: an agent in full screen copies what a person selects in
+it in no other way, and while this was refused, until 0.44, nothing could be
+copied from one. Agent
 discovery queries the host's programs. A consultation uses a named
 opener on the host, its folder, a host-generated environment and the
 existing idempotent receipt mechanism. The connection cannot submit a

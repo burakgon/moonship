@@ -74,6 +74,10 @@ over first, with a line in the terminal while they go, and then their paths
 there are written. They are yours alone over there and go after 30 days. A
 computer with Moonship before 0.19 gets the paths of this one, as before.
 
+What you copy in a program over there is on the clipboard of this computer, also
+where an agent does the copying itself, as Claude Code in full screen. Ctrl+V in
+an agent over there pastes from this computer too, as ⌘V does.
+
 If the connection breaks while you work, the last screen stays in view in
 grey. Moonship connects again by itself, for as long as it takes: at once, then
 every few seconds, and every half minute where that computer is off for the
