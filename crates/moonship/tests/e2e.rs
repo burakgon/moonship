@@ -4873,31 +4873,39 @@ fn an_answer_seen_in_a_window_takes_no_front_and_reads_nothing_else() {
 /// new as it was until somebody comes; one asked for meanwhile keeps it.
 #[test]
 fn a_front_that_is_handed_on_reads_nothing_until_somebody_comes_there() {
-    let ms = Moonship::new();
-    let script = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=done\033\\'; read x";
-    let (agent, other) = (ms.open(&["sh", "-c", script]), ms.open(&["sleep", "600"]));
-    ms.ok(&["focus", &other]);
-    ms.ok(&["list", "notify", "checks", "Checks failed", "", "", &agent]);
-    ms.ok(&["write", &agent, "\r"]);
-    let unread = |count: usize| {
-        let deadline = patience();
-        while !ms.ok(&["list", "notifications", "--json"]).contains(&format!(r#""unread":{count}"#)) {
-            assert!(Instant::now() < deadline, "{count}: {}", ms.ok(&["list", "notifications", "--json"]));
-            std::thread::sleep(Duration::from_millis(10));
+    // A program asks for it, or its window says that somebody looks at it.
+    for looked in [false, true] {
+        let ms = Moonship::new();
+        let script = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=done\033\\'; read x";
+        let (agent, other) = (ms.open(&["sh", "-c", script]), ms.open(&["sleep", "600"]));
+        ms.ok(&["focus", &other]);
+        ms.ok(&["list", "notify", "checks", "Checks failed", "", "", &agent]);
+        ms.ok(&["write", &agent, "\r"]);
+        let unread = |count: usize| {
+            let deadline = patience();
+            while !ms.ok(&["list", "notifications", "--json"]).contains(&format!(r#""unread":{count}"#)) {
+                assert!(Instant::now() < deadline, "{count}: {}", ms.ok(&["list", "notifications", "--json"]));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        unread(2);
+        let hands = |id: &str, was: &str| ms.ok(&["list", "front", id, "for", was]).trim_end().to_owned();
+        let looks = |id: &str, was: &str| ms.ok(&["list", "front", id, "for", was, "looked"]).trim_end().to_owned();
+        assert_eq!(hands(&agent, &other), r#"{"done":true}"#);
+        assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nunseen {agent}\nfocus {agent}\n"));
+        unread(2);
+        assert_eq!((hands(&other, &other), looks(&other, &other)), (r#"{"done":false}"#.into(), r#"{"done":false}"#.into()));
+        assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nunseen {agent}\nfocus {agent}\n"));
+        if looked {
+            assert_eq!(looks(&agent, &agent), r#"{"done":true}"#);
+        } else {
+            ms.ok(&["focus", &agent]);
         }
-    };
-    unread(2);
-    let hands = |id: &str, was: &str| ms.ok(&["list", "front", id, "for", was]).trim_end().to_owned();
-    assert_eq!(hands(&agent, &other), r#"{"done":true}"#);
-    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nunseen {agent}\nfocus {agent}\n"));
-    unread(2);
-    assert_eq!(hands(&other, &other), r#"{"done":false}"#);
-    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nunseen {agent}\nfocus {agent}\n"));
-    ms.ok(&["focus", &agent]);
-    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nfocus {agent}\n"));
-    unread(0);
-    for wrong in [&["list", "front", "99", "for", &agent][..], &["list", "front", &other, "of", &agent]] {
-        assert!(!ms.run(wrong).status.success(), "{wrong:?}");
+        assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nfocus {agent}\n"));
+        unread(0);
+        for wrong in [&["list", "front", "99", "for", &agent][..], &["list", "front", &other, "of", &agent], &["list", "front", &other, "for", &agent, "seen"]] {
+            assert!(!ms.run(wrong).status.success(), "{wrong:?}");
+        }
     }
 }
 

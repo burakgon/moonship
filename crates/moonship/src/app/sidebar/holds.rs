@@ -264,13 +264,13 @@ impl Bar {
     /// What one looks at here is to be in front for the Core too, where that
     /// has another Terminal of this window in front yet: one that a window
     /// showed which closed since. A program that asks for that one would be
-    /// no news.
-    pub fn takes_front(&mut self, id: u32) -> bool {
-        let left = self.told_focus.is_some_and(|told| told != id && self.has_here(told) == Some(true));
-        if left {
-            self.wants_focus(id);
-        }
-        left
+    /// no news. Which one that is: the Core may have been asked for another
+    /// meanwhile, that this window has not heard of yet, and keeps it.
+    pub fn takes_front(&mut self, id: u32) -> Option<u32> {
+        let was = self.told_focus.filter(|&told| told != id && self.has_here(told) == Some(true))?;
+        self.asked.pop_back_if(|(asked, until)| *asked == id && until.is_some());
+        self.waits_for(id, false);
+        Some(was)
     }
 
     /// The same while nobody is at this window: what the Core's front is to

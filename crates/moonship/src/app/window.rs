@@ -931,9 +931,11 @@ fn write(
             // One of before 0.41.1 does not know the word for an answer that
             // was seen: it is told by the front, as each was before. Learned
             // anew each time, as it can be handed off to a later one.
+            // Nor does each know that somebody looks at what the front is
+            // handed on to.
             Request::List(ref words)
-                if let [seen, id, _] = words.as_slice()
-                    && seen == "seen"
+                if let [seen, id, _] | [_, id, _, _, seen] = words.as_slice()
+                    && matches!(seen.as_str(), "seen" | "looked")
                     && let Ok(id) = id.parse()
                     && matches!(Reply::decode(&reply), Some(Reply::Failed { .. })) =>
             {

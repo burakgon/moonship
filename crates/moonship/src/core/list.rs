@@ -627,12 +627,18 @@ impl Core {
                 // A window closed that had `was` in front, and the one that
                 // has it now shows `id`: the front goes on there, unless
                 // somebody asked for another meanwhile. Nobody is at that
-                // window, so nothing is seen or read by it (0.42.2).
-                ["front", id, "for", was] => {
+                // window, so nothing is seen or read by it (0.42.2). With
+                // `looked` they are, and come to it as by `Request::Focus`.
+                ["front", id, "for", was, looked @ ..] if matches!(looked, [] | ["looked"]) => {
                     let number = |word: &str| word.parse::<u32>().map_err(|_| format!("not a number: {word}"));
                     let (id, was) = (number(id)?, number(was)?);
                     let left = self.layout.focused() == Some(was);
-                    if left {
+                    if left && !looked.is_empty() {
+                        self.come_to(id);
+                        if let refused @ Reply::Failed { .. } = self.change_layout(|layout| layout.focus(id)) {
+                            return Ok(refused);
+                        }
+                    } else if left {
                         if let refused @ Reply::Failed { .. } = self.change_layout(|layout| layout.hand_front(id)) {
                             return Ok(refused);
                         }

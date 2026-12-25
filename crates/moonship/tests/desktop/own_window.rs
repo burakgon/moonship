@@ -596,6 +596,41 @@ fn closing_its_window_gives_everything_back_and_stops_nothing() {
     assert!(rows_of(&host, &there).contains("begungoeson"));
 }
 
+/// What a program asks for right after somebody came to the main window comes
+/// in front there and stays, however late that window's own word goes of what
+/// it showed: its requests go one after the other, and those before it wait
+/// for a busy computer.
+#[test]
+fn what_a_program_asks_for_as_one_comes_to_the_window_is_not_taken_back_by_what_that_showed() {
+    for before in [0, 2] {
+        let host = Client::new();
+        let there = terminal_in(&host, "Orbit", "Shell");
+        let beside = terminal_in(&host, "Atlas", "Notes");
+        let mut app = main_window(&host, &beside);
+        let own = open(&mut app, &project(&host, "Orbit"));
+        keys_to(&mut app, Some(own));
+        show(&host, &mut app, own, &there);
+        within(&mut app, own, |app| app.ask("quit"));
+        until(|| numbers(&mut app) == [1]);
+        until(|| host.ok(&["layout"]).ends_with(&format!("focus {beside}\n")));
+        let held = crate::pause_core(&host);
+        for n in 0..before {
+            app.ask(&format!("commit {n}"));
+        }
+        app.ask("focus in");
+        let asked = host.command(&["focus", &there]).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+        assert!(asked.wait_with_output().unwrap().status.success());
+        // What is typed after that word went is typed there.
+        until(|| windows(&mut app)[0].ends_with(&format!(" shows {there}")));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        app.ask("commit goes on");
+        until(|| rows_of(&host, &there).contains("goeson"));
+        assert!(host.ok(&["layout"]).ends_with(&format!("focus {there}\n")), "{before}: {}", host.ok(&["layout"]));
+    }
+}
+
 /// So it does where another program is in front as that window closes: what it
 /// had in front comes in front in the main one as soon as it is asked for.
 /// What waits unseen in the main one waits on, for nobody came there.

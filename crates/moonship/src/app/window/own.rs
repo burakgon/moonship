@@ -251,9 +251,13 @@ impl Viewer {
     /// one looks at in this window.
     pub(super) fn take_front(&mut self, looked: Option<u32>) {
         let Some(id) = looked.filter(|_| std::mem::take(&mut self.regained)) else { return };
-        let handed = self.among.fronts.take() == Some(id);
-        if self.bar.as_mut().is_some_and(|bar| bar.takes_front(id)) || handed {
-            let _ = self.requests.send((Request::Focus { id }, None));
+        let handed = self.among.fronts.take().filter(|&fronts| fronts == id);
+        let left = self.bar.as_mut().and_then(|bar| bar.takes_front(id));
+        // Not by asking for it as the front: a program may have asked for
+        // another since, that this window has not heard of yet, and that one
+        // would never come. It had been handed on before this word goes.
+        if let Some(was) = handed.or(left) {
+            let _ = self.requests.send((crate::rows::looked_for(id, was), None));
         }
     }
 
