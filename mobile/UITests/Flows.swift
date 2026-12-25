@@ -8074,7 +8074,14 @@ final class Flows: XCTestCase {
         picture("list", after: 3)
         _ = menuOfSeveral("Sign in once")
         picture("list-menu")
-        dismissMenu()
+        // Beside the work the menu is as high as the list: what is free of it
+        // is the work.
+        if wide {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
+            sleep(1)
+        } else {
+            dismissMenu()
+        }
     }
 
     private func severalInChanges() {
@@ -8190,6 +8197,16 @@ final class Flows: XCTestCase {
             app.buttons["project-file-server/src/routes/login.py"].firstMatch.waitForExistence(timeout: 15),
             app.debugDescription)
         picture("find")
+        closeSearch()
+    }
+
+    /// The list can stand beside the work.
+    private var wide: Bool { app.windows.firstMatch.frame.width > 700 }
+
+    /// Back to the list from the search in Files: beside the list its
+    /// keyboard stays over the rows.
+    private func closeSearch() {
+        if wide { putAway() }
         backToList()
     }
 
@@ -8243,7 +8260,7 @@ final class Flows: XCTestCase {
             app.buttons["project-file-pages/src/draw.ts"].firstMatch.waitForExistence(timeout: 15),
             app.debugDescription)
         picture("alone-find")
-        backToList()
+        closeSearch()
         listed("sketch").tap()
         XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 8), app.debugDescription)
         picture("alone-work", after: 2)
