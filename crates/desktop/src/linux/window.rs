@@ -200,6 +200,7 @@ struct State {
     fullscreen: Cell<bool>,
     minimized: Cell<bool>,
     clipboard: RefCell<Option<String>>,
+    clipboard_waits: Cell<bool>,
     // Zero means idle. A late reply can only finish its own paste.
     pasting: Cell<usize>,
     opening_paste: Cell<bool>,
@@ -635,6 +636,7 @@ impl Window {
                 fullscreen: Cell::new(false),
                 minimized: Cell::new(false),
                 clipboard: RefCell::default(),
+                clipboard_waits: Cell::default(),
                 pasting: Cell::default(),
                 opening_paste: Cell::default(),
                 after_paste: RefCell::default(),
@@ -1189,8 +1191,15 @@ impl View {
     pub fn release_private_pasteboard(self) {
         self.at(|s| s.clipboard.take());
     }
+    /// Has the window's own pasteboard answer `read_paste` alone, as the
+    /// system's does here: for tests.
+    pub fn private_pasteboard_waits(self) {
+        self.at(|s| s.clipboard_waits.set(true));
+    }
+    /// What the window's own pasteboard holds. The system's cannot tell at
+    /// once here: `read_paste` asks for it.
     pub fn pasteboard_text(self) -> Option<String> {
-        self.at(|s| s.clipboard.borrow().clone())?
+        self.at(|s| s.clipboard.borrow().clone().filter(|_| !s.clipboard_waits.get()))?
     }
     pub fn set_pasteboard_text(self, s: &str) -> Result<(), String> {
         self.at(|active| {
@@ -1221,7 +1230,8 @@ impl View {
     }
     pub fn read_paste(self) {
         let Some((_here, s)) = self.enter() else { return };
-        if let Some(content) = self.pasteboard_text() {
+        let own = s.clipboard.borrow().clone();
+        if let Some(content) = own {
             emit(Event::Paste(content));
             return;
         }

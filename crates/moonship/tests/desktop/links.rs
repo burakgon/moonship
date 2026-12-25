@@ -154,7 +154,7 @@ fn a_link_in_a_terminal_opens_where_one_of_a_chat_does() {
 
 /// Presses a row of the menu that is open, with what is held.
 #[track_caller]
-fn press_row(app: &mut App, held: &str, row: &str) {
+pub(super) fn press_row(app: &mut App, held: &str, row: &str) {
     until(|| app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(&format!(" {row}"))));
     let scene = app.scene();
     let line = scene.lines().find(|line| line.starts_with("menu-row ") && line.ends_with(&format!(" {row}"))).unwrap();

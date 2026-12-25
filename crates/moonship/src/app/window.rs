@@ -4878,6 +4878,12 @@ impl Viewer {
             ["collection-behavior"] => reply_text(&format!("{:x}", view.collection_behavior())),
             ["draggable"] => reply_text(&view.press_moves_window().to_string()),
             ["pasteboard"] => reply_text(&view.pasteboard_text().unwrap_or_default()),
+            // From now on it tells what it holds as the system's does.
+            #[cfg(target_os = "linux")]
+            ["pasteboard", "waits"] => {
+                view.private_pasteboard_waits();
+                reply(Ok(()));
+            }
             // Answered with what was copied, once Copy is handled: after this.
             ["copy"] => {
                 self.copy_wanted = true;

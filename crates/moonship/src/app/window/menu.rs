@@ -464,6 +464,11 @@ impl Menu {
     pub(super) fn copy(&mut self) {
         self.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
     }
+
+    /// Paste, as the Edit menu does it, where the keys are.
+    pub(super) fn paste(&mut self) {
+        self.items.push(MenuItem::Action("Paste", c"paste:", "", 0));
+    }
 }
 
 pub(super) const REVEAL: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
@@ -917,7 +922,7 @@ impl Viewer {
                 }
                 // A sleeper takes nothing, and keeps what it said.
                 if pastes && !asleep {
-                    menu.items.push(MenuItem::Action("Paste", c"paste:", "", 0));
+                    menu.paste();
                 }
                 menu.add("Select All", Offer::Command(Command::SelectAll));
                 menu.rule();

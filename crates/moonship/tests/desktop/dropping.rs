@@ -117,6 +117,25 @@ fn a_picture_and_a_copied_file_are_pasted_into_a_terminal_here_by_their_paths() 
     }
 }
 
+/// The clipboard of Linux answers only once it is asked: Paste in a menu
+/// there found nothing on it.
+#[test]
+fn the_menu_of_a_terminal_pastes_what_is_on_the_clipboard() {
+    let host = Client::new();
+    assert_eq!(terminal_in(&host, "Orbit", "Here"), "1");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\npane 1 ");
+    app.ask("paste once,");
+    until_written(&host, "1", "once,");
+    if cfg!(target_os = "linux") {
+        assert_eq!(app.ask("pasteboard waits").trim(), "ok");
+    }
+    assert_eq!(app.menu_of("pane 1")[0], "Paste");
+    super::links::press_row(&mut app, "", "Paste");
+    until_written(&host, "1", "once,once,");
+}
+
 #[test]
 fn files_that_came_while_another_terminal_was_in_view_are_named_in_their_own_once_it_is_back() {
     let (pair, hold) = holding(PART, Default::default());
