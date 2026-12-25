@@ -486,6 +486,39 @@ mod tests {
         }
     }
 
+    /// As a window closes and gives back what it had in front, the Core is to
+    /// look at what stands here, and right after at what came. The first is
+    /// no news as it tells of that: the window went back there for a moment,
+    /// and a file that came along stayed behind its Terminal.
+    #[test]
+    fn what_a_window_that_closed_gives_back_stays_in_front_as_the_core_tells_of_what_stood_there() {
+        for here in [true, false] {
+            let mut core = core();
+            let mut main = window(&core, MAIN, &[own("id-port")]);
+            core.focus(6).unwrap();
+            tell(&core, &mut main);
+            assert_eq!((main.focus(), main.told_focus), (Some(1), Some(6)));
+            main.tell_windows(vec![]);
+            match here {
+                true => assert_eq!(main.takes_front(1), Some(6)),
+                false => assert_eq!(main.hands_front(), Some((1, 6))),
+            }
+            main.look_at(6);
+            for front in [1, 6] {
+                core.focus(front).unwrap();
+                tell(&core, &mut main);
+                assert_eq!(main.focus(), Some(6), "{here} {front}");
+            }
+            // Nothing is waited for any more: a program is heard.
+            assert!(main.asked.is_empty(), "{here} {:?}", main.asked);
+            for front in [1, 6] {
+                core.focus(front).unwrap();
+                tell(&core, &mut main);
+                assert_eq!(main.focus(), Some(front), "{here}");
+            }
+        }
+    }
+
     #[test]
     fn a_workspace_is_in_its_own_window_else_in_its_projects_else_in_the_main_one() {
         let (orbit, atlas) = (project("orbit"), project("atlas"));

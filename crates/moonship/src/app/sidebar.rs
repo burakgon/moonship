@@ -1951,7 +1951,10 @@ impl Bar {
         // Waited for on and on, that one would be no news either once a
         // program asks for it, as often as its tab was pressed before.
         let last = self.asked.iter().rev().find(|(_, until)| until.is_none()).map(|&(asked, _)| asked);
-        let looks = last.or_else(|| lock(&self.told).sidebar.focus) == Some(id);
+        // Nor does it look at that one still where its front was to go on
+        // from it to another here, as that of a window that closed.
+        let goes_on = self.asked.back().is_some_and(|&(asked, until)| asked != id && until.is_none_or(|until| Instant::now() < until));
+        let looks = !goes_on && last.or_else(|| lock(&self.told).sidebar.focus) == Some(id);
         self.asked.pop_back_if(|(asked, until)| *asked == id && until.is_some());
         self.waits_for(id, !looks);
     }
