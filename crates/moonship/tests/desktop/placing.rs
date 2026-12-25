@@ -35,6 +35,7 @@ impl Bare {
         // very computer is none of that one's.
         let ssh = r#"for last; do :; done
 last=$(printf %s "$last" | sed 's#/Applications/Moonship.app#/nowhere#g; s#/usr/local/bin/moonship#/nowhere#g; s#/usr/bin/moonship#/nowhere#g')
+case "$last" in *'bridge serve'*) [ -e 'THERE/away' ] && echo 'ssh: connect to host bare port 22: Connection refused' >&2 && exit 255 ;; esac
 exec /usr/bin/env -i SEALED SHELL='THERE.lab/shell/sh' PATH='THERE/bin:/usr/bin:/bin' MOONSHIP_RUNTIME_DIR='THERE/r' MOONSHIP_RESTORE='THERE/state/restore' MOONSHIP_SETTINGS='THERE/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='THERE.lab/system-bin' /usr/bin/perl 'THERE/line' /bin/sh -c "$last""#;
         std::fs::write(there.0.join("line"), LINE).unwrap();
         program(&here.0.join("ssh"), &ssh.replace("SEALED", &crate::sealed::words(&there.lab(), &there.0)).replace("THERE", there.0.to_str().unwrap()));
@@ -72,12 +73,6 @@ exec /usr/bin/env -i SEALED SHELL='THERE.lab/shell/sh' PATH='THERE/bin:/usr/bin:
     fn left(&self) -> Vec<String> {
         let folder = std::fs::read_dir(self.there.0.join(".local/lib/moonship/bin"));
         folder.into_iter().flatten().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect()
-    }
-}
-
-impl Drop for Bare {
-    fn drop(&mut self) {
-        let _ = self.here.run(&["bridge", "disconnect", "bare"]);
     }
 }
 
@@ -176,6 +171,42 @@ fn the_command_line_says_how_to_put_it_there_and_does_it() {
     // Once more there is nothing to do.
     assert!(run(&["bridge", "install", "bare"]).0);
     assert_eq!(bare.left(), ["moonship"]);
+}
+
+/// A computer that starts its network anew just then, or a sshd that takes a
+/// moment, is no reason to have a person connect it.
+#[test]
+fn one_that_does_not_answer_right_after_moonship_was_put_there_is_connected_once_it_does() {
+    let bare = Bare::new("Linux x86_64");
+    std::fs::write(bare.there.0.join("away"), "").unwrap();
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+    let path = format!("{}:/usr/bin:/bin", bare.here.0.display());
+    let out = bare.here.command(&["bridge", "install", "bare"]).env("PATH", path).env("MOONSHIP_SERVERS", bare.here.0.join("servers")).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success() && said.contains("Moonship is on bare now, and it does not answer yet.") && said.contains("Moonship tries again by itself."), "{said}");
+    assert_eq!(bare.left(), ["moonship"]);
+    // No window and no command does it.
+    std::fs::remove_file(bare.there.0.join("away")).unwrap();
+    until(|| saved(&bare.here).contains("bare\tada@bare\tonline"));
+}
+
+/// The same from the window: its row says what goes on.
+#[test]
+fn a_window_says_of_one_that_does_not_answer_after_the_install_that_it_connects_again() {
+    let bare = Bare::new("Linux x86_64");
+    bare.earlier();
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+    let path = format!("{}:/usr/bin:/bin", bare.here.0.display());
+    assert!(bare.here.command(&["bridge", "connect", "bare"]).env("PATH", path).status().unwrap().success());
+    let mut app = bare.window();
+    app.ask("computers");
+    says(&mut app, "computers-button bare", "Update");
+    std::fs::write(bare.there.0.join("away"), "").unwrap();
+    app.click("computers-button bare");
+    says(&mut app, "computers-row bare", "retrying | bare | Retrying… bare did not answer.");
+    assert!(line(&mut app, "computers-button bare").ends_with(" Try Again"));
+    std::fs::remove_file(bare.there.0.join("away")).unwrap();
+    says(&mut app, "computers-row bare", "online | bare | Online · ada@bare");
 }
 
 #[test]

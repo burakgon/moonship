@@ -5,6 +5,7 @@ mod flight;
 mod incoming;
 mod measure;
 mod mux;
+mod pace;
 mod place;
 mod profile;
 pub(crate) mod preview;
@@ -89,7 +90,11 @@ pub(crate) use worker::{Broken, Keeper};
 pub(crate) fn installation() -> io::Result<[u8; 16]> {
     worker::device()
 }
-use worker::Paths;
+use pace::Why;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+use worker::{Begun, Paths};
 
 const USAGE: &str =
     "moonship bridge add|set <name> [user@]host [--port N] [--host-key-alias name] [--identity /path/to/key] [--bin /absolute/path]
@@ -102,6 +107,8 @@ const USAGE: &str =
 The destination is a verified SSH host. Set up key-based login with ssh first.
 Use an SSH config alias for jump hosts, custom routes or identity files.
 An @ID is an incoming SSH connection. Use bridge disconnect @ID to end it.
+A computer you connect stays connected until you disconnect it: Moonship tries
+again by itself whatever ended the connection.
 Disconnecting leaves every program on the host running.";
 
 static SELECTED: OnceLock<Destination> = OnceLock::new();
@@ -164,6 +171,10 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
         return Err("use --on <name> with app, a Terminal or an Agent command. See moonship bridge help".into());
     }
     let host = Host::load(name)?;
+    // Who opens a window on it wants it connected. A command only uses it.
+    if cmd == "app" {
+        let _ = host.want(true);
+    }
     let dest = Destination::connect(&host).map_err(|e| e.to_string())?;
     SELECTED
         .set(dest)
@@ -217,6 +228,9 @@ impl Computer {
     }
 }
 
+/// How the reason begins where the profile of a computer cannot be read.
+pub const UNREAD: &str = "its profile cannot be read";
+
 fn describe(host: &Host) -> Result<Computer, String> {
     let paths = Paths::for_host(host).map_err(|e| e.to_string())?;
     let text = paths.status();
@@ -243,12 +257,14 @@ pub enum Failure {
 
 /// Puts this version of Moonship on a saved computer, or has the package
 /// there update itself, then reaches it again. A Bridge that is up lives on
-/// with the Moonship it found, so it is taken down first.
+/// with the Moonship it found, so it is taken down first. Where that computer
+/// does not answer at once, the link goes on trying by itself.
 pub fn install(name: &str, stop: &AtomicBool, tell: impl Fn(Step)) -> Result<(), Failure> {
     let host = Host::load(name).map_err(Failure::Place)?;
     place::place(&host, stop, &tell).map_err(Failure::Place)?;
     tell(Step::Connecting);
-    let again = Paths::for_host(&host).and_then(|paths| paths.stop()).and_then(|()| Destination::connect(&host).map(drop));
+    let _ = host.want(true);
+    let again = Paths::for_host(&host).and_then(|paths| paths.stop()).and_then(|()| Destination::press(&host).map(drop));
     again.map_err(|e| Failure::Connect(e.to_string()))
 }
 
@@ -260,21 +276,89 @@ pub fn reached_by(name: &str) -> Option<(String, Option<u16>)> {
 }
 
 pub fn computers() -> Result<Vec<Computer>, String> {
-    let mut computers = profile::all()?.iter().map(describe).collect::<Result<Vec<_>, _>>()?;
+    let listed = profile::all()?.into_iter().map(|(name, host)| match host {
+        Ok(host) => describe(&host),
+        // It waits for a person, who has it written anew or removes it.
+        Err(why) => Ok(Computer { address: name.clone(), route: name.clone(), name, port: None, state: "offline".into(), detail: format!("{UNREAD}: {why}"), version: None }),
+    });
+    let mut computers = listed.collect::<Result<Vec<_>, _>>()?;
     computers.extend(incoming::list().map_err(|e| e.to_string())?);
     Ok(computers)
 }
 
-/// Begins the links anew that another login of this Mac left behind, or that
-/// another Moonship began, as the one before an update, each on a thread of
-/// its own, as the App starts.
+/// Begins every link that is wanted and that nobody holds, as a window
+/// starts, each on a thread of its own; and anew those that another login of
+/// this Mac left behind, or that another Moonship began, as the one before an
+/// update.
 pub fn renew() {
-    for host in profile::all().unwrap_or_default() {
+    for host in profile::all().unwrap_or_default().into_iter().filter_map(|(_, host)| host.ok()) {
         let _ = std::thread::Builder::new().name("link-again".into()).spawn(move || {
             if let Err(e) = Destination::renew(&host) {
                 eprintln!("moonship: the link to {} is not there again yet: {e}", host.name);
             }
         });
+    }
+}
+
+/// How often one link is begun whose process ends at once, as where there is
+/// no memory for one: the last time, and how many times in a row.
+static BEGUN: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Mutex::default);
+
+/// Whether a link that nobody holds is begun again now.
+fn due(name: &str, now: Instant) -> bool {
+    let mut begun = BEGUN.lock().unwrap_or_else(PoisonError::into_inner);
+    let (at, times) = begun.get(name).copied().unwrap_or((now, 0));
+    let pause = Duration::from_secs(2 << times.min(5));
+    let since = now.duration_since(at);
+    if times > 0 && since < pause {
+        return false;
+    }
+    // One that held for a while begins to count anew.
+    let times = if since > 2 * pause { 1 } else { times + 1 };
+    begun.insert(name.to_owned(), (now, times));
+    true
+}
+
+#[test]
+fn a_link_whose_process_ends_right_away_is_begun_ever_more_slowly_and_at_once_after_one_that_held() {
+    let first = Instant::now();
+    let due = |second| due("ends-right-away", first + Duration::from_secs(second));
+    let begun: Vec<u64> = (0..200).filter(|second| due(*second)).collect();
+    assert_eq!(begun, [0, 4, 12, 28, 60, 124, 188]);
+    // The last one held for more than two minutes.
+    assert!(due(317) && !due(320) && due(321));
+}
+
+/// The computers as a running window shows them, asked every second. A link
+/// that is wanted and that nobody holds is begun here: its process was
+/// killed, or ended with what macOS ended it with. To the window it is one
+/// that connects, and its rows stay. One whose computer showed another key
+/// waits for a person, or for another network, where another computer can
+/// have had that address.
+pub fn tended() -> Result<Vec<Computer>, String> {
+    static NETWORK: LazyLock<Option<Mutex<crate::sys::Network>>> = LazyLock::new(|| crate::sys::Network::new().ok().map(Mutex::new));
+    let mut computers = computers()?;
+    let moved = NETWORK.as_ref().is_some_and(|network| network.lock().unwrap_or_else(PoisonError::into_inner).changed());
+    for computer in computers.iter_mut().filter(|computer| computer.state == "offline") {
+        let Some((host, paths)) = Host::load(&computer.name).ok().and_then(|host| Some((host.clone(), Paths::for_host(&host).ok()?))) else { continue };
+        if !paths.dropped().is_some_and(|why| why != Why::Another || moved) {
+            continue;
+        }
+        if due(&host.name, Instant::now()) && !crate::login::ended() {
+            paths.settle();
+            if let Err(e) = Destination::begin(&host) {
+                eprintln!("moonship: the link to {} could not be begun: {e}", host.name);
+            }
+        }
+        (computer.state, computer.detail) = ("connecting".to_owned(), String::new());
+    }
+    Ok(computers)
+}
+
+/// A person goes to a computer that is on its way back: it is tried now.
+pub fn hurry(name: &str) {
+    if let Some(paths) = Host::load(name).ok().and_then(|host| Paths::for_host(&host).ok()) {
+        paths.hurry();
     }
 }
 
@@ -313,18 +397,24 @@ pub fn change(op: &str, name: &str, route: &str) -> Result<(), String> {
         let (address, options) = fields.split_first().ok_or("Enter the SSH address")?;
         return save(op, name, address, options);
     }
-    let host = Host::load(name)?;
+    let host = if op == "remove" { Host::saved(name) } else { Host::load(name) }?;
     let paths = Paths::for_host(&host).map_err(|e| e.to_string())?;
     if op == "remove" {
+        // No window begins it meanwhile.
+        let _ = host.want(false);
         paths.forget().map_err(|e| e.to_string())?;
         return host.remove();
     }
+    // What the person wants is kept first: whatever begins or ends the link
+    // from here on goes by it.
+    let kept = host.want(op != "disconnect");
     if matches!(op, "reconnect" | "disconnect") {
         paths.stop().map_err(|e| e.to_string())?;
     }
-    if op != "disconnect" {
-        Destination::connect(&host).map_err(|e| e.to_string())?;
+    if op == "disconnect" {
+        return kept.map_err(|e| format!("it is connected again by itself, as that could not be kept: {e}"));
     }
+    Destination::press(&host).map_err(|e| e.to_string())?;
     if op == "open" {
         use std::process::{Command, Stdio};
         let mut child = Command::new(crate::beside::own().map_err(|e| e.to_string())?)
@@ -344,13 +434,21 @@ pub fn change(op: &str, name: &str, route: &str) -> Result<(), String> {
 
 fn save(op: &str, name: &str, address: &str, options: &[&str]) -> Result<(), String> {
     let replacement = Host::parse(name, address, options)?;
-    if op == "set" {
-        let old = Host::load(name)?;
-        Paths::for_host(&old)
-            .and_then(|p| p.stop())
-            .map_err(|e| e.to_string())?;
+    if op == "add" {
+        return replacement.save(false);
     }
-    replacement.save(op == "set")
+    let paths = Paths::for_host(&Host::saved(name)?).map_err(|e| e.to_string())?;
+    paths.settle();
+    // The new way first: a link that is begun from here on has it.
+    replacement.save(true)?;
+    paths.leave_way().map_err(|e| e.to_string())
+}
+
+/// Why a computer did not answer, for a shell, where nothing else says that
+/// Moonship goes on trying.
+fn goes_on(why: String, name: &str) -> String {
+    let tries = Host::load(name).ok().and_then(|host| Paths::for_host(&host).ok()).is_some_and(|paths| paths.wanted() && paths.dropped().is_none());
+    if tries { format!("{why}\nMoonship tries again by itself. To stop it: moonship bridge disconnect {name}") } else { why }
 }
 
 pub fn run(args: &[&str]) -> Result<(), String> {
@@ -393,8 +491,9 @@ pub fn run(args: &[&str]) -> Result<(), String> {
             Ok(())
         }
         ["serve"] => worker::serve().map_err(|e| e.to_string()),
-        ["supervise", name] => worker::supervise(&Host::load(name)?, false).map_err(|e| e.to_string()),
-        ["supervise", name, "again"] => worker::supervise(&Host::load(name)?, true).map_err(|e| e.to_string()),
+        ["supervise", name] => worker::supervise(&Host::load(name)?, Begun::Asked).map_err(|e| e.to_string()),
+        ["supervise", name, "again"] => worker::supervise(&Host::load(name)?, Begun::Again).map_err(|e| e.to_string()),
+        ["supervise", name, "wanted"] => worker::supervise(&Host::load(name)?, Begun::Wanted).map_err(|e| e.to_string()),
         ["supervise", name, "over"] => worker::take_over(&Host::load(name)?).map_err(|e| e.to_string()),
         [op @ ("bench" | "ping"), name, tail @ ..] => {
             let count = match tail {
@@ -439,7 +538,8 @@ pub fn run(args: &[&str]) -> Result<(), String> {
                     eprintln!();
                 }
                 match failure {
-                    Failure::Place(why) | Failure::Connect(why) => why,
+                    Failure::Place(why) => why,
+                    Failure::Connect(why) => format!("Moonship is on {name} now, and it does not answer yet. {}", goes_on(why, name)),
                 }
             })?;
             run(&["status", name])
@@ -448,7 +548,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
             change(op, name, "").map_err(|why| match absent(&why, name) {
                 Some(Ok(())) => format!("Moonship is not on {name} yet. Put it there with: moonship bridge install {name}"),
                 Some(Err(why)) => why,
-                None => why,
+                None => goes_on(why, name),
             })?;
             if *op == "remove" || name.starts_with('@') {
                 return Ok(());

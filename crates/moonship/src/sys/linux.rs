@@ -113,6 +113,50 @@ pub fn peer_pid(fd: RawFd) -> Option<u32> {
     (ok == 0 && len == 12 && cred[1] == uid() && cred[0] > 1).then_some(cred[0])
 }
 
+/// Hears when the ways out of this computer change, as one that comes to a
+/// network or wakes in another: its descriptor can be read then.
+#[derive(Debug)]
+pub struct Network(File);
+
+impl Network {
+    pub fn new() -> io::Result<Self> {
+        const AF_NETLINK: u16 = 16;
+        const SOCK_RAW: c_int = 3;
+        const ROUTE: c_int = 0;
+        // Of the ways alone (RTMGRP_IPV4_ROUTE, RTMGRP_IPV6_ROUTE): of links
+        // and addresses it tells the same again every few minutes.
+        const WAYS: u32 = 0x40 | 0x400;
+        // SAFETY: socket returns a fresh descriptor or -1.
+        let file = File::from(owned(unsafe { socket(AF_NETLINK.into(), SOCK_RAW | CLOEXEC | O_NONBLOCK, ROUTE) })?);
+        // struct sockaddr_nl { u16 family; u16 pad; u32 pid; u32 groups; }
+        let address = [u32::from_ne_bytes(if cfg!(target_endian = "little") { [16, 0, 0, 0] } else { [0, 16, 0, 0] }), 0, WAYS];
+        // SAFETY: a whole sockaddr_nl, which the kernel copies.
+        check(unsafe { bind(file.as_raw_fd(), address.as_ptr().cast(), size_of_val(&address) as c_uint) })?;
+        Ok(Self(file))
+    }
+
+    /// Whether it changed since this was last asked. Waits for nothing.
+    pub fn changed(&self) -> bool {
+        // What is not read whole is let go: only that there was something is
+        // wanted, and more than was held is an error, and says so too.
+        let mut told = [0; 512];
+        let mut changed = false;
+        loop {
+            match (&self.0).read(&mut told) {
+                Ok(1..) => changed = true,
+                Err(e) if e.kind() != io::ErrorKind::WouldBlock && !changed => changed = true,
+                _ => return changed,
+            }
+        }
+    }
+}
+
+impl AsRawFd for Network {
+    fn as_raw_fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+}
+
 /// No login of a person's is told from another here: a program keeps its
 /// account and its keys when its person logs out.
 pub fn login() -> Option<(u32, bool)> {

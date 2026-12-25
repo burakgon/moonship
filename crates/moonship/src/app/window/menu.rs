@@ -1198,6 +1198,9 @@ impl Viewer {
                     menu.rule();
                 }
                 self.quiet_item(&mut menu, &name);
+                if self.fleet.away(&name) {
+                    menu.add(crate::app::computers::TRY_AGAIN, Offer::Connect(name.clone(), true));
+                }
                 if let Some(connected) = connected {
                     menu.add(if connected { "Disconnect" } else { "Connect" }, Offer::Connect(name.clone(), !connected));
                     menu.rule();

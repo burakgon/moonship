@@ -416,6 +416,8 @@ pub fn plain(reason: &str, address: &str) -> String {
         format!("Moonship is not installed on {host}. Install it there, then try again.")
     } else if has(&["incompatible bridge"]) {
         format!("The Moonship on {host} could not answer. Update it, then try again.")
+    } else if reason.starts_with(bridge::UNREAD) {
+        "How to reach it cannot be read any more. Choose Edit… to write it again.".into()
     } else if has(&["missing or invalid bridge"]) {
         "It is no longer saved. Add it again.".into()
     } else {

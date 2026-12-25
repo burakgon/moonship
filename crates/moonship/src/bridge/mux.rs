@@ -1248,7 +1248,10 @@ impl Link<'_> {
                 } else if fd == self.writer.as_raw_fd() {
                     continue;
                 } else if fd == self.stop {
-                    return self.leave();
+                    // Asked to try now, it is there already.
+                    if self.local.is_none_or(Local::stops) {
+                        return self.leave();
+                    }
                 } else if self.local.is_some_and(|l| l.clients.as_raw_fd() == fd) {
                     self.accept()?;
                 } else if self.asks.contains_key(&fd) {

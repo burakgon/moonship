@@ -1,7 +1,10 @@
 //! A single detached process owns each live SSH connection. The SSH
 //! process never inherits the Terminal, its input or a local Core socket.
 //! The lock is authoritative even if the App or worker died abruptly.
-use super::{mux, profile::Host};
+//! A link that a person wants goes on for as long as they do: its process
+//! tries again whatever failed, and one that is gone is begun anew by any
+//! window (`super::tended`).
+use super::{mux, pace::{Pace, Why}, profile::Host};
 use crate::{cli, runtime::Runtime, sys, update::Version};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -124,7 +127,20 @@ pub fn serve() -> io::Result<()> {
 #[derive(Clone, Debug)]
 pub struct Paths {
     base: PathBuf,
+    host: Host,
     pin: PathBuf,
+}
+
+/// What another process of Moonship's says to the one that holds a link.
+const STOP: &[u8] = b"stop";
+/// A person asks for it: it is tried now, whenever it would be.
+const NOW: &[u8] = b"now";
+
+/// Whether such a word asks it to stop: any but the other, as an earlier
+/// Moonship knew none.
+fn stops(link: &UnixDatagram) -> bool {
+    let mut word = [0; 8];
+    !matches!(link.recv(&mut word), Ok(n) if word[..n] == *NOW)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -169,8 +185,36 @@ impl Paths {
         let base = runtime.dir.join(format!("b{digest}"));
         Ok(Self {
             base,
+            host: h.clone(),
             pin: h.pin().map_err(io::Error::other)?,
         })
+    }
+    /// Whether the person wants this computer connected: from Connect until
+    /// Disconnect. An earlier Moonship kept no word of it. There it is one
+    /// that was connected once, unless what is left of its link says that the
+    /// person ended it.
+    pub fn wanted(&self) -> bool {
+        self.host.wanted().unwrap_or_else(|| self.pin.exists() && self.state().trim() != "offline")
+    }
+    /// Whether one that failed for this is tried again: `ever` where it was
+    /// there before, or is begun again.
+    fn goes_on(&self, why: Why, ever: bool) -> bool {
+        why != Why::Another && (ever || self.wanted())
+    }
+    /// Keeps what an earlier Moonship left to be read from the link: that
+    /// goes as the next one begins, and as the computer starts again.
+    pub(super) fn settle(&self) {
+        if self.host.wanted().is_none() && self.pin.exists() {
+            let _ = self.host.want(self.wanted());
+        }
+    }
+    /// Why nobody holds the link though it is wanted: none where somebody
+    /// does, or nobody wants it.
+    pub(super) fn dropped(&self) -> Option<Why> {
+        match self.status() {
+            Status::Offline(reason) if self.wanted() && !self.running().unwrap_or(true) => Some(Why::read(&reason)),
+            _ => None,
+        }
     }
     fn file(&self, extension: &str) -> PathBuf {
         self.base.with_extension(extension)
@@ -281,7 +325,7 @@ impl Paths {
         let tx = UnixDatagram::unbound()?;
         tx.set_nonblocking(true)?;
         while self.running()? {
-            let _ = tx.send_to(b"stop", self.file("stop"));
+            let _ = tx.send_to(STOP, self.file("stop"));
             if Instant::now() >= until {
                 return Err(io::Error::other("bridge did not stop"));
             }
@@ -292,6 +336,24 @@ impl Paths {
             self.publish("offline")?;
         }
         Ok(())
+    }
+    /// Ends the link over the way it goes by now. The next one, which begins
+    /// by itself where it is wanted, goes by the way that is saved, and what
+    /// was wrong with the one before is no more to be told of it.
+    pub(super) fn leave_way(&self) -> io::Result<()> {
+        self.stop()?;
+        if self.file("status").exists() { self.publish("offline") } else { Ok(()) }
+    }
+    /// Has the next try made now. One that another version holds knows no
+    /// such word, and would stop.
+    pub fn hurry(&self) {
+        if self.holder() == Some(Version::current()) {
+            let _ = UnixDatagram::unbound().and_then(|tx| tx.set_nonblocking(true).and_then(|()| tx.send_to(NOW, self.file("stop"))));
+        }
+    }
+    /// When its state was last written down.
+    fn told_at(&self) -> Option<std::time::SystemTime> {
+        fs::metadata(self.file("status")).ok()?.modified().ok()
     }
     /// Which Moonship answered there last, as it said itself on the way.
     pub(super) fn version(&self) -> Option<Version> {
@@ -335,6 +397,10 @@ impl Local<'_> {
             latency.as_secs_f64() * 1000.
         ));
     }
+    /// Whether what came for the link asks it to stop.
+    pub fn stops(&self) -> bool {
+        stops(self.stop)
+    }
 }
 impl Drop for Local<'_> {
     fn drop(&mut self) {
@@ -375,19 +441,31 @@ pub struct Destination {
 }
 
 impl Destination {
-    /// Begins the link of a computer anew in this login of the Mac, where
-    /// another login left it behind, and by this Moonship, where another
+    /// Begins the link of a computer as a window starts, where the person
+    /// wants it and nobody holds it; anew in this login of the Mac, where
+    /// another login left it behind; and by this Moonship, where another
     /// began it. Nothing runs in one: what a person has there runs on that
     /// computer, and goes on.
     pub(super) fn renew(host: &Host) -> io::Result<()> {
         let paths = Paths::for_host(host)?;
+        paths.settle();
         if paths.left_behind() {
             Self::connect(host)?;
         } else if paths.of_another_version() {
+            // It runs, so somebody connected it, whichever Moonship heard so.
+            let _ = host.want(true);
             // It does all of it itself: the App may be quit meanwhile.
             Self::supervisor(host, Some("over"))?.wait()?;
+        } else if paths.dropped().is_some_and(|why| why != Why::Another) {
+            Self::begin(host)?;
         }
         Ok(())
+    }
+    /// Begins a link that nobody holds, for nobody who waits for it. Of two
+    /// that are begun at once, as by two windows, one goes on.
+    pub(super) fn begin(host: &Host) -> io::Result<()> {
+        let mut child = Self::supervisor(host, Some("wanted"))?;
+        std::thread::Builder::new().name("link".into()).spawn(move || drop(child.wait())).map(drop)
     }
     fn supervisor(host: &Host, how: Option<&str>) -> io::Result<Child> {
         let mut command = Command::new(crate::beside::own()?);
@@ -424,16 +502,28 @@ impl Destination {
             Status::Offline(_) => "offline",
         }
     }
+    /// For a command: one that is on its way back is waited for.
     pub fn connect(host: &Host) -> io::Result<Self> {
+        Self::reach(host, false)
+    }
+    /// For a person who asks for the computer: one that waits for its next
+    /// try is tried now, and where that fails they hear why at once.
+    pub fn press(host: &Host) -> io::Result<Self> {
+        Self::reach(host, true)
+    }
+    fn reach(host: &Host, pressed: bool) -> io::Result<Self> {
         let paths = Paths::for_host(host)?;
         let again = paths.left_behind();
         if again {
             paths.stop()?;
         }
-        let mut child = None;
+        let (mut child, told) = (None, paths.told_at());
         if !paths.running()? {
             child = Some(Self::supervisor(host, again.then_some("again"))?);
+        } else if pressed {
+            paths.hurry();
         }
+        let begun = child.is_some();
         let started = Instant::now();
         loop {
             let state = paths.status();
@@ -457,7 +547,10 @@ impl Destination {
             {
                 child = None;
             }
-            if started.elapsed() > DIAL + Duration::from_secs(1)
+            // One that is wanted tries again by itself from here on.
+            let failed = matches!(state, Status::Retrying(_)) && (begun || pressed && paths.told_at() != told);
+            if failed
+                || started.elapsed() > DIAL + Duration::from_secs(1)
                 || (child.is_none()
                     && matches!(state, Status::Offline(_))
                     && started.elapsed() > Duration::from_millis(65))
@@ -646,30 +739,23 @@ fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>) -> io::Result<O
         let mut reader = File::from(OwnedFd::from(ssh.child.stdout.take().unwrap()));
         let writer = File::from(OwnedFd::from(ssh.child.stdin.take().unwrap()));
         let events = sys::Kqueue::new()?;
-        let stop = stop.map(AsRawFd::as_raw_fd);
-        for fd in std::iter::once(reader.as_raw_fd()).chain(stop) {
+        for fd in std::iter::once(reader.as_raw_fd()).chain(stop.map(AsRawFd::as_raw_fd)) {
             events.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         }
         let mut hello = [0; HELLO];
         let (mut got, mut before) = (0, 0);
-        let mut ready = [sys::Kevent {
-            ident: 0,
-            filter: 0,
-            flags: 0,
-            fflags: 0,
-            data: 0,
-            udata: 0,
-        }; 4];
+        let mut ready = [EVENT; 4];
         let until = Instant::now() + DIAL;
         while got < HELLO {
             if Instant::now() >= until {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "SSH handshake timed out"));
             }
             let n = events.wait(&mut ready, Some(until.saturating_duration_since(Instant::now())))?;
-            if ready[..n].iter().any(|e| stop.is_some_and(|fd| e.ident == fd as usize)) {
+            // Asked to try now, it does.
+            if stop.is_some_and(|stop| ready[..n].iter().any(|e| e.ident == stop.as_raw_fd() as usize) && stops(stop)) {
                 return Ok(None);
             }
-            if n == 0 {
+            if !ready[..n].iter().any(|e| e.ident == reader.as_raw_fd() as usize) {
                 continue;
             }
             let read = reader.read(&mut hello[got..])?;
@@ -697,7 +783,7 @@ fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>) -> io::Result<O
 
 /// Carries what goes over a connection for as long as it lasts: true where
 /// the person stopped it.
-fn carry(answered: Answered, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> io::Result<bool> {
+fn carry(answered: Answered, paths: &Paths, stop: &UnixDatagram) -> io::Result<bool> {
     let Answered { ssh, reader, writer, epoch } = answered;
     let result = (|| {
         let socket = paths.socket(&epoch);
@@ -711,7 +797,6 @@ fn carry(answered: Answered, paths: &Paths, stop: &UnixDatagram, ever: &mut bool
             epoch,
         };
         paths.publish(&format!("online {}", local.epoch))?;
-        *ever = true;
         mux::run(reader, writer, mux::Side::Client(&local))
     })();
     ssh.over(result)
@@ -721,13 +806,26 @@ fn carry(answered: Answered, paths: &Paths, stop: &UnixDatagram, ever: &mut bool
 /// ssh would fail for ever. The next window begins it anew.
 const LOGIN_ENDED: &str = "the login it was connected in has ended";
 
-/// Keeps the link to `host` until it is stopped. One begun `again`, after
-/// another login's, was there before: it goes on trying where the first try
-/// fails, as right after a log-in no network may be there yet.
-pub fn supervise(host: &Host, again: bool) -> io::Result<()> {
+/// For whom a link is begun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Begun {
+    /// Somebody waits for it: where the first try fails they hear why, and
+    /// it ends, unless a person wants that computer connected.
+    Asked,
+    /// It was there before, as in a login that has ended: it goes on trying
+    /// where the first try fails, as right after a log-in no network may be
+    /// there yet.
+    Again,
+    /// A person wants it, and nobody held it.
+    Wanted,
+}
+
+/// Keeps the link to `host` until it is stopped.
+pub fn supervise(host: &Host, begun: Begun) -> io::Result<()> {
     let paths = Paths::for_host(host)?;
     let Some(lock) = paths.claim()? else { return Ok(()) };
-    hold(host, &paths, lock, again, None)
+    paths.settle();
+    hold(&paths, lock, begun, None)
 }
 
 /// Takes the place of a link that another Moonship began, as the one before
@@ -758,22 +856,49 @@ pub fn take_over(host: &Host) -> io::Result<()> {
     paths.stop()?;
     let Some(lock) = paths.claim()? else { return Ok(()) };
     drop(turn);
-    hold(host, &paths, lock, true, answered)
+    hold(&paths, lock, Begun::Again, answered)
 }
 
 /// Goes on with the link whose `lock` this process has, over the connection
-/// the other computer has `answered` on, if there is one.
-fn hold(host: &Host, paths: &Paths, lock: File, again: bool, mut answered: Option<Answered>) -> io::Result<()> {
+/// the other computer has `answered` on, if there is one: until the person
+/// stops it, or another computer than theirs answers.
+fn hold(paths: &Paths, lock: File, begun: Begun, mut answered: Option<Answered>) -> io::Result<()> {
     let stop_path = paths.file("stop");
     let _ = fs::remove_file(&stop_path);
     paths.publish("connecting")?;
     let stop = UnixDatagram::bind(&stop_path)?;
-    let mut ever = again;
-    let mut delay = Duration::from_millis(100);
+    // From here on whoever stops it finds it. One that was disconnected in the
+    // moment before knows it by the person's word alone.
+    if begun == Begun::Wanted && !paths.wanted() {
+        return paths.publish("offline");
+    }
+    let mut ever = begun != Begun::Asked;
+    let mut rest = Rest::new(&stop)?;
+    let mut pace = Pace::new(Instant::now());
     loop {
-        let start = Instant::now();
-        let result = match answered.take().map_or_else(|| dial(host, paths, Some(&stop)), |answered| Ok(Some(answered))) {
-            Ok(Some(answered)) => carry(answered, paths, &stop, &mut ever),
+        rest.look();
+        let result = match answered.take() {
+            Some(answered) => Ok(Some(answered)),
+            // Its address may be another since the last try, and a computer
+            // that left the list is held by nobody.
+            None => {
+                let host = paths.host.now().map_err(|why| {
+                    let _ = paths.publish(&format!("offline {why}"));
+                    io::Error::other(why)
+                })?;
+                dial(&host, paths, Some(&stop))
+            }
+        };
+        let result = match result {
+            Ok(Some(answered)) => {
+                let there = Instant::now();
+                ever = true;
+                let result = carry(answered, paths, &stop);
+                if there.elapsed() > Duration::from_secs(10) {
+                    pace.anew(Instant::now());
+                }
+                result
+            }
             Ok(None) => Ok(true),
             Err(e) => Err(e),
         };
@@ -781,32 +906,96 @@ fn hold(host: &Host, paths: &Paths, lock: File, again: bool, mut answered: Optio
             paths.publish(&format!("offline {LOGIN_ENDED}"))?;
             return Err(io::Error::other(LOGIN_ENDED));
         }
-        let reason = match result {
+        let (reason, why) = match result {
             Ok(true) => break,
-            Err(e) if !ever || e.kind() == io::ErrorKind::PermissionDenied => {
-                paths.publish(&format!("offline {e}"))?;
-                return Err(e);
+            Err(e) => {
+                let why = Why::read(&e.to_string());
+                if !paths.goes_on(why, ever) {
+                    paths.publish(&format!("offline {e}"))?;
+                    return Err(e);
+                }
+                (format!("retrying {e}"), why)
             }
-            Err(e) => format!("retrying {e}"),
-            Ok(false) => "retrying".into(),
+            Ok(false) => ("retrying".to_owned(), Why::Away),
         };
-        if start.elapsed() > Duration::from_secs(10) {
-            delay = Duration::from_millis(100);
-        }
-        paths.publish(&reason)?;
+        // A disk that is full keeps no word of it, and ends no link.
+        let _ = paths.publish(&reason);
         let mut jitter = [0u8; 1];
         let _ = sys::random(&mut jitter);
-        stop.set_read_timeout(Some(delay + delay * u32::from(jitter[0]) / 1024))?;
-        if stop.recv(&mut [0; 8]).is_ok() {
-            break;
+        let delay = pace.after(why, Instant::now());
+        match rest.wait(delay + delay * u32::from(jitter[0]) / 1024, &mut pace)? {
+            Woken::Stopped => break,
+            // They see that something comes of it.
+            Woken::Asked => drop(paths.publish("connecting")),
+            Woken::InTime => {}
         }
-        delay = (delay * 2).min(Duration::from_secs(5));
     }
     paths.publish("offline")?;
     drop(lock);
     drop(stop);
     Ok(())
 }
+
+/// What ends the wait for the next try.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Woken {
+    Stopped,
+    /// A person asked for it.
+    Asked,
+    InTime,
+}
+
+/// The wait between two tries: a network that changed and a computer that
+/// slept cut it short.
+struct Rest<'a> {
+    stop: &'a UnixDatagram,
+    network: Option<sys::Network>,
+    events: sys::Kqueue,
+}
+
+impl<'a> Rest<'a> {
+    fn new(stop: &'a UnixDatagram) -> io::Result<Self> {
+        // Without it the next try comes in its time.
+        let network = sys::Network::new().ok();
+        let events = sys::Kqueue::new()?;
+        for fd in std::iter::once(stop.as_raw_fd()).chain(network.as_ref().map(AsRawFd::as_raw_fd)) {
+            events.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
+        }
+        Ok(Self { stop, network, events })
+    }
+
+    /// Whether the network changed since this was last asked, as before each
+    /// try: what a try met holds no more once it changed on the way.
+    fn look(&self) -> bool {
+        self.network.as_ref().is_some_and(sys::Network::changed)
+    }
+
+    fn wait(&mut self, delay: Duration, pace: &mut Pace) -> io::Result<Woken> {
+        // No clock that counts a wait goes on while the computer sleeps; the
+        // one on the wall does.
+        const LOOKS: Duration = Duration::from_secs(5);
+        const SLEPT: Duration = Duration::from_secs(10);
+        // A network that comes tells of it a few times.
+        const SETTLES: Duration = Duration::from_millis(300);
+        let mut until = Instant::now() + delay;
+        let mut slept = false;
+        loop {
+            let (now, wall) = (Instant::now(), std::time::SystemTime::now());
+            if (self.look() || slept) && pace.hurries(now) {
+                until = until.min(now + SETTLES);
+            }
+            let Some(left) = until.checked_duration_since(now).filter(|left| !left.is_zero()) else { return Ok(Woken::InTime) };
+            let mut ready = [EVENT; 2];
+            let n = self.events.wait(&mut ready, Some(left.min(LOOKS)))?;
+            if ready[..n].iter().any(|e| e.ident == self.stop.as_raw_fd() as usize) {
+                return Ok(if stops(self.stop) { Woken::Stopped } else { Woken::Asked });
+            }
+            slept = wall.elapsed().unwrap_or_default().saturating_sub(now.elapsed()) > SLEPT;
+        }
+    }
+}
+
+const EVENT: sys::Kevent = sys::Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 };
 
 #[cfg(test)]
 mod tests {

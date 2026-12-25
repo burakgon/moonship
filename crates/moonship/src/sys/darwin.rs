@@ -1,5 +1,6 @@
 //! Darwin process metadata, socket credentials and event delivery.
 use super::*;
+use std::io::Read;
 
 #[repr(C)]
 struct Timespec {
@@ -41,6 +42,8 @@ unsafe extern "C" {
     fn proc_pid_rusage(pid: c_int, flavor: c_int, usage: *mut c_void) -> c_int;
     /// CommonCrypto's, in libSystem.
     fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
+    fn notify_register_file_descriptor(name: *const c_char, fd: *mut c_int, flags: c_int, token: *mut c_int) -> u32;
+    fn notify_cancel(token: c_int) -> u32;
 }
 
 /// `PROC_PIDTBSDINFO`: a process's `struct proc_bsdinfo`.
@@ -440,6 +443,56 @@ impl Kqueue {
     }
 }
 
+/// Hears when the ways out of this computer change, as one that comes to a
+/// network or wakes in another: its descriptor can be read then.
+#[derive(Debug)]
+pub struct Network {
+    /// The system's, which closes it with the token.
+    told: std::mem::ManuallyDrop<File>,
+    token: c_int,
+}
+
+impl Network {
+    pub fn new() -> io::Result<Self> {
+        // `kNotifySCNetworkChange`, from `<notify_keys.h>`.
+        Self::on(c"com.apple.system.config.network_change")
+    }
+
+    fn on(name: &CStr) -> io::Result<Self> {
+        let (mut fd, mut token) = (-1, 0);
+        // SAFETY: a name that ends, and room for the two numbers it writes.
+        let status = unsafe { notify_register_file_descriptor(name.as_ptr(), &mut fd, 0, &mut token) };
+        if status != 0 || fd < 0 {
+            return Err(io::Error::other(format!("the system tells of no network: {status}")));
+        }
+        // SAFETY: the descriptor is open for as long as the token holds, and
+        // is never closed from here.
+        let network = Self { told: std::mem::ManuallyDrop::new(unsafe { File::from_raw_fd(fd) }), token };
+        set_nonblocking(fd)?;
+        set_cloexec(fd, true)?;
+        Ok(network)
+    }
+
+    /// Whether it changed since this was last asked. Waits for nothing.
+    pub fn changed(&self) -> bool {
+        let mut told = [0; 64];
+        std::iter::from_fn(|| (&*self.told).read(&mut told).ok().filter(|n| *n > 0)).count() > 0
+    }
+}
+
+impl AsRawFd for Network {
+    fn as_raw_fd(&self) -> RawFd {
+        self.told.as_raw_fd()
+    }
+}
+
+impl Drop for Network {
+    fn drop(&mut self) {
+        // SAFETY: the token is this one's own, and given back once.
+        unsafe { notify_cancel(self.token) };
+    }
+}
+
 /// PID of the process that connected this local stream, or that holds the
 /// datagram socket it is connected to (sys/un.h).
 pub fn peer_pid(fd: RawFd) -> Option<u32> {
@@ -676,4 +729,20 @@ pub fn copies_cheaply(path: &std::path::Path) -> bool {
     // SAFETY: statfs filled it.
     let buf = unsafe { buf.assume_init() };
     buf.typename.starts_with(b"apfs\0")
+}
+
+#[test]
+fn a_change_that_the_system_posts_is_heard_once_and_never_waited_for() {
+    // A name of the test's own: the network's is the whole computer's.
+    let name = std::ffi::CString::new(format!("com.bgnresearch.moonship.test.{}", std::process::id())).unwrap();
+    let network = Network::on(&name).unwrap();
+    assert!(!network.changed());
+    let events = Kqueue::new().unwrap();
+    events.change(network.as_raw_fd() as usize, EVFILT_READ, EV_ADD, 0).unwrap();
+    let post = || assert!(std::process::Command::new("/usr/bin/notifyutil").args(["-p", name.to_str().unwrap()]).status().unwrap().success());
+    (0..2).for_each(|_| post());
+    let mut ready = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }];
+    assert_eq!(events.wait(&mut ready, Some(Duration::from_secs(5))).unwrap(), 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(network.changed() && !network.changed());
 }

@@ -51,6 +51,8 @@ mod keeper_ended;
 mod keys;
 #[path = "links.rs"]
 mod links;
+#[path = "wanted.rs"]
+mod wanted;
 #[path = "mcp_servers.rs"]
 mod mcp_servers;
 #[path = "same_place.rs"]

@@ -1,10 +1,14 @@
 //! Profiles are data, never shell commands. Network addresses stay
 //! separate from names so two routes can lead to the same machine.
+//! What a person last asked of a computer, to be connected or not, stands in
+//! a file of its own beside its profile, whose name begins with a dot: a
+//! Moonship of before it reads the folder as ever.
 use std::fs;
 use std::io::{self, Write};
 use std::net::Ipv6Addr;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Debug, Clone)]
 pub struct Host {
@@ -121,6 +125,11 @@ impl Host {
             .mode(0o700)
             .create(&dir)
             .map_err(|e| e.to_string())?;
+        if !replace && path.symlink_metadata().is_err() {
+            // Nobody asked for this one yet, whatever was asked of one that an
+            // earlier Moonship removed.
+            let _ = fs::remove_file(self.word()?);
+        }
         let temp = dir.join(format!(".new-{}-{}", self.name, std::process::id()));
         let file = fs::OpenOptions::new()
             .write(true)
@@ -150,6 +159,15 @@ impl Host {
     pub fn load(name: &str) -> Result<Self, String> {
         Self::read(name, &path(name)?)
     }
+    /// The same computer as it is saved now.
+    pub fn now(&self) -> Result<Self, String> {
+        Self::load(&self.name)
+    }
+    /// One that is saved, by its name alone where its profile cannot be read:
+    /// enough to end its link, to write its profile anew and to remove it.
+    pub fn saved(name: &str) -> Result<Self, String> {
+        Self::load(name).or_else(|why| if path(name)?.symlink_metadata().is_ok() { Self::parse(name, name, &[]) } else { Err(why) })
+    }
     fn read(name: &str, file: &Path) -> Result<Self, String> {
         if !file.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 4096) {
             return Err(format!("missing or invalid bridge {name}"));
@@ -162,12 +180,47 @@ impl Host {
     pub fn pin(&self) -> Result<PathBuf, String> {
         Ok(directory()?.join(format!(".{}.peer", self.name)))
     }
+    fn word(&self) -> Result<PathBuf, String> {
+        Ok(directory()?.join(format!(".{}.link", self.name)))
+    }
+    /// Whether a person wants this computer connected, as they last said:
+    /// none where nobody was asked, or an earlier Moonship, which kept no word.
+    pub fn wanted(&self) -> Option<bool> {
+        fs::read_to_string(self.word().ok()?).ok().map(|word| word.trim() != DISCONNECTED)
+    }
+    /// Keeps that, over the end of the window, of the login and of the
+    /// computer.
+    pub fn want(&self, wanted: bool) -> io::Result<()> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        if self.wanted() == Some(wanted) {
+            return Ok(());
+        }
+        let word = self.word().map_err(io::Error::other)?;
+        let temp = word.with_file_name(format!(".new-{}-{}-{}", self.name, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+        let kept = writeln!(file, "{}", if wanted { CONNECTED } else { DISCONNECTED }).and_then(|()| file.sync_all()).and_then(|()| fs::rename(&temp, &word));
+        if kept.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        kept
+    }
+    /// The word goes last: a profile without it is an earlier Moonship's.
     pub fn remove(&self) -> Result<(), String> {
-        fs::remove_file(path(&self.name)?).map_err(|e| e.to_string())
+        fs::remove_file(path(&self.name)?).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(self.word()?);
+        Ok(())
     }
 }
 
-pub fn all() -> Result<Vec<Host>, String> {
+/// What the file beside a profile says.
+const CONNECTED: &str = "connected";
+const DISCONNECTED: &str = "disconnected";
+
+/// The saved computers by their names: one whose profile cannot be read, with
+/// why, holds up no other.
+type Saved = (String, Result<Host, String>);
+
+pub fn all() -> Result<Vec<Saved>, String> {
     let entries = match fs::read_dir(directory()?) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -178,22 +231,21 @@ pub fn all() -> Result<Vec<Host>, String> {
 
 fn listed_profiles(
     entries: impl IntoIterator<Item = io::Result<fs::DirEntry>>,
-) -> Result<Vec<Host>, String> {
+) -> Result<Vec<Saved>, String> {
     let mut hosts = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
         if let Some(name) = name.to_str().filter(|n| valid(n)) {
             let file = entry.path();
-            match Host::read(name, &file) {
-                Ok(host) => hosts.push(host),
-                // Another window may have removed this profile after read_dir.
-                Err(_) if file.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => {}
-                Err(error) => return Err(error),
+            let host = Host::read(name, &file);
+            // Another window may have removed this profile after read_dir.
+            if host.is_ok() || !file.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                hosts.push((name.to_owned(), host));
             }
         }
     }
-    hosts.sort_by(|a, b| a.name.cmp(&b.name));
+    hosts.sort_by(|(a, _), (b, _)| a.cmp(b));
     Ok(hosts)
 }
 
@@ -211,21 +263,23 @@ fn deleting_a_computer_during_a_refresh_keeps_the_remaining_profiles() {
     fs::remove_dir_all(&dir).unwrap();
     let remaining = remaining.unwrap();
     assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0].name, "build");
+    assert!(remaining[0].0 == "build" && remaining[0].1.is_ok());
 }
 
 #[test]
-fn a_refresh_still_reports_invalid_profiles_and_dangling_links() {
+fn a_refresh_reports_invalid_profiles_and_dangling_links_and_still_has_the_others() {
     let dir = std::env::temp_dir().join(format!("moonship-bad-bridges-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let file = dir.join("studio");
-    let list = || listed_profiles(fs::read_dir(&dir).unwrap());
+    let list = || listed_profiles(fs::read_dir(&dir).unwrap()).unwrap().into_iter().map(|(name, host)| (name, host.is_ok())).collect::<Vec<_>>();
+    let damaged = [("build".to_owned(), true), ("studio".to_owned(), false)];
+    fs::write(dir.join("build"), "ops@build").unwrap();
     fs::write(&file, "").unwrap();
-    assert!(list().is_err());
+    assert_eq!(list(), damaged);
     fs::write(&file, format!("dev@studio{}", " ".repeat(4096))).unwrap();
-    assert!(list().is_err());
+    assert_eq!(list(), damaged);
     fs::remove_file(&file).unwrap();
     std::os::unix::fs::symlink("missing", &file).unwrap();
-    assert!(list().is_err());
+    assert_eq!(list(), damaged);
     fs::remove_dir_all(&dir).unwrap();
 }

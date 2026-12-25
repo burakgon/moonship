@@ -122,6 +122,14 @@ impl Client {
     fn run(&self, args: &[&str]) -> Output {
         self.command(args).output().unwrap()
     }
+    /// Ends its links to other computers: one that is wanted goes on for as
+    /// long as it is, whatever else ends.
+    fn lets_go(&self) {
+        let saved = std::fs::read_dir(self.0.join("config/bridges")).into_iter().flatten().flatten();
+        for name in saved.filter_map(|entry| entry.file_name().into_string().ok()).filter(|name| !name.starts_with('.')) {
+            let _ = self.run(&["bridge", "disconnect", &name]);
+        }
+    }
     fn ok(&self, args: &[&str]) -> String {
         let out = self.run(args);
         assert!(
@@ -159,7 +167,7 @@ fn awake(home: &Client) -> impl Fn() -> Vec<String> + use<> {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        let _ = self.run(&["bridge", "disconnect", "studio"]);
+        self.lets_go();
         // What follows a Terminal's conversation looks for its Moonship for a
         // minute more, and keeps what was not sent then in a home that is
         // gone.

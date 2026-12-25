@@ -206,7 +206,7 @@ struct Scan {
 }
 impl Scan {
     fn read(known: HashMap<String, Connection>, active: String, requested: Option<String>) -> Option<Self> {
-        let (incoming, hosts): (Vec<Computer>, Vec<Computer>) = bridge::computers().ok()?.into_iter().partition(|h| h.name.starts_with('@'));
+        let (incoming, hosts): (Vec<Computer>, Vec<Computer>) = bridge::tended().ok()?.into_iter().partition(|h| h.name.starts_with('@'));
         let mut obsolete = Vec::new();
         for (name, c) in &known {
             let outdated = c.outdated();
@@ -357,6 +357,11 @@ impl Fleet {
         self.hosts.iter().find(|host| host.name == name).map(|host| host.state != "offline")
     }
 
+    /// Whether it is wanted and away: Moonship tries again by itself.
+    pub(super) fn away(&self, name: &str) -> bool {
+        self.hosts.iter().any(|host| host.name == name && host.state == "retrying")
+    }
+
     /// Whether a way to a computer that breaks is renewed by itself: it is
     /// connected, and nobody has that ended just now.
     fn renews(&self, name: &str) -> bool {
@@ -455,7 +460,7 @@ impl Fleet {
                     };
                     bridge::install(&name, &stop, told).map_err(|failure| match failure {
                         bridge::Failure::Place(says) => Trouble::said(says),
-                        bridge::Failure::Connect(reason) => trouble(reason),
+                        bridge::Failure::Connect(reason) => Trouble::said(format!("Moonship is on {name} now and connects to it again by itself. {}", trouble(reason).while_retrying())),
                     })
                 }
             };
@@ -1514,8 +1519,12 @@ impl Viewer {
         if there && !self.awaits_projects(&then) {
             return self.once_there(view, then);
         }
-        if !there && !then.kept() && (name == "local" || self.fleet.connected(&name) == Some(false)) {
+        if !there && !then.kept() && (name == "local" || self.fleet.connected(&name) == Some(false) || self.fleet.away(&name)) {
             self.fleet.run(view, name.clone(), Doing::Connect);
+        } else if !there && self.fleet.away(&name) {
+            // What is kept for it waits as long as it takes to come back.
+            let name = name.clone();
+            std::thread::spawn(move || bridge::hurry(&name));
         }
         self.fleet.due = None;
         self.fleet.after = Some((name, then, Instant::now() + VISIT));
