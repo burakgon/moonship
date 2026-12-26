@@ -187,6 +187,11 @@ impl Reading {
         self.unseen = !follow && !renewed && (self.unseen || words > self.seen);
     }
 
+    /// The end came into view: what was said up to there is seen.
+    pub fn at_end(&mut self, conv: &Conversation) {
+        (self.unseen, self.seen) = (false, newest_words(conv));
+    }
+
     /// Whether a card of its own is open: the one about the conversation,
     /// or a list of the strip's.
     pub fn card_open(&self) -> bool {
@@ -1202,6 +1207,11 @@ mod tests {
         assert!(lit(r#"{"n":5,"set":[{"id":"s","kind":"step","at":7,"verb":"read","title":"Read","what":"a.rs","state":"done"}]}"#, false));
         assert!(!lit(r#"{"n":6,"state":{}}"#, true) && !lit(r#"{"n":7,"state":{}}"#, false));
         assert!(lit(r#"{"n":8,"set":[{"id":"y","kind":"text","at":9,"text":"So."}]}"#, false));
+        // The end came into view and went before anything else was heard.
+        reading.at_end(&conv);
+        conv.apply(&J::parse(r#"{"n":9,"set":[{"id":"z","kind":"step","at":10,"verb":"read","title":"Reading","what":"b.rs","state":"doing"}]}"#).unwrap());
+        reading.heard(&conv, false, false);
+        assert!(!reading.unseen);
     }
 
     #[test]

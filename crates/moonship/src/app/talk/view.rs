@@ -1005,13 +1005,15 @@ impl Talk {
         let (_, end) = self.settle(frame);
         self.top = (self.top - dy).clamp(-self.under_card(frame), end);
         self.follow = end - self.top <= 1.;
-        self.reading.unseen &= !self.follow;
+        if self.follow {
+            self.reading.at_end(&self.conv);
+        }
         self.place.moved();
     }
 
     pub fn follow_end(&mut self) {
         self.follow = true;
-        self.reading.unseen = false;
+        self.reading.at_end(&self.conv);
     }
 
     /// Shows content point `y` at the top of the feed, a little below it.

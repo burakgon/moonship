@@ -149,7 +149,9 @@ impl Talk {
         self.place.begins = begins;
         if std::mem::take(&mut self.place.opened) {
             self.follow = end - self.top <= 1.;
-            self.reading.unseen &= !self.follow;
+            if self.follow {
+                self.reading.at_end(&self.conv);
+            }
         }
     }
 
