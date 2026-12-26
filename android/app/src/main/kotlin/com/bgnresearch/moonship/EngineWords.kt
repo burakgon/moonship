@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatNow
 
 /** The fixed words the engine sends in a chat ("Run this command?", "Allow", "Edited", "It was not sent."), in the
  * phone's language, from `engine-words.tsv`: English, a tab, the translation; `%s` a place filled in, and where a key has
@@ -31,6 +33,8 @@ internal class EngineWords(table: String) {
     private var sentThis: Placed? = null
     /** "Recap: %s": its place is the agent's own words. */
     private var recap: Placed? = null
+    /** "Run the tests and 2 more". */
+    private var others: Placed? = null
 
     init {
         for (line in table.lineSequence()) {
@@ -47,6 +51,7 @@ internal class EngineWords(table: String) {
             }
             if (english == SENT_THIS) sentThis = key
             if (english == RECAP) recap = key
+            if (english == OTHERS) others = key
             if (key.places == 0) whole[english] = said
             else {
                 placed += key
@@ -99,6 +104,21 @@ internal class EngineWords(table: String) {
     /** What the agent says a conversation stands at ("Recap: …"): its own words as they are, though one of them may be a sentence of the table, behind the
      * table's word for that. */
     fun recap(text: String): String = recap?.let { key -> key.key.matchEntire(text)?.let { found -> key.fill(found) { it } } } ?: text
+
+    /** What the agent does now, as its chat tells it in one line (0.48). Of a [step] the agent's own words for that stay as they are; else it is the step's
+     * title and what that is done to, as its row has them. How many more go on beside it comes last. */
+    fun now(text: String, step: ChatItem?): String {
+        val own = step?.about.orEmpty()
+        if (own.startsWith(text)) return text
+        val beside = others?.key?.matchEntire(text)
+        val words = beside?.groupValues?.get(1) ?: text
+        val told = when {
+            own.isNotEmpty() -> words
+            step?.kind == "step" -> listOf(step(step.title, step.json.optString("verb"), step.state), step.acted.lineSequence().first()).filter { it.isNotEmpty() }.joinToString(": ")
+            else -> say(words)
+        }
+        return if (beside == null) told else others!!.fill(beside) { if (it == words) told else it }
+    }
 
     /** Words of more than one line, each said on its own: one of the engine's may stand under the agent's. */
     fun lines(text: String): String = text.split('\n').joinToString("\n", transform = ::say)
@@ -176,6 +196,8 @@ internal class EngineWords(table: String) {
         private const val SENT_THIS = "%s sent this."
         /** What the agent says a conversation stands at (0.48). */
         private const val RECAP = "Recap: %s"
+        /** What the agent does now, and how many things more (0.48). */
+        private const val OTHERS = "%1\$s and %2\$s more"
 
         /** A row of the table as the reader takes it: none of no place, one `%s`, or `%1$s` … `%n$s` in order, each once in
          * its translation; any other is not read, and its sentence stays as it came. */
@@ -246,6 +268,10 @@ internal fun said(text: String): String {
 /** What the agent says a conversation stands at, behind the phone's word for that. */
 @Composable
 internal fun saidRecap(text: String): String = saidThere()?.recap(text) ?: text
+
+/** What the agent does now, in the phone's language: [step] is the one it speaks of. */
+@Composable
+internal fun saidNow(now: ChatNow, step: ChatItem?): String = saidThere()?.now(now.text, step) ?: now.text
 
 /** A note of the engine's in the phone's language, sentence by sentence where the whole is not in the table. */
 @Composable

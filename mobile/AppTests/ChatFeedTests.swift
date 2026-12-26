@@ -198,6 +198,46 @@ import Testing
         #expect(ChatWords.recap("Recap: It is not waiting any more.").hasSuffix(": It is not waiting any more."))
     }
 
+    /// A turn at work says for how long over what will fold once it is over, and a
+    /// thought has its row once it has words: until then the line over the field says it.
+    @Test func aTurnAtWorkSaysForHowLongOverWhatWillFold() {
+        let step: [String: Any] = ["id": "s", "kind": "step", "at": 3, "turn": "t", "verb": "run", "state": "doing"]
+        let thought: [String: Any] = ["id": "h", "kind": "thought", "at": 4, "turn": "t", "text": "", "open": true]
+        func shown(_ more: [[String: Any]], shows: ChatShows = .everything, now: String? = nil) -> [String] {
+            let turn: [String: Any] = ["id": "t", "kind": "turn", "at": 1, "began": 1000]
+            let words: [String: Any] = ["id": "x", "kind": "text", "at": 2, "turn": "t", "text": "I look."]
+            let state = ChatState(json: ["phase": "working", "now": ["text": "Thinking", "item": now ?? ""]])
+            return ChatFeed.rows(([turn, words] + more).map(item), state: state, opened: [], shows: shows).map { row in
+                if case .turn(_, _, _, _, let says) = row { says ? "working" : "" } else { row.id }
+            }
+        }
+        #expect(shown([]) == ["", "x"] && shown([step]) == ["working", "x", "steps-s"])
+        #expect(shown([step], shows: .hide) == ["working", "x", "steps-s"])
+        #expect(shown([step], shows: .messages) == ["", "x"])
+        #expect(shown([thought], now: "h") == ["", "x"] && shown([thought], now: "s") == ["", "x", "h"])
+        #expect(shown([thought.merging(["text": "Hm."]) { $1 }], now: "h") == ["", "x", "h"])
+        #expect(shown([thought.merging(["text": "Hm.", "open": false, "ms": 6000]) { $1 }]) == ["working", "x", "h"])
+    }
+
+    /// What the agent does now is said in the phone's words, but for what the agent says
+    /// itself.
+    @Test func whatTheAgentDoesNowIsSaidInThePhonesWords() {
+        let words = ChatWords([
+            "Reading": "Okuyor", "Thinking": "Düşünüyor", "Waiting for %@": "%@ bekleniyor",
+            "Reading %@": "Okuyor: %@", "%1$@ and %2$@ more": "%1$@ ve %2$@ tane daha",
+        ])
+        let step: [String: Any] = ["id": "s", "kind": "step", "verb": "read", "title": "Reading", "what": "src/a.rs"]
+        let own = item(step.merging(["about": "Waiting for the build"]) { $1 })
+        #expect(words.now("Waiting for Claude", step: nil) == "Claude bekleniyor")
+        #expect(words.now("Thinking", step: item(["id": "h", "kind": "thought", "open": true])) == "Düşünüyor")
+        #expect(words.now("Reading src/a.rs", step: item(step)) == "Okuyor: src/a.rs")
+        #expect(words.now("Reading src/a.rs and 2 more", step: item(step)) == "Okuyor: src/a.rs ve 2 tane daha")
+        // What the agent itself says stays as it is, though the table has words like it.
+        #expect(words.now("Waiting for the build", step: own) == "Waiting for the build")
+        #expect(words.now("Waiting for the build and 2 more", step: own) == "Waiting for the build ve 2 tane daha")
+        #expect(ChatWords([:]).now("Reading src/a.rs", step: item(step)) == "Reading src/a.rs")
+    }
+
     @Test func aTurnCutByAPageWaitsForItsHead() {
         // The page began inside t0: its steps and words, without its head.
         let cut =

@@ -225,7 +225,8 @@ private fun FoldLine(words: String, open: Boolean, modifier: Modifier, among: Bo
     val sign = @Composable { StatusGlyph(Status.Limit, size = Work.mark.grown(), silent = true) }
     WorkRow(modifier, if (among) arrow else if (waits) sign else null, press, if (press != null) folded(open) else null) {
         Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(words, Modifier.weight(1f, fill = false), color = tint, style = Type.row)
+            // While it counts its digits do not move it.
+            Text(words, Modifier.weight(1f, fill = false), color = tint, style = Type.row.copy(fontFeatureSettings = "tnum"))
             if (!among && press != null) AtFirstLine(Type.row, width = 14.dp, content = arrow)
         }
     }
@@ -245,6 +246,11 @@ internal fun TurnRow(room: ChatRoom, row: ChatRow.Fold) {
         }
     }
 }
+
+/** "Working for 12 s": over what [turn] did so far, where it says for how long it worked once it is over. There is nothing to fold yet. */
+@Composable
+internal fun WorkingRow(room: ChatRoom, turn: ChatItem) =
+    FoldLine(t(R.string.chat_working_for, duration((clockOf(room) - turn.json.optLong("began")).coerceAtLeast(1_000))), false, Modifier.testTag("working-${turn.id}"), press = null)
 
 /** Under the line of a turn that was opened and is not all here: "Opening 243 steps", or that they did not come, which a press asks for again. */
 @Composable
@@ -329,7 +335,7 @@ private fun Count(words: String, tint: Color) = Text(words, color = tint, style 
 @Composable
 private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
     val json = item.json
-    if (item.state == "doing") return room.running(item.id)?.takeIf { it >= 1_000 }?.let { duration(it) to ink.muted }
+    if (item.state == "doing") return since(room, item)?.takeIf { it >= 1_000 }?.let { duration(it) to ink.muted }
     val exit = json.optInt("exit", 0)
     if (json.has("exit") && exit != 0) return t(R.string.chat_exit, exit) to ink.danger
     if (item.state == "failed") return t(R.string.chat_failed) to ink.danger
@@ -368,7 +374,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, it
     Column(Modifier.fillMaxWidth().within(depth)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(item) }, press.takeIf { opens }, if (opens) folded(open) else null, over) {
-                WorkWords(title, what, Modifier.weight(1f), path = verb == "read" || verb == "edit", told = verb == "agent", runs = doing, tag = "step-what-${item.id}",
+                WorkWords(title, what, Modifier.weight(1f), path = verb == "read" || verb == "edit", told = item.worded, runs = doing, tag = "step-what-${item.id}",
                     whole = open && about != null) { StepEnd(room, item) }
             }
             if (stop) Box(Modifier.heightIn(min = with(LocalDensity.current) { Type.row.lineHeight.toDp() } + over * 2), contentAlignment = Alignment.Center) { StepStop(room, item, title) }

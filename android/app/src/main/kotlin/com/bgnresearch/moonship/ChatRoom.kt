@@ -104,7 +104,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     var drawing by mutableStateOf<ChatDrawing?>(null)
     /** Where What Ran stands. */
     val ran = RanPlace(line, host.scope)
-    /** When each step was first seen doing something, for its running time. */
+    /** Since when each step that goes on does, by its computer's clock, where it does not say so itself: as the line of what its agent does now told it, else since
+     * this phone saw it begin. */
     private val seen = HashMap<String, Long>()
     private var bridge: Bridge? = null
     /** The conversation that went on in the Terminal ended. */
@@ -297,6 +298,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     private fun changed(change: ChatChange) {
         val before = items
+        val met = ready
         items = line.items.toList()
         state = line.state
         // The ids of another conversation may be those of this one, and its agent and its folder others.
@@ -320,8 +322,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         turns.told(before)
         // The message was gone back to elsewhere: there is nothing to ask of it any more.
         if (rewinding?.id in change.gone) rewinding = null
-        val now = android.os.SystemClock.elapsedRealtime()
-        for (id in change.items) if (line.item(id)?.state == "doing") seen.putIfAbsent(id, now)
+        for (id in change.items) if (line.item(id)?.state != "doing") seen.remove(id) else if (met) seen.putIfAbsent(id, clock())
+        state?.now?.let { now -> if (now.item != null && now.since != null) seen[now.item!!] = now.since!! }
         asks.told(change)
         inTerminal.told()
         if (over) asks.end()
@@ -333,8 +335,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         revision++
     }
 
-    /** Milliseconds a step has been running, as far as this phone saw it. */
-    fun running(id: String): Long? = seen[id]?.let { android.os.SystemClock.elapsedRealtime() - it }
+    /** The time by the clock of its computer, which what it tells is counted by: as its program said hello with it (0.48), else as the computer tells it. */
+    fun clock(): Long = System.currentTimeMillis() + (hello?.ahead ?: ((host.clockOffset ?: 0) * 1_000))
+
+    /** Since when a step goes on, by that clock; none where nobody knows. */
+    fun since(item: ChatItem): Long? =
+        item.json.optLong("began").takeIf { it > 0 } ?: state?.now?.takeIf { it.item == item.id }?.since ?: seen[item.id]
 
     /** On the computer's current Bridge, if it is not already. */
     fun attach() {
@@ -553,6 +559,8 @@ internal sealed interface ChatRow {
     data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>, val steps: Int = 0, val opens: Boolean = true) : ChatRow {
         override val key get() = "f" + turn.id
     }
+    /** Over what a turn that runs has done: for how long it has worked, where its line stands once it is over. */
+    data class Working(val turn: ChatItem) : ChatRow { override val key get() = "f" + turn.id }
     /** Under the line of a turn that was opened and is not all here: that the rest of its [steps] is on its way, or did not come. */
     data class Rest(val turn: ChatItem, val steps: Int, val failed: Boolean) : ChatRow { override val key get() = "x" + turn.id }
     /** Under a finished turn's last words: the files it changed, what ran in it, and the buttons that copy those [words] and go on from them. [newest]: the
@@ -689,16 +697,20 @@ internal fun wentWrong(item: ChatItem) = item.kind == "step" && (item.state in s
  * composer. [shows] is how much of the work shows. [floor]: where the part held
  * without a gap begins, while something lies before it. [left]: the turns that
  * stand folded until all of them is here, each with its steps, and [rests] what
- * is said of those that were opened. */
+ * is said of those that were opened. [now]: the step or thought its agent is at,
+ * as the line over the field says it. */
 internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working: Boolean, shows: String = Shows.EVERYTHING, floor: Double? = null,
-    left: Map<String, Int> = emptyMap(), rests: Map<String, ChatTurns.Rest> = emptyMap()): List<ChatRow> {
+    left: Map<String, Int> = emptyMap(), rests: Map<String, ChatTurns.Rest> = emptyMap(), now: String? = null): List<ChatRow> {
     val messages = shows == Shows.MESSAGES
     val wrong = shows == Shows.HIDE
     // The step an open approval is for stays out of the feed until it is answered.
     val asked = all.mapNotNullTo(HashSet()) { item ->
         item.json.optString("step").takeIf { item.kind == "ask" && item.state == "open" && it.isNotEmpty() }
     }
-    val items = if (asked.isEmpty()) all else all.filterNot { it.kind == "step" && it.id in asked }
+    // Until a thought has words the line over the field alone says that it thinks.
+    val items = if (asked.isEmpty() && now == null) all else all.filterNot {
+        it.kind == "step" && it.id in asked || it.kind == "thought" && it.id == now && it.open && it.text.isBlank()
+    }
     val turns = items.filter { it.kind == "turn" }.associateBy { it.id }
     val inside = inside(items)
     val members = items.filter { it.id in inside || (it.turn != null && it.kind != "user") }.groupBy { inside[it.id] ?: it.turn!! }
@@ -735,7 +747,7 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     // that went well.
                     // While its beginning is on its way nobody knows, nor how many steps it holds, unless that was told.
                     val whole = held(item)
-                    val more = out != null || !own.all { it.kind == "text" || it.kind == "user" || quick(it) || decided(it) || compacted(it) }
+                    val more = out != null || !own.all(::answers)
                     val plain = item.json.optString("end") == "done" && (messages || whole && !more)
                     val line = rows.size
                     if (!plain || open || rest != null) rows.add(ChatRow.Fold(item, open,
@@ -797,7 +809,10 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     val ended = Ended.of(item)
                     if (ended == Ended.Unseen || ended == Ended.Failed && own.none { it.kind == "note" && !takebackNote(it) && !compacted(it) })
                         rows.add(ChatRow.Lost(item))
-                } else work(own, running = true)
+                } else {
+                    if (!messages && item.json.optLong("began") > 0 && own.any { !it.open && !answers(it) }) rows.add(ChatRow.Working(item))
+                    work(own, running = true)
+                }
             }
             else -> if (item.turn == null || turns[item.turn] == null) row(item, 0, agents, opened)?.let(rows::add)
         }
@@ -844,6 +859,9 @@ internal fun place(item: ChatItem, at: Int): Pair<Int, Int>? {
 
 /** A finished thought of under five seconds: no work of its own. */
 private fun quick(item: ChatItem) = item.kind == "thought" && !item.open && item.json.optLong("ms", 0) < 5_000
+
+/** Whether it leaves its turn one that did nothing but answer, or compact the conversation. */
+private fun answers(item: ChatItem) = item.kind == "text" || item.kind == "user" || quick(item) || decided(item) || compacted(item)
 
 /** The messages said while a turn went on, by it: each lies where it was said, and what the agent did then comes after it. */
 private fun inside(items: List<ChatItem>): Map<String, String> {

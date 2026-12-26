@@ -706,6 +706,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         var left: [String: Int]
         var rests: [String: ChatFeed.Rest]
         var shows: ChatShows
+        /// Whether the head of the turn at work is among them, as it says for how long
+        /// that has worked.
+        var works: Bool
     }
 
     /// The rows now. A turn folds as it ends: where somebody reads in it, it stays open
@@ -750,8 +753,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         if feed.more && feed.ready && !rows.contains(where: { $0.id == ChatFeed.Row.gap }) {
             ids.append(ChatRowStore.more)
         }
-        // The head of a turn at work shows nothing.
-        for row in rows[..<cut] where byID[row.id] == nil && row.id != head {
+        // The head of a turn at work shows nothing until there is something to fold.
+        var works = false
+        if case .turn(_, _, _, _, true)? = rows[..<cut].first(where: { $0.id == head }) { works = true }
+        for row in rows[..<cut] where byID[row.id] == nil && (row.id != head || works) {
             ids.append(row.id)
             byID[row.id] = row
         }
@@ -771,7 +776,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             ids: ids, rows: byID, live: tail, running: running,
             settled: Settled(
                 items: settled, state: feed.state, opened: feed.opened, left: feed.left, rests: feed.rests,
-                shows: feed.shows))
+                shows: feed.shows, works: works))
     }
 
     /// Measures rows for two fifths of a frame; the rest after the next. True

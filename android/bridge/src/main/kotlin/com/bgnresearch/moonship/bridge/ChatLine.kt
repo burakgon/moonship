@@ -107,6 +107,8 @@ class ChatState internal constructor(val json: JSONObject) {
     val limitName: String? = json.optJSONObject("limit")?.optString("name")?.ifEmpty { null }
     /** It goes on by itself at this time, unless someone writes first (0.29). */
     val goOn: Long? = json.optJSONObject("goOn")?.tally("at")?.takeIf { it > 0 }
+    /** What the agent does now (0.48); none where nothing goes on, where a card says what is asked, or from an older program. */
+    val now: ChatNow? = json.optJSONObject("now")?.let(::ChatNow)?.takeIf { it.text.isNotEmpty() }
     /** Its plan stopped its turn: which way it waits, and until when by its computer's clock (0.29). */
     val planStop: PlanStop? = PlanStop.ofState(json)
     /** Sub-agents and commands still at work in the background (0.29); none where none. */
@@ -130,6 +132,18 @@ class ChatState internal constructor(val json: JSONObject) {
     fun option(id: String) = options.firstOrNull { it.id == id }
 }
 
+/** What the agent does now, as one line says it (0.48). */
+class ChatNow internal constructor(json: JSONObject) {
+    /** The whole of what is shown. */
+    val text: String = json.opt("text") as? String ?: ""
+    /** Since when, by its computer's clock, where that is known. */
+    val since: Long? = json.tally("since")?.takeIf { it > 0 }
+    /** The step or the thought it speaks of. */
+    val item: String? = (json.opt("item") as? String)?.ifEmpty { null }
+    /** How many sub-agents it waits for; 0 where it speaks of something else. */
+    val agents: Int = json.tally("agents")?.coerceAtMost(9999)?.toInt() ?: 0
+}
+
 /** Why something cannot be done, in words a person can read, and what helps: "terminal", its Terminal shown; "set-up", that Moonship puts what
  * the agent needs into [file]. */
 class Unable internal constructor(json: JSONObject) {
@@ -151,6 +165,9 @@ class ChatHello internal constructor(json: JSONObject) {
     val side get() = from?.optString("as") == "side"
     /** Whether its folder lies in a Git repository, where that is told: no checkpoint of the files is kept outside of one. */
     val git: Boolean? = json.opt("git") as? Boolean
+    /** How many milliseconds the clock of the program's computer is ahead of this device's (0.48): what the chat tells as "since then" is counted by that
+     * one. 0 where they differ by less than a second, which is the way here. */
+    val ahead: Long? = json.tally("clock")?.takeIf { it > 0 }?.let { it - System.currentTimeMillis() }?.let { if (it in -999..999) 0 else it }
 }
 
 /** What a batch of lines changed, for whoever draws the chat. */

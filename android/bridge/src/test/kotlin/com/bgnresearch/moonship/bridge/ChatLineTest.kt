@@ -257,6 +257,23 @@ class ChatGrowthTest {
         stop.cancel()
     }
 
+    /** What its agent does now, and by how much its computer's clock is ahead of this one; none of it from a program that does not tell it. */
+    @Test fun whatTheAgentDoesNowAndTheClockItIsToldByAreRead() {
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone", meant = "s1")
+        line.connect { _, got, _ -> receive = got; Loop() }
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"pi","name":"Pi","folder":"/f","clock":${System.currentTimeMillis() + 90_000}}""",
+            """{"n":1,"state":{"phase":"working","now":{"text":"Waiting for 3 agents","since":1797000000000,"item":"i3","agents":3}}}""")
+        assertTrue(line.hello!!.ahead!! in 85_000L..90_000L)
+        assertEquals(listOf("Waiting for 3 agents", 1_797_000_000_000L, "i3", 3), line.state!!.now!!.run { listOf(text, since, item, agents) })
+        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"pi","name":"Pi","folder":"/f","clock":${System.currentTimeMillis()}}""", """{"n":2,"state":{"phase":"quiet"}}""")
+        assertEquals(0L, line.hello!!.ahead)
+        assertNull(line.state!!.now)
+        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"pi","name":"Pi","folder":"/f"}""")
+        assertNull(line.hello!!.ahead)
+    }
+
     /** Why its program cannot go back, what it is had to show, and what helps beside a refusal; rubbish in their place is none of it. */
     @Test fun whatAChatInItsTerminalTellsOfGoingBackIsRead() = runBlocking<Unit> {
         val loop = Loop()

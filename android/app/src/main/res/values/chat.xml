@@ -2,6 +2,7 @@
 <resources>
     <string name="chat_to_end">Jump to Latest</string>
     <string name="chat_worked">Worked for %1$s</string>
+    <string name="chat_working_for">Working for %1$s</string>
     <string name="chat_worked_plain">Worked</string>
     <string name="chat_opened">Open</string>
     <string name="chat_folded">Folded</string>

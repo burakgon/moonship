@@ -154,7 +154,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val changing = goingWords(room.inTerminal.going)
     val ended = stood(room.ended)
     val tight = crowded()
-    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight, changing != null || chat?.working == true || going.isNotEmpty())
+    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight, changing != null || chat?.working == true || going.isNotEmpty() || chat?.now != null)
     var page by remember { mutableStateOf<FootPage?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val opens: (FootPage) -> Unit = { next ->
@@ -341,19 +341,22 @@ private fun WaysOn(room: ChatRoom, says: Saying, does: ChatDoes, modifier: Modif
     }
 }
 
-/** What the agent is at, in one line: the step of its plan and how far along that is, what goes on beside it and for how long; or, once its
- * turn is over, what it left going on. A press opens what there is to read about it. */
+/** What the agent does now and for how long, in one line that stays while it works, how far its plan is and what goes on beside it; once its turn is over,
+ * for how many sub-agents it waits, or what else it left going on. An older program does not tell what it does: then it is the step of its plan, for as long
+ * as the whole turn works. A press opens what there is to read about it. */
 @Composable
 private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, modifier: Modifier, open: (FootPage) -> Unit) {
     val steps = room.plan()?.let(::planSteps).orEmpty()
     val at = steps.indexOfFirst { it.optString("state") == "doing" }.takeIf { it >= 0 } ?: steps.indexOfFirst { it.optString("state") != "done" }
+    val does = room.state?.now
     val agents = going.helpers().size
     val shells = going.size - agents
-    // After the agent's answer its sub-agents are what works.
-    val beside = listOfNotNull(agents.takeIf { it > 0 }?.let { pluralStringResource(if (working) R.plurals.strip_agents else R.plurals.helpers_working, it, it) },
+    // After the agent's answer its sub-agents are what works. Where it waits for them, that is what the line says.
+    val beside = listOfNotNull(agents.takeIf { it > 0 && (does?.agents ?: 0) == 0 }?.let { pluralStringResource(if (working) R.plurals.strip_agents else R.plurals.helpers_working, it, it) },
         shells.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_shells, it, it) }).joinToString(" · ")
-    val began = room.state?.began?.takeIf { working && it > 0 } ?: going.mapNotNull { item -> item.json.optLong("began", 0).takeIf { it > 0 } }.minOrNull()
-    val now = clockOf(room.host)
+    val began = if (does != null) does.since
+        else room.state?.began?.takeIf { working && it > 0 } ?: going.mapNotNull { item -> item.json.optLong("began", 0).takeIf { it > 0 } }.minOrNull()
+    val now = clockOf(room)
     val time = began?.let { now - it }?.takeIf { it >= 1_000 }?.let { duration(it) }
     val waiting = thatAsk(room.items)
     val asks = going.any { it.id in waiting }
@@ -361,13 +364,14 @@ private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, mo
     val page = if (going.isNotEmpty()) FootPage.Going else if (steps.isNotEmpty()) FootPage.Steps else FootPage.About
     StepLine(
         when {
+            does != null -> saidNow(does, does.item?.let { id -> room.items.lastOrNull { it.id == id } })
             !working -> beside
-            at >= 0 -> said(steps[at].optString("text"))
+            at >= 0 -> steps[at].optString("text")
             else -> t(R.string.kit_working)
         }, modifier,
         when (page) { FootPage.Going -> "chat-going"; FootPage.Steps -> "chat-plan"; else -> "chat-step" },
         count = if (working && steps.isNotEmpty()) "${if (at < 0) steps.size else at + 1}/${steps.size}" else null,
-        detail = if (asks) asked else listOfNotNull(beside.takeIf { working && it.isNotEmpty() }, time).joinToString(" · ").ifEmpty { null },
+        detail = if (asks) asked else listOfNotNull(beside.takeIf { (working || does != null) && it.isNotEmpty() }, time).joinToString(" · ").ifEmpty { null },
         short = if (asks) asked else time, asks = asks, open = { open(page) })
 }
 

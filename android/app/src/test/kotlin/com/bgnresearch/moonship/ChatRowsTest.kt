@@ -65,6 +65,24 @@ class ChatRowsTest {
             }
         }
 
+    /** A turn at work says for how long over what will fold once it is over, and a thought has its row once it has words: until then the line over the field says it. */
+    @Test fun aTurnAtWorkSaysForHowLongOverWhatWillFold() {
+        fun shown(more: String, shows: String = Shows.EVERYTHING, now: String? = null): List<String> {
+            val set = """{"id":"t","kind":"turn","at":1,"began":1000},{"id":"x","kind":"text","at":2,"turn":"t","text":"I look."}"""
+            return chatRows(items(set + more), emptyMap(), working = true, shows, now = now).map { if (it is ChatRow.Working) "working" else it.key }
+        }
+        val step = "," + step("s", 3, """"state":"doing","turn":"t"""")
+        fun thought(rest: String) = """,{"id":"h","kind":"thought","at":4,"turn":"t",$rest}"""
+        assertEquals(listOf("tx"), shown(""))
+        assertEquals(listOf("working", "tx", "ss"), shown(step))
+        assertEquals(listOf("working", "tx", "ss"), shown(step, Shows.HIDE))
+        assertEquals(listOf("tx"), shown(step, Shows.MESSAGES))
+        assertEquals(listOf("tx"), shown(thought(""""text":"","open":true"""), now = "h"))
+        assertEquals(listOf("tx", "hh"), shown(thought(""""text":"","open":true"""), now = "s"))
+        assertEquals(listOf("tx", "hh"), shown(thought(""""text":"Hm.","open":true"""), now = "h"))
+        assertEquals(listOf("working", "tx", "hh"), shown(thought(""""text":"Hm.","ms":6000""")))
+    }
+
     /** Steps [from] to [to] of turn [turn], each at its number. */
     private fun steps(from: Int, to: Int, turn: String) = (from..to).map { step("s$it", it, """"state":"done","turn":"$turn"""") }.toTypedArray()
 

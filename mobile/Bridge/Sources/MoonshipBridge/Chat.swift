@@ -133,6 +133,16 @@ public struct ChatHello: Sendable, Equatable {
     public var from: ChatFrom? = nil
     /// Whether its folder is in a Git repository, where the program says so.
     public var git: Bool? = nil
+    /// How many milliseconds the clock of the program's computer is ahead of this
+    /// device's (0.48): what a chat tells as "since then" is counted by that one. 0 where
+    /// they differ by less than a second, which is the way here.
+    public var ahead: Double = 0
+
+    static func ahead(_ clock: Double?, at now: Date = .now) -> Double {
+        guard let clock, clock.isFinite, clock > 0 else { return 0 }
+        let ahead = clock - now.timeIntervalSince1970 * 1000
+        return abs(ahead) >= 1000 ? ahead : 0
+    }
 }
 
 /// Where a chat that began as a copy of another came from (0.29).
@@ -179,6 +189,29 @@ public struct ChatState: Sendable, Equatable {
     /// It goes on at this time unless someone writes first (0.29), in
     /// milliseconds since 1970.
     public var goOn: Double? { fields["goOn"]?["at"]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+    /// What the agent does now (0.48); none where nothing goes on, where a card says what
+    /// is asked, or from an older program.
+    public var now: ChatNow? { ChatNow(fields["now"]) }
+}
+
+/// What the agent does now, as one line says it (0.48).
+public struct ChatNow: Sendable, Equatable {
+    /// The whole of what is shown.
+    public let text: String
+    /// Since when, by its computer's clock, where that is known.
+    public let since: Double?
+    /// The step or the thought it speaks of.
+    public let item: String?
+    /// How many sub-agents it waits for; 0 where it speaks of something else.
+    public let agents: Int
+
+    init?(_ value: ChatValue?) {
+        guard let text = value?["text"]?.string, !text.isEmpty else { return nil }
+        self.text = text
+        since = value?["since"]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        item = value?["item"]?.string
+        agents = max(0, value?["agents"]?.int ?? 0)
+    }
 }
 
 /// The tokens a conversation used (0.29): read fresh, read from the cache,
@@ -503,7 +536,8 @@ public final class ChatSession {
                 chat: line["chat"]?.string ?? "", epoch: line["epoch"]?.string ?? "",
                 agent: line["agent"]?.string ?? "",
                 name: line["name"]?.string ?? "", folder: line["folder"]?.string ?? "",
-                version: line["version"]?.string ?? "", from: ChatFrom(line["from"]), git: line["git"]?.bool)
+                version: line["version"]?.string ?? "", from: ChatFrom(line["from"]), git: line["git"]?.bool,
+                ahead: ChatHello.ahead(line["clock"]?.number))
             // Another epoch: another numbering; what was held goes.
             if hello.epoch != epoch {
                 items = []

@@ -49,6 +49,10 @@ extension ChatItem {
         return about.isEmpty ? nil : about
     }
 
+    /// Whether what a step acted on is words, as what a sub-agent is asked or a message
+    /// says, and no command, path or pattern (0.48).
+    var worded: Bool { ["agent", "tool", "ask"].contains(self["verb"]?.string ?? "") }
+
     /// What is copied of it: its words as they were written, or what a step
     /// ran or looked at. A command leaves out the way into the chat's own
     /// folder, as its line does; one whose line has the way into another

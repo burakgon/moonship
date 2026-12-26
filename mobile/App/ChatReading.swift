@@ -150,30 +150,37 @@ extension ChatFeed {
     var tellsServers: Bool { state?.can.contains("mcp") == true || state?.can.contains("servers") == true }
 }
 
-/// What the agent has under way, on the plane above the field while it
-/// works: the step of its plan and how far along ("2/3"), then what runs
-/// beside it and for how long. While it is quiet and its sub-agents work on,
-/// how many do. A press opens About at what runs.
+/// What the agent does now and for how long, on the plane above the field while
+/// it works (0.48), with how far along its plan is ("2/3") and what runs beside
+/// it. Once its turn is over and its sub-agents work on, for how many it waits.
+/// An older program does not tell it: then it is the step of the plan, for as
+/// long as the turn works. A press opens About at what runs.
 struct ChatStepLine: View {
     let feed: ChatFeed
     let working: Bool
     let open: () -> Void
 
     private var steps: [ChatValue] { feed.plan?["steps"]?.array ?? [] }
+    private var now: ChatNow? { feed.state?.now }
 
-    /// "1 agent · 2 shells": what goes on by itself.
+    /// "1 agent · 2 shells": what goes on by itself. Where the agent waits for its
+    /// sub-agents, that is what the line says.
     private var running: [String] {
         let agents = feed.helpers.count
         let shells = feed.running.count - agents
         var parts = [String]()
-        if agents > 0 { parts.append(agents == 1 ? String(localized: "1 agent") : String(localized: "\(agents) agents")) }
+        if agents > 0, now?.agents ?? 0 == 0 {
+            parts.append(agents == 1 ? String(localized: "1 agent") : String(localized: "\(agents) agents"))
+        }
         if shells > 0 { parts.append(shells == 1 ? String(localized: "1 shell") : String(localized: "\(shells) shells")) }
         return parts
     }
 
-    /// Since when it works: its turn's start, else the oldest of what runs.
+    /// Since when it does that; as an older program tells it since when it works: its
+    /// turn's start, else the oldest of what runs.
     private var since: Double? {
-        feed.items.last { $0.kind == "turn" && $0["end"] == nil }?["began"]?.number
+        if let now { return now.since }
+        return feed.items.last { $0.kind == "turn" && $0["end"] == nil }?["began"]?.number
             ?? feed.running.compactMap { $0["began"]?.number }.min()
     }
 
@@ -187,11 +194,13 @@ struct ChatStepLine: View {
         let steps = working ? steps : []
         let current =
             steps.firstIndex { $0["state"]?.string == "doing" } ?? steps.firstIndex { $0["state"]?.string != "done" }
-        let words = working ? current.flatMap { steps[$0]["text"]?.string } ?? String(localized: "Working") : alone
+        let does = now.map { now in ChatWords.shared.now(now.text, step: feed.items.last { $0.id == now.item }) }
+        let step = current.flatMap { steps[$0]["text"]?.string }
+        let words = does ?? (working ? step ?? String(localized: "Working") : alone)
         let count = steps.isEmpty ? nil : Text(verbatim: "\((current ?? steps.count - 1) + 1)/\(steps.count)")
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let time = since.flatMap { ChatTime.since($0, at: context.date) }
-            let detail = ((working ? running : []) + [time].compactMap { $0 }).joined(separator: " · ")
+            let time = since.flatMap { ChatTime.since($0, at: feed.clock(context.date)) }
+            let detail = ((working || does != nil ? running : []) + [time].compactMap { $0 }).joined(separator: " · ")
             StepLine(
                 step: Text(verbatim: words), count: count,
                 detail: detail.isEmpty ? nil : Text(verbatim: detail),
@@ -234,13 +243,11 @@ struct ChatRunningRow: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: what.isEmpty ? title : what)
-                        .font(command && about == nil ? .subheadline.monospaced() : .body)
+                        .font(about == nil && !step.worded ? .subheadline.monospaced() : .body)
                         .lineLimit(size.isAccessibilitySize ? 3 : about == nil ? 1 : 2)
                         .multilineTextAlignment(.leading)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let time = step["began"]?.number.flatMap { began in
-                            ChatTime.duration(Int(context.date.timeIntervalSince1970 * 1000 - began))
-                        }
+                        let time = feed.since(step).flatMap { ChatTime.since($0, at: feed.clock(context.date)) }
                         Text(verbatim: [kind, time].compactMap { $0 }.joined(separator: " · "))
                             .font(.subheadline).foregroundStyle(Ink.secondary).monospacedDigit()
                     }

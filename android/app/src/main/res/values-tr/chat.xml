@@ -2,6 +2,7 @@
 <resources>
     <string name="chat_to_end">En Yeniye Git</string>
     <string name="chat_worked">%1$s çalıştı</string>
+    <string name="chat_working_for">Çalışıyor · %1$s</string>
     <string name="chat_worked_plain">Çalıştı</string>
     <string name="chat_opened">Açık</string>
     <string name="chat_folded">Kapalı</string>

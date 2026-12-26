@@ -520,7 +520,7 @@ internal fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, show: () ->
     RuledRow(Modifier.clickable(role = Role.Button, onClick = show).tagged("going-${item.id}"),
         sign = { StatusGlyph(if (asks) Status.Question else Status.Working, size = 18.dp.grown()) }) {
         Column(Modifier.weight(1f)) {
-            Text(what, color = ink.text, style = if (command && about == null) Type.code else Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(what, color = ink.text, style = if (about == null && !item.worded) Type.code else Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (asks) Text(t(R.string.strip_asks), color = ink.warning, style = Type.second) else GoingTime(room, item, if (command) t(R.string.about_command) else title.takeIf { does.isNotBlank() })
             room.actProblem[item.id]?.let { NameText(saidSentences(it), Modifier.padding(top = 2.dp), color = ink.danger, style = Type.second) }
         }
@@ -545,7 +545,7 @@ private fun TodoRow(step: JSONObject) {
             "doing" -> StatusGlyph(Status.Working, size = 18.dp.grown())
             else -> Glyph(G.Circle, tint = ink.quiet, size = 18.dp.grown())
         }
-    }) { NameText(said(step.text("text")), Modifier.weight(1f), color = if (state == "done") ink.muted else ink.text, style = Type.body) }
+    }) { NameText(step.text("text"), Modifier.weight(1f), color = if (state == "done") ink.muted else ink.text, style = Type.body) }
 }
 
 /** How much of the work is shown: one choice for every chat on this phone. */

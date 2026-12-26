@@ -653,6 +653,8 @@ Disk quota exceeded
 Could not reset index file
 
 # A part: the whole sentence it goes into has its rows.
+%s (%s of %s)
+Waiting for %s agent%s
 The files cannot be taken back%s: %s
 Moonship may not read it
 Moonship may not write to it

@@ -40,6 +40,10 @@ final class ChatFeed {
     @ObservationIgnored private var asks: (turn: String, slow: Bool)?
     /// What is to be seen of one once all of it is here.
     @ObservationIgnored private var sights: [String: (ChatItem) -> Bool] = [:]
+    /// Since when each step that goes on does, by its computer's clock, where it does not
+    /// say so itself: as the line of what its agent does now told it, else since this
+    /// phone saw it begin.
+    @ObservationIgnored private var seen: [String: Double] = [:]
     /// Answers this device gave that came second: "MacBook answered it already."
     var said: [String: String] = [:]
     /// Why an answer did not go, by the card that still waits for one.
@@ -369,6 +373,7 @@ final class ChatFeed {
         }
         hello = session.hello
         let met = session.ready && !ready
+        time(begins: ready && session.ready)
         ready = session.ready
         more = session.more
         floor = session.floor
@@ -389,6 +394,29 @@ final class ChatFeed {
             if shows == .messages { sought = turn }
         }
         complete()
+    }
+
+    // MARK: Since when something goes on
+
+    /// The time at `date` by the clock of the chat's computer, which what it tells is
+    /// counted by (0.48).
+    func clock(_ date: Date = .now) -> Date { date.addingTimeInterval((hello?.ahead ?? 0) / 1000) }
+
+    /// Since when a step goes on, by that clock; none where nobody knows.
+    func since(_ step: ChatItem) -> Double? {
+        let now = state?.now
+        return step["began"]?.number ?? (now?.item == step.id ? now?.since : nil) ?? seen[step.id]
+    }
+
+    /// `begins`: a step that is new here begins now; one that ran as the conversation
+    /// came began at some time before.
+    private func time(begins: Bool) {
+        var going = [String: Double]()
+        for item in items where item.kind == "step" && item.state == "doing" {
+            going[item.id] = seen[item.id] ?? (begins ? clock().timeIntervalSince1970 * 1000 : nil)
+        }
+        if let now = state?.now, let item = now.item, let since = now.since { going[item] = since }
+        seen = going
     }
 
     // MARK: The rest of a turn that was told folded
@@ -481,7 +509,9 @@ final class ChatFeed {
         case user(ChatItem)
         /// A turn's head: "Worked for 1 m 12 s · 5 steps ›", open or folded,
         /// with the pictures folded away. `folds`: something of it is out of
-        /// sight while it is folded; else there is nothing to press.
+        /// sight while it is folded; else there is nothing to press. Of one that runs,
+        /// that something will fold: until then its head says nothing, then for how long
+        /// it has worked.
         case turn(ChatItem, open: Bool, pictures: [ChatPicture], steps: Int, folds: Bool)
         /// Under the head of one that was opened and is not all here: that the rest is
         /// coming, or did not.
@@ -673,6 +703,12 @@ final class ChatFeed {
         for item in all {
             if let step = item["in"]?.string { inside[step, default: []].append(item) } else { items.append(item) }
         }
+        // Until a thought has words the line over the field alone says that it thinks.
+        if let now = state?.now?.item, let at = items.lastIndex(where: { $0.id == now }), items[at].kind == "thought",
+            items[at].open, items[at].text.allSatisfy(\.isWhitespace)
+        {
+            items.remove(at: at)
+        }
         items = inTheirTurns(items)
         let turns = Dictionary(items.filter { $0.kind == "turn" }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         // Of each turn its last words, the last of all it holds, what it left
@@ -686,6 +722,8 @@ final class ChatFeed {
         }
         var running = [String: [ChatItem]]()
         var worked = Set(left.keys)
+        // Those at work that hold what will fold once they are over.
+        var builds = Set<String>()
         var counted = [String: Int]()
         for item in items where item.kind == "step" {
             if let turn = item.turn { counted[turn, default: 0] += 1 }
@@ -706,6 +744,7 @@ final class ChatFeed {
             }
             if item.kind != "text" && item.kind != "user" && !quick(item) && !ChatAsk.decided(item) && !compacts(item) {
                 worked.insert(turn)
+                if !item.open, shows != .messages, turns[turn]?["began"]?.number ?? 0 > 0 { builds.insert(turn) }
             }
         }
         let answers = answers(items)
@@ -812,7 +851,7 @@ final class ChatFeed {
                 whole = true
                 flushSteps(open: false)
                 let seen = rows.contains {
-                    if case .turn(let turn, _, _, _, _) = $0 { turn["end"] != nil } else { true }
+                    if case .turn(let turn, _, _, _, let folds) = $0 { turn["end"] != nil || folds } else { true }
                 }
                 if seen { rows.append(.between) }
             }
@@ -843,7 +882,8 @@ final class ChatFeed {
                     rows.append(
                         .turn(
                             item, open: open, pictures: open || shows == .messages ? [] : pictures[item.id] ?? [],
-                            steps: left[item.id] ?? (began ? counted[item.id] ?? 0 : 0), folds: folds.contains(item.id)))
+                            steps: left[item.id] ?? (began ? counted[item.id] ?? 0 : 0),
+                            folds: (item["end"] == nil ? builds : folds).contains(item.id)))
                 }
                 // Of one that stands open what is missing has a place of its own (`between`).
                 if let rest = rests[item.id], rest == .failed || !open {

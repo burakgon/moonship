@@ -35,6 +35,9 @@ internal val ChatItem.acted: String
 internal val ChatItem.about: String?
     get() = if (kind != "step") null else (json.opt("about") as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
+/** Whether what a step acted on is words, as what a sub-agent is asked or a message says, and no command, path or pattern (0.48). */
+internal val ChatItem.worded: Boolean get() = json.optString("verb") in setOf("agent", "tool", "ask")
+
 /** What is copied of it: its words as they were written, or what a step ran or looked at. A command leaves out the way into the chat's own folder, as its
  * line does; one whose line has the way into another repository is copied as it ran. */
 internal val ChatItem.copied: String

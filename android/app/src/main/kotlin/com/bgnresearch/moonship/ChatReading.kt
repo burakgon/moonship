@@ -61,20 +61,22 @@ internal fun planSteps(plan: ChatItem) = plan.json.optJSONArray("steps")?.let { 
 
 /** The clock of [host], read once a second or as seldom as [every] says: what it tells began by that one, and this phone's may be minutes off. */
 @Composable
-internal fun clockOf(host: Computer, every: Long = 1_000): Long {
-    fun read() = System.currentTimeMillis() + (host.clockOffset ?: 0) * 1_000
-    var now by remember(host) { mutableLongStateOf(read()) }
-    LaunchedEffect(host, every) { while (true) { delay(every); now = read() } }
+internal fun clockOf(host: Computer, every: Long = 1_000): Long = ticking(host, every) { System.currentTimeMillis() + (host.clockOffset ?: 0) * 1_000 }
+
+/** The clock that what [room]'s chat tells is counted by, each second. */
+@Composable
+internal fun clockOf(room: ChatRoom): Long = ticking(room, 1_000, room::clock)
+
+@Composable
+private fun ticking(whose: Any, every: Long, read: () -> Long): Long {
+    var now by remember(whose) { mutableLongStateOf(read()) }
+    LaunchedEffect(whose, every) { while (true) { delay(every); now = read() } }
     return now
 }
 
-/** Milliseconds since [began] (by the computer's clock, as `began` is told), else since this phone first saw it run. */
+/** Milliseconds a step of [room]'s has been going on; none where nobody knows since when. */
 @Composable
-internal fun since(room: ChatRoom, item: ChatItem): Long? {
-    val now = clockOf(room.host)
-    val began = item.json.optLong("began", 0)
-    return if (began > 0) (now - began).coerceAtLeast(0) else room.running(item.id)
-}
+internal fun since(room: ChatRoom, item: ChatItem): Long? = room.since(item)?.let { (clockOf(room) - it).coerceAtLeast(0) }
 
 /** Stop beside something that goes on by itself and can be stopped alone, while the conversation goes on. [what] is what it stops, for who hears it. Pressed once,
  * it waits until that has ended, or until the agent says that it did not stop it. */

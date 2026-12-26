@@ -332,7 +332,7 @@ private fun RanHead(room: ChatRoom, run: ChatRan.Run?, back: () -> Unit, close: 
 /** How a run ended; of one that goes on, for how long it has. [before] it stands which of several repositories that was in, where nothing over it says so. */
 @Composable
 private fun RanEnd(room: ChatRoom, run: ChatRan.Run, before: String? = null) =
-    Quiet(listOfNotNull(before, if (run.began == null) run.ended else run.ended(clockOf(room.host), appWords())).joinToString(" · "))
+    Quiet(listOfNotNull(before, if (run.began == null) run.ended else run.ended(clockOf(room), appWords())).joinToString(" · "))
 
 /** The command of a run and how that ended. Which of several repositories it was in stands after the command where one line has room for both, else before how it
  * ended: no name is cut, and a long command keeps the whole width. */

@@ -41,7 +41,7 @@ struct ChatView: View {
         if !host.online { return .net }
         if asked != nil || feed.lingering != nil { return .card }
         if ChatBlocked.block(host: host, terminal: terminal, feed: feed) != nil { return .card }
-        return working || feed.goingWords != nil || !feed.helpers.isEmpty ? .step : nil
+        return working || feed.goingWords != nil || !feed.helpers.isEmpty || feed.state?.now != nil ? .step : nil
     }
 
     var body: some View {
@@ -269,6 +269,14 @@ struct ChatRowView: View {
         switch row {
         case .user(let item):
             ChatBubble(item: item, terminal: terminal, feed: feed, repeatThis: repeats(item) ? { repeatAsTask(item) } : nil)
+        case .turn(let item, _, _, _, true) where item["end"] == nil:
+            // Where it will say for how long it worked, over what will fold then.
+            if let began = item["began"]?.number {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    ChatFold(words: ChatTime.working(began, at: feed.clock(context.date)), open: nil)
+                }
+                .accessibilityIdentifier("chat-working-for")
+            }
         case .turn(let item, let open, let pictures, let steps, let folds):
             if let ms = item["ms"]?.int, item["end"] != nil {
                 // One its plan stopped did not fail: it waits for its plan.
@@ -490,7 +498,8 @@ private struct ChatFold: View {
             Text(verbatim: words).multilineTextAlignment(.leading)
             if !among, open != nil { chevron }
         }
-        .chatFont(size: ChatType.line).foregroundStyle(ink)
+        // While it counts its digits do not move it.
+        .chatFont(size: ChatType.line, digits: true).foregroundStyle(ink)
         .frame(minHeight: ChatType.row).contentShape(.rect)
     }
 
@@ -821,6 +830,12 @@ enum ChatTime {
         return String(localized: "\(minutes / 60) h \(minutes % 60) m", bundle: bundle)
     }
 
+    /// "Working for 12 s", from its first second on.
+    static func working(_ began: Double, at now: Date) -> String {
+        let time = Int(min(max(1000, now.timeIntervalSince1970 * 1000 - began), 1e12))
+        return String(localized: "Working for \(duration(time) ?? "")")
+    }
+
     /// "Worked for 1 m 12 s · 5 steps".
     static func worked(_ ms: Int, end: String?, by: String? = nil, steps: Int) -> String {
         Self.steps(worked(ms, end: end, by: by), steps)
@@ -965,11 +980,11 @@ struct ChatStep: View {
         }
     }
 
-    /// What it acted on, in the type of code; what a sub-agent was asked, in
-    /// words. A path that does not fit keeps its end, the file's name.
+    /// What it acted on, in the type of code; what a sub-agent was asked or a message
+    /// said, in words. A path that does not fit keeps its end, the file's name.
     private var acted: some View {
         let verb = item["verb"]?.string
-        let words = verb == "agent"
+        let words = item.worded
         return Text(verbatim: what)
             .chatFont(size: words ? ChatType.line : ChatType.small, design: words ? .default : .monospaced)
             .foregroundStyle(Ink.secondary).truncationMode(verb == "read" || verb == "edit" ? .head : .tail)
@@ -993,7 +1008,7 @@ struct ChatStep: View {
                     if !running, !what.isEmpty { acted.lineLimit(2) }
                     HStack(spacing: ChatType.gap) {
                         counts
-                        if running, item["began"] != nil {
+                        if running {
                             // Its line is there before the first second is told,
                             // so that nothing under it moves then.
                             longest.overlay(alignment: .leading) { time.fixedSize() }.foregroundStyle(Ink.secondary)
@@ -1053,9 +1068,9 @@ struct ChatStep: View {
     /// How long it took; while it runs, how long it has, told on by itself.
     @ViewBuilder private var time: some View {
         if running {
-            if let began = item["began"]?.number {
+            if let since = feed.since(item) {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    if let time = ChatTime.since(began, at: context.date) { Text(verbatim: time) }
+                    if let time = ChatTime.since(since, at: feed.clock(context.date)) { Text(verbatim: time) }
                 }
             }
         } else if let time = item["ms"]?.int.flatMap(ChatTime.duration) {

@@ -1,5 +1,8 @@
 package com.bgnresearch.moonship
 
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatLine
+import com.bgnresearch.moonship.bridge.ChatPipe
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -174,6 +177,32 @@ class EngineWordsTest {
     }
 
     /** Why a computer does not give this phone another one (`network`, `bridge::through`), with their names in it. */
+    /** What the agent does now, as its chat tells it in one line: all but what the agent says itself. */
+    @Test fun whatTheAgentDoesNowIsSaidInTurkish() {
+        fun step(more: String = "", kind: String = "step"): ChatItem {
+            var tell: (ByteArray) -> Unit = {}
+            val line = ChatLine(1, "test", "Ada")
+            line.connect { _, receive, _ ->
+                tell = receive
+                object : ChatPipe {
+                    override fun write(bytes: ByteArray) = true
+                    override fun close() = Unit
+                }
+            }
+            val item = """{"id":"s","kind":"$kind","verb":"read","title":"Reading","what":"src/a.rs","state":"doing"$more}"""
+            tell("""{"hello":1,"chat":"9f","epoch":"k","agent":"claude","name":"Claude Code","folder":"/orbit"}${"\n"}{"n":1,"set":[$item]}${"\n"}""".toByteArray())
+            return line.items.single()
+        }
+        for ((told, turkish) in listOf("Waiting for Claude" to "Claude bekleniyor", "Waiting for 1 agent" to "1 ajan bekleniyor", "Waiting for 3 agents" to "3 ajan bekleniyor",
+            "Thinking" to "Düşünüyor", "Stopping…" to "Durduruluyor…", "Starting Claude Code" to "Claude Code başlatılıyor",
+            "Claude is overloaded, retrying (3 of 10)" to "Claude çok yoğun, yeniden deneniyor (3/10)")) assertEquals(turkish, words.now(told, null))
+        assertEquals("Düşünüyor", words.now("Thinking", step(kind = "thought")))
+        assertEquals("Okuyor: src/a.rs", words.now("Reading src/a.rs", step()))
+        assertEquals("Okuyor: src/a.rs ve 2 tane daha", words.now("Reading src/a.rs and 2 more", step()))
+        assertEquals("Waiting for the build", words.now("Waiting for the build", step(""","about":"Waiting for the build"""")))
+        assertEquals("Waiting for the build ve 2 tane daha", words.now("Waiting for the build and 2 more", step(""","about":"Waiting for the build"""")))
+    }
+
     @Test fun whyAnotherComputerIsNotReachedIsSaidInTurkish() {
         for ((english, turkish) in listOf(
             "MacBook Pro no longer knows this phone." to "MacBook Pro bu telefonu artık tanımıyor.",

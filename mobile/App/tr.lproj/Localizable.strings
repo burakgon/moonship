@@ -551,6 +551,7 @@
 "Waits for the connection" = "Bağlantıyı bekliyor";
 "Worked" = "Çalıştı";
 "Worked for %@" = "%@ çalıştı";
+"Working for %@" = "Çalışıyor · %@";
 "Your %@ is used up until %@." = "%1$@ doldu; %2$@ olunca yenilenir.";
 "edited %lld files" = "%lld dosya düzenledi";
 "edited 1 file" = "1 dosya düzenledi";

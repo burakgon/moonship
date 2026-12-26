@@ -173,7 +173,7 @@ private struct ChatRanRow: View {
     }
 
     private func ended(_ run: ChatRan.Run, in place: String? = nil) -> some View {
-        ChatRanEnd(run: run, place: place).chatFont(size: 14, digits: true).foregroundStyle(Ink.secondary)
+        ChatRanEnd(run: run, feed: feed, place: place).chatFont(size: 14, digits: true).foregroundStyle(Ink.secondary)
     }
 
     private func line(_ sign: ChatRan.Sign?, opens: Bool = false, @ViewBuilder words: () -> some View) -> some View {
@@ -202,11 +202,12 @@ private struct ChatRanRow: View {
 /// which of several repositories that was in, where nothing over it says so.
 private struct ChatRanEnd: View {
     let run: ChatRan.Run
+    let feed: ChatFeed
     var place: String?
 
     var body: some View {
         if run.began != nil {
-            TimelineView(.periodic(from: .now, by: 1)) { words(run.ended(at: $0.date)) }
+            TimelineView(.periodic(from: .now, by: 1)) { words(run.ended(at: feed.clock($0.date))) }
         } else {
             words(run.ended)
         }
