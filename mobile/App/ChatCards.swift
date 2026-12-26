@@ -394,6 +394,14 @@ enum ChatAsk {
         }
         return questions > 1 ? (index + 1, questions) : nil
     }
+
+    /// The same beside its title, after what the question is about, in the agent's word or two:
+    /// "Layout · 2 of 3". A longer one would take the title its room.
+    static func aside(_ item: ChatItem, index: Int, about: String?) -> String? {
+        guard let (number, count) = place(item, index: index) else { return nil }
+        let about = about.map { ChatVisible.text($0) }.flatMap { words($0) }.flatMap { $0.count <= 16 ? $0 : nil }
+        return [about, String(localized: "\(number) of \(count)")].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 /// What the agent asks leave to do, on the plane above the field: what is
@@ -584,16 +592,21 @@ struct ChatApprovalCard: View {
         return ChatVisible.text(ChatWords.local(asked["title"]?.string ?? ""))
     }
 
-    /// "+3 −1" of a change; "3 steps" of a plan.
+    /// "+3 −1" of a change; "3 steps" of a plan; and which of several cards it is.
     private var trailing: Text? {
+        let said = [amount, feed.cards].compactMap { $0 }
+        return said.isEmpty ? nil : Text(verbatim: said.joined(separator: " · "))
+    }
+
+    private var amount: String? {
         if Self.plan(asked) {
             let count = steps
-            return count == 0 ? nil : Text(count == 1 ? "1 step" : "\(count) steps")
+            return count == 0 ? nil : count == 1 ? String(localized: "1 step") : String(localized: "\(count) steps")
         }
         guard asked["diff"] != nil else { return nil }
         let (added, removed) = (lines.count { $0.tone == 1 }, lines.count { $0.tone == 2 })
         let sides = [added > 0 ? "+\(added)" : "", removed > 0 ? "−\(removed)" : ""].filter { !$0.isEmpty }
-        return sides.isEmpty ? nil : Text(verbatim: sides.joined(separator: " "))
+        return sides.isEmpty ? nil : sides.joined(separator: " ")
     }
 
     var body: some View {

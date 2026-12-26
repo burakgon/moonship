@@ -14,6 +14,8 @@ struct ChatTaken {
         /// It comes back into the field, where it cannot wait as it did.
         let field: Bool
         let dismissed: Bool
+        /// It waited here, for the connection.
+        var entry: ChatOutbox.Entry?
     }
     fileprivate(set) var gone = [One]()
     /// What is asked about a message and not answered yet: whether it leaves by that.
@@ -21,7 +23,10 @@ struct ChatTaken {
     fileprivate var presses = 0
 
     /// The next message goes: nothing is brought back any more.
-    mutating func forget() { gone = [] }
+    @MainActor mutating func forget() {
+        gone.compactMap(\.entry).forEach(ChatOutbox.forget)
+        gone = []
+    }
 
     /// What Undo brings back now: all that the last press took.
     var last: [One] {
@@ -137,13 +142,32 @@ extension ChatFeed {
     }
 
     private func leaves(_ one: ChatTaken.One) {
-        ask(one.message, "drop") { [self] in
-            taken.gone.append(one)
-            Task { [weak self] in
-                try? await Task.sleep(for: ChatTaken.minute)
-                self?.taken.gone.removeAll { $0 == one }
-            }
+        ask(one.message, "drop") { [self] in left(one) }
+    }
+
+    private func left(_ one: ChatTaken.One) {
+        taken.gone.append(one)
+        Task { [weak self] in
+            try? await Task.sleep(for: ChatTaken.minute)
+            guard let self, let at = taken.gone.firstIndex(of: one) else { return }
+            taken.gone.remove(at: at).entry.map(ChatOutbox.forget)
         }
+    }
+
+    /// One that waited for the connection was taken out of those that do. `dismissed`: nobody can
+    /// say that it was not sent.
+    func tookOut(_ entry: ChatOutbox.Entry, dismissed: Bool) {
+        let files = (entry.chosen ?? []).map { ChatValue.object(["name": .string($0)]) }
+        let message: [String: ChatValue] = [
+            "id": .string(entry.key), "kind": .string("user"), "text": .string(entry.typed),
+            "files": .array(files + (entry.extras?.files ?? [])),
+        ]
+        guard let message = ChatItem(.object(message)) else { return }
+        taken.presses += 1
+        left(
+            .init(
+                message: message, press: taken.presses, place: 0, held: false, field: false, dismissed: dismissed,
+                entry: entry))
     }
 
     private func ask(_ message: ChatItem, _ request: String, done: @escaping @MainActor () -> Void = {}) {
@@ -165,14 +189,15 @@ extension ChatFeed {
         let field = state?.held != nil && !takesPlace
         let back = taken.last.sorted { $0.place < $1.place }
         taken.gone.removeAll(where: back.contains)
-        for one in back where !one.field && !field {
+        for entry in back.compactMap(\.entry) { send(entry) }
+        for one in back where !one.field && !field && one.entry == nil {
             var entry = ChatOutbox.Entry(key: UUID().uuidString, text: one.message.text, when: "after")
             if let files = one.message["files"]?.array, !files.isEmpty { entry.extras = ChatDraftExtras(files: files) }
             entry.place = one.place
             entry.hold = one.held ? true : nil
             send(entry)
         }
-        for one in back.reversed() where one.field || field { comesBack(one.message) }
+        for one in back.reversed() where one.entry == nil && (one.field || field) { comesBack(one.message) }
     }
 }
 

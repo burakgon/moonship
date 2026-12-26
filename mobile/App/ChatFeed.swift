@@ -72,7 +72,7 @@ final class ChatFeed {
     var draft: String {
         get { writing.text }
         set {
-            if newValue != writing.text { writing.card = nil }
+            if newValue != writing.text { (writing.card, writing.isLine) = (nil, false) }
             writing.text = newValue
         }
     }
@@ -133,6 +133,12 @@ final class ChatFeed {
     @ObservationIgnored var delivery: Task<Void, Never>?
     /// Why the last message wasn't taken, in the chat's words.
     var problemWithSend: String?
+    /// What came of the last Stop.
+    var stopping = ChatStopping()
+    /// When the field's Send was pressed last, until the chat has said what came of that, and how
+    /// often it took what was sent: the keyboard goes down then (`tookIt`).
+    @ObservationIgnored var sentOff: ContinuousClock.Instant?
+    private(set) var went = 0
     /// Messages that were just taken out of those that wait, or dismissed, and what is
     /// asked about one now (`ChatTaken`).
     var taken = ChatTaken()
@@ -336,17 +342,33 @@ final class ChatFeed {
         state?.asks.lazy.compactMap { id in self.items.first { $0.id == id && $0.state == "open" } }.first
     }
 
+    /// "1 of 3" beside the title of the card in front, while more of them ask.
+    var cards: String? {
+        let asks = state?.asks ?? []
+        let count = asks.count < 2 ? 0 : asks.count { id in items.contains { $0.id == id && $0.state == "open" } }
+        return count > 1 ? String(localized: "\(1) of \(count)") : nil
+    }
+
     /// A page put words into the field that wait to be gone on with: the chat
     /// takes the keyboard.
     var goesOn = false
 
+    /// The chat has what was sent by the field's Send: nobody needs the keyboard now, but where
+    /// more was written meanwhile. One that was long on its way leaves it as it is.
+    func tookIt() {
+        guard let sent = sentOff else { return }
+        sentOff = nil
+        if .now - sent < .seconds(5), !writing.holdsWords { went += 1 }
+    }
+
     /// What the person types in the field: begun under a card, it is written
     /// for that card. The computer is told a moment after.
     func write(_ words: String) {
+        let isLine = staysLine(words)
         let card = ChatAsk.card(
             for: words, over: draft, written: writing.card, asked: taking, question: taking.map { given($0).index } ?? 0)
         draft = words
-        writing.card = card
+        (writing.card, writing.isLine) = (card, isLine)
         writtenOverChoice()
         if ChatAsk.words(words) == nil || fieldNote == ChatWriting.queued { fieldNote = nil }
         if ChatAsk.words(words) == nil { writing.missing = [] }
@@ -418,7 +440,9 @@ final class ChatFeed {
                 draft = String(field.dropFirst(words.count).drop(while: \.isWhitespace))
                 typed()
             }
+            tookIt()
         } catch ChatFailure.refused(let why) {
+            sentOff = nil
             refuse(card.id, why)
         } catch {}
     }
@@ -925,7 +949,9 @@ final class ChatFeed {
         var inside = [String: [ChatItem]]()
         var items = [ChatItem]()
         items.reserveCapacity(all.count)
-        for item in all {
+        // What a part of Moonship gave says that itself: no note over it does.
+        let given = Set(all.lazy.filter { $0.part != nil }.map { $0.id + "-task" })
+        for item in all where given.isEmpty || !given.contains(item.id) {
             if let step = item["in"]?.string { inside[step, default: []].append(item) } else { items.append(item) }
         }
         // What is thought now is the line that says what the agent does. Until it has words that
@@ -1438,11 +1464,15 @@ enum ChatSheet: Identifiable, Equatable {
     case about, running, continueWith, access, shows, note
     /// What ran in a turn, by its id, and all that one step printed, by its own.
     case ran(String), output(String)
+    /// A long paste in the field, and what a choice of the question would look like.
+    case pasted(UUID), choice(ChatPreview.Look)
     var id: String {
         switch self {
         case .panel(let panel): "panel-" + panel.rawValue
         case .ran(let turn): "ran-" + turn
         case .output(let step): "output-" + step
+        case .pasted(let file): "pasted-" + file.uuidString
+        case .choice(let look): "choice-" + look.ask
         case .access: "access"
         case .shows: "shows"
         case .note: "note"

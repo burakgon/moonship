@@ -71,6 +71,7 @@ import Testing
     ) async throws {
         self.follows = follows
         self.agent = agent
+        ChatFeed.turning = .zero
         computer = try await ScriptedComputer([:])
         host = computer.host
         terminal = Terminal(id: 5, host: host)

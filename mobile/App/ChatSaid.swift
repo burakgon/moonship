@@ -148,6 +148,68 @@ struct ChatQuoted: View {
     }
 }
 
+/// What a part of Moonship gave the agent, as its watcher of pull requests does: Moonship's own,
+/// on the left as it is, and no bubble of the person's. Folded to its first lines.
+struct ChatGiven: View {
+    let item: ChatItem
+    let feed: ChatFeed
+    let open: Bool
+    let turn: () -> Void
+    @Environment(\.chatWidth) private var width
+    @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
+    @ScaledMetric(relativeTo: .body) private var size = ChatType.text
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
+
+    var body: some View {
+        let blocks = feed.read.blocks(item)
+        let plain = ChatPiece.of(blocks).map(\.words).joined(separator: "\n")
+        let room = min(width, measure) - 2 * Measure.edge - mark - ChatType.gap
+        let isLong = ChatOwnWords.isLong(plain, in: room, size: size, most: 4)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: ChatType.gap) {
+                Image(systemName: "arrow.triangle.pull").chatFont(size: 14).foregroundStyle(Brand.blue)
+                    .frame(width: mark).accessibilityHidden(true)
+                Text(verbatim: "Moonship · " + ChatWords.shared.sender(item.part ?? ""))
+                    .chatFont(size: ChatType.line, weight: .medium)
+            }
+            .frame(minHeight: ChatType.row)
+            Group {
+                if isLong, !open {
+                    Text(verbatim: plain).chatFont(size: ChatType.text).lineSpacing(ChatType.leading).lineLimit(3)
+                } else {
+                    ChatMarkdownView(blocks: blocks, said: "Moonship")
+                }
+            }
+            .padding(.leading, mark + ChatType.gap)
+            if isLong { ChatShowAll(open: open, turn: turn).padding(.leading, mark + ChatType.gap) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+        }
+        .accessibilityIdentifier("chat-given")
+    }
+}
+
+/// Under long words that stand folded: shows them all, or folds them again.
+private struct ChatShowAll: View {
+    let open: Bool
+    let turn: () -> Void
+
+    var body: some View {
+        Button(action: turn) {
+            HStack(spacing: 5) {
+                Text(open ? "Show Less" : "Show All")
+                Image(systemName: open ? "chevron.up" : "chevron.down").chatFont(size: 11, weight: .semibold)
+            }
+            .chatFont(size: ChatType.line, weight: .medium).foregroundStyle(Ink.secondary)
+            .frame(minWidth: Measure.target, minHeight: Measure.target, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain).padding(.bottom, -10)
+        .accessibilityIdentifier("chat-said-whole")
+    }
+}
+
 /// A person's own words. Of more than twelve rows the first eight stand there, and what shows them
 /// all: a long paste does not stand between a question and its answer.
 struct ChatOwnWords: View {
@@ -168,18 +230,7 @@ struct ChatOwnWords: View {
                 .modifier(ChatMarkable(path: [0], words: words, begins: false))
                 .lineLimit(isLong && !open ? Self.first : nil)
                 .accessibilityLabel(Text("You said, \(words)"))
-            if isLong {
-                Button(action: turn) {
-                    HStack(spacing: 5) {
-                        Text(open ? "Show Less" : "Show All")
-                        Image(systemName: open ? "chevron.up" : "chevron.down").chatFont(size: 11, weight: .semibold)
-                    }
-                    .chatFont(size: ChatType.line, weight: .medium).foregroundStyle(Ink.secondary)
-                    .frame(minWidth: Measure.target, minHeight: Measure.target, alignment: .leading).contentShape(.rect)
-                }
-                .buttonStyle(.plain).padding(.bottom, -10)
-                .accessibilityIdentifier("chat-said-whole")
-            }
+            if isLong { ChatShowAll(open: open, turn: turn) }
         }
     }
 
@@ -187,7 +238,7 @@ struct ChatOwnWords: View {
 
     /// Whether they take more rows than `most`: told from the words alone, so that they stand
     /// there folded from the first drawing on.
-    static func isLong(_ words: String, in room: CGFloat, size: CGFloat) -> Bool {
+    static func isLong(_ words: String, in room: CGFloat, size: CGFloat, most: Int = most) -> Bool {
         let letters = words.utf16.count
         guard room > 0, letters > most else { return false }
         let lines = words.utf8.count { $0 == 10 }
@@ -195,7 +246,7 @@ struct ChatOwnWords: View {
         // No letter is wider than the type is high.
         if Double(letters) * size / room + Double(lines) + 1 <= Double(most) { return false }
         if letters > 4000 { return true }
-        let key = "\(Int(room)) \(size) \(words)" as NSString
+        let key = "\(most) \(Int(room)) \(size) \(words)" as NSString
         if let known = known.object(forKey: key) { return known.boolValue }
         let font = UIFont.systemFont(ofSize: size)
         let high = (words as NSString).boundingRect(

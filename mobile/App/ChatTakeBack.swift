@@ -22,11 +22,15 @@ extension ChatFeed {
                 || item.text.hasPrefix("A new conversation begins here: "))
     }
 
-    /// A message the conversation can go back to: it began a turn in the one
-    /// the agent is in, nothing runs, nothing is asked.
+    /// A message the conversation can go back to now: nothing runs, nothing is asked.
     func editable(_ item: ChatItem) -> Bool {
-        guard item.kind == "user", item.turn == nil, ["sent", "unsure"].contains(item.state ?? ""), !busy,
-            (state?.asks ?? []).isEmpty, !copied(item),
+        !busy && (state?.asks ?? []).isEmpty && isPlaceToGoBack(item)
+    }
+
+    /// One that it can go back to once its agent rests: it began a turn in the conversation the
+    /// agent is in.
+    func isPlaceToGoBack(_ item: ChatItem) -> Bool {
+        guard item.kind == "user", item.turn == nil, ["sent", "unsure"].contains(item.state ?? ""), !copied(item),
             !items.contains(where: { $0.at > item.at && Self.begins($0) })
         else { return false }
         // In the agent's own Terminal one that was typed there is as good.

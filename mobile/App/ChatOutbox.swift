@@ -64,6 +64,10 @@ enum ChatOutbox {
         chats.filter { ChatWriting.of($0).outbox.contains { $0.home == home } }.sorted()
     }
 
+    /// Those written since the app started, by their keys: of one from before nobody knows whether
+    /// it had gone.
+    @MainActor static var new = Set<String>()
+
     // MARK: Files chosen here
 
     /// Those of messages sent in this run: they are not read again.
@@ -179,6 +183,7 @@ extension ChatFeed {
         hasRead()
         // What was taken out before the next message stays out.
         if entry.place == nil, entry.edits == nil, entry.compacts != true { taken.forget() }
+        ChatOutbox.new.insert(entry.key)
         writing.outbox.append(entry)
         deliver(entry)
     }
@@ -189,14 +194,17 @@ extension ChatFeed {
         let writing = writing, before = delivery
         delivery = Task {
             await before?.value
-            guard !ended else { return }
+            // Taken back meanwhile, it goes nowhere.
+            guard !ended, writing.outbox.contains(where: { $0.key == entry.key }) else { return }
             await heard(entry, writing) {
                 guard let line = try await line(of: entry) else { return done(entry, writing) }
+                guard writing.outbox.contains(where: { $0.key == entry.key }) else { return }
                 // What the chat says to it is heard while the next one goes.
                 Task {
                     await heard(entry, writing) {
                         try await session.request(line, key: entry.key)
                         done(entry, writing)
+                        tookIt()
                     }
                 }
             }
@@ -254,6 +262,7 @@ extension ChatFeed {
             // Once, also where two windows sent it.
             guard writing.outbox.contains(where: { $0.key == entry.key }) else { return }
             problemWithSend = why
+            sentOff = nil
             if fieldNote == ChatWriting.queued { fieldNote = nil }
             // The one whose place it was to take stands there still, with the same words.
             if entry.replaces == nil {
@@ -262,6 +271,37 @@ extension ChatFeed {
             }
             done(entry, writing)
         } catch {}
+    }
+
+    /// Whether one that waits for the connection can be changed or taken back.
+    func waitsHere(_ entry: ChatOutbox.Entry) -> Bool { !ready && entry.edits == nil && entry.instead == nil }
+
+    /// It went over a connection that was lost before the chat answered: it may have arrived.
+    func mayHaveGone(_ entry: ChatOutbox.Entry) -> Bool {
+        session.went.contains(entry.key) || !ChatOutbox.new.contains(entry.key)
+    }
+
+    /// Its words and files stand in the field again, before what is written there.
+    func edit(_ entry: ChatOutbox.Entry) {
+        let writing = writing
+        Task {
+            let files = await ChatOutbox.files(of: entry).compactMap(\.self)
+            // The connection may be back, and it has gone.
+            guard waitsHere(entry), writing.outbox.contains(where: { $0.key == entry.key }) else { return }
+            session.drop(entry.key)
+            giveBack(ChatShared(entry.typed, entry.extras ?? ChatDraftExtras()), files: files)
+            done(entry, writing)
+            goesOn = true
+        }
+    }
+
+    /// It goes nowhere, and Undo brings it back (`ChatTaken`): its files stay as long.
+    func takeOut(_ entry: ChatOutbox.Entry) {
+        guard waitsHere(entry), let at = writing.outbox.firstIndex(where: { $0.key == entry.key }) else { return }
+        let mayHaveGone = mayHaveGone(entry)
+        session.drop(entry.key)
+        writing.outbox.remove(at: at)
+        tookOut(entry, dismissed: mayHaveGone)
     }
 
     private func done(_ entry: ChatOutbox.Entry, _ writing: ChatWriting) {

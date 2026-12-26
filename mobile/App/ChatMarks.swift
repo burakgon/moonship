@@ -56,10 +56,11 @@ struct ChatPiece: Equatable {
 
     private static func words(_ spans: [MarkdownSpan]) -> String { spans.map(\.text).joined() }
 
-    /// Those of a row of the chat: what was said in it. Its steps, notes and
+    /// Those of a row of the chat: what was said in it, and what went wrong. Its steps and
     /// buttons are none.
-    static func of(_ row: ChatFeed.Row) -> [ChatPiece] {
+    @MainActor static func of(_ row: ChatFeed.Row) -> [ChatPiece] {
         switch row {
+        case .user(let item) where item.part != nil: of(ChatMarkdown.blocks(item.text))
         case .user(let item): item.ownWords.isEmpty ? [] : [ChatPiece(path: [0], words: item.ownWords)]
         case .text(let item, _): of(ChatMarkdown.blocks(item.text, open: item.open))
         case .steps(_, _, let shown, _), .agents(_, _, let shown, _):
@@ -67,6 +68,9 @@ struct ChatPiece: Equatable {
             shown.enumerated().flatMap { at, item in
                 item.kind == "text" ? of(ChatMarkdown.blocks(item.text, open: item.open), path: [at]) : []
             }
+        case .note(let item):
+            [ChatPiece(path: [0], words: ChatNote.words(item))]
+                + (ChatNote.more(item).map { [ChatPiece(path: [1], words: $0, gap: .line)] } ?? [])
         default: []
         }
     }

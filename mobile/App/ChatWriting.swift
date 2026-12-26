@@ -94,6 +94,9 @@ final class ChatWriting {
     /// Notes on the plans of the conversation, which go with the answers to
     /// them, and what is typed of one.
     var plans: PlanBook { didSet { if plans != oldValue { keepPlans() } } }
+    /// The words are a line to run: a "!" was typed into the empty field (`ChatFeed.staysLine`).
+    /// That is known here alone and only for now: words that are kept are words.
+    var isLine = false
     /// The card the words were begun under (`ChatAsk.takes`): they are its
     /// answer, and no other's.
     var card: String? {
@@ -381,7 +384,11 @@ struct ChatBeside: View {
                 }
                 ForEach(Array(feed.extras.files.enumerated()), id: \.offset) { _, file in
                     let name = file["name"]?.string ?? ((file["path"]?.string ?? "") as NSString).lastPathComponent
-                    AttachedChip(symbol: FieldFiles.symbol(name), name: name) {
+                    let lines = file["pasted"]?.int
+                    AttachedChip(
+                        symbol: lines == nil ? FieldFiles.symbol(name) : "text.alignleft",
+                        name: lines.map(ChatPasted.title) ?? name
+                    ) {
                         feed.extras.files.removeAll { $0 == file }
                         feed.typed()
                     }

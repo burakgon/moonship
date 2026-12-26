@@ -210,7 +210,7 @@ struct ChatListRow: View {
                 }
                 .coordinateSpace(.named(cell))
             } else if id == ChatRowStore.queue {
-                ChatQueue(feed: feed, menus: store.menus).padding(.top, ChatType.between)
+                ChatQueue(host: host, feed: feed, menus: store.menus).padding(.top, ChatType.between)
             } else if let row = shown.row {
                 ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
             }

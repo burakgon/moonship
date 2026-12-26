@@ -89,9 +89,7 @@ import Testing
         let feed = talk.feed
         feed.write("The gold one")
         try await talk.press("ask-fold")
-        #expect(
-            feed.draft.isEmpty && !talk.shows("ask-answer")
-                && feed.wanted == [String(localized: "chat.field", defaultValue: "Message")])
+        #expect(feed.draft.isEmpty && !talk.shows("ask-answer") && !feed.isForCard)
         feed.write("Then the string")
         try await talk.press("chat-send")
         try await talk.until { talk.waiting == ["Then the string"] }

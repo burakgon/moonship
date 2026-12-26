@@ -116,6 +116,13 @@ struct ChatView: View {
             composing = false
             terminal.chatKeyboard = nil
         }
+        // What was sent is with the agent, and its answer has the screen. With a keyboard of
+        // keys the field stays where they go.
+        .onChange(of: feed.went) {
+            guard composing, below > 120 else { return }
+            composing = false
+            terminal.chatKeyboard = nil
+        }
         // But for words it put into the field: it asks once it is away.
         .onChange(of: feed.goesOn) {
             guard $1 else { return }
@@ -163,7 +170,9 @@ struct ChatView: View {
                 ChatEndedUnsent(feed: feed) { host.endTalk(terminal.id) }
                     .modifier(FormBeside(host: host, terminal: terminal))
             } else if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
-                ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing, layer: layer) { plane }
+                ChatComposer(
+                    host: host, terminal: terminal, feed: feed, focused: $composing, layer: layer, keys: below <= 120
+                ) { plane }
             } else {
                 plane
                 ChatFollowStop(feed: feed)
@@ -285,6 +294,10 @@ struct ChatRowView: View {
 
     @ViewBuilder private var content: some View {
         switch row {
+        case .user(let item) where item.part != nil && !["failed", "unsure"].contains(item.state ?? ""):
+            ChatGiven(item: item, feed: feed, open: feed.opened.contains("whole-" + item.id)) {
+                toggle("whole-" + item.id)
+            }
         case .user(let item):
             ChatBubble(
                 item: item, terminal: terminal, feed: feed, open: feed.opened.contains("whole-" + item.id),
@@ -796,6 +809,14 @@ struct ChatBubble: View {
                     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
                     if feed.editable(item) {
                         Button("Edit from Here", systemImage: "pencil") { feed.askToGoBack(to: item) }
+                    } else if feed.isPlaceToGoBack(item) {
+                        // Left out, it was looked for.
+                        Button {
+                        } label: {
+                            Label("Edit from Here", systemImage: "pencil")
+                            Text("when \(feed.agentName) is done")
+                        }
+                        .disabled(true)
                     }
                 }
                 if let repeatThis {
@@ -1136,7 +1157,10 @@ struct ChatStep: View {
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
                 .accessibilityValue(running ? Text("Working") : Text(""))
-            if running, item["stop"]?.bool == true { ChatStopStep(item: item, feed: feed) }
+            // Claude Code's lines run beside its turns, and its Stop is not theirs.
+            if running, item["stop"]?.bool == true || item.isLine && feed.hello?.agent == "claude" {
+                ChatStopStep(item: item, feed: feed)
+            }
         }
     }
 
@@ -1402,7 +1426,7 @@ struct ChatNote: View {
 
     /// The engine's sentences in the phone's language; what the agent named or said in
     /// them stays as it is.
-    private var words: String {
+    static func words(_ item: ChatItem) -> String {
         switch item["of"]?.string {
         case "why": ChatWords.local(item.text)
         case "recap": ChatWords.recap(item.text)
@@ -1410,7 +1434,13 @@ struct ChatNote: View {
         }
     }
 
+    /// What more there is to say: the end of what failed, say.
+    static func more(_ item: ChatItem) -> String? {
+        item["more"]?.string.flatMap { $0.isEmpty ? nil : ChatWords.sentences($0) }
+    }
+
     var body: some View {
+        let words = Self.words(item)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: ChatType.gap) {
                 if let sign = Self.sign(item) {
@@ -1421,12 +1451,15 @@ struct ChatNote: View {
                     .foregroundStyle(
                         // A plain one is quiet, as the window has it.
                         item["tone"]?.string == "bad"
-                            ? Ink.failedText : item["tone"]?.string == "warn" ? Ink.waitingText : Ink.secondary)
+                            ? Ink.failedText : item["tone"]?.string == "warn" ? Ink.waitingText : Ink.secondary
+                    )
+                    // What went wrong is looked for elsewhere, or told to somebody.
+                    .modifier(ChatMarkable(path: [0], words: words))
             }
-            // What more there is to say: the end of what failed, say.
-            if let more = item["more"]?.string, !more.isEmpty {
-                Text(verbatim: ChatWords.sentences(more)).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
+            if let more = Self.more(item) {
+                Text(verbatim: more).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .modifier(ChatMarkable(path: [1], words: more))
             }
             if !Self.actions(item).isEmpty {
                 // In a row where they fit, else one under the other.
@@ -1597,21 +1630,13 @@ struct ChatEndedUnsent: View {
 /// while it works, as one Esc in its Terminal.
 struct ChatFollowStop: View {
     let feed: ChatFeed
-    @Environment(\.theme) private var theme
 
     var body: some View {
         let working = ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "")
         if working && feed.state?.can.contains("stop") == true {
             HStack {
                 Spacer()
-                Button("Stop", systemImage: "stop.fill") {
-                    Task { try? await feed.session.request(["do": "stop"]) }
-                }
-                .labelStyle(.iconOnly).chatFont(size: 14)
-                .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
-                .background(Color.primary, in: .circle)
-                .frame(width: 44, height: 44).contentShape(.rect)
-                .accessibilityIdentifier("chat-stop")
+                ChatStop(feed: feed)
             }
         }
     }

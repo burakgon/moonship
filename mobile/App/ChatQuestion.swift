@@ -164,10 +164,10 @@ struct ChatQuestionCard: View {
 
     private var card: some View {
         let front = front
-        let place = ChatAsk.place(item, index: front.given.index).map { Text("\($0.0) of \($0.1)") }
+        let place = ChatAsk.aside(item, index: front.given.index, about: front.question["header"]?.string) ?? feed.cards
         return AskPlane(
-            sign: .question, title: title(front), trailing: place, folded: folds, unfold: { fold(false) },
-            fold: { fold(true) }
+            sign: .question, title: title(front), trailing: place.map { Text(verbatim: $0) }, folded: folds,
+            unfold: { fold(false) }, fold: { fold(true) }
         ) {
             choices(front)
             if let said = feed.refused[item.id] {
@@ -235,7 +235,7 @@ struct ChatQuestionCard: View {
         } action: { _, height in
             content = height
         }
-        .frame(height: min(room(front.asked), max(content, 1)))
+        .frame(height: min(room(front), max(content, 1)))
     }
 
     private func row(_ choice: ChatValue, _ number: Int, _ front: Front) -> some View {
@@ -244,12 +244,20 @@ struct ChatQuestionCard: View {
         let key = number > 8 ? nil : KeyboardShortcut(KeyEquivalent(Character(String(number + 1))), modifiers: [])
         // The agent's own words: no table knows them.
         let words = ChatChoice(name: choice["name"]?.string ?? "", about: choice["about"]?.string)
-        return ChatAskRow(
-            choice: words, on: front.chosen.contains(id), many: front.many, text: text, small: small
-        ) {
-            if ready { feed.choose(id, of: item) }
+        let preview = ChatPreview.of(choice)
+        return VStack(alignment: .leading, spacing: 0) {
+            ChatAskRow(
+                choice: words, on: front.chosen.contains(id), many: front.many, text: text, small: small
+            ) {
+                if ready { feed.choose(id, of: item) }
+            }
+            .keyboardShortcut(key).accessibilityIdentifier("ask-choice-" + id)
+            if let preview {
+                ChatPreviewPicture(preview: preview) { feed.sheet = .choice(.init(ask: item.id, choice: id)) }
+                    .padding(.leading, 34).padding(.top, 2).padding(.bottom, 8)
+                    .accessibilityIdentifier("ask-look-" + id)
+            }
         }
-        .keyboardShortcut(key).accessibilityIdentifier("ask-choice-" + id)
     }
 
     private func answers(_ front: Front) -> some View {
@@ -276,8 +284,9 @@ struct ChatQuestionCard: View {
 
     private var line: some View { Rectangle().fill(Plane.line).frame(height: 1).padding(.leading, 34) }
 
-    private func room(_ asked: ChatAsked) -> CGFloat {
-        asked.rest.isEmpty ? min(fiveRows, max(96, chat / 3)) : min(fiveRows * 1.6, max(96, chat * 0.45))
+    private func room(_ front: Front) -> CGFloat {
+        let isMore = !front.asked.rest.isEmpty || front.choices.contains { ChatPreview.of($0) != nil }
+        return isMore ? min(fiveRows * 1.6, max(96, chat * 0.45)) : min(fiveRows, max(96, chat / 3))
     }
 
     /// Its first line: the question's own first paragraph, its marks read,

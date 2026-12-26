@@ -317,6 +317,9 @@ struct ChatSheets: ViewModifier {
                 case .ran(let turn): ChatRanSheet(feed: feed, turn: turn)
                 case .output(let step): ChatOutputSheet(feed: feed, step: step)
                 case .running: ChatWorkingSheet(feed: feed)
+                case .pasted(let id):
+                    if let file = feed.attached.first(where: { $0.id == id }) { ChatPastedSheet(feed: feed, file: file) }
+                case .choice(let look): ChatPreviewSheet(feed: feed, look: look)
                 case .panel, .about: EmptyView()
                 }
             }

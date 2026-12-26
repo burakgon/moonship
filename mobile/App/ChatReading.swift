@@ -32,6 +32,11 @@ enum ChatCount {
         Int(min(9_999, max(0, count / of * 100)).rounded())
     }
 
+    /// The same of one that has little room left: from four fifths on.
+    static func nearlyFull(used: Double, of: Double) -> String? {
+        percent(used, of: of) >= 80 ? fullness(used: used, of: of) : nil
+    }
+
     static func cost(_ dollars: Double) -> String {
         dollars.formatted(.currency(code: "USD").precision(.fractionLength(2)))
     }
@@ -108,7 +113,8 @@ struct ChatStopStep: View {
             refused?.wrappedValue = nil
             Task {
                 do {
-                    try await feed.session.request(["do": "act", "id": item.id, "action": "stop"])
+                    try await feed.session.request(
+                        item.isLine ? ["do": "shell", "stop": true] : ["do": "act", "id": item.id, "action": "stop"])
                 } catch ChatFailure.refused(let words) {
                     if let refused { refused.wrappedValue = words } else { feed.problemWithSend = words }
                     asked = false
@@ -130,6 +136,8 @@ struct ChatStopStep: View {
 }
 
 extension ChatItem {
+    /// A line the person ran with "!".
+    var isLine: Bool { kind == "step" && self["by"]?.string == "you" && self["verb"]?.string == "run" }
     /// The step of a sub-agent of the agent's own.
     var helper: Bool { kind == "step" && self["in"]?.string == nil && self["verb"]?.string == "agent" }
     /// A step that goes on by itself: such a sub-agent, or a command in the background.
@@ -365,7 +373,7 @@ extension ChatSheet {
     var page: Bool {
         switch self {
         case .panel, .about: true
-        case .running, .continueWith, .access, .shows, .note, .ran, .output: false
+        case .running, .continueWith, .access, .shows, .note, .ran, .output, .pasted, .choice: false
         }
     }
 }

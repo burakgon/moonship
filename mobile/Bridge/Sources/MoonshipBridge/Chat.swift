@@ -126,6 +126,12 @@ public struct ChatItem: Sendable, Equatable, Identifiable {
         let by = (fields["by"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return by.isEmpty || by == "Terminal" ? nil : by
     }
+
+    /// The part of Moonship that gave these words, as its watcher of pull requests does: a client
+    /// draws them as Moonship's, never as the person's (`chat::part_of`).
+    public var part: String? {
+        kind == "user" && fields["task"] == nil && sender == "Pull requests" ? sender : nil
+    }
 }
 
 /// The program's answer to hello: which chat this is.
@@ -372,6 +378,8 @@ public final class ChatSession {
     private(set) var requests:
         [String: (line: [String: Any], again: Bool, done: CheckedContinuation<[String: ChatValue], Error>)] = [:]
     private var order: [String] = []
+    /// Those of them that went over a connection already: they may have arrived.
+    public private(set) var went = Set<String>()
     private var refetching = Set<String>()
     /// Items that grew and are not held: each was asked for whole once.
     private var passed = Set<String>()
@@ -419,6 +427,7 @@ public final class ChatSession {
         if let epoch { hello["since"] = ["epoch": epoch, "n": n] }
         write(hello)
         for key in order { if let request = requests[key] { write(request.line) } }
+        went = Set(order)
     }
 
     public func disconnect() {
@@ -443,6 +452,14 @@ public final class ChatSession {
         for request in waiting { request.done.resume(throwing: error) }
     }
 
+    /// What waits for its answer under `key`, and under those begun with it, is asked no more.
+    public func drop(_ key: String) {
+        for one in order where one == key || one.hasPrefix(key + "-") {
+            requests.removeValue(forKey: one)?.done.resume(throwing: CancellationError())
+        }
+        order.removeAll { requests[$0] == nil }
+    }
+
     /// Asks the program; the answer's members, or its words as an error.
     /// The same key again does nothing twice and gives the same answer. One
     /// without an answer goes again over the next connection, but where it
@@ -460,7 +477,10 @@ public final class ChatSession {
                 order.append(key)
             }
             requests[key] = (line, again, done)
-            if connected { write(line) }
+            if connected {
+                write(line)
+                went.insert(key)
+            }
         }
     }
 

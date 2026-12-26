@@ -82,6 +82,8 @@ struct ChatComposer<Over: View>: View {
     var focused: FocusState<Bool>.Binding
     /// The chat's own layer of the plane, which `plane` draws.
     let layer: ChatPlaneLayer?
+    /// No keyboard stands on the screen: while the words are written, one of keys is attached.
+    let keys: Bool
     let plane: Over
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
@@ -112,16 +114,19 @@ struct ChatComposer<Over: View>: View {
     @State private var arrows = false
     /// The word whose list was closed.
     @State private var shut: ShutWord?
+    /// When the round control became Stop, or stopped being it, under the finger.
+    @State private var turned: ContinuousClock.Instant?
 
     init(
         host: Computer, terminal: Terminal, feed: ChatFeed, focused: FocusState<Bool>.Binding,
-        layer: ChatPlaneLayer?, @ViewBuilder plane: () -> Over
+        layer: ChatPlaneLayer?, keys: Bool, @ViewBuilder plane: () -> Over
     ) {
         self.host = host
         self.terminal = terminal
         self.feed = feed
         self.focused = focused
         self.layer = layer
+        self.keys = keys
         self.plane = plane()
     }
 
@@ -180,8 +185,8 @@ struct ChatComposer<Over: View>: View {
         if layer == .net { return .chat(.net) }
         if !suggestions.isEmpty || filesNote != nil { return .suggestions }
         if layer == .card { return .chat(.card) }
-        // A waiting message that is changed only goes back to its place.
-        if working && !empty && feed.editing == nil { return .ways }
+        // A waiting message that is changed only goes back to its place, and a line runs at once.
+        if working && !empty && feed.editing == nil && !feed.isLine { return .ways }
         if layer == .work { return .chat(.work) }
         return nil
     }
@@ -191,6 +196,10 @@ struct ChatComposer<Over: View>: View {
     private var stops: Bool {
         working && (feed.state?.can.contains("stop") ?? true) && (empty || shown == .ways)
     }
+
+    /// A press on the round control was meant for what it does now: it was that already as the
+    /// finger set out. A second tap on Send stops nothing, and one on Stop sends nothing.
+    private var isMeant: Bool { turned.map { .now - $0 > ChatFeed.turning } ?? true }
 
     var body: some View {
         VStack(spacing: Measure.gap) {
@@ -208,6 +217,7 @@ struct ChatComposer<Over: View>: View {
         .animation(.snappy(duration: 0.25), value: shown)
         .onChange(of: focused.wrappedValue) { _, active in if !active { arrows = false } }
         .onChange(of: text) { shut = shut?.moved(to: $1) }
+        .onChange(of: stops) { turned = .now }
         .onAppear {
             #if DEBUG
                 // Pictures: -MoonshipTestDraft WORDS writes in the composer, the keyboard up.
@@ -259,7 +269,7 @@ struct ChatComposer<Over: View>: View {
         }
     }
 
-    /// What sends from a keyboard: Return is a new line.
+    /// What sends from a keyboard, also where its Return begins a line.
     private static var key: KeyboardShortcut { KeyboardShortcut(.return, modifiers: .command) }
 
     /// Where words in the field came from that were not written for what is
@@ -300,7 +310,9 @@ struct ChatComposer<Over: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             if !feed.extras.empty { ChatBeside(feed: feed) }
             if !attached.isEmpty || feed.reading > 0 {
-                FieldFiles(files: files, stop: feed.reading > 0 ? { feed.stopReading() } : nil)
+                FieldFiles(files: files, stop: feed.reading > 0 ? { feed.stopReading() } : nil) {
+                    feed.sheet = .pasted($0.id)
+                }
             }
             ChatFieldRow(sparing: fleet.sideBar) {
                 plus
@@ -331,18 +343,22 @@ struct ChatComposer<Over: View>: View {
     }
 
     private var field: some View {
-        let questions = feed.wanted.map { Text(verbatim: $0) }
+        let name = String(localized: "chat.field", defaultValue: "Message")
+        let hints = feed.editing == nil ? feed.wanted : [name]
         // Typed by hand: the conversation's draft follows a moment after.
         return TextField(
             text: Binding(
                 get: { feed.draft },
-                set: { if $0 != feed.draft { feed.write($0) } }
+                set: { if $0 != feed.draft { feed.change(to: $0) } }
             ), selection: $selection, prompt: Text(verbatim: ""), axis: .vertical
         ) {
-            questions[0]
+            Text(verbatim: feed.isForCard ? hints[0] : name)
         }
-        .accessibilityIdentifier("chat-field").asking(text.isEmpty ? questions : [])
+        .accessibilityIdentifier("chat-field").asking(text.isEmpty ? hints.map { Text(verbatim: $0) } : [])
         .chatFont(size: ChatType.text).lineLimit(1...5).focused(focused)
+        // A command is no sentence.
+        .autocorrectionDisabled(feed.isLine).textInputAutocapitalization(feed.isLine ? .never : .sentences)
+        .onKeyPress(phases: [.down, .repeat], action: key)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
@@ -366,6 +382,50 @@ struct ChatComposer<Over: View>: View {
         Task {
             try? await Task.sleep(for: .milliseconds(50))
             if focused.wrappedValue { selection = TextSelection(insertionPoint: text.endIndex) }
+        }
+    }
+
+    /// A key of a keyboard of keys, as in the window: Return sends, and with Shift or Option it
+    /// begins a line; Esc closes what is offered, puts a waiting message back, and in an empty field
+    /// stops the turn; ↑ in an empty one brings back what was said last.
+    private func key(_ press: KeyPress) -> KeyPress.Result {
+        // What an input method composes is its own, and on the screen's keyboard Return is a line.
+        guard keys, press.modifiers.isDisjoint(with: [.shift, .option, .control, .command]),
+            (UIResponder.first as? any UITextInput)?.markedTextRange == nil
+        else { return .ignored }
+        let isHeld = press.phase == .repeat
+        switch press.key {
+        case .return:
+            // Held down it goes once.
+            if !isHeld { enter() }
+        case .upArrow:
+            guard text.isEmpty, feed.editing == nil,
+                let said = feed.items.last(where: { $0.kind == "user" && $0.sender == nil && !$0.blank })
+            else { return .ignored }
+            feed.write(said.text)
+            goesOn = true
+            goOn()
+        case .escape:
+            if asking != nil, shown == .suggestions {
+                shut = ShutWord(text)
+            } else if feed.editing != nil {
+                feed.putBack()
+            } else if stops, empty, layer != .card {
+                if !isHeld { feed.stop() }
+            } else {
+                return .ignored
+            }
+        default: return .ignored
+        }
+        return .handled
+    }
+
+    /// Return: what the field holds goes, while the agent works into its turn where it reads
+    /// messages meanwhile. With nothing in it, it is the answer to a question that has one.
+    private func enter() {
+        guard empty else { return send(after: shown == .ways && !feed.steers) }
+        if let card = feed.taking, card["of"]?.string == "choose", feed.stood == feed.stand(card), feed.answers(card) {
+            feed.finish(card)
         }
     }
 
@@ -467,46 +527,40 @@ struct ChatComposer<Over: View>: View {
         let model = ChatStart.option(feed.state, "model")
         let shownModel = model.flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)
         let profile = host.agentProfiles?.first { $0.id == account }
+        let full = feed.state?.context.flatMap { ChatCount.nearlyFull(used: $0.used, of: $0.of) }
+        let nearly = full.map { _ in String(localized: "The conversation is nearly full") }
         let menu = WhoMenu(
-            feed: feed, agent: agent, word: shownWord, access: access, mode: ChatStart.option(feed.state, "mode"),
-            model: model, asksFull: { askingFull = $0 })
+            feed: feed, agent: agent, word: shownWord, access: access, options: feed.state?["options"]?.array ?? [],
+            full: full, compacts: feed.state?.can.contains("compact") == true, asksFull: { askingFull = $0 })
         return menu.equatable()
             .accessibilityLabel(Text(verbatim: profile?.title ?? AgentName.title(agent)))
-            .accessibilityValue(Text(verbatim: [shownModel, word].compactMap { $0 }.joined(separator: ", ")))
+            .accessibilityValue(Text(verbatim: [shownModel, word, nearly].compactMap { $0 }.joined(separator: ", ")))
             .accessibilityIdentifier("chat-model")
     }
 
-    /// Send, blue once there is something to send; Stop while the agent
-    /// works and nothing is typed, and while the two ways to send stand over
-    /// the field.
+    /// Send, blue once there is something to send, or Run for a line; Stop
+    /// while the agent works and nothing is typed, and while the two ways to
+    /// send stand over the field.
     @ViewBuilder private var action: some View {
         if stops {
-            Button {
-                let hard = feed.state?.can.contains("hard") ?? false
-                Task { try? await feed.session.request(hard ? ["do": "stop", "hard": true] : ["do": "stop"]) }
-            } label: {
-                // The theme's own ink: inside the field's glass `.primary` turns vibrant, a grey.
-                ChatRound(
-                    symbol: "stop.fill", ink: Color(rgb: theme.background),
-                    ground: AnyShapeStyle(Color(rgb: theme.foreground)))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Stop"))
-            .accessibilityIdentifier("chat-stop")
+            ChatStop(feed: feed) { isMeant }
         } else if shown != .ways {
             Button {
-                send(after: false)
+                if isMeant { send(after: false) }
             } label: {
                 ChatRound(
-                    symbol: "arrow.up", ink: empty ? Color.secondary : Color.white,
+                    symbol: feed.isLine ? "play.fill" : "arrow.up", ink: empty ? Color.secondary : Color.white,
                     ground: empty ? AnyShapeStyle(Plane.field) : AnyShapeStyle(Brand.blue))
             }
             .buttonStyle(.plain)
-            // With nothing to send the key is a card's, for its Allow.
-            .keyboardShortcut(empty ? nil : Self.key)
-            .disabled(empty || waits)
-            .accessibilityLabel(Text("Send"))
+            .accessibilityLabel(feed.isLine ? Text("Run") : Text("Send"))
             .accessibilityIdentifier("chat-send")
+            .background {
+                // A key is always meant. With nothing to send it is a card's, for its Allow.
+                Button("") { send(after: false) }.keyboardShortcut(empty ? nil : Self.key)
+                    .opacity(0).accessibilityHidden(true)
+            }
+            .disabled(empty || waits)
         }
     }
 
@@ -598,6 +652,9 @@ struct ChatComposer<Over: View>: View {
 
     private func send(after asked: Bool) {
         guard !waits else { return }
+        // Queued, more is written mostly, and the keyboard stays.
+        feed.sentOff = asked ? nil : .now
+        if feed.isLine { return feed.runLine() }
         // Sent: the field's note of a question's words goes with them.
         feed.fieldNote = nil
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -671,24 +728,32 @@ struct ChatCamera: UIViewControllerRepresentable {
     func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
 }
 
-/// The agent's mark with its menu: the mode, the model, and what the agent may
-/// do. It is made anew only where one of these is another: the agent writes
-/// meanwhile, and where an open menu is made anew under a finger, that press is
-/// lost.
+/// The agent's mark with its menu: that the conversation is nearly full, the
+/// mode, the model and all else the agent lets one choose, and what it may do.
+/// An amber dot on the mark says the first. It is made anew only where one of
+/// these is another: the agent writes meanwhile, and where an open menu is made
+/// anew under a finger, that press is lost.
 private struct WhoMenu: View, Equatable {
     let feed: ChatFeed
     let agent: String
     /// The mode in one word, where that has room beside the mark.
     let word: String?
     let access: ChatAccess?
-    let mode, model: ChatValue?
+    /// The chat's own, the mode among them.
+    let options: [ChatValue]
+    /// How full the conversation is, once it nearly is: "812K of 1M tokens · 81%".
+    let full: String?
+    let compacts: Bool
     /// Full Access is asked once before it is given.
     let asksFull: (ChatAccess.Choice) -> Void
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.feed === b.feed && a.agent == b.agent && a.word == b.word && a.access == b.access && a.mode == b.mode
-            && a.model == b.model
+        a.feed === b.feed && a.agent == b.agent && a.word == b.word && a.access == b.access && a.options == b.options
+            // Its count goes up with every step: its last percent alone is worth a new menu.
+            && a.full?.suffix(4) == b.full?.suffix(4) && a.compacts == b.compacts
     }
+
+    private var mode: ChatValue? { options.first { $0["id"]?.string == "mode" } }
 
     var body: some View {
         Menu {
@@ -696,6 +761,9 @@ private struct WhoMenu: View, Equatable {
         } label: {
             HStack(spacing: 5) {
                 AgentTile(agent: agent, size: 22, bare: true)
+                    .overlay(alignment: .topTrailing) {
+                        if full != nil { Circle().fill(Ink.waiting).frame(width: 7, height: 7).offset(x: 2, y: -2) }
+                    }
                 if let word {
                     Text(verbatim: word).font(.footnote.weight(.medium)).foregroundStyle(Ink.secondary)
                         .lineLimit(1).fixedSize()
@@ -712,6 +780,20 @@ private struct WhoMenu: View, Equatable {
     }
 
     @ViewBuilder private var rows: some View {
+        if let full {
+            Section {
+                Button {
+                    feed.ask(["do": "compact"])
+                } label: {
+                    Text(compacts ? "Compact" : "The conversation is nearly full")
+                    Text(verbatim: full)
+                }
+                .disabled(!compacts)
+                .accessibilityIdentifier("chat-nearly-full")
+            } header: {
+                if compacts { Text("The conversation is nearly full") }
+            }
+        }
         if let access {
             modes(access.items, modeChoice(access), locked: access.locked, why: access.why)
         } else if let mode {
@@ -720,21 +802,24 @@ private struct WhoMenu: View, Equatable {
                     ChatStart.choices(mode), optionChoice("mode", mode), locked: ChatStart.locked(mode),
                     why: ChatStart.why(mode))
             } else if let why = ChatStart.why(mode) {
-                shut("Mode", why)
+                shut(String(localized: "Mode"), why)
             }
         }
-        if let model {
-            let choices = ChatStart.choices(model)
-            if let why = ChatStart.why(model) {
-                shut("Model", why)
-            } else if ChatStart.locked(model), !choices.isEmpty {
-                shut("Model", ChatStart.shown(model))
+        ForEach(options.indices.filter { options[$0]["id"]?.string != "mode" }, id: \.self) { at in
+            let option = options[at]
+            let id = option["id"]?.string ?? ""
+            let name = option["name"]?.string.map(ChatWords.local) ?? id
+            let choices = ChatStart.choices(option)
+            if let why = ChatStart.why(option) {
+                shut(name, why)
+            } else if ChatStart.locked(option), !choices.isEmpty {
+                shut(name, ChatStart.shown(option))
             } else if !choices.isEmpty {
                 Menu {
-                    ChoiceItems(choices: choices, selection: optionChoice("model", model))
+                    ChoiceItems(choices: choices, selection: optionChoice(id, option))
                 } label: {
-                    Text("Model")
-                    Text(verbatim: ChatStart.shown(model))
+                    Text(verbatim: name)
+                    Text(verbatim: ChatStart.shown(option))
                 }
             }
         }
@@ -745,10 +830,10 @@ private struct WhoMenu: View, Equatable {
 
     /// An option none of whose choices can be made now, and why, or the one
     /// in force: a menu in a menu stays bright, whatever is said of it.
-    private func shut(_ name: LocalizedStringKey, _ words: String) -> some View {
+    private func shut(_ name: String, _ words: String) -> some View {
         Button {
         } label: {
-            Text(name)
+            Text(verbatim: name)
             Text(verbatim: words)
         }
         .disabled(true)

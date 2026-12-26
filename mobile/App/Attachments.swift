@@ -9,6 +9,8 @@ struct Attachment: Identifiable, Sendable {
     let bytes: Data
     let name: String
     let screenSummary: String?
+    /// How many lines a long paste has, which goes as a file of its own.
+    let lines: Int?
     static let limit = 64 << 20
 
     init(id: UUID = UUID(), bytes: Data, name: String, screenSummary: String? = nil) {
@@ -16,6 +18,7 @@ struct Attachment: Identifiable, Sendable {
         self.bytes = bytes
         self.name = name
         self.screenSummary = screenSummary
+        lines = name == ChatPasted.name ? ChatPasted.count(bytes) : nil
     }
 
     /// Keep the text for the agent with the exact image under review.

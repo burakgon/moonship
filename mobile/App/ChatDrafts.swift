@@ -251,6 +251,8 @@ extension ChatValue {
 /// moved among the others. What was written without a connection waits here too,
 /// on this phone, until it goes.
 struct ChatQueue: View {
+    /// The computer its chat is on.
+    let host: Computer
     let feed: ChatFeed
     let menus: QueueMenus
     @Environment(\.theme) private var theme
@@ -319,15 +321,27 @@ struct ChatQueue: View {
                 VStack(alignment: .trailing, spacing: 4) {
                     outline(
                         Self.words(entry.extras?.quoted(entry.typed) ?? entry.typed, files: entry.count), id: entry.key)
-                    Label(
-                        feed.ready ? "Sending…" : "Waits for the connection",
-                        systemImage: feed.ready ? "arrow.up.circle" : "wifi.slash"
-                    )
-                    .font(.footnote).foregroundStyle(Ink.secondary).frame(minHeight: 32)
+                    line {
+                        Label {
+                            if feed.ready {
+                                Text("Sending…")
+                            } else if host.online {
+                                Text("Waits for the connection")
+                            } else {
+                                Text("Goes when \(host.profile.name) is back")
+                            }
+                        } icon: {
+                            Image(systemName: feed.ready ? "arrow.up.circle" : "wifi.slash")
+                        }
+                        .foregroundStyle(Ink.secondary)
+                        if feed.waitsHere(entry) { menu(entry) }
+                    }
+                    .font(.footnote).buttonStyle(.plain).frame(minHeight: 32)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 24)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("chat-outbox-card")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -490,6 +504,29 @@ struct ChatQueue: View {
             .accessibilityLabel(Text("Waiting Message"))
             .accessibilityIdentifier("chat-queue-menu-\(at)")
             .accessibilityActions { steps(item, at: at, of: count) }
+    }
+
+    /// That of one that waits here for the connection.
+    private func menu(_ entry: ChatOutbox.Entry) -> some View {
+        Menu {
+            Button("Edit", systemImage: "pencil") { feed.edit(entry) }
+            if !entry.text.isEmpty {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.typed }
+            }
+            Divider()
+            Button(role: .destructive) {
+                feed.takeOut(entry)
+            } label: {
+                Label(
+                    feed.mayHaveGone(entry)
+                        ? String(localized: "chat.dismiss", defaultValue: "Dismiss") : String(localized: "Don’t Send"),
+                    systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 28, height: 32).contentShape(.rect)
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(Text("Waiting Message")).accessibilityIdentifier("chat-outbox-menu")
     }
 
     /// A step up or down the queue, for VoiceOver: a finger takes the message

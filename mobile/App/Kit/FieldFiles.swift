@@ -119,18 +119,32 @@ struct AddFiles<More: View>: View {
 struct AttachedChip: View {
     let symbol: String
     let name: String
+    /// Shows what it is, where that can be read here.
+    var open: (() -> Void)?
     let remove: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol).font(.caption)
-            Text(verbatim: name).font(.footnote).lineLimit(1)
+            if let open {
+                Button(action: open) { what.contentShape(.rect.inset(by: -8)) }
+                    .buttonStyle(.plain).accessibilityHint("Opens it to be read")
+                    .accessibilityIdentifier("attached-open")
+            } else {
+                what
+            }
             Button("Remove", systemImage: "xmark", action: remove)
                 .labelStyle(.iconOnly).font(.caption2.weight(.semibold))
                 .accessibilityLabel(Text("Remove \(name)"))
         }
         .padding(.horizontal, 10).frame(minHeight: 30)
         .background(Plane.field, in: .capsule)
+    }
+
+    private var what: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.caption)
+            Text(verbatim: name).font(.footnote).lineLimit(1)
+        }
     }
 }
 
@@ -141,12 +155,18 @@ struct FieldFiles: View {
     @Binding var files: [Attachment]
     /// Reads no more; nil where nothing is being read.
     let stop: (() -> Void)?
+    /// Shows a long paste, which is a file of its own.
+    var read: ((Attachment) -> Void)?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(files) { file in
-                    AttachedChip(symbol: Self.symbol(file.name), name: file.name) {
+                    AttachedChip(
+                        symbol: file.lines == nil ? Self.symbol(file.name) : "text.alignleft",
+                        name: file.lines.map(ChatPasted.title) ?? file.name,
+                        open: file.lines == nil ? nil : read.map { read in { read(file) } }
+                    ) {
                         files.removeAll { $0.id == file.id }
                     }
                 }

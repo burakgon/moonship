@@ -13,15 +13,28 @@ extension ChatFeed {
         (asked ?? lingering).flatMap { answering.contains($0.id) || foldedAsk == $0.id ? nil : $0 }
     }
 
-    /// What an empty field asks for, the longest words first: a message, and
-    /// while a card takes its words, with an approval's no what to do
-    /// instead, else an answer of one's own.
+    /// Whether the empty field is for the card over it.
+    var isForCard: Bool {
+        guard let taking, attached.isEmpty, extras.empty else { return false }
+        return ChatAsk.takes(taking, question: given(taking).index) != nil
+    }
+
+    /// What an empty field asks for, the longest words first: a message, with what else it takes
+    /// here, and while a card takes its words, with an approval's no what to do instead, else an
+    /// answer of one's own.
     var wanted: [String] {
-        guard let taking, ChatAsk.takes(taking, question: given(taking).index) != nil, attached.isEmpty, extras.empty
-        else { return [String(localized: "chat.field", defaultValue: "Message")] }
+        guard let taking, isForCard else { return Self.asks(lines: runsLines) }
         return ChatAsk.no(taking) != nil
             ? [String(localized: "Or what should it do?")]
             : [String(localized: "Or answer in your own words"), String(localized: "Or write your own")]
+    }
+
+    /// The same for a message: all of it first, and less and less where that has no room.
+    /// `lines`: a line can be run from here.
+    static func asks(lines: Bool, bundle: Bundle = .main) -> [String] {
+        let all = String(localized: "Ask anything · @ files · / commands · ! run a line", bundle: bundle)
+        let parts = all.components(separatedBy: " · ").dropLast(lines ? 0 : 1)
+        return parts.indices.reversed().map { parts[...$0].joined(separator: " · ") }
     }
 
     /// The field's words go to the card they were written for: as its no, or
@@ -80,7 +93,9 @@ extension ChatFeed {
             chosen.append(choice)
         }
         questions.draft.chosen[id] = chosen
-        if question["many"]?.bool != true, !ChatAsk.last(card, index: given(card).index) { goOn(after: card) }
+        // Where one can see what they would look like, each is looked at first.
+        let looks = (question["choices"]?.array ?? []).contains { $0["preview"]?.string?.isEmpty == false }
+        if question["many"]?.bool != true, !looks, !ChatAsk.last(card, index: given(card).index) { goOn(after: card) }
     }
 
     /// Another choice pressed in that time is for the same question, and is
@@ -217,8 +232,10 @@ extension ChatFeed {
             // Answered: nothing of it is carried nor kept. The next question
             // mostly comes before the chat says so.
             if questions.ask == card.id { questions.answered(print: QuestionBook.print(card)) }
+            tookIt()
             return true
         } catch ChatFailure.refused(let why) {
+            sentOff = nil
             refuse(card.id, why)
         } catch {}
         return false

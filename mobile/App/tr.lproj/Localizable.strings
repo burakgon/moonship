@@ -2546,3 +2546,23 @@
 "Copy as Markdown" = "Markdown Olarak Kopyala";
 "Copy as CSV" = "CSV Olarak Kopyala";
 "Copy for a Spreadsheet" = "Elektronik Tablo İçin Kopyala";
+/* 0.49: chat: the field, the questions and what waits */
+"End %@" = "%@: Sonlandır";
+"Run" = "Çalıştır";
+"Ask anything · @ files · / commands · ! run a line" = "İstediğinizi yazın · @ dosya · / komut · ! satır çalıştır";
+"Write the command after the !." = "! işaretinden sonra komutu yazın.";
+"The computer is not reachable. Nothing was run." = "Bilgisayara ulaşılamıyor. Hiçbir şey çalıştırılmadı.";
+"The connection was lost: look whether it ran before you run it again." = "Bağlantı koptu: yeniden çalıştırmadan önce çalışıp çalışmadığına bakın.";
+"“%@” did not run: %@" = "“%1$@” çalışmadı: %2$@";
+"Pasted text" = "Yapıştırılan metin";
+"Pasted text · %@" = "Yapıştırılan metin · %@";
+"1 line" = "1 satır";
+"%lld lines" = "%lld satır";
+"Turn Into Words" = "Metne Çevir";
+"Opens it to be read" = "Okumak için açar";
+"Choose This" = "Bunu Seç";
+"Chosen" = "Seçildi";
+"What it would look like" = "Nasıl görüneceği";
+"Goes when %@ is back" = "%@ geri gelince gider";
+"when %@ is done" = "%@ bitirince";
+"The conversation is nearly full" = "Konuşma dolmak üzere";

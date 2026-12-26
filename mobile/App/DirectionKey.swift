@@ -47,6 +47,12 @@ struct DirectionKey: View {
 
     /// A finger this near to where it began rests, and nothing moves.
     nonisolated static let rest: CGFloat = 7
+    /// A tap slips as far, and is one still.
+    nonisolated static let slip: CGFloat = 12
+    /// Sideways it goes once the finger stayed as long. One that swipes over the keys beside this
+    /// one, or a tap that slipped, means no arrow: with a left one on an empty line Claude Code
+    /// leaves its conversation.
+    nonisolated static let sure = 120
 
     /// How long until the next step: a pull of some two centimetres goes
     /// three times as fast as the speed chosen in settings.
@@ -77,6 +83,8 @@ struct DirectionKey: View {
     @State private var origin = CGSize.zero
     @State private var touched = false
     @State private var moved = false
+    /// It was pulled sideways, and it is not known yet whether that was meant.
+    @State private var doubts = false
     @State private var going: Task<Void, Never>?
 
     private var size: CGSize { CGSize(width: height + 4, height: height) }
@@ -134,7 +142,19 @@ struct DirectionKey: View {
             }
             return
         }
-        if next != way { go(next, after: preferences.keyBar.delay) }
+        guard next != way else { return }
+        if next.vertical || way?.vertical == false || moveCursor != nil {
+            return go(next, after: preferences.keyBar.delay)
+        }
+        guard !doubts, abs(pull.width) >= Self.slip else { return }
+        going?.cancel()
+        (doubts, edge) = (true, nil)
+        going = Task {
+            try? await Task.sleep(for: .milliseconds(Self.sure))
+            guard !Task.isCancelled && available else { return }
+            doubts = false
+            if let next = Way(pull, from: way) { go(next, after: preferences.keyBar.delay) }
+        }
     }
 
     private func land(_ point: CGPoint) {
@@ -153,7 +173,7 @@ struct DirectionKey: View {
 
     private func go(_ next: Way, after delay: Int) {
         going?.cancel()
-        (way, edge, moved) = (next, nil, true)
+        (way, edge, moved, doubts) = (next, nil, true, false)
         step(next)
         let (epoch, settings) = (terminal.scrollGeneration, preferences.keyBar)
         let chosen = next.vertical ? settings.vertical : settings.horizontal
@@ -167,7 +187,8 @@ struct DirectionKey: View {
     }
 
     private func ended(_ value: DragGesture.Value) {
-        let tapped = touched && !moved && available
+        let far = max(abs(value.translation.width), abs(value.translation.height))
+        let tapped = touched && !moved && far < Self.slip && available
         let edge = edge
         stop()
         guard tapped else { return }
@@ -182,7 +203,7 @@ struct DirectionKey: View {
     private func stop() {
         going?.cancel()
         (going, way, edge, origin) = (nil, nil, nil, .zero)
-        (touched, moved) = (false, false)
+        (touched, moved, doubts) = (false, false, false)
         withAnimation(still ? nil : .snappy(duration: 0.2)) { pull = .zero }
     }
 }
