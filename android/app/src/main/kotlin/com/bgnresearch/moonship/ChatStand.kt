@@ -1,14 +1,38 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.bgnresearch.moonship.bridge.ChatItem
 
 /** Where a conversation stands: at its newest words, which it follows, or where somebody reads further up. It is kept with the conversation, by what names a row,
  * for others come under it while nobody looks. Who comes back within [KEPT] is where they read; one that is opened, or come back to later, stands at its end. */
 internal class ChatStand(private val now: () -> Long = android.os.SystemClock::elapsedRealtime) {
+    private var followed by mutableStateOf(true)
     /** The end is followed until somebody goes up, and again once it is reached. */
-    var follows by mutableStateOf(true)
+    var follows: Boolean
+        get() = followed
+        set(value) {
+            followed = value
+            if (value) {
+                known = newest
+                unseen = false
+            }
+        }
+    /** The last words of the conversation, by their place and how long they are, and those there were as the end was left. */
+    private var newest = 0.0 to 0
+    private var known = newest
+    /** Something was said since the end was left: a step alone is no words. */
+    var unseen by mutableStateOf(false)
+        private set
+    /** How many pages of older items came by themselves since somebody moved the list ([PAGES]). */
+    var pages = 0
+    /** How often something in a row was pressed that opens or folds; [opens]: where the list stands then is not known yet. */
+    var presses by mutableIntStateOf(0)
+        private set
+    var opens = false
+        private set
     /** The lowest row in sight where somebody reads. */
     var row: String? = null
         private set
@@ -23,6 +47,28 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
     private var up = 0
     private var left: Long? = null
 
+    /** The conversation has these [items]; [renewed]: another count of them began. */
+    fun heard(items: List<ChatItem>, renewed: Boolean = false) {
+        val last = items.lastOrNull { it.says }
+        newest = (last?.at ?: 0.0) to (last?.text?.length ?: 0)
+        // Taken back, what comes next is new again.
+        if (follows || renewed || newest.first < known.first) known = newest
+        unseen = !follows && !renewed && (unseen || compareValuesBy(newest, known, { it.first }, { it.second }) > 0)
+    }
+
+    /** Something in a row was pressed that opens or folds under its line, which stays where it is, also at the end: that is left until all of it is laid out. */
+    fun presses() {
+        opens = true
+        follows = false
+        presses++
+    }
+
+    /** What was pressed is laid out, and the list stands so far from its end, where that is in sight: it is followed again where it is there still. */
+    fun opened(end: Int?) {
+        opens = false
+        if (end != null && end <= 1) follows = true
+    }
+
     /** A row in sight, and how far over the list's lower edge it begins. */
     data class Row(val key: String, val at: Int, val high: Int)
 
@@ -34,7 +80,8 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
         val same = rows.firstOrNull { it.key in before }
         val by = if (same != null) before.getValue(same.key).at - same.at else if (seen.isEmpty()) 0 else slack + 1
         seen = rows
-        if (end != null && end <= slack) {
+        if (by > 0) pages = 0
+        if (!opens && end != null && (end <= 1 || end <= slack && (follows || by < 0))) {
             up = end
             follows = true
         } else {
@@ -59,7 +106,11 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
         seen = emptyList()
     }
 
-    companion object { const val KEPT = 5 * 60_000L }
+    companion object {
+        const val KEPT = 5 * 60_000L
+        /** While the end is followed no more pages than this come one after the other: a turn folded to a line fills no screen, however many of its steps came. */
+        const val PAGES = 4
+    }
 }
 
 /** Which of these rows shows what [key] named: itself, or the line that holds it by now with others; -1 where none does. */

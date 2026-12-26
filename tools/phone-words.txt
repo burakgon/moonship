@@ -224,6 +224,7 @@ Claude Code
 Unsupported control request subtype: %s
 No conversation found
 This command requires approval
+Agent terminated early due to an API error:
 Dangerous rm operation on
 Dangerous rmdir operation on
 Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal.

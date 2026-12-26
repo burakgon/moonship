@@ -85,13 +85,20 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         private set
     /** Whether its end is followed, or which row somebody reads. */
     val stand = ChatStand()
+    /** Where the person left off, for the line over what is new to them. */
+    val leftOff = ChatLeftOff()
     /** Bumps on every change, for whoever follows the end. */
     var revision by mutableIntStateOf(0)
         private set
     /** Turns, steps and runs opened by a press. */
     val opened = mutableStateMapOf<String, Boolean>()
+    /** A press on the line of one opens or folds it, and that line stays where it is. */
+    fun opens(key: String, open: Boolean) {
+        stand.presses()
+        opened[key] = open
+    }
     /** The turns that were told folded: one that is opened shows its steps once all of them are here. */
-    val turns = ChatTurns(line, host.scope, opened)
+    val turns = ChatTurns(line, host.scope, opened, stand::presses)
     /** The pictures of the conversation, as far as they are on this phone. */
     val shelf = ChatShelf(host.scope, ChatShelf.root(host.app),
         { file, picture -> Darkroom.tile(file, picture, host.app.resources.displayMetrics.density) }) { picture, from ->
@@ -287,7 +294,11 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     init {
         writing.resume()
-        writing.onSaid = taken::forget
+        writing.onSaid = {
+            taken.forget()
+            leftOff.reads()
+        }
+        asks.onAnswer = leftOff::reads
         line.onChange = ::changed
         line.onEnd = { error ->
             parted()
@@ -313,6 +324,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             named.forget()
             tells.forget()
             back.forget()
+            leftOff.forget()
         }
         hello = line.hello
         ready = line.ready
@@ -322,6 +334,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             opened.clear()
             back.forget()
         }
+        stand.heard(items, change.reset)
+        leftOff.told(items, ready)
         turns.told(before)
         // The message was gone back to elsewhere: there is nothing to ask of it any more.
         if (rewinding?.id in change.gone) rewinding = null
@@ -411,8 +425,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         return writing.closed()
     }
 
-    fun older() {
-        if (!more || loadingOlder || !ready) return
+    /** Asks for older items, one page at a time; whether it did. */
+    fun older(): Boolean {
+        if (!more || loadingOlder || !ready) return false
         loadingOlder = true
         host.scope.launch {
             try {
@@ -424,6 +439,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
                 loadingOlder = false
             }
         }
+        return true
     }
 
     /** One that was not sent, or that may have arrived, was said once more by the person. */
@@ -575,6 +591,26 @@ internal sealed interface ChatRow {
     data class Other(val item: ChatItem) : ChatRow { override val key get() = "o" + item.id }
     /** The place of what is on its way: between what is held from long before and the part held without a gap up to the end. */
     data object Between : ChatRow { override val key get() = "between" }
+    /** Where the person left off, over what was said since. */
+    data object New : ChatRow { override val key get() = "new" }
+
+    /** The place of the first of what it shows. */
+    val at: Double get() = when (this) {
+        is Said -> item.at
+        is Words -> item.at
+        is Thought -> item.at
+        is Step -> item.at
+        is Run -> items.first().at
+        is Fold -> turn.at
+        is Working -> turn.at
+        is Rest -> turn.at
+        is Foot -> turn.at
+        is Answered -> item.at
+        is Note -> item.at
+        is Lost -> turn.at
+        is Other -> item.at
+        Between, New -> Double.NEGATIVE_INFINITY
+    }
 }
 
 /** How much of the work a chat shows (0.29, as the window's "Chats show"). */

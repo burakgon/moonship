@@ -9,8 +9,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The finished turns of a chat that were told folded (0.48): what is out of sight in one is not here. One that a person opens stands as it did until all of it
- * is, which is asked for one turn after the other, the newest first; after a moment it says that it is on its way, and where it did not come, that. */
-internal class ChatTurns(private val line: ChatLine, private val scope: CoroutineScope, private val opened: MutableMap<String, Boolean>) {
+ * is, which is asked for one turn after the other, the newest first; after a moment it says that it is on its way, and where it did not come, that. What one was
+ * opened for [comes] only then. */
+internal class ChatTurns(private val line: ChatLine, private val scope: CoroutineScope, private val opened: MutableMap<String, Boolean>, private val comes: () -> Unit = {}) {
     enum class Rest { Coming, Failed }
 
     /** Those that stand folded until all of them is here, each with the number of its steps, 0 where nobody told it. */
@@ -64,7 +65,9 @@ internal class ChatTurns(private val line: ChatLine, private val scope: Coroutin
         sights.keys.retainAll(::opens)
         cut.retainAll { opens(it) && lacks(it) }
         stood.retainAll { opens(it) && it in line.left }
-        left = cut.associateWith { 0 } + line.left.filterKeys { it !in stood }
+        val still = cut.associateWith { 0 } + line.left.filterKeys { it !in stood }
+        if (left.keys.any { it !in still && opens(it) }) comes()
+        left = still
         if (line.ready) for (turn in sights.keys.filterNot(::lacks)) sights.remove(turn)?.invoke()
         asks?.let {
             if (slow && opens(it) && it !in rests) rests = rests + (it to Rest.Coming)

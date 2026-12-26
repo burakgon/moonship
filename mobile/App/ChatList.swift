@@ -37,6 +37,8 @@ extension EnvironmentValues {
 @MainActor @Observable final class ChatListControl {
     /// The end is in sight.
     var atEnd = true
+    /// Something was said there since it was not.
+    var unseen = false
     @ObservationIgnored var toEnd: ((_ animated: Bool) -> Void)?
 }
 
@@ -59,7 +61,9 @@ extension EnvironmentValues {
     /// The end is followed until somebody goes up, and again once it is reached.
     /// Rows that come never end that, nor a finger that rests, trembles, or goes a
     /// little and comes back.
-    private(set) var follows = true { didSet { if follows { place = nil } } }
+    private(set) var follows = true {
+        didSet { if follows { (place, seen, unseen) = (nil, newest, false) } }
+    }
     /// Where somebody reads: a row of the list, and where that is all of the
     /// running turn, the one of its rows. That turn's end takes the first away.
     var place: (row: Place, within: Place?)?
@@ -68,11 +72,29 @@ extension EnvironmentValues {
     private var left: ContinuousClock.Instant?
     /// The list that shows it.
     private weak var list: AnyObject?
+    /// The last words of the conversation, by their place and how long they are, and those
+    /// there were as the end was left.
+    private var newest = (at: 0.0, long: 0), seen = (at: 0.0, long: 0)
+    /// Something was said since the end was left: a step alone is no words.
+    private(set) var unseen = false
+
+    /// The conversation has these items; `renewed`: another count of them began.
+    func heard(_ items: [ChatItem], renewed: Bool = false) {
+        let last = items.last(where: \.says)
+        newest = (last?.at ?? 0, last?.text.utf8.count ?? 0)
+        // Taken back, what comes next is new again.
+        if follows || renewed || newest.at < seen.at { seen = newest }
+        unseen = !follows && !renewed && (unseen || newest > seen)
+    }
+
+    /// Something in a row was pressed that opens or folds under its line: that stays where
+    /// it is.
+    func presses() { (list as? ChatListView)?.opens() }
 
     /// Somebody moved the list by so much toward older rows, and it is so far from
     /// its end now.
     func moved(_ rows: CGFloat, end: CGFloat) {
-        if end <= Self.slack {
+        if end <= Self.slack, follows || rows < 0 || end <= 1 {
             (up, follows) = (max(0, end), true)
         } else {
             up = max(0, up + rows)
@@ -84,10 +106,11 @@ extension EnvironmentValues {
     func stands(_ end: CGFloat) { (up, follows) = (max(0, end), end <= Self.slack) }
 
     /// Nobody looks at it in this list any more. Where another took its place
-    /// that has come before this one goes, and is looked at.
-    func leaves(_ list: AnyObject? = nil, at now: ContinuousClock.Instant = .now) {
-        guard self.list === list else { return }
+    /// that has come before this one goes, that is looked at: then this is false.
+    @discardableResult func leaves(_ list: AnyObject? = nil, at now: ContinuousClock.Instant = .now) -> Bool {
+        guard self.list === list else { return false }
         (self.list, left) = (nil, now)
+        return true
     }
 
     /// Somebody comes to it.
@@ -113,9 +136,12 @@ extension EnvironmentValues {
     let menus = QueueMenus()
 }
 
-/// Older items are on their way.
+/// The place of older items: they are on their way, or come as somebody goes up to it.
 struct ChatOlder: View {
-    var body: some View { ProgressView().frame(maxWidth: .infinity).frame(height: 28) }
+    let comes: Bool
+    var body: some View {
+        ZStack { if comes { ProgressView() } }.frame(maxWidth: .infinity).frame(height: 28)
+    }
 }
 
 /// A row in the reading column: its leading edge where the stack had it.
@@ -143,7 +169,7 @@ struct ChatListRow: View {
     var body: some View {
         ChatListColumn {
             if id == ChatRowStore.more {
-                ChatOlder()
+                ChatOlder(comes: feed.paging)
             } else if id.hasPrefix(ChatRowStore.running) {
                 let cell = id
                 VStack(alignment: .leading, spacing: 0) {
@@ -460,6 +486,13 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private var moves = false
     /// Goes to the end once no finger lies on the list.
     private var waits = false
+    /// What was pressed is being laid out, open or folded.
+    private var opening: Task<Void, Never>?
+    /// How many pages of older items came by themselves, one after the other, since
+    /// somebody moved the list: a turn folded to a line fills no screen, however many of
+    /// its steps came.
+    private var pages = 0
+    private static let pagesByItself = 4
     private var away: [NSObjectProtocol] = []
     private var settled: Settled?
     #if DEBUG
@@ -481,6 +514,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         collection = ChatCollectionView(layout)
         super.init(frame: .zero)
         feed.stand.comes(self)
+        feed.hide(.list, false)
         collection.backgroundColor = .clear
         collection.contentInsetAdjustmentBehavior = .never
         collection.keyboardDismissMode = .interactive
@@ -524,7 +558,13 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         away = [
             NotificationCenter.default.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self.map { $0.feed.stand.leaves($0) } } },
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    feed.stand.leaves(self)
+                    feed.hide(.app, true)
+                }
+            },
             NotificationCenter.default.addObserver(
                 forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
             ) { [weak self] _ in MainActor.assumeIsolated { self?.comes() } },
@@ -535,14 +575,16 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
 
     func stop() {
         stopped = true
+        opening?.cancel()
         control.toEnd = nil
-        feed.stand.leaves(self)
+        if feed.stand.leaves(self) { feed.hide(.list, true) }
         for one in away { NotificationCenter.default.removeObserver(one) }
         away = []
     }
 
     private func comes() {
         feed.stand.comes(self)
+        feed.hide(.app, false)
         follow()
         report()
     }
@@ -585,6 +627,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             _ = feed.more
             _ = feed.floor
             _ = feed.ready
+            _ = feed.newAfter
             // What waits at the end: a message being changed, or kept on this phone.
             _ = feed.editing
             _ = feed.outbox
@@ -626,6 +669,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         made = nil
         apply(next)
         redraw()
+        // What was said out of sight lays nothing out.
+        report()
     }
 
     /// Rows take their new heights where a diagram or a formula was drawn
@@ -709,6 +754,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         /// Whether the head of the turn at work is among them, as it says for how long
         /// that has worked.
         var works: Bool
+        /// Whether the person left off at one of them.
+        var new: Bool
     }
 
     /// The rows now. A turn folds as it ends: where somebody reads in it, it stays open
@@ -738,9 +785,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         // Of a turn that ran before the conversation came here only what is newer is in
         // its cell: a page that goes into a cell would move what is read in it.
         let live = running.flatMap { turn in feed.began.flatMap { turn.at < $0 ? $0 : nil } }
-        let rows = ChatFeed.rows(
+        var rows = ChatFeed.rows(
             items, state: feed.state, opened: feed.opened, shows: feed.shows, over: feed.over, left: feed.left,
             rests: feed.rests, floor: floor, live: live)
+        if let at = feed.newAfter?.over(rows, items) { rows.insert(.new(at: rows[at].at), at: at) }
         var cut = rows.count
         let head = running.map { "turn-" + $0.id }
         if let at = rows.firstIndex(where: { $0.id == head }) {
@@ -776,7 +824,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             ids: ids, rows: byID, live: tail, running: running,
             settled: Settled(
                 items: settled, state: feed.state, opened: feed.opened, left: feed.left, rests: feed.rests,
-                shows: feed.shows, works: works))
+                shows: feed.shows, works: works, new: byID["new"] != nil))
     }
 
     /// Measures rows for two fifths of a frame; the rest after the next. True
@@ -865,8 +913,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             } else if layout.pins {
                 pinToEnd()
             } else if let hold, let y = hold.ends ? layout.maxY(of: hold.row) : layout.minY(of: hold.row) {
-                // The row held is where it was on the screen, in this same pass.
-                let target = y - hold.y
+                // The row held is where it was on the screen, in this same pass, as far as
+                // what is under it fills that.
+                let target = min(y - hold.y, end)
                 layout.note(held: target - collection.contentOffset.y)
                 collection.contentOffset.y = target
             }
@@ -896,7 +945,12 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         if let now = made.holding(read.row) {
             return now == read.row ? Hold(row: now, y: read.y) : Hold(row: now, y: read.ends, ends: true)
         }
-        return layout.firstInSight(among: Set(made.ids)).map { Hold(row: $0.id, y: $0.y - collection.contentOffset.y) }
+        if let left = layout.firstInSight(among: Set(made.ids)) {
+            return Hold(row: left.id, y: left.y - collection.contentOffset.y)
+        }
+        // None in sight is left: the line they folded into stands at the top.
+        return turn(of: row.row).map { "turn-" + $0 }.flatMap { made.ids.contains($0) ? $0 : nil }
+            .map { Hold(row: $0, y: collection.adjustedContentInset.top) }
     }
 
     /// The row to stand at for who comes back: the one they read, or what holds that
@@ -964,6 +1018,33 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         }
     }
 
+    /// What was pressed opens or folds under its line, which stays where it is, also at the
+    /// end: that is followed again once all of it is laid out, and only where it is in sight
+    /// still.
+    func opens() {
+        feed.stand.stands(.infinity)
+        opening?.cancel()
+        opening = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled, let self, !stopped else { return }
+                if made == nil, !queued, !measuring { break }
+            }
+            self?.opened()
+        }
+    }
+
+    private func opened() {
+        opening = nil
+        if !feed.stand.follows {
+            let under = end - collection.contentOffset.y
+            feed.stand.stands(under <= 1 && !marks.stands ? 0 : .infinity)
+        }
+        keepPlace()
+        report()
+        follow()
+    }
+
     /// The end is no longer followed: the meter scrolls.
     func release() { feed.stand.stands(.infinity) }
 
@@ -1024,6 +1105,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
 
     private func laidOut() {
         if !moves { follow() }
+        // What folded at the end leaves no room under it.
+        if opening != nil, !collection.isTracking, !collection.isDecelerating, collection.contentOffset.y > end {
+            pinToEnd()
+        }
         report()
         let room = CGRect(origin: .zero, size: collection.contentSize)
         if marking.frame != room { marking.frame = room }
@@ -1037,6 +1122,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private func report() {
         let atEnd = feed.stand.follows || end - collection.contentOffset.y < ChatStand.slack
         if control.atEnd != atEnd { control.atEnd = atEnd }
+        if control.unseen != feed.stand.unseen { control.unseen = feed.stand.unseen }
     }
 
     private func loadIfNearTop() {
@@ -1045,7 +1131,14 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         // page before has gone in.
         guard made == nil, !queued else { return }
         let top = layout.minY(of: ChatFeed.Row.gap) ?? 0
-        if collection.contentOffset.y < top + collection.bounds.height * 1.5 { feed.loadOlder() }
+        guard collection.contentOffset.y < top + collection.bounds.height * 1.5 else {
+            pages = 0
+            return
+        }
+        // Where there is nothing to read yet, more of it always comes.
+        let reads = shown.contains { $0 != ChatRowStore.more }
+        guard !reads || !feed.stand.follows || pages < Self.pagesByItself else { return }
+        if feed.loadOlder(), feed.stand.follows { pages += 1 }
     }
 
     /// Whatever moved the rows on the screen, but the list itself and the room it has, is
@@ -1056,6 +1149,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             if !collection.settles, let mark, mark.size == scrollView.bounds.size, let y = layout.minY(of: mark.row) {
                 let rows = y - scrollView.contentOffset.y - mark.y
                 if abs(rows) > 0.01 {
+                    pages = 0
                     feed.stand.moved(rows, end: end - scrollView.contentOffset.y)
                     keepPlace()
                 }

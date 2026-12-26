@@ -183,6 +183,40 @@ import UIKit
         try await talk.until { self.atEnd(last) }
     }
 
+    /// A turn that is opened or folded keeps its line under the finger, also where the end
+    /// was followed: that is again only where it is still in sight.
+    @Test func whatIsPressedStaysWhereItIsAlsoAtTheEnd() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        let done: [String: Any] = ["id": "t", "kind": "turn", "at": 1, "began": 5, "ms": 9000, "end": "done"]
+        let last: [String: Any] = ["id": "l", "kind": "turn", "at": 41, "began": 5, "ms": 7000, "end": "done"]
+        let work: [[String: Any]] = (42...60).map {
+            ["id": "s\($0)", "kind": "text", "at": $0, "turn": "l", "text": "Worked at \($0).\n\nAnd on."]
+        }
+        let said: [String: Any] = ["id": "e", "kind": "text", "at": 61, "turn": "l", "text": "All of it is done."]
+        let step: [String: Any] = [
+            "id": "r", "kind": "step", "at": 59.5, "turn": "l", "verb": "run", "title": "Ran", "what": "make",
+            "state": "done",
+        ]
+        talk.begin(with: [done] + words(2, 40) + [last] + work + [step, said])
+        talk.feed.opened = ["t"]
+        try await talk.appear()
+        let list = try #require(self.list(talk.field?.window))
+        try await talk.until { list.shown.contains("turn-l") && self.atEnd(list) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(talk.feed.stand.follows)
+        let line = try #require(list.places()["turn-l"])
+        talk.feed.press("l")
+        try await talk.until { talk.reads("Worked at 42.") }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(abs((list.places()["turn-l"] ?? 0) - line) < 1 && !talk.feed.stand.follows && !list.control.atEnd)
+        // Folded again, the end is where it was, and followed.
+        talk.feed.press("l")
+        try await talk.until { talk.reads("All of it is done.") && !talk.reads("Worked at 42.") }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(abs((list.places()["turn-l"] ?? 0) - line) < 1 && talk.feed.stand.follows && atEnd(list))
+    }
+
     /// A turn, a fold or another section makes a chat's list anew, and the new one is
     /// there before the old one goes. That is no moment at which nobody looks.
     @Test func aListThatGoesAfterTheNextCameTakesNoPlaceAway() async throws {

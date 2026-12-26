@@ -52,16 +52,7 @@ struct ChatView: View {
                 .overlay(alignment: .bottom) { ChatEdge(edge: .bottom) }
                 .overlay(alignment: .bottom) {
                     if !list.atEnd {
-                        Button {
-                            list.toEnd?(true)
-                        } label: {
-                            Image(systemName: "arrow.down").chatFont(size: 15, weight: .semibold)
-                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                .frame(width: 40, height: 40)
-                        }
-                        .buttonStyle(.plain).glassEffect(in: .circle).padding(.bottom, 10)
-                        .accessibilityLabel("Jump to Latest")
-                        .accessibilityIdentifier("chat-to-end")
+                        ChatToEnd(new: list.unseen) { list.toEnd?(true) }.padding(.bottom, 10)
                     }
                 }
                 .overlay {
@@ -98,6 +89,7 @@ struct ChatView: View {
         }
         .modifier(ChatDraws(look: feed.drawings))
         .onAppear { terminal.goOnWithChat() }
+        .onChange(of: page || !fleet.showsDetail, initial: true) { feed.hide(.page, $1) }
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }
         .onChange(of: terminal.conversation) { terminal.goOnWithChat() }
         // A followed conversation that ended gives the Terminal back.
@@ -364,7 +356,9 @@ struct ChatRowView: View {
         case .compacted(let item):
             ChatCompacted(item: item)
         case .between:
-            ChatOlder().accessibilityIdentifier("chat-between")
+            ChatOlder(comes: feed.paging).accessibilityIdentifier("chat-between")
+        case .new:
+            ChatNewLine()
         case .compacting:
             goes(String(localized: "Compacting the conversation"))
         case .foot(let turn, let words, let newest):
@@ -397,6 +391,7 @@ struct ChatRowView: View {
     }
 
     private func toggle(_ id: String) {
+        feed.stand.presses()
         if feed.opened.contains(id) { feed.opened.remove(id) } else { feed.opened.insert(id) }
     }
 
@@ -522,6 +517,7 @@ extension ChatFeed.Row {
         case .user: EdgeInsets(top: 18, leading: 0, bottom: 8, trailing: 0)
         case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
         case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
+        case .new: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
         case .foot: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
         }
     }

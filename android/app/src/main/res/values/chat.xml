@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="chat_to_end">Jump to Latest</string>
+    <string name="chat_new">New</string>
     <string name="chat_worked">Worked for %1$s</string>
     <string name="chat_working_for">Working for %1$s</string>
     <string name="chat_worked_plain">Worked</string>

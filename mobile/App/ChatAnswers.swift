@@ -133,6 +133,7 @@ extension ChatFeed {
         guard answering.insert(card.id).inserted else { return true }
         defer { answering.remove(card.id) }
         refused[card.id] = nil
+        hasRead()
         do {
             try await session.request(["do": "answer", "ask": card.id, "answers": answers])
             // Answered: nothing of it is carried nor kept. The next question

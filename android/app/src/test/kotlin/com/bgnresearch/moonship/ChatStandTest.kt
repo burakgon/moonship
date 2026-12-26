@@ -97,6 +97,30 @@ class ChatStandTest {
         assertNull(stand.place)
     }
 
+    /** What was pressed keeps its line, and what it opens comes under that: the end is followed again only from where it is in sight still. */
+    @Test fun whatIsPressedAtTheEndLeavesItUntilItIsKnownWhereThatIs() {
+        sees()
+        stand.presses()
+        assertFalse(stand.follows)
+        // It opens under its line, and pushes what stood there out of sight.
+        under = 30; sees()
+        assertFalse("not before all of it is laid out", stand.follows)
+        stand.opened(30)
+        assertFalse(stand.follows)
+        // Words that come do not take it back to the end, though that is near; somebody does who goes there.
+        under = 40; sees()
+        assertFalse(stand.follows)
+        moves(-20)
+        assertTrue(stand.follows)
+        // Folded again, the end is in sight as it was.
+        stand.presses()
+        stand.opened(0)
+        assertTrue(stand.follows)
+        stand.presses()
+        stand.opened(null)
+        assertFalse(stand.follows)
+    }
+
     /** Over the end what waits is in sight too: what is read is a row of the conversation. */
     @Test fun whatWaitsUnderTheRowsIsNotWhatIsRead() {
         stand.sees(listOf(ChatStand.Row("s1", 0, HIGH)), 0, SLACK, 400) { true }

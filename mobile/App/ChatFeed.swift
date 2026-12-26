@@ -254,14 +254,15 @@ final class ChatFeed {
     }
 
     /// Older items, once, while some may exist.
-    func loadOlder() {
-        guard more, !paging, ready else { return }
+    @discardableResult func loadOlder() -> Bool {
+        guard more, !paging, ready else { return false }
         paging = true
         Task {
             defer { paging = false }
             try? await session.older()
             sync()
         }
+        return true
     }
 
     /// An answer did not count: a card that still stands says why, one
@@ -334,6 +335,7 @@ final class ChatFeed {
         let writing = writing
         let plan = card["plan"]?.string
         guard !answering.contains(card.id) else { return }
+        hasRead()
         guard let told = PlanNote.message(plan.map { writing.plans.waiting(on: $0) } ?? [], with: words ?? "") else {
             refused[card.id] = Self.tooMuch
             return
@@ -373,6 +375,7 @@ final class ChatFeed {
             shelf.clear()
             looked = PlansLooked()
             taken = ChatTaken()
+            leftOff.forget()
             (commands, commandsRead) = ([], false)
             (paths, pathsReader, pathsFailed) = (nil, nil, false)
         }
@@ -387,6 +390,7 @@ final class ChatFeed {
         if going != nil || session.state?["going"]?.string != nil { changed = .now }
         if let queue = state?.queue, !queue.isEmpty, queue != session.state?.queue { queueMoved = .now }
         state = session.state
+        stand.heard(items, renewed: session.hello?.epoch != hello?.epoch)
         if session.hello?.epoch != hello?.epoch {
             began = nil
             openBefore = []
@@ -408,6 +412,7 @@ final class ChatFeed {
             draftsMet()
             takeOut()
         }
+        newer()
         for (turn, at) in sights where ready && !lacks(turn) {
             sights[turn] = nil
             open(turn, at: at)
@@ -415,6 +420,41 @@ final class ChatFeed {
             if shows == .messages { sought = turn }
         }
         complete()
+    }
+
+    // MARK: Where the person left off
+
+    /// Why a chat is not in sight: no list of it is there, something lies over it, or the
+    /// app is away.
+    struct Hidden: OptionSet {
+        let rawValue: Int
+        static let list = Self(rawValue: 1), page = Self(rawValue: 2), app = Self(rawValue: 4)
+    }
+    @ObservationIgnored private var hidden: Hidden = .list
+    @ObservationIgnored private var leftOff = ChatLeftOff()
+    /// The words after which the line "New" stands.
+    private(set) var newAfter: ChatLeftOff.Place?
+
+    func hide(_ by: Hidden, _ hides: Bool) {
+        if hides {
+            hidden.insert(by)
+            leftOff.leaves(items, sleeps: by == .app)
+        } else {
+            hidden.remove(by)
+            if hidden.isEmpty { leftOff.comes() }
+        }
+        newer()
+    }
+
+    /// The person wrote or answered here.
+    func hasRead() {
+        leftOff.reads()
+        newer()
+    }
+
+    private func newer() {
+        leftOff.told(items, ready: ready)
+        if leftOff.after != newAfter { newAfter = leftOff.after }
     }
 
     // MARK: Since when something goes on
@@ -457,7 +497,11 @@ final class ChatFeed {
         cut = cut.filter { opens($0) && lacks($0) }
         openBefore = openBefore.filter { opens($0) && session.left[$0] != nil }
         let left = session.left.filter { !openBefore.contains($0.key) }.merging(cut.map { ($0, 0) }) { told, _ in told }
-        if left != self.left { self.left = left }
+        if left != self.left {
+            // What one was opened for comes only now: as if it was pressed again.
+            if self.left.keys.contains(where: { left[$0] == nil && opens($0) }) { stand.presses() }
+            self.left = left
+        }
         if let asks {
             if asks.slow, opens(asks.turn), rests[asks.turn] == nil { rests[asks.turn] = .coming }
             return
@@ -491,6 +535,7 @@ final class ChatFeed {
 
     /// A press on a finished turn's line: it opens once all of it is here, or folds.
     func press(_ turn: String) {
+        stand.presses()
         if !opens(turn), session.left[turn] == nil, lacks(turn) { cut.insert(turn) }
         if opened.contains(turn) { opened.remove(turn) } else { opened.insert(turn) }
     }
@@ -557,6 +602,8 @@ final class ChatFeed {
         /// The place of what is on its way: between what is held from long before and
         /// the part held without a gap up to the end.
         case between
+        /// Where the person left off, over the row at this place.
+        case new(at: Double)
         /// The end, while it compacts.
         case compacting
 
@@ -568,7 +615,7 @@ final class ChatFeed {
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
                 .compacted(let item):
                 item.turn
-            case .between, .compacting: nil
+            case .between, .new, .compacting: nil
             }
         }
 
@@ -580,6 +627,7 @@ final class ChatFeed {
                 item.at
             case .steps(_, let folded, let shown, _): min(folded.first?.at ?? .infinity, shown.first?.at ?? .infinity)
             case .between: -.infinity
+            case .new(let at): at
             case .compacting: .infinity
             }
         }
@@ -598,6 +646,7 @@ final class ChatFeed {
             case .foot(let item, _, _): "foot-" + item.id
             case .compacted(let item): item.id
             case .between: Self.gap
+            case .new: "new"
             case .compacting: "compacting"
             }
         }
@@ -643,7 +692,10 @@ final class ChatFeed {
     }
 
     /// A press on the pictures folded away with a finished turn.
-    func openPictures(of turn: String) { open(turn) { !ChatPicture.of($0).isEmpty } }
+    func openPictures(of turn: String) {
+        stand.presses()
+        open(turn) { !ChatPicture.of($0).isEmpty }
+    }
 
     /// What ran in a turn, as it is told now.
     func ran(in turn: String) -> ChatRan? { items.first { $0.id == turn }.flatMap { ChatRan($0) } }

@@ -240,8 +240,12 @@ internal fun TurnRow(room: ChatRoom, row: ChatRow.Fold) {
     val how = if (ms < 1_000) t(ended.plainly) else t(ended.after, duration(ms))
     Column {
         FoldLine(if (row.steps > 0) how + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else how, row.open,
-            Modifier.testTag("fold-${row.turn.id}"), waits = ended == Ended.Plan, press = { room.turns.press(row.turn.id) }.takeIf { row.opens })
+            Modifier.testTag("fold-${row.turn.id}"), waits = ended == Ended.Plan, press = {
+                room.stand.presses()
+                room.turns.press(row.turn.id)
+            }.takeIf { row.opens })
         if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 6.dp)) {
+            room.stand.presses()
             room.turns.open(row.turn.id) { room.opened[row.turn.id] = true }
         }
     }
@@ -269,9 +273,9 @@ internal fun RunRow(room: ChatRoom, row: ChatRow.Run) {
     val pictures = remember(row) { row.items.flatMap(ChatPicture::of) }
     Column {
         FoldLine(parts.joinToString(", ").replaceFirstChar { it.titlecase(locale) }, row.open, Modifier.testTag("run-${row.id}"), among = true) {
-            room.opened["run" + row.id] = !row.open
+            room.opens("run" + row.id, !row.open)
         }
-        if (pictures.isNotEmpty() && !row.open) ChatStrip(room, pictures, Modifier.padding(start = Work.words, top = 4.dp, bottom = 6.dp)) { room.opened["run" + row.id] = true }
+        if (pictures.isNotEmpty() && !row.open) ChatStrip(room, pictures, Modifier.padding(start = Work.words, top = 4.dp, bottom = 6.dp)) { room.opens("run" + row.id, true) }
     }
 }
 
@@ -369,7 +373,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, it
     val over = if (stop) 14.dp else Work.over
     val press = {
         if (!open && cut) room.whole(item.id)
-        room.opened[item.id] = !open
+        room.opens(item.id, !open)
     }
     Column(Modifier.fillMaxWidth().within(depth)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -485,7 +489,7 @@ internal fun ThoughtRow(room: ChatRoom, item: ChatItem, depth: Int) {
     Column(Modifier.fillMaxWidth().within(depth)) {
         WorkRow(Modifier.fillMaxWidth().testTag("thought-${item.id}"), {
             if (item.open) TurningRing(size = Work.mark.grown()) else ThoughtSign(ink.muted, Work.mark.grown())
-        }, { room.opened[item.id] = !open }, folded(open || item.open)) {
+        }, { room.opens(item.id, !open) }, folded(open || item.open)) {
             WorkWords(t(if (item.open) R.string.thinking else R.string.chat_thought), "", Modifier.weight(1f), tint = ink.muted) { if (ms >= 1_000) Count(duration(ms), ink.muted) }
         }
         if ((open || item.open) && item.text.isNotBlank()) SelectionContainer {
@@ -529,7 +533,7 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     }
     val whole = room.opened[item.id] == true
     val what = if ((code != null || beforehand) && !whole) visible(line, breaks = false).replace('\n', ' ') else ""
-    val press = { room.opened[item.id] = !whole }
+    val press = { room.opens(item.id, !whole) }
     Column {
         WorkRow(Modifier.fillMaxWidth().testTag("answered-${item.id}"), {
             val sign = answeredSign(item)

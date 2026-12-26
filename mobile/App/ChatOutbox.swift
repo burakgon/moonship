@@ -177,6 +177,7 @@ extension ChatFeed {
         if ready, asked != nil, entry.compacts != true { fieldNote = ChatWriting.queued }
         // What one says is seen to go, wherever in the conversation one was reading.
         stand.stands(0)
+        hasRead()
         // What was taken out before the next message stays out.
         if entry.place == nil, entry.edits == nil, entry.compacts != true { taken.forget() }
         writing.outbox.append(entry)

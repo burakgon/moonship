@@ -43,6 +43,9 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         override var note by writing::note
     }
 
+    /** The person answers here. */
+    var onAnswer: () -> Unit = {}
+
     /** The card in sight: the oldest that asks now, else the question that stays a moment longer. */
     var card by mutableStateOf<ChatAsk?>(null)
         private set
@@ -223,6 +226,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         val told = plans.message(card, words) ?: return notTaken.set(card.id, ChatPlans.TOO_MUCH)
         answering.add(card.id)
         notTaken.remove(card.id)
+        onAnswer()
         if (words != null) return writing.give(JSONObject().put("do", "answer").put("ask", card.id).put("choice", choice).put("words", told), card.id)
         scope.launch { answered(card.id, ask { line.answer(card.id, choice, told) }, told) }
     }
@@ -319,6 +323,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         }
         answering.add(id)
         notTaken.remove(id)
+        onAnswer()
         keeper.sent(id)
         giving[id] = scope.launch {
             val why = ask { line.answer(id, answers) }

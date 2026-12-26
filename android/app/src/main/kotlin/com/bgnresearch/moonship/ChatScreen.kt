@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,11 +35,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AtFirstLine
@@ -57,7 +60,6 @@ import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.rememberHand
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 /** The reading column: lines of about seventy characters, centred on a wide screen; it grows with the text. */
 internal val chatColumn: Dp
@@ -74,8 +76,14 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val stand = room.stand
     val turns = room.turns
     val now = room.state?.now?.item
-    val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows, turns.left, turns.rests, now) {
-        fun rows() = chatRows(begun(room.items, room.more, room.floor), room.opened, working, shows, room.floor.takeIf { room.more }, turns.left, turns.rests, now).asReversed()
+    val leftOff = room.leftOff.after
+    val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows, turns.left, turns.rests, now, leftOff) {
+        fun rows(): List<ChatRow> {
+            val items = begun(room.items, room.more, room.floor)
+            val rows = chatRows(items, room.opened, working, shows, room.floor.takeIf { room.more }, turns.left, turns.rests, now)
+            val new = leftOff?.over(rows, items) ?: return rows.asReversed()
+            return (rows.subList(0, new) + ChatRow.New + rows.subList(new, rows.size)).asReversed()
+        }
         val rows = rows()
         // A turn folds as it ends. Where somebody reads in it, it stays open until they fold it.
         val folds = stand.place?.takeIf { rows.holding(it) < 0 }?.let { room.line.item(it.drop(1))?.turn }?.takeIf { room.line.item(it)?.json?.has("end") == true }
@@ -107,7 +115,12 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // The end is followed until someone scrolls up, and again once they are back at it. Rows that come end nothing.
     LifecycleStartEffect(stand) {
         stand.comes()
-        onStopOrDispose { stand.leaves() }
+        room.leftOff.comes(room.items, room.ready)
+        onStopOrDispose {
+            stand.leaves()
+            // The app is away, or something else stands where the chat did.
+            room.leftOff.leaves(room.items, sleeps = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+        }
     }
     val marks = remember(room) { ChatMarks() }
     SideEffect { marks.has(rows) }
@@ -134,13 +147,21 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     LaunchedEffect(list) {
         snapshotFlow { stand.follows && hand.load == null && !list.isScrollInProgress && list.firstVisibleItemIndex > 0 }.collect { if (it) launch { list.scrollToItem(0) } }
     }
-    // What is read stays where it is: also where it is one of those a line folds by now, and where the list itself looks no further for it.
+    val hold = remember(list) { ListHold(list) { stand.follows } }
+    // What is read stays where it is as the rows around it change. None of it left, the line that it folded into stands at the top.
     DisposableEffect(rows) {
-        val key = stand.place
-        val at = if (key == null) -1 else rows.holding(key)
-        if (at >= 0 && (rows[at].key != key || abs(at + ahead - list.firstVisibleItemIndex) > 60))
-            list.requestScrollToItem(at + ahead, if (rows[at].key == key) stand.under else 0)
+        if (!stand.follows) {
+            val gone = hold.keep(rows, ahead)
+            val turn = gone?.let { room.line.item(it.drop(1))?.turn }
+            if (turn != null) rows.firstOrNull { it.key == "f$turn" }?.let { room.sought = it.key }
+        }
         onDispose {}
+    }
+    // What was pressed is laid out, a moment after it: the end is followed again where that is in sight still.
+    LaunchedEffect(stand.presses) {
+        if (!stand.opens) return@LaunchedEffect
+        repeat(4) { withFrameNanos {} }
+        stand.opened(list.firstVisibleItemScrollOffset.takeIf { list.firstVisibleItemIndex == 0 && !marks.stands })
     }
     // What one says is seen to go, wherever in the conversation one was reading.
     val seen = remember(room) { intArrayOf(room.writing.sayings) }
@@ -156,7 +177,20 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val top = remember(rows) { rows.indexOf(ChatRow.Between).let { if (it < 0) rows.size else it } }
     val nearTop by remember(top) { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= top - 8 } }
     val amid = remember(room.items) { room.items.none { it.kind == "turn" } && room.items.any { it.turn != null || it.within != null } }
-    LaunchedEffect(nearTop || amid, room.ready, rows.size, room.items.size, room.floor) { if ((nearTop || amid) && room.ready) room.older() }
+    LaunchedEffect(nearTop || amid, room.ready, rows.size, room.items.size, room.floor, stand.follows) {
+        if (!nearTop) stand.pages = 0
+        val more = amid || nearTop && (!stand.follows || stand.pages < ChatStand.PAGES)
+        if (more && room.ready && room.older() && stand.follows) stand.pages++
+    }
+    // Rows that do not fill the list do not move under a finger that asks for more of them.
+    LaunchedEffect(list) {
+        list.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start && stand.pages > 0) {
+                stand.pages = 0
+                if (nearTop) room.older()
+            }
+        }
+    }
     // A step opened from the strip comes into view.
     LaunchedEffect(room.goTo, rows) {
         val key = room.goTo ?: return@LaunchedEffect
@@ -167,7 +201,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             room.goTo = null
         }
     }
-    val draws = remember(room, list) { ChatDraws(ChatDrawings.shared, ListHold(list, marks) { stand.follows }) { room.drawing = it } }
+    val draws = remember(room, hold) { ChatDraws(ChatDrawings.shared, hold) { room.drawing = it } }
     // A turn whose commands were asked for has its line at the top, and them under it.
     LaunchedEffect(room.sought, rows) {
         val key = room.sought ?: return@LaunchedEffect
@@ -213,13 +247,19 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     waits(room, waits, queue)
                     if (compacting) item("compacting") { CompactingRow() }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
-                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files) { ChatRowView(room, session, state, row, marks, link) }
+                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files) {
+                            // What opens or grows does so under its line; words, and what is drawn among them, hold themselves.
+                            Box(if (row is ChatRow.Words) Modifier else Modifier.heldBy(hold), propagateMinConstraints = true) {
+                                ChatRowView(room, session, state, row, marks, link)
+                            }
+                        }
                     }
                     if (room.loadingOlder) item("older") { Older() }
                 }
                 if (room.items.isEmpty() && waits.isEmpty()) NothingSaid(room, session)
                 // Not over the one line a phone held sideways keeps while one writes.
-                if (!stand.follows && !atEnd && !nearEnd && rows.isNotEmpty() && !crowdedWhileWriting()) ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
+                if (!stand.follows && !atEnd && !nearEnd && rows.isNotEmpty() && !crowdedWhileWriting())
+                    ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp), new = stand.unseen) {
                     stand.follows = true
                     scope.launch { list.animateScrollToItem(0) }
                 }
@@ -247,15 +287,20 @@ private fun Older(modifier: Modifier = Modifier) {
 }
 
 /** The way back to a conversation's end. It lies over the words, so it stands off from them on every theme's ground: with a ground and an edge of
- * its own, as whatever floats does. */
+ * its own, as whatever floats does. Where something [new] was said there it says so. */
 @Composable
-internal fun ToEnd(modifier: Modifier = Modifier, press: () -> Unit) {
+internal fun ToEnd(modifier: Modifier = Modifier, new: Boolean = false, press: () -> Unit) {
     val label = t(R.string.chat_to_end)
+    val said = t(R.string.chat_new)
     val source = remember { MutableInteractionSource() }
-    Box(modifier.size(Measure.target).clickable(source, null, role = Role.Button, onClick = press).semantics { contentDescription = label }.testTag("chat-end"),
-        contentAlignment = Alignment.Center) {
-        Box(Modifier.size(38.dp).shadow(3.dp, CircleShape).background(Plane.field, CircleShape).border(1.dp, Plane.line, CircleShape)
-            .indication(source, LocalIndication.current), contentAlignment = Alignment.Center) { Glyph(G.ChevronDown, tint = ink.text, size = 18.dp) }
+    Box(modifier.sizeIn(minWidth = Measure.target, minHeight = Measure.target).clickable(source, null, role = Role.Button, onClick = press)
+        .semantics { contentDescription = label; if (new) stateDescription = said }.testTag("chat-end"), contentAlignment = Alignment.Center) {
+        Row(Modifier.sizeIn(minWidth = 38.dp, minHeight = 38.dp).shadow(3.dp, CircleShape).background(Plane.field, CircleShape).border(1.dp, Plane.line, CircleShape)
+            .indication(source, LocalIndication.current).padding(horizontal = if (new) 14.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            Glyph(G.ChevronDown, tint = if (new) ink.tint else ink.text, size = 18.dp)
+            if (new) Text(label, Modifier.clearAndSetSemantics {}, color = ink.text, style = Type.row, maxLines = 1)
+        }
     }
 }
 
@@ -340,6 +385,7 @@ internal fun ChatRowView(
         is ChatRow.Lost -> LostRow(room, row.turn)
         is ChatRow.Other -> Text(said(row.item.title), Modifier.padding(vertical = 8.dp), color = ink.muted, style = Type.row)
         ChatRow.Between -> Older(Modifier.testTag("chat-between"))
+        ChatRow.New -> NewLine()
     }
 }
 

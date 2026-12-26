@@ -1220,6 +1220,8 @@ News of “%s”.	“%s” hakkında haber var.
 A sub-agent sent a message.	Bir alt ajan mesaj gönderdi.
 Another agent sent a message.	Başka bir ajan mesaj gönderdi.
 Work in the background ended.	Arka plandaki iş bitti.
+“%s” waits for its own work in the background.	“%s” arka plandaki kendi işini bekliyor.
+Its own work in the background goes on.	Arka plandaki kendi işi sürüyor.
 The usage limit was over, so it went on by itself.	Kullanım sınırı yenilenince kendiliğinden devam etti.
 A hook asked it to go on.	Bir kanca devam etmesini istedi.
 Recap: %s	Özet: %s
