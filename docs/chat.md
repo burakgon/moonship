@@ -26,7 +26,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   chat of its own: a client that finds no socket for it runs `moonship chat apart TERMINAL`, which starts
   `moonship chat follow TERMINAL` and ends as soon as that one listens, so that it is nobody's child (0.40; before, it was
   the client's, and below one inside a Terminal the Core refused it the gate its messages need). It serves the same
-  socket and lines for as long as it has clients and a minute more, while a message waits to be typed, and while its
+  socket and lines for as long as it has clients and half an hour more (0.48; before, a minute), so that a client that
+  comes back with `since` finds the same epoch and stays as it was left, while a message waits to be typed, and while its
   conversation is to go on at its plan's reset (`goOn` below, 0.40), keeps
   nothing on the disk but the messages the agent has not (below), and ends when the Terminal, its conversation or its program ends, a chat takes the Terminal, or
   Moonship stays out of reach for a minute (the moments of an update are waited through). What it could not type then

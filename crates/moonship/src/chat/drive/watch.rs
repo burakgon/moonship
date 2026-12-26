@@ -13,8 +13,15 @@ pub const EVERY: Duration = Duration::from_millis(250);
 /// while nobody is there and a message waits, or while the Core is out of
 /// reach: a follower costs nothing then.
 pub const SLOWEST: Duration = Duration::from_secs(1);
-/// How long a follower waits for a client once the last has gone.
+/// How long a follower waits for its first client, and how long words that
+/// wait may still go with nobody there to see it.
 const ALONE: Duration = Duration::from_secs(60);
+/// How long it stays once its last client has gone: whoever comes back in
+/// that time, from another Terminal or to a phone put away, has the chat as
+/// it was left, with what was opened there and the place that was read.
+/// Meanwhile it looks once in [`ALONE`] whether its Terminal is still there,
+/// and holds what it read.
+const LINGERS: Duration = Duration::from_secs(30 * 60);
 /// Why a message was not typed: its Terminal was closed.
 pub const CLOSED: &str = "The Terminal was closed.";
 /// Why a message was not typed: the Core was out of reach for too long.
@@ -23,20 +30,20 @@ pub const OUT_OF_REACH: &str = "Moonship could not reach the Terminal for a minu
 /// gone with it: longer than any update takes.
 const AWAY: Duration = Duration::from_secs(60);
 
-/// [`ALONE`] and [`AWAY`], as this program takes them: in a build for
-/// tests `MOONSHIP_FOLLOW_MINUTE_MS` gives both, so that a test need not
-/// wait a minute; a release build has nothing that reads it.
+/// [`ALONE`], [`LINGERS`] and [`AWAY`], as this program takes them: in a
+/// build for tests `MOONSHIP_FOLLOW_MINUTE_MS` gives all three, so that a
+/// test need not wait a minute; a release build has nothing that reads it.
 #[cfg(debug_assertions)]
-fn minutes() -> (Duration, Duration) {
+fn minutes() -> [Duration; 3] {
     match std::env::var("MOONSHIP_FOLLOW_MINUTE_MS").ok().and_then(|ms| ms.parse().ok()) {
-        Some(ms) => (Duration::from_millis(ms), Duration::from_millis(ms)),
-        None => (ALONE, AWAY),
+        Some(ms) => [Duration::from_millis(ms); 3],
+        None => [ALONE, LINGERS, AWAY],
     }
 }
 
 #[cfg(not(debug_assertions))]
-fn minutes() -> (Duration, Duration) {
-    (ALONE, AWAY)
+fn minutes() -> [Duration; 3] {
+    [ALONE, LINGERS, AWAY]
 }
 
 /// What the Terminal's program does, as the Core tells it.
@@ -160,10 +167,14 @@ pub struct Watch {
     /// client.
     stays: bool,
     alone: Option<Instant>,
+    /// A client was there.
+    came: bool,
     /// Since when the Core could not be reached, every time it was asked.
     away: Option<Instant>,
-    /// How long it waits for a client, and for the Core.
+    /// How long it waits for its first client, for one to come back, and
+    /// for the Core.
     alone_for: Duration,
+    lingers_for: Duration,
     away_for: Duration,
     /// The follower's last turn, and whether something of it waited on the
     /// Terminal then: it stays for that with nobody there.
@@ -198,14 +209,14 @@ impl Watch {
     pub fn open(terminal: u32) -> Result<(Watch, Told), String> {
         let mut reached = core().ok_or("Moonship is not running.")?;
         let told = ask(&mut reached, terminal).map_err(|e| e.to_string())??;
-        let (alone_for, away_for) = minutes();
-        Ok((Watch { alone_for, away_for, ..Watch::with(terminal, Some(reached), core, Instant::now()) }, told))
+        let [alone_for, lingers_for, away_for] = minutes();
+        Ok((Watch { alone_for, lingers_for, away_for, ..Watch::with(terminal, Some(reached), core, Instant::now()) }, told))
     }
 
     /// One that asks `core`, and reaches the Core anew by `reach`, with
     /// nobody there since `now`.
     fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
-        Watch { terminal, core, shut: false, taken: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false, stays: false }
+        Watch { terminal, core, shut: false, taken: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), came: false, away: None, alone_for: ALONE, lingers_for: LINGERS, away_for: AWAY, served: now, busy: false, stays: false }
     }
 
     /// One whose Core is `core` alone, from `now`: none is reached anew.
@@ -243,8 +254,13 @@ impl Watch {
         }
         // Asked again soon for a client the Core answers; else each time a
         // while later, up to a second: a pause after this ask began, and
-        // half of one at least after it ended, however long it waited.
-        self.pause = if heard.is_some() && self.clients > 0 { EVERY } else { (self.pause * 2).clamp(EVERY, SLOWEST) };
+        // half of one at least after it ended, however long it waited. Once
+        // in a minute where nobody was there for that long.
+        self.pause = match heard {
+            Some(_) if self.clients > 0 => EVERY,
+            _ if self.unseen(now) && !self.busy => self.alone_for,
+            _ => (self.pause * 2).clamp(EVERY, SLOWEST),
+        };
         self.next = (now + self.pause).max(worked(now, began) + self.pause / 2);
         heard
     }
@@ -466,15 +482,21 @@ impl Watch {
             (self.next, self.pause) = (Instant::now(), EVERY);
         }
         self.clients = count;
+        self.came |= count > 0;
         self.alone = (count == 0).then(Instant::now);
     }
 
-    /// Whether the Core is to be asked now: for a client, or for what is
-    /// `busy` without one. Each turn of the follower tells it, after what
-    /// the turn did.
+    /// Whether the Core is to be asked now: for a client, for what is `busy`
+    /// without one, or, now and then, whether the Terminal is still there
+    /// for one to come back to. Each turn of the follower tells it, after
+    /// what the turn did.
     pub fn due(&mut self, now: Instant, busy: bool) -> bool {
+        // What began just now does not wait for the next look.
+        if busy && !self.busy && self.clients == 0 {
+            (self.next, self.pause) = (self.next.min(now), EVERY);
+        }
         (self.served, self.busy) = (now, busy);
-        (self.clients > 0 || busy) && now >= self.next
+        (self.clients > 0 || busy || self.unseen(now)) && now >= self.next
     }
 
     /// Asks the Core again at `at`.
@@ -487,22 +509,32 @@ impl Watch {
         self.stays = ordered;
     }
 
-    /// Whether the last client has been gone for long enough, with nothing
-    /// ordered for later.
-    pub fn left(&self, now: Instant) -> bool {
+    /// Whether nobody has been there for a minute, with nothing ordered for
+    /// later: what waits for the Terminal goes no more.
+    pub fn unseen(&self, now: Instant) -> bool {
         !self.stays && self.alone.is_some_and(|since| now >= since + self.alone_for)
     }
 
+    /// How long it stays with nobody there.
+    fn stays_for(&self) -> Duration {
+        if self.came { self.lingers_for } else { self.alone_for }
+    }
+
+    /// Whether the last client has been gone for long enough, with nothing
+    /// ordered for later.
+    pub fn left(&self, now: Instant) -> bool {
+        !self.stays && self.alone.is_some_and(|since| now >= since + self.stays_for())
+    }
+
     /// When the follower looks again, always after its last turn: at the
-    /// next ask while a client is there or something waits; else when the
-    /// last client has been gone for long enough, or, once that is past and
-    /// it stays for something of its own, a while later.
+    /// next ask while a client is there or something waits; else at the
+    /// next look whether its Terminal is still there, or when the last
+    /// client has been gone for long enough. Once that is past and it stays
+    /// for something of its own, a while later.
     pub fn wake(&self) -> Instant {
-        match self.alone {
-            _ if self.clients > 0 || self.busy => self.next,
-            Some(since) if since + self.alone_for > self.served => since + self.alone_for,
-            _ => self.served + SLOWEST,
-        }
+        let Some(since) = self.alone.filter(|_| !self.busy) else { return self.next };
+        let looks = self.next.max(since + self.alone_for).min(since + self.stays_for());
+        if looks > self.served { looks } else { self.served + SLOWEST }
     }
 
     /// When what the Core did not do now is asked for again: in a moment

@@ -626,7 +626,7 @@ impl Follow {
         // somebody can see it go: never a minute after the last client
         // left, nor after ten minutes.
         if let Some((_, since)) = out.behind {
-            let alone = self.watch.left(now);
+            let alone = self.watch.unseen(now);
             if alone || now >= since + HELD_MOST {
                 return self.fail(&not_sent("Claude Code", alone, step == Step::Pastes), now);
             }
@@ -1409,6 +1409,30 @@ mod turns {
         assert_eq!(served.len(), 2, "{served:?}");
         assert_eq!(served[1] - start, Duration::from_secs(60));
         assert!(failed(&follow.events()).is_empty());
+    }
+
+    /// Whoever was there finds it as it was left for half an hour. Until then
+    /// it looks once a minute whether its Terminal is still there, and ends
+    /// soon after that is closed, or Moonship gone.
+    #[test]
+    fn once_somebody_was_there_it_stays_for_half_an_hour_and_looks_once_a_minute_whether_its_terminal_is_there() {
+        for (after, ends) in [(None, 1800), (Some(Core::Closed), 420), (Some(Core::Away), 480)] {
+            let core = Arc::new(Mutex::new(Core::Tells("idle")));
+            let mut follow = follower(&core, Instant::now());
+            follow.clients(1);
+            follow.clients(0);
+            let left = Instant::now();
+            let mut served = turns(&mut follow, left, left + Duration::from_secs(330));
+            assert!(!follow.over() && served.len() <= 7, "{served:?}");
+            if let Some(after) = after {
+                *core.lock().unwrap() = after;
+            }
+            let next = follow.wake().unwrap();
+            served.extend(turns(&mut follow, next, left + Duration::from_secs(3600)));
+            let lived = *served.last().unwrap() - left;
+            assert!(follow.over() && lived <= Duration::from_secs(ends) && lived >= Duration::from_secs(ends - 70), "{lived:?}");
+            assert!(served.len() <= 33, "{} turns", served.len());
+        }
     }
 
     #[test]

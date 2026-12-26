@@ -509,7 +509,7 @@ impl Follow {
             }
             .to_owned()
         } else if let Some(since) = out.behind.as_ref().filter(|_| !out.id.is_empty()).map(|(_, since)| *since) {
-            let alone = self.watch.left(now);
+            let alone = self.watch.unseen(now);
             if !alone && now < since + HELD_MOST {
                 return false;
             }

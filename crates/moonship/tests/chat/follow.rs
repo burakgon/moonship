@@ -663,8 +663,8 @@ fn a_follower_whose_words_wait_for_an_answer_rests_a_minute_after_its_client_wen
 
 /// A follower whose words wait for Claude Code, stopped in its shell, rests
 /// meanwhile with its client there. A minute after its client went they are
-/// not sent, kept with their words for the next chat of the conversation,
-/// and it ends: Claude Code, brought back, gets nothing by itself.
+/// not sent, and whoever comes back finds them with why: Claude Code,
+/// brought back, gets nothing by itself.
 #[test]
 fn a_follower_whose_words_wait_for_claude_code_rests_and_once_nobody_had_its_chat_open_for_a_minute_they_are_not_sent() {
     let ms = agents();
@@ -684,16 +684,13 @@ fn a_follower_whose_words_wait_for_claude_code_rests_and_once_nobody_had_its_cha
     let follower = followers(&ms.dir).pop().expect("a follower runs");
     rests(&follower, "with its client");
     drop(client);
-    let end = Instant::now() + Duration::from_secs(90);
-    while followers(&ms.dir).contains(&follower) {
-        assert!(Instant::now() < end, "its follower still runs a minute and a half after its client went");
-        std::thread::sleep(Duration::from_millis(500));
-    }
+    std::thread::sleep(Duration::from_secs(62));
+    assert!(followers(&ms.dir).contains(&follower), "its follower went with its client");
     assert_eq!(log(&ms).matches("pasted").count(), pastes);
     ms.ok(&["write", &id, "fg\r"]);
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(log(&ms).matches("pasted").count(), pastes, "{}", log(&ms));
-    // The next chat of the conversation shows them as not sent.
+    // Whoever looks again sees them as not sent.
     let (_client, first) = Client::reach(&ms, &id);
     let first = first.join("\n");
     assert!(first.contains("when you are back") && first.contains("It was not sent: nobody had this chat open for a minute while it waited."), "{first}");
