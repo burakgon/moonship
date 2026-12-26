@@ -20,7 +20,7 @@ fn acme(host: &Client, repositories: &[&str]) -> PathBuf {
 
 /// A chat in `folder` whose answers each name one of these files.
 fn answers(host: &Client, folder: &Path, files: &[String]) {
-    let says: Vec<String> = files.iter().enumerate().map(|(n, file)| format!(r#"{{"id":"n{n}","kind":"text","text":"`{file}` is one."}}"#)).collect();
+    let says: Vec<String> = files.iter().enumerate().map(|(n, file)| format!(r#"{{"id":"n{n}","kind":"text","text":"`{file}` is one, {file} too."}}"#)).collect();
     let script = format!(
         "{{\"agent\":\"claude\",\"name\":\"Claude Code\",\"folder\":\"{}\"}}\n{{\"after\":0,\"state\":{{\"can\":[\"stop\",\"queue\",\"steer\"],\"form\":\"chat\"}}}}\n{{\"after\":0,\"set\":[{{\"id\":\"i1\",\"kind\":\"user\",\"text\":\"Look\",\"mine\":true}},{}]}}\n",
         folder.display(),
@@ -166,7 +166,14 @@ fn names_of_the_other(there: &Client, app: impl FnOnce() -> App) {
     press_name(&mut app, 1);
     in_front(&mut app, "// of server", &["notes.txt", "draw.rs"]);
     press_name(&mut app, 2);
-    in_front(&mut app, "// of web", &["notes.txt", "server/src/draw.rs", "web/src/draw.rs"]);
+    let tabs = ["notes.txt", "server/src/draw.rs", "web/src/draw.rs"];
+    in_front(&mut app, "// of web", &tabs);
+    // Also in plain words, once the chat's computer said that they are there.
+    for (n, words) in ["of server", "// of server", "// of web"].iter().enumerate() {
+        app.click("tab 1");
+        app.click(&format!("talk-file n{n}"));
+        in_front(&mut app, words, &tabs);
+    }
     assert!(!app.scene().contains("\ntalk-warning ") && app.ask("links").trim() == "ok", "{}", app.scene());
 }
 

@@ -26,6 +26,7 @@ pub use host::session_of;
 pub(crate) mod journal;
 pub mod js;
 pub mod pictures;
+pub(crate) mod paths;
 mod play;
 pub(crate) mod ran;
 pub(crate) mod several;

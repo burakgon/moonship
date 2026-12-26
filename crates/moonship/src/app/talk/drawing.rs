@@ -788,11 +788,16 @@ impl Press {
 
 /// An answer laid out `room` points wide, its diagrams and formulas drawn
 /// where they are, but those written at `texts`.
+#[cfg(test)]
 pub fn markdown(source: &str, open: bool, room: f64, ink: Ink, texts: &HashSet<usize>) -> Laid {
-    let blocks = markdown::parse(source, open);
-    let mut laid = text::with(&blocks, room, ink, Set { texts: Some(texts.clone()), ..Set::default() });
+    laid(&markdown::parse(source, open), room, ink, texts)
+}
+
+/// The same of an answer's blocks.
+pub fn laid(blocks: &[markdown::Block], room: f64, ink: Ink, texts: &HashSet<usize>) -> Laid {
+    let mut laid = text::with(blocks, room, ink, Set { texts: Some(texts.clone()), ..Set::default() });
     if laid.drawings.ones.iter().any(|used| used.one.list().is_some()) {
-        laid.drawings.taller = laid.height - text::blocks(&blocks, room, ink).height;
+        laid.drawings.taller = laid.height - text::blocks(blocks, room, ink).height;
     }
     laid
 }

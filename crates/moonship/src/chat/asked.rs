@@ -92,7 +92,7 @@ impl Later {
 
     /// Runs `look`, at `what`, off the program's loop; its result answers
     /// `key`.
-    fn job(&mut self, what: &'static str, key: &str, keep: bool, look: impl FnOnce() -> Result<J, String> + Send + 'static) {
+    pub(super) fn job(&mut self, what: &'static str, key: &str, keep: bool, look: impl FnOnce() -> Result<J, String> + Send + 'static) {
         self.stuck.retain(|job| job.heard.try_recv() == Err(mpsc::TryRecvError::Empty));
         if self.stuck.iter().any(|job| job.what == what) {
             self.done.push((key.to_owned(), line(key, Err(SLOW.into())), false));

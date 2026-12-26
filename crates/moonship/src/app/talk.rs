@@ -31,6 +31,7 @@ mod notices;
 mod now;
 mod drafts;
 pub(crate) mod panel;
+mod paths;
 mod place;
 mod plan_lines;
 mod plan_notes;

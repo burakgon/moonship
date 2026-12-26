@@ -9,7 +9,7 @@ use super::drawing;
 use super::under::{self, Action, Under};
 use crate::chat::diff;
 use crate::settings::Steps;
-use super::markdown::{ASIDE, Span};
+use super::markdown::{self, ASIDE, Span};
 use super::model::{Conversation, Item};
 use super::plan_lines::{self, Room, Strip};
 use super::ran::{self, Sign};
@@ -444,7 +444,11 @@ pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
             let widest = lines.iter().map(|l| l.runs.last().map_or(0., |r| r.x + r.width)).fold(0., f64::max);
             Laid { lines, height, widest, ..Laid::default() }
         }
-        Lay::Markdown(room) => drawing::markdown(item.str("text"), item.open(), room, Ink::Label, texts),
+        Lay::Markdown(room) => {
+            let mut blocks = markdown::parse(item.str("text"), item.open());
+            super::paths::link(&mut blocks, item);
+            drawing::laid(&blocks, room, Ink::Label, texts)
+        }
         Lay::Thought(room) => {
             let mut lines = vec![];
             let height = text::paragraph(&text::plain(item.str("text")), text::THOUGHT, room, 0., 0., &mut lines);

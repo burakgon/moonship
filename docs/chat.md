@@ -414,7 +414,7 @@ when it already holds a part of this chat; `by` is how its answers are signed, e
 answers with
 
     {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit",
-     "clock":1797…}
+     "clock":1797…,"paths":true}
 
 (`clock` is the time by the program's computer, 0.48: a client whose own differs by more than a second counts what is told
 as "since then" by that one) and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
@@ -1112,6 +1112,18 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      are there, and an empty `data` is its end. `bytes`
                                                                      may differ from the item's. "The picture is no longer
                                                                      there." once its file is gone
+    {"key","do":"paths","of":["i31","i32"]}                          (0.48, where `hello` has "paths") which files these
+                                                                     answers (`text` items, at most 40) name in plain
+                                                                     words → {"re","paths":{"i31":[{"words":
+                                                                     "src/feed.rs:120","path":"/w/orbit/src/feed.rs",
+                                                                     "line"?:120}],"i32":[]}}. `words` stand so in the
+                                                                     text, `path` is whole, and the file was there as it
+                                                                     was asked: such words are a link to it. A path needs
+                                                                     a separator, and a root, an ending or a line; of
+                                                                     several the longest that is there counts. Folders
+                                                                     are not told, nor what stands in blocks of code. A
+                                                                     client asks for the answers it shows, once each and
+                                                                     once more when its turn is over
     {"inside":true}                                                  this client speaks for a program in a Terminal:
                                                                      from then on it may read, send and stop only
     {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]};

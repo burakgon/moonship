@@ -289,6 +289,20 @@ impl Conversation {
         true
     }
 
+    /// Keeps `value` with item `id` under a name of this window's own: how
+    /// that counts as a change of it, or none where nothing changed.
+    pub fn keep(&mut self, id: &str, name: &str, value: J) -> Option<u64> {
+        let item = &mut self.items[*self.index.get(id)?];
+        if item.j.arr(name) == value.as_arr() {
+            return None;
+        }
+        item.j.set(name, value);
+        self.rev += 1;
+        self.version += 1;
+        item.rev = self.rev;
+        Some(self.rev)
+    }
+
     /// The first item held without a gap up to the end: a page is asked for
     /// from here. Asked for from the first held, everything between a turn
     /// told anew and the last items would never come.

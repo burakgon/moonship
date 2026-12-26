@@ -240,6 +240,7 @@ pub struct Talk {
     pub(super) top: f64,
     pub(super) follow: bool,
     pub(super) place: super::place::Place,
+    pub(super) paths: super::paths::Paths,
     pub(super) left_off: super::left_off::LeftOff,
     /// The card of its find, over the feed's top right, in pixels of the
     /// window: the first rows can be scrolled out from under it.
@@ -539,6 +540,7 @@ impl Talk {
             find_card: None,
             follow: true,
             place: Default::default(),
+            paths: Default::default(),
             left_off: Default::default(),
             asked: vec![],
             page: None,
@@ -832,7 +834,8 @@ impl Talk {
             self.follow = true;
             self.missing = Default::default();
             self.place = Default::default();
-            self.asked.retain(|(_, request)| request.str("do") != Some("picture"));
+            self.paths = Default::default();
+            self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths")));
             self.pictures.renew();
             super::takeback::opened(self);
         }
@@ -952,6 +955,7 @@ impl Talk {
         self.top = self.top.clamp(start, end);
         self.placed(self.origin(frame, height) - f64::from(frame.feed.y) / frame.scale, end);
         self.near(room);
+        self.ask_paths(room);
         (height, end)
     }
 
@@ -1893,6 +1897,7 @@ impl Talk {
                     }
                 }
                 super::drawing::describe(laid, &row.id, x + px(text_left(row)), y + px(text_top(row)), scale, out);
+                super::paths::describe(laid, &row.id, x + px(text_left(row)), y + px(text_top(row)), scale, out);
             }
         }
     }

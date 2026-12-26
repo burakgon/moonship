@@ -1958,7 +1958,8 @@ impl Talk {
             .with("agent", self.head.str("agent").unwrap_or_default())
             .with("name", self.head.str("name").unwrap_or_default())
             .with("folder", self.head.str("folder").unwrap_or_default())
-            .with("clock", js::now_ms());
+            .with("clock", js::now_ms())
+            .with("paths", true);
         // A copy of another chat says of which, and how (0.29).
         let mut head = head;
         if let Some(from) = self.head.get("from").filter(|from| matches!(from, J::Obj(_))) {
@@ -2157,6 +2158,14 @@ impl Talk {
                     None => Err("There is no such item.".into()),
                 },
                 "picture" => self.picture(request),
+                "paths" => {
+                    if !self.later.waits(&key) {
+                        let mut later = std::mem::take(&mut self.later);
+                        super::paths::ask(&mut later, &self.head, &key, request, |id| self.item(id));
+                        self.later = later;
+                    }
+                    return String::new();
+                }
                 "commands" if self.helper => Ok(J::obj().with("commands", J::Arr(Vec::new()))),
                 "commands" => {
                     if self.later.waits(&key) {

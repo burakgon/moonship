@@ -641,6 +641,10 @@ impl Talk {
             },
             // A line run with ! that did not run comes back (0.29, parity).
             "shell" => super::panels::shell_refused(self, given, error),
+            "paths" => {
+                self.paths_told(answer);
+                true
+            }
             "commands" => {
                 let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned(), c.str("hint").unwrap_or_default().to_owned()))).collect();
                 self.composer.commands = Some(list);
