@@ -112,7 +112,7 @@ internal fun WorkRow(modifier: Modifier, sign: (@Composable () -> Unit)?, press:
 private val SEEN = 8.dp
 
 @Composable
-private fun folded(open: Boolean): String = t(if (open) R.string.chat_opened else R.string.chat_folded)
+internal fun folded(open: Boolean): String = t(if (open) R.string.chat_opened else R.string.chat_folded)
 
 /** How the words of such a line lie. */
 internal enum class WorkFit {
@@ -219,8 +219,8 @@ internal fun WordButton(words: String, tag: String, modifier: Modifier = Modifie
  * and have the arrow after them; [among] its steps the arrow stands where their signs do, and the words under theirs. What [waits] for its plan says so with
  * the clock, in the waiting ink: never a failure's sign. Without a [press] there is nothing to open: it has no arrow and is no button. */
 @Composable
-private fun FoldLine(words: String, open: Boolean, modifier: Modifier, among: Boolean = false, waits: Boolean = false, press: (() -> Unit)?) {
-    val tint = if (waits) ink.warning else ink.muted
+internal fun FoldLine(words: String, open: Boolean, modifier: Modifier, among: Boolean = false, waits: Boolean = false, tint: Color = if (waits) ink.warning else ink.muted,
+    press: (() -> Unit)?) {
     val arrow = @Composable { Glyph(G.ChevronRight, Modifier.rotate(if (open) 90f else 0f), tint = tint, size = 14.dp.grown()) }
     val sign = @Composable { StatusGlyph(Status.Limit, size = Work.mark.grown(), silent = true) }
     WorkRow(modifier, if (among) arrow else if (waits) sign else null, press, if (press != null) folded(open) else null) {
@@ -251,10 +251,14 @@ internal fun TurnRow(room: ChatRoom, row: ChatRow.Fold) {
     }
 }
 
-/** "Working for 12 s": over what [turn] did so far, where it says for how long it worked once it is over. There is nothing to fold yet. */
+/** "Working for 12 s": over what a turn did so far, where it says for how long it worked once it is over; "Waiting for you" while it asks something, for then nothing else
+ * goes on. There is nothing to fold yet. */
 @Composable
-internal fun WorkingRow(room: ChatRoom, turn: ChatItem) =
-    FoldLine(t(R.string.chat_working_for, duration((clockOf(room) - turn.json.optLong("began")).coerceAtLeast(1_000))), false, Modifier.testTag("working-${turn.id}"), press = null)
+internal fun WorkingRow(room: ChatRoom, row: ChatRow.Working) {
+    val modifier = Modifier.testTag("working-${row.turn.id}")
+    if (row.asks) FoldLine(t(R.string.kit_waiting), false, modifier, tint = ink.warning, press = null)
+    else FoldLine(t(R.string.chat_working_for, duration((clockOf(room) - row.turn.json.optLong("began")).coerceAtLeast(1_000))), false, modifier, press = null)
+}
 
 /** Under the line of a turn that was opened and is not all here: "Opening 243 steps", or that they did not come, which a press asks for again. */
 @Composable
@@ -334,7 +338,7 @@ private fun StepEnd(room: ChatRoom, item: ChatItem) {
 }
 
 @Composable
-private fun Count(words: String, tint: Color) = Text(words, color = tint, style = Work.count, maxLines = 1, softWrap = false)
+internal fun Count(words: String, tint: Color, modifier: Modifier = Modifier) = Text(words, modifier, color = tint, style = Work.count, maxLines = 1, softWrap = false)
 
 @Composable
 private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
@@ -481,20 +485,23 @@ private fun ThoughtSign(tint: Color, size: Dp) {
     }
 }
 
-/** What the agent thought: a quiet line with the brain and for how long, opening to its words. While it thinks they come under it. */
+/** What the agent thought: a quiet line with the brain and for how long, opening to its words. While it thinks it is the line that says what the agent does now: what the
+ * thought is about. Its words are there for who opens it, and only then; they stay open as it ends. */
 @Composable
 internal fun ThoughtRow(room: ChatRoom, item: ChatItem, depth: Int) {
-    val open = room.opened[item.id] == true
-    val ms = item.json.optLong("ms", -1)
+    val more = item.text.isNotBlank()
+    val open = more && room.opened[item.id] == true
+    val press = { room.opens(item.id, !open) }.takeIf { more }
+    val tagged = Modifier.fillMaxWidth().testTag("thought-${item.id}")
     Column(Modifier.fillMaxWidth().within(depth)) {
-        WorkRow(Modifier.fillMaxWidth().testTag("thought-${item.id}"), {
-            if (item.open) TurningRing(size = Work.mark.grown()) else ThoughtSign(ink.muted, Work.mark.grown())
-        }, { room.opens(item.id, !open) }, folded(open || item.open)) {
-            WorkWords(t(if (item.open) R.string.thinking else R.string.chat_thought), "", Modifier.weight(1f), tint = ink.muted) { if (ms >= 1_000) Count(duration(ms), ink.muted) }
+        if (item.open) {
+            val now = room.state?.now?.takeIf { it.item == item.id }
+            NowLine(room, if (now == null) t(R.string.thinking) else saidNow(now, item), room.since(item), tagged, open = open.takeIf { more }, press = press)
+        } else WorkRow(tagged, { ThoughtSign(ink.muted, Work.mark.grown()) }, press, if (more) folded(open) else null) {
+            val ms = item.json.optLong("ms", -1)
+            WorkWords(t(R.string.chat_thought), "", Modifier.weight(1f), tint = ink.muted) { if (ms >= 1_000) Count(duration(ms), ink.muted) }
         }
-        if ((open || item.open) && item.text.isNotBlank()) SelectionContainer {
-            Text(item.text, Modifier.padding(start = Work.words, bottom = 10.dp), color = ink.muted, style = Type.row)
-        }
+        if (open) SelectionContainer { Text(item.text, Modifier.padding(start = Work.words, bottom = 10.dp), color = ink.muted, style = Type.row) }
     }
 }
 

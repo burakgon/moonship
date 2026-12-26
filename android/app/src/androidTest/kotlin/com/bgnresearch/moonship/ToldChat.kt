@@ -78,7 +78,9 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** It goes on in its agent's own program in a Terminal. */
     follows: Boolean = false,
     /** Its agent, by the name Moonship has for it and by its own. */
-    agent: Pair<String, String> = "claude" to "Claude Code") {
+    agent: Pair<String, String> = "claude" to "Claude Code",
+    /** Of which its program is. */
+    version: String = "0.29.0") {
     val host = Computer(activity.application as MoonshipApp, Profile("told", Endpoint("192.0.2.1", "guest"), automatic = false)) { null }
     /** Each has a name of its own: what a chat was told and what was chosen in it stay on the phone, and are nothing of the next test's. */
     val room = ChatRoom(host, TERMINAL, "told-" + UUID.randomUUID(), follows)
@@ -103,7 +105,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     private var tell: ((ByteArray) -> Unit)? = null
     private var end: (LinkException) -> Unit = {}
     private var n = 0
-    private val hello = JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("agent", agent.first).put("name", agent.second).put("folder", "/orbit").putOpt("from", from)
+    private val hello = JSONObject().put("hello", 1).put("version", version).put("chat", "9f").put("agent", agent.first).put("name", agent.second).put("folder", "/orbit").putOpt("from", from)
 
     init {
         // The foot of a chat whose computer is away shows the way to that. Only a connection makes a computer be there, and only the app in front of a person.
@@ -268,7 +270,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** The conversation: each of its rows under the one before it, as its page draws them. */
     @Composable
     fun Rows() = Column(Modifier.fillMaxSize().background(chatGround()).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-        for (row in chatRows(room.items, room.opened, room.state?.working == true)) key(row.key) { ChatRowView(room, session, state, row) {} }
+        for (row in chatRows(room.items, room.opened, room.state?.working == true, asks = room.state?.phase == "asking")) key(row.key) { ChatRowView(room, session, state, row) {} }
     }
 
     /** All of it, as its tab has it: what it was told so far, for there it goes by its computer's connection, and here is none before it [isThere]. */

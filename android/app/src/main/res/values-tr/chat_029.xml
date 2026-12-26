@@ -13,14 +13,19 @@
         <item quantity="other">%d adım açılıyor</item>
     </plurals>
 
-    <plurals name="strip_agents">
-        <item quantity="one">%d ajan</item>
-        <item quantity="other">%d ajan</item>
+    <string name="now_in">%1$s sonra</string>
+    <string name="now_all_done">Hepsi bitti</string>
+    <string name="now_todos_spoken">Yapılacaklar: %2$d adımdan %1$d tanesi bitti. %3$s</string>
+    <plurals name="now_agents">
+        <item quantity="one">%d alt ajan</item>
+        <item quantity="other">%d alt ajan</item>
     </plurals>
-    <plurals name="strip_shells">
-        <item quantity="one">%d kabuk</item>
-        <item quantity="other">%d kabuk</item>
+    <plurals name="now_commands">
+        <item quantity="one">%d komut</item>
+        <item quantity="other">%d komut</item>
     </plurals>
+    <string name="now_shows">Şu an çalışanları göster</string>
+    <string name="now_working">Şu An Çalışanlar</string>
     <string name="strip_asks">Size soruyor</string>
     <string name="strip_stop_all">Tümünü Durdur</string>
     <string name="compacted">Konuşma özetlendi</string>

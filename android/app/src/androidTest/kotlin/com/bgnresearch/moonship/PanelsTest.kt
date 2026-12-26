@@ -200,19 +200,6 @@ internal class PanelsTest {
         }
     }
 
-    @Test fun howManyWorkOnIsSaidOverTheFieldUntilTheLastEnded() {
-        foot(CODEX, "agents") { tells(helper("a", "Survey the retry tests"), helper("b", "Read the callers")) }
-        seen("chat-going")
-        says(ui.activity.resources.getQuantityString(R.plurals.helpers_working, 2, 2))
-        main { chat.tells(helper("a", "Survey the retry tests", "done")) }
-        says(ui.activity.resources.getQuantityString(R.plurals.helpers_working, 1, 1))
-        // While the agent works itself the line is the turn's.
-        main { chat.tells(more = JSONObject("""{"phase":"working","turn":{"began":1}}""")) }
-        says(text(R.string.kit_working))
-        main { chat.tells(helper("b", "Read the callers", "done")) }
-        gone("chat-going")
-    }
-
     // Their commands
 
     @Test fun aPanelTypedToAnAgentThatHasNoneOfItStaysInTheField() {

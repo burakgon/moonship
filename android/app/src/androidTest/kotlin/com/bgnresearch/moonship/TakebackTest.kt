@@ -171,17 +171,6 @@ internal class TakebackTest {
         assertFalse(chat.heard("rewind").single().has("files"))
     }
 
-    @Test fun whatItsTerminalIsHadToShowStandsOverTheField() {
-        drawFoot("queue", "back") { talked() }
-        for ((going, words) in listOf("back" to R.string.there_back, "undo" to R.string.there_undo, "new" to R.string.there_new)) {
-            main { chat.tells(more = JSONObject().put("going", going)) }
-            seen("chat-changing")
-            says(text(words))
-        }
-        main { chat.tells() }
-        gone("chat-changing")
-    }
-
     /** Where no message can be gone back to a press says why and asks nothing; what the agent needs first is asked with its file named. */
     @Test fun anAgentThatNeedsMoonshipsExtensionSaysSoAndIsAskedAboutFirst() {
         val why = "Going back in Pi needs Moonship's extension."

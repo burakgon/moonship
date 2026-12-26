@@ -41,8 +41,6 @@ import com.bgnresearch.moonship.kit.grown
 import kotlinx.coroutines.delay
 
 /** What goes on by itself in a chat (0.29): sub-agents, and commands that run in the background, not yet ended. */
-internal fun ChatRoom.background(): List<ChatItem> = items.goingOn()
-
 internal fun List<ChatItem>.goingOn(): List<ChatItem> = filter { item ->
     item.kind == "step" && item.state == "doing" && item.within == null &&
         (item.json.optBoolean("background") || item.json.optString("verb") == "agent")
@@ -69,10 +67,10 @@ internal fun WholeTurnsOf(room: ChatRoom, helpers: List<ChatItem>) {
     LaunchedEffect(room, apart, room.ready) { if (room.ready) for (turn in apart) room.turns.bring(turn) }
 }
 
-/** The plan of the last turn: while it runs, and after it with "All done". */
-internal fun ChatRoom.plan(): ChatItem? {
-    val last = items.lastOrNull { it.kind == "turn" }?.id ?: return null
-    return items.lastOrNull { it.kind == "plan" && it.turn == last }
+/** The list that its agent keeps in the last turn. */
+internal fun List<ChatItem>.lastPlan(): ChatItem? {
+    val last = lastOrNull { it.kind == "turn" }?.id ?: return null
+    return lastOrNull { it.kind == "plan" && it.turn == last }
 }
 
 internal fun planSteps(plan: ChatItem) = plan.json.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
@@ -88,7 +86,8 @@ internal fun clockOf(room: ChatRoom): Long = ticking(room, 1_000, room::clock)
 @Composable
 private fun ticking(whose: Any, every: Long, read: () -> Long): Long {
     var now by remember(whose) { mutableLongStateOf(read()) }
-    LaunchedEffect(whose, every) { while (true) { delay(every); now = read() } }
+    // All of them go on together, with the clock's own seconds: the page is drawn once for it and not once for each.
+    LaunchedEffect(whose, every) { while (true) { delay(every - Math.floorMod(read(), every)); now = read() } }
     return now
 }
 
@@ -142,10 +141,6 @@ internal fun CompactRow(item: ChatItem) {
         Box(Modifier.weight(1f).height(1.dp).background(Plane.line))
     }
 }
-
-/** While the agent compacts the conversation. */
-@Composable
-internal fun CompactingRow() = WaitRow(t(R.string.compacting), Modifier.testTag("compacting"))
 
 /** What the chat waits for, in a line of its own. */
 @Composable

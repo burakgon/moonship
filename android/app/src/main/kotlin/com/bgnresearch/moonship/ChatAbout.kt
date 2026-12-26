@@ -184,7 +184,7 @@ internal fun About(fleet: Fleet, session: Session, room: ChatRoom, leave: (() ->
     LaunchedEffect(room, servers) { if (servers) room.tells.servers.read() }
     BackHandler(place.inside != null) { place.inside = null }
     val part = remember(place.calls) { place.take() }
-    val going by remember(room) { derivedStateOf { room.background() } }
+    val going = room.going
     val ended by remember(room) { derivedStateOf { room.items.endedBeside() } }
     WholeTurnsOf(room, going.helpers())
     val rows = aboutRows(fleet, session, room, going, ended, part, leave)
@@ -228,7 +228,7 @@ private fun AboutMenu(room: ChatRoom, stoppable: List<ChatItem>) {
 /** Whether something asked of the chat reaches it now. */
 internal val ChatRoom.there get() = host.online && ready
 internal val ChatRoom.compacting get() = state?.phase == "compacting"
-private fun ChatRoom.stopAll(items: List<ChatItem>) { for (item in items) act(item, "stop") }
+internal fun ChatRoom.stopAll(items: List<ChatItem>) { for (item in items) act(item, "stop") }
 /** The conversation goes to the step that [item] is, open, with what holds it folded away: of the work a chat [shows] so much. */
 internal fun ChatRoom.show(item: ChatItem, shows: String) {
     turns.stays()
@@ -538,21 +538,27 @@ internal fun MutableList<AboutRow>.goingRows(room: ChatRoom, going: List<ChatIte
     for (item in ended) add(AboutRow("ended-${item.id}") { GoingRow(room, item, asks = false, last = item === ended.last()) { show(item) } })
 }
 
+/** What something that goes on by itself is called: by the agent's own words for it, else as its command or as what the sub-agent was given. */
+@Composable
+internal fun goesBy(item: ChatItem): String {
+    val command = item.json.text("verb") != "agent"
+    val does = item.about ?: item.json.text(if (command) "short" else "what").ifBlank { item.json.text(if (command) "what" else "short") }
+    return does.ifBlank { said(item.title.ifEmpty { item.json.text("verb") }) }
+}
+
 /** Something that goes on by itself: what it is and for how long, and its stop. Under a sub-agent what it does now, or that it asks something; of one that ended how
  * long it took, and what came of it (0.48). A press shows it in the conversation. */
 @Composable
 internal fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, last: Boolean = false, show: () -> Unit) {
     val command = item.json.text("verb") != "agent"
     val works = item.state == "doing"
-    val about = item.about
-    val does = about ?: item.json.text(if (command) "short" else "what").ifBlank { item.json.text(if (command) "what" else "short") }
-    val what = does.ifBlank { said(item.title.ifEmpty { item.json.text("verb") }) }
+    val what = goesBy(item)
     val time = (if (works) since(room, item) else item.json.optLong("ms"))?.takeIf { it >= 1_000 }?.let { duration(it) }
     RuledRow(Modifier.clickable(role = Role.Button, onClick = show).tagged("going-${item.id}"), sign = { GoingSign(item.state, asks) }, whole = last) {
         Column(Modifier.weight(1f)) {
             WordsAndEnd(Type.body, first = true, end = time?.let { { Text(it, color = ink.muted, style = Type.second.copy(fontFeatureSettings = "tnum"), softWrap = false) } }) {
                 Text(what, color = if (item.state == "stopped" || item.state == "done") ink.muted else ink.text,
-                    style = if (about == null && !item.worded) Type.code else Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    style = if (item.about == null && !item.worded) Type.code else Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             when {
                 asks -> Text(t(R.string.strip_asks), color = ink.warning, style = Type.second)

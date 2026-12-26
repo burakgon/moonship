@@ -257,7 +257,8 @@ class ChatGrowthTest {
         stop.cancel()
     }
 
-    /** What its agent does now, and by how much its computer's clock is ahead of this one; none of it from a program that does not tell it. */
+    /** What its agent does now and how far it is with its list, and by how much its computer's clock is ahead of this one; none of it from a program that does not
+     * tell it. */
     @Test fun whatTheAgentDoesNowAndTheClockItIsToldByAreRead() {
         var receive: (ByteArray) -> Unit = {}
         val line = ChatLine(4, "test", "phone", meant = "s1")
@@ -270,8 +271,19 @@ class ChatGrowthTest {
         say("""{"hello":1,"chat":"c","epoch":"e1","agent":"pi","name":"Pi","folder":"/f","clock":${System.currentTimeMillis()}}""", """{"n":2,"state":{"phase":"quiet"}}""")
         assertEquals(0L, line.hello!!.ahead)
         assertNull(line.state!!.now)
-        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"pi","name":"Pi","folder":"/f"}""")
+        assertEquals(listOf(false, false), line.hello!!.run { listOf(tellsNow, tellsTodos) })
+        assertEquals(listOf(null, null), line.state!!.run { listOf(todos, compacting) })
+        say("""{"hello":1,"version":"0.49.1","chat":"c","epoch":"e1","agent":"pi","name":"Pi","folder":"/f"}""", """{"n":3,"state":{"phase":"working",
+            "now":{"text":"Claude is overloaded, retrying (3 of 10)","until":1797000012000},"todos":{"item":"p1","done":2,"of":5,"at":2,"text":"Building the missing screens"}}}""".replace("\n", ""))
         assertNull(line.hello!!.ahead)
+        assertEquals(listOf(true, true), line.hello!!.run { listOf(tellsNow, tellsTodos) })
+        assertEquals(1_797_000_012_000L, line.state!!.now!!.until)
+        assertEquals(listOf("p1", 2, 5, 2, "Building the missing screens"), line.state!!.todos!!.run { listOf(item, done, of, at, text) })
+        say("""{"n":4,"state":{"phase":"compacting","compacting":1797000000000,"todos":{"item":"p1","done":5,"of":5}}}""")
+        assertEquals(1_797_000_000_000L, line.state!!.compacting)
+        assertEquals(listOf(5, null, ""), line.state!!.todos!!.run { listOf(done, at, text) })
+        say("""{"n":5,"state":{"phase":"quiet","todos":{"item":"p1","done":0,"of":0}}}""")
+        assertNull(line.state!!.todos)
     }
 
     /** Why its program cannot go back, what it is had to show, and what helps beside a refusal; rubbish in their place is none of it. */

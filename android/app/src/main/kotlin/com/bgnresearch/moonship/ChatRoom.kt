@@ -66,6 +66,14 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     }
     var state by mutableStateOf<ChatState?>(null)
         private set
+    /** What goes on by itself: its sub-agents, and its commands in the background. */
+    var going by mutableStateOf<List<ChatItem>>(emptyList())
+        private set
+    /** They are looked at, in a sheet of their own. */
+    var showsGoing by mutableStateOf(false)
+    /** The list of what its agent does that stands over the field. */
+    var todos by mutableStateOf<Todos?>(null)
+        private set
     var hello by mutableStateOf<ChatHello?>(null)
         private set
     var ready by mutableStateOf(false)
@@ -343,7 +351,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         turns.told(before)
         // The message was gone back to elsewhere: there is nothing to ask of it any more.
         if (rewinding?.id in change.gone) rewinding = null
-        for (id in change.items) if (line.item(id)?.state != "doing") seen.remove(id) else if (met) seen.putIfAbsent(id, clock())
+        for (id in change.items) if (line.item(id)?.let { it.state == "doing" || it.kind == "thought" && it.open } != true) seen.remove(id) else if (met) seen.putIfAbsent(id, clock())
+        items.goingOn().let { if (it != going) going = it }
+        val list = listed()
+        if (list !== todos?.item) todos = list?.let(::Todos)?.takeIf { it.steps.isNotEmpty() }
         state?.now?.let { now -> if (now.item != null && now.since != null) seen[now.item!!] = now.since!! }
         taken.told()
         asks.told(change)
@@ -355,6 +366,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             back.ready()
         }
         revision++
+    }
+
+    /** The list that stands now. Its program says which and until when; one of before 0.49 does not, and has that of the turn that runs. */
+    private fun listed(): ChatItem? {
+        val told = state?.todos
+        return if (told != null) line.item(told.item) else if (line.hello?.tellsTodos == true || state?.working != true) null else items.lastPlan()
     }
 
     /** The time by the clock of its computer, which what it tells is counted by: as its program said hello with it (0.48), else as the computer tells it. */
@@ -584,8 +601,10 @@ internal sealed interface ChatRow {
     data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>, val steps: Int = 0, val opens: Boolean = true) : ChatRow {
         override val key get() = "f" + turn.id
     }
-    /** Over what a turn that runs has done: for how long it has worked, where its line stands once it is over. */
-    data class Working(val turn: ChatItem) : ChatRow { override val key get() = "f" + turn.id }
+    /** Over what a turn that runs has done: for how long it has worked, where its line stands once it is over; or that it [asks] the person something. */
+    data class Working(val turn: ChatItem, val asks: Boolean = false) : ChatRow { override val key get() = "f" + turn.id }
+    /** The list its agent kept in a finished turn. */
+    data class Listed(val item: ChatItem) : ChatRow { override val key get() = "p" + item.id }
     /** Under the line of a turn that was opened and is not all here: that the rest of its [steps] is on its way, or did not come. */
     data class Rest(val turn: ChatItem, val steps: Int, val failed: Boolean) : ChatRow { override val key get() = "x" + turn.id }
     /** Under a finished turn's last words: the files it changed, what ran in it, and the buttons that copy those [words] and go on from them. [newest]: the
@@ -610,6 +629,7 @@ internal sealed interface ChatRow {
         is Run -> items.first().at
         is Fold -> turn.at
         is Working -> turn.at
+        is Listed -> item.at
         is Rest -> turn.at
         is Foot -> turn.at
         is Answered -> item.at
@@ -633,7 +653,7 @@ internal object Shows {
 internal fun stripKey(id: String) = "strip:$id"
 
 /** What went well: a finished thought, or a step done with no exit or exit 0 (feed.rs `worked`). */
-private fun worked(item: ChatItem) = when (item.kind) {
+private fun wentWell(item: ChatItem) = when (item.kind) {
     "thought" -> !item.open
     "step" -> item.state == "done" && (item.json.opt("exit") as? Number)?.toDouble().let { it == null || it == 0.0 }
     else -> false
@@ -739,23 +759,24 @@ internal fun wentWrong(item: ChatItem) = item.kind == "step" && (item.state in s
 /** The rows of [all] in their order. A finished turn folds to how it ended and
  * its last words, unless [opened], and keeps what was said into it with its
  * answer; a running one folds the steps in a row beyond the last three. Open
- * cards, waiting messages and the plan are not rows: they stand over the
- * composer. [shows] is how much of the work shows. [floor]: where the part held
+ * cards, waiting messages and the list of a turn that runs are not rows: they
+ * stand over the composer. [shows] is how much of the work shows. [floor]: where the part held
  * without a gap begins, while something lies before it. [left]: the turns that
  * stand folded until all of them is here, each with its steps, and [rests] what
  * is said of those that were opened. [now]: the step or thought its agent is at,
- * as the line over the field says it. */
+ * empty where it is at none of them; none where its program does not tell.
+ * [asks]: the turn that runs asks the person something. */
 internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working: Boolean, shows: String = Shows.EVERYTHING, floor: Double? = null,
-    left: Map<String, Int> = emptyMap(), rests: Map<String, ChatTurns.Rest> = emptyMap(), now: String? = null): List<ChatRow> {
+    left: Map<String, Int> = emptyMap(), rests: Map<String, ChatTurns.Rest> = emptyMap(), now: String? = null, asks: Boolean = false): List<ChatRow> {
     val messages = shows == Shows.MESSAGES
     val wrong = shows == Shows.HIDE
     // The step an open approval is for stays out of the feed until it is answered.
     val asked = all.mapNotNullTo(HashSet()) { item ->
         item.json.optString("step").takeIf { item.kind == "ask" && item.state == "open" && it.isNotEmpty() }
     }
-    // Until a thought has words the line over the field alone says that it thinks.
+    // A thought while it goes on is the line that says what the agent does now. Where that says something else it is none, but for who reads it.
     val items = if (asked.isEmpty() && now == null) all else all.filterNot {
-        it.kind == "step" && it.id in asked || it.kind == "thought" && it.id == now && it.open && it.text.isBlank()
+        it.kind == "step" && it.id in asked || it.kind == "thought" && it.open && now != null && it.id != now && !(opened[it.id] == true && it.text.isNotBlank())
     }
     val turns = items.filter { it.kind == "turn" }.associateBy { it.id }
     val inside = inside(items)
@@ -856,10 +877,13 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     if (ended == Ended.Unseen || ended == Ended.Failed && own.none { it.kind == "note" && !takebackNote(it) && !compacted(it) })
                         rows.add(ChatRow.Lost(item))
                 } else {
-                    if (!messages && item.json.optLong("began") > 0 && own.any { !it.open && !answers(it) }) rows.add(ChatRow.Working(item))
-                    work(own, running = true)
+                    val waits = asks && item.id == lastTurn
+                    if (!messages && (waits || item.json.optLong("began") > 0 && own.any { !it.open && !answers(it) })) rows.add(ChatRow.Working(item, waits))
+                    // Its list stands over the field.
+                    work(own.filter { it.kind != "plan" }, running = true)
                 }
             }
+            "plan" -> Unit
             else -> if (item.turn == null || turns[item.turn] == null) row(item, 0, agents, opened)?.let(rows::add)
         }
     }
@@ -945,7 +969,8 @@ private fun row(item: ChatItem, depth: Int, agents: Map<String, List<ChatItem>>,
     "step" -> ChatRow.Step(item, depth)
     "ask" -> if (item.state == "open") null else ChatRow.Answered(item)
     "note" -> ChatRow.Note(item)
-    "plan", "turn", "user" -> null
+    "plan" -> if (item.objects("steps").isEmpty()) null else ChatRow.Listed(item)
+    "turn" -> null
     else -> if (item.title.isNotBlank()) ChatRow.Other(item) else null
 }
 
@@ -966,11 +991,13 @@ private fun addAll(
         }
         // What went well folds into one line for each run of it, which says what it did and opens with a press.
         Shows.HIDE -> {
+            // A thought somebody opened stays as it ends.
+            fun worked(item: ChatItem) = wentWell(item) && !(item.kind == "thought" && opened[item.id] == true)
             var k = 0
             while (k < own.size) {
                 val item = own[k]
-                if (item.kind == "plan" && running || !worked(item)) {
-                    if (!(item.kind == "plan" && running)) add(rows, item, 0, agents, opened)
+                if (!worked(item)) {
+                    add(rows, item, 0, agents, opened)
                     k++
                     continue
                 }
@@ -994,8 +1021,8 @@ private fun addAll(
             // A run of steps: beyond the last three, one line.
             var j = i
             while (j < own.size && (own[j].kind == "step" || own[j].kind == "thought")) j++
-            // While a turn runs, a finished thought of under five seconds is no line of its own.
-            val run = own.subList(i, j).filterNot(::quick)
+            // While a turn runs, a finished thought of under five seconds is no line of its own, but for who opened it.
+            val run = own.subList(i, j).filterNot { quick(it) && opened[it.id] != true }
             val shown = if (run.size > 3 && opened["run" + run.first().id] != true) {
                 rows.add(ChatRow.Run(run.first().id, run.dropLast(3)))
                 run.takeLast(3)

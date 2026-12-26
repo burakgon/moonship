@@ -111,6 +111,10 @@ class ChatState internal constructor(val json: JSONObject) {
     val goOn: Long? = json.optJSONObject("goOn")?.tally("at")?.takeIf { it > 0 }
     /** What the agent does now (0.48); none where nothing goes on, where a card says what is asked, or from an older program. */
     val now: ChatNow? = json.optJSONObject("now")?.let(::ChatNow)?.takeIf { it.text.isNotEmpty() }
+    /** Since when the conversation is compacted, while it is (0.49). */
+    val compacting: Long? = json.tally("compacting")?.takeIf { it > 0 }
+    /** The list of what the agent does that stands over the field now, and until when, as the program decides (0.49); none where none stands. */
+    val todos: ChatTodos? = json.optJSONObject("todos")?.let(::ChatTodos)?.takeIf { it.of > 0 && it.item.isNotEmpty() }
     /** Its plan stopped its turn: which way it waits, and until when by its computer's clock (0.29). */
     val planStop: PlanStop? = PlanStop.ofState(json)
     /** Sub-agents and commands still at work in the background (0.29); none where none. */
@@ -144,6 +148,19 @@ class ChatNow internal constructor(json: JSONObject) {
     val item: String? = (json.opt("item") as? String)?.ifEmpty { null }
     /** How many sub-agents it waits for; 0 where it speaks of something else. */
     val agents: Int = json.tally("agents")?.coerceAtMost(9999)?.toInt() ?: 0
+    /** When something is tried again (0.49): until then the time counts down to it. */
+    val until: Long? = json.tally("until")?.takeIf { it > 0 }
+}
+
+/** How far the agent is with the list of what it does (0.49). */
+class ChatTodos internal constructor(json: JSONObject) {
+    /** The `plan` item it is. */
+    val item: String = json.opt("item") as? String ?: ""
+    val of: Int = json.tally("of")?.coerceAtMost(9999)?.toInt() ?: 0
+    val done: Int = (json.tally("done") ?: 0).coerceAtMost(of.toLong()).toInt()
+    /** The one it is at, by its place from 0, with its words: the one under way, else the first that is not done; none where all are. */
+    val at: Int? = json.tally("at")?.takeIf { it < of }?.toInt()
+    val text: String = json.opt("text") as? String ?: ""
 }
 
 /** Why something cannot be done, in words a person can read, and what helps: "terminal", its Terminal shown; "set-up", that Moonship puts what
@@ -172,6 +189,15 @@ class ChatHello internal constructor(json: JSONObject) {
     val ahead: Long? = json.tally("clock")?.takeIf { it > 0 }?.let { it - System.currentTimeMillis() }?.let { if (it in -999..999) 0 else it }
     /** Whether its program tells which files an answer names in plain words (0.48). */
     val paths: Boolean = json.optBoolean("paths")
+    /** Whether it tells what its agent does now ([ChatState.now]), and which list of that stands ([ChatState.todos]). */
+    val tellsNow: Boolean = from(48)
+    val tellsTodos: Boolean = from(49)
+
+    /** Whether its program is of 0.[minor] or later. */
+    private fun from(minor: Int): Boolean {
+        val parts = version.split('.').map { it.toIntOrNull() ?: 0 }
+        return parts[0] > 0 || (parts.getOrNull(1) ?: 0) >= minor
+    }
 }
 
 /** What a batch of lines changed, for whoever draws the chat. */

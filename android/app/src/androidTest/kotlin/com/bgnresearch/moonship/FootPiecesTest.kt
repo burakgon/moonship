@@ -280,15 +280,16 @@ internal class FootPiecesTest {
         lateinit var chat: ToldChat
         ui.runOnUiThread {
             chat = ToldChat(ui.activity, "queue", "steer", "stop")
-            chat.tells(more = JSONObject().put("phase", "working").put("turn", JSONObject().put("began", 1)))
+            chat.tells(JSONObject("""{"id":"b","kind":"step","at":1,"verb":"run","title":"Ran","what":"npm start","state":"doing","background":true}"""),
+                more = JSONObject().put("phase", "working").put("turn", JSONObject().put("began", 1)))
         }
         var high by mutableStateOf(360.dp)
         draw { InWindow(840.dp, high) { chat.Page(over = 100.dp, under = 24.dp) } }
-        assertTrue(whole("chat-step").bottom <= whole("chat-composer").top + 1)
+        assertTrue(whole("chat-going").bottom <= whole("chat-composer").top + 1)
         // Thirty are left over the field.
         ui.runOnUiThread { high = 202.dp }
         ui.waitForIdle()
-        ui.onNodeWithTag("chat-step").assertIsNotDisplayed()
+        ui.onNodeWithTag("chat-going").assertIsNotDisplayed()
         assertTrue(whole("chat-composer").bottom <= whole("under").top + 1)
     }
 

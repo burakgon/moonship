@@ -73,16 +73,16 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val host = room.host
     Attached(room)
     val working = room.state?.working == true
-    val compacting = room.state?.phase == "compacting"
     val shows = prefs.chatSteps
     val stand = room.stand
     val turns = room.turns
-    val now = room.state?.now?.item
+    val now = room.state?.now?.let { it.item.orEmpty() }
+    val asks = room.state?.phase == "asking"
     val leftOff = room.leftOff.after
-    val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows, turns.left, turns.rests, now, leftOff) {
+    val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows, turns.left, turns.rests, now, asks, leftOff) {
         fun rows(): List<ChatRow> {
             val items = begun(room.items, room.more, room.floor)
-            val rows = chatRows(items, room.opened, working, shows, room.floor.takeIf { room.more }, turns.left, turns.rests, now)
+            val rows = chatRows(items, room.opened, working, shows, room.floor.takeIf { room.more }, turns.left, turns.rests, now, asks)
             val new = leftOff?.over(rows, items) ?: return rows.asReversed()
             return (rows.subList(0, new) + ChatRow.New + rows.subList(new, rows.size)).asReversed()
         }
@@ -96,19 +96,20 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     // One that stays open so may lack what came before the conversation did.
     LaunchedEffect(room, room.opened.toMap()) { turns.complete() }
+    val last = lastLine(room.state, goingWords(room.inTerminal.going), rows.firstOrNull(), beside = room.going.helpers().isNotEmpty(), tells = room.hello?.tellsNow == true)
     // What waits stands at the end: the next few of it, and the next alone where there is little room.
     val waiting = room.waitRows(if (keyboardUp() || shortWindow()) 1 else 3)
     val list = remember(stand) {
         val at = stand.place?.let(rows::holding) ?: -1
         if (at < 0) stand.follows = true
-        if (at < 0) LazyListState() else LazyListState(at + waiting.size + if (compacting) 1 else 0, stand.under)
+        if (at < 0) LazyListState() else LazyListState(at + waiting.size + if (last != null) 1 else 0, stand.under)
     }
     val hand = rememberHand(list)
     val held = hand.load != null
     val queue = rememberQueue(room, hand)
     val waits = queue.shown(waiting)
     SideEffect { queue.composed(waiting, waits) }
-    val ahead = waits.size + if (compacting) 1 else 0
+    val ahead = waits.size + if (last != null) 1 else 0
     val density = LocalDensity.current
     val slack = with(density) { 48.dp.roundToPx() }
     val atEnd by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= slack } }
@@ -259,7 +260,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     contentPadding = PaddingValues(horizontal = SIDES, vertical = ENDS),
                 ) {
                     waits(room, waits, queue)
-                    if (compacting) item("compacting") { CompactingRow() }
+                    if (last != null) item(NOW, NOW) { LastLineRow(room, last) }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files) {
                             // What opens or grows does so under its line; words, and what is drawn among them, hold themselves.
@@ -388,7 +389,8 @@ internal fun ChatRowView(
         is ChatRow.Said -> Said(room, row.item, spot?.plus(0)) { state.fleet.repeatAsTask(room, row.item.text) }
         is ChatRow.Words -> Words(room, state.fleet, row, spot, link)
         is ChatRow.Fold -> TurnRow(room, row)
-        is ChatRow.Working -> WorkingRow(room, row.turn)
+        is ChatRow.Working -> WorkingRow(room, row)
+        is ChatRow.Listed -> TodosRow(room, row.item)
         is ChatRow.Rest -> RestRow(room, row)
         is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
         is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)

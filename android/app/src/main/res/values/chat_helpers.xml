@@ -14,10 +14,6 @@
 
     <!-- The sub-agents of a conversation: those at work, and the types the agent may hand work to. -->
     <string name="helpers_title">Sub-agents</string>
-    <plurals name="helpers_working">
-        <item quantity="one">%d sub-agent working</item>
-        <item quantity="other">%d sub-agents working</item>
-    </plurals>
     <string name="helpers_now">Working now</string>
     <!-- Under the name of one at work where nothing says what it does now. -->
     <string name="helpers_one">Sub-agent</string>

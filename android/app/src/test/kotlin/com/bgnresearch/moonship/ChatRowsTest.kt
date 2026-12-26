@@ -65,11 +65,13 @@ class ChatRowsTest {
             }
         }
 
-    /** A turn at work says for how long over what will fold once it is over, and a thought has its row once it has words: until then the line over the field says it. */
+    /** A turn at work says for how long over what will fold once it is over, or that it waits for the person. A thought is the line that says what goes on, where that is what does;
+     * and who opened it reads on once it ended, however short it was. */
     @Test fun aTurnAtWorkSaysForHowLongOverWhatWillFold() {
-        fun shown(more: String, shows: String = Shows.EVERYTHING, now: String? = null): List<String> {
+        fun shown(more: String, shows: String = Shows.EVERYTHING, now: String? = null, opened: String = "", asks: Boolean = false): List<String> {
             val set = """{"id":"t","kind":"turn","at":1,"began":1000},{"id":"x","kind":"text","at":2,"turn":"t","text":"I look."}"""
-            return chatRows(items(set + more), emptyMap(), working = true, shows, now = now).map { if (it is ChatRow.Working) "working" else it.key }
+            return chatRows(items(set + more), mapOf(opened to true), working = true, shows, now = now, asks = asks)
+                .map { if (it is ChatRow.Working) if (it.asks) "waits" else "working" else it.key }
         }
         val step = "," + step("s", 3, """"state":"doing","turn":"t"""")
         fun thought(rest: String) = """,{"id":"h","kind":"thought","at":4,"turn":"t",$rest}"""
@@ -77,10 +79,30 @@ class ChatRowsTest {
         assertEquals(listOf("working", "tx", "ss"), shown(step))
         assertEquals(listOf("working", "tx", "ss"), shown(step, Shows.HIDE))
         assertEquals(listOf("tx"), shown(step, Shows.MESSAGES))
-        assertEquals(listOf("tx"), shown(thought(""""text":"","open":true"""), now = "h"))
-        assertEquals(listOf("tx", "hh"), shown(thought(""""text":"","open":true"""), now = "s"))
-        assertEquals(listOf("tx", "hh"), shown(thought(""""text":"Hm.","open":true"""), now = "h"))
+        assertEquals(listOf("tx", "hh"), shown(thought(""""text":"","open":true"""), now = "h"))
+        assertEquals(listOf("tx"), shown(thought(""""text":"Hm.","open":true"""), now = "s"))
+        assertEquals(listOf("tx"), shown(thought(""""text":"Hm.","open":true"""), now = ""))
+        assertEquals(listOf("tx", "hh"), shown(thought(""""text":"Hm.","open":true"""), now = "s", opened = "h"))
+        assertEquals("a program of before does not say what goes on", listOf("tx", "hh"), shown(thought(""""text":"Hm.","open":true""")))
         assertEquals(listOf("working", "tx", "hh"), shown(thought(""""text":"Hm.","ms":6000""")))
+        for (shows in listOf(Shows.EVERYTHING, Shows.HIDE)) {
+            assertEquals(listOf("tx"), shown(thought(""""text":"Hm.","ms":900"""), shows, now = "").filter { it != "working" })
+            assertEquals(listOf("tx", "hh"), shown(thought(""""text":"Hm.","ms":900"""), shows, now = "", opened = "h").filter { it != "working" })
+        }
+        assertEquals(listOf("waits", "tx"), shown("", asks = true))
+        assertEquals(listOf("tx"), shown("", Shows.MESSAGES, asks = true))
+    }
+
+    /** The list of a turn that runs stands over the field and parts no run of its steps; of one that is over it is a line, once that is opened. */
+    @Test fun theListOfAFinishedTurnIsALineOfIt() {
+        fun plan(steps: String) = """{"id":"p","kind":"plan","at":4,"turn":"t","steps":[$steps]}"""
+        val steps = steps(2, 3, "t") + plan("""{"text":"One","state":"done"},{"text":"Two","state":"next"}""") + steps(5, 7, "t") + """{"id":"x","kind":"text","at":8,"turn":"t","text":"Done."}"""
+        assertEquals(listOf("rs2", "ss5", "ss6", "ss7", "tx"), told("""{"id":"t","kind":"turn","at":1}""", *steps, working = true).map { it.replace("step ", "s").replace("words ", "t") })
+        val over = """{"id":"t","kind":"turn","at":1,"ms":9000,"end":"done"}"""
+        assertEquals(listOf("line of t", "words x", "foot of t"), told(over, *steps))
+        assertEquals(listOf("line of t", "step s2", "step s3", "pp", "step s5", "step s6", "step s7", "words x", "foot of t"), told(over, *steps, opened = mapOf("t" to true)))
+        assertEquals("with nothing on it", listOf("line of t", "words x", "foot of t"),
+            told(over, plan(""), """{"id":"x","kind":"text","at":8,"turn":"t","text":"Done."}""", opened = mapOf("t" to true)))
     }
 
     /** Steps [from] to [to] of turn [turn], each at its number. */

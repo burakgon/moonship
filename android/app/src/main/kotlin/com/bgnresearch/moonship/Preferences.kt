@@ -49,6 +49,9 @@ class Preferences(context: Context) {
      * into one line) or messages (only what was said). One choice for every chat on this phone. */
     var chatSteps by mutableStateOf(file.getString("chatSteps", "everything").takeIf { it in CHAT_STEPS } ?: "everything")
         private set
+    /** Whether the list of what an agent does stands open over the field: in every chat, until somebody folds it in one. */
+    internal var todosOpen by mutableStateOf(file.getBoolean("todosOpen", false))
+        private set
     /** What the list shows (0.29): all, needs (agents that ask or failed), working, today; and whether Done rows hide. */
     var listFilter by mutableStateOf(file.getString("listFilter", "all").takeIf { it in LIST_FILTERS } ?: "all")
         private set
@@ -62,6 +65,11 @@ class Preferences(context: Context) {
         if (value !in CHAT_STEPS) return
         chatSteps = value
         file.edit { putString("chatSteps", value) }
+    }
+
+    internal fun todosOpen(value: Boolean) {
+        todosOpen = value
+        file.edit { putBoolean("todosOpen", value) }
     }
 
     internal fun listFilter(value: String) {

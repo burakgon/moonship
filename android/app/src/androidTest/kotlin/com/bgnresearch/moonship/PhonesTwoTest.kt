@@ -150,7 +150,7 @@ internal class PhonesTwoTest : ProjectClient() {
         ui.runOnUiThread { fleet.settings.chatSteps("everything") }
         // The strip's lists.
         if (exists("chat-going")) { tap("chat-going"); Thread.sleep(700); shot("chat-going-list"); back() }
-        if (exists("chat-plan")) { tap("chat-plan"); Thread.sleep(700); shot("chat-plan-list"); back() }
+        if (exists("chat-todos")) { tap("chat-todos"); Thread.sleep(700); shot("chat-plan-list"); tap("chat-todos") }
         // The field with the keyboard up and one waiting card: the lines left for the conversation.
         raiseKeyboard("chat-field")
         ui.runOnUiThread { room.write("Measure the hidden panes too"); room.send(false) }

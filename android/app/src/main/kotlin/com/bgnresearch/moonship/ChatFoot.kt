@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,14 +33,12 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AnswerPair
 import com.bgnresearch.moonship.kit.MainAnswer
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Net
 import com.bgnresearch.moonship.kit.NetLine
-import com.bgnresearch.moonship.kit.StepLine
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.tells
 import com.bgnresearch.moonship.kit.yields
@@ -55,17 +54,14 @@ internal enum class Over {
     Card,
     /** The ways to say what is written while the agent works; of a waiting message that is being changed, to leave it or to put it back. */
     Ways,
-    /** What the agent is at, and what goes on beside it. */
-    Step,
     Nothing;
 
     companion object {
-        fun of(net: Boolean, suggestions: Boolean, card: Boolean, ways: Boolean, step: Boolean): Over = when {
+        fun of(net: Boolean, suggestions: Boolean, card: Boolean, ways: Boolean): Over = when {
             net -> Net
             suggestions -> Suggestions
             card -> Card
             ways -> Ways
-            step -> Step
             else -> Nothing
         }
     }
@@ -128,8 +124,8 @@ internal sealed interface FootCard {
 private val ChatRoom.card: FootCard?
     get() = asks.card?.let { FootCard.Asks(it, asks.turn) } ?: hindrance?.let(FootCard::Stopped)
 
-/** What stands under a conversation: one plane, which shows one thing at a time, and under it the one row with the field. That row is
- * never taken apart, whatever comes over it: words being written keep their field and their keyboard. */
+/** What stands under a conversation: what the agent does as a list and what works by itself, where there is any of it; or in its place what is more pressing, one thing at a
+ * time; and under that the one row with the field. That row is never taken apart, whatever comes over it: words being written keep their field and their keyboard. */
 @Composable
 internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val writing = room.writing
@@ -150,11 +146,13 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         stops = there && room.connected && "stop" in can, empty = writing.empty, instead = room.instead != null,
         runs = writing.alone && room.ours(writing.draft) != null, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null)
     val found = if (focused) suggestions(room, session) else null
-    val going = room.background()
-    val changing = goingWords(room.inTerminal.going)
     val ended = stood(room.ended)
     val tight = crowded()
-    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight, changing != null || chat?.working == true || going.isNotEmpty() || chat?.now != null)
+    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight)
+    // The ways of what is written have the room over the keyboard; without that there is room for both.
+    val live = (room.todos != null || room.going.isNotEmpty()) && (over == Over.Nothing || over == Over.Ways && !up)
+    // How high the whole chat may be, which measures the list in it.
+    val high = remember { mutableIntStateOf(0) }
     var page by remember { mutableStateOf<FootPage?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val opens: (FootPage) -> Unit = { next ->
@@ -165,12 +163,17 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val does = ChatDoes(state, room, saying, keys, found?.takeIf { over == Over.Suggestions }, opens)
     // A card that comes while nothing is written has the room of the keyboard. Words being written keep it, and the card waits under its title.
     LaunchedEffect(card?.key) { if (card is FootCard.Asks && typing && writing.empty) focuses.clearFocus() }
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().layout { measurable, constraints ->
+        high.intValue = constraints.maxHeight
+        val placed = measurable.measure(constraints)
+        layout(placed.width, placed.height) { placed.place(0, 0) }
+    }) {
         val margins = Modifier.padding(start = FOOT_SIDE, end = FOOT_SIDE, bottom = 4.dp)
         // The field and what is said at it have their room first, and what stands over them has what that leaves: nothing pushes the field
         // out of the window or under the system's bar.
         val slot = Modifier.weight(1f, fill = false)
         val line = slot.orAway().then(margins)
+        if (live) LiveRow(room, room.todos, room.going, up, high::intValue, slot.orAway(scrolls = true).then(margins).yields())
         when (over) {
             Over.Net -> FootNet(state, session, room, ended, line)
             Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
@@ -183,7 +186,6 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
                 }
             }
             Over.Ways -> WaysOn(room, saying, does, line)
-            Over.Step -> if (changing != null) StepLine(t(changing), line.yields(), "chat-changing") else WorkLine(room, saying.working, going, line.yields(), opens)
             Over.Nothing -> Unit
         }
         FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
@@ -200,6 +202,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         }
         else -> Unit
     }
+    WorkingNow(room, state.fleet.settings.chatSteps)
 }
 
 /** A conversation, the [feed], over its [foot]. While it is followed its end stands right over the foot, however high that becomes. Where
@@ -244,8 +247,6 @@ internal enum class FootPage(val part: AboutPart? = null) {
     Agent(AboutPart.Agent),
     /** What fills it, and what it used. */
     Context(AboutPart.Context),
-    /** What goes on beside it. */
-    Going(AboutPart.Running),
     /** The steps of the plan. */
     Steps(AboutPart.Todos),
     /** What the agent works with. */
@@ -346,40 +347,6 @@ private fun WaysOn(room: ChatRoom, says: Saying, does: ChatDoes, modifier: Modif
         says.now -> MainAnswer(t(R.string.foot_send_now), modifier, "chat-send-now", busy = writing.waits) { does.send(true) }
         else -> MainAnswer(t(R.string.foot_queue), modifier, "chat-queue-button", busy = writing.waits) { does.send(false) }
     }
-}
-
-/** What the agent does now and for how long, in one line that stays while it works, how far its plan is and what goes on beside it; once its turn is over,
- * for how many sub-agents it waits, or what else it left going on. An older program does not tell what it does: then it is the step of its plan, for as long
- * as the whole turn works. A press opens what there is to read about it. */
-@Composable
-private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, modifier: Modifier, open: (FootPage) -> Unit) {
-    val steps = room.plan()?.let(::planSteps).orEmpty()
-    val at = steps.indexOfFirst { it.optString("state") == "doing" }.takeIf { it >= 0 } ?: steps.indexOfFirst { it.optString("state") != "done" }
-    val does = room.state?.now
-    val agents = going.helpers().size
-    val shells = going.size - agents
-    // After the agent's answer its sub-agents are what works. Where it waits for them, that is what the line says.
-    val beside = listOfNotNull(agents.takeIf { it > 0 && (does?.agents ?: 0) == 0 }?.let { pluralStringResource(if (working) R.plurals.strip_agents else R.plurals.helpers_working, it, it) },
-        shells.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_shells, it, it) }).joinToString(" · ")
-    val began = if (does != null) does.since
-        else room.state?.began?.takeIf { working && it > 0 } ?: going.mapNotNull { item -> item.json.optLong("began", 0).takeIf { it > 0 } }.minOrNull()
-    val now = clockOf(room)
-    val time = began?.let { now - it }?.takeIf { it >= 1_000 }?.let { duration(it) }
-    val waiting = thatAsk(room.items)
-    val asks = going.any { it.id in waiting }
-    val asked = t(R.string.strip_asks)
-    val page = if (going.isNotEmpty()) FootPage.Going else if (steps.isNotEmpty()) FootPage.Steps else FootPage.About
-    StepLine(
-        when {
-            does != null -> saidNow(does, does.item?.let { id -> room.items.lastOrNull { it.id == id } })
-            !working -> beside
-            at >= 0 -> steps[at].optString("text")
-            else -> t(R.string.kit_working)
-        }, modifier,
-        when (page) { FootPage.Going -> "chat-going"; FootPage.Steps -> "chat-plan"; else -> "chat-step" },
-        count = if (working && steps.isNotEmpty()) "${if (at < 0) steps.size else at + 1}/${steps.size}" else null,
-        detail = if (asks) asked else listOfNotNull(beside.takeIf { (working || does != null) && it.isNotEmpty() }, time).joinToString(" · ").ifEmpty { null },
-        short = if (asks) asked else time, asks = asks, open = { open(page) })
 }
 
 /** What the field has to say: where its words came from, that a message waits for an answer, and why something was not done. */

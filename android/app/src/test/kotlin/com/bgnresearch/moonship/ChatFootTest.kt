@@ -21,15 +21,13 @@ import org.junit.Test
 /** A chat's foot: the one thing over its field, what the round button does, where the pill's controls stand, what "/" and "@" may mean, what
  * waits at the conversation's end, and what is said of who answers. */
 class ChatFootTest {
-    private fun over(net: Boolean = false, suggestions: Boolean = false, card: Boolean = false, ways: Boolean = false, step: Boolean = false) =
-        Over.of(net, suggestions, card, ways, step)
+    private fun over(net: Boolean = false, suggestions: Boolean = false, card: Boolean = false, ways: Boolean = false) = Over.of(net, suggestions, card, ways)
 
     @Test fun onlyOneThingStandsOverTheFieldTheMostPressingFirst() {
-        assertEquals(Over.Net, over(net = true, suggestions = true, card = true, ways = true, step = true))
-        assertEquals(Over.Suggestions, over(suggestions = true, card = true, ways = true, step = true))
-        assertEquals(Over.Card, over(card = true, ways = true, step = true))
-        assertEquals(Over.Ways, over(ways = true, step = true))
-        assertEquals(Over.Step, over(step = true))
+        assertEquals(Over.Net, over(net = true, suggestions = true, card = true, ways = true))
+        assertEquals(Over.Suggestions, over(suggestions = true, card = true, ways = true))
+        assertEquals(Over.Card, over(card = true, ways = true))
+        assertEquals(Over.Ways, over(ways = true))
         assertEquals(Over.Nothing, over())
     }
 
@@ -38,7 +36,7 @@ class ChatFootTest {
     @Test fun stopStandsInTheFieldOnlyWhileTheAgentWorks() {
         assertEquals(Act.Send, Saying(stops = true).act(Over.Nothing))
         assertEquals(Act.Send, Saying(stops = true, empty = false).act(Over.Nothing))
-        assertEquals(Act.Stop, works.act(Over.Step))
+        assertEquals(Act.Stop, works.act(Over.Nothing))
         // Words have their two ways over the field, and Stop stays.
         val written = works.copy(empty = false)
         assertTrue(written.ways)
@@ -47,7 +45,7 @@ class ChatFootTest {
         assertEquals(Act.Send, written.act(Over.Card))
         assertEquals(Act.Send, written.act(Over.Net))
         // A chat that cannot be stopped from here has no Stop.
-        assertEquals(Act.Send, works.copy(stops = false).act(Over.Step))
+        assertEquals(Act.Send, works.copy(stops = false).act(Over.Nothing))
     }
 
     @Test fun whatAnAgentReadsAtItsNextStepGoesNowAndTheRestWaits() {
@@ -59,7 +57,7 @@ class ChatFootTest {
         assertTrue(waits.ways)
         assertEquals(Act.Stop, waits.act(Over.Ways))
         // Where the keyboard leaves no room over the field, the button is that way.
-        assertEquals(Act.Queue, waits.act(Over.Step))
+        assertEquals(Act.Queue, waits.act(Over.Nothing))
         // Under a card a message of its own waits; the card's no goes at once.
         assertFalse(written.copy(asks = true).now)
         assertEquals(Act.Queue, written.copy(asks = true).act(Over.Card))
@@ -77,13 +75,13 @@ class ChatFootTest {
             assertTrue(runs.now)
             assertFalse("there is one way to run it", runs.both)
             assertEquals(Act.Stop, runs.act(Over.Ways))
-            assertEquals(Act.Send, runs.act(Over.Step))
+            assertEquals(Act.Send, runs.act(Over.Nothing))
         }
         for (own in listOf(written.copy(command = true), written.copy(command = true, asks = true))) {
             assertFalse("never read into the turn that runs", own.now)
             assertFalse(own.both)
             assertEquals(Act.Stop, own.act(Over.Ways))
-            assertEquals(Act.Queue, own.act(Over.Step))
+            assertEquals(Act.Queue, own.act(Over.Nothing))
         }
         // While nothing runs it begins its turn now.
         assertTrue(Saying(empty = false, command = true).now)

@@ -14,15 +14,22 @@
         <item quantity="other">Opening %d steps</item>
     </plurals>
 
-    <!-- What goes on by itself, and the plan -->
-    <plurals name="strip_agents">
-        <item quantity="one">%d agent</item>
-        <item quantity="other">%d agents</item>
+    <!-- What the agent does now, at the end of the conversation. "Claude is overloaded, retrying (3 of 10)", and behind it: "in 12 s" -->
+    <string name="now_in">in %1$s</string>
+    <!-- Over the field: the list of what it does, "Building the missing screens 2/5", and what works by itself, "2 sub-agents, 1 command" -->
+    <string name="now_all_done">All done</string>
+    <!-- To the ear. %3$s is the step it is at, or "All done". -->
+    <string name="now_todos_spoken">To-dos: %1$d of %2$d done. %3$s</string>
+    <plurals name="now_agents">
+        <item quantity="one">%d sub-agent</item>
+        <item quantity="other">%d sub-agents</item>
     </plurals>
-    <plurals name="strip_shells">
-        <item quantity="one">%d shell</item>
-        <item quantity="other">%d shells</item>
+    <plurals name="now_commands">
+        <item quantity="one">%d command</item>
+        <item quantity="other">%d commands</item>
     </plurals>
+    <string name="now_shows">Show what works now</string>
+    <string name="now_working">Working Now</string>
     <string name="strip_asks">Asks you</string>
     <string name="strip_stop_all">Stop All</string>
     <string name="compacted">Conversation compacted</string>
