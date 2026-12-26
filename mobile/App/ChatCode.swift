@@ -1,0 +1,228 @@
+import MoonshipBridge
+import SwiftUI
+
+/// Fenced code: the file its fence names, else its language, and Copy over its lines. A line
+/// longer than the column goes on in the next, a little further in, as on the window.
+struct ChatCode: View {
+    let lang: String
+    /// What its fence names, "" where that is none.
+    var file = ""
+    let text: String
+    var said: String?
+    /// What it is the text of, where it can be drawn.
+    var drawing: ChatDrawing?
+    var path = [Int]()
+    @Environment(\.codeFiles) private var files
+    @Environment(\.openURL) private var open
+    @ScaledMetric(relativeTo: .body) private var size = ChatType.code
+
+    static func name(_ lang: String) -> String {
+        let names: [String: String] = [
+            "rust": "Rust", "rs": "Rust", "ts": "TypeScript", "typescript": "TypeScript", "tsx": "TypeScript",
+            "js": "JavaScript", "javascript": "JavaScript", "jsx": "JavaScript", "sh": "Shell", "bash": "Shell",
+            "zsh": "Shell", "shell": "Shell", "console": "Shell", "swift": "Swift", "py": "Python",
+            "python": "Python", "go": "Go", "json": "JSON", "yaml": "YAML", "yml": "YAML", "toml": "TOML",
+            "md": "Markdown", "markdown": "Markdown", "html": "HTML", "css": "CSS", "c": "C", "cpp": "C++",
+            "c++": "C++", "kotlin": "Kotlin", "kt": "Kotlin", "java": "Java", "ruby": "Ruby", "rb": "Ruby",
+            "sql": "SQL", "diff": "Diff", "patch": "Diff",
+        ]
+        return names[lang.lowercased()] ?? lang
+    }
+
+    /// Its language as the fence says it, else as the file's name ends.
+    static func kind(_ lang: String, file: String) -> String {
+        guard !file.isEmpty, lang.isEmpty || lang.contains(where: { ":/.=".contains($0) }) else { return lang }
+        return file.split(separator: "/").last.flatMap { $0.contains(".") ? $0.split(separator: ".").last : nil }.map(String.init) ?? ""
+    }
+
+    private var kind: String { Self.name(Self.kind(lang, file: file)) }
+
+    /// How much further in what a line goes on with stands: two letters.
+    private var further: CGFloat { size * 1.2 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 0) {
+                if !file.isEmpty {
+                    named.font(.caption.weight(.medium)).lineLimit(1).truncationMode(.head)
+                        .modifier(SaidBy(name: said, words: file))
+                }
+                if !kind.isEmpty {
+                    Text(verbatim: kind).font(.caption.weight(.medium))
+                        .foregroundStyle(file.isEmpty ? Ink.secondary : Ink.tertiary)
+                        .modifier(SaidBy(name: file.isEmpty ? said : nil, words: kind))
+                        .padding(.leading, file.isEmpty ? 0 : 8).fixedSize().layoutPriority(1)
+                }
+                Spacer(minLength: 8)
+                Group {
+                    if let drawing, drawing.drawn != nil {
+                        ChatDrawingButton(name: Text("Show Diagram"), symbol: "photo") { drawing.asText = false }
+                    }
+                    ChatCopyButton(name: "Copy Code", words: text).padding(.trailing, -14)
+                }
+                .padding(.vertical, -14).layoutPriority(1)
+            }
+            Text(CodeInk.words(text, lang: Self.kind(lang, file: file)))
+                .chatFont(size: ChatType.code, design: .monospaced).lineSpacing(4)
+                .textRenderer(GoesOnFurther(by: further))
+                .modifier(ChatMarkable(path: path, words: text, further: further))
+                .fixedSize(horizontal: false, vertical: true)
+                .modifier(SaidBy(name: lang.isEmpty && file.isEmpty ? said : nil, words: text))
+                .padding(.trailing, further)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let why = drawing?.why { ChatNotDrawn(why: why) }
+        }
+        .padding(12)
+        .background(Plane.raised, in: .rect(cornerRadius: 12))
+    }
+
+    /// The file's name, which opens it where it is one of the project's.
+    @ViewBuilder private var named: some View {
+        if let url = files?.file(file)?.url {
+            Button {
+                open(url)
+            } label: {
+                Text(verbatim: file).padding(.vertical, 14).contentShape(.rect)
+            }
+            .buttonStyle(.plain).padding(.vertical, -14)
+        } else {
+            Text(verbatim: file)
+        }
+    }
+}
+
+/// Draws what a line goes on with, where the column ends, further in than where the line began.
+struct GoesOnFurther: TextRenderer {
+    let by: CGFloat
+
+    var displayPadding: EdgeInsets { EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: by) }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for line in layout {
+            guard line.goesOn else {
+                context.draw(line)
+                continue
+            }
+            var further = context
+            further.translateBy(x: by, y: 0)
+            further.draw(line)
+        }
+    }
+}
+
+extension Text.Layout.CharacterIndex {
+    /// The number of a character in its paragraph, in UTF-16. The type has nothing
+    /// else in it, and gives only how far one is from another.
+    var number: Int { unsafeBitCast(self, to: Int.self) }
+}
+
+extension Text.Layout.Line {
+    /// The first character it has of its paragraph; nil for one of no letters.
+    var first: Int? { lazy.flatMap { [$0.characterIndices.first, $0.characterIndices.last] }.compactMap { $0?.number }.min() }
+    /// Its paragraph began in a line before it.
+    var goesOn: Bool { first ?? 0 > 0 }
+}
+
+/// Code in its colours, read once for each text.
+enum CodeInk {
+    @MainActor private static let known = NSCache<NSString, Words>()
+    private final class Words {
+        let words: AttributedString
+        init(_ words: AttributedString) { self.words = words }
+    }
+
+    @MainActor static func words(_ text: String, lang: String) -> AttributedString {
+        guard let reader = CodeWords(lang) else { return AttributedString(text) }
+        let key = (lang + "\u{0}" + text) as NSString
+        if let known = known.object(forKey: key) { return known.words }
+        var words = AttributedString()
+        let bytes = text.utf8
+        var (at, index) = (0, text.startIndex)
+        func take(to end: Int, _ tone: CodeTone?) {
+            guard end > at else { return }
+            let next = bytes.index(index, offsetBy: end - at)
+            var piece = AttributedString(text[index..<next])
+            switch tone {
+            case .word: piece.foregroundColor = Ink.codeWord
+            case .text: piece.foregroundColor = Ink.codeText
+            case .comment: piece.foregroundColor = Ink.secondary
+            case .number: piece.foregroundColor = Ink.codeNumber
+            case .type: piece.foregroundColor = Ink.codeType
+            case nil: break
+            }
+            words += piece
+            (at, index) = (end, next)
+        }
+        for run in reader.runs(text) {
+            take(to: run.range.lowerBound, nil)
+            take(to: run.range.upperBound, run.tone)
+        }
+        take(to: bytes.count, nil)
+        known.countLimit = 200
+        known.setObject(Words(words), forKey: key)
+        return words
+    }
+}
+
+/// A table with its Copy under its own right end, or the column's where it is wider.
+struct ChatTablePlace: Layout {
+    private func width(_ proposal: ProposedViewSize, _ subviews: Subviews) -> CGFloat {
+        let own = max(subviews.first?.sizeThatFits(.unspecified).width ?? 0, subviews.last?.sizeThatFits(.unspecified).width ?? 0)
+        return min(own, proposal.width ?? .infinity)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = width(proposal, subviews)
+        return CGSize(width: width, height: subviews.map { $0.sizeThatFits(.init(width: width, height: nil)).height }.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var top = bounds.minY
+        for (at, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.init(width: bounds.width, height: nil))
+            let left = at == 0 ? bounds.minX : bounds.maxX - size.width
+            view.place(at: CGPoint(x: left, y: top), proposal: .init(width: at == 0 ? bounds.width : size.width, height: size.height))
+            top += size.height
+        }
+    }
+}
+
+/// Copies all of a table: words for a message, a file of values, or the cells of a spreadsheet.
+struct ChatTableCopy: View {
+    let copies: () -> ChatTableCopies
+    @State private var times = 0
+    @State private var done = false
+
+    var body: some View {
+        Menu {
+            Button("Copy as Markdown") { copy(\.markdown) }.accessibilityIdentifier("table-copy-markdown")
+            Button("Copy as CSV") { copy(\.csv) }.accessibilityIdentifier("table-copy-csv")
+            Button("Copy for a Spreadsheet") { copy(\.cells) }.accessibilityIdentifier("table-copy-cells")
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: done ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+                done ? Text("Copied") : Text("Copy")
+            }
+            .chatFont(size: 13.5, weight: .medium)
+            .foregroundStyle(done ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
+            .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect)
+        }
+        .buttonStyle(.plain).fixedSize()
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.vertical, -8)
+        .accessibilityLabel(done ? Text("Copied") : Text("Copy Table"))
+        .accessibilityIdentifier("chat-copy-table")
+        .sensoryFeedback(.success, trigger: times)
+        .task(id: times) {
+            guard done else { return }
+            try? await Task.sleep(for: .seconds(1.6))
+            if !Task.isCancelled { done = false }
+        }
+    }
+
+    private func copy(_ kind: KeyPath<ChatTableCopies, String>) {
+        UIPasteboard.general.string = copies()[keyPath: kind]
+        done = true
+        times += 1
+    }
+}

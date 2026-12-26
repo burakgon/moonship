@@ -31,6 +31,12 @@ enum Ink {
     static let removed = failedText
     /// GitHub's own colour of what was taken in, or is done.
     static let merged = Color.adaptive(light: 0x8250df, dark: 0xa371f7)
+    // Code, as the window colours it: the words of its language, what stands in
+    // quotes, numbers, and the names of types.
+    static let codeWord = Color.adaptive(light: 0x8b3992, dark: 0xd7a1ed)
+    static let codeText = Color.adaptive(light: 0x1b704b, dark: 0x91d4a6)
+    static let codeNumber = Color.adaptive(light: 0xac4c0f, dark: 0xefb679)
+    static let codeType = Color.adaptive(light: 0x1e57a4, dark: 0x85bef3)
 }
 
 // SwiftUI can resolve a color on a render worker, including during a

@@ -9,6 +9,8 @@
 "Start on this plan?" = "Bu plana başlansın mı?";
 "Allow %@?" = "%@ kullanılsın mı?";
 "A question" = "Bir soru";
+"The sub-agent “%@” asks." = "“%@” alt ajanı soruyor.";
+"Needs access to %@." = "%@ için erişim istiyor.";
 "Do you trust this folder?" = "Bu klasöre güveniyor musunuz?";
 "Do you trust these folders?" = "Bu klasörlere güveniyor musunuz?";
 "Trust and Go On" = "Güven ve Sürdür";
@@ -66,6 +68,8 @@
 "The turn failed" = "Tur başarısız oldu";
 "It may have arrived." = "Ulaşmış olabilir.";
 "It was not sent." = "Gönderilmedi.";
+"%@ characters nobody sees were left out of the message." = "Mesajdan kimsenin göremediği %@ karakter çıkarıldı.";
+"A character nobody sees was left out of the message." = "Mesajdan kimsenin göremediği bir karakter çıkarıldı.";
 "Could not keep it on disk." = "Diske yazılamadı.";
 "It works now: stop it first." = "Şu an çalışıyor: önce durdurun.";
 "It goes on in the Terminal now: bring the chat back first." = "Şu an Terminal’de sürüyor: önce sohbeti geri getirin.";
@@ -101,6 +105,11 @@
 "It reads messages between turns." = "Mesajları turlar arasında okur.";
 "Choose one of the choices." = "Seçeneklerden birini seçin.";
 "Compact once it is quiet." = "İşi bitince özetleyin.";
+"This conversation holds %@K tokens and was quiet for over an hour." = "Bu konuşma %@ bin token tutuyor ve bir saatten uzun süredir sessiz.";
+"Compacted first, what comes next reads its summary, not all of it." = "Önce özetlenirse bundan sonrası hepsini değil, özetini okur.";
+"Compact First" = "Önce Özetle";
+"Compact" = "Özetle";
+"Continue" = "Sürdür";
 "Moonship was restarted." = "Moonship yeniden başlatıldı.";
 "Moonship could not read this request." = "Moonship bu isteği okuyamadı.";
 "This conversation is open in another Terminal already." = "Bu konuşma zaten başka bir Terminal’de açık.";
@@ -200,6 +209,9 @@
 "Write to this conversation in its Terminal." = "Bu konuşmaya Terminal’inde yazın.";
 "Claude Code is not working in the Terminal." = "Claude Code Terminal’de çalışmıyor.";
 "Claude Code in a Terminal is stopped with Esc only." = "Terminal’deki Claude Code yalnızca Esc ile durdurulur.";
+"%@ has not stopped yet." = "%@ henüz durmadı.";
+"Stop again ends it, and what it runs in the background." = "Bir daha Durdur’a basmak onu ve arka planda çalıştırdıklarını sonlandırır.";
+"Stop again presses Esc once more." = "Bir daha Durdur’a basmak Esc’e yeniden basar.";
 "It goes on in its Terminal already." = "Zaten Terminal’inde sürüyor.";
 "There is unsent text in the Terminal's own prompt." = "Terminal’in kendi satırında gönderilmemiş yazı var.";
 "Your own command %@ runs in place of Claude Code's." = "Kendi %@ komutunuz Claude Code’unkinin yerine çalışıyor.";
@@ -663,6 +675,8 @@
 "Codex says: %@" = "Codex diyor ki: %@";
 "Claude Code could not put it in the background." = "Claude Code bunu arka plana alamadı.";
 "Claude Code stopped before it answered." = "Claude Code yanıt vermeden durdu.";
+"The turn was cut off before it ended." = "Tur bitmeden yarıda kaldı.";
+"It went on already." = "Zaten devam etti.";
 "Name the server." = "Sunucunun adını yazın.";
 "Paste the whole address the browser ended on." = "Tarayıcının en son açtığı adresin tamamını yapıştırın.";
 "Claude Code cannot do that with a server." = "Claude Code bunu bir sunucuyla yapamaz.";

@@ -44,8 +44,9 @@ public struct MarkdownItem: Equatable, Sendable {
 public indirect enum MarkdownBlock: Equatable, Sendable {
     case paragraph([MarkdownSpan])
     case heading(level: Int, spans: [MarkdownSpan])
-    /// `open`: its fence is still to close, in a text that streams.
-    case code(lang: String, text: String, open: Bool)
+    /// `open`: its fence is still to close, in a text that streams. `file`: the
+    /// one its fence names, "" where it names none.
+    case code(lang: String, text: String, open: Bool, file: String)
     /// A formula on lines of its own, between `$$` and `$$` or `\[` and
     /// `\]`: what stands between the signs, and all of it as written.
     case formula(text: String, written: String)
@@ -107,12 +108,45 @@ public enum ChatMarkdown {
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// The file that the words behind a fence name, as agents write it: `rust:src/a.rs`,
+    /// `src/a.rs`, `rust title="src/a.rs"` (also `file=`, `filename=`, `path=`); "" where
+    /// they name none. As the window's `named` (`talk/markdown.rs`).
+    static func file(_ info: String) -> String {
+        func isPath(_ word: Substring) -> Bool {
+            guard !word.contains(where: { "=\"'`".contains($0) }) else { return false }
+            if word.contains("/") { return true }
+            guard let dot = word.lastIndex(of: "."), dot != word.startIndex else { return false }
+            let end = word[word.index(after: dot)...]
+            return (1...8).contains(end.count) && end.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        }
+        for key in ["title=", "file=", "filename=", "path="] {
+            guard let place = info.range(of: key),
+                place.lowerBound == info.startIndex || info[info.index(before: place.lowerBound)].isWhitespace
+            else { continue }
+            let rest = info[place.upperBound...]
+            let value =
+                if let quote = rest.first, quote == "\"" || quote == "'" {
+                    rest.dropFirst().prefix { $0 != quote }
+                } else {
+                    rest.prefix { !$0.isWhitespace }
+                }
+            let named = value.trimmingCharacters(in: .whitespaces)
+            if !named.isEmpty { return named }
+        }
+        let first = info.prefix { !$0.isWhitespace }
+        if let colon = first.firstIndex(of: ":") {
+            let (lang, name) = (first[..<colon], first[first.index(after: colon)...])
+            if !lang.isEmpty, !lang.contains("/"), !lang.contains("."), isPath(name) { return String(name) }
+        }
+        return isPath(first) ? String(first) : ""
+    }
+
     private static func words(_ blocks: [MarkdownBlock]) -> String {
         func said(_ spans: [MarkdownSpan]) -> String { spans.map { $0.formula ?? $0.text }.joined() }
         return blocks.map { block in
             switch block {
             case .paragraph(let spans), .heading(_, let spans): said(spans)
-            case .code(_, let text, _), .formula(let text, _): text
+            case .code(_, let text, _, _), .formula(let text, _): text
             case .quote(let inside): words(inside)
             // Its items stand under each other: in a line they need a sign between them.
             case .list(_, _, let items): items.map { words($0.blocks) }.joined(separator: " · ")
@@ -385,6 +419,7 @@ private struct Blocks {
         let info = body.dropFirst(size)
         if mark == "`" && info.contains("`") { return nil }
         let lang = info.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
+        let file = ChatMarkdown.file(info.trimmingCharacters(in: .whitespaces))
         var content = [String]()
         var next = at + 1
         while next < lines.count {
@@ -393,12 +428,12 @@ private struct Blocks {
             if spaces(candidate) <= 3, close.prefix(while: { $0 == mark }).count >= size,
                 close.drop(while: { $0 == mark }).allSatisfy({ $0 == " " })
             {
-                return (.code(lang: lang, text: content.joined(separator: "\n"), open: false), next + 1)
+                return (.code(lang: lang, text: content.joined(separator: "\n"), open: false, file: file), next + 1)
             }
             content.append(dropping(lead, of: candidate))
             next += 1
         }
-        return (.code(lang: lang, text: content.joined(separator: "\n"), open: open), next)
+        return (.code(lang: lang, text: content.joined(separator: "\n"), open: open, file: file), next)
     }
 
     private func list(

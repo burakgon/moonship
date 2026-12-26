@@ -183,12 +183,12 @@ struct ChatBlockView: View {
                     .modifier(SaidBy(name: said, words: words.said, drawn: !formulas.isEmpty))
                     .accessibilityAddTraits(.isHeader)
             }
-        case .code(let lang, let text, let open):
+        case .code(let lang, let text, let open, let file):
             // Drawn once its fence is closed.
             switch look == nil || open ? "" : lang.lowercased() {
             case "mermaid": ChatDiagram(text: text, said: said, path: path)
             case "math": ChatFormula(text: text, written: nil, said: said, path: path)
-            default: ChatCode(lang: lang, text: text, said: said, path: path)
+            default: ChatCode(lang: lang, file: file, text: text, said: said, path: path)
             }
         case .formula(let text, let written):
             ChatFormula(text: text, written: written, said: said, path: path)
@@ -371,58 +371,6 @@ enum ChatSpans {
     static let widestFormula: CGFloat = 420
 }
 
-/// Fenced code: its language by name, moving sideways, never wrapped.
-struct ChatCode: View {
-    let lang: String
-    let text: String
-    var said: String?
-    /// What it is the text of, where it can be drawn.
-    var drawing: ChatDrawing?
-    var path = [Int]()
-    @Environment(\.chatMarks) private var marks
-
-    static func name(_ lang: String) -> String {
-        let names: [String: String] = [
-            "rust": "Rust", "rs": "Rust", "ts": "TypeScript", "typescript": "TypeScript", "tsx": "TypeScript",
-            "js": "JavaScript", "javascript": "JavaScript", "jsx": "JavaScript", "sh": "Shell", "bash": "Shell",
-            "zsh": "Shell", "shell": "Shell", "console": "Shell", "swift": "Swift", "py": "Python",
-            "python": "Python", "go": "Go", "json": "JSON", "yaml": "YAML", "yml": "YAML", "toml": "TOML",
-            "md": "Markdown", "markdown": "Markdown", "html": "HTML", "css": "CSS", "c": "C", "cpp": "C++",
-            "c++": "C++", "kotlin": "Kotlin", "kt": "Kotlin", "java": "Java", "ruby": "Ruby", "rb": "Ruby",
-            "sql": "SQL", "diff": "Diff", "patch": "Diff",
-        ]
-        return names[lang.lowercased()] ?? lang
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 0) {
-                if !lang.isEmpty {
-                    Text(verbatim: Self.name(lang)).font(.caption.weight(.medium)).foregroundStyle(Ink.secondary)
-                        .modifier(SaidBy(name: said, words: Self.name(lang)))
-                }
-                Spacer(minLength: 0)
-                Group {
-                    if let drawing, drawing.drawn != nil {
-                        ChatDrawingButton(name: Text("Show Diagram"), symbol: "photo") { drawing.asText = false }
-                    }
-                    ChatCopyButton(name: "Copy Code", words: text).padding(.trailing, -14)
-                }
-                .padding(.vertical, -14)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(verbatim: text).chatFont(size: ChatType.code, design: .monospaced)
-                    .lineSpacing(4).fixedSize().modifier(ChatMarkable(path: path, words: text))
-                    .modifier(SaidBy(name: lang.isEmpty ? said : nil, words: text))
-            }
-            .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.x) { _, _ in marks?.list?.changed() }
-            if let why = drawing?.why { ChatNotDrawn(why: why) }
-        }
-        .padding(12)
-        .background(Plane.raised, in: .rect(cornerRadius: 12))
-    }
-}
-
 /// A table: no column narrower than its longest word (at most 180), the
 /// table alone moves sideways, and a word is never broken inside a cell.
 struct ChatTable: View {
@@ -482,7 +430,14 @@ struct ChatTable: View {
 
     private func table(_ formulas: [String: ChatDrawing]) -> some View {
         let widths = widths(formulas)
-        return ScrollView(.horizontal, showsIndicators: false) {
+        return ChatTablePlace {
+            grid(formulas, widths)
+            ChatTableCopy { ChatTableCopies(align: align, head: head, rows: rows) }
+        }
+    }
+
+    private func grid(_ formulas: [String: ChatDrawing], _ widths: [CGFloat]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
             Grid(alignment: .leading, horizontalSpacing: Self.between, verticalSpacing: 8) {
                 GridRow {
                     ForEach(head.indices, id: \.self) { column in
@@ -535,7 +490,7 @@ extension MarkdownBlock {
         case .paragraph(let spans), .heading(_, let spans): spans.compactMap(\.drawing)
         case .table(_, let head, let rows): (head + rows.joined()).flatMap { $0.compactMap(\.drawing) }
         case .formula(let text, _): [(.block, text)]
-        case .code(let lang, let text, false):
+        case .code(let lang, let text, false, _):
             switch lang.lowercased() {
             case "mermaid": [(.diagram, text)]
             case "math": [(.block, text)]

@@ -25,7 +25,7 @@ struct ChatPiece: Equatable {
             switch block {
             case .paragraph(let spans), .heading(_, let spans):
                 return [ChatPiece(path: path, words: words(spans), lead: inset)]
-            case .code(_, let text, _), .formula(_, let text):
+            case .code(_, let text, _, _), .formula(_, let text):
                 return [ChatPiece(path: path, words: text)]
             case .quote(let blocks):
                 return of(blocks, path: path, inset: inset)
@@ -60,7 +60,7 @@ struct ChatPiece: Equatable {
     /// buttons are none.
     static func of(_ row: ChatFeed.Row) -> [ChatPiece] {
         switch row {
-        case .user(let item): item.text.isEmpty ? [] : [ChatPiece(path: [0], words: item.text)]
+        case .user(let item): item.ownWords.isEmpty ? [] : [ChatPiece(path: [0], words: item.ownWords)]
         case .text(let item, _): of(ChatMarkdown.blocks(item.text, open: item.open))
         case .steps(_, _, let shown, _), .agents(_, _, let shown, _):
             // What a sub-agent said stands among them.
@@ -331,6 +331,8 @@ struct ChatMarkable: ViewModifier {
     let words: String
     /// What the formulas among them that are drawn say.
     var drawn = [String]()
+    /// How much further in what a line goes on with is drawn (`GoesOnFurther`).
+    var further: CGFloat = 0
     /// A finger held on it begins to mark: not on a person's own message,
     /// which has a menu.
     var begins = true
@@ -347,7 +349,7 @@ struct ChatMarkable: ViewModifier {
                     GeometryReader { place in
                         ChatPieceMark(
                             marks: marks, key: .init(row: row, path: outer + path), words: words, drawn: drawn,
-                            begins: begins, texts: layouts.map { ($0.layout, place[$0.origin]) })
+                            further: further, begins: begins, texts: layouts.map { ($0.layout, place[$0.origin]) })
                     }
                     .allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -363,13 +365,14 @@ private struct ChatPieceMark: UIViewRepresentable {
     let key: ChatMarks.Key
     let words: String
     let drawn: [String]
+    let further: CGFloat
     let begins: Bool
     let texts: [(layout: Text.Layout, origin: CGPoint)]
 
     func makeUIView(context: Context) -> ChatPieceView { ChatPieceView(marks) }
 
     func updateUIView(_ view: ChatPieceView, context: Context) {
-        view.show(key, words: words, drawn: drawn, begins: begins, texts: texts)
+        view.show(key, words: words, drawn: drawn, further: further, begins: begins, texts: texts)
     }
 }
 
@@ -399,6 +402,7 @@ final class ChatPieceView: UIView {
     private(set) var key = ChatMarks.Key(row: "", path: [])
     private(set) var words = ""
     private(set) var drawn = [String]()
+    private var further: CGFloat = 0
     private(set) var begins = true
     private var texts = [(layout: Text.Layout, origin: CGPoint)]()
     private weak var marks: ChatMarks?
@@ -413,13 +417,15 @@ final class ChatPieceView: UIView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     func show(
-        _ key: ChatMarks.Key, words: String, drawn: [String], begins: Bool, texts: [(layout: Text.Layout, origin: CGPoint)]
+        _ key: ChatMarks.Key, words: String, drawn: [String], further: CGFloat = 0, begins: Bool,
+        texts: [(layout: Text.Layout, origin: CGPoint)]
     ) {
-        let isSame = key == self.key && words == self.words && begins == self.begins
+        let isSame = key == self.key && words == self.words && begins == self.begins && further == self.further
             && texts.elementsEqual(self.texts) { $0.origin == $1.origin && $0.layout == $1.layout }
         guard !isSame else { return }
         if key != self.key { marks?.went(self) }
         (self.key, self.words, self.drawn, self.begins, self.texts) = (key, words, drawn, begins, texts)
+        self.further = further
         known = nil
         cells = [:]
         if window != nil { marks?.came(self) }
@@ -446,8 +452,8 @@ final class ChatPieceView: UIView {
         var (lines, paragraph) = ([Line](), 0)
         for (layout, origin) in texts {
             for line in layout {
-                let numbers = line.lazy.flatMap { [$0.characterIndices.first, $0.characterIndices.last] }
-                let first = numbers.compactMap { $0.map(Self.number) }.min() ?? 0
+                let first = line.first ?? 0
+                let origin = CGPoint(x: origin.x + (first > 0 ? further : 0), y: origin.y)
                 if first == 0, !lines.isEmpty { paragraph += 1 }
                 // While a text gives way to another one, both of them are drawn.
                 guard starts.indices.contains(paragraph) else { break }
@@ -469,10 +475,6 @@ final class ChatPieceView: UIView {
         return lines
     }
 
-    /// The number of a character in its paragraph, in UTF-16. The type has nothing
-    /// else in it, and gives only how far one is from another.
-    private static func number(_ index: Text.Layout.CharacterIndex) -> Int { unsafeBitCast(index, to: Int.self) }
-
     private func cells(_ at: Int) -> [Cell] {
         if let known = cells[at] { return known }
         let line = lines[at]
@@ -480,7 +482,7 @@ final class ChatPieceView: UIView {
         for run in line.text {
             let back = run.layoutDirection == .rightToLeft
             for glyph in run {
-                guard let from = glyph.characterIndices.map(Self.number).min() else { continue }
+                guard let from = glyph.characterIndices.map(\.number).min() else { continue }
                 let rect = glyph.typographicBounds.rect.offsetBy(dx: line.origin.x, dy: 0)
                 made.append(Cell(from: line.start + from, to: line.start + from, left: rect.minX, right: rect.maxX, back: back))
             }

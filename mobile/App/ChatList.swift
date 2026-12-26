@@ -557,6 +557,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         marks.row = { [store] id in store.rows[id] ?? store.live.first { $0.id == id } }
         marking = ChatMarkView(marks, over: collection)
         marking.turned = { [weak self] in self?.marked($0) }
+        marking.quotes = { [weak self] in
+            guard let self, terminal.chatTakesWords else { return nil }
+            return { words, row in self.feed.quote(words, own: self.marks.row(row)?.isOwn == true) }
+        }
         control.toEnd = { [weak self] animated in self?.goToEnd(animated: animated) }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
             self.refit()

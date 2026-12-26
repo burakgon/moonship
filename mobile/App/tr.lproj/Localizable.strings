@@ -1146,7 +1146,6 @@
 "Convert to Draft" = "Taslağa Çevir";
 "Deleted" = "Silindi";
 "Find One Nearby" = "Yakındakini Bul";
-"Fork" = "Çatalla";
 "GitHub asks them to review it." = "GitHub onlardan incelemelerini ister.";
 "Hide Keyboard" = "Klavyeyi Gizle";
 "Notifications" = "Bildirimler";
@@ -2541,3 +2540,9 @@
 "%@ earlier" = "önceki %@";
 "%@ more" = "%@ daha";
 "Copy Output" = "Çıktıyı Kopyala";
+"Quote" = "Alıntıla";
+"Yesterday %@" = "Dün %@";
+"Copy Table" = "Tabloyu Kopyala";
+"Copy as Markdown" = "Markdown Olarak Kopyala";
+"Copy as CSV" = "CSV Olarak Kopyala";
+"Copy for a Spreadsheet" = "Elektronik Tablo İçin Kopyala";

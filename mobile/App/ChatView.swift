@@ -269,7 +269,10 @@ struct ChatRowView: View {
     @ViewBuilder private var content: some View {
         switch row {
         case .user(let item):
-            ChatBubble(item: item, terminal: terminal, feed: feed, repeatThis: repeats(item) ? { repeatAsTask(item) } : nil)
+            ChatBubble(
+                item: item, terminal: terminal, feed: feed, open: feed.opened.contains("whole-" + item.id),
+                quotes: feed.opened.contains("quotes-" + item.id), toggle: { toggle($0 + item.id) },
+                repeatThis: repeats(item) ? { repeatAsTask(item) } : nil)
         case .turn(let item, _, _, _, true, _) where item["end"] == nil:
             // Where it will say for how long it worked, over what will fold then.
             if feed.phase == "asking" {
@@ -568,9 +571,9 @@ extension ChatFeed.Row {
 }
 
 /// Under an answer: what its turn changed, which opens Changes, and what ran
-/// in it, which opens What Ran; then the buttons that copy it and go on from
-/// it. The newest answer's buttons have their words; those of the answers
-/// before it are their signs alone.
+/// in it, which opens What Ran; then its Copy, and a menu to answer it and to
+/// go on from it. The newest answer's Copy has its word, and last in the row
+/// stands when it was said; of the answers before it the menu says that.
 private struct ChatAnswerFoot: View {
     let host: Computer
     let terminal: Terminal
@@ -581,6 +584,15 @@ private struct ChatAnswerFoot: View {
     /// The name of the only file it changed, where that is known.
     var file: String?
     @Environment(Fleet.self) private var fleet
+    /// What was said today is yesterday's once the day is over.
+    @State private var today = Date.now
+
+    /// When its answer was said.
+    private var said: String? {
+        words == nil ? nil : ChatTime.said(turn.ended, ahead: feed.hello?.ahead ?? 0, now: today)
+    }
+    /// It stands in the row.
+    private var isTimed: Bool { newest && said != nil }
 
     private var files: Int { turn.changed.files }
 
@@ -589,6 +601,9 @@ private struct ChatAnswerFoot: View {
             if let ran = ChatRan(turn)?.line { beside(ran) } else { line(chevron: true) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            today = .now
+        }
     }
 
     /// What ran stands beside the files while there is room, short before
@@ -597,7 +612,11 @@ private struct ChatAnswerFoot: View {
     private func beside(_ ran: ChatRan.Line) -> some View {
         ViewThatFits(in: .horizontal) {
             if !ran.alone {
-                if newest { line(worded: true, chevron: false, ran: ran) }
+                if newest { line(worded: true, chevron: false, ran: ran, timed: isTimed) }
+                if isTimed {
+                    line(worded: false, chevron: false, ran: ran, timed: true)
+                    line(worded: false, chevron: false, ran: ran, short: true, timed: true)
+                }
                 line(worded: false, chevron: false, ran: ran)
                 line(worded: false, chevron: false, ran: ran, short: true)
             }
@@ -613,15 +632,20 @@ private struct ChatAnswerFoot: View {
         // Of several repositories, the names of those it changed files in.
         let several = !turn.changed.within.isEmpty
         return ViewThatFits(in: .horizontal) {
-            if newest { line(worded: true, chevron: chevron) }
+            if newest { line(worded: true, chevron: chevron, timed: isTimed) }
+            if isTimed {
+                line(worded: false, chevron: chevron, timed: true)
+                if chevron { line(worded: false, chevron: false, timed: true) }
+            }
             line(worded: false, chevron: chevron)
-            // A narrow pane gives up the chevron first, then the names, then Fork.
+            // A narrow pane gives up the time first, which the menu has, too, then the
+            // chevron, the names, and the menu.
             if chevron { line(worded: false, chevron: false) }
             if several { line(worded: false, chevron: false, named: false) }
-            line(worded: false, chevron: false, named: !several, forks: false)
-            if several { line(worded: false, chevron: false, named: nil, forks: false) }
+            line(worded: false, chevron: false, named: !several, more: false)
+            if several { line(worded: false, chevron: false, named: nil, more: false) }
             // The name of its one file is longer than the row.
-            if file != nil { line(worded: false, chevron: false, named: nil, forks: false, called: false) }
+            if file != nil { line(worded: false, chevron: false, named: nil, more: false, called: false) }
         }
     }
 
@@ -634,8 +658,8 @@ private struct ChatAnswerFoot: View {
     /// `named`: with the repositories' names, with how many they are, or
     /// with neither.
     private func line(
-        worded: Bool, chevron: Bool, named: Bool? = true, forks: Bool = true, ran: ChatRan.Line? = nil,
-        short: Bool = false, called: Bool = true
+        worded: Bool, chevron: Bool, named: Bool? = true, more: Bool = true, ran: ChatRan.Line? = nil,
+        short: Bool = false, called: Bool = true, timed: Bool = false
     ) -> some View {
         HStack(spacing: 0) {
             if files > 0 {
@@ -647,23 +671,11 @@ private struct ChatAnswerFoot: View {
                 ChatCopyButton(words: words.copied, worded: worded, ink: ink)
                     .padding(.horizontal, worded ? 0 : -4)
                     .accessibilityIdentifier("chat-copy")
-                if forks, feed.forkable(words),
-                    let fork = feed.goOnWords(host: host, terminal: terminal, at: words.id, way: nil)
-                {
-                    Button {
-                        host.openAgent(words: fork)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.triangle.branch")
-                            if worded { Text("Fork") }
-                        }
-                        .chatFont(size: 13.5, weight: .medium).foregroundStyle(ink)
-                        .padding(.horizontal, worded ? 8 : 0)
-                        .frame(minWidth: worded ? 44 : 36, minHeight: 44).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Fork from Here")
-                    .accessibilityIdentifier("chat-fork-here")
+                if more { self.more(words, ink: ink) }
+                if timed, let said {
+                    Text(verbatim: said).chatFont(size: ChatType.small, digits: true).foregroundStyle(Ink.tertiary)
+                        .padding(.leading, 6)
+                        .accessibilityIdentifier("chat-said-at")
                 }
             }
         }
@@ -672,6 +684,32 @@ private struct ChatAnswerFoot: View {
         .padding(.leading, files > 0 || ran != nil ? 0 : worded ? -8 : -10)
         .frame(height: 32)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    /// What else can be done with an answer, under when it was said.
+    @ViewBuilder private func more(_ answer: ChatItem, ink: Color) -> some View {
+        let fork = feed.forkable(answer) ? feed.goOnWords(host: host, terminal: terminal, at: answer.id, way: nil) : nil
+        let replies = terminal.chatTakesWords
+        if fork != nil || replies || said != nil {
+            Menu {
+                ChatSaidOver(said: said, empty: fork == nil && !replies) {
+                    if replies {
+                        Button("Reply", systemImage: "arrowshape.turn.up.left") { feed.reply(to: answer) }
+                            .accessibilityIdentifier("chat-reply")
+                    }
+                    if let fork {
+                        Button("Fork from Here", systemImage: "arrow.triangle.branch") { host.openAgent(words: fork) }
+                            .accessibilityIdentifier("chat-fork-here")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis").chatFont(size: 13.5, weight: .medium).foregroundStyle(ink)
+                    .frame(minWidth: 36, minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("More")
+            .accessibilityIdentifier("chat-answer-more")
+        }
     }
 
     private func changes(chevron: Bool, named: Bool?, file: String?) -> some View {
@@ -712,6 +750,11 @@ struct ChatBubble: View {
     let item: ChatItem
     let terminal: Terminal
     let feed: ChatFeed
+    /// All of a long one is shown, and all of what it quotes.
+    let open: Bool
+    let quotes: Bool
+    /// Turns the one, "whole-", or the other, "quotes-".
+    let toggle: (String) -> Void
     /// "Repeat This…": a scheduled task with its words (0.30), where the
     /// computer can add a task's message to this conversation.
     var repeatThis: (() -> Void)? = nil
@@ -722,19 +765,21 @@ struct ChatBubble: View {
         width > 0 ? min(width * 0.84, width - 2 * Measure.edge - 40) : nil
     }
     private var widest: CGFloat? { Self.widest(in: width) }
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
-    /// The words, on a plane of their own.
-    private var said: some View {
-        Text(verbatim: item.text).chatFont(size: ChatType.text).lineSpacing(ChatType.leading)
-            .modifier(ChatMarkable(path: [0], words: item.text, begins: false))
-            .accessibilityLabel(Text("You said, \(item.text)"))
+    /// Its words, on a plane of their own.
+    private func said(_ words: String) -> some View {
+        let room = min(widest ?? 300, measure - 2 * Measure.edge) - 28
+        return ChatOwnWords(words: words, room: room, open: open) { toggle("whole-") }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(Plane.field, in: .rect(cornerRadius: 18))
             .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
             .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
-                if feed.editable(item) {
-                    Button("Edit from Here", systemImage: "pencil") { feed.askToGoBack(to: item) }
+                ChatSaidOver(said: ChatTime.said(feed.said(item), ahead: feed.hello?.ahead ?? 0)) {
+                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+                    if feed.editable(item) {
+                        Button("Edit from Here", systemImage: "pencil") { feed.askToGoBack(to: item) }
+                    }
                 }
                 if let repeatThis {
                     Divider()
@@ -775,7 +820,11 @@ struct ChatBubble: View {
                 ChatFileChip(name: name)
                     .frame(maxWidth: widest, alignment: .trailing)
             }
-            if !item.text.isEmpty { said } else if backed { back }
+            let quoted = item.quoted
+            if let quoted {
+                ChatQuoted(quotes: quoted.quotes, open: quotes, widest: widest) { toggle("quotes-") }
+            }
+            if !item.text.isEmpty { said(quoted?.words ?? item.text) } else if backed { back }
             if let waits {
                 // It waits to be written (0.29): why, not a spinner for ever;
                 // it goes by itself once its agent is in front again.

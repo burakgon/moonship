@@ -73,7 +73,7 @@ private func json(_ block: MarkdownBlock) -> [String: Any] {
     switch block {
     case .paragraph(let spans): ["kind": "paragraph", "spans": json(spans)]
     case .heading(let level, let spans): ["kind": "heading", "level": level, "spans": json(spans)]
-    case .code(let lang, let text, let open): ["kind": "code", "lang": lang, "text": text, "open": open]
+    case .code(let lang, let text, let open, _): ["kind": "code", "lang": lang, "text": text, "open": open]
     case .formula(let text, _): ["kind": "formula", "text": text]
     case .quote(let blocks): ["kind": "quote", "blocks": blocks.map(json)]
     case .list(let ordered, let start, let items):

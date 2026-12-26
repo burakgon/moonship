@@ -533,7 +533,7 @@ enum TaskTime {
 
     /// The app's language, which may be another than the phone's: its
     /// bundle's, or a table's own (tr.lproj).
-    private static func language(_ bundle: Bundle) -> Locale {
+    static func language(_ bundle: Bundle) -> Locale {
         let turkish = bundle.preferredLocalizations.first == "tr" || bundle.bundlePath.hasSuffix("/tr.lproj")
         return Locale(identifier: turkish ? "tr" : "en")
     }

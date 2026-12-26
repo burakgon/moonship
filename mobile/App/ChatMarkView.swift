@@ -13,6 +13,9 @@ final class ChatMarkView: UIView, UITextInput, UIGestureRecognizerDelegate, UITe
 {
     /// Something begins to be marked, or nothing is marked any more.
     var turned: (_ stands: Bool) -> Void = { _ in }
+    /// Puts words into the field as a quote, by the row they begin in; none
+    /// where nothing can be written.
+    var quotes: () -> ((_ words: String, _ row: String) -> Void)? = { nil }
     private let marks: ChatMarks
     private unowned let list: ChatCollectionView
     private var reading: Task<Void, Never>?
@@ -272,7 +275,15 @@ final class ChatMarkView: UIView, UITextInput, UIGestureRecognizerDelegate, UITe
         _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
         let share = UIAction(title: String(localized: "Share…")) { [weak self] _ in self?.share() }
-        return UIMenu(children: suggestedActions + [share])
+        let quote = quotes().map { quote in
+            UIAction(title: String(localized: "Quote")) { [weak self] _ in
+                guard let self, let from = marks.range?.first.key.row else { return }
+                let words = marks.copied
+                clear()
+                quote(words, from)
+            }
+        }
+        return UIMenu(children: (quote.map { [$0] } ?? []) + suggestedActions + [share])
     }
 
     func editMenuInteraction(

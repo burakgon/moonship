@@ -339,6 +339,22 @@ extension ChatFeed {
         typed()
     }
 
+    /// Words of the conversation go with the next message, and the keyboard
+    /// comes for what is to be said of them.
+    func quote(_ words: String, own: Bool = false) {
+        guard writing.chat != nil, ChatAsk.words(words) != nil else { return }
+        let quote = ChatValue.object(["from": .string(own ? "You" : agentName), "text": .string(words)])
+        if !extras.quotes.contains(quote) { extras.quotes.append(quote) }
+        typed()
+        goesOn = true
+    }
+
+    /// An answer's first lines, quoted: what a reply to it begins with.
+    func reply(to answer: ChatItem) {
+        let lines = answer.text.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }
+        quote((lines.prefix(4) + (lines.count > 4 ? ["…"] : [])).joined(separator: "\n"))
+    }
+
     /// Words from elsewhere, after what stands in the field: a message of
     /// their own. False where they would not be kept.
     func add(_ words: String) -> Bool {
@@ -379,7 +395,7 @@ struct ChatBeside: View {
 
     /// Where a quote is from, else how it begins.
     static func name(_ quote: ChatValue) -> String {
-        if let from = quote["from"]?.string, !from.isEmpty { return ChatWords.local(from) }
+        if let from = quote["from"]?.string, !from.isEmpty { return ChatQuote.name(from) }
         return (quote["text"]?.string ?? "").split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
     }
 }
