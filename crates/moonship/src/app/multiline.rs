@@ -43,6 +43,20 @@ const ANSWER: Look = Look { most: 1 << 16, ..CHAT };
 /// one width, as much as a file of settings holds.
 const CODE: Look = Look { style: Style::Mono, line: 18., inset: (10., 8.), most: 1 << 18 };
 
+/// Where `words` are an item of a list: how long its sign is, with the space
+/// behind it and the box of one that is ticked off, and the next one's.
+fn item(words: &str) -> Option<(usize, String)> {
+    if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|sign| words.strip_prefix(sign)) {
+        let boxed = ["[ ] ", "[x] ", "[X] "].iter().any(|sign| rest.starts_with(sign));
+        let next = format!("{}{}", &words[..2], if boxed { "[ ] " } else { "" });
+        return Some((next.len(), next));
+    }
+    let digits = words.bytes().take_while(u8::is_ascii_digit).count();
+    let number: u32 = words[..digits].parse().ok().filter(|_| digits <= 4)?;
+    let dot = [". ", ") "].into_iter().find(|dot| words[digits..].starts_with(dot))?;
+    Some((digits + 2, format!("{}{dot}", number + 1)))
+}
+
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
 }
@@ -380,6 +394,28 @@ impl Editor {
         self.remember(before, at..end, &s);
         true
     }
+    /// The new line of a Return. In a chat a list goes on in it: under an
+    /// item stands the next one's sign, or its number, and a second Return
+    /// ends the list; and in a block of code it is set in as the one before.
+    fn new_line(&mut self) -> bool {
+        let (value, at) = (&self.field.value, self.field.cursor);
+        let from = value[..at].rfind('\n').map_or(0, |end| end + 1);
+        let line = &value[from..at];
+        let (set_in, words) = line.split_at(line.len() - line.trim_start_matches([' ', '\t']).len());
+        let in_code = value[..from].lines().filter(|line| line.trim_start().starts_with("```")).count() % 2 == 1;
+        let next = if in_code { Some((usize::MAX, String::new())) } else { item(words) };
+        let Some((sign, next)) = next.filter(|_| self.look == CHAT && self.field.selection().is_none()) else { return self.insert("\n") };
+        let ends = sign == words.len() && value[at..].chars().next().is_none_or(|c| c == '\n');
+        if !ends {
+            let next = format!("\n{set_in}{next}");
+            return self.insert(&next);
+        }
+        let before = self.field.clone();
+        self.field.value.replace_range(from..at, "");
+        self.field.set_cursor(from, false);
+        self.remember(before, from..at, "");
+        true
+    }
     /// Deletes what is selected, if anything is.
     fn delete_selection(&mut self) -> bool {
         let Some((start, end)) = self.field.selection() else { return false };
@@ -600,7 +636,7 @@ impl Editor {
         // A Return that is left to the field is a new line, the number pad's
         // Enter too, whose own character is none that is written.
         if matches!(key.code, 0x24 | 0x4c) && (shift || !primary && !ctrl) {
-            return self.insert("\n");
+            return self.new_line();
         }
         primary || ctrl || self.insert(&key.text)
     }
@@ -723,6 +759,36 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `~` is where the caret is.
+    #[test]
+    fn a_list_goes_on_in_the_next_line_of_a_chats_field_and_a_second_return_ends_it() {
+        for (before, after) in [
+            ("- one~", "- one\n- ~"),
+            ("- one\n- ~", "- one\n~"),
+            ("  * one~ two", "  * one\n  * ~ two"),
+            ("9. nine~", "9. nine\n10. ~"),
+            ("1) one~", "1) one\n2) ~"),
+            ("- [x] done~", "- [x] done\n- [ ] ~"),
+            ("- [ ] ~", "~"),
+            ("-one~", "-one\n~"),
+            ("2026. ~", "~"),
+            ("20261. a year~", "20261. a year\n~"),
+            ("```\n  - a~", "```\n  - a\n  ~"),
+            ("```\nx\n```\n- a~", "```\nx\n```\n- a\n- ~"),
+        ] {
+            let mut field = Editor::chat(before.replace('~', ""));
+            field.field.set_cursor(before.find('~').unwrap(), false);
+            assert!(field.new_line());
+            let mut there = field.field.value.clone();
+            there.insert(field.field.cursor, '~');
+            assert_eq!(there, after, "{before}");
+        }
+        // Any other field writes what was pressed.
+        let mut field = Editor::new("- one".into());
+        field.field.set_cursor(5, false);
+        assert!(field.new_line());
+        assert_eq!(field.field.value, "- one\n");
+    }
     #[test]
     fn clicks_take_a_word_or_a_line_and_the_pointer_held_goes_on_by_them() {
         let mut editor = Editor::new("one two\nthree four\nfive six".into());
