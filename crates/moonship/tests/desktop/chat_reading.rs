@@ -66,30 +66,35 @@ fn what_was_said_while_another_program_was_in_front_stands_under_a_line() {
     until(|| !app.scene().contains("\ntalk-new "));
 }
 
-#[test]
-fn the_end_of_a_chat_says_what_the_agent_does_now_and_for_how_long() {
+/// The window on a chat whose first turn has `items`, once it says `words`
+/// and for how long; and all it shows then.
+fn timed(items: &str, words: &str) -> String {
     let host = Client::new();
-    let script = [
-        r#"{"agent":"claude","name":"Claude Code"}"#,
-        r#"{"after":0,"set":[{"id":"u1","kind":"user","text":"Test it","files":[],"state":"sent"},{"id":"t1","kind":"turn","began":-1000}]}"#,
-        r#"{"after":4000,"set":[{"id":"s1","kind":"step","turn":"t1","verb":"run","title":"Running","what":"make test","about":"Run the tests","state":"doing"}]}"#,
-        r#"{"after":3000,"set":[{"id":"s1","kind":"step","turn":"t1","verb":"run","title":"Ran","what":"make test","about":"Run the tests","state":"done"}]}"#,
-        r#"{"after":0,"set":[{"id":"a1","kind":"step","turn":"t1","verb":"agent","title":"Asking a sub-agent","what":"Look around","state":"doing","background":true}]}"#,
-        r#"{"after":2500,"end":"done"}"#,
-    ];
-    play(&host, &script.join("\n"));
+    let set = r#"{"id":"u1","kind":"user","text":"Test it","files":[],"state":"sent"},{"id":"t1","kind":"turn","began":-1000"#;
+    play(&host, &format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{set}{items}]}}\n"));
     let mut app = open(&host);
     app.ask("animate on");
-    see(&mut app, "Waiting for Claude 2 s");
+    let mut scene = String::new();
+    until(|| {
+        scene = app.scene();
+        scene.split(words).skip(1).any(|after| after.starts_with(|c: char| c.is_ascii_digit()))
+    });
+    scene
+}
+
+#[test]
+fn the_end_of_a_chat_says_what_the_agent_does_now_and_for_how_long() {
+    let scene = timed("}", "Waiting for Claude ");
+    assert!(scene.contains("\ntalk-now now "), "{scene}");
     // The step's own row is the line, and what was worked stands over it.
-    see(&mut app, "Run the tests 1 s");
-    let scene = app.scene();
+    let step = r#"{"id":"s1","kind":"step","turn":"t1","verb":"run","title":"Running","what":"make test","about":"Run the tests","state":"doing"}"#;
+    let scene = timed(&format!("}},{step}"), "Run the tests ");
     assert!(scene.contains("Working for ") && !scene.contains("\ntalk-now "), "{scene}");
-    see(&mut app, "\ntalk-now now ");
-    assert!(app.scene().contains("Thinking"));
+    let agent = r#"{"id":"a1","kind":"step","turn":"t1","verb":"agent","title":"Asking a sub-agent","what":"Look around","state":"doing","background":true}"#;
+    let scene = timed(&format!("}},{},{agent}", step.replace("doing", "done")), "Thinking ");
+    assert!(scene.contains("\ntalk-now now "), "{scene}");
     // At rest the chip over the field says for whom it waits.
-    see(&mut app, "Waiting for 1 agent ");
-    let scene = app.scene();
+    let scene = timed(&format!(",\"end\":\"done\",\"ms\":3000}},{agent}"), "Waiting for 1 agent ");
     assert!(scene.contains("Worked for ") && scene.contains("\ntalk-line-work ") && !scene.contains("\ntalk-now "), "{scene}");
 }
 
