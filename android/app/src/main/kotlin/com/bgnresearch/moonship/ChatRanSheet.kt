@@ -353,7 +353,7 @@ private class StepHere(val step: ChatItem?, val goes: Boolean, val misses: Boole
 
 @Composable
 private fun stepHere(room: ChatRoom, id: String): StepHere {
-    val held = room.items.firstOrNull { it.id == id }
+    val held = room.items.firstOrNull { it.id == id }?.let(room::live)
     val goes = held?.state == "doing"
     val whole = room.ran.whole?.takeIf { it.id == id }
     return StepHere(if (goes) held else whole ?: held, goes, !goes && whole == null && (held == null || held.missing > 0))

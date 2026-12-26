@@ -392,7 +392,7 @@ internal fun CrewRow(room: ChatRoom, row: ChatRow.Crew) {
  * in sight as it comes. What can be stopped alone has its Stop beside it, while the conversation goes on. */
 @Composable
 internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Step) {
-    val item = row.item
+    val item = room.live(row.item)
     val depth = row.depth
     val json = item.json
     val verb = json.optString("verb")
@@ -572,7 +572,8 @@ private fun ThoughtSign(tint: Color, size: Dp) {
 /** What the agent thought: a quiet line with the brain and for how long, opening to its words. While it thinks it is the line that says what the agent does now: what the
  * thought is about. Its words are there for who opens it, and only then; they stay open as it ends. */
 @Composable
-internal fun ThoughtRow(room: ChatRoom, item: ChatItem, depth: Int) {
+internal fun ThoughtRow(room: ChatRoom, thought: ChatItem, depth: Int) {
+    val item = room.live(thought)
     val more = item.text.isNotBlank()
     val open = more && room.opened[item.id] == true
     val press = { room.opens(item.id, !open) }.takeIf { more }

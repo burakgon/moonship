@@ -86,9 +86,9 @@ internal class ChatPlaceTest {
 
     private fun atItsEnd(what: String) {
         val now = lines()
-        val edge = ui.onNodeWithTag("chat-list").fetchSemanticsNode().let { it.positionInRoot.y + it.size.height }
+        val from = ui.onNodeWithTag("chat-list").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
         assertEquals("$what: its newest line is in sight", last, now.keys.max())
-        assertTrue("$what: and stands at the end, $edge: $now", edge - now.getValue(last) in 0f..90 * ui.density.density)
+        assertEquals("$what: and stands at the end", 0f, from)
         assertTrue("$what: nothing leads to where it is", ui.onAllNodesWithTag("chat-end").fetchSemanticsNodes().isEmpty())
     }
 

@@ -309,7 +309,7 @@ class NewTabTest {
                         val node = nodes.item(i)
                         // Of what is counted, "name.one" and "name.other".
                         val name = if (tag == "string") node.attributes.getNamedItem("name").nodeValue
-                            else node.parentNode.attributes.getNamedItem("name").nodeValue + "." + (node.attributes.getNamedItem("quantity") ?: continue).nodeValue
+                            else (node.parentNode.attributes.getNamedItem("name") ?: continue).nodeValue + "." + (node.attributes.getNamedItem("quantity") ?: continue).nodeValue
                         found[name] = node.textContent.replace("\\'", "'").replace("\\\"", "\"")
                     }
                 }

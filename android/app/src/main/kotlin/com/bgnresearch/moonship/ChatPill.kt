@@ -95,7 +95,10 @@ internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolea
         val between = width - start - end
         val across = width - Measure.margin.roundToPx() * 2
         val controls = Measure.target.toPx()
-        val shape = pillShape(lines(across), lines(between), lines(between - mark), most, (controls - LIFT.toPx()) / line,
+        // What stands in one line needs no more of them where there is more room: it is not laid out again to find that out.
+        val besides = lines(between - mark)
+        val beside = if (besides <= 1) besides else lines(between)
+        val shape = pillShape(if (beside <= 1) beside else lines(across), beside, besides, most, (controls - LIFT.toPx()) / line,
             resting = !typing && text.isNotEmpty(), wide = width >= WIDE.toPx(),
             low = (top?.height ?: 0) + line + around - LIFT.toPx() + controls > constraints.maxHeight)
         // Its mode's word stands beside the mark where it takes nothing from the words: over an empty field, or in a row of its own.

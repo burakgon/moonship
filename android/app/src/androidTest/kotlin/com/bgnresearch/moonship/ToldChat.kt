@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.foundation.background
@@ -171,6 +172,9 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         say(numbered().put("state", now))
     }
 
+    /** More of the words of [id] came. */
+    fun grows(id: String, text: String) = say(numbered().put("grow", JSONObject().put("id", id).put("from", checkNotNull(room.line.item(id)).text.length).put("text", text)))
+
     /** The item [id] is there no more. */
     fun gone(id: String) {
         items.remove(id)
@@ -230,6 +234,11 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
                 answer.put("text", message.getString("text"))
             }
             "commands" -> answer.put("commands", JSONArray())
+            "picture" -> picture?.let { all ->
+                val from = request.getInt("from")
+                val part = all.copyOfRange(from, minOf(all.size, from + 192 * 1024))
+                answer.put("type", "image/png").put("bytes", all.size).put("from", from).put("data", Base64.encodeToString(part, Base64.NO_WRAP))
+            }
             "look", "new-agent" -> looks[request.optString("at", what)]?.let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }
             "mcp" -> {
                 val told = looks.getValue("mcp")
@@ -242,6 +251,9 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         }
         say(answer.put("ok", true))
     }
+
+    /** What each of its pictures is, once there are any: a PNG. */
+    var picture: ByteArray? = null
 
     /** What it tells whole only to whoever asks for it: an item too long for a line comes cut. */
     val wholes = HashMap<String, JSONObject>()

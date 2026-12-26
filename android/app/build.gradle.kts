@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -99,4 +101,25 @@ val appLicenses = tasks.register<AppLicenses>("appLicenses") {
 }
 androidComponents.onVariants { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(appLicenses, AppLicenses::assets)
+}
+
+/** A newer Android (tried on API 37) compiles, as it installs an app, what a profile in its package names. The plugin puts that only where the app itself has to bring it to Android, which
+ * then compiles by it in one of the next nights at a charger: after each update the app ran uncompiled until then. This is the same profile once more, where Android itself looks. */
+abstract class InstalledProfile : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val compiled: ConfigurableFileCollection
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction fun copyProfile() {
+        val to = assets.file("art-profile/baseline.prof").get().asFile.apply { parentFile.mkdirs() }
+        // It is made for Android 12 and later in the first of these, and for those before it in the second.
+        val packed = compiled.asFileTree.single { it.extension == "dm" && it.parentFile.name == "0" }
+        ZipFile(packed).use { zip -> zip.getInputStream(zip.getEntry("primary.prof")).use { from -> to.outputStream().use(from::copyTo) } }
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val name = variant.name.replaceFirstChar(Char::uppercase)
+    val profile = tasks.register<InstalledProfile>("embed${name}Profile") { compiled.from(tasks.matching { it.name == "compile${name}ArtProfile" }) }
+    variant.sources.assets?.addGeneratedSourceDirectory(profile, InstalledProfile::assets)
 }

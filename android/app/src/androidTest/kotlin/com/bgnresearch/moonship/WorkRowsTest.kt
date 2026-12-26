@@ -264,7 +264,9 @@ internal class WorkRowsTest {
         for (words in ui.brokenIn("window")) if ("SKIP_PERMISSIONS" !in words && acted.none { words.trim() in it }) wrong += "$at: “${words.take(40)}” ends a line in a word"
         for (node in ui.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
             val named = node.config.getOrNull(SemanticsProperties.TestTag) ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() ?: "?"
-            if (node.size.height < 39 * dp() || node.size.width < 39 * dp()) wrong += "$at: $named is ${node.size} and too small to be pressed"
+            // Each of its edges is on a whole dot of the screen.
+            val least = 39 * dp() - 2
+            if (node.size.height < least || node.size.width < least) wrong += "$at: $named is ${node.size} and too small to be pressed"
             val left = node.positionInRoot.x
             if (left < window.left - 1 || left + node.size.width > window.right + 1) wrong += "$at: $named from $left, ${node.size.width} wide, is not inside $window"
         }

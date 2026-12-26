@@ -70,7 +70,11 @@ internal data class ChatPiece(
 /** What is marked in a chat: from one place in its words to another, over all that was said between them. A place is a row's, by its key: rows that come in over it, or
  * under it, change nothing. */
 @Stable
-internal class ChatMarks(private val read: (ChatRow) -> List<ChatPiece> = { ChatPiece.of(it) }) {
+internal class ChatMarks(
+    /** A row with all that came of what it says until now. */
+    private val live: (ChatRow) -> ChatRow = { it },
+    private val read: (ChatRow) -> List<ChatPiece> = { ChatPiece.of(it) },
+) {
     /** A text of the chat: its row, and where in that it stands. */
     data class Key(val row: String, val path: List<Int>)
     /** Before the character of a text that has this number. */
@@ -90,11 +94,13 @@ internal class ChatMarks(private val read: (ChatRow) -> List<ChatPiece> = { Chat
     /** The rows of the chat now, the newest first, and the number of each by its key. */
     private var rows = emptyList<ChatRow>()
     private var numbers: Map<String, Int>? = null
-    /** The texts of the rows that were asked for, until those change. */
-    private val pieces = HashMap<String, List<ChatPiece>>()
+    /** The texts of the rows that were asked for, until those change, each with what they were read from. */
+    private val pieces = HashMap<String, Pair<ChatRow, List<ChatPiece>>>()
 
     private fun number(row: String): Int? = (numbers ?: rows.withIndex().associate { it.value.key to it.index }.also { numbers = it })[row]
-    private fun pieces(row: ChatRow) = pieces.getOrPut(row.key) { read(row) }
+    private fun pieces(row: ChatRow): List<ChatPiece> = live(row).let { now ->
+        pieces[row.key]?.takeIf { it.first == now }?.second ?: read(now).also { pieces[row.key] = now to it }
+    }
 
     /** The chat has these [rows] now. What is marked goes away with those it begins and ends in. */
     fun has(rows: List<ChatRow>) {

@@ -164,6 +164,9 @@ internal class ChatLeftOff(private val now: () -> Long = SystemClock::elapsedRea
         slept = false
     }
 
+    /** Whether it matters here that one of these has more words now. */
+    fun waits(ids: Set<String>) = back || after?.id in ids
+
     /** The person wrote or answered here: they have read what is there. */
     fun reads() { after = null }
 

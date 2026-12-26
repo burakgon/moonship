@@ -109,7 +109,7 @@ internal class ChatTurns(private val line: ChatLine, private val scope: Coroutin
             return
         }
         if (!line.ready) return
-        val turn = line.items.lastOrNull { it.kind == "turn" && opens(it.id) && rests[it.id] != Rest.Failed && line.lacks(it) }?.id ?: return
+        val turn = opened.keys.filter(::opens).mapNotNull(line::item).filter { it.kind == "turn" && rests[it.id] != Rest.Failed && line.lacks(it) }.maxByOrNull { it.at }?.id ?: return
         asks = turn
         slow = false
         scope.launch {

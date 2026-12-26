@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,7 +72,8 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     val pickers = chatPickers(room)
     // Words begun now are for the card that stands: its no, or the answer of one's own. Ones begun before it are not, and the field says so to
     // whoever hears it.
-    val card = room.asks.taking?.takeUnless { it.away }?.takeIf { if (writing.field.text.isEmpty()) writing.clear else says.instead }
+    val none by remember(writing) { derivedStateOf { writing.field.text.isEmpty() } }
+    val card = room.asks.taking?.takeUnless { it.away }?.takeIf { if (none) writing.clear else says.instead }
     val hints = when (card?.no) {
         true -> listOf(t(R.string.foot_instead))
         false -> listOf(t(R.string.card_own), t(R.string.card_own_short))
@@ -83,7 +85,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
             files = { ChatEnclosed(room) },
             add = { AddMenu(room, pickers) },
             who = { WhoAnswers(room, opens = opens) },
-            act = { RoundAct(says.act(over), !writing.empty && room.writes && !room.ended, writing.waits) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } }) {
+            act = { RoundAct(says.act(over), !says.empty && room.writes && !room.ended, writing.waits) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } }) {
             ChatField(room, hints, focus, does, says, focused)
         }
     }

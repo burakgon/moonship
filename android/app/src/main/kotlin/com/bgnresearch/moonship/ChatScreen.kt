@@ -77,15 +77,15 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val shows = prefs.chatSteps
     val stand = room.stand
     val turns = room.turns
+    val laid = remember(room) { ChatRows() }
     val now = room.state?.now?.let { it.item.orEmpty() }
     val asks = room.state?.phase == "asking"
     val leftOff = room.leftOff.after
     val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows, turns.left, turns.rests, now, asks, leftOff) {
         fun rows(): List<ChatRow> {
             val items = begun(room.items, room.more, room.floor)
-            val rows = chatRows(items, room.opened, working, shows, room.floor.takeIf { room.more }, turns.left, turns.rests, now, asks)
-            val new = leftOff?.over(rows, items) ?: return rows.asReversed()
-            return (rows.subList(0, new) + ChatRow.New + rows.subList(new, rows.size)).asReversed()
+            val rows = laid.of(items, room.opened.toMap(), working, shows, room.floor.takeIf { room.more }, turns.left, turns.rests, now, asks)
+            return laid.shown(rows, leftOff?.over(rows, items))
         }
         val rows = rows()
         // A turn folds as it ends. Where somebody reads in it, it stays open until they fold it.
@@ -127,7 +127,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             room.leftOff.leaves(room.items, sleeps = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
         }
     }
-    val marks = remember(room) { ChatMarks() }
+    val marks = remember(room) { ChatMarks(live = { if (it is ChatRow.Words && it.item.grows) it.copy(item = room.live(it.item)) else it }) }
     SideEffect { marks.has(rows) }
     val agent = room.agentName()
     val marking = rememberMarking(marks, list, quotes = if (!room.writes || room.over) null else ({
@@ -135,7 +135,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         room.writing.quote(if (said == null) agent else (said.item.json.opt("by") as? String)?.takeIf { it.isNotEmpty() && it != "Terminal" } ?: YOU, marks.copied)
         marks.clear()
     })) { host.notice = it }
-    val names by rememberUpdatedState(remember(rows) { rows.mapTo(HashSet()) { it.key } })
+    val all by rememberUpdatedState(rows to ahead)
     LaunchedEffect(list) {
         // Folded or turned meanwhile, the screen has the row in other lines: as much of it as before lies under the edge.
         val first = snapshotFlow { list.layoutInfo }.first { it.viewportSize.width > 0 }
@@ -148,12 +148,11 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 if (from == 0 && !marks.stands) list.firstVisibleItemScrollOffset else null, list.layoutInfo.viewportSize.width)
         }.collect { (sight, end, wide) ->
             if (marks.stands) stand.follows = false
-            stand.sees(sight, end, slack, wide) { it in names }
+            stand.sees(sight, end, slack, wide) { key -> all.first.any { it.key == key } }
         }
     }
     // The files that the answers in sight name, and those as far again from it, are asked for while somebody looks.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val all by rememberUpdatedState(rows to ahead)
     LaunchedEffect(room, list, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
@@ -169,7 +168,13 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
     }
     // Under a finger that holds a message nothing moves but what that makes room.
-    LaunchedEffect(room.revision, waits.size) { if (stand.follows && !held && (rows.isNotEmpty() || waits.isNotEmpty())) list.scrollToItem(0) }
+    fun toEnd() { if (stand.follows && hand.load == null && !list.isScrollInProgress) list.requestScrollToItem(0) }
+    // Before the rows that came are laid out, so that this is done once; what only grows stays at the end by itself, where the list stands there.
+    DisposableEffect(rows, waits.size, last != null) {
+        toEnd()
+        onDispose {}
+    }
+    LaunchedEffect(list) { snapshotFlow { room.revision }.collect { if (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0) toEnd() } }
     // What came while a finger lay on the list, or held a message, is gone to once that is lifted.
     LaunchedEffect(list) {
         snapshotFlow { stand.follows && hand.load == null && !list.isScrollInProgress && list.firstVisibleItemIndex > 0 }.collect { if (it) launch { list.scrollToItem(0) } }
@@ -502,7 +507,7 @@ private fun Sent(room: ChatRoom, item: ChatItem, words: String, tint: Color, why
 /** What the agent said. A sub-agent's words stand where its work does. */
 @Composable
 private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSpot?, link: (String) -> Unit) {
-    val item = row.item
+    val item = room.live(row.item)
     val named = room.linked.of(item.id, LocalCodeFiles.current)
     val blocks = remember(item.text, item.open, named) { LinkedFile.linking(readCached(item.text, item.open), named) }
     // What is still written grows at its end. Where something in it is drawn, that holds its own place.
@@ -515,11 +520,11 @@ private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSp
     }
 }
 
-private val read = object : android.util.LruCache<Pair<String, Boolean>, List<MdBlock>>(400) {}
+private val read = object : android.util.LruCache<String, List<MdBlock>>(400) {}
 
-/** What a text item reads as, kept for the items that scroll back into view. */
+/** What a text item reads as, kept for the items that scroll back into view. One that is still written is another with each word. */
 internal fun readCached(text: String, open: Boolean): List<MdBlock> =
-    read.get(text to open) ?: ChatMarkdown.read(text, open).also { read.put(text to open, it) }
+    if (open) ChatMarkdown.read(text, true) else read.get(text) ?: ChatMarkdown.read(text).also { read.put(text, it) }
 
 /** Under an answer: what its turn changed and what ran in it, its copy and what else can be done with it, and under the newest when it was said, last and quiet. The
  * newest one's copy has its word where the whole row has room for that; those of the answers before it are their signs alone. What ran says it in fewer words before any of

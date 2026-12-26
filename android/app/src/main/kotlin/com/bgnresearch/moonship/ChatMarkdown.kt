@@ -1,10 +1,12 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.runtime.Immutable
 import kotlin.LazyThreadSafetyMode.NONE
 
 /** The Markdown of a chat, read as every Moonship client reads it: the rules
  * are those of `crates/moonship/tests/markdown/cases.json`, whose cases the
  * tests run. Nothing here is drawn; [ChatText] draws what this gives. */
+@Immutable
 internal data class MdSpan(
     val text: String,
     val bold: Boolean = false,
@@ -21,6 +23,8 @@ internal data class MdSpan(
         link == other.link && formula == null && other.formula == null
 }
 
+/** One that says what it said is not drawn again, though the answer it is of was read anew. */
+@Immutable
 internal sealed interface MdBlock {
     data class Paragraph(val spans: List<MdSpan>) : MdBlock
     data class Heading(val level: Int, val spans: List<MdSpan>) : MdBlock

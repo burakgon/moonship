@@ -82,9 +82,9 @@ class ChatPanelsTest {
 
     /** One that is folded away with its turn, or with others that went well, has what holds it opened. */
     @Test fun whatIsShownInTheChatOpensWhatHoldsIt() = chat { phone ->
-        fun step(id: String, state: String = "done") = JSONObject().put("id", id).put("kind", "step").put("turn", "t").put("verb", "agent").put("state", state).put("title", "Asking a sub-agent")
+        fun step(id: String, state: String = "done", verb: String = "tool") = JSONObject().put("id", id).put("kind", "step").put("turn", "t").put("verb", verb).put("state", state).put("title", "Asking")
         program.set(JSONObject().put("id", "t").put("kind", "turn").put("began", 1))
-        for (step in listOf(step("a"), step("b"), step("c", "doing"))) program.set(step)
+        for (step in listOf(step("a"), step("b"), step("c", "doing", "agent"))) program.set(step)
         soon()
         val own = { id: String -> setOf(id, stripKey(id)) }
         fun open(id: String, shows: String) = phone.line.items.let { items -> toSee(items.first { it.id == id }, items, emptyMap(), shows) }
@@ -96,6 +96,9 @@ class ChatPanelsTest {
         assertEquals("what works on stands under its folded turn", own("c"), open("c", Shows.HIDE))
         assertEquals(own("b") + "t" + "runa", open("b", Shows.HIDE))
         assertEquals(own("b") + "t", open("b", Shows.EVERYTHING))
+        for (id in listOf("d", "e")) program.set(step(id, "doing", "agent"))
+        soon()
+        assertEquals("three that were begun together stand in one line", own("d") + "crew:c", open("d", Shows.HIDE))
     }
 
     private val told = JSONObject("""{"agents":[

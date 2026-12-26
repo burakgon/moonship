@@ -21,11 +21,14 @@ class ChatItem internal constructor(val json: JSONObject, val text: String, val 
     val turn: String? = (json.opt("turn") as? String)?.ifEmpty { null }
     /** The step of a sub-agent this belongs to. */
     val within: String? = (json.opt("in") as? String)?.ifEmpty { null }
-    val state: String get() = json.optString("state")
-    val open: Boolean get() = json.optBoolean("open")
+    // Asked for with every line that comes, of all that is held.
+    val state: String = json.optString("state")
+    val open: Boolean = json.optBoolean("open")
     val title: String get() = json.optString("title")
     /** Whether it is not over: a question waits for its answer, a message for its turn, or a step goes on. What stands over the composer tells of these. */
     val unsettled: Boolean get() = kind == "ask" && state == "open" || kind == "user" && state == "waiting" || kind == "step" && state == "doing"
+    /** Whether more of it may come: words that are written, a thought, or a step at work. */
+    val grows: Boolean get() = open && (kind == "text" || kind == "thought") || kind == "step" && state == "doing"
 
     internal fun grown(text: String = this.text, out: String = this.out) = ChatItem(json, text, out)
 
@@ -211,6 +214,8 @@ class ChatChange internal constructor(
     val ready: Boolean,
     /** A `draft` line came (0.29). */
     val draft: Boolean = false,
+    /** Nothing came but more words, or more of an output, of [items] that were held: they are as they were otherwise, and so is all else. */
+    val grew: Boolean = false,
 )
 
 /** An answer the program refused, in words a person can read, and what helps there ([Unable.offer]). */
@@ -517,9 +522,11 @@ class ChatLine(
             take(json, change)
             if (pipe == null) break
         }
+        if (later.isNotEmpty()) change.told = true
         change.items.addAll(later)
         later.clear()
-        if (change.any) onChange(ChatChange(change.reset, change.items, change.gone, change.state, change.ready, change.draft))
+        if (change.any) onChange(ChatChange(change.reset, change.items, change.gone, change.state, change.ready, change.draft,
+            grew = !change.told && !change.reset && !change.state && !change.ready && !change.draft && change.gone.isEmpty()))
     }
 
     private class Batch {
@@ -529,6 +536,8 @@ class ChatLine(
         var state = false
         var ready = false
         var draft = false
+        /** An item was told whole. */
+        var told = false
         val any get() = reset || items.isNotEmpty() || gone.isNotEmpty() || state || ready || draft
     }
 
@@ -592,6 +601,7 @@ class ChatLine(
                 val made = try { ChatItem.of(item) } catch (_: LinkException) { continue }
                 if (passes(made)) continue
                 put(made)
+                change.told = true
                 change.items.add(made.id)
                 change.gone.remove(made.id)
             }
@@ -648,7 +658,8 @@ class ChatLine(
         }
         val grown = if (isOut) item.grown(out = held + piece) else item.grown(text = held + piece)
         byId[id] = grown
-        val at = order.indexOf(item)
+        // It is one of the last, nearly always.
+        val at = order.lastIndexOf(item)
         if (at >= 0) order[at] = grown else insert(grown)
         change.items.add(id)
     }

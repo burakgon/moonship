@@ -1,0 +1,8 @@
+# What Android compiles as it installs the app, so that an update is quick from its first minute on. The libraries bring lists of their own, which name little of what a chat draws.
+Lcom/bgnresearch/moonship/**;
+HSPLcom/bgnresearch/moonship/**->**(**)**
+Landroidx/compose/**;
+HSPLandroidx/compose/**->**(**)**
+HSPLandroidx/collection/**->**(**)**
+HSPLkotlin/**->**(**)**
+HSPLkotlinx/coroutines/**->**(**)**

@@ -4,16 +4,22 @@ import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatPipe
 import com.bgnresearch.moonship.kit.Status
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /** The rows a conversation makes, from lines as the computer says them. */
 class ChatRowsTest {
+    private lateinit var line: ChatLine
+
     private fun items(set: String): List<ChatItem> {
-        val line = ChatLine(1, "test", "Ada")
+        line = ChatLine(1, "test", "Ada")
         line.connect { _, receive, _ ->
             object : ChatPipe {
                 override fun write(bytes: ByteArray) = true
@@ -23,6 +29,60 @@ class ChatRowsTest {
         val hello = """{"hello":1,"version":"0.18.0","chat":"9f","epoch":"k","agent":"claude","name":"Claude Code","folder":"/orbit"}"""
         said((hello + "\n" + """{"n":1,"first":true,"more":false,"set":[$set],"state":{"phase":"quiet"}}""" + "\n").toByteArray())
         return line.items
+    }
+
+    /** As a conversation goes on its rows are those that all of it makes, whatever comes, in whichever turn; and nothing is laid out again of a turn that is over. */
+    @Test fun whatComesIsLaidOutAsAllOfItWouldBe() {
+        items("")
+        val chance = Random(49)
+        val laid = ChatRows()
+        val told = LinkedHashMap<String, JSONObject>()
+        val opened = HashMap<String, Boolean>()
+        val turns = ArrayList<String>()
+        var line = 1
+        var at = 0
+        fun any(kind: String) = told.values.filter { it.getString("kind") == kind }.randomOrNull(chance)
+        fun tell(item: JSONObject) {
+            told[item.getString("id")] = item
+            said("""{"n":${++line},"set":[$item]}""".plus("\n").toByteArray())
+        }
+        fun new(kind: String, turn: String?, place: Double = (++at).toDouble()) = JSONObject().put("id", "$kind${++line}").put("kind", kind).put("at", place).putOpt("turn", turn)
+        repeat(2_500) {
+            // In the last turn mostly, or late in an older one.
+            val turn = if (chance.nextInt(12) == 0) turns.randomOrNull(chance) else turns.lastOrNull()
+            val late = told[turn]?.takeIf { chance.nextInt(8) == 0 }?.let { it.getDouble("at") + .5 }
+            when (chance.nextInt(16)) {
+                0 -> tell(new("user", null).put("text", "Go on").put("state", listOf("sent", "waiting").random(chance)))
+                1 -> if (chance.nextInt(4) == 0) tell(new("turn", null).put("began", 1_000).also { turns += it.getString("id") })
+                2 -> turn?.let { tell(JSONObject(told.getValue(it).toString()).put("ms", 5_000).put("end", listOf("done", "failed", "stopped").random(chance))) }
+                3, 4, 5 -> tell(new("step", turn, late ?: (++at).toDouble()).put("verb", listOf("run", "agent").random(chance)).put("title", "Ran").put("state", listOf("doing", "done", "failed").random(chance)))
+                6 -> any("step")?.let { of -> tell(new("step", of.optString("turn").ifEmpty { null }).put("verb", "read").put("title", "Read").put("state", "done").put("in", of.getString("id"))) }
+                7 -> any("step")?.let { tell(JSONObject(it.toString()).put("state", listOf("done", "failed").random(chance))) }
+                8, 9 -> tell(new("text", turn).put("text", "Words $line").put("open", chance.nextBoolean()))
+                10 -> tell(new("thought", turn).put("text", "Thought").put("open", chance.nextBoolean()).put("ms", chance.nextInt(9_000)))
+                11 -> tell(new("note", turn).put("text", "Note").put("tone", "warn"))
+                12 -> tell(new("ask", turn).put("title", "Ask").put("state", listOf("open", "answered").random(chance)).putOpt("step", any("step")?.getString("id")))
+                13 -> told.keys.randomOrNull(chance)?.let { opened[listOf(it, "run$it", crewKey(it)).random(chance)] = chance.nextBoolean() }
+                14 -> told.keys.randomOrNull(chance)?.takeIf { it !in turns }?.let { gone -> told.remove(gone); said("""{"n":${++line},"gone":["$gone"]}""".plus("\n").toByteArray()) }
+                else -> tell(new("plan", turn).put("steps", JSONArray(listOf(JSONObject().put("text", "One")))))
+            }
+            val all = this.line.items.toList()
+            val (works, asks) = chance.nextBoolean() to chance.nextBoolean()
+            val now = listOf(null, "", any("thought")?.getString("id")).random(chance)
+            val shows = if (it % 500 < 400) Shows.EVERYTHING else Shows.HIDE
+            val floor = all.getOrNull(all.size / 3)?.at.takeIf { _ -> it % 700 > 600 }
+            val rows = laid.of(all, opened.toMap(), works, shows, floor, now = now, asks = asks)
+            assertEquals("after $it", chatRows(all, opened, works, shows, floor, now = now, asks = asks), rows)
+            assertSame(rows, laid.of(all, opened.toMap(), works, shows, floor, now = now, asks = asks))
+        }
+        // What was over before the last turn began is the same as ever.
+        val before = laid.of(this.line.items.toList(), opened.toMap(), true).also { turns += "last" }
+        tell(JSONObject().put("id", "last").put("kind", "turn").put("at", ++at).put("began", 1_000))
+        val after = laid.of(this.line.items.toList(), opened.toMap(), true)
+        tell(new("step", "last").put("verb", "run").put("title", "Ran").put("state", "doing"))
+        val more = laid.of(this.line.items.toList(), opened.toMap(), true)
+        assertTrue(before.size > 100 && more.size > after.size)
+        after.forEachIndexed { row, was -> assertSame(was, more[row]) }
     }
 
     private fun rows(set: String, opened: Map<String, Boolean> = emptyMap(), working: Boolean = false): List<String> =

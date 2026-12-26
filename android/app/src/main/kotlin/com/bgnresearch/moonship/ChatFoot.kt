@@ -124,12 +124,24 @@ internal sealed interface FootCard {
 private val ChatRoom.card: FootCard?
     get() = asks.card?.let { FootCard.Asks(it, asks.turn) } ?: hindrance?.let(FootCard::Stopped)
 
+/** What becomes of what is written in [room] now. */
+private fun saying(room: ChatRoom): Saying {
+    val writing = room.writing
+    val chat = room.state
+    val asks = room.asking != null
+    val can = chat?.can.orEmpty()
+    return Saying(
+        // The agent asks also after its turn, and before its first (trust in a folder): then nothing runs that could be stopped or waited for.
+        working = chat?.working == true && (!asks || chat.began != null), asks = asks, steers = "steer" in can, queues = can.isEmpty() || "queue" in can,
+        stops = room.host.online && room.connected && "stop" in can, empty = writing.empty, instead = room.instead != null,
+        runs = writing.alone && room.ours(writing.draft) != null, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null)
+}
+
 /** What stands under a conversation: what the agent does as a list and what works by itself, where there is any of it; or in its place what is more pressing, one thing at a
  * time; and under that the one row with the field. That row is never taken apart, whatever comes over it: words being written keep their field and their keyboard. */
 @Composable
 internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val writing = room.writing
-    val chat = room.state
     val there = room.host.online
     val up = keyboardUp()
     val focuses = LocalFocusManager.current
@@ -137,14 +149,9 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     var focused by remember { mutableStateOf(false) }
     // The keyboard is up for this field, and for no other.
     val typing = focused && up
-    val card = room.card
-    val asks = room.asking != null
-    val can = chat?.can.orEmpty()
-    val saying = Saying(
-        // The agent asks also after its turn, and before its first (trust in a folder): then nothing runs that could be stopped or waited for.
-        working = chat?.working == true && (!asks || chat.began != null), asks = asks, steers = "steer" in can, queues = can.isEmpty() || "queue" in can,
-        stops = there && room.connected && "stop" in can, empty = writing.empty, instead = room.instead != null,
-        runs = writing.alone && room.ours(writing.draft) != null, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null)
+    // Neither a letter that is typed nor a step that is told makes the foot anew, but what becomes of the words by it.
+    val card by remember(room) { derivedStateOf { room.card } }
+    val saying by remember(room) { derivedStateOf { saying(room) } }
     val found = if (focused) suggestions(room, session) else null
     val ended = stood(room.ended)
     val tight = crowded()
@@ -160,7 +167,8 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         if (next.part == null) page = next else state.fleet.about(session, room, next.part)
     }
     val keys = remember(room) { CardKeys() }
-    val does = ChatDoes(state, room, saying, keys, found?.takeIf { over == Over.Suggestions }, opens)
+    val offers = found?.takeIf { over == Over.Suggestions }
+    val does = remember(state, room, saying, keys, offers, opens) { ChatDoes(state, room, saying, keys, offers, opens) }
     // A card that comes while nothing is written has the room of the keyboard. Words being written keep it, and the card waits under its title.
     LaunchedEffect(card?.key) { if (card is FootCard.Asks && typing && writing.empty) focuses.clearFocus() }
     Column(Modifier.fillMaxWidth().layout { measurable, constraints ->
@@ -177,7 +185,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         when (over) {
             Over.Net -> FootNet(state, session, room, ended, line)
             Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
-            Over.Card -> if (card != null) {
+            Over.Card -> card?.let { card ->
                 // For the room of the field, or a question by its arrow.
                 val folds = typing || card is FootCard.Asks && room.asks.folds(card.ask)
                 CardSlot(room, card, folds, keys, if (folds) line else slot.then(margins)) {
