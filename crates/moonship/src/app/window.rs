@@ -621,6 +621,7 @@ fn open(
         usage_popover: None,
         awake_card: None,
         desk: Default::default(),
+        plugin_panels: Default::default(),
         tidying: Default::default(),
         sleeping: Default::default(),
         carry: Default::default(),
@@ -1360,6 +1361,8 @@ pub(super) struct Viewer {
     awake_card: Option<awake_card::Awaking>,
     /// A project's actions and Open In: what they found and asked.
     desk: actions::Desk,
+    /// The rows of the Plugins' panels of the project in front.
+    plugin_panels: plugin_runs::Panels,
     /// What is done to keep the list tidy, and the bell's list.
     tidying: tidying::Tidying,
     /// Agents that were put to sleep or woken here, and the bars of those
@@ -2395,6 +2398,7 @@ impl Viewer {
                 self.tend_empty(view);
                 self.sync_explorer(view);
                 self.tend_actions(view);
+                self.tend_plugin_panels(view);
                 self.search_follows(view);
             }
             // Taken before a computer that does not answer keeps the rest.
@@ -4113,6 +4117,13 @@ impl Viewer {
         {
             self.explorer.describe(panel, self.glyphs.scale, &mut rows);
         }
+        if self.bar.as_ref().is_some_and(|bar| bar.panel == sidebar::Panel::Plugins && bar.panel_area().is_some()) {
+            for (name, told) in &self.plugin_panels.shown {
+                for row in told {
+                    rows.push_str(&format!("plugin-row {name}\t{}\t{}\t{:?}\t{}\n", row.label, row.value, row.tone, row.detail));
+                }
+            }
+        }
         if let Some(host) = self.connection.host() {
             let state = host.state();
             let waits = |live: &pane::Live| live.accepting().is_none() && !live.over();
@@ -4675,7 +4686,9 @@ impl Viewer {
     fn draw_panel(&self, view: View, behind: Option<u64>, marks: &mut Vec<Mark<'_>>) {
         let Some(bar) = &self.bar else { return };
         let Some(panel) = bar.panel_area() else { return };
-        if bar.panel == sidebar::Panel::Files {
+        if bar.panel == sidebar::Panel::Plugins {
+            self.draw_plugin_panels(panel, marks);
+        } else if bar.panel == sidebar::Panel::Files {
             let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
             let selected = file.filter(|f| f.attached).and_then(|f| self.explorer.path_of(&f.folder, f.path()?));
             self.explorer.draw(view, panel, selected.as_deref(), self.glyphs.scale, &self.theme, marks);

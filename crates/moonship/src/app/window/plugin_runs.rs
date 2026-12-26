@@ -16,7 +16,106 @@ pub(super) struct PluginAct {
     pub agent: Option<String>,
 }
 
+/// The project a panel's rows were asked for: its computer, its root, and
+/// the edition of that computer's list, which a value kept changes.
+type Asked = (String, String, u64);
+
+/// The rows of the Plugins' panels of the project in front, as its computer
+/// last told them.
+#[derive(Default)]
+pub(super) struct Panels {
+    asked: Option<Asked>,
+    pub(super) shown: Vec<(String, Vec<crate::plugins::panel::Row>)>,
+    answer: Option<mpsc::Receiver<(Asked, Vec<(String, Vec<crate::plugins::panel::Row>)>)>>,
+}
+
 impl Viewer {
+    /// On each wake, while the Plugins' panel shows: its rows asked for
+    /// again once the project in front or its computer's list changed, and
+    /// taken in once told.
+    pub(super) fn tend_plugin_panels(&mut self, view: View) {
+        if let Some(answer) = &self.plugin_panels.answer {
+            match answer.try_recv() {
+                Ok((asked, shown)) => {
+                    if self.plugin_panels.asked.as_ref() == Some(&asked) {
+                        self.plugin_panels.shown = shown;
+                        view.request_frame();
+                    }
+                    self.plugin_panels.answer = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => self.plugin_panels.answer = None,
+            }
+        }
+        let Some(bar) = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Plugins && bar.panel_area().is_some()) else { return };
+        let Some(ws) = bar.workspace_in_front() else { return };
+        let asked = (self.connection.name().to_owned(), ws.root.clone(), bar.projects.generation);
+        if self.plugin_panels.asked.as_ref() == Some(&asked) {
+            return;
+        }
+        let panels: Vec<(String, String, String)> = bar.projects.plugins.iter().flatten().filter(|plugin| plugin.on).filter_map(|plugin| Some((plugin.id.clone(), plugin.panel.clone()?.0, plugin.panel.clone()?.1))).collect();
+        self.plugin_panels.asked = Some(asked.clone());
+        let (route, waker, (tx, rx)) = (self.connection.clone(), view.waker(), mpsc::channel());
+        let spawned = std::thread::Builder::new().name("plugin-panels".into()).spawn(move || {
+            let root = asked.1.clone();
+            let shown = panels.into_iter().map(|(id, name, data)| {
+                let value = crate::app::projects::request(&route, &["plugin-data", &id, &root, &data]).unwrap_or_default();
+                (name, crate::plugins::panel::rows(&value))
+            }).collect();
+            if tx.send((asked, shown)).is_ok() {
+                waker.wake();
+            }
+        });
+        if spawned.is_ok() {
+            self.plugin_panels.answer = Some(rx);
+        }
+    }
+
+    /// The rows of the Plugins' panels in `area`, each panel under its name;
+    /// a tone in Moonship's own colours.
+    pub(super) fn draw_plugin_panels(&self, area: Rect, marks: &mut Vec<Mark<'_>>) {
+        use crate::app::card::Paint;
+        use crate::app::glyphs::Style;
+        use crate::app::renderer::Align;
+        use crate::plugins::panel::Tone;
+        let c = &self.theme.chrome;
+        let mut p = Paint { marks, scale: self.glyphs.scale };
+        let (pad, line) = (p.px(12.), p.px(20.));
+        let mut y = area.y + p.px(8.);
+        let width = area.width - 2 * pad;
+        let row = |y: i32, height: i32| Rect { x: area.x + pad, y, width, height };
+        if self.plugin_panels.shown.iter().all(|(_, rows)| rows.is_empty()) {
+            p.text(row(y, line), "Nothing found here yet. Run a plugin's command from the actions' menu or Search.", Style::Note, Align::Start, c.secondary);
+            return;
+        }
+        for (name, rows) in &self.plugin_panels.shown {
+            if y > area.y + area.height {
+                break;
+            }
+            p.text(row(y, line), name, Style::Section, Align::Start, c.label);
+            y += line + p.px(4.);
+            for told in rows {
+                let ink = match told.tone {
+                    Tone::Good => c.status[3],
+                    Tone::Bad => c.status[4],
+                    Tone::Warn => c.status[2],
+                    Tone::Unknown => c.tertiary,
+                };
+                let dot = p.px(8.);
+                p.fill(Rect { x: area.x + pad, y: y + (line - dot) / 2, width: dot, height: dot }, 4., crate::app::card::tint(ink, 255));
+                let text = Rect { x: area.x + pad + p.px(16.), width: width - p.px(16.), ..row(y, line) };
+                p.text(text, &told.label, Style::Message, Align::Start, c.label);
+                p.text(text, &told.value, Style::Note, Align::End, c.secondary);
+                y += line;
+                if !told.detail.is_empty() {
+                    p.text(Rect { y, ..text }, &told.detail, Style::Note, Align::Start, c.tertiary);
+                    y += line;
+                }
+            }
+            y += p.px(12.);
+        }
+    }
+
     /// The Plugins that are on, of the computer of this window.
     fn plugins_on(&self) -> Vec<&Plugin> {
         let Some(bar) = &self.bar else { return vec![] };

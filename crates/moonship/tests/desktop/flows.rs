@@ -107,6 +107,8 @@ mod parity;
 mod placing;
 #[path = "plan_notes.rs"]
 mod plan_notes;
+#[path = "plugins.rs"]
+mod plugins;
 #[path = "projects_page.rs"]
 mod projects_page;
 #[path = "reading.rs"]

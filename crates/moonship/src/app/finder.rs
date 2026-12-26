@@ -59,8 +59,8 @@ pub enum Goal {
     Resume(Connection, Conversation, Option<bool>),
     /// A project's action to run in a workspace, by their ids.
     Action(String, String),
-    /// A Plugin.s command to run in a workspace: their ids, the Plugin.s and
-    /// the command.s.
+    /// A Plugin's command to run in a workspace: their ids, the Plugin's and
+    /// the command's.
     Plugin(String, String, String),
     /// The page of a workspace's pull request, by its number and address.
     Pull(String, u64, String),
