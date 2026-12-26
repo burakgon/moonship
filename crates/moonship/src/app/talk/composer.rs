@@ -822,6 +822,8 @@ pub enum Press {
     Unqueue(String),
     SendNow(String),
     Edit(String),
+    /// All a long one says, or its first line again.
+    Whole(String),
     /// Every waiting message into the turn that runs; every one taken back
     /// while they are held; all of them shown, or the first few.
     SendAll,

@@ -459,6 +459,7 @@ impl Talk {
                 Press::Unqueue(id) => format!("unqueue-{id}"),
                 Press::SendNow(id) => format!("send-now-{id}"),
                 Press::Edit(id) => format!("edit-{id}"),
+                Press::Whole(id) => format!("whole-{id}"),
                 Press::SendAll => "send-all".to_owned(),
                 Press::ClearAll => "clear-all".to_owned(),
                 Press::MoreQueued => "more-queued".to_owned(),
@@ -481,6 +482,7 @@ impl Talk {
             let said = match press {
                 // A waiting row's first line, as it reads.
                 Press::Queued(id) => self.queued().into_iter().find(|(q, _)| q == id).and_then(|(_, words)| words.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned)).unwrap_or_default(),
+                Press::Whole(id) if self.waiting_open(id) => "open".to_owned(),
                 Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| if i.1.is_empty() { i.0.clone() } else { format!("{} | {}", i.0, i.1) }),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
@@ -2066,6 +2068,7 @@ impl Talk {
             }
             Press::Stop => self.stop(),
             Press::Queued(id) | Press::Edit(id) => self.edit_queued(&id),
+            Press::Whole(id) => self.open_waiting(id),
             Press::Unqueue(id) => self.take_out(&[id]),
             Press::Undo => self.undo(),
             Press::SendNow(id) => {

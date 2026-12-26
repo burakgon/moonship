@@ -3,13 +3,15 @@
 //! All Now, under the next to go what can be done with it, Send Now,
 //! Edit and Don't Send, and the same beside another while the pointer is
 //! over it, so that nothing moves under the pointer; a message is dragged
-//! to another place. What a Helper's opener sent it is only taken back, and
+//! to another place, and one longer than its line opens where it stands.
+//! What a Helper's opener sent it is only taken back, and
 //! says what it waits for. And in the field's card, the quotes that go with
 //! the next message.
 
 use super::asking::CLICK;
 use super::chips::Quote;
 use super::composer::{Drag, Press};
+use super::feed::line_text;
 use super::text;
 use super::view::{Frame, Talk};
 use crate::app::{
@@ -21,6 +23,7 @@ use crate::app::{
     sidebar::Rect,
     theme::Theme,
 };
+use std::collections::HashSet;
 use std::time::Instant;
 
 /// Over the first message, its line of how many and the room under it;
@@ -44,6 +47,13 @@ const QUOTE_WIDEST: f64 = 340.;
 /// So many messages show unless all are asked for.
 pub const FEW: usize = 3;
 
+/// A message opened where it waits shows so many rows of its words, each so
+/// high; and how wide the arrow is that opens it, with the room before it.
+const ROWS: usize = 8;
+const ROW: f64 = 21.;
+const ARROW: f64 = 13.;
+const ARROW_ROOM: f64 = 21.;
+
 /// Where the parts of what waits were drawn, in pixels, between frames.
 #[derive(Debug, Default)]
 pub struct Slot {
@@ -58,6 +68,8 @@ pub struct Slot {
     pub hover: Option<String>,
     /// When others stood there than before.
     changed: Option<Instant>,
+    /// Those that show more than their first line.
+    open: HashSet<String>,
 }
 
 /// One message, by its id, or the place of the one being changed in the
@@ -68,7 +80,101 @@ struct Card {
     files: (usize, usize),
 }
 
+/// How a message stands: the rows of its words, what stands beside them, and
+/// how wide it is with both.
+struct Shape {
+    rows: Vec<String>,
+    /// What goes with it besides words, how many of each; and what a Helper
+    /// may do with it, where that is more than answer.
+    marks: Vec<(Icon, usize)>,
+    edits: Option<&'static str>,
+    /// It has no words of its own.
+    bare: bool,
+    /// It says more than its line has room for: whether all of that shows.
+    long: Option<bool>,
+    wide: f64,
+}
+
+impl Shape {
+    fn high(&self) -> f64 {
+        BUBBLE + self.rows.len().saturating_sub(1) as f64 * ROW
+    }
+
+    fn marks_wide(&self) -> f64 {
+        let marks: f64 = self.marks.iter().map(|(_, n)| 14. + 3. + text::wide(Style::Note, &n.to_string()) + 8.).sum();
+        marks + self.edits.map_or(0., |edits| text::wide(Style::Note, edits))
+    }
+
+    /// How wide what stands beside its words is, with the room before each.
+    fn beside(&self) -> f64 {
+        let marks = self.marks_wide();
+        (if marks > 0. { 8. + marks } else { 0. }) + if self.long.is_some() { ARROW_ROOM } else { 0. }
+    }
+
+    /// Whether `acts` have room beside it in a column `column` points wide.
+    fn has_beside(&self, acts: &[&str], column: f64) -> bool {
+        self.wide + 10. + acts_wide(acts) <= column
+    }
+
+    /// Whether `acts` stand under it though it is not the next to go: where
+    /// it is opened to be read, and they would lie over its words.
+    fn acts_under(&self, acts: &[&str], column: f64) -> bool {
+        self.long == Some(true) && !self.has_beside(acts, column)
+    }
+
+    /// The room its arrow keeps from what can be done with it, where that
+    /// lies over its line or comes to where the pointer pressed the arrow.
+    fn arrow(&self, first: bool) -> f64 {
+        if self.long.is_some() && !first { 14. + ARROW + 4. } else { 0. }
+    }
+}
+
 impl Talk {
+    /// How `card` stands, at most `widest` wide.
+    fn shape(&self, card: &Card, widest: f64) -> Shape {
+        let (files, pictures) = card.files;
+        let (said, quotes) = unquoted(&card.words);
+        // Quotes say where they are from, not their words, which come after
+        // them.
+        let marks = [(Icon::Reply, quotes), (Icon::Picture, pictures), (Icon::File, files - pictures.min(files))].into_iter().filter(|(_, n)| *n > 0).collect();
+        let id = card.id.as_deref().unwrap_or_default();
+        let edits = self.conv.get(id).is_some_and(|item| item.str("access") == "edits").then_some("Edits allowed");
+        let first = said.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+        let more = said.trim().lines().count() > 1;
+        let mut shape = Shape { rows: Vec::new(), marks, edits, bare: first.is_empty(), long: None, wide: 0. };
+        if more || text::wide(Style::Body, first) > widest - 28. - shape.beside() {
+            shape.long = Some(self.slot.open.contains(id));
+        }
+        let room = widest - 28. - shape.beside();
+        shape.rows = match () {
+            () if shape.long == Some(true) => rows_of(&said, room),
+            () if !first.is_empty() && more => vec![format!("{first} …")],
+            () if !first.is_empty() => vec![first.to_owned()],
+            () if quotes > 0 => vec!["A quote alone".to_owned()],
+            () => vec!["Files alone".to_owned()],
+        };
+        let words = shape.rows.iter().map(|row| text::wide(Style::Body, row)).fold(0., f64::max);
+        shape.wide = (words + shape.beside() + 28.).min(widest);
+        shape
+    }
+
+    /// How wide a message gets in a column `column` points wide.
+    fn slot_widest(&self, column: f64) -> f64 {
+        widest(column, acts_wide(&self.acts(true)))
+    }
+
+    /// The words of message `id` that waits, all or their first line again.
+    pub(super) fn open_waiting(&mut self, id: String) {
+        if !self.slot.open.remove(&id) {
+            self.slot.open.insert(id);
+        }
+    }
+
+    /// Whether more than the first line of message `id` shows.
+    pub(super) fn waiting_open(&self, id: &str) -> bool {
+        self.slot.open.contains(id)
+    }
+
     /// What the slot shows: the waiting messages, the place of the one
     /// being changed among them, and how many of them show.
     fn slot_cards(&self) -> (Vec<Card>, usize) {
@@ -122,11 +228,17 @@ impl Talk {
         let queued = cards.iter().filter(|c| c.id.is_some()).count();
         let (first, _) = self.slot_acts(&cards, shown);
         let more = cards.len() > shown || self.composer.queue_open && cards.len() > FEW;
-        TOP + if self.slot_header(queued) { HEADER + HEADER_GAP } else { 0. }
-            + shown as f64 * BUBBLE
-            + shown.saturating_sub(1) as f64 * GAP
-            + first.and_then(|k| cards[k].id.as_deref()).map_or(0., |id| ACTS + ACTS_LINE * (act_lines(&self.acts(self.editable(id)), width).len() - 1) as f64)
-            + if more { MORE } else { 0. }
+        let widest = self.slot_widest(width);
+        let each = cards[..shown].iter().enumerate().map(|(k, card)| {
+            let Some(id) = card.id.as_deref() else { return BUBBLE };
+            // Only one opened is higher than the others: it alone is laid out.
+            let shape = self.waiting_open(id).then(|| self.shape(card, widest));
+            let acts = self.acts(self.editable(id));
+            let under = Some(k) == first || shape.as_ref().is_some_and(|shape| shape.acts_under(&acts, width));
+            let arrow = shape.as_ref().map_or(0., |shape| shape.arrow(Some(k) == first));
+            shape.map_or(BUBBLE, |shape| shape.high()) + if under { ACTS + ACTS_LINE * (act_lines(&acts, width - arrow).len() - 1) as f64 } else { 0. }
+        });
+        TOP + if self.slot_header(queued) { HEADER + HEADER_GAP } else { 0. } + each.sum::<f64>() + shown.saturating_sub(1) as f64 * GAP + if more { MORE } else { 0. }
     }
 
     fn can_steer(&self) -> bool {
@@ -149,7 +261,7 @@ impl Talk {
     /// double click on one that went, over the one that came to its place; or
     /// where the same, or that it leaves, is asked already.
     pub(super) fn not_meant(&self, press: &Press) -> bool {
-        let (Press::Queued(id) | Press::Edit(id) | Press::Unqueue(id) | Press::SendNow(id)) = press else { return false };
+        let (Press::Queued(id) | Press::Edit(id) | Press::Unqueue(id) | Press::SendNow(id) | Press::Whole(id)) = press else { return false };
         let asked = if matches!(press, Press::SendNow(_)) { &["drop", "edit", "now"][..] } else { &["drop", "edit"] };
         self.slot.changed.is_some_and(|at| at.elapsed() < CLICK) || self.asked_about(id, asked)
     }
@@ -177,7 +289,8 @@ impl Talk {
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
         let (cards, shown) = self.slot_cards();
-        let mut slot = Slot { hover: self.slot.hover.clone(), changed: self.slot.changed, ..Slot::default() };
+        let open = self.slot.open.iter().filter(|id| cards.iter().any(|card| card.id.as_ref() == Some(id))).cloned().collect();
+        let mut slot = Slot { hover: self.slot.hover.clone(), changed: self.slot.changed, open, ..Slot::default() };
         if cards.is_empty() {
             self.slot = slot;
             return;
@@ -220,9 +333,8 @@ impl Talk {
             }
         }
         // What can be done with a message, in words from the right.
-        let column_w = f64::from(column.width) / scale;
-        let acts_w = |acts: &[&str]| acts.iter().map(|w| text::wide(Style::Message, w) + ACTS_APART).sum::<f64>() - ACTS_APART + 8.;
-        let widest = widest(column_w, acts_w(&self.acts(true)));
+        let column_w = frame.width();
+        let widest = self.slot_widest(column_w);
         for (k, card) in cards.iter().take(shown).enumerate() {
             if k > 0 {
                 y += px(GAP);
@@ -237,34 +349,8 @@ impl Talk {
                 y += px(BUBBLE);
                 continue;
             };
-            // What goes with it besides words: quotes say where they are
-            // from, not their words, which come after them.
-            let (files, pictures) = card.files;
-            let (said, quotes) = unquoted(&card.words);
-            let mut marks = vec![];
-            if quotes > 0 {
-                marks.push((Icon::Reply, quotes));
-            }
-            if pictures > 0 {
-                marks.push((Icon::Picture, pictures));
-            }
-            if files > pictures {
-                marks.push((Icon::File, files - pictures));
-            }
-            // What a Helper may do with it, where that is more than answer.
-            let item = self.conv.get(id);
-            let edits = item.is_some_and(|item| item.str("access") == "edits").then_some("Edits allowed");
-            let marks_w = marks.iter().map(|(_, n)| 14. + 3. + text::wide(Style::Note, &n.to_string()) + 8.).sum::<f64>() + edits.map_or(0., |edits| text::wide(Style::Note, edits));
-            let marked = marks_w > 0.;
-            let first_line = said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-            let words = match () {
-                () if !first_line.is_empty() && said.trim().lines().count() > 1 => format!("{first_line} …"),
-                () if !first_line.is_empty() => first_line.to_owned(),
-                () if quotes > 0 => "A quote alone".to_owned(),
-                () => "Files alone".to_owned(),
-            };
-            let wide = (text::wide(Style::Body, &words) + if marked { 8. + marks_w } else { 0. } + 28.).min(widest);
-            let mut r = Rect { x: right - px(wide), y, width: px(wide), height: px(BUBBLE) };
+            let shape = self.shape(card, widest);
+            let mut r = Rect { x: right - px(shape.wide), y, width: px(shape.wide), height: px(shape.high()) };
             let home = r;
             let dragged = drag.as_ref().filter(|d| d.id == id);
             let ground = if let Some(d) = dragged {
@@ -282,45 +368,58 @@ impl Talk {
                 p.fill(r, 16., tint(c.label, 0x0c));
             }
             dashed(p, r, tint(c.label, if on { 0x80 } else { 0x55 }), tint(blend(ground, c.label, if on { 0x0c } else { 0 }), 0xff));
-            let room = r.width - px(28.) - if marked { px(8. + marks_w) } else { 0 };
-            let ww = px(text::wide(Style::Body, &words)).min(room.max(0));
-            p.text(Rect { x: r.x + px(14.), width: ww + 1, ..r }, &words, Style::Body, Align::Start, if first_line.is_empty() { c.secondary } else { c.label });
-            let mut x = r.x + px(14.) + ww + px(8.);
-            for (glyph, count) in marks {
-                p.sized(Rect { x, width: px(14.), ..r }, glyph, 13., c.tertiary);
+            let room = (r.width - px(28.) - px(shape.beside())).max(0);
+            let row = |k: usize| Rect { y: r.y + px((BUBBLE - ROW) / 2. + k as f64 * ROW), height: px(ROW), ..r };
+            for (k, words) in shape.rows.iter().enumerate() {
+                let ww = px(text::wide(Style::Body, words)).min(room);
+                p.text(Rect { x: r.x + px(14.), width: ww + 1, ..row(k) }, words, Style::Body, Align::Start, if shape.bare { c.secondary } else { c.label });
+            }
+            // What goes with it, at the end of its first row.
+            let mut x = r.x + r.width - px(14. + shape.marks_wide()) - if shape.long.is_some() { px(ARROW_ROOM) } else { 0 };
+            for (glyph, count) in &shape.marks {
+                p.sized(Rect { x, width: px(14.), ..row(0) }, *glyph, 13., c.tertiary);
                 x += px(14. + 3.);
                 let n = count.to_string();
-                p.text(Rect { x, width: px(text::wide(Style::Note, &n)) + 2, ..r }, &n, Style::Note, Align::Start, c.tertiary);
+                p.text(Rect { x, width: px(text::wide(Style::Note, &n)) + 2, ..row(0) }, &n, Style::Note, Align::Start, c.tertiary);
                 x += px(text::wide(Style::Note, &n) + 8.);
             }
-            if let Some(edits) = edits {
-                p.text(Rect { x, width: px(text::wide(Style::Note, edits)) + 2, ..r }, edits, Style::Note, Align::Start, c.tertiary);
+            if let Some(edits) = shape.edits {
+                p.text(Rect { x, width: px(text::wide(Style::Note, edits)) + 2, ..row(0) }, edits, Style::Note, Align::Start, c.tertiary);
             }
-            let why = item.and_then(|item| item.j.str("why")).map(str::to_owned);
+            // The arrow stands at its foot, which stays under the pointer
+            // as it opens and closes at the conversation's end.
+            if let Some(open) = shape.long {
+                let press = Press::Whole(id.to_owned());
+                let at = Rect { x: r.x + r.width - px(14. + ARROW), width: px(ARROW), ..row(shape.rows.len().saturating_sub(1)) };
+                p.sized(at, if open { Icon::Up } else { Icon::Down }, ARROW, if hover.as_ref() == Some(&press) { c.label } else { c.tertiary });
+                slot.hits.push((press, Rect { x: at.x - px(8.), width: at.width + px(8. + 14.), y: at.y - px(8.), height: at.height + px(16.) }));
+            }
+            let why = self.conv.get(id).and_then(|item| item.j.str("why")).map(str::to_owned);
             let editable = self.editable(id);
             slot.bubbles.push((id.to_owned(), home));
-            y += px(BUBBLE);
+            y += home.height;
             let mut region = home;
             // What can be done with it: under the next to go, always; beside
             // another while the pointer is over it.
-            let under = Some(k) == first;
+            let acts = self.acts(editable);
+            let under = Some(k) == first || shape.acts_under(&acts, column_w);
+            let arrow = shape.arrow(Some(k) == first);
             if (under || Some(k) == lit) && dragged.is_none() {
-                let acts = self.acts(editable);
                 // Quiet while it is on its way.
                 let asked = self.asked_about(id, &["drop", "edit", "now"]);
-                let beside = home.x - px(10.) - px(acts_w(&acts)) >= column.x;
+                let beside = shape.has_beside(&acts, column_w);
                 // Beside it on one line; over the message itself where the
                 // column is too narrow for that, on the ground, to be read,
                 // and as many as go on one line there.
-                let mut lines = if beside && !under { vec![acts] } else { act_lines(&acts, column_w) };
+                let mut lines = if beside && !under { vec![acts] } else { act_lines(&acts, column_w - arrow) };
                 if !under {
                     lines.truncate(1);
                 }
                 let mut line = if under { Rect { x: column.x, y: y + px(9.), width: column.width, height: px(20.) } } else { Rect { x: column.x, y: home.y + (home.height - px(20.)) / 2, width: column.width, height: px(20.) } };
                 if !under && !beside {
-                    p.fill(Rect { x: column.x, y: line.y - px(4.), width: column.width, height: line.height + px(8.) }, 6., tint(t.background, 0xff));
+                    p.fill(Rect { x: column.x, y: line.y - px(4.), width: column.width - px(arrow), height: line.height + px(8.) }, 6., tint(t.background, 0xff));
                 }
-                let start = if under || !beside { right - px(2.) } else { home.x - px(10.) };
+                let start = if under || !beside { right - px(2.) - px(arrow) } else { home.x - px(10.) };
                 let (mut far, mut last) = (start, (start, line));
                 for acts in &lines {
                     let mut at = start;
@@ -401,7 +500,32 @@ impl Talk {
         }
         self.slot = slot;
     }
+}
 
+/// The rows of a message opened where it waits: at most `ROWS` of its words,
+/// `room` wide, the last with an ellipsis where they go on.
+fn rows_of(words: &str, room: f64) -> Vec<String> {
+    // Of a long one no more is laid out than can stand there.
+    let enough: String = words.trim().chars().take(ROWS * 500).collect();
+    let mut lines = vec![];
+    text::paragraph(&text::plain(&enough), text::SAID, room, 0., 0., &mut lines);
+    let mut rows: Vec<String> = lines.iter().map(line_text).collect();
+    if rows.len() > ROWS || enough.len() < words.trim().len() {
+        rows.truncate(ROWS);
+        if let Some(last) = rows.last_mut() {
+            while !last.is_empty() && text::wide(Style::Body, &format!("{last}…")) > room {
+                last.pop();
+            }
+            last.truncate(last.trim_end_matches([' ', '.', ',']).len());
+            last.push('…');
+        }
+    }
+    rows
+}
+
+/// How wide what can be done with a message is on one line, in points.
+fn acts_wide(acts: &[&str]) -> f64 {
+    acts.iter().map(|w| text::wide(Style::Message, w) + ACTS_APART).sum::<f64>() - ACTS_APART + 8.
 }
 
 /// How wide a message that waits gets in a column, in points: beside another
@@ -607,6 +731,16 @@ pub fn unquoted(words: &str) -> (String, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long message opens to eight rows, and says that it goes on.
+    #[test]
+    fn a_message_that_waits_opens_to_no_more_than_eight_rows() {
+        assert_eq!(rows_of("Then the changelog\n\nand the numbers\n", 400.), ["Then the changelog", "", "and the numbers"]);
+        for words in ["one line of words\n".repeat(9), "words ".repeat(3000)] {
+            let rows = rows_of(&words, 300.);
+            assert!(rows.len() == ROWS && rows[ROWS - 1].ends_with('…') && rows.iter().all(|row| text::wide(Style::Body, row) <= 301.), "{rows:?}");
+        }
+    }
 
     #[test]
     fn what_can_be_done_with_a_message_goes_on_under_itself_in_a_narrow_column() {

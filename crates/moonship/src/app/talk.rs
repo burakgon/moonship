@@ -799,6 +799,7 @@ impl Talks {
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
                             (Some(composer::Press::Edit(id)), _) if talk.last_editable().as_ref() == Some(id) => Some(format!("Edit ({})", if cfg!(target_os = "linux") { "Alt+Up with the field empty" } else { "⌥↑ with the field empty" })),
                             (Some(composer::Press::Edit(_)), _) => Some("Edit".to_owned()),
+                            (Some(composer::Press::Whole(id)), _) => Some(if talk.waiting_open(id) { "Show Less" } else { "Show All" }.to_owned()),
                             (Some(composer::Press::Unqueue(_)), _) => Some("Don't Send".to_owned()),
                             (Some(composer::Press::Unquote(_)), _) => Some("Remove this quote".to_owned()),
                             (Some(composer::Press::Unfile(_)), _) => Some("Remove this file".to_owned()),

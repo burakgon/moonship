@@ -1115,6 +1115,40 @@ fn waiting_messages_stand_at_the_conversations_end_in_the_order_they_go() {
     assert_eq!(waiting(&mut app), rows);
 }
 
+/// A message that waits and says more than its line has room for has an
+/// arrow: it opens where it stands, up to eight rows of it, and the same
+/// press closes it. Nothing is taken out of what waits for that.
+#[test]
+fn a_long_message_that_waits_is_read_where_it_stands() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    let words = (1..=12).map(|n| format!("Line {n} of what comes next")).collect::<Vec<_>>().join("\n");
+    for words in ["Then the changelog", &words] {
+        host.ok(&["chat", "give", &id, words]);
+    }
+    until(|| waiting(&mut app).len() == 2);
+    // A press just as one comes to its place is not for it.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let rows = waiting(&mut app);
+    let ((short, _), (long, line)) = (rows[0].clone(), rows[1].clone());
+    let arrow = format!("talk-dock whole-{long} ");
+    let scene = app.scene();
+    assert!(!scene.contains(&format!("\ntalk-dock whole-{short} ")), "{scene}");
+    let at = rect_of(&scene, &arrow);
+    app.click(arrow.trim());
+    until(|| waiting(&mut app)[1].1[3] > 4 * line[3]);
+    let scene = app.scene();
+    assert!(scene.lines().any(|l| l.starts_with(&arrow) && l.ends_with(" open")), "{scene}");
+    let now = rect_of(&scene, &arrow);
+    assert!((now[0] - at[0]).abs() <= 1 && (now[1] - at[1]).abs() <= 1, "{at:?} {now:?}");
+    app.click(arrow.trim());
+    until(|| waiting(&mut app) == rows);
+    assert!(!app.scene().contains("\nwrite-editing "), "{}", app.scene());
+}
+
 /// One click takes one message out of those that wait, however quickly it
 /// comes twice, and Undo over the field, or Command-Z in it, puts it back in
 /// its place. What was held is held again, all of it, and goes nowhere.
