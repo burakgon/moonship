@@ -197,9 +197,9 @@ fn the_files_go_back_where_that_is_ticked_and_what_was_changed_since_stays() {
     std::thread::sleep(std::time::Duration::from_millis(400));
     let files = || ["notes.txt", "new.txt"].map(|path| std::fs::read_to_string(folder.join(path)).unwrap_or_default());
     let mut there = codex(&host, &["one"]);
-    for (words, changed) in [("writes notes.txt turned", "1 file +1 −1"), ("writes new.txt made", "1 file +1\n")] {
+    for (words, changed) in [("writes notes.txt turned", " notes.txt +1 −1"), ("writes new.txt made", " new.txt +1")] {
         host.ok(&["write", &there.id, &format!("{words}\r")]);
-        see(&mut there.app, changed);
+        super::talking::changes(&mut there.app, changed);
     }
     std::fs::write(folder.join("new.txt"), "mine since\n").unwrap();
     edit(&mut there.app, "writes notes.txt turned");
@@ -221,7 +221,7 @@ fn the_files_go_back_where_that_is_ticked_and_what_was_changed_since_stays() {
     until(|| there.app.scene().replace('⏎', " ").contains("Went back to before “writes notes.txt turned”. The files were taken back too, but for 1 file that stayed as it is: new.txt."));
     assert_eq!(files(), ["as committed\n", "mine since\n"]);
     undo(&mut there.app);
-    see(&mut there.app, "1 file +1\n");
+    super::talking::changes(&mut there.app, " new.txt +1");
     assert_eq!(files(), ["turned\n", "mine since\n"]);
 }
 

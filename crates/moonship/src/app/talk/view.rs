@@ -1821,8 +1821,9 @@ impl Talk {
                 p.marks.push(Mark::Clip(Some(frame.feed)));
             }
             turns |= super::ran::turns(&row.body) || matches!(row.body, Body::Now { .. } | Body::Divider { running: true, .. });
-            // A step has the match shown in its line, or in the box under it.
-            if matches!((&row.body, found), (Body::Step { .. }, Some((_, Some(_))))) {
+            // A step has the match shown in its line, or in the box under it;
+            // a thought, whose line is the same, in its own words.
+            if matches!((&row.body, found), (Body::Step { .. }, Some((_, Some(_))))) && self.conv.get(&row.id).is_some_and(|item| item.kind == "step") {
                 p.fill(Rect { x: words.x - px(8.), width: words.width + px(16.), ..words }, 7., tint(t.chrome.status[2], if t.is_dark() { 0x38 } else { 0x4c }));
                 drawn += 1;
             }

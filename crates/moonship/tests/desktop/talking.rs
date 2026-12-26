@@ -2788,9 +2788,9 @@ fn what_a_turn_in_a_terminal_changed_stands_under_it_in_its_chat() {
     say("writes notes.txt before", "wrote before");
     let mut app = open(&host);
     app.ask("focus in");
-    show_chat(&mut app, "1 file +1 −1");
+    show_chat(&mut app, " notes.txt +1 −1");
     say("writes new.txt after", "wrote after");
-    see(&mut app, "1 file +1\n");
+    changes(&mut app, " new.txt +1");
     let scene = app.scene();
     let under: Vec<&str> = scene.lines().filter(|line| line.starts_with("talk-changes ")).collect();
     assert_eq!(under.len(), 2, "{scene}");
@@ -3075,6 +3075,12 @@ fn a_conversation_in_a_terminal_of_another_computer_shows_as_a_chat_too() {
     say("and more of it", "answered");
     see(&mut app, "Terminal answer to: and more of it");
     assert_eq!(app.scene().matches("Terminal answer to: begun in a terminal").count(), 1, "{}", app.scene());
+}
+
+/// Waits until a turn says under it that it changed `what`: its step says it,
+/// too, and before that.
+pub(super) fn changes(app: &mut App, what: &str) {
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-changes ") && line.ends_with(what)));
 }
 
 /// Presses the button that shows the Terminal in front as a chat, until the
