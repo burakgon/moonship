@@ -55,14 +55,14 @@ pub(super) fn example(name: &str) -> &'static str {
 }
 
 /// What the checkpoint of a turn has for its own repository and the first of
-/// the others, by name.
+/// the others, by name; but for the name of a file that changed there alone.
 fn shape(turn: &str) -> Vec<String> {
     let mut others = 0;
     let mut second = |name: &str| {
         others += usize::from(name == "3 id");
         others == 1
     };
-    let mut all: Vec<String> = members(checkpoint(turn)).into_iter().filter(|name| second(name) || name.starts_with("1 ")).collect();
+    let mut all: Vec<String> = members(checkpoint(turn)).into_iter().filter(|name| (second(name) || name.starts_with("1 ")) && name != "1 file").collect();
     all.sort();
     all
 }

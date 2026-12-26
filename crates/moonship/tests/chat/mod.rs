@@ -847,8 +847,10 @@ fn three_thousand_items_open_in_milliseconds_and_page_back_whole() {
     let id = play_file(&ms, &script);
     let deadline = patience();
     loop {
-        let (_, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":1}"#);
-        if first.iter().any(|l| l.contains(r#""id":"i3000""#)) {
+        // After the last one of the script stands what Moonship offers itself:
+        // to compact so long a conversation before it goes on.
+        let (_, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":2}"#);
+        if first.iter().any(|l| l.contains(r#""id":"i3000""#) && l.contains(r#""of":"cold""#)) {
             break;
         }
         assert!(Instant::now() < deadline, "the long script never played whole");
@@ -872,7 +874,7 @@ fn three_thousand_items_open_in_milliseconds_and_page_back_whole() {
     assert!(fastest < Duration::from_millis(50), "{fastest:?}");
     let json = ms.ok(&["chat", "read", &id, "--json"]);
     let ids: std::collections::BTreeSet<String> = json.lines().filter_map(|l| field(l, "id")).collect();
-    assert_eq!(ids.len(), 3000);
+    assert_eq!(ids.len(), 3001);
     let pid = ms.ok(&["status"]);
     drop(pid);
     let program = Command::new("pgrep").args(["-f", &format!("chat --play {}", script.display())]).output().unwrap();
