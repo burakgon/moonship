@@ -456,6 +456,8 @@ fn what_a_person_writes_to_a_helper_at_work_waits_and_is_taken_back_or_edited_al
     let row = app.scene().lines().find_map(|line| line.strip_prefix("talk-dock queued-").filter(|rest| rest.contains("Check the detail pane")).map(|rest| rest.split(' ').next().unwrap().to_owned())).unwrap();
     let [x, y, w, h] = rect_of(&app.scene(), &format!("talk-dock queued-{row} "));
     app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    // A press as the messages change places is for none of them.
+    std::thread::sleep(std::time::Duration::from_millis(500));
     app.click(&format!("talk-dock unqueue-{row}"));
     until(|| waiting(&mut app) == [format!("Terminal {parent}: Then the footer"), "Mend what you find in it".to_owned()]);
     let history = c.ok(&["history", "--json", &first]);

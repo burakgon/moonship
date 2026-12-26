@@ -256,6 +256,8 @@ pub struct Talk {
     gathering: Option<Instant>,
     running: Option<String>,
     held: Option<String>,
+    /// Why what waited was held until the last of it was taken away.
+    was_held: Option<String>,
     /// What the driver told of the state.
     told: J,
     state_text: String,
@@ -462,6 +464,7 @@ impl Talk {
             gathering: None,
             running: None,
             held: None,
+            was_held: None,
             told: J::obj(),
             state_text: String::new(),
             stopping: None,
@@ -628,7 +631,7 @@ impl Talk {
     /// of those is sent or taken away, nothing is held (0.29).
     fn hold_ends(&mut self) {
         if self.queue().is_empty() && matches!(self.held.as_deref(), Some(PAUSED | RESTARTED)) {
-            self.held = None;
+            self.was_held = self.held.take();
         }
     }
 
@@ -2252,6 +2255,20 @@ impl Talk {
             self.dispatch(item, false, driver);
             return Ok(J::obj().with("id", id));
         }
+        // One taken out of what was held goes back as it was (0.48): it
+        // waits at its place, held, and lifts no pause.
+        if request.flag("hold") {
+            if self.held.is_none() {
+                let why = self.was_held.take().unwrap_or_else(|| PAUSED.into());
+                self.hold(&why);
+            }
+            item.set("state", "waiting");
+            if let Some(at) = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None)) {
+                item.set("at", at);
+            }
+            self.put(item);
+            return Ok(J::obj().with("id", id));
+        }
         let waiting = !self.queue().is_empty();
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
@@ -3859,6 +3876,31 @@ mod tests {
         assert_eq!(ask(&mut t, &mut d, &drop.replace(r#""d""#, r#""e""#)).str("error"), Some("It is not waiting any more."));
         assert_eq!(ask(&mut t, &mut d, &format!(r#"{{"key":"f","do":"send","text":"first","instead":"{second}"}}"#)).str("error"), Some("It arrived after all, and was not sent again."));
         assert_eq!(d.sent, ["first", "first"]);
+    }
+
+    /// What was taken out of a held queue goes back as it was: at its place,
+    /// held again, and with nothing sent for it.
+    #[test]
+    fn what_was_taken_out_of_a_held_queue_goes_back_held() {
+        let (mut t, mut d) = (talk("back-held"), Taker { turns: true, ..Taker::default() });
+        t.told.set("can", J::Arr(vec!["queue".into()]));
+        let ask = |t: &mut Talk, d: &mut Taker, text: &str| J::parse(&t.request(&person(), &request(text), d)).unwrap();
+        for words in ["runs", "one", "two"] {
+            ask(&mut t, &mut d, &format!(r#"{{"key":"{words}","do":"send","text":"{words}","when":"after"}}"#));
+        }
+        ask(&mut t, &mut d, r#"{"key":"s","do":"stop"}"#);
+        t.apply(Event::Ended("stopped"), &mut d);
+        let held = |t: &Talk| (t.state().str("held").map(str::to_owned), t.queue().iter().map(|id| t.item(id).unwrap().str("text").unwrap().to_owned()).collect::<Vec<_>>());
+        assert_eq!(held(&t), (Some(PAUSED.to_owned()), vec!["one".to_owned(), "two".to_owned()]));
+        for id in t.queue() {
+            assert!(ask(&mut t, &mut d, &format!(r#"{{"key":"drop-{id}","do":"drop","id":"{id}"}}"#)).flag("ok"));
+        }
+        assert_eq!(held(&t), (None, vec![]));
+        for (place, words) in ["two", "one"].into_iter().enumerate() {
+            ask(&mut t, &mut d, &format!(r#"{{"key":"again-{place}","do":"send","text":"{words}","when":"after","place":0,"hold":true}}"#));
+        }
+        assert_eq!(held(&t), (Some(PAUSED.to_owned()), vec!["one".to_owned(), "two".to_owned()]));
+        assert_eq!(d.sent, ["runs"]);
     }
 
     /// What a message changes for its agent is told above it, though it is

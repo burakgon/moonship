@@ -7,6 +7,7 @@
 //! says what it waits for. And in the field's card, the quotes that go with
 //! the next message.
 
+use super::asking::CLICK;
 use super::chips::Quote;
 use super::composer::{Drag, Press};
 use super::text;
@@ -20,6 +21,7 @@ use crate::app::{
     sidebar::Rect,
     theme::Theme,
 };
+use std::time::Instant;
 
 /// Over the first message, its line of how many and the room under it;
 /// a message's bubble, the room between two; the line of what can be done
@@ -54,6 +56,8 @@ pub struct Slot {
     bubbles: Vec<(String, Rect)>,
     /// The message the pointer is over.
     pub hover: Option<String>,
+    /// When others stood there than before.
+    changed: Option<Instant>,
 }
 
 /// One message, by its id, or the place of the one being changed in the
@@ -141,6 +145,15 @@ impl Talk {
         changed
     }
 
+    /// Whether a press on one that waits is not for it: the second of a
+    /// double click on one that went, over the one that came to its place; or
+    /// where the same, or that it leaves, is asked already.
+    pub(super) fn not_meant(&self, press: &Press) -> bool {
+        let (Press::Queued(id) | Press::Edit(id) | Press::Unqueue(id) | Press::SendNow(id)) = press else { return false };
+        let asked = if matches!(press, Press::SendNow(_)) { &["drop", "edit", "now"][..] } else { &["drop", "edit"] };
+        self.slot.changed.is_some_and(|at| at.elapsed() < CLICK) || self.asked_about(id, asked)
+    }
+
     /// Where a message dragged lands among those that wait, by its place.
     pub(super) fn slot_landing(&self, drag: &Drag) -> usize {
         landing(&self.slot.bubbles, drag)
@@ -164,7 +177,7 @@ impl Talk {
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
         let (cards, shown) = self.slot_cards();
-        let mut slot = Slot { hover: self.slot.hover.clone(), ..Slot::default() };
+        let mut slot = Slot { hover: self.slot.hover.clone(), changed: self.slot.changed, ..Slot::default() };
         if cards.is_empty() {
             self.slot = slot;
             return;
@@ -293,6 +306,8 @@ impl Talk {
             let under = Some(k) == first;
             if (under || Some(k) == lit) && dragged.is_none() {
                 let acts = self.acts(editable);
+                // Quiet while it is on its way.
+                let asked = self.asked_about(id, &["drop", "edit", "now"]);
                 let beside = home.x - px(10.) - px(acts_w(&acts)) >= column.x;
                 // Beside it on one line; over the message itself where the
                 // column is too narrow for that, on the ground, to be read,
@@ -317,11 +332,11 @@ impl Talk {
                         };
                         let w = px(text::wide(Style::Message, words));
                         let b = Rect { x: at - w - px(6.), y: line.y - px(3.), width: w + px(12.), height: line.height + px(6.) };
-                        let on = hover.as_ref() == Some(&press);
+                        let on = hover.as_ref() == Some(&press) && !asked;
                         if on {
                             p.fill(b, 6., tint(c.label, 0x10));
                         }
-                        p.text(Rect { x: b.x + px(6.), width: w + 2, ..line }, words, Style::Message, Align::Start, if on { c.label } else { c.secondary });
+                        p.text(Rect { x: b.x + px(6.), width: w + 2, ..line }, words, Style::Message, Align::Start, if on { c.label } else if asked { c.tertiary } else { c.secondary });
                         slot.hits.push((press, b));
                         at = b.x + px(6.) - px(ACTS_APART);
                     }
@@ -380,6 +395,10 @@ impl Talk {
             *r = clip(*r, feed);
         }
         slot.regions.iter_mut().for_each(|(_, r)| *r = clip(*r, feed));
+        let stood = &self.slot.bubbles;
+        if !stood.is_empty() && !stood.iter().map(|(id, _)| id).eq(slot.bubbles.iter().map(|(id, _)| id)) {
+            slot.changed = Some(Instant::now());
+        }
         self.slot = slot;
     }
 

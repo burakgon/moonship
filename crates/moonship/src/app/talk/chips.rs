@@ -290,6 +290,12 @@ pub fn files_told(told: &J) -> Vec<J> {
     told.arr("files").iter().filter(|file| file.get("local").is_none()).cloned().collect()
 }
 
+/// The files of a message on the chat's computer, as a request names them.
+pub fn by_path(message: &J) -> Vec<J> {
+    let named = |file: &J| file.str("path").map(|path| J::obj().with("path", path).with("name", file.str("name").unwrap_or_default()).with("type", file.str("type").unwrap_or_default()).with("bytes", file.num("bytes").unwrap_or(0.)));
+    message.arr("files").iter().filter_map(named).collect()
+}
+
 /// What the menu of the message's file `n` offers: a long paste is read, or
 /// put in the field as words, where it is on this computer.
 pub fn file_menu(file: &File, n: usize) -> Vec<(String, bool, String)> {

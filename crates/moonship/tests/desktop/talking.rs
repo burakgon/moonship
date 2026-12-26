@@ -1115,6 +1115,48 @@ fn waiting_messages_stand_at_the_conversations_end_in_the_order_they_go() {
     assert_eq!(waiting(&mut app), rows);
 }
 
+/// One click takes one message out of those that wait, however quickly it
+/// comes twice, and Undo over the field, or Command-Z in it, puts it back in
+/// its place. What was held is held again, all of it, and goes nowhere.
+#[test]
+fn what_was_taken_out_of_what_waits_is_put_back_by_undo() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    let all = ["Then the changelog", "And the old numbers", "Then the docs"];
+    for words in all {
+        app.ask(&format!("commit {words}"));
+        press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+        until(|| host.ok(&["chat", "read", &id, "--json"]).contains(&format!(r#""text":"{words}""#)));
+    }
+    let order = |app: &mut App| app.scene().lines().filter_map(|l| l.strip_prefix("talk-waiting ")).map(|rest| rest.splitn(6, ' ').nth(5).unwrap().to_owned()).collect::<Vec<_>>();
+    until(|| order(&mut app) == all);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let first = waiting(&mut app)[0].0.clone();
+    let (x, y) = app.center_of(&format!("talk-dock unqueue-{first}"));
+    for clicks in [1, 2] {
+        app.ask(&format!("mouse down 0 {x} {y} {clicks}"));
+        app.ask(&format!("mouse up 0 {x} {y} {clicks}"));
+    }
+    see(&mut app, " undo | Not sent: “Then the changelog”");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(order(&mut app), all[1..]);
+    press(&mut app, 0x06, COMMAND, ["z"; 3]);
+    until(|| order(&mut app) == all);
+    assert!(!app.scene().contains(" undo | "), "{}", app.scene());
+    app.click("talk-dock stop");
+    see(&mut app, "\ntalk-dock clear-all ");
+    app.click("talk-dock clear-all");
+    see(&mut app, " undo | 3 messages not sent.");
+    until(|| waiting(&mut app).is_empty() && !app.scene().contains("\ntalk-dock go "));
+    app.click("talk-dock undo");
+    until(|| order(&mut app) == all);
+    see(&mut app, " held | Paused since you stopped it. 3 waiting.");
+    assert_eq!(host.ok(&["chat", "read", &id, "--json"]).matches(r#""state":"waiting""#).count(), 3);
+}
+
 /// Words a part of Moonship gives are not the person's: while they wait
 /// their row in the queue names who sent them, and once they go a note
 /// over them says so, as a scheduled task's words do; `moonship chat read`
@@ -5173,6 +5215,8 @@ fn esc_for_what_is_held_or_lies_over_the_window_refuses_nothing() {
     host.ok(&["chat", "give", &id, "Then the changelog"]);
     host.ok(&["chat", "give", &id, "And the old numbers"]);
     until(|| waiting(&mut app).len() == 2);
+    // A press just as one comes to its place is not for it.
+    std::thread::sleep(std::time::Duration::from_millis(500));
     let rows = waiting(&mut app);
     let ((first, [_, over, ..]), (second, [x, y, w, h])) = (rows[0].clone(), rows[1].clone());
     let (x, y) = (x + 60.min(w / 2), y + h / 2);

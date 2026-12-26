@@ -231,7 +231,7 @@ impl Talk {
         Some(if self.conv.state.flag("follows") { format!("{name} in a Terminal: change the model there (Show Terminal)") } else { format!("{name} chooses its model itself") })
     }
 
-    fn can(&self, what: &str) -> bool {
+    pub(super) fn can(&self, what: &str) -> bool {
         self.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what))
     }
 
@@ -468,6 +468,7 @@ impl Talk {
                 Press::Unquote(n) => format!("unquote-{n}"),
                 Press::Quoted(n) => format!("quote-{n}"),
                 Press::Menu(n) => format!("menu-{n}"),
+                Press::Undo => "undo".to_owned(),
                 Press::Go => "go".to_owned(),
                 Press::Offer => "offer".to_owned(),
                 Press::Reach => "reach".to_owned(),
@@ -589,6 +590,7 @@ impl Talk {
                 true
             }
             "drop" => {
+                self.taken_out(&key, error.is_none());
                 // One that waited where the agent is and was taken back
                 // goes into the field.
                 if let (None, Some(back)) = (&error, request.get("back")) {
@@ -848,7 +850,13 @@ impl Talk {
         let draft = self.composer.draft();
         let key = match self.composer.editing.clone() {
             Some(Editing { id: Some(id), .. }) => self.ask(J::obj().with("do", "edit").with("id", id).with("text", text.as_str()).with("files", files)),
-            Some(Editing { id: None, place, .. }) => self.ask(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", "after").with("place", place)),
+            Some(Editing { id: None, place, was, .. }) => {
+                let mut request = J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", "after").with("place", place);
+                if was.is_some_and(|was| was.flag("held")) && self.can("instead") {
+                    request.set("hold", true);
+                }
+                self.ask(request)
+            }
             None => self.ask_in_turn(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", if after { "after" } else { "now" })),
         };
         self.keep_sent(key, draft);
@@ -976,7 +984,7 @@ impl Talk {
     pub fn send_again(&mut self, id: &str) {
         let Some(item) = self.conv.get(id) else { return };
         let (text, edits) = (item.str("text").to_owned(), item.str("access") == "edits");
-        let files: Vec<J> = item.j.arr("files").iter().filter(|f| f.str("path").is_some()).map(|f| J::obj().with("path", f.str("path").unwrap_or_default()).with("name", f.str("name").unwrap_or_default()).with("type", f.str("type").unwrap_or_default()).with("bytes", f.num("bytes").unwrap_or(0.))).collect();
+        let files = chips::by_path(&item.j);
         if text.trim().is_empty() && files.is_empty() {
             return;
         }
@@ -1000,7 +1008,7 @@ impl Talk {
     /// Whether a press on what stands under message `id` is the second of a
     /// double click: on the same, or on one that moved under the pointer as
     /// the first went.
-    fn pressed_twice(&mut self, id: &str) -> bool {
+    pub(super) fn pressed_twice(&mut self, id: &str) -> bool {
         let again = |(last, at): &(String, Instant)| at.elapsed() < if last == id { AGAIN } else { CLICK };
         if self.pressed_below.as_ref().is_some_and(again) {
             return true;
@@ -1014,13 +1022,6 @@ impl Talk {
     fn last_unsent(&self) -> Option<String> {
         let last = self.conv.items.iter().rfind(|item| item.kind == "user" && crate::chat::sender(&item.j).is_none())?;
         (self.can("instead") && matches!(last.str("state"), "failed" | "unsure")).then(|| last.id.clone())
-    }
-
-    /// A message that was not sent goes from the chat.
-    pub(super) fn dismiss(&mut self, id: &str) {
-        if !self.pressed_twice(id) {
-            self.ask(J::obj().with("do", "drop").with("id", id));
-        }
     }
 
     pub fn stop(&mut self) {
@@ -1108,7 +1109,7 @@ impl Talk {
 
     /// What a Helper may do goes with each message: one taken up again has
     /// what was chosen for it, whatever was chosen since.
-    fn allow_again(&mut self, edits: bool) {
+    pub(super) fn allow_again(&mut self, edits: bool) {
         if self.helper() {
             self.choose("mode", if edits { "edits" } else { "ask" });
         }
@@ -1161,6 +1162,10 @@ impl Talk {
             if edits {
                 message.set("access", "edits");
             }
+            // Where it was held, it is held again as it goes back (0.48).
+            if self.conv.state.str("held").is_some() {
+                message.set("held", true);
+            }
             self.composer.clear();
             self.composer.take(&message);
             self.composer.editing = Some(Editing { id: None, place, before, dropping: Some(key), was: Some(message) });
@@ -1177,9 +1182,7 @@ impl Talk {
     pub(super) fn put_back(&mut self) {
         let Some(editing) = self.composer.editing.take() else { return };
         if let (None, Some(was)) = (&editing.id, &editing.was) {
-            let files: Vec<J> = was.arr("files").iter().filter(|f| f.str("path").is_some()).map(|f| J::obj().with("path", f.str("path").unwrap_or_default()).with("name", f.str("name").unwrap_or_default()).with("type", f.str("type").unwrap_or_default()).with("bytes", f.num("bytes").unwrap_or(0.))).collect();
-            self.allow_again(was.str("access") == Some("edits"));
-            self.ask(J::obj().with("do", "send").with("text", was.str("text").unwrap_or_default()).with("files", J::Arr(files)).with("when", "after").with("place", editing.place));
+            self.waits_again(was, editing.place, was.flag("held"));
         }
         self.composer.clear();
         self.composer.take(&editing.before);
@@ -1368,6 +1371,11 @@ impl Talk {
                     }
                 }
                 _ => {}
+            }
+            // ⌘Z in the empty field is the Undo that stands over it.
+            if primary && !shift && !option && key.base.eq_ignore_ascii_case("z") && self.composer.empty() && self.undo_words().is_some() {
+                self.undo();
+                return true;
             }
             // ⌘S puts the draft aside in the project's list.
             if primary && !shift && !option && key.base.eq_ignore_ascii_case("s") {
@@ -1949,6 +1957,10 @@ impl Talk {
             return true;
         }
         match m.kind {
+            MouseKind::Down if m.button == 0 && at.as_ref().is_some_and(|press| self.not_meant(press)) => {
+                self.dock_pressed = None;
+                true
+            }
             MouseKind::Down if m.button == 0 => {
                 if at == Some(Press::Field) {
                     // Words chosen in the conversation are let go of: Copy
@@ -2054,17 +2066,15 @@ impl Talk {
             }
             Press::Stop => self.stop(),
             Press::Queued(id) | Press::Edit(id) => self.edit_queued(&id),
-            Press::Unqueue(id) => {
-                self.ask(J::obj().with("do", "drop").with("id", id));
-            }
+            Press::Unqueue(id) => self.take_out(&[id]),
+            Press::Undo => self.undo(),
             Press::SendNow(id) => {
                 self.ask(J::obj().with("do", "now").with("id", id));
                 self.follow_end();
             }
             Press::ClearAll => {
-                for (id, _) in self.queued() {
-                    self.ask(J::obj().with("do", "drop").with("id", id));
-                }
+                let all: Vec<String> = self.queued().into_iter().map(|(id, _)| id).collect();
+                self.take_out(&all);
             }
             Press::MoreQueued => {
                 self.composer.queue_open = !self.composer.queue_open;
@@ -2072,7 +2082,9 @@ impl Talk {
             }
             Press::SendAll => {
                 for (id, _) in self.queued() {
-                    self.ask(J::obj().with("do", "now").with("id", id));
+                    if !self.asked_about(&id, &["drop", "edit", "now"]) {
+                        self.ask(J::obj().with("do", "now").with("id", id));
+                    }
                 }
                 self.follow_end();
             }

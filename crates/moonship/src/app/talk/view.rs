@@ -330,6 +330,8 @@ pub struct Talk {
     pub(super) copied: Option<(String, Instant)>,
     /// The message whose buttons under it were pressed last, and when.
     pub(super) pressed_below: Option<(String, Instant)>,
+    /// What was just taken out of those that wait, or dismissed.
+    pub(super) taken: Vec<super::taken::Taken>,
     pressed: Option<Hit>,
     pub selection: Option<(Point, Point)>,
     /// What a press took and still holds, for a drag to go on from.
@@ -549,6 +551,7 @@ impl Talk {
             over: None,
             copied: None,
             pressed_below: None,
+            taken: Vec::new(),
             pressed: None,
             selection: None,
             selecting: None,
@@ -721,6 +724,9 @@ impl Talk {
         if matches!(request.str("do"), Some("send" | "answer" | "shell")) {
             self.has_read();
         }
+        if request.str("do") == Some("send") {
+            self.taken.clear();
+        }
         if let Some(line) = &self.line {
             line.say(&request);
         }
@@ -731,7 +737,7 @@ impl Talk {
     pub fn poll(&mut self) -> bool {
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
-        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some();
+        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over();
         let drawn = self.drawings.poll();
         if drawn {
             self.look_came();

@@ -837,6 +837,9 @@ pub enum Press {
     Quoted(usize),
     /// An item of the menu.
     Menu(usize),
+    /// What was just taken out of those that wait, or dismissed, brought
+    /// back.
+    Undo,
     /// The held queue, sent.
     Go,
     /// The button beside why something could not be done: Show Terminal, or

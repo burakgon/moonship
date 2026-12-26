@@ -503,7 +503,8 @@ STATE:
      "can":["images","steer","queue","terminal","compact","clear","stop","move","draft","instead"],   "hard" too, ten
                                           seconds into a stop; "move" and "draft": it takes the requests of 0.29 below;
                                           "instead" (0.48): `drop` takes a message that was not sent, and `send` puts
-                                          another in its place, so a client shows Edit and Dismiss beside Send Again;
+                                          another in its place or holds one again (`instead`, `hold`), so a client shows
+                                          Edit and Dismiss beside Send Again;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all (Codex, 0.23);
                                           without it a client stops a turn first. What is sent while the form is
@@ -1006,7 +1007,7 @@ words alone, at most 16 KB, and so is an answer: files and longer words are refu
 Helper's record at once, whatever its `when`, and waits there while a turn runs, asks or is held. `edit`, `move` and `now`
 are refused: a client that lets a person change what waits takes it back with `drop` and sends it again, as the last.
 
-    {"key","do":"send","text","files":[FILE_ID],"when":"now|after","place"?,"instead"?:ID}   now: read at the agent's next step; after: in the
+    {"key","do":"send","text","files":[FILE_ID],"when":"now|after","place"?,"instead"?:ID,"hold"?}   now: read at the agent's next step; after: in the
                                                                      queue, at `place` there from 0 where given (0.29),
                                                                      else last. A person's client may name a file already
                                                                      on this computer in `files` as {"path","name","type"}
@@ -1026,6 +1027,12 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      it is neither any more: "It arrived after all, and
                                                                      was not sent again.", "It is on its way already.",
                                                                      "It was sent again already, or dismissed."
+                                                                     `"hold":true` (0.48), with "after" and `place`: it
+                                                                     was taken out of a queue that was held, and goes back
+                                                                     as it was. It waits there and lifts no pause, and
+                                                                     where that ended as the last was taken out, the queue
+                                                                     is held again, for the same reason. For the Undo of
+                                                                     Don't Send, and for an edited message put back
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
