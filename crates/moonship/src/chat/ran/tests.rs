@@ -645,6 +645,48 @@ fn hold(table: Vec<(Turn, &str)>) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// One that failed is over once every test it names passed later, by name,
+/// though the later commands were put otherwise; else it counts on.
+#[test]
+fn a_run_that_failed_is_over_once_each_test_it_names_has_passed() {
+    let cargo = |of: &[(&str, &str)]| {
+        let bad: Vec<&str> = of.iter().filter(|(_, how)| *how == "FAILED").map(|(name, _)| *name).collect();
+        let lines: String = of.iter().map(|(name, how)| format!("test {name} ... {how}\n")).collect();
+        let how = if bad.is_empty() { "ok" } else { "FAILED" };
+        format!("{lines}\ntest result: {how}. {} passed; {} failed; 0 ignored; 0 measured; 3 filtered out", of.len() - bad.len(), bad.len())
+    };
+    let (wakes, sleeps) = ("mail::idle::wakes", "mail::idle::sleeps");
+    let fell = || Turn::new().ran("LIVE=1 cargo test -p orbit mail", 101, &cargo(&[(wakes, "FAILED"), (sleeps, "FAILED"), ("mail::reads", "ok")]));
+    assert_eq!(fell().line(), "failed tests 2/3");
+    assert_eq!(fell().ran("cargo test -p orbit idle", 0, &cargo(&[(wakes, "ok"), (sleeps, "ok")])).line(), "passed tests 2");
+    // One after the other, also in a line nobody can take apart.
+    assert_eq!(fell().ran("cargo test -p orbit wakes", 0, &cargo(&[(wakes, "ok")])).line(), "failed tests 2/3");
+    assert_eq!(fell().ran("cargo test -p orbit wakes", 0, &cargo(&[(wakes, "ok")])).ran("for n in 1 2; do cargo test sleeps; done", 0, &cargo(&[(sleeps, "ok")])).line(), "passed tests 1");
+    // One of several beside each other, that wrote to a file which was then
+    // looked through.
+    let aside = format!("exit 101\n{}\nweb build 0", cargo(&[(wakes, "FAILED"), ("mail::reads", "ok")]));
+    let beside = Turn::new().ran("(LIVE=1 cargo test -p orbit mail > /tmp/o 2>&1; echo \"exit $?\"; grep -E '^test ' /tmp/o) & (npm run build > /tmp/w 2>&1; echo \"web build $?\") & wait", 0, &aside);
+    assert_eq!(beside.line(), "failed tests");
+    assert_eq!(beside.ran("cargo test -p orbit wakes", 0, &cargo(&[(wakes, "ok")])).line(), "passed tests 1");
+    // A run that left it out says nothing of it, and neither does one of
+    // which not every test that failed is in sight.
+    assert_eq!(fell().ran("cargo test", 0, &cargo(&[("mail::reads", "ok"), ("mail::idle::wakes_late", "ok")])).line(), "failed tests 2/3");
+    let some = cargo(&[(wakes, "FAILED"), (sleeps, "FAILED")]).replace(&format!("test {sleeps} ... FAILED\n"), "");
+    assert_eq!(Turn::new().ran("LIVE=1 cargo test -p orbit mail", 101, &some).ran("cargo test -p orbit", 0, &cargo(&[(wakes, "ok")])).line(), "failed tests 2/2");
+    // A short name is another test in another package.
+    let short = |package: &str| Turn::new().ran("LIVE=1 cargo test -p orbit", 101, &cargo(&[("tests::reads", "FAILED")])).ran(&format!("cargo test -p {package} reads"), 0, &cargo(&[("tests::reads", "ok")])).line();
+    assert_eq!([short("orbit"), short("moon")], ["passed tests 1", "failed tests 1/1"]);
+    // As others name them, and as cargo lists them at its end.
+    for (failed, passed, command) in [
+        ("FAIL [   0.005s] (2/2) orbit mail::reads\n     Summary [   0.010s] 2 tests run: 1 passed, 1 failed, 0 skipped", "PASS [   0.004s] orbit mail::reads\n     Summary [   0.010s] 1 test run: 1 passed, 4 skipped", "cargo nextest run"),
+        ("FAILED tests/test_mail.py::test_reads - assert 1 == 2\n========= 1 failed, 4 passed in 0.12s =========", "tests/test_mail.py::test_reads PASSED   [100%]\n========= 1 passed in 0.02s =========", "pytest"),
+        ("---- mail::idle::wakes stdout ----\nfailures:\n    mail::idle::wakes\n\ntest result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out", "test mail::idle::wakes ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out", "cargo test"),
+    ] {
+        let turn = Turn::new().ran(&format!("LIVE=1 {command}"), 1, failed).ran(&format!("{command} reads"), 0, passed);
+        assert_eq!(turn.line(), "passed tests 1", "{command}");
+    }
+}
+
 #[test]
 fn the_line_says_the_worst_that_is_still_true() {
     hold(vec![

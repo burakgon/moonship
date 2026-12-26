@@ -9,6 +9,7 @@
 
 mod ends;
 mod line;
+mod names;
 mod sieve;
 #[cfg(test)]
 mod tests;
@@ -168,6 +169,11 @@ struct Run {
     words: Vec<String>,
     how: How,
     said: Said,
+    /// The tests it named as failed that none has named as passed since,
+    /// whether it named each that failed, and the packages it was of.
+    fails: BTreeSet<String>,
+    named: bool,
+    among: BTreeSet<String>,
     exit: Option<i64>,
     ms: Option<f64>,
     began: Option<f64>,
@@ -765,6 +771,7 @@ impl Seen {
         let (item, ended) = (&step.item, step.ended);
         let state = item.str("state").unwrap_or_default();
         let bad = state == "failed" || item.num("exit").is_some_and(|n| n != 0.0);
+        self.heal(item);
         let Some(mut parts) = parts else {
             if state != "refused" {
                 self.commands += 1;
@@ -846,6 +853,19 @@ impl Seen {
         }
     }
 
+    /// Of the tests that failed before the command `item`, those it names as
+    /// passed did not fail to the end.
+    fn heal(&mut self, item: &J) {
+        let what = item.str("what").unwrap_or_default();
+        if !["test", "jest"].iter().any(|word| what.contains(word)) || self.runs.iter().all(|run| run.fails.is_empty()) {
+            return;
+        }
+        let lines = ends::plain(printed(item));
+        for run in self.runs.iter_mut().filter(|run| !run.fails.is_empty()) {
+            names::heal(&mut run.fails, &run.among, what, &lines);
+        }
+    }
+
     /// Takes in one run, but for one of which nobody says that a test ran: how
     /// far that came. One in `doubt` is never said to have passed.
     fn run(&mut self, step: &Step, at: Place, part: &Part, lines: &[String], ms: Option<f64>, doubt: bool) -> Result<How, Began> {
@@ -863,6 +883,7 @@ impl Seen {
             },
         };
         let took = matches!(how, How::Passed | How::Failed | How::Empty);
+        let fails = if how == How::Failed && kind == Kind::Tests { names::failed(lines, said.failed) } else { BTreeSet::new() };
         self.runs.push(Run {
             step: id.to_owned(),
             at,
@@ -872,6 +893,9 @@ impl Seen {
             words: part.words.clone(),
             how,
             said,
+            named: !fails.is_empty(),
+            among: names::packages(item.str("what").unwrap_or_default()),
+            fails,
             exit,
             ms: ms.filter(|_| took),
             began: item.num("began").filter(|_| how == How::Running),
@@ -902,7 +926,8 @@ impl Seen {
             let after = |other: &&Run| other.at > run.at && other.how != How::Refused;
             // One that failed counts on where nobody knows how the next went.
             let known = |later: &&Run| run.how != How::Failed || !matches!(later.how, How::Unknown | How::Unfinished);
-            let covered = self.runs.iter().filter(after).filter(known).any(|later| later.scope.covers(&run.scope));
+            // One of which each test has passed since counts no more.
+            let covered = run.named && run.fails.is_empty() || self.runs.iter().filter(after).filter(known).any(|later| later.scope.covers(&run.scope));
             let before: Vec<&Run> = self.runs.iter().filter(|other| other.at < run.at && other.how != How::Refused && other.scope == run.scope).collect();
             let times = if run.how == How::Passed && before.iter().any(|other| other.how != How::Passed) { before.len() + 1 } else { 0 };
             // The look after the turn tells of what changed after a run

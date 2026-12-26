@@ -836,7 +836,7 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
 
 `runs` are at most 12, `more` those left out; the first is the one the line speaks of. Of the same command the last run
 stands, `times` how often it ran, and one that failed until a run at least as wide after it came to an end that is
-known. One that began nothing, as its program, its folder or its script was not there, is no run. A script or a target
+known, or until later commands named each test as passed that it named as failed (0.48). One that began nothing, as its program, its folder or its script was not there, is no run. A script or a target
 called `check` is a run of tests where what it printed tells of some, else a command like others. `exit` is there only
 where it is the run's own, `ms` where the step ran nothing else. Where it is not, the last words of its tool say how it
 ended, as far as they are in sight and can be nobody else's: behind `tail`, behind a search that leaves every line of
