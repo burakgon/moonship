@@ -67,6 +67,9 @@ pub struct Conversation {
     pub n: u64,
     /// Past the first part of the latest connection.
     pub ready: bool,
+    /// Past that of the first one of this epoch: before it, what lies around
+    /// the part comes, too, such as the turn that runs.
+    begun: bool,
     pub items: Vec<Item>,
     index: HashMap<String, usize>,
     pub state: J,
@@ -177,6 +180,7 @@ impl Conversation {
                 self.stale.clear();
                 self.n = 0;
                 self.more = false;
+                self.begun = false;
                 self.floor = None;
                 self.folds = false;
                 self.left.clear();
@@ -197,6 +201,7 @@ impl Conversation {
         }
         if line.flag("ready") {
             self.ready = true;
+            self.begun = true;
             // A program that told no draft has none: the field's is told
             // to it.
             self.drafts_new = true;
@@ -289,7 +294,7 @@ impl Conversation {
     /// nothing is left to ask for, what is put in before the first item is
     /// new, as the note over the first message of who sent it.
     fn passes(&self, item: &J) -> bool {
-        let (Some(floor), Some(id), true) = (self.floor, item.str("id"), self.more) else { return false };
+        let (Some(floor), Some(id), true) = (self.floor, item.str("id"), self.more && self.begun) else { return false };
         let waits = matches!((item.str("kind"), item.str("state")), (Some("ask"), Some("open")) | (Some("user"), Some("waiting")));
         let holds = |held: &Item| held.turn.as_deref() == Some(id) || held.inside.as_deref() == Some(id);
         item.num("at").unwrap_or(0.0) < floor && !waits && !self.index.contains_key(id) && !self.items.iter().any(holds)
@@ -512,7 +517,10 @@ mod tests {
         c.apply(&line(r#"{"hello":1,"epoch":"e2","chat":"c","part":{"from":30,"more":true,"left":{}}}"#));
         c.apply(&line(&format!(r#"{{"n":3,"set":[{{"id":"t3","kind":"turn","at":20}},{}]}}"#, step(30, "t3"))));
         c.apply(&line(r#"{"n":3,"ready":true}"#));
-        assert!(c.lacking().is_empty());
+        assert!(c.get("t3").is_some() && c.lacking().is_empty());
+        // What is told anew of the turns before it comes with their page.
+        c.apply(&line(&format!(r#"{{"n":3,"set":[{}]}}"#, turn("t0", 2))));
+        assert!(c.get("t0").is_none());
         c.apply(&line(&format!(r#"{{"n":4,"set":[{}]}}"#, turn("t3", 20))));
         assert_eq!((c.lacking(), c.steps_of("t3")), (HashSet::from(["t3"]), None));
         assert!(c.whole_turn("t3", &line(&format!(r#"{{"items":[{},{},{}],"more":false}}"#, turn("t3", 20), step(21, "t3"), step(30, "t3")))));
