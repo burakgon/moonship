@@ -255,6 +255,8 @@ pub struct Talk {
     pub(super) dock_hits: Vec<(super::composer::Press, Rect)>,
     /// Since when Stop stands where Send stood.
     pub(super) turned: Option<Instant>,
+    /// When Esc last closed something over the field.
+    pub(super) closed: Option<Instant>,
     pub(super) dock_hover: Option<super::composer::Press>,
     pub(super) dock_pressed: Option<super::composer::Press>,
     /// When a key or a word was last typed in it.
@@ -512,6 +514,7 @@ impl Talk {
             dock: Default::default(),
             dock_hits: vec![],
             turned: None,
+            closed: None,
             dock_hover: None,
             dock_pressed: None,
             typed: None,

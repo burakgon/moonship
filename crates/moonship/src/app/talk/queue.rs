@@ -26,8 +26,9 @@ use crate::app::{
 use std::collections::HashSet;
 use std::time::Instant;
 
-/// For how long a press on Stop does nothing once it took Send's place.
-const TURNED: std::time::Duration = std::time::Duration::from_millis(700);
+/// For how long a press on Stop does nothing once it took Send's place, and
+/// Esc once it closed something.
+pub(super) const TURNED: std::time::Duration = std::time::Duration::from_millis(700);
 
 /// Over the first message, its line of how many and the room under it;
 /// a message's bubble, the room between two; the line of what can be done

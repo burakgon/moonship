@@ -200,6 +200,12 @@ impl Claude {
     /// what took a variable its effect that would have let it run.
     pub(super) fn reasons(&self, request: &J, shown: Option<&str>) -> Vec<String> {
         let mut said = reasons(request);
+        // With everything allowed nothing else would say why. Not of a mode
+        // that asks, as planning.
+        let planning = request.str("tool_name") == Some("ExitPlanMode") || request.str("decision_reason_type") == Some("mode");
+        if said.is_empty() && self.current_mode == "bypassPermissions" && !planning {
+            said.push(ALTHOUGH.to_owned());
+        }
         // Whose it is: with several at work it may be any of them.
         if let Some(name) = request.str("agent_id").and_then(|id| self.helper(id)) {
             said.insert(0, format!("The sub-agent “{name}” asks."));
@@ -224,6 +230,9 @@ impl Claude {
         item.str("what").map(short).filter(|name| !name.is_empty())
     }
 }
+
+/// The reason of a question that has none, where everything is allowed.
+const ALTHOUGH: &str = "Claude Code asks this although it may do everything: a rule in its own settings, or a check of its own.";
 
 /// What the program of `command` has as the variable `name`.
 fn variable(command: &Command, name: &str) -> Option<OsString> {

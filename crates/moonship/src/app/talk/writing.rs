@@ -1375,6 +1375,9 @@ impl Talk {
                 // the field has the keys: the field takes nothing of it.
                 RETURN | ENTER if shift && primary => return false,
                 ESCAPE => {
+                    // One that closed something does not stop the agent, nor
+                    // does the next right behind it, or it held down.
+                    let closed = self.closed.replace(Instant::now());
                     if self.composer.shut_menu() {
                     } else if self.composer.drag.take().is_some() {
                         // The waiting message stays where it was.
@@ -1383,9 +1386,12 @@ impl Talk {
                         self.put_back();
                     } else if let Some((_, draft)) = self.composer.recall.take() {
                         self.composer.set(&draft);
-                    } else if self.stops() {
-                        // Words written stay in the field.
-                        self.stop();
+                    } else {
+                        self.closed = None;
+                        if self.stops() && !key.repeat && closed.is_none_or(|at| at.elapsed() >= super::queue::TURNED) {
+                            // Words written stay in the field.
+                            self.stop();
+                        }
                     }
                     self.composer.keep();
                     return true;

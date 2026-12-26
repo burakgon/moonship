@@ -149,9 +149,13 @@ fn a_card_says_which_sub_agent_asks_and_for_which_place() {
     let request = r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"touch /etc/x"},"permission_suggestions":[],"blocked_path":"/etc/x","agent_id":"a1","tool_use_id":"toolu_3"}"#;
     asks(&mut claude, request);
     let card = became(&mut claude).0.unwrap();
-    assert_eq!(card.str("why"), Some("The sub-agent “Check the tests” asks.\nNeeds access to /etc/x."));
+    assert_eq!(card.str("why").map(|why| why.replace(ALTHOUGH, "ALL")).as_deref(), Some("The sub-agent “Check the tests” asks.\nALL\nNeeds access to /etc/x."));
     // One not known by name, and a place the card shows as what it changes.
     asks(&mut claude, r#"{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/etc/x","content":"x"},"permission_suggestions":[],"blocked_path":"/etc/x","agent_id":"a9","tool_use_id":"toolu_4"}"#);
+    assert_eq!(became(&mut claude).0.unwrap().str("why"), Some(ALTHOUGH));
+    // Where it does not have full access, that it asks needs no word.
+    claude.current_mode = "default".into();
+    asks(&mut claude, r#"{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/etc/x","content":"x"},"permission_suggestions":[],"tool_use_id":"toolu_5"}"#);
     assert_eq!(became(&mut claude).0.unwrap().str("why"), None);
 }
 
@@ -371,10 +375,11 @@ fn a_card_says_why_it_is_asked() {
     let mut claude = begun(&[(VARIABLE, "1"), ("CLAUDE_CODE_CHILD_SESSION", "1")], r#","plugins":[]"#);
     asks(&mut claude, REMOVALS[0]);
     assert_eq!(goes(&mut claude).unwrap_err().str("why").unwrap(), format!("The lab's command\n{EMPTY}\n{VARIABLE} has no effect here: another Claude Code started this one."));
-    // A plain question of a mode that asks has no reason but itself; its
-    // signs for a terminal and what goes on without end are left out.
+    // A plain question has no reason but itself: with everything allowed
+    // the card says that. Signs for a terminal and what goes on without end
+    // are left out.
     let plain = |reason: &str| card(&format!(r#"{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"git push"}},"decision_reason":"{reason}","decision_reason_type":"other"}}"#));
-    assert_eq!(plain("This command requires approval"), None);
+    assert_eq!(plain("This command requires approval").as_deref(), Some(ALTHOUGH));
     assert_eq!(plain("\\u001b[1mBrace\\u001b[0m expansion").as_deref(), Some("Brace expansion"));
     assert_eq!(plain(&"é".repeat(5000)).unwrap(), "é".repeat(LONG) + "…");
 }
