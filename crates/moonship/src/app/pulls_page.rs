@@ -1,6 +1,7 @@
 //! The page of pull requests: a place to work from (0.31, drawing
-//! `10d-pulls.html` 2). The pull requests of every project on GitHub of the
-//! computer in front, chosen by seven tabs with their counts (Needs You,
+//! `10d-pulls.html` 2). The pull requests of every project on GitHub of
+//! every connected computer (0.47; one that several of them have a project
+//! of is there once), chosen by seven tabs with their counts (Needs You,
 //! Open, Mine, Review Requested, Drafts, Closed, Merged) and the saved
 //! views after them, searched with `label:`, `author:` and `project:`,
 //! narrowed by the selects, sorted six ways; a row tells its number,
@@ -68,21 +69,40 @@ const OLDER: &str = "Update Moonship on that computer to see its pull requests h
 /// GitHub's own program says so where it is signed out.
 const SIGNED_OUT: &str = "gh auth login";
 
-/// A project on GitHub of the computer: its folder, its name, and the
-/// workspace whose page of a pull request opens where no workspace is on
-/// the pull request's branch.
+/// Where a project is: its computer, by name, and its folder there.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Place {
+    pub computer: String,
+    pub root: String,
+}
+
+/// A project on GitHub: where it is, its name, and the workspace whose page
+/// of a pull request opens where no workspace is on the pull request's
+/// branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
-    pub root: String,
+    pub place: Place,
     pub name: String,
     pub workspace: String,
 }
 
+/// A connected computer as the list reads it: the way there, whether it
+/// answers now, its projects, and the workspaces on their branches (project,
+/// branch, name).
+pub struct Reads {
+    pub route: Connection,
+    pub answers: bool,
+    pub projects: Vec<Project>,
+    pub workspaces: Vec<(Place, String, String)>,
+}
+
 /// One pull request, as its project's computer read it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    pub root: String,
+    pub place: Place,
     pub project: String,
+    /// Which of the computers that told it shows: the one with the lowest.
+    rank: usize,
     pub number: u64,
     pub title: String,
     pub url: String,
@@ -117,13 +137,14 @@ fn color(hex: &str) -> Rgb {
 }
 
 impl Row {
-    fn of(root: &str, project: &str, j: &J) -> Option<Row> {
+    fn of(place: &Place, project: &str, j: &J) -> Option<Row> {
         let text = |key: &str| super::text_field::visible(j.str(key).unwrap_or_default());
         let count = |key: &str| j.num(key).filter(|n| *n >= 0. && *n < 9e15).unwrap_or(0.) as u64;
         let draft = j.flag("draft");
         Some(Row {
-            root: root.to_owned(),
+            place: place.clone(),
             project: project.to_owned(),
+            rank: 0,
             number: j.num("number").filter(|n| *n >= 1. && *n < 9e15)? as u64,
             title: text("title"),
             url: j.str("url").filter(|u| u.starts_with("https://")).unwrap_or_default().to_owned(),
@@ -149,6 +170,11 @@ impl Row {
 
     fn open(&self) -> bool {
         matches!(self.state.as_str(), "open" | "draft")
+    }
+
+    /// Its project, with the computer that one is on where it is not this.
+    fn of_project(&self) -> String {
+        if self.place.computer == "local" { self.project.clone() } else { format!("{} · {}", self.place.computer, self.project) }
     }
 
     /// It waits on the reader: theirs with a failed check or changes asked
@@ -320,7 +346,7 @@ fn ago(at: u64) -> String {
 struct Answer {
     stamp: u64,
     state: &'static str,
-    root: String,
+    place: Place,
     more: bool,
     pages: Vec<J>,
     /// Where the page after them begins: none after the last.
@@ -333,35 +359,46 @@ struct Answer {
 struct Set {
     rows: Vec<Row>,
     /// The projects whose list could not be read, and why.
-    failed: Vec<(String, String)>,
+    failed: Vec<(Place, String)>,
     /// The projects with more to read, and their cursors.
-    next: HashMap<String, String>,
+    next: HashMap<Place, String>,
     /// How many pages after its first each project shows, by Show More: as
     /// many are read of it anew.
-    further: HashMap<String, usize>,
-    /// How many each project has on GitHub, read or not.
-    totals: HashMap<String, usize>,
+    further: HashMap<Place, usize>,
+    /// How many each project has on GitHub, read or not, with the repository
+    /// it is there.
+    totals: HashMap<Place, (String, usize)>,
     waiting: usize,
     stamp: u64,
     read: bool,
 }
 
-/// The pull requests of the computer in front, read now and then for the
+/// The pull requests of every connected computer, read now and then for the
 /// Sidebar's count and whenever the page opens.
 pub struct PullList {
-    pub connection: Option<Connection>,
+    /// The computers, the one in front first, each with whether it answers
+    /// now.
+    computers: Vec<(Connection, bool)>,
     projects: Vec<Project>,
+    /// The workspaces on each project's branches: (project, branch, name).
+    workspaces: Vec<(Place, String, String)>,
     /// Open, closed and merged, each read on its own: the last two when
     /// they are asked for.
     sets: HashMap<&'static str, Set>,
     /// The projects whose remotes are not on GitHub: left out, and named.
-    left_out: Vec<String>,
+    left_out: Vec<Place>,
+    /// Those still to be asked: they came after the list was read, or their
+    /// computer did not answer then.
+    owed: Vec<Place>,
+    /// When all of them were asked last.
     asked_at: Option<Instant>,
-    /// When the open list was read whole last.
+    /// When the open list that was read whole last was asked for.
     read_at: Option<Instant>,
     /// Whether it might read by itself when last tended: the window key,
     /// the row shown.
     was_free: bool,
+    /// When the window went through the computers' lists for it last.
+    pub looked: Option<Instant>,
     stamp: u64,
     tell: mpsc::Sender<Answer>,
     answers: mpsc::Receiver<Answer>,
@@ -370,7 +407,21 @@ pub struct PullList {
 impl Default for PullList {
     fn default() -> Self {
         let (tell, answers) = mpsc::channel();
-        PullList { connection: None, projects: Vec::new(), sets: HashMap::new(), left_out: Vec::new(), asked_at: None, read_at: None, was_free: false, stamp: 0, tell, answers }
+        PullList {
+            computers: Vec::new(),
+            projects: Vec::new(),
+            workspaces: Vec::new(),
+            sets: HashMap::new(),
+            left_out: Vec::new(),
+            owed: Vec::new(),
+            asked_at: None,
+            read_at: None,
+            was_free: false,
+            looked: None,
+            stamp: 0,
+            tell,
+            answers,
+        }
     }
 }
 
@@ -383,120 +434,190 @@ impl PullList {
         self.set("open").map_or(&[], |set| set.rows.as_slice())
     }
 
-    /// The computer and its projects as the window knows them now. Where
-    /// it may read by itself (`free`: the window keeps up, the Sidebar
-    /// shows the row, and no lab turned the watcher off), another computer
-    /// or projects that changed are read anew, a list older than five
-    /// minutes is read as that begins, and any list every ten minutes. Else
-    /// nothing is asked until the page opens.
-    pub fn tend(&mut self, waker: &Waker, connection: &Connection, projects: Vec<Project>, free: bool) {
+    /// The connected computers and their projects as the window knows them
+    /// now. Where it may read by itself (`free`: the window keeps up, the
+    /// Sidebar shows the row, and no lab turned the watcher off), a list
+    /// older than five minutes is read as that begins, and any list every
+    /// ten minutes. There, and while the page is `open`, a project that came
+    /// since, and one whose computer did not answer then, is read as soon as
+    /// it can be. Else nothing is asked until the page opens.
+    pub fn tend(&mut self, waker: &Waker, told: Vec<Reads>, free: bool, open: bool) {
         let free = free && std::env::var("MOONSHIP_PULL_WATCH").ok().as_deref() != Some("off");
         let became = free && !std::mem::replace(&mut self.was_free, free);
-        let other = self.connection.as_ref().is_none_or(|c| !c.same(connection));
-        let changed = other || projects != self.projects;
-        if other {
-            self.sets.clear();
-            self.left_out.clear();
-            self.read_at = None;
-        }
-        self.connection = Some(connection.clone());
-        if changed {
-            self.projects_are(projects);
-            // What was asked of other projects is let go, and the list is
-            // read anew as soon as it may be.
-            self.stamp += 1;
-            for set in self.sets.values_mut() {
-                set.waiting = 0;
-            }
-            self.asked_at = None;
-        }
-        if !free || self.reading() {
+        self.computers_are(told);
+        if !(free || open) || self.reading() {
             return;
         }
         let age = self.asked_at.map(|at| at.elapsed());
-        if age.is_none_or(|age| age >= AGAIN || became && age >= STALE) {
+        if free && age.is_none_or(|age| age >= AGAIN || became && age >= STALE) {
             self.ask(waker);
+        } else if age.is_some() {
+            self.ask_owed(waker);
+        }
+    }
+
+    /// The computers and what they have from here on. What was read of one
+    /// that does not answer for a while stays, and is read anew once it does.
+    fn computers_are(&mut self, told: Vec<Reads>) {
+        let order = |all: &[(Connection, bool)]| all.iter().map(|(route, _)| route.name().to_owned()).collect::<Vec<_>>();
+        let before = order(&self.computers);
+        let (mut projects, mut workspaces) = (Vec::new(), Vec::new());
+        self.computers.clear();
+        for of in told {
+            self.computers.push((of.route, of.answers));
+            projects.extend(of.projects);
+            workspaces.extend(of.workspaces);
+        }
+        let moved = before != order(&self.computers) || workspaces != self.workspaces;
+        self.workspaces = workspaces;
+        if projects != self.projects {
+            self.projects_are(projects);
+        }
+        let away: Vec<&str> = self.computers.iter().filter(|(_, answers)| !answers).map(|(route, _)| route.name()).collect();
+        for set in self.sets.values_mut().filter(|_| !away.is_empty()) {
+            set.failed.retain(|(place, _)| {
+                let gone = away.contains(&place.computer.as_str());
+                if gone && !self.owed.contains(place) {
+                    self.owed.push(place.clone());
+                }
+                !gone
+            });
+        }
+        if moved {
+            self.rank();
         }
     }
 
     /// Its projects from here on: what was read of one that left the Sidebar
-    /// goes with it.
+    /// goes with it, and one that came is still to be asked.
     fn projects_are(&mut self, projects: Vec<Project>) {
-        let here = |root: &str| projects.iter().any(|p| p.root == root);
+        let here = |place: &Place| projects.iter().find(|p| p.place == *place);
         for set in self.sets.values_mut() {
-            set.rows.retain(|row| here(&row.root));
-            set.failed.retain(|(root, _)| here(root));
-            set.next.retain(|root, _| here(root));
-            set.further.retain(|root, _| here(root));
-            set.totals.retain(|root, _| here(root));
+            set.rows.retain_mut(|row| here(&row.place).is_some_and(|now| {
+                row.project.clone_from(&now.name);
+                true
+            }));
+            set.failed.retain(|(place, _)| here(place).is_some());
+            set.next.retain(|place, _| here(place).is_some());
+            set.further.retain(|place, _| here(place).is_some());
+            set.totals.retain(|place, _| here(place).is_some());
         }
-        self.left_out.retain(|root| here(root));
+        self.left_out.retain(|place| here(place).is_some());
+        self.owed.retain(|place| here(place).is_some());
+        let came = projects.iter().filter(|p| !self.projects.iter().any(|had| had.place == p.place)).map(|p| p.place.clone());
+        self.owed.extend(came.collect::<Vec<_>>());
         self.projects = projects;
+    }
+
+    /// Of a pull request that several computers told one shows: from where a
+    /// workspace is on its branch, else from where it needs the reader, as
+    /// each computer has a sign-in of its own, else from the one in front.
+    fn rank(&mut self) {
+        let all = self.computers.len() + 1;
+        let order: HashMap<&str, usize> = self.computers.iter().enumerate().map(|(at, (route, _))| (route.name(), at)).collect();
+        for row in self.sets.values_mut().flat_map(|set| &mut set.rows) {
+            let apart = if working(&self.workspaces, row).is_some() { 0 } else if row.needs_you() { all } else { 2 * all };
+            row.rank = apart + order.get(row.place.computer.as_str()).copied().unwrap_or(all - 1);
+        }
+    }
+
+    /// Whether the computer called `name` answers now.
+    fn answering(&self, name: &str) -> bool {
+        self.computers.iter().any(|(route, answers)| *answers && route.name() == name)
+    }
+
+    /// The states that were read: the open ones always.
+    fn states(&self) -> Vec<&'static str> {
+        std::iter::once("open").chain(["closed", "merged"].into_iter().filter(|state| self.sets.contains_key(state))).collect()
     }
 
     /// Asks each project's computer for its open pull requests, and the
     /// closed and merged ones read before.
     pub fn ask(&mut self, waker: &Waker) {
-        let states: Vec<&'static str> = std::iter::once("open").chain(["closed", "merged"].into_iter().filter(|state| self.sets.contains_key(state))).collect();
-        for state in states {
+        for state in self.states() {
             self.ask_state(waker, state, false);
+        }
+    }
+
+    /// Asks for those that could not be asked with the others, or came since,
+    /// where their computer answers.
+    fn ask_owed(&mut self, waker: &Waker) {
+        let (ready, owed) = std::mem::take(&mut self.owed).into_iter().partition::<Vec<_>, _>(|place| self.answering(&place.computer));
+        self.owed = owed;
+        if ready.is_empty() {
+            return;
+        }
+        for state in self.states() {
+            self.send(waker, state, ready.iter().map(|place| (place.clone(), None, 1)).collect());
         }
     }
 
     /// Asks for one state's pull requests: anew, or the next of each project
     /// that has more (Load more).
     fn ask_state(&mut self, waker: &Waker, state: &'static str, more: bool) {
-        let Some(connection) = self.connection.clone() else { return };
         self.stamp += 1;
+        let set = self.sets.entry(state).or_default();
+        (set.stamp, set.waiting) = (self.stamp, 0);
+        let mut asks: Vec<(Place, Option<String>, usize)> = if more {
+            set.next.iter().map(|(place, cursor)| (place.clone(), Some(cursor.clone()), 1)).collect()
+        } else {
+            self.projects.iter().map(|p| (p.place.clone(), None, 1 + set.further.get(&p.place).copied().unwrap_or_default())).collect()
+        };
+        asks.retain(|(place, ..)| self.answering(&place.computer));
         if state == "open" && !more {
             self.asked_at = Some(Instant::now());
+            self.owed = self.projects.iter().filter(|p| !self.answering(&p.place.computer)).map(|p| p.place.clone()).collect();
         }
-        let stamp = self.stamp;
-        let set = self.sets.entry(state).or_default();
-        set.stamp = stamp;
-        let asks: Vec<(String, Option<String>, usize)> = if more {
-            set.next.iter().map(|(root, cursor)| (root.clone(), Some(cursor.clone()), 1)).collect()
-        } else {
-            self.projects.iter().map(|p| (p.root.clone(), None, 1 + set.further.get(&p.root).copied().unwrap_or_default())).collect()
-        };
-        set.waiting = asks.len();
-        if asks.is_empty() {
+        if asks.is_empty() && !more && let Some(set) = self.sets.get_mut(state) {
             set.read = true;
             return;
         }
-        let (tell, waker) = (self.tell.clone(), waker.clone());
-        // One after another: GitHub's own program is not started many
-        // times at once on the computer.
-        let _ = std::thread::Builder::new().name("pull-list".into()).spawn(move || {
-            for (root, mut next, most) in asks {
-                let more = next.is_some();
-                let (mut pages, mut failed) = (Vec::new(), None);
-                while pages.len() < most && failed.is_none() {
-                    let mut args = vec!["issues", "pulls", &root];
-                    if state != "open" {
-                        args.extend(["--state", state]);
-                    }
-                    if let Some(cursor) = &next {
-                        args.extend(["--after", cursor.as_str()]);
-                    }
-                    let told = super::projects::request(&connection, &args).map_err(|why| if why == crate::projects::UNKNOWN { OLDER.to_owned() } else { why });
-                    match told.and_then(|text| J::parse(&text).ok_or_else(|| "The computer's answer could not be read.".to_owned())) {
-                        Ok(page) => {
-                            next = page.str("next").filter(|c| !c.is_empty()).map(str::to_owned);
-                            pages.push(page);
-                            if next.is_none() {
-                                break;
-                            }
-                        }
-                        Err(why) => failed = Some(why),
-                    }
-                }
-                if tell.send(Answer { stamp, state, root, more, pages, next, failed }).is_err() {
-                    return;
-                }
-                waker.wake();
+        self.send(waker, state, asks);
+    }
+
+    /// Asks the computers, all at once: each for its projects one after
+    /// another, as GitHub's own program is not started many times at once.
+    fn send(&mut self, waker: &Waker, state: &'static str, asks: Vec<(Place, Option<String>, usize)>) {
+        let Some(set) = self.sets.get_mut(state) else { return };
+        set.waiting += asks.len();
+        let stamp = set.stamp;
+        for (route, _) in &self.computers {
+            let its: Vec<_> = asks.iter().filter(|(place, ..)| place.computer == route.name()).cloned().collect();
+            if its.is_empty() {
+                continue;
             }
-        });
+            let (route, tell, waker) = (route.clone(), self.tell.clone(), waker.clone());
+            let _ = std::thread::Builder::new().name("pull-list".into()).spawn(move || {
+                for (place, mut next, most) in its {
+                    let more = next.is_some();
+                    let (mut pages, mut failed) = (Vec::new(), None);
+                    while pages.len() < most && failed.is_none() {
+                        let mut args = vec!["issues", "pulls", &place.root];
+                        if state != "open" {
+                            args.extend(["--state", state]);
+                        }
+                        if let Some(cursor) = &next {
+                            args.extend(["--after", cursor.as_str()]);
+                        }
+                        let told = super::projects::request(&route, &args).map_err(|why| if why == crate::projects::UNKNOWN { OLDER.to_owned() } else { why });
+                        match told.and_then(|text| J::parse(&text).ok_or_else(|| "The computer's answer could not be read.".to_owned())) {
+                            Ok(page) => {
+                                next = page.str("next").filter(|c| !c.is_empty()).map(str::to_owned);
+                                pages.push(page);
+                                if next.is_none() {
+                                    break;
+                                }
+                            }
+                            Err(why) => failed = Some(why),
+                        }
+                    }
+                    if tell.send(Answer { stamp, state, place, more, pages, next, failed }).is_err() {
+                        return;
+                    }
+                    waker.wake();
+                }
+            });
+        }
     }
 
     /// Takes what came; whether anything did.
@@ -507,49 +628,52 @@ impl PullList {
             came = true;
             set.waiting = set.waiting.saturating_sub(1);
             // None of a project that left the Sidebar meanwhile.
-            let Some(name) = self.projects.iter().find(|p| p.root == answer.root).map(|p| p.name.clone()) else { continue };
+            let Some(name) = self.projects.iter().find(|p| p.place == answer.place).map(|p| p.name.clone()) else { continue };
             if !answer.more {
-                set.rows.retain(|row| row.root != answer.root);
-                set.totals.remove(&answer.root);
+                set.rows.retain(|row| row.place != answer.place);
+                set.totals.remove(&answer.place);
             }
-            set.failed.retain(|(root, _)| *root != answer.root);
-            set.next.remove(&answer.root);
+            set.failed.retain(|(place, _)| *place != answer.place);
+            set.next.remove(&answer.place);
             for told in &answer.pages {
-                for row in told.arr("pulls").iter().filter_map(|j| Row::of(&answer.root, &name, j)) {
-                    if !set.rows.iter().any(|had| had.root == row.root && had.number == row.number) {
+                for row in told.arr("pulls").iter().filter_map(|j| Row::of(&answer.place, &name, j)) {
+                    if !set.rows.iter().any(|had| had.place == row.place && had.number == row.number) {
                         set.rows.push(row);
                     }
                 }
                 if let Some(total) = told.num("total").filter(|n| *n >= 0. && *n < 1e9) {
-                    set.totals.insert(answer.root.clone(), total as usize);
+                    set.totals.insert(answer.place.clone(), (told.str("repo").unwrap_or_default().to_owned(), total as usize));
                 }
             }
             if !answer.pages.is_empty() {
-                self.left_out.retain(|root| *root != answer.root);
-                let further = set.further.entry(answer.root.clone()).or_default();
+                self.left_out.retain(|place| *place != answer.place);
+                let further = set.further.entry(answer.place.clone()).or_default();
                 *further = if answer.more { *further + answer.pages.len() } else { answer.pages.len() - 1 };
             }
             // Of a page that was not given too: it can be asked for again.
             if let Some(cursor) = answer.next {
-                set.next.insert(answer.root.clone(), cursor);
+                set.next.insert(answer.place.clone(), cursor);
             }
             match answer.failed {
                 None => {}
                 // A project whose remote is not on GitHub has no pull
                 // requests here, and that is no failure: it is named.
                 Some(why) if why == crate::projects::issues::NO_REPO => {
-                    if !self.left_out.contains(&answer.root) {
-                        self.left_out.push(answer.root.clone());
+                    if !self.left_out.contains(&answer.place) {
+                        self.left_out.push(answer.place.clone());
                     }
                 }
-                Some(why) => set.failed.push((answer.root.clone(), why)),
+                Some(why) => set.failed.push((answer.place.clone(), why)),
             }
             if set.waiting == 0 {
                 set.read = true;
                 if answer.state == "open" {
-                    self.read_at = Some(Instant::now());
+                    self.read_at = self.asked_at.or_else(|| Some(Instant::now()));
                 }
             }
+        }
+        if came {
+            self.rank();
         }
         came
     }
@@ -557,11 +681,11 @@ impl PullList {
     /// What the Sidebar's row says of them: "2 need you", else how many
     /// are open; nothing while nothing is known.
     pub fn count(&self) -> Option<String> {
-        let rows = self.open_rows();
+        let rows = once(self.open_rows().iter().enumerate().collect());
         if !self.set("open").is_some_and(|set| set.read) && rows.is_empty() {
             return None;
         }
-        let needs = rows.iter().filter(|row| row.needs_you()).count();
+        let needs = rows.iter().filter(|(_, row)| row.needs_you()).count();
         Some(match needs {
             0 if rows.is_empty() => return None,
             0 => rows.len().to_string(),
@@ -571,17 +695,55 @@ impl PullList {
     }
 
     /// A project's open pull requests, for the form to stack on.
-    pub fn stacks_of(&self, root: &str) -> Vec<super::pull_request::Stack> {
-        self.open_rows().iter().filter(|row| row.root == root).map(|row| super::pull_request::Stack { number: row.number, branch: row.branch.clone(), title: row.title.clone() }).collect()
+    pub fn stacks_of(&self, computer: &str, root: &str) -> Vec<super::pull_request::Stack> {
+        self.open_rows().iter().filter(|row| row.place.computer == computer && row.place.root == root).map(|row| super::pull_request::Stack { number: row.number, branch: row.branch.clone(), title: row.title.clone() }).collect()
     }
 
     pub fn reading(&self) -> bool {
         self.sets.values().any(|set| set.waiting > 0)
     }
 
-    fn name_of(&self, root: &str) -> String {
-        self.projects.iter().find(|p| p.root == root).map_or_else(|| root.to_owned(), |p| p.name.clone())
+    fn name_of(&self, place: &Place) -> String {
+        self.projects.iter().find(|p| p.place == *place).map_or_else(|| place.root.clone(), |p| p.name.clone())
     }
+
+    /// The projects at these places by their names, each once.
+    fn names_of<'a>(&self, places: impl Iterator<Item = &'a Place>) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for name in places.map(|place| self.name_of(place)) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// The workspace whose page of a pull request opens for a project, where
+    /// none is on its branch.
+    pub fn workspace_of(&self, place: &Place) -> Option<String> {
+        self.projects.iter().find(|p| p.place == *place).map(|p| p.workspace.clone())
+    }
+}
+
+/// The workspace already on a pull request's branch, by its name.
+fn working<'a>(workspaces: &'a [(Place, String, String)], row: &Row) -> Option<&'a str> {
+    (!row.fork).then(|| workspaces.iter().find(|(place, branch, _)| *place == row.place && *branch == row.branch).map(|(_, _, name)| name.as_str())).flatten()
+}
+
+/// Each pull request once: of one that several computers told, what the one
+/// told that ranks first.
+fn once(rows: Vec<(usize, &Row)>) -> Vec<(usize, &Row)> {
+    let mut first: HashMap<&str, (usize, &str)> = HashMap::new();
+    for (_, row) in &rows {
+        let own = (row.rank, row.place.computer.as_str());
+        first.entry(&row.url).and_modify(|had| *had = own.min(*had)).or_insert(own);
+    }
+    rows.into_iter().filter(|(_, row)| row.url.is_empty() || first[row.url.as_str()].1 == row.place.computer).collect()
+}
+
+/// A computer in a sentence: "this Mac", or by its name.
+fn on(computer: &str) -> String {
+    super::finder::called(computer).replacen("This ", "this ", 1)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -606,7 +768,7 @@ pub enum Spot {
     ViewKeep,
     ViewCancel,
     /// A row, by its project's folder and number, and its actions.
-    Row(String, u64),
+    Row(Place, u64),
     Open,
     Start,
     Review,
@@ -618,8 +780,8 @@ pub enum Spot {
     StartTell,
     StartCancel,
     StartGo,
-    /// A project that could not be read: sign in, or try again.
-    SignIn(String),
+    /// Projects that could not be read: sign in at that one, or try again.
+    SignIn(Place),
     Again,
 }
 
@@ -651,7 +813,7 @@ fn view_name_room(field: Rect, scale: f64) -> Rect {
 
 impl Start {
     fn of(&self, row: &Row) -> bool {
-        self.row.root == row.root && self.row.number == row.number
+        self.row.place == row.place && self.row.number == row.number
     }
 }
 
@@ -682,7 +844,7 @@ pub enum Outcome {
     /// is a rule.
     Menu(Rect, Vec<Option<(String, bool, String)>>),
     /// `gh auth login` in a Terminal of the project's computer.
-    SignIn(String),
+    SignIn(Place),
     /// Changes, where a pull request is opened.
     Changes,
 }
@@ -697,8 +859,8 @@ type Items = Vec<Option<(String, bool, String)>>;
 /// was read; the search, Refresh and ×.
 #[derive(Clone, Debug, Default)]
 struct Top {
-    /// The projects not on GitHub, in words; or the computer, where it
-    /// has none. It gives way to `when` where both do not fit whole.
+    /// The projects not on GitHub, and the computers that are away, in
+    /// words. It gives way to `when` where both do not fit whole.
     left: Option<String>,
     /// When the list was read, or that it is being read.
     when: String,
@@ -770,7 +932,8 @@ struct Layout {
     groups: Vec<(String, Rect)>,
     rows: Vec<(usize, Rect)>,
     actions: Vec<(Spot, Rect, String)>,
-    /// Lines over the rows: projects that failed, with their buttons.
+    /// Lines of projects that failed, with their buttons: those of the
+    /// computer in front over the rows, and those of the others under them.
     notes: Vec<(String, Rect, Buttons)>,
     more: Option<(Rect, Rect, String)>,
     bottom: i32,
@@ -781,8 +944,7 @@ struct Layout {
 }
 
 pub struct PullsPage {
-    pub computer: String,
-    /// Its projects are still to be told: the list is read once they are.
+    /// The projects are still to be told: the list is read once they are.
     pub waits: bool,
     search: TextField,
     scope: Scope,
@@ -794,13 +956,11 @@ pub struct PullsPage {
     renamed: Option<(usize, (String, Scope))>,
     says: Option<String>,
     /// The row chosen, by its project and number.
-    chosen: Option<(String, u64)>,
+    chosen: Option<(Place, u64)>,
     focus: Option<Spot>,
     hover: Option<Spot>,
     pressed: Option<Spot>,
     scroll: i32,
-    /// The workspaces on each project's branches: (root, branch, name).
-    pub workspaces: Vec<(String, String, String)>,
     /// The sheet of "Start a workspace on this branch", while it is open.
     pub start: Option<Start>,
     /// The pull request the menu of its row was opened for: what is chosen
@@ -813,13 +973,12 @@ pub struct PullsPage {
 }
 
 impl PullsPage {
-    pub fn new(computer: String) -> PullsPage {
-        Self::with_views(computer, read_views())
+    pub fn new() -> PullsPage {
+        Self::with_views(read_views())
     }
 
-    fn with_views(computer: String, views: Vec<(String, Scope)>) -> PullsPage {
+    fn with_views(views: Vec<(String, Scope)>) -> PullsPage {
         PullsPage {
-            computer,
             waits: false,
             search: TextField::new(String::new(), false),
             scope: Scope::default(),
@@ -832,7 +991,6 @@ impl PullsPage {
             hover: None,
             pressed: None,
             scroll: 0,
-            workspaces: Vec::new(),
             start: None,
             offered: None,
             tipped: false,
@@ -1044,14 +1202,15 @@ impl PullsPage {
         p.text(Rect { x: tell.x + p.px(26.), y: tell.y + p.px(22.), width: inner - p.px(26.), height: p.px(18.) }, "Its number, title and address are the agent's first message.", Style::Note, Align::Start, c.tertiary);
         // Where it goes, and the two buttons.
         let wher = Rect { x, y: go.y, width: cancel.x - x - p.px(8.), height: go.height };
-        let said = start.failed.clone().unwrap_or_else(|| format!("In {}, on {}", start.row.project, self.computer.replacen("This ", "this ", 1)));
+        let said = start.failed.clone().unwrap_or_else(|| format!("In {}, on {}", start.row.project, on(&start.row.place.computer)));
         p.text(wher, &fit(&said, Style::Note, wher.width, scale), Style::Note, Align::Start, if start.failed.is_some() { theme.danger() } else { c.tertiary });
         the::button(p, cancel, "Cancel", None, the::Kind::Quiet, State::hover(lit(&Spot::StartCancel)), theme);
         the::button(p, go, if start.working { "Starting…" } else { START_GO }, None, the::Kind::Main, State::hover(lit(&Spot::StartGo)), theme);
         caret
     }
 
-    /// The rows of a filter, before the search and the pickers.
+    /// The rows of a filter, before the search and the pickers: of a pull
+    /// request that several computers told, each one's.
     fn of_filter<'a>(list: &'a PullList, filter: &str) -> Vec<(usize, &'a Row)> {
         let (state, keep): (&str, fn(&Row) -> bool) = match filter {
             "needs" => ("open", Row::needs_you),
@@ -1072,7 +1231,7 @@ impl PullsPage {
             _ => "open",
         };
         list.set(state).filter(|set| set.read || !set.rows.is_empty())?;
-        Some(Self::of_filter(list, filter).len())
+        Some(once(Self::of_filter(list, filter)).len())
     }
 
     fn state_of(&self) -> &'static str {
@@ -1094,6 +1253,8 @@ impl PullsPage {
             .filter(|(_, row)| self.scope.label.as_ref().is_none_or(|l| row.labels.iter().any(|(name, _)| name == l)))
             .filter(|(_, row)| self.scope.author.as_ref().is_none_or(|a| row.author == *a))
             .collect();
+        // By then, as a project may have another name on another computer.
+        shown = once(shown);
         let me = |row: &Row| u8::from(!row.needs_you());
         match self.scope.sort {
             "blocked" => shown.sort_by_key(|(_, r)| (me(r), r.readiness(), std::cmp::Reverse(r.updated))),
@@ -1117,14 +1278,9 @@ impl PullsPage {
         list.set(self.state_of()).map_or(&[], |set| set.rows.as_slice())
     }
 
-    /// The workspace already on a pull request's branch, by its name.
-    fn working(&self, row: &Row) -> Option<&str> {
-        (!row.fork).then(|| self.workspaces.iter().find(|(root, branch, _)| *root == row.root && *branch == row.branch).map(|(_, _, name)| name.as_str())).flatten()
-    }
-
     /// The open pull request whose branch another is opened into.
     fn stacked_on(list: &PullList, row: &Row) -> Option<u64> {
-        list.open_rows().iter().find(|other| other.root == row.root && other.branch == row.base && other.number != row.number).map(|other| other.number)
+        list.open_rows().iter().find(|other| other.place == row.place && other.branch == row.base && other.number != row.number).map(|other| other.number)
     }
 
     /// The row of tools: the seven filters with their counts and the saved
@@ -1192,10 +1348,11 @@ impl PullsPage {
         let p = |n: f64| px(n, scale);
         // The page stands in the window's middle, in its room (0.31).
         let sheet = room;
-        // The head: the projects not on GitHub, and when the list was
-        // read; a computer with no project names itself.
-        let out: Vec<String> = list.left_out.iter().map(|root| list.name_of(root)).collect();
-        let left = page::names_that(&out, "is not on GitHub", "are not on GitHub").or_else(|| list.projects.is_empty().then(|| self.computer.clone()));
+        // The head: the projects not on GitHub, the computers that are away
+        // and when the list was read.
+        let away: Vec<String> = list.computers.iter().filter(|(_, answers)| !answers).map(|(route, _)| super::finder::called(route.name()).to_owned()).collect();
+        let left = [page::names_that(&list.names_of(list.left_out.iter()), "is not on GitHub", "are not on GitHub"), page::names_that(&away, "is not connected", "are not connected")];
+        let left = Some(left.into_iter().flatten().collect::<Vec<_>>().join(" · ")).filter(|words| !words.is_empty());
         let when = if self.waits || list.reading() {
             "Reading…".to_owned()
         } else {
@@ -1245,25 +1402,20 @@ impl PullsPage {
         let mut y = list_r.y - scrolled;
         let mut notes = Vec::new();
         let set = list.set(self.state_of());
-        for (root, why) in set.map_or(&[][..], |set| set.failed.as_slice()) {
-            let name = list.name_of(root);
-            let signed_out = why.contains(SIGNED_OUT);
-            let words = if signed_out { format!("{name} could not be read: gh is signed out.") } else { format!("{name} could not be read: {why}") };
-            let row = Rect { x: list_r.x + p(PAD), y: y + p(8.), width: list_r.width - 2 * p(PAD), height: p(30.) };
+        let mut note = |(words, sign_in): (String, Option<Place>), y: &mut i32| {
+            let row = Rect { x: list_r.x + p(PAD), y: *y + p(8.), width: list_r.width - 2 * p(PAD), height: p(30.) };
             let mut buttons = Vec::new();
             let mut bx = row.x + row.width;
-            for (spot, label) in [(Spot::Again, "Try Again"), (Spot::SignIn(root.clone()), "Sign In to GitHub…")] {
-                if spot != Spot::Again && !signed_out {
-                    continue;
-                }
+            for (spot, label) in [Some((Spot::Again, "Try Again")), sign_in.map(|place| (Spot::SignIn(place), "Sign In to GitHub…"))].into_iter().flatten() {
                 let bw = the::button_wide(label, false, scale);
                 bx -= bw;
                 buttons.push((spot, Rect { x: bx, y: row.y + p(1.), width: bw, height: p(BUTTON) }, label.to_owned()));
                 bx -= p(8.);
             }
             notes.push((words, row, buttons));
-            y += p(38.);
-        }
+            *y += p(38.);
+        };
+        self.failed(list, true).into_iter().for_each(|failed| note(failed, &mut y));
         let mut groups = Vec::new();
         let mut rows = Vec::new();
         let mut actions = Vec::new();
@@ -1300,8 +1452,15 @@ impl PullsPage {
                 y += r.height;
             }
         }
-        let read = self.rows_of(list).len();
-        let total = set.map_or(read, |set| set.totals.values().sum::<usize>().max(read));
+        self.failed(list, false).into_iter().for_each(|failed| note(failed, &mut y));
+        let read = once(self.rows_of(list).iter().enumerate().collect()).len();
+        // A repository that several computers have a project of counts once.
+        let mut each: HashMap<&str, usize> = HashMap::new();
+        for (repo, total) in set.iter().flat_map(|set| set.totals.values()) {
+            let known = each.entry(repo).or_default();
+            *known = if repo.is_empty() { *known + total } else { *total.max(known) };
+        }
+        let total = each.values().sum::<usize>().max(read);
         let more = set.is_some_and(|s| !s.next.is_empty()).then(|| {
             let words = format!("{read} of {total} shown");
             let row = Rect { x: list_r.x + p(PAD), y: y + p(10.), width: list_r.width - 2 * p(PAD), height: p(BUTTON) };
@@ -1351,7 +1510,33 @@ impl PullsPage {
             return Some(spot.clone());
         }
         let rows = self.rows_of(list);
-        l.rows.iter().find(|(_, r)| r.contains(x, y)).and_then(|(at, _)| rows.get(*at)).map(|row| Spot::Row(row.root.clone(), row.number))
+        l.rows.iter().find(|(_, r)| r.contains(x, y)).and_then(|(at, _)| rows.get(*at)).map(|row| Spot::Row(row.place.clone(), row.number))
+    }
+
+    /// What could not be read, in a line for each computer and reason, and
+    /// the project to sign in for where that is why: of the computer in
+    /// front, or of the others.
+    fn failed(&self, list: &PullList, front: bool) -> Vec<(String, Option<Place>)> {
+        let first = list.computers.first().map(|(route, _)| route.name());
+        let mut all: Vec<(&str, &str, Vec<&Place>)> = Vec::new();
+        for (place, why) in list.set(self.state_of()).map_or(&[][..], |set| set.failed.as_slice()) {
+            let computer = place.computer.as_str();
+            if first.is_none_or(|first| first == computer) != front {
+                continue;
+            }
+            let why = if why.contains(SIGNED_OUT) { SIGNED_OUT } else { why };
+            match all.iter_mut().find(|(of, had, _)| (*of, *had) == (computer, why)) {
+                Some((.., places)) => places.push(place),
+                None => all.push((computer, why, vec![place])),
+            }
+        }
+        let line = |(computer, why, places): (&str, &str, Vec<&Place>)| {
+            let what = if let [one] = places[..] { list.name_of(one) } else { format!("{} projects", places.len()) };
+            let on = if front { String::new() } else { format!(" on {}", on(computer)) };
+            let signed_out = why == SIGNED_OUT;
+            (format!("{what}{on} could not be read: {}", if signed_out { "gh is signed out." } else { why }), signed_out.then(|| places[0].clone()))
+        };
+        all.into_iter().map(line).collect()
     }
 
     /// The one state of an empty list, where it is empty: its lines, and
@@ -1360,23 +1545,23 @@ impl PullsPage {
         if !l.rows.is_empty() {
             return None;
         }
-        let failed: Vec<&str> = list.set(self.state_of()).map_or(Vec::new(), |set| set.failed.iter().map(|(root, _)| root.as_str()).collect());
-        let names: Vec<String> = list.projects.iter().filter(|p| !list.left_out.contains(&p.root) && !failed.contains(&p.root.as_str())).map(|p| p.name.clone()).collect();
-        let left: Vec<String> = list.left_out.iter().map(|root| list.name_of(root)).collect();
+        let failed: Vec<&Place> = list.set(self.state_of()).map_or(Vec::new(), |set| set.failed.iter().map(|(place, _)| place).collect());
+        let names = list.names_of(list.projects.iter().map(|p| &p.place).filter(|place| !list.left_out.contains(place) && !failed.contains(place) && !list.owed.contains(place)));
+        let left = list.names_of(list.left_out.iter());
         let reading = list.set(self.state_of()).is_none_or(|set| set.waiting > 0 && set.rows.is_empty());
         let typed = !self.search.value.trim().is_empty() || self.scope.project.is_some() || self.scope.label.is_some() || self.scope.author.is_some();
         let filter = FILTERS.iter().find(|(word, _)| *word == self.scope.filter).map_or("Open", |(_, name)| name);
         let mut lines = Vec::new();
         let mut ways: Vec<(Spot, String)> = Vec::new();
         if self.waits {
-            lines.push(("Reading the projects of this computer…".to_owned(), false));
+            lines.push(("Reading your projects…".to_owned(), false));
         } else if list.projects.is_empty() {
             lines.push(("Add a project whose remote is on GitHub: its pull requests show here.".to_owned(), false));
         } else if names.is_empty() && !failed.is_empty() && !reading {
             lines.push(("Nothing could be read".to_owned(), true));
             lines.push(("Each project above says why, with the way on.".to_owned(), false));
         } else if reading {
-            let n = list.projects.len();
+            let n = list.projects.len() - list.owed.len().min(list.projects.len() - 1);
             lines.push((format!("Reading the pull requests of {}…", if n == 1 { "1 project".to_owned() } else { format!("{n} projects") }), false));
         } else {
             lines.push((
@@ -1431,8 +1616,8 @@ impl PullsPage {
     }
 
     fn chosen_at(&self, list: &PullList) -> Option<usize> {
-        let (root, number) = self.chosen.as_ref()?;
-        self.rows_of(list).iter().position(|row| row.root == *root && row.number == *number)
+        let (place, number) = self.chosen.as_ref()?;
+        self.rows_of(list).iter().position(|row| row.place == *place && row.number == *number)
     }
 
     fn chosen_row(&self, list: &PullList) -> Option<Row> {
@@ -1451,7 +1636,7 @@ impl PullsPage {
             (Some(p), false) => p.saturating_sub(1),
         };
         let Some(row) = order.get(next).and_then(|at| self.rows_of(list).get(*at)) else { return };
-        self.chosen = Some((row.root.clone(), row.number));
+        self.chosen = Some((row.place.clone(), row.number));
         // In sight.
         let l = self.lay_out(list, room, scale);
         if let Some((_, r)) = l.rows.iter().find(|(at, _)| Some(*at) == order.get(next).copied()) {
@@ -1568,9 +1753,9 @@ impl PullsPage {
         match which {
             "project" => {
                 items.push(Some(("All Projects".to_owned(), self.scope.project.is_none(), "project:".to_owned())));
-                for project in &list.projects {
-                    let left = list.left_out.contains(&project.root);
-                    items.push(Some((if left { format!("{} · not on GitHub", project.name) } else { project.name.clone() }, self.scope.project.as_deref() == Some(&project.name), format!("project:{}", project.name))));
+                let read = list.names_of(list.projects.iter().map(|p| &p.place).filter(|place| !list.left_out.contains(place)));
+                for name in list.names_of(list.projects.iter().map(|p| &p.place)) {
+                    items.push(Some((if read.contains(&name) { name.clone() } else { format!("{name} · not on GitHub") }, self.scope.project.as_deref() == Some(&name), format!("project:{name}"))));
                 }
             }
             "label" => {
@@ -1772,8 +1957,8 @@ impl PullsPage {
                                 return Outcome::Menu(r, vec![Some(("Rename…".into(), false, format!("view-rename:{n}"))), None, Some(("Delete".into(), false, format!("view-delete:{n}")))]);
                             }
                         }
-                        Some(Spot::Row(root, number)) => {
-                            self.chosen = Some((root, number));
+                        Some(Spot::Row(place, number)) => {
+                            self.chosen = Some((place, number));
                             return self.row_menu(list);
                         }
                         // The buttons in the chosen row.
@@ -1930,13 +2115,13 @@ impl PullsPage {
                 self.put_back();
                 self.focus = Some(Spot::Search);
             }
-            Spot::Row(root, number) => {
-                if self.chosen.as_ref() == Some(&(root.clone(), number))
+            Spot::Row(place, number) => {
+                if self.chosen.as_ref() == Some(&(place.clone(), number))
                     && let Some(row) = self.chosen_row(list)
                 {
                     return Outcome::Open(Box::new(row), false);
                 }
-                self.chosen = Some((root, number));
+                self.chosen = Some((place, number));
             }
             Spot::Open => {
                 if let Some(row) = self.chosen_row(list) {
@@ -1962,7 +2147,7 @@ impl PullsPage {
                 let state = self.state_of();
                 list.ask_state(&waker, state, true);
             }
-            Spot::SignIn(root) => return Outcome::SignIn(root),
+            Spot::SignIn(place) => return Outcome::SignIn(place),
             // The sheet's own, which it takes first.
             Spot::StartName | Spot::StartAgent | Spot::StartTell | Spot::StartCancel | Spot::StartGo => {}
             Spot::Way(way) => match way.as_str() {
@@ -2025,7 +2210,7 @@ impl PullsPage {
         let chosen = self.chosen_at(list);
         for (at, r) in &l.rows {
             let Some(row) = rows.get(*at) else { continue };
-            let spot = Spot::Row(row.root.clone(), row.number);
+            let spot = Spot::Row(row.place.clone(), row.number);
             if chosen == Some(*at) {
                 p.fill(*r, 0., tint(c.label, if theme.is_dark() { 0x12 } else { 0x0c }));
             } else if lit(&spot) {
@@ -2078,9 +2263,10 @@ impl PullsPage {
                 p.text(pill, name, Style::Count, Align::Center, label);
                 lx += w + p.px(6.);
             }
-            // Its number, branch into base, project, who, when, size; and
-            // the workspace it is in, the one it is stacked on, its fork.
-            let mut second = format!("#{} · {} into {} · {}", row.number, row.branch, row.base, row.project);
+            // Its number, branch into base, project, with its computer where
+            // that is another than this, who, when, size; and the workspace
+            // it is in, the one it is stacked on, its fork.
+            let mut second = format!("#{} · {} into {} · {}", row.number, row.branch, row.base, row.of_project());
             if !row.mine {
                 second += &format!(" · {}", row.author);
             }
@@ -2091,7 +2277,7 @@ impl PullsPage {
             if row.added + row.removed > 0 {
                 second += &format!(" · +{} −{}", row.added, row.removed);
             }
-            let extra = if let Some(name) = self.working(row) {
+            let extra = if let Some(name) = working(&list.workspaces, row) {
                 Some((format!("in {name}"), the::link_ink(theme)))
             } else if let Some(number) = Self::stacked_on(list, row) {
                 Some((format!("Stacked on #{number}"), c.secondary))
@@ -2164,7 +2350,7 @@ impl PullsPage {
         let l = self.lay_out(list, room, scale);
         let mut out = String::new();
         let rows = self.rows_of(list);
-        let _ = writeln!(out, "pulls page {} {} {}{}", l.sheet, self.scope.filter, rows.len(), if list.reading() { " reading" } else { "" });
+        let _ = writeln!(out, "pulls page {} {} {}{}", l.sheet, self.scope.filter, once(rows.iter().enumerate().collect()).len(), if list.reading() { " reading" } else { "" });
         let mut marks = Vec::new();
         let mut p = Paint { marks: &mut marks, scale };
         let theme = &super::theme::DARK;
@@ -2219,7 +2405,8 @@ impl PullsPage {
         for (at, r) in l.rows.iter().filter(|(_, r)| inside(r)) {
             let Some(row) = rows.get(*at) else { continue };
             let mark = if chosen == Some(*at) { " chosen" } else { "" };
-            let extra = self.working(row).map(|n| format!(" | in {n}")).or_else(|| Self::stacked_on(list, row).map(|n| format!(" | Stacked on #{n}"))).or_else(|| (!row.owner.is_empty()).then(|| format!(" | from {}'s fork", row.owner))).unwrap_or_default();
+            let extra = working(&list.workspaces, row).map(|n| format!(" | in {n}")).or_else(|| Self::stacked_on(list, row).map(|n| format!(" | Stacked on #{n}"))).or_else(|| (!row.owner.is_empty()).then(|| format!(" | from {}'s fork", row.owner))).unwrap_or_default();
+            let extra = if row.place.computer == "local" { extra } else { format!(" | {}{extra}", row.of_project()) };
             let words = |said: Option<Said>| said.map_or("-", |said| said.words);
             let _ = writeln!(out, "pulls row #{} {r}{mark} {} | {} into {} | {} | {} | labels {}{extra}", row.number, row.title, row.branch, row.base, words(row.checks_said()), words(row.review_said()), row.labels.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","));
         }
@@ -2286,10 +2473,15 @@ mod tests {
         Rect { x: 0, y: 0, width: px(width, SCALE), height: px(1000., SCALE) }
     }
 
+    fn at(computer: &str, project: &str) -> Place {
+        Place { computer: computer.into(), root: format!("/p/{project}") }
+    }
+
     fn pull(number: u64, title: &str, project: &str, more: impl FnOnce(&mut Row)) -> Row {
         let mut row = Row {
-            root: format!("/p/{project}"),
+            place: at("local", project),
             project: project.into(),
+            rank: 0,
             number,
             title: title.into(),
             url: format!("https://github.com/team/{project}/pull/{number}"),
@@ -2318,8 +2510,8 @@ mod tests {
     /// Five open pull requests of orbit and atlas; harbor is not on GitHub.
     fn list() -> PullList {
         let mut list = PullList {
-            projects: ["orbit", "atlas", "harbor"].iter().map(|name| Project { root: format!("/p/{name}"), name: (*name).into(), workspace: String::new() }).collect(),
-            left_out: vec!["/p/harbor".into()],
+            projects: ["orbit", "atlas", "harbor"].iter().map(|name| Project { place: at("local", name), name: (*name).into(), workspace: String::new() }).collect(),
+            left_out: vec![at("local", "harbor")],
             read_at: Instant::now().checked_sub(Duration::from_secs(5)),
             ..PullList::default()
         };
@@ -2342,22 +2534,76 @@ mod tests {
     }
 
     fn page() -> PullsPage {
-        PullsPage::with_views("local".into(), Vec::new())
+        PullsPage::with_views(Vec::new())
     }
 
     #[test]
     fn a_projects_pull_requests_go_with_it_and_none_come_after_it() {
         let mut list = list();
-        list.projects_are(vec![Project { root: "/p/orbit".into(), name: "Orbit".into(), workspace: String::new() }]);
-        assert!(list.open_rows().len() == 4 && list.open_rows().iter().all(|row| row.root == "/p/orbit"));
+        list.projects_are(vec![Project { place: at("local", "orbit"), name: "Orbit".into(), workspace: String::new() }]);
+        assert!(list.open_rows().len() == 4 && list.open_rows().iter().all(|row| row.place == at("local", "orbit") && row.project == "Orbit"));
         assert!(list.left_out.is_empty());
         // Both were asked before it left, and answer now.
         let told = r#"{"pulls":[{"number":7,"title":"Late","url":"https://github.com/team/x/pull/7","state":"OPEN"}],"total":1}"#;
-        for root in ["/p/atlas", "/p/orbit"] {
-            list.tell.send(Answer { stamp: 0, state: "open", root: root.into(), more: false, pages: vec![J::parse(told).unwrap()], next: None, failed: None }).unwrap();
+        for project in ["atlas", "orbit"] {
+            list.tell.send(Answer { stamp: 0, state: "open", place: at("local", project), more: false, pages: vec![J::parse(told).unwrap()], next: None, failed: None }).unwrap();
         }
         assert!(list.wake());
-        assert_eq!(list.open_rows().iter().map(|row| (row.root.as_str(), row.number)).collect::<Vec<_>>(), [("/p/orbit", 7)]);
+        assert_eq!(list.open_rows().iter().map(|row| (row.place.root.as_str(), row.number)).collect::<Vec<_>>(), [("/p/orbit", 7)]);
+    }
+
+    /// The projects of two computers: a repository that both have is read on
+    /// both and there once, from where it is worked on; what is of one alone
+    /// says where; and one line says why several could not be read there.
+    #[test]
+    fn a_pull_request_that_several_computers_have_is_there_once() {
+        let project = |computer: &str, name: &str| Project { place: at(computer, name), name: name.into(), workspace: String::new() };
+        let studio = || Connection::new(Some(crate::bridge::Destination::other("studio")), false);
+        let told = |answers: bool, on: &str| {
+            let workspaces = vec![(at(on, "orbit"), "b126".to_owned(), "Plain words".to_owned())];
+            let here = Reads { route: Connection::default(), answers: true, projects: ["orbit", "atlas", "harbor"].map(|name| project("local", name)).into(), workspaces: Vec::new() };
+            vec![here, Reads { route: studio(), answers, projects: ["orbit", "tools", "notes", "maps"].map(|name| project("studio", name)).into(), workspaces }]
+        };
+        let mut list = list();
+        list.computers_are(told(true, "studio"));
+        assert_eq!(list.owed, ["orbit", "tools", "notes", "maps"].map(|name| at("studio", name)));
+        list.owed.clear();
+        let there = |number: u64, project: &str| {
+            let mut row = pull(number, "Settings in plain words", project, |r| r.mine = true);
+            row.place.computer = "studio".into();
+            row
+        };
+        let set = list.sets.get_mut("open").unwrap();
+        set.rows.extend([there(126, "orbit"), there(119, "orbit"), there(9, "tools")]);
+        set.failed = ["notes", "maps"].map(|name| (at("studio", name), "To sign in, run gh auth login.".to_owned())).into();
+        set.totals = [(at("local", "orbit"), ("team/orbit".into(), 60)), (at("studio", "orbit"), ("team/orbit".into(), 60)), (at("studio", "tools"), ("team/tools".into(), 1))].into();
+        set.next = [(at("local", "orbit"), "two".to_owned())].into();
+        list.rank();
+        let page = page();
+        let said = page.describe(&list, room(1736.), SCALE);
+        // Five of here, and one more: 126 from where its workspace is, and
+        // 119 from here, where the review is asked for.
+        assert!(line(&said, "pulls filter-open ").is_some_and(|l| l.ends_with(" 6")) && line(&said, "pulls page ").is_some_and(|l| l.ends_with(" open 6")), "{said}");
+        assert_eq!(said.lines().filter(|l| l.starts_with("pulls row #126 ") || l.starts_with("pulls row #119 ")).count(), 2, "{said}");
+        assert!(line(&said, "pulls row #126 ").is_some_and(|l| l.ends_with(" | studio · orbit | in Plain words")), "{said}");
+        assert!(line(&said, "pulls row #119 ").is_some_and(|l| !l.contains("studio")) && line(&said, "pulls row #9 ").is_some_and(|l| l.ends_with(" | studio · tools")), "{said}");
+        assert!(said.contains(" 6 of 61 shown | Show More"), "{said}");
+        // One line for both, under the rows, with the way on.
+        let failed: Vec<&str> = said.lines().filter(|l| l.starts_with("pulls failed ")).collect();
+        assert!(failed.len() == 1 && failed[0].ends_with(" 2 projects on studio could not be read: gh is signed out."), "{said}");
+        let l = page.lay_out(&list, room(1736.), SCALE);
+        assert!(l.notes[0].1.y > l.rows.last().unwrap().1.y);
+        assert_eq!(list.count().as_deref(), Some("2 need you"));
+        // Away, its rows stay as they were read, and what failed is asked
+        // again once it is back.
+        list.computers_are(told(false, "studio"));
+        assert_eq!(list.owed, ["notes", "maps"].map(|name| at("studio", name)));
+        let said = page.describe(&list, room(1736.), SCALE);
+        assert!(said.contains(" harbor is not on GitHub · studio is not connected") && line(&said, "pulls row #9 ").is_some() && !said.contains("pulls failed "), "{said}");
+        // Gone from the list, it takes them along.
+        list.computers_are(told(false, "studio").into_iter().take(1).collect());
+        assert!(list.owed.is_empty() && list.open_rows().iter().all(|row| row.place.computer == "local"));
+        assert!(line(&page.describe(&list, room(1736.), SCALE), "pulls row #126 ").is_some());
     }
 
     fn line<'a>(said: &'a str, start: &str) -> Option<&'a str> {
@@ -2459,7 +2705,7 @@ mod tests {
     fn the_chosen_row_offers_open_in_blue_with_its_keys_and_no_sentence_of_keys() {
         let list = list();
         let mut page = page();
-        page.chosen = Some(("/p/orbit".into(), 119));
+        page.chosen = Some((at("local", "orbit"), 119));
         let l = page.lay_out(&list, room(1736.), SCALE);
         let (_, row) = *l.rows.iter().find(|(at, _)| *at == 0).unwrap();
         assert_eq!(row.height, px(ROW + ACTIONS, SCALE));
@@ -2483,7 +2729,7 @@ mod tests {
         assert_eq!(blue, [(open.x, open.y)]);
         assert!(!marks.iter().any(|m| matches!(m, Mark::Label { text, .. } if text.contains("Return"))));
         // A merged one opens, or opens on GitHub.
-        page.chosen = Some(("/p/orbit".into(), 117));
+        page.chosen = Some((at("local", "orbit"), 117));
         let mut merged = list;
         merged.sets.insert("merged", Set { rows: vec![pull(117, "Merged long ago", "orbit", |r| r.state = "merged".into())], read: true, ..Set::default() });
         page.scope.filter = "merged";
@@ -2516,7 +2762,7 @@ mod tests {
     fn a_narrow_page_keeps_when_it_was_read_and_folds_selects_and_views_without_losing_one() {
         let list = list();
         let views: Vec<(String, Scope)> = ["Bugs in atlas", "Mine in orbit", "Waiting on me"].iter().map(|name| (name.to_string(), Scope { label: Some("bug".into()), ..Scope::default() })).collect();
-        let mut page = PullsPage::with_views("local".into(), views);
+        let mut page = PullsPage::with_views(views);
         page.scope.project = Some("orbit".into());
         let l = page.lay_out(&list, room(820.), SCALE);
         let said = page.describe(&list, room(820.), SCALE);
@@ -2555,7 +2801,7 @@ mod tests {
     fn a_saved_view_that_holds_what_is_shown_is_the_chosen_tab() {
         let list = list();
         let scope = Scope { project: Some("atlas".into()), ..Scope::default() };
-        let mut page = PullsPage::with_views("local".into(), vec![("Atlas".into(), scope.clone())]);
+        let mut page = PullsPage::with_views(vec![("Atlas".into(), scope.clone())]);
         assert_eq!(page.chosen_tab(), 1, "Open");
         page.scope = scope;
         assert_eq!(page.chosen_tab(), FILTERS.len());

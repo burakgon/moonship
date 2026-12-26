@@ -5,13 +5,16 @@ use crate::app::sidebar::named::{Page, keep_used};
 
 impl Viewer {
     /// Takes the first use of a page where it comes: the page is open, a
-    /// workspace has a pull request, by the marks of the list or in the
-    /// right panel, or the computer in front has a scheduled task. The
+    /// workspace of a connected computer has a pull request, by the marks of
+    /// its list or in the right panel, or the one in front has a scheduled task. The
     /// window knows all of it anyway, and asks nobody.
     pub(super) fn tend_named_rows(&mut self, view: View) {
-        let Some(bar) = &self.bar else { return };
+        if self.bar.is_none() {
+            return;
+        }
+        let marked = self.pull_bars().any(|(_, bar, _)| !bar.pulls.is_empty());
         // A page that still waits for its projects may not open after all.
-        let pulls = self.pulls_page.as_ref().is_some_and(|page| !page.waits) || self.pull_page.is_some() || !bar.pulls.is_empty() || self.shipping.has_pull();
+        let pulls = self.pulls_page.as_ref().is_some_and(|page| !page.waits) || self.pull_page.is_some() || marked || self.shipping.has_pull();
         let tasks = self.tasks_page.is_some() || self.task_rows.rows().is_some_and(|rows| !rows.is_empty());
         for (page, used) in [(Page::PullRequests, pulls), (Page::Tasks, tasks)] {
             if used {

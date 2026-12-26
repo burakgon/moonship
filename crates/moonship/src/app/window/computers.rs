@@ -119,6 +119,14 @@ pub(super) enum Then {
     Temp,
     /// The question whether a workspace there is deleted.
     Delete(String),
+    /// The page of a pull request there, with its Review card open where the
+    /// second says so.
+    Pull(Box<crate::app::pulls_page::Row>, bool),
+    /// A Terminal that was just opened there, and what it is called until its
+    /// computer lists it.
+    Opened { label: String, id: u32 },
+    /// GitHub's own sign-in, in the folder of a project there.
+    SignIn(String),
     /// The page of a folder of this computer that came from outside.
     Given(String),
     /// A Terminal pressed while the way to its computer was being renewed, by
@@ -134,7 +142,7 @@ impl Then {
     /// Whether it leads to one of the projects: that is known once the
     /// computer has told them.
     fn asks_projects(&self) -> bool {
-        matches!(self, Then::StartIn(_) | Then::Resume(_) | Then::Work(_) | Then::Delete(_) | Then::Terminal { workspace: Some(_), .. } | Then::Told { .. })
+        matches!(self, Then::StartIn(_) | Then::Resume(_) | Then::Work(_) | Then::Delete(_) | Then::Pull(..) | Then::Terminal { workspace: Some(_), .. } | Then::Told { .. })
     }
 
     /// Whether it waits for a computer that was connected as it was asked.
@@ -1735,6 +1743,9 @@ impl Viewer {
             Then::AddProject => self.open_projects(view, crate::app::projects_page::Pick::Add, None),
             Then::Temp => self.new_temp_project(view),
             Then::Delete(workspace) => self.delete_workspace(view, &workspace),
+            Then::Pull(row, review) => self.open_pull_of(view, *row, review),
+            Then::Opened { label, id } => self.go_to_opened(view, label, id),
+            Then::SignIn(root) => self.sign_in_to_github(view, &root),
             Then::Given(folder) => self.open_folder(view, &folder),
             Then::Terminal { id, keeper, workspace, as_left } => {
                 let there = self.numbers_of(&keeper) && self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id));

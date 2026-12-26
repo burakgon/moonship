@@ -461,8 +461,12 @@ Moonship before 0.29 says that it does not know the command.
 ## The pages of pull requests
 
 **Go ▸ Pull Requests…** (⌥⌘P) opens in the window's middle a page of the pull
-requests of every project on the computer in front, as GitHub has them.
-**Pull Requests** under the list in the Sidebar opens it too: that row comes
+requests of every project on every connected computer, as GitHub has them.
+Each computer asks with its own `gh`. The row of another computer names it,
+"studio · atlas", and opens there. Where several computers have a project of
+the same repository, a pull request stands there once: from the computer where
+a workspace is on its branch, else from the one where it needs you, else from
+the one in front. **Pull Requests** under the list in the Sidebar opens it too: that row comes
 once a workspace has a pull request or you opened the page, and stays until
 **Hide from Sidebar** in its menu, or its switch in Settings › General, takes
 it away. GitHub is not asked for the list before. Its tabs are **Needs
@@ -476,7 +480,8 @@ choose, Return or a second press opens one, **Start a Workspace on This
 Branch** (⌘⏎) begins from it, with the account new work starts with until you
 choose another, and **Show More** reads further. The row in the Sidebar says
 "2 need you", else how many are open. A project with no GitHub remote, or one
-gh cannot read, says so, with **Sign In to GitHub…**.
+gh cannot read, says so, with **Sign In to GitHub…** on its computer. What a
+computer told stays while it is away for a while.
 
 A pull request opens as a tab of its workspace, "#128 Title", with
 **Conversation**, **Checks**, **Files** and **Commits**. The same tab opens

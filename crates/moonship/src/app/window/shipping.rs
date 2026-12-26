@@ -768,7 +768,7 @@ impl Viewer {
         });
         // Its open pull requests, to stack this one on.
         if let Some(card) = &mut self.pull_request {
-            card.stacks = self.pulls.stacks_of(&root);
+            card.stacks = self.pulls.stacks_of(card.connection.name(), &root);
         }
         self.place();
         view.request_frame();

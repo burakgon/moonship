@@ -1833,6 +1833,66 @@ pub(super) fn pulls_of_orbit(host: &Client) -> App {
     app
 }
 
+/// The pull requests of both computers are on one page, whichever is in
+/// front: one of a repository that both have is there once, one of the other
+/// alone says where it is. It opens there, and a workspace on its branch is
+/// asked of that computer.
+#[test]
+fn the_pull_requests_of_every_connected_computer_are_on_one_page() {
+    let pair = Pair::new();
+    let project = |host: &Client, name: &str| {
+        let folder = host.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        git(&folder, &host.0, &["init", "-q"]);
+        git(&folder, &host.0, &["remote", "add", "origin", &format!("git@github.com:team/{name}.git")]);
+        let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    let list = |name: &str, rows: &[String]| {
+        let repository = format!(r#""nameWithOwner":"team/{name}","pullRequests":{{"totalCount":{},"pageInfo":{{"hasNextPage":false,"endCursor":null}},"nodes":[{}]}}"#, rows.len(), rows.join(","));
+        format!(r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{{repository}}}}}}}"#)
+    };
+    let orbit = list("Orbit", &[pull_json(128, "Draw less", "alex", "FAILURE", "CHANGES_REQUESTED", false), pull_json(119, "Bump the renderer", "sam", "SUCCESS", "REVIEW_REQUIRED", true)]);
+    let atlas = list("Atlas", &[pull_json(7, "Maps load at once", "sam", "SUCCESS", "REVIEW_REQUIRED", true).replace("/team/Orbit/", "/team/Atlas/")]);
+    for host in [&pair.here, &pair.there] {
+        std::fs::write(host.0.join(".gitconfig"), "[user]\nname = Alex\nemail = alex@example.invalid\n[init]\ndefaultBranch = main\n").unwrap();
+        std::fs::write(host.0.join("list"), &orbit).unwrap();
+        std::fs::write(host.0.join("list-of-atlas"), &atlas).unwrap();
+        let gh = LIST_GH.replacen("    *'pullRequests(states:'*", "    *'pullRequests(states:'*Atlas*) cat \"$HOME/list-of-atlas\" ;;\n    *Atlas*'pullRequests(states:'*) cat \"$HOME/list-of-atlas\" ;;\n    *'pullRequests(states:'*", 1);
+        for place in ["gh", ".local/bin/gh"] {
+            install_in(host, place, &gh);
+        }
+    }
+    project(&pair.here, "Orbit");
+    project(&pair.there, "Orbit");
+    project(&pair.there, "Atlas");
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1736 1133");
+    app.ask("focus in");
+    until(|| app.row("local.Orbit").is_some() && app.row("studio.Atlas").is_some());
+    app.back_to("local.Orbit");
+    app.ask("command 121");
+    let row = |app: &mut App, number: u32| app.scene().lines().find(|line| line.starts_with(&format!("pulls row #{number} "))).map(str::to_owned);
+    until(|| row(&mut app, 7).is_some() && row(&mut app, 128).is_some() && !app.scene().contains(" reading\n"));
+    let scene = app.scene();
+    assert_eq!(scene.lines().filter(|line| line.starts_with("pulls row ")).count(), 3, "{scene}");
+    assert!(row(&mut app, 7).unwrap().contains(" | studio · Atlas") && !row(&mut app, 128).unwrap().contains("studio"), "{scene}");
+    // The workspace is asked of the computer that has the project.
+    offered_a_workspace(&mut app, 7);
+    app.click("pulls start-go");
+    see(&mut app, " | topic-7 is not among the project's branches on GitHub.");
+    app.click("pulls start-cancel");
+    assert!(app.scene().contains("active-computer local "), "{}", app.scene());
+    app.click("pulls action Open");
+    see(&mut app, "active-computer studio ");
+    see(&mut app, "\npr page ");
+    until(|| !app.scene().contains("\npulls page "));
+    // From there the same list, and this computer's say where they are.
+    app.ask("command 121");
+    until(|| row(&mut app, 7).is_some() && row(&mut app, 119).is_some());
+    assert_eq!(app.scene().lines().filter(|line| line.starts_with("pulls row ")).count(), 3, "{}", app.scene());
+}
+
 /// The list read anew, with most of it merged by others meanwhile: what is
 /// left stands where one looks, also with the list scrolled to its end.
 #[test]

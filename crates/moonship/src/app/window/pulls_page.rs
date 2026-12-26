@@ -1,11 +1,16 @@
-//! The page of pull requests in the window: the projects of the computer
-//! in front it reads, the Sidebar's count, and the page of one it opens.
+//! The page of pull requests in the window: the projects of the connected
+//! computers it reads, the Sidebar's count, and the page of one it opens,
+//! with its computer in front.
 use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::new_tab::start_word;
 use crate::app::projects::Workspace;
-use crate::app::pulls_page::{Begin, Outcome, Project, PullsPage, Row};
+use crate::app::pulls_page::{Begin, Outcome, Place, Project, PullsPage, Reads, Row};
 use std::sync::mpsc::{Receiver, TryRecvError};
+
+/// How often the lists of all computers are gone through for theirs, while
+/// no page shows them.
+const LOOK: Duration = Duration::from_millis(500);
 
 /// A workspace being started on a pull request's branch.
 pub(super) struct Begun {
@@ -22,39 +27,67 @@ pub(super) struct Begun {
 impl Begun {
     /// Whether its project goes to another window.
     pub(super) fn goes(&self, route: &Connection, goes: &sidebar::Goes) -> bool {
-        self.route.same(route) && goes.project(&self.begin.row.root)
+        self.route.same(route) && goes.project(&self.begin.row.place.root)
     }
 }
 
-impl Viewer {
-    /// The repositories on GitHub the list reads: one each, with the
-    /// workspace of its own folder whose page of a pull request opens. Of a
-    /// project with several each goes by its own name.
-    fn pulls_projects(&self) -> Option<Vec<Project>> {
-        let bar = self.bar.as_ref()?;
-        if !bar.projects.ready || !bar.projects.pulls {
-            return None;
-        }
-        // The row of a project's own folder comes first, and the project that
-        // is the repository itself before another that has it too.
-        let rank = |ws: &Workspace, id: &str| match ws.own && ws.folder == ws.root {
-            true if ws.id == id || !ws.several() => 0,
-            true => 1,
-            false => 2,
-        };
-        let mut projects: Vec<(u8, Project)> = Vec::new();
-        for ws in bar.projects.saved().filter(|ws| ws.has_git() && !crate::app::projects::Projects::stands_in(&ws.id)) {
-            for (id, root, _) in ws.branches() {
-                let (rank, name) = (rank(ws, id), ws.name_of(id).unwrap_or(&ws.project));
-                let project = || Project { root: root.to_owned(), name: name.to_owned(), workspace: id.to_owned() };
-                match projects.iter_mut().find(|(_, had)| had.root == root) {
-                    Some(had) if rank < 2 && rank <= had.0 => *had = (rank, project()),
-                    Some(_) => {}
-                    None => projects.push((rank, project())),
-                }
+/// The repositories on GitHub of a computer: one each, with the workspace of
+/// its own folder whose page of a pull request opens. Of a project with
+/// several each goes by its own name. None from a computer that has not told
+/// its projects, or tells no pull requests.
+fn projects_of(computer: &str, bar: &Bar) -> Option<Vec<Project>> {
+    if !bar.projects.ready || !bar.projects.pulls {
+        return None;
+    }
+    // The row of a project's own folder comes first, and the project that
+    // is the repository itself before another that has it too.
+    let rank = |ws: &Workspace, id: &str| match ws.own && ws.folder == ws.root {
+        true if ws.id == id || !ws.several() => 0,
+        true => 1,
+        false => 2,
+    };
+    let mut projects: Vec<(u8, Project)> = Vec::new();
+    for ws in bar.projects.saved().filter(|ws| ws.has_git() && !crate::app::projects::Projects::stands_in(&ws.id)) {
+        for (id, root, _) in ws.branches() {
+            let (rank, name) = (rank(ws, id), ws.name_of(id).unwrap_or(&ws.project));
+            let project = || Project { place: Place { computer: computer.to_owned(), root: root.to_owned() }, name: name.to_owned(), workspace: id.to_owned() };
+            match projects.iter_mut().find(|(_, had)| had.place.root == root) {
+                Some(had) if rank < 2 && rank <= had.0 => *had = (rank, project()),
+                Some(_) => {}
+                None => projects.push((rank, project())),
             }
         }
-        Some(projects.into_iter().map(|(_, project)| project).collect())
+    }
+    Some(projects.into_iter().map(|(_, project)| project).collect())
+}
+
+/// The workspaces on branches: (the repository's folder in the project,
+/// branch, name).
+fn on_branches(computer: &str, bar: &Bar) -> Vec<(Place, String, String)> {
+    let place = |root: &str| Place { computer: computer.to_owned(), root: root.to_owned() };
+    let of = |ws: &Workspace| ws.branches().filter(|(.., branch)| !branch.is_empty()).map(|(_, root, branch)| (place(root), branch.to_owned(), ws.name.clone())).collect::<Vec<_>>();
+    bar.projects.workspaces.iter().flat_map(of).collect()
+}
+
+impl Viewer {
+    /// The list of each connected computer, the one in front first.
+    pub(super) fn pull_bars(&self) -> impl Iterator<Item = (&Connection, &Bar, bool)> {
+        let front = self.bar.as_ref().map(|bar| (&self.connection, bar, !self.connection.stale()));
+        front.into_iter().chain(self.fleet.every_bar().map(|(_, route, bar, answers)| (route, bar, answers)))
+    }
+
+    /// The connected computers whose pull requests the list reads.
+    fn pulls_read(&self) -> Vec<Reads> {
+        let of = |(route, bar, answers): (&Connection, &Bar, bool)| {
+            let projects = projects_of(route.name(), bar)?;
+            Some(Reads { route: route.clone(), answers, projects, workspaces: on_branches(route.name(), bar) })
+        };
+        self.pull_bars().filter_map(of).collect()
+    }
+
+    /// Whether a computer has its projects still to tell.
+    fn pulls_untold(&self) -> bool {
+        self.pull_bars().any(|(_, bar, _)| bar.projects.untold())
     }
 
     /// Reads the list now and then, and takes what came.
@@ -63,24 +96,10 @@ impl Viewer {
             view.request_frame();
         }
         self.tend_pull_begun(view);
-        if let Some(projects) = self.pulls_projects() {
-            let connection = self.connection.clone();
-            let free = self.keeps_up(view) && self.pulls_row_stands();
-            self.pulls.tend(&view.waker(), &connection, projects, free);
-            // The page waited for them.
-            if self.pulls_page.as_mut().is_some_and(|page| std::mem::take(&mut page.waits)) {
-                if PullsPage::stale(&self.pulls) {
-                    self.pulls.ask(&view.waker());
-                }
-                view.request_frame();
-            }
-        } else if self.pulls_page.as_ref().is_some_and(|page| page.waits)
-            && let Some(bar) = self.bar.as_ref().filter(|bar| !bar.projects.untold())
-        {
-            // They could not be told, or it is of before.
-            let why = bar.projects.no_pulls();
-            self.close_pulls_page(view);
-            self.opening_failed(view, &why);
+        let open = self.pulls_page.is_some();
+        if open || self.pulls.looked.is_none_or(|at| at.elapsed() >= LOOK) {
+            self.pulls.looked = Some(Instant::now());
+            self.look_at_pulls(view, open);
         }
         // The Sidebar's row says what it read: "1 needs you" in the waiting
         // colour, else how many are open; nothing while nothing is known.
@@ -93,6 +112,31 @@ impl Viewer {
         }
     }
 
+    /// The list learns what the computers have by now, and is read where it
+    /// is due.
+    fn look_at_pulls(&mut self, view: View, open: bool) {
+        let told = self.pulls_read();
+        if !told.is_empty() {
+            let free = self.keeps_up(view) && self.pulls_row_stands();
+            self.pulls.tend(&view.waker(), told, free, open);
+            // The page waited for them.
+            if self.pulls_page.as_mut().is_some_and(|page| std::mem::take(&mut page.waits)) {
+                if PullsPage::stale(&self.pulls) {
+                    self.pulls.ask(&view.waker());
+                }
+                view.request_frame();
+            }
+        } else if self.pulls_page.as_ref().is_some_and(|page| page.waits)
+            && !self.pulls_untold()
+            && let Some(bar) = &self.bar
+        {
+            // They could not be told, or it is of before.
+            let why = bar.projects.no_pulls();
+            self.close_pulls_page(view);
+            self.opening_failed(view, &why);
+        }
+    }
+
     /// Whether the Sidebar has its row of pull requests: GitHub is asked for
     /// the list only for a row that stands, or for the page.
     fn pulls_row_stands(&self) -> bool {
@@ -102,7 +146,6 @@ impl Viewer {
     /// What the Sidebar's row of pull requests says of them: "2 need you",
     /// else how many are open, nothing while nothing is known.
     pub(super) fn pull_requests_count(&self) -> Option<String> {
-        self.pulls.connection.as_ref().filter(|c| c.same(&self.connection))?;
         self.pulls.count()
     }
 
@@ -112,31 +155,28 @@ impl Viewer {
         if self.pulls_page.is_some() {
             return self.close_pulls_page(view);
         }
-        let projects = self.pulls_projects();
-        // Its projects are still to be told: the page opens and says so,
+        let told = self.pulls_read();
+        // The projects are still to be told: the page opens and says so,
         // and reads the list once they are (`tend_pulls`).
-        let waits = projects.is_none() && self.bar.as_ref().is_some_and(|bar| bar.projects.untold());
-        if projects.is_none() && !waits {
+        let waits = told.is_empty() && self.pulls_untold();
+        if told.is_empty() && !waits {
             let why = self.bar.as_ref().map(|bar| bar.projects.no_pulls()).unwrap_or_default();
             return self.opening_failed(view, &why);
         }
-        let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
-        let computer = if self.connection.name() == "local" { here.to_owned() } else { self.connection.name().to_owned() };
         self.agent_picker = None;
         self.agents_card = None;
         self.tasks_page = None;
         self.finding = None;
         self.screen = None;
-        let connection = self.connection.clone();
-        self.pulls.tend(&view.waker(), &connection, projects.unwrap_or_default(), false);
-        if !waits && PullsPage::stale(&self.pulls) {
-            self.pulls.ask(&view.waker());
+        if !waits {
+            let stale = PullsPage::stale(&self.pulls);
+            self.pulls.tend(&view.waker(), told, false, !stale);
+            if stale {
+                self.pulls.ask(&view.waker());
+            }
         }
-        let mut page = PullsPage::new(computer);
+        let mut page = PullsPage::new();
         page.waits = waits;
-        if let Some(bar) = &self.bar {
-            page.workspaces = Self::on_branches(bar);
-        }
         self.pulls_page = Some(page);
         self.pressed = None;
         self.forget_pointer(view);
@@ -149,12 +189,16 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// The page of one: of the workspace on its branch where there is one,
-    /// else of its project's own folder. The list waits behind it.
-    fn open_pull_of(&mut self, view: View, row: Row) {
+    /// The page of one, with its Review card where `review`: of the
+    /// workspace on its branch where there is one, else of its project's own
+    /// folder, with their computer in front.
+    pub(super) fn open_pull_of(&mut self, view: View, row: Row, review: bool) {
+        if row.place.computer != self.connection.name() {
+            return self.go_to_computer(view, row.place.computer.clone(), computers::Then::Pull(Box::new(row), review));
+        }
         let Some(bar) = &self.bar else { return };
-        let on_branch = bar.projects.saved().filter(|_| !row.fork).flat_map(Workspace::branches).find(|(_, root, branch)| *root == row.root && *branch == row.branch).map(|(id, ..)| id.to_owned());
-        let id = on_branch.or_else(|| self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == row.root)).map(|p| p.workspace));
+        let on_branch = bar.projects.saved().filter(|_| !row.fork).flat_map(Workspace::branches).find(|(_, root, branch)| *root == row.place.root && *branch == row.branch).map(|(id, ..)| id.to_owned());
+        let id = on_branch.or_else(|| self.pulls.workspace_of(&row.place));
         let Some(id) = id else { return };
         // The list leaves the middle: the pull request opens as a tab of
         // its workspace (0.31). In another window the two stand beside each
@@ -163,13 +207,9 @@ impl Viewer {
             self.close_middle(view);
         }
         self.open_pull_page_of(view, id, row.number, row.url);
-    }
-
-    /// The workspaces on branches: (the repository's folder in the project,
-    /// branch, name).
-    fn on_branches(bar: &crate::app::sidebar::Bar) -> Vec<(String, String, String)> {
-        let of = |ws: &Workspace| ws.branches().filter(|(.., branch)| !branch.is_empty()).map(|(_, root, branch)| (root.to_owned(), branch.to_owned(), ws.name.clone())).collect::<Vec<_>>();
-        bar.projects.workspaces.iter().flat_map(of).collect()
+        if review && let Some(page) = &mut self.pull_page {
+            page.open_review();
+        }
     }
 
     pub(super) fn pulls_input(&mut self, view: View, event: &Event) -> bool {
@@ -205,10 +245,6 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
-        // The workspaces on its rows' branches, as the window knows them.
-        if let Some(bar) = &self.bar {
-            page.workspaces = Self::on_branches(bar);
-        }
         // A tip of the page goes when the pointer leaves it.
         if page.tipped && (matches!(event, Event::Mouse(_)) && !mine || matches!(event, Event::Left)) {
             page.tipped = false;
@@ -239,14 +275,9 @@ impl Viewer {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_pulls_page(view),
-            Outcome::Open(row, review) => {
-                self.open_pull_of(view, *row);
-                if review && let Some(page) = &mut self.pull_page {
-                    page.open_review();
-                }
-            }
+            Outcome::Open(row, review) => self.open_pull_of(view, *row, review),
             Outcome::Start(row) => {
-                let (accounts, usual) = self.start_accounts(&row.root);
+                let (accounts, usual) = self.start_accounts(&row.place);
                 if let Some(page) = &mut self.pulls_page {
                     page.open_start(*row, accounts, usual);
                 }
@@ -271,7 +302,8 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
-            Outcome::SignIn(root) => self.sign_in_to_github(view, &root),
+            Outcome::SignIn(place) if place.computer != self.connection.name() => self.go_to_computer(view, place.computer, computers::Then::SignIn(place.root)),
+            Outcome::SignIn(place) => self.sign_in_to_github(view, &place.root),
             Outcome::Changes => {
                 self.close_pulls_page(view);
                 self.show_panel(view, sidebar::Panel::Changes);
@@ -289,7 +321,7 @@ impl Viewer {
 
     /// `gh auth login` in a Terminal of the project's folder, for the
     /// person to sign in with GitHub's own program.
-    fn sign_in_to_github(&mut self, view: View, root: &str) {
+    pub(super) fn sign_in_to_github(&mut self, view: View, root: &str) {
         let (mut argv, _, env) = self.connection.shell(&self.settings);
         argv.extend(["-c".to_owned(), "gh auth login --hostname github.com; exec \"${SHELL:-/bin/sh}\" -l".to_owned()]);
         self.close_pulls_page(view);
@@ -297,18 +329,19 @@ impl Viewer {
     }
 
     /// The accounts a start on a pull request's branch is offered in the
-    /// project at `root`, each by the word that starts it and its title:
+    /// project at `place`, each by the word that starts it and its title:
     /// those pickers show. And the word of the one new work opens on there,
     /// empty for a Terminal only. A computer that tells no profiles offers
     /// its agents.
-    fn start_accounts(&self, root: &str) -> (Vec<(String, String)>, String) {
-        let Some(projects) = self.bar.as_ref().map(|bar| &bar.projects) else { return Default::default() };
+    fn start_accounts(&self, place: &Place) -> (Vec<(String, String)>, String) {
+        let Some(projects) = self.list_named(&place.computer).map(|bar| &bar.projects) else { return Default::default() };
+        let root = &place.root;
         let Some(profiles) = &projects.profiles else {
             let title = |name: &str| crate::agents::Agent::offered(name).map_or(name, |agent| agent.title()).to_owned();
             return (projects.agents.iter().map(|name| (name.clone(), title(name))).collect(), projects.agents.first().cloned().unwrap_or_default());
         };
         let shown = || profiles.iter().filter(|profile| !profile.hidden && projects.agents.iter().any(|name| name == profile.agent.name()));
-        let project = projects.saved().find(|ws| ws.root == root).or_else(|| projects.saved().find(|ws| ws.branches().any(|(_, of, _)| of == root)));
+        let project = projects.saved().find(|ws| ws.root == *root).or_else(|| projects.saved().find(|ws| ws.branches().any(|(_, of, _)| of == root)));
         let usual = projects.opens_on(project);
         let chosen = shown().find(|profile| usual.as_ref().is_some_and(|id| *id == profile.id)).map(|profile| start_word(profile, false));
         (shown().map(|profile| (start_word(profile, false), profile.title.clone())).collect(), chosen.unwrap_or_default())
@@ -320,14 +353,15 @@ impl Viewer {
     /// agent; then the pull request goes into the agent's field where the
     /// sheet says so.
     fn begin_pull_workspace(&mut self, view: View, mut begin: Begin) {
-        let Some(project) = self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == begin.row.root)) else {
+        let place = &begin.row.place;
+        let (Some(connection), Some(id)) = (self.route_of(&place.computer), self.pulls.workspace_of(place)) else {
             if let Some(page) = &mut self.pulls_page {
-                page.start_failed(&begin.row, "This project is not on this computer any more.");
+                page.start_failed(&begin.row, "This project is not there any more.");
             }
             return;
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        let (connection, waker) = (self.connection.clone(), view.waker());
+        let waker = view.waker();
         let route = connection.clone();
         let chosen = self.listed_profiles(&route).into_iter().find(|profile| start_word(profile, false) == begin.agent);
         let fall = chosen.and_then(|profile| self.falls(&route, &profile.id)).map(|(to, words)| {
@@ -339,8 +373,7 @@ impl Viewer {
         // The pull request as the agent's first message, where asked.
         let row = &begin.row;
         let task = (begin.tell && !agent.is_empty()).then(|| format!("Look at pull request #{} of {}, \"{}\": {} into {}. {}", row.number, row.project, row.title, row.branch, row.base, row.url));
-        let id = project.workspace.clone();
-        let row = self.bar.as_ref().and_then(|bar| bar.projects.row_of(&id)).filter(|ws| ws.by_repository()).map(|ws| ws.id.clone());
+        let row = self.list_named(&place.computer).and_then(|bar| bar.projects.row_of(&id)).filter(|ws| ws.by_repository()).map(|ws| ws.id.clone());
         let _ = std::thread::Builder::new().name("pull-start".into()).spawn(move || {
             let made = (|| -> Result<u32, String> {
                 // The remote's branches as they are now: the pull
@@ -405,13 +438,16 @@ impl Viewer {
             if let (Ok(terminal), Some(words)) = (&made, fall) {
                 self.say_fall(&route, *terminal, words);
             }
-            let here = self.connection.same(&route);
-            let page = self.pulls_page.as_mut().filter(|_| here);
+            let page = self.pulls_page.as_mut();
             match made {
                 Ok(terminal) => {
                     if page.is_some_and(|page| page.starts(&row)) {
                         self.close_pulls_page(view);
-                        self.go_to_opened(view, format!("{} · {name}", row.project), terminal);
+                        let label = format!("{} · {name}", row.project);
+                        match self.connection.same(&route) {
+                            true => self.go_to_opened(view, label, terminal),
+                            false => self.go_to_computer(view, row.place.computer, computers::Then::Opened { label, id: terminal }),
+                        }
                     }
                 }
                 Err(why) => {
