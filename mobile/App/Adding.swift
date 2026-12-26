@@ -124,6 +124,8 @@ final class Adding {
         case confirm
         case address, advanced
         case signIn(UUID)
+        /// Whose Tailscale network it is, and the way out of it.
+        case tailscale
     }
 
     /// How far a pairing has come.

@@ -286,6 +286,13 @@ struct NearbyStep: View {
         } else if rows.isEmpty {
             words(Text("No matching computers"), ink: Ink.secondary)
         }
+        // Who has no computer yet comes to the page of it, and out of that
+        // network, from nowhere else.
+        row(
+            "Tailscale", StandLine(dot: own.stand.dot, words: own.words, ink: own.stand.ink), symbol: "network"
+        ) {
+            adding.path = [.tailscale]
+        }
     }
 
     /// As a computer that is connected here lists them.
@@ -368,7 +375,7 @@ struct NearbyStep: View {
     // MARK: Rows
 
     private func row(
-        _ name: String, _ under: Text, symbol: String, busy: Bool = false, act: @escaping () -> Void
+        _ name: String, _ under: some View, symbol: String, busy: Bool = false, act: @escaping () -> Void
     ) -> some View {
         Button(action: act) {
             HStack(spacing: 14) {

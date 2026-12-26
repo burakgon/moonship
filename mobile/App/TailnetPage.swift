@@ -4,6 +4,8 @@ import SwiftUI
 /// network are reached from anywhere. Then who is signed in, how it stands,
 /// and the way out.
 struct TailnetPage: View {
+    /// It opened over the list of that network's computers.
+    var fromList = false
     @Environment(Fleet.self) private var fleet
     @State private var asks = false
     @State private var leaving = false
@@ -34,7 +36,7 @@ struct TailnetPage: View {
                         LabeledContent("Address") { Text(verbatim: address).textSelection(.enabled) }
                     }
                 }
-                if stand.state == .on {
+                if stand.state == .on, !fromList {
                     Section {
                         Button {
                             fleet.addFromTailnet()

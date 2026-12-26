@@ -26,10 +26,11 @@ Linux bilgisayar ya da giriş yapabildiğiniz herhangi bir bilgisayar.
   Oradaki **Tailscale’e Giriş Yap**, Tailscale’in kendi sayfasını açar. Giriş
   yaptığınızda uygulama ağınıza kendisi katılır: oradaki bilgisayarları
   listeler ve onlara her yerden ulaşır. Telefonda Tailscale uygulaması ya da
-  VPN gerekmez. Bilgisayarlar sayfasındaki **Tailscale** kimin giriş yaptığını
-  gösterir, bağlantıyı kapatıp açar; **Çıkış Yap** da oradadır. Tailscale’deki
-  bir bilgisayara ulaşılamadığında aynı düğme nedenin yanında durur.
-  Tailscale’in kendi uygulamasıyla da önceki gibi çalışır.
+  VPN gerekmez. Bu listenin altındaki ve Bilgisayarlar sayfasındaki
+  **Tailscale** kimin giriş yaptığını gösterir, bağlantıyı kapatıp açar;
+  **Çıkış Yap** da oradadır. Tailscale’deki bir bilgisayara ulaşılamadığında
+  aynı düğme nedenin yanında durur. Tailscale’in kendi uygulamasıyla da önceki
+  gibi çalışır.
 - **Adres Gir:** Oradaki kullanıcınızı ve parolanızı ister. Parola yerine
   anahtar, port, ara bilgisayar, proxy ya da orada Moonship’ten başka bir şey
   açmak (kabuk, tmux, Zellij veya Herdr) **Ayrıntılar**’dadır. Telefon daha

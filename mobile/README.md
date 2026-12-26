@@ -24,10 +24,10 @@ Moonship, or any computer you sign in to.
   There, **Sign In to Tailscale** opens Tailscale's own page. Once you signed
   in, the app is in your network by itself: it lists the computers there and
   reaches them from anywhere. The phone needs no Tailscale app and no VPN.
-  **Tailscale** on the Computers page says who is signed in, switches it off
-  and on, and has **Sign Out**. Where a computer on Tailscale is not reached,
-  the same button stands beside the reason. With Tailscale's own app it works
-  as before, too.
+  **Tailscale**, under that list and on the Computers page, says who is signed
+  in, switches it off and on, and has **Sign Out**. Where a computer on
+  Tailscale is not reached, the same button stands beside the reason. With
+  Tailscale's own app it works as before, too.
 - **Enter an Address** takes your user and your password there. A key in its
   place, a port, a jump host, a proxy, or something else than Moonship to
   open there (a shell, tmux, Zellij or Herdr): all of it is under

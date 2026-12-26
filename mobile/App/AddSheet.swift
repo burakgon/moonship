@@ -57,6 +57,7 @@ private struct AddStep: View {
             } else {
                 ContentUnavailableView("This computer was removed", systemImage: MoreRow.computers.symbol)
             }
+        case .tailscale: TailnetPage(fromList: true)
         }
     }
 }
