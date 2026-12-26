@@ -1,0 +1,21 @@
+id: catch-unwind-under-panic-abort
+language: rust
+severity: warning
+message: catch_unwind catches nothing in release, where the profile sets panic = "abort".
+note: Return a Result, or let the process die and the Keeper restart it (ADR-0005).
+ignores:
+  - "**/tests/**"
+  - "**/tests.rs"
+  - "draw/**"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: (^|::)catch_unwind$
+  not:
+    inside:
+      kind: mod_item
+      has:
+        field: name
+        regex: (^|_)tests?$
+      stopBy: end

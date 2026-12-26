@@ -1,0 +1,8 @@
+id: blanket-lint-allow
+valid:
+  - "#[allow(clippy::cast_possible_truncation, reason = \"the row fits in u16\")] fn row() {}"
+  - "#[allow(dead_code)] fn spare() {}"
+invalid:
+  - "#[allow(clippy::pedantic)] fn loose() {}"
+  - "#![allow(warnings)]"
+  - "#[allow(dead_code, clippy::all)] fn loose() {}"

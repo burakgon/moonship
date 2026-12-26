@@ -1,0 +1,8 @@
+id: blanket-lint-allow
+language: rust
+severity: error
+message: A whole lint group is switched off here.
+note: Allow the single lint that is wrong here, with a reason.
+rule:
+  kind: attribute
+  regex: ^allow\(.*\b(warnings|clippy::(all|pedantic|nursery|restriction|style|complexity|perf|correctness|suspicious|cargo))\b

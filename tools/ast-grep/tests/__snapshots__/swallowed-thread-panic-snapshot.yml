@@ -1,0 +1,20 @@
+id: swallowed-thread-panic
+snapshots:
+  handle.join().ok();:
+    labels:
+    - source: handle.join().ok()
+      style: primary
+      start: 0
+      end: 18
+  let _ = handle.join();:
+    labels:
+    - source: let _ = handle.join();
+      style: primary
+      start: 0
+      end: 22
+  let _ = self.reader.join();:
+    labels:
+    - source: let _ = self.reader.join();
+      style: primary
+      start: 0
+      end: 27
