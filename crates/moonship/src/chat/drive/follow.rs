@@ -253,9 +253,11 @@ impl Follow {
         let told = std::mem::take(&mut self.told);
         self.heard(told);
         // A turn the transcript leaves open while Claude Code waits has
-        // ended.
+        // ended: with the one that ran before this one, where it wrote
+        // nothing of it.
         if self.reader.running() && !matches!(self.told.status.as_str(), "working" | "blocked") {
-            self.reader.finish("done");
+            let anothers = self.reader.last * 1000.0 < self.began as f64;
+            self.reader.finish(if anothers { "unknown" } else { "done" });
             self.tell();
         }
     }
