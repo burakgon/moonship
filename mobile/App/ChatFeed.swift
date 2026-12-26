@@ -405,6 +405,7 @@ final class ChatFeed {
         if !openWaiting.isEmpty { openWaiting.formIntersection(queued.map(\.id) + outbox.map(\.key)) }
         stand.heard(items, renewed: session.hello?.epoch != hello?.epoch)
         if session.hello?.epoch != hello?.epoch {
+            linked.forget()
             began = nil
             openBefore = []
             if !rests.isEmpty { rests = [:] }
@@ -445,6 +446,8 @@ final class ChatFeed {
     }
     @ObservationIgnored private var hidden: Hidden = .list
     @ObservationIgnored private var leftOff = ChatLeftOff()
+    /// The files its answers name in plain words.
+    @ObservationIgnored private(set) lazy var linked = ChatLinked(session)
     /// The words after which the line "New" stands.
     private(set) var newAfter: ChatLeftOff.Place?
 
@@ -456,6 +459,7 @@ final class ChatFeed {
             hidden.remove(by)
             if hidden.isEmpty { leftOff.comes() }
         }
+        linked.inFront = hidden.isEmpty
         newer()
     }
 

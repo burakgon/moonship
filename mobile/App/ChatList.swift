@@ -417,6 +417,16 @@ final class ChatListLayout: UICollectionViewLayout {
         return context
     }
 
+    /// The rows in sight, and those that are no farther from it than `room`.
+    func near(_ room: CGFloat) -> Range<Int> {
+        guard let view = collectionView else { return 0..<0 }
+        let from = first(below: view.contentOffset.y - room)
+        let foot = view.contentOffset.y + view.bounds.height + room
+        var to = from
+        while to < min(frames.count, ids.count), frames[to].minY < foot { to += 1 }
+        return from..<to
+    }
+
     /// The first row with a height in sight, but the spinner over the top. Where the
     /// place that older items come to is in sight, the first one under it: what is over
     /// it makes room for them.
@@ -495,6 +505,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private static let pagesByItself = 4
     private var away: [NSObjectProtocol] = []
     private var settled: Settled?
+    /// The turn at work, and the rows whose answers were near to what is in sight.
+    private var running: String?, near = 0..<0
     #if DEBUG
         var meter: ChatListMeter?
     #endif
@@ -671,6 +683,21 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         redraw()
         // What was said out of sight lays nothing out.
         report()
+        nears(anew: true)
+    }
+
+    /// The files that the answers in sight name, and those a screen from it, are asked
+    /// for: as others come near, and where the rows are others (`anew`).
+    private func nears(anew: Bool = false) {
+        let now = layout.near(collection.bounds.height)
+        guard anew || now != near else { return }
+        near = now
+        var answers = [ChatItem]()
+        for id in shown[now.clamped(to: shown.indices)] {
+            let rows = id.hasPrefix(ChatRowStore.running) ? store.live : store.rows[id].map { [$0] } ?? []
+            for case .text(let item, _) in rows { answers.append(item) }
+        }
+        feed.linked.near(answers, running: running)
     }
 
     /// Rows take their new heights where a diagram or a formula was drawn
@@ -878,6 +905,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             settled = made.settled
         }
         store.live = made.live
+        running = made.running?.id
         defer {
             let running = made.live.map(\.id)
             if !marks.has(ids.flatMap { $0.hasPrefix(ChatRowStore.running) ? running : [$0] }) { marking.clear() }
@@ -1122,6 +1150,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             pinToEnd()
         }
         report()
+        nears()
         let room = CGRect(origin: .zero, size: collection.contentSize)
         if marking.frame != room { marking.frame = room }
         let now = (rows: layout.rows, held: layout.held)

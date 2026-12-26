@@ -28,6 +28,8 @@ import Testing
     var refuses = [String: String](), offers = [String: String]()
     /// What it is asked and leaves without an answer.
     var holds = Set<String>()
+    /// What more its program says hello with.
+    var hello = [String: Any]()
     /// What more an answer says, by what is asked.
     var answers = [String: String]()
     /// The draft it keeps, as its program tells it: at each hello, and to
@@ -92,7 +94,7 @@ import Testing
                     [
                         "hello": 1, "chat": program, "epoch": program, "agent": agent.id, "name": agent.name,
                         "folder": folder,
-                    ].merging(part.map { ["part": $0] } ?? [:]) { $1 })
+                    ].merging(part.map { ["part": $0] } ?? [:]) { $1 }.merging(hello) { $1 })
             ]
             + (items.isEmpty ? [] : [line(["n": 0, "set": items])])
             + (draft.map { [line(["n": 0, "draft": $0])] } ?? [])

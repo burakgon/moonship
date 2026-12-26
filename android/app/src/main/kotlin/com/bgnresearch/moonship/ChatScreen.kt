@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Measure
@@ -140,6 +142,23 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }.collect { (sight, end, wide) ->
             if (marks.stands) stand.follows = false
             stand.sees(sight, end, slack, wide) { it in names }
+        }
+    }
+    // The files that the answers in sight name, and those as far again from it, are asked for while somebody looks.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val all by rememberUpdatedState(rows to ahead)
+    LaunchedEffect(room, list, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                snapshotFlow {
+                    val seen = list.layoutInfo.visibleItemsInfo
+                    all.let { (rows, ahead) -> Triple(rows, (seen.firstOrNull()?.index ?: 0) - ahead, (seen.lastOrNull()?.index ?: -1) - ahead) }
+                }.collect { (rows, first, last) ->
+                    val many = last - first + 1
+                    val near = rows.subList((first - many).coerceIn(0, rows.size), (last + many + 1).coerceIn(0, rows.size))
+                    room.linked.near(near.mapNotNull { (it as? ChatRow.Words)?.item }, room.items.lastOrNull { it.kind == "turn" && !it.json.has("end") }?.id)
+                }
+            } finally { room.linked.near(emptyList(), null) }
         }
     }
     // Under a finger that holds a message nothing moves but what that makes room.
@@ -468,7 +487,8 @@ private fun Sent(room: ChatRoom, item: ChatItem, words: String, tint: Color, why
 @Composable
 private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSpot?, link: (String) -> Unit) {
     val item = row.item
-    val blocks = remember(item.text, item.open) { readCached(item.text, item.open) }
+    val named = room.linked.of(item.id, LocalCodeFiles.current)
+    val blocks = remember(item.text, item.open, named) { LinkedFile.linking(readCached(item.text, item.open), named) }
     // What is still written grows at its end. Where something in it is drawn, that holds its own place.
     val hold = LocalDraws.current?.hold?.takeIf { item.open && blocks.all { it.places.isEmpty() } }
     // Where work between two texts is out of sight the second stands further down than a paragraph does.

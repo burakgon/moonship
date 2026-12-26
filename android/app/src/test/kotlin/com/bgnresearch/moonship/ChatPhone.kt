@@ -36,6 +36,8 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
     val asks: ChatAsking = ChatAsking(line, keep, writing, scope, { "It was not sent." }, clock)
     /** What is done with those that wait and those that were not sent. */
     val taken = ChatTaken(line, writing, scope, clock)
+    /** The files its answers name in plain words. */
+    val linked = ChatLinked(line, scope)
     /** What the program in its Terminal is had to show. */
     val there = ChatThere(line, keep, writing, scope, LULL)
     private val back = ChatBack(line, scope, { there.answered(it); writing.rewound(it.optString("text"), emptyList()) }) { refused += it }

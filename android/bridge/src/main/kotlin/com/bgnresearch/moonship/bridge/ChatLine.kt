@@ -168,6 +168,8 @@ class ChatHello internal constructor(json: JSONObject) {
     /** How many milliseconds the clock of the program's computer is ahead of this device's (0.48): what the chat tells as "since then" is counted by that
      * one. 0 where they differ by less than a second, which is the way here. */
     val ahead: Long? = json.tally("clock")?.takeIf { it > 0 }?.let { it - System.currentTimeMillis() }?.let { if (it in -999..999) 0 else it }
+    /** Whether its program tells which files an answer names in plain words (0.48). */
+    val paths: Boolean = json.optBoolean("paths")
 }
 
 /** What a batch of lines changed, for whoever draws the chat. */

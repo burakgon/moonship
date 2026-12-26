@@ -106,11 +106,12 @@ struct CodeFiles: Equatable {
     let folders: [String]
 
     func file(_ code: String) -> ChatLink? {
-        guard let file = ChatLink(code), file.line != nil || ChatLink.ends(file.path),
-            folders.contains(where: { file.inside($0, from: from) != nil })
-        else { return nil }
+        guard let file = ChatLink(code), file.line != nil || ChatLink.ends(file.path), holds(file) else { return nil }
         return file
     }
+
+    /// Whether a press can open it: it is in one of the folders.
+    func holds(_ file: ChatLink) -> Bool { folders.contains { file.inside($0, from: from) != nil } }
 }
 
 extension EnvironmentValues {

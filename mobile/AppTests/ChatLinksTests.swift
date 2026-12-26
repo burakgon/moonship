@@ -1,9 +1,9 @@
 import Foundation
-import MoonshipBridge
 import SwiftUI
 import Testing
 
 @testable import Moonship
+@testable import MoonshipBridge
 
 /// The window's cases, `a_link_leads_to_a_file_by_its_path_or_its_address_and_to_its_line`.
 @Test(
@@ -94,6 +94,67 @@ func codeThatNamesAFileOfTheProjectOpensIt(code: String) throws {
 ])
 func codeThatNamesNoFileOfTheProjectStaysWords(code: String) {
     #expect(both.file(code) == nil)
+}
+
+/// The window's cases, `plain_words_that_name_a_file_are_a_link_and_code_and_parts_of_words_stay`.
+@Test func plainWordsThatNameAFileAreALinkAndCodeAndPartsOfWordsStay() {
+    func links(_ text: String, _ words: String...) -> [String] {
+        let files = words.compactMap { words in
+            let path = "/w/" + words.prefix { $0 != ":" }
+            return LinkedFile(.object(["words": .string(words), "path": .string(path), "line": .number(7)]))
+        }
+        func spans(_ block: MarkdownBlock) -> [MarkdownSpan] {
+            switch block {
+            case .paragraph(let spans), .heading(_, let spans): spans
+            case .quote(let blocks): blocks.flatMap(spans)
+            case .list(_, _, let items): items.flatMap(\.blocks).flatMap(spans)
+            case .table(_, let head, let rows): (head + rows.flatMap(\.self)).flatMap(\.self)
+            case .code, .formula, .rule: []
+            }
+        }
+        let before = ChatMarkdown.blocks(text), after = before.map { $0.linking(files) }
+        // Its words stay as they are.
+        #expect(before.flatMap(spans).map(\.text).joined() == after.flatMap(spans).map(\.text).joined())
+        return after.flatMap(spans).compactMap { span in span.link.map { "\(span.text) > \($0)" } }
+    }
+    let one = "src/a.rs > /w/src/a.rs#L7", line = "src/a.rs:7 > /w/src/a.rs#L7"
+    #expect(links("Look at src/a.rs, src/a.rs:7 and **src/a.rs**.", "src/a.rs", "src/a.rs:7") == [one, line, one])
+    #expect(links("- `src/a.rs` and [src/a.rs](b.rs)\n- x/src/a.rs or src/a.rs2", "src/a.rs") == ["src/a.rs > b.rs"])
+    #expect(links("| File |\n|---|\n| src/a.rs |", "src/a.rs") == [one])
+    #expect(links("> See (src/a.rs) … src/a.rs.\n\n# src/a.rs", "src/a.rs") == [one, one, one])
+    #expect(links("Look at src/a.rs").isEmpty)
+    #expect(ChatLink("/w/my notes/a.md#L7") == ChatLink(url: ChatLink("/w/my notes/a.md:7")!.url!))
+}
+
+/// The files that answers name are asked for as those are in sight, and once more when their
+/// turn is over; one that no press opens from here stays words.
+@MainActor @Test func theFilesOfAnAnswerInSightAreAskedForOnceAndOnceMoreAtTheEndOfItsTurn() async throws {
+    let talk = try await ScriptedChat()
+    defer { talk.end() }
+    talk.hello = ["paths": true]
+    let named = #"{"words":"src/a.rs:7","path":"/shop/src/a.rs","line":7},{"words":"/etc/hosts","path":"/etc/hosts"}"#
+    talk.answers["paths"] = #""paths":{"i1":[\#(named)]}"#
+    func turn(_ end: String? = nil) -> [[String: Any]] {
+        [
+            ["id": "t1", "kind": "turn", "began": 1].merging(end.map { ["end": $0, "ms": 9_000] } ?? [:]) { $1 },
+            ["id": "i1", "kind": "text", "turn": "t1", "text": "I changed src/a.rs:7, as /etc/hosts says."],
+            ["id": "i2", "kind": "text", "turn": "t1", "text": "Nothing else."],
+        ]
+    }
+    talk.begin(with: turn())
+    try await talk.appear()
+    let place = CodeFiles(from: "/shop", folders: ["/shop"])
+    func links() -> [String] {
+        let blocks = ChatMarkdown.blocks("I changed src/a.rs:7, as /etc/hosts says.")
+        let linked = talk.feed.linked.linked(blocks, of: "i1", in: place)
+        guard case .paragraph(let spans)? = linked.first else { return [] }
+        return spans.compactMap(\.link)
+    }
+    try await talk.until { links() == ["/shop/src/a.rs#L7"] }
+    #expect(talk.asked("paths").map { $0["of"] as? [String] } == [["i1"]])
+    talk.begin(with: turn("done"))
+    try await talk.until { talk.asked("paths").count == 2 }
+    #expect(talk.asked("paths").last?["of"] as? [String] == ["i1"])
 }
 
 /// What an agent or a stranger wrote opens a file, a page or a letter,

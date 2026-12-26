@@ -129,8 +129,11 @@ internal fun PlanWords(room: ChatRoom, fleet: Fleet, item: ChatItem, modifier: M
             edit = { plans.edit(it.id) }, delete = { delete(it.id) })
     }
     // A plan is full of files' names: while it takes notes a finger on one is for a note on its line.
-    CompositionLocalProvider(LocalPlanLines provides plan, LocalCodeFiles provides LocalCodeFiles.current.takeUnless { takes }) {
-        ChatMarkdownView(blocks, link, modifier.onPlaced { column.at = it }, places = places, spot = spot)
+    val files = LocalCodeFiles.current.takeUnless { takes }
+    val named = room.linked.of(item.id, files)
+    val linked = remember(blocks, named) { LinkedFile.linking(blocks, named) }
+    CompositionLocalProvider(LocalPlanLines provides plan, LocalCodeFiles provides files) {
+        ChatMarkdownView(linked, link, modifier.onPlaced { column.at = it }, places = places, spot = spot)
     }
 }
 

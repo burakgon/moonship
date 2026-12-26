@@ -54,10 +54,12 @@ struct ChatPlan: View {
     var body: some View {
         let read = ChatMarkdown.placed(item.text, open: item.open)
         let takes = !item.open && feed.noted(item.id) != nil
-        ChatMarkdownView(blocks: read.blocks, said: feed.agentName, places: read.places)
-            // A plan is full of files' names: while it takes notes a finger on
-            // one is for a note on its line.
-            .environment(\.codeFiles, takes ? nil : files)
+        // A plan is full of files' names: while it takes notes a finger on
+        // one is for a note on its line.
+        let files = takes ? nil : files
+        let blocks = feed.linked.linked(read.blocks, of: item.id, in: files)
+        ChatMarkdownView(blocks: blocks, said: feed.agentName, places: read.places)
+            .environment(\.codeFiles, files)
             .environment(
                 \.planLines,
                 PlanLines(

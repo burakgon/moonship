@@ -247,6 +247,19 @@ extension EnvironmentValues {
     @Entry var chatHeight: CGFloat = .infinity
 }
 
+/// The words of an answer, those that name a file of the project a link to it.
+private struct ChatAnswerWords: View {
+    let item: ChatItem
+    let feed: ChatFeed
+    @Environment(\.codeFiles) private var files
+
+    var body: some View {
+        ChatMarkdownView(
+            blocks: feed.linked.linked(ChatMarkdown.blocks(item.text, open: item.open), of: item.id, in: files),
+            said: feed.agentName)
+    }
+}
+
 struct ChatRowView: View {
     let host: Computer
     let terminal: Terminal
@@ -311,9 +324,7 @@ struct ChatRowView: View {
         case .text(let item, _) where item["plan"]?.bool == true:
             ChatPlan(item: item, terminal: terminal, feed: feed)
         case .text(let item, _):
-            ChatMarkdownView(
-                blocks: ChatMarkdown.blocks(item.text, open: item.open),
-                said: feed.agentName)
+            ChatAnswerWords(item: item, feed: feed)
         case .thought(let item):
             ChatThought(item: item, open: feed.opened.contains(item.id)) { toggle(item.id) }
         case .steps(let id, let folded, let shown, let open):

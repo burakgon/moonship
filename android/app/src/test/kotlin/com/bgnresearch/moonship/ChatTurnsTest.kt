@@ -6,6 +6,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -41,7 +42,11 @@ class ChatTurnsTest {
                 JSONObject().put("id", "$it-step").put("kind", "step").put("at", items.getValue(it).getInt("at") + 1).put("state", "done").put("turn", it)
             }))
         }
-        suspend fun soon() = delay(SOON)
+        /** On a busy computer the time can be over before what was asked has had its turn: so all that waits for one has it first. */
+        suspend fun soon() {
+            delay(SOON)
+            repeat(20) { yield() }
+        }
         fun has(step: String) = line.item(step) != null
     }
 

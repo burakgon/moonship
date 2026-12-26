@@ -85,6 +85,9 @@ internal data class ChatLink(val path: String, val line: Int?) {
 internal data class CodeFiles(val from: String, val folders: List<String>) {
     fun names(code: String): Boolean {
         val file = ChatLink.of(code) ?: return false
-        return (file.line != null || ChatLink.ends(file.path)) && folders.any { file.inside(it, from) != null }
+        return (file.line != null || ChatLink.ends(file.path)) && holds(file)
     }
+
+    /** Whether a press can open it: it is in one of the folders. */
+    fun holds(file: ChatLink) = folders.any { file.inside(it, from) != null }
 }

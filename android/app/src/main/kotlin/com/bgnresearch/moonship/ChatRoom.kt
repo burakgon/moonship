@@ -87,6 +87,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     val stand = ChatStand()
     /** Where the person left off, for the line over what is new to them. */
     val leftOff = ChatLeftOff()
+    /** The files its answers name in plain words. */
+    val linked = ChatLinked(line, host.scope)
     /** Bumps on every change, for whoever follows the end. */
     var revision by mutableIntStateOf(0)
         private set
@@ -325,6 +327,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             tells.forget()
             back.forget()
             leftOff.forget()
+            linked.forget()
         }
         hello = line.hello
         ready = line.ready
@@ -333,6 +336,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         if (change.reset) {
             opened.clear()
             back.forget()
+            linked.forget()
         }
         stand.heard(items, change.reset)
         leftOff.told(items, ready)
