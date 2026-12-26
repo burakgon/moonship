@@ -3,7 +3,8 @@
 //! time: of several a choice is seen for a moment before the next comes,
 //! Back goes to the one before, and the last waits for the button. Nothing
 //! goes as an answer that was not chosen or written: passing a question over
-//! is Skip's alone.
+//! is Skip's alone. Esc folds it to a line, out of the way of what stands
+//! above it and of the field, and the agent hears nothing of that.
 
 use super::asking::{Asking, Pick, button, button_width, choices_of, fade_edges, meet};
 use super::model::Item;
@@ -112,10 +113,23 @@ pub struct Laid {
 /// The room between a choice's name and what it says beside it, in points.
 const ABOUT_APART: f64 = 11.;
 
+/// How high a question folded to a line is, in points; and how wide the arrow
+/// is that folds and opens it, with the room before it.
+pub const FOLDED: f64 = 50.;
+const ARROW: f64 = 13.;
+const ARROW_ROOM: f64 = 23.;
+
+/// The room the title leaves at its right: to the arrow, and to which of
+/// several questions it is.
+fn beside_title(aside: Option<&str>) -> f64 {
+    ARROW_ROOM + aside.map_or(0., |aside| text::wide(Style::Message, aside) + 10.)
+}
+
 impl Laid {
-    pub fn of(q: &J, width: f64) -> Laid {
+    /// `aside` says which of several it is.
+    pub fn of(q: &J, aside: Option<&str>, width: f64) -> Laid {
         let inner = width - 32.;
-        let title = text::wrap_words(&super::asking::prose(q.str("title").unwrap_or_default()), Style::Strong, inner - 26. - 50.);
+        let title = text::wrap_words(&super::asking::prose(q.str("title").unwrap_or_default()), Style::Strong, inner - 26. - beside_title(aside));
         let words = width - BESIDE;
         let choices = q
             .arr("choices")
@@ -177,10 +191,42 @@ fn said_height(lines: usize) -> f64 {
 }
 
 impl Talk {
-    /// The question the card shows.
+    /// The question the card shows; none while it is folded.
     fn question(&self) -> Option<J> {
         let ask = self.open_ask().filter(|a| a.str("of") == "choose")?;
-        ask.j.arr("questions").get(self.asking.as_ref()?.question).cloned()
+        let asking = self.asking.as_ref().filter(|a| !a.folded)?;
+        ask.j.arr("questions").get(asking.question).cloned()
+    }
+
+    /// Whether the question in front is folded to a line: the field writes
+    /// messages then, which wait until it is answered.
+    pub(super) fn folded(&self) -> bool {
+        self.asking.as_ref().is_some_and(|a| a.folded) && self.open_ask().is_some_and(|ask| ask.str("of") == "choose")
+    }
+
+    /// Folds the question in front to a line, or opens it again: what was
+    /// chosen and written for it stays, and the agent hears nothing.
+    pub(super) fn fold_question(&mut self, folded: bool) {
+        let Some(a) = &mut self.asking else { return };
+        if a.writing {
+            a.leave(true);
+        }
+        (a.folded, a.reveal, a.due, a.came) = (folded, true, None, Some(Instant::now()));
+        // What stood where the pointer is stands there no more.
+        self.card_hits.clear();
+    }
+
+    /// A key while the question is folded: Esc opens it again, and stops
+    /// nothing. Every other is the field's.
+    pub(super) fn folded_key(&mut self, key: &Key) -> bool {
+        let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
+        if key.code != ESCAPE || key.composing || held != 0 {
+            return false;
+        }
+        if !key.repeat {
+            self.fold_question(false);
+        }
+        true
     }
 
     /// Whether words of one's own are being written on the card: the field
@@ -536,12 +582,12 @@ impl Talk {
                 self.over_question();
                 return false;
             }
-            // Out of one's own words, and else past the question.
+            // Out of one's own words, and else the question out of the way.
             ESCAPE => {
                 if a.writing {
                     a.leave(false);
                 } else if !back && !key.repeat {
-                    self.skip_question();
+                    self.fold_question(true);
                 }
             }
             // A new line in one's own words; and in the field's own, where
@@ -608,6 +654,28 @@ impl Talk {
         true
     }
 
+    /// Draws a question folded to a line: how it begins, which of several it
+    /// is, and the arrow that opens it, as a press anywhere on it does.
+    pub(super) fn paint_folded(&self, p: &mut Paint<'_, '_>, t: &Theme, ask: &Item, card: Rect, hits: &mut Vec<(Pick, Rect)>) {
+        let Some(asking) = &self.asking else { return };
+        let scale = p.scale;
+        let px = |v: f64| (v * scale).round() as i32;
+        let (c, lit) = (t.chrome, self.card_hover == Some(Pick::Fold));
+        let line = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: px(20.) };
+        let aside = one_of(ask, asking.question);
+        let title = super::asking::prose(ask.j.arr("questions").get(asking.question).and_then(|q| q.str("title")).unwrap_or_default());
+        let begins = title.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+        let [edge, begins_at, beside, room] = [16., 26., beside_title(aside.as_deref()), ARROW_ROOM].map(px);
+        p.fill(card, 18., tint(c.label, if lit { 0x08 } else { 0 }));
+        p.text(Rect { x: line.x + begins_at, width: line.width - begins_at - beside, ..line }, begins, Style::Strong, Align::Start, c.label);
+        if let Some(aside) = &aside {
+            p.text(Rect { x: line.x + line.width - beside + px(10.), width: beside - room, ..line }, aside, Style::Message, Align::Start, c.tertiary);
+        }
+        let arrow = px(ARROW);
+        p.sized(Rect { x: card.x + card.width - edge - arrow, width: arrow, ..line }, Icon::Up, ARROW, if lit { c.label } else { c.tertiary });
+        hits.push((Pick::Fold, card));
+    }
+
     /// Draws a question in its card, which is `natural` points high where it
     /// is not cut; what can be pressed goes to `hits`.
     #[allow(clippy::too_many_arguments)]
@@ -620,10 +688,16 @@ impl Talk {
         let hover = self.card_hover.clone();
         let Some(asking) = &self.asking else { return };
         let inner = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: card.height - px(29.) };
-        let laid = Laid::of(q, width);
-        if let Some(aside) = one_of(ask, asking.question) {
-            let aw = px(text::wide(Style::Message, &aside));
-            p.text(Rect { x: inner.x + inner.width - aw, width: aw + 2, height: px(20.), ..inner }, &aside, Style::Message, Align::Start, c.tertiary);
+        let aside = one_of(ask, asking.question);
+        let laid = Laid::of(q, aside.as_deref(), width);
+        // The arrow that folds it, and which of several it is before that.
+        let right = inner.x + inner.width;
+        let arrow = Rect { x: right - px(ARROW), width: px(ARROW), height: px(20.), ..inner };
+        p.sized(arrow, Icon::Down, ARROW, if hover.as_ref() == Some(&Pick::Fold) { c.label } else { c.tertiary });
+        hits.push((Pick::Fold, Rect { x: arrow.x - px(8.), y: arrow.y - px(8.), width: arrow.width + px(16.), height: arrow.height + px(14.) }));
+        if let Some(aside) = &aside {
+            let aw = px(text::wide(Style::Message, aside));
+            p.text(Rect { x: right - px(ARROW_ROOM) - aw, width: aw + 2, height: px(20.), ..inner }, aside, Style::Message, Align::Start, c.tertiary);
         }
         let buttons_y = card.y + card.height - px(14. + 32.);
         let said = said_lines(Some(asking), width);
@@ -654,7 +728,7 @@ impl Talk {
         }
         let title_y = inner.y - if moves { px(scroll) } else { 0 };
         for (k, words) in laid.title.iter().enumerate() {
-            p.text(Rect { x: inner.x + px(26.), y: title_y + px(20. * k as f64), width: inner.width - px(26. + 50.), height: px(20.) }, words, Style::Strong, Align::Start, c.label);
+            p.text(Rect { x: inner.x + px(26.), y: title_y + px(20. * k as f64), width: inner.width - px(26. + beside_title(aside.as_deref())), height: px(20.) }, words, Style::Strong, Align::Start, c.label);
         }
         if cut.is_some() && !moves {
             p.marks.push(Mark::Clip(Some(inside)));

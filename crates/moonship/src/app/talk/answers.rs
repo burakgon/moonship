@@ -319,7 +319,7 @@ impl Talk {
         // as it comes.
         let (since, guarded, next) = self.coming();
         let said = left.asking.unheard.then(|| AGAIN.to_owned());
-        Some(Asking { ask: id.to_owned(), guarded, next, said, unheard: false, told: false, since: Some(since), before: !self.composer.empty(), drawn: false, due: None, ..left.asking })
+        Some(Asking { ask: id.to_owned(), guarded, next, said, unheard: false, told: false, since: Some(since), before: !self.composer.empty(), drawn: false, due: None, folded: false, ..left.asking })
     }
 
     /// Words of one's own for a question that went, not told: in the

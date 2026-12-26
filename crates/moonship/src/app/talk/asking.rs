@@ -5,7 +5,7 @@
 //! (CONTRACT.md §4, rule 6), and Return alone never allows.
 
 use super::answers::{AGAIN, LINGERS};
-use super::question::{Laid, Own, one_of, said_lines};
+use super::question::{FOLDED, Laid, Own, one_of, said_lines};
 use super::text::Ink;
 use super::{sending, text};
 use super::view::{TERMINAL, Talk, Want};
@@ -41,7 +41,7 @@ pub(super) const ALLOW_KEY: &str = crate::app::look::COMMAND_RETURN_KEY;
 pub const GUARD: Duration = Duration::from_millis(1500);
 const PAUSE: Duration = Duration::from_millis(700);
 /// What the field says of words written before a card, sent while it asks.
-const WAITS: &str = "It waits its turn: it goes once the question above is answered.";
+pub(super) const WAITS: &str = "It waits its turn: it goes once the question above is answered.";
 /// The words over an approval's buttons that say how many notes go along: how
 /// far under its title, how high their first line is and each one more, and
 /// how far in they begin, after their sign.
@@ -66,6 +66,8 @@ pub enum Pick {
     Answer,
     /// To the question before the one shown.
     Back,
+    /// The question to a line, or that to the question.
+    Fold,
     /// The agent's own program, to sign in in.
     SignIn,
 }
@@ -123,6 +125,8 @@ pub struct Asking {
     /// seen; and the furthest that was shown.
     pub due: Option<Instant>,
     pub reached: usize,
+    /// Folded to a line, out of the way.
+    pub folded: bool,
 }
 
 /// The most rows of a command an approval shows at once, the least it
@@ -418,9 +422,10 @@ impl Talk {
         Some(typed.max(since + GUARD)).filter(|end| *end > Instant::now())
     }
 
-    /// Whether a question card stands in the composer's place.
+    /// Whether a question card stands over the field and has its keys: one
+    /// folded to a line leaves them to it.
     pub fn question_shown(&self) -> bool {
-        self.open_ask().is_some_and(|a| a.str("of") == "choose")
+        self.open_ask().is_some_and(|a| a.str("of") == "choose") && !self.folded()
     }
 
     /// The card as it is shown: with notes that wait on its plan, how many go
@@ -602,6 +607,7 @@ impl Talk {
             Pick::Skip => self.skip_question(),
             Pick::Answer => self.answer_question(),
             Pick::Back => self.turn_question(false),
+            Pick::Fold => self.fold_question(!self.folded()),
             Pick::SignIn => {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
             }
@@ -638,6 +644,9 @@ impl Talk {
         let Some(ask) = self.open_ask().cloned() else { return false };
         if self.for_the_field(key) {
             return false;
+        }
+        if self.folded() {
+            return self.folded_key(key);
         }
         // What is pressed while an answer is on its way is for no other, nor
         // is what meant the card before.
@@ -886,6 +895,8 @@ impl Talk {
                     p.marks.push(Mark::Clip(None));
                     fade_edges(p, sight, self.card_scroll, most, face);
                 }
+            } else if self.folded() {
+                self.paint_folded(p, t, &ask, card, &mut hits);
             } else if let Some(q) = question {
                 self.paint_question(p, t, &ask, &q, card, natural, &mut hits);
             }
@@ -902,6 +913,9 @@ impl Talk {
             let at = asking.map_or(0, |a| a.at);
             let chosen = asking.and_then(|a| a.chosen.get(question)).map(|l| l.join(",")).unwrap_or_default();
             let _ = writeln!(out, "talk-ask {} 0 0 0 0 {} {} question {} at {} chosen {} guarded {}", ask.id, ask.str("of"), ask.str("title"), question + 1, at, chosen, self.held_back());
+            if self.folded() {
+                let _ = writeln!(out, "talk-folded {} 0 0 0 0", ask.id);
+            }
             if let Some(aside) = one_of(ask, question).filter(|_| ask.str("of") == "choose") {
                 let _ = writeln!(out, "talk-one-of {} 0 0 0 0 {aside}", ask.id);
             }
@@ -949,6 +963,7 @@ impl Talk {
                 Pick::Skip => "skip".into(),
                 Pick::Answer => "answer".into(),
                 Pick::Back => "back".into(),
+                Pick::Fold => "fold".into(),
                 Pick::SignIn => "sign-in".into(),
             };
             let _ = writeln!(out, "talk-card {name} {} {} {} {}", r.x, r.y, r.width, r.height);
@@ -989,8 +1004,12 @@ fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, _s
         let a = Approval::of(ask, width);
         return a.height(a.shown(room));
     }
-    let question = ask.j.arr("questions").get(asking.map_or(0, |a| a.question)).cloned().unwrap_or_default();
-    Laid::of(&question, width).height(said_lines(asking, width).len())
+    if asking.is_some_and(|a| a.folded) {
+        return FOLDED;
+    }
+    let at = asking.map_or(0, |a| a.question);
+    let question = ask.j.arr("questions").get(at).cloned().unwrap_or_default();
+    Laid::of(&question, one_of(ask, at).as_deref(), width).height(said_lines(asking, width).len())
 }
 
 /// An approval's answers, each its id, its name, and whether it is the main

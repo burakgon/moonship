@@ -2575,7 +2575,7 @@ fn words_written_while_an_approval_waits_go_with_its_no() {
 fn a_question_told_in_words_before_its_answers_are_read_is_answered_here() {
     let words = r#""of":"allow","title":"Which panes count?","why":"Tabs · Split","choices":[],"action":{"id":"terminal","name":"Show Terminal"}"#;
     let question = r#""of":"choose","title":"Which panes count?","questions":[{"id":"q1","title":"Which panes count?","own":true,"choices":[{"id":"tabs","name":"Tabs"},{"id":"split","name":"Split"}]}]"#;
-    for (how, given) in [("a number", r#""q1":["tabs"]"#), ("a press", r#""q1":["split"]"#), ("own words", r#""q1":["Both"]"#), ("Escape", r#""answers":{}"#)] {
+    for (how, given) in [("a number", r#""q1":["tabs"]"#), ("a press", r#""q1":["split"]"#), ("own words", r#""q1":["Both"]"#), ("Skip", r#""answers":{}"#)] {
         let host = Client::new();
         let script = format!(
             r#"{{"agent":"claude","name":"Claude Code"}}
@@ -2600,7 +2600,7 @@ fn a_question_told_in_words_before_its_answers_are_read_is_answered_here() {
                 see(&mut app, "\ntalk-own i3 ");
                 press(&mut app, 0x24, 0, ["\r"; 3]);
             }
-            _ => press(&mut app, 0x35, 0, ["\u{1b}"; 3]),
+            _ => app.click("talk-card skip"),
         }
         until(|| answer_of(&host, &id, "i3").is_some());
         let answer = answer_of(&host, &id, "i3").unwrap();
@@ -5193,6 +5193,43 @@ fn a_number_pressed_with_a_list_open_over_a_question_answers_nothing() {
     }
 }
 
+/// Esc folds a question to a line and opens it again, and so do its arrow
+/// and a press on the line. The agent hears nothing of that and is not
+/// stopped, and what is written meanwhile waits its turn.
+#[test]
+fn esc_folds_a_question_to_a_line_and_stops_nothing() {
+    let host = Client::new();
+    let id = play(&host, SHADES);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-card option-3 ");
+    let whole = rect_of(&app.scene(), "talk-card card ");
+    let escape = |app: &mut App| press(app, 0x35, 0, ["\u{1b}"; 3]);
+    escape(&mut app);
+    see(&mut app, "\ntalk-folded i3 ");
+    until(|| rect_of(&app.scene(), "talk-card card ")[3] * 2 < whole[3]);
+    assert!(!app.scene().contains("\ntalk-card option-"), "{}", app.scene());
+    // A number is a word of the message now.
+    press(&mut app, 0x13, 0, ["2", "2", "\""]);
+    app.ask("commit  things for later");
+    until(|| composer(&mut app) == "2 things for later");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "\ntalk-waiting ");
+    see(&mut app, "It waits its turn: it goes once the question above is answered.");
+    escape(&mut app);
+    see(&mut app, "\ntalk-card option-3 ");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    app.click("talk-card fold");
+    see(&mut app, "\ntalk-folded i3 ");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    app.click("talk-card fold");
+    see(&mut app, "\ntalk-card option-3 ");
+    assert_eq!(answer_of(&host, &id, "i3"), None);
+    press(&mut app, 0x13, 0, ["2", "2", "\""]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains("blue")));
+    see(&mut app, "\ntalk-text i4 ");
+}
+
 /// Close Tab with the card about the conversation open closes the card
 /// alone, and no chat behind it.
 #[test]
@@ -5388,7 +5425,7 @@ fn what_is_open_in_the_field_has_its_keys_before_a_question() {
     asks(&host, &id, &mut app, "Esc closed the menu");
     // Then it is the question's again.
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
-    until(|| answer_of(&host, &id, "i3").is_some());
+    see(&mut app, "\ntalk-folded i3 ");
     drop(app);
 
     let host = Client::new();

@@ -283,7 +283,8 @@ impl Talk {
 
     /// Whether Stop stands at the field's end and Esc stops, words written
     /// or none: the agent works, and no card asks with keys of its own (an
-    /// approval's Esc is Don't Allow, a question's Skip).
+    /// approval's Esc is Don't Allow; a question's folds it, and opens one
+    /// that is folded, over a field with its Stop).
     pub(super) fn stops(&self) -> bool {
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
         self.working() && !approval && !self.question_shown()
@@ -328,7 +329,7 @@ impl Talk {
         // one Return takes first: where the agent reads a message meanwhile,
         // for a message and not a line to run or one being changed.
         let adds = self.return_adds();
-        let ways = (self.can("steer") && self.composer.editing.is_none() && !fresh && !super::panels::runs(&self.composer, &self.conv.state)).then_some(if adds { ["Send Now", "Queue"] } else { ["Queue", "Send Now"] });
+        let ways = (self.can("steer") && self.composer.editing.is_none() && !fresh && !self.folded() && !super::panels::runs(&self.composer, &self.conv.state)).then_some(if adds { ["Send Now", "Queue"] } else { ["Queue", "Send Now"] });
         // The field shows the caret where the keys write in it: one's own
         // answer takes them once it is written in, or is the row the arrows
         // are at; and a note that is written has them.
@@ -419,8 +420,15 @@ impl Talk {
         self.card_hits.iter().find(|(_, r)| r.contains(x, y)).map(|(pick, _)| pick.clone())
     }
 
-    /// A folder of the card that is shown without its middle, whole.
+    /// What a part of the card does that has no words; or a folder of it that
+    /// is shown without its middle, whole.
     pub fn card_tip(&self, x: f64, y: f64) -> Option<String> {
+        match self.card_at(x, y) {
+            Some(super::asking::Pick::Fold) if self.folded() => return Some("Open the question (Esc)".to_owned()),
+            Some(super::asking::Pick::Fold) => return Some("Fold the question to a line (Esc)".to_owned()),
+            Some(super::asking::Pick::Back) => return Some("The question before (←)".to_owned()),
+            _ => {}
+        }
         self.card_folders.iter().find(|(r, whole, shown)| whole != shown && r.contains(x, y)).map(|(_, whole, _)| whole.clone())
     }
 
@@ -785,10 +793,15 @@ impl Talk {
     /// works, or after, in the queue. A command of Moonship's runs. Whether
     /// a message went.
     pub fn send(&mut self, after: bool) -> bool {
-        let went = self.send_written(after);
+        // Under a question folded to a line it waits, and the field says so.
+        let folded = self.folded();
+        let went = self.send_written(after || folded);
         self.written_anew();
         if went {
             self.heard_of_hook();
+        }
+        if went && folded {
+            self.composer.warning = Some(super::asking::WAITS.to_owned());
         }
         went
     }

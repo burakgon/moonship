@@ -795,7 +795,7 @@ impl Talks {
                             (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures or files, choose the model and what the agent may do".to_owned()),
                             (Some(composer::Press::Plus), _) => Some("Add pictures or files".to_owned()),
                             (Some(composer::Press::Send), _) => Some(format!("Send ({})", if cfg!(target_os = "linux") { send_key() } else { send_sign() })),
-                            (Some(composer::Press::Stop), _) => Some("Stop (Esc)".to_owned()),
+                            (Some(composer::Press::Stop), _) => Some(if talk.folded() { "Stop" } else { "Stop (Esc)" }.to_owned()),
                             // The first to go has a key of its own.
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
                             (Some(composer::Press::Edit(id)), _) if talk.last_editable().as_ref() == Some(id) => Some(format!("Edit ({})", if cfg!(target_os = "linux") { "Alt+Up with the field empty" } else { "⌥↑ with the field empty" })),
