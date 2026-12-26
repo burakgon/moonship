@@ -415,6 +415,10 @@ fn change_allowed(item: &Item) -> Option<&str> {
     item.j.str("diff").filter(|diff| !diff.is_empty() && !allowed(item).is_empty())
 }
 
+/// How long the words of a folded line stand at least while a turn runs, in
+/// milliseconds.
+const CALM: f64 = 1500.;
+
 /// How many steps, in words.
 pub fn of_steps(n: usize) -> String {
     format!("{n} step{}", if n == 1 { "" } else { "s" })
@@ -602,6 +606,9 @@ pub struct Cache {
     /// Plans with room under their lines, by their text's id, and what each
     /// was made of.
     noted: HashMap<String, Spread>,
+    /// The words of the folded lines of the turn that runs, and since when
+    /// each stands there.
+    calm: HashMap<String, (String, f64)>,
     /// Whether pictures sent can be read here, to be shown as themselves.
     pub thumbs: bool,
 }
@@ -826,6 +833,9 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     let used = std::mem::take(&mut b.used);
     let (rows, height) = (b.rows, b.y);
     cache.keep(&used);
+    if c.running().is_none() {
+        cache.calm.clear();
+    }
     Built { rows, height, newest: newest.map(str::to_owned) }
 }
 
@@ -1130,6 +1140,24 @@ impl<'a> Builder<'a> {
         ran::Answer { said, code, by: self.signed(answer.str("by").unwrap_or_default()), yes }
     }
 
+    /// What went on in the steps folded into the line that begins with `first`.
+    /// While the turn runs its words change no quicker than they are read,
+    /// however quickly the steps end; it is built anew each second, and says
+    /// the newest then.
+    fn summed<'b>(&mut self, first: &str, steps: impl Iterator<Item = &'b Item>, live: bool) -> String {
+        let label = summary(steps);
+        if !live {
+            return label;
+        }
+        if let Some((said, since)) = self.cache.calm.get(first)
+            && (*said == label || (0. ..CALM).contains(&(self.now - since)))
+        {
+            return said.clone();
+        }
+        self.cache.calm.insert(first.to_owned(), (label.clone(), self.now));
+        label
+    }
+
     /// The items of a turn that runs, or of one opened: steps in a row
     /// beyond the last three fold into one line while it runs.
     fn run_of(&mut self, inside: &[&'a Item], live: bool) {
@@ -1179,7 +1207,7 @@ impl<'a> Builder<'a> {
                     let Some(first) = run.first() else { continue };
                     let open = self.opened.runs.contains(&first.id);
                     if run.len() > 1 {
-                        let label = summary(run.iter().copied());
+                        let label = self.summed(&run[0].id, run.iter().copied(), live);
                         self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open, warn: false }, Some(Act::Run(run[0].id.clone())));
                     }
                     if open || run.len() == 1 {
@@ -1208,7 +1236,7 @@ impl<'a> Builder<'a> {
                 let folded = finished.saturating_sub(3);
                 if folded > 1 && !self.opened.runs.contains(&run[0].id) {
                     let mut kept = 0;
-                    let label = summary(run.iter().filter(|i| !doing(i)).take(folded).copied());
+                    let label = self.summed(&run[0].id, run.iter().filter(|i| !doing(i)).take(folded).copied(), live);
                     let act = Act::Run(run[0].id.clone());
                     self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: false, warn: false }, Some(act.clone()));
                     let away: Vec<&Item> = run.iter().copied().filter(|i| !doing(i)).take(folded).collect();
@@ -1222,7 +1250,7 @@ impl<'a> Builder<'a> {
                     }
                 } else {
                     if folded > 1 {
-                        let label = summary(run.iter().filter(|i| !doing(i)).take(folded).copied());
+                        let label = self.summed(&run[0].id, run.iter().filter(|i| !doing(i)).take(folded).copied(), live);
                         self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: true, warn: false }, Some(Act::Run(run[0].id.clone())));
                     }
                     for step in &run {
@@ -2585,6 +2613,19 @@ mod tests {
         let c = conversation(&[&line]);
         let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
         assert_eq!(kinds(&built), ["fold Read 5 files", "step Read f5", "step Read f6", "step Read f7", "step Running cargo test"]);
+    }
+
+    #[test]
+    fn the_folded_line_of_a_turn_that_runs_changes_no_quicker_than_it_is_read() {
+        let mut cache = Cache::default();
+        let mut line = |steps: usize, now: f64| {
+            let steps: String = (0..steps).map(|k| format!(r#",{{"id":"s{k}","kind":"step","turn":"t","at":{},"verb":"read","title":"Read","what":"f{k}","state":"done"}}"#, 3 + k)).collect();
+            let c = conversation(&[&format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":2,"began":0}}{steps}]}}"#)]);
+            kinds(&build(&c, &mut cache, &Opened::default(), 600., now)).remove(0)
+        };
+        assert_eq!([line(8, 10_000.), line(9, 10_100.), line(12, 11_400.)], ["fold Read 5 files"; 3]);
+        // Then it says the newest, and stands as long again.
+        assert_eq!([line(12, 11_500.), line(13, 12_900.), line(13, 13_000.)], ["fold Read 9 files", "fold Read 9 files", "fold Read 10 files"]);
     }
 
     /// Codex names the place of a change by the line over it, where it was

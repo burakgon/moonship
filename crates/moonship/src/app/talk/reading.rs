@@ -672,9 +672,9 @@ impl Talk {
                 }
             }
             Spot::Mark(n) => {
-                if let Some(said) = self.reading.marks.get(*n) {
-                    let y = said.y;
+                if let Some(Said { id, y, .. }) = self.reading.marks.get(*n).cloned() {
                     self.show_at(y);
+                    self.land(id);
                 }
             }
             Spot::Line(Part::Work) => {
@@ -797,9 +797,10 @@ impl Talk {
         let top = self.top + 13.;
         let marks = &self.reading.marks;
         let target = if later { marks.iter().find(|m| m.y > top) } else { marks.iter().rev().find(|m| m.y < top - 2.) };
-        match target.map(|m| m.y) {
-            Some(y) => {
+        match target.cloned() {
+            Some(Said { id, y, .. }) => {
                 self.show_at(y);
+                self.land(id);
                 true
             }
             // Past the last message, the end.

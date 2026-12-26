@@ -241,6 +241,8 @@ pub struct Talk {
     pub(super) follow: bool,
     pub(super) place: super::place::Place,
     pub(super) paths: super::paths::Paths,
+    /// The item a jump led to, and when.
+    pub(super) landed: Option<(String, Instant)>,
     pub(super) left_off: super::left_off::LeftOff,
     /// The card of its find, over the feed's top right, in pixels of the
     /// window: the first rows can be scrolled out from under it.
@@ -541,6 +543,7 @@ impl Talk {
             follow: true,
             place: Default::default(),
             paths: Default::default(),
+            landed: None,
             left_off: Default::default(),
             asked: vec![],
             page: None,
@@ -739,7 +742,7 @@ impl Talk {
     pub fn poll(&mut self) -> bool {
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
-        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on();
+        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes();
         let drawn = self.drawings.poll();
         if drawn {
             self.look_came();
@@ -939,6 +942,8 @@ impl Talk {
             self.bring(frame, &id);
             if self.awaits(frame, &id) {
                 self.reading.bring = Some(id);
+            } else {
+                self.land(id);
             }
         }
         let width = frame.width();
@@ -1718,6 +1723,11 @@ impl Talk {
                 p.marks.push(Mark::Clip(Some(frame.feed)));
             }
         }
+        for row in built.rows.iter().skip(first).filter(|row| self.landed.as_ref().is_some_and(|(id, _)| *id == row.id)).take(1) {
+            self.ring(row, (column_x + px(row.x), px(origin + row.y)), p, t);
+            // It fades with each frame.
+            turns = true;
+        }
         self.found_drawn = drawn;
         self.turns = turns;
         let rows_height = built.height;
@@ -1790,6 +1800,9 @@ impl Talk {
             let r = self.jump(frame);
             let latest = if self.reading.unseen { " Jump to Latest" } else { "" };
             let _ = writeln!(out, "talk-jump {} {} {} {} {}{latest}", self.terminal, r.x, r.y, r.width, r.height);
+        }
+        if let Some((id, _)) = &self.landed {
+            let _ = writeln!(out, "talk-landed {id} 0 0 0 0");
         }
         self.describe_reading(frame, out);
         if self.marking.is_some() {

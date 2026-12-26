@@ -42,6 +42,18 @@ fn what_a_press_opens_at_the_end_of_a_chat_stays_under_the_pointer() {
 }
 
 #[test]
+fn a_ring_stands_for_a_moment_around_the_message_a_jump_led_to() {
+    let host = Client::new();
+    play(&host, &long());
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-mark u3/3 ");
+    app.click("talk-mark u3/3");
+    see(&mut app, "\ntalk-landed u3 ");
+    until(|| !app.scene().contains("\ntalk-landed "));
+    assert!(app.scene().contains("\ntalk-said u3 "), "{}", app.scene());
+}
+
+#[test]
 fn what_was_said_while_another_program_was_in_front_stands_under_a_line() {
     let host = Client::new();
     let id = play(&host, &approval(0));
