@@ -42,7 +42,7 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | Add to what it is doing | Return, or **Send Now**, while it works: it reads your words at its next step |
 | Let a message wait | ⌘Return, Ctrl+Return on Linux, or **Queue**. It stands at the end of the conversation, with **Edit**, **Send Now** and **Don’t Send**. Settings › Chat lets Return do this instead. Where ⌘Return is what sends, it does the way you chose there, and the button beside Send the other |
 | Stop it | Esc, or the button |
-| Send pictures and files | **+**, or drop or paste them on the field |
+| Send pictures and files | **+**, or drop or paste them on the field. A picture that agents are not shown as it is, such as a HEIC photo from an iPhone, a TIFF or a BMP, goes from a Mac as a JPEG; from Linux the agent is given where it is |
 | Name a file or use a command | **@** or **/** |
 | Choose model, effort or mode | Under the field |
 | See all it did in a finished turn | Press **Worked for…**. What you said meanwhile and its answer to that stay in sight without it |

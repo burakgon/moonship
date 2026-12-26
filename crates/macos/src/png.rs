@@ -1,9 +1,11 @@
-//! PNG files, through ImageIO.
+//! PNG files, and JPEGs of what else ImageIO reads, through ImageIO.
 
 use std::path::Path;
 
 use crate::cf::{self, Cf};
 use crate::frameworks::{ALPHA_INFO_MASK, ALPHA_NONE_SKIP_FIRST, ALPHA_PREMULTIPLIED_LAST, BYTE_ORDER_32_LITTLE, BYTE_ORDER_MASK, CGPoint, CGRect, CGSize, os};
+use crate::keychain::dictionary;
+use crate::objc;
 
 /// Writes an opaque image, its pixels blue, green, red and one ignored
 /// byte, rows top to bottom, as an sRGB PNG.
@@ -91,6 +93,58 @@ pub fn convert(bytes: &[u8], path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Makes a JPEG at `to` of the picture in the file `from`, of any kind
+/// ImageIO reads: upright, as it is seen, no edge of it longer than
+/// `longest` pixels, on white where one could see through it, and as good
+/// as `quality`, up to 1. Of a HEIC with several pictures in it, a spatial
+/// photo, the one that is shown. None of a TIFF with several pages, nor of a
+/// picture of more than `most` pixels.
+pub fn jpeg(from: &Path, to: &Path, longest: usize, quality: f64, most: usize) -> Result<(), String> {
+    let os = os()?;
+    let pages = from.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("tif") || kind.eq_ignore_ascii_case("tiff"));
+    let (from, target, kind) = (cf::url(from)?, cf::url(to)?, cf::string("public.jpeg")?);
+    let class = objc::class(c"NSNumber").ok_or("no NSNumber")?;
+    objc::autoreleasepool(|| {
+        // SAFETY: owned results of Create functions, each used while it
+        // lives; the keys and values of the options are constants of the
+        // frameworks and numbers of this pool; the context holds its own
+        // pixels.
+        unsafe {
+            let source = Cf::take((os.io.CGImageSourceCreateWithURL)(from.as_ptr(), std::ptr::null())).ok_or("cannot read the picture")?;
+            if pages && (os.io.CGImageSourceGetCount)(source.as_ptr()) > 1 {
+                return Err("a picture of several pages".into());
+            }
+            let shown = (os.io.CGImageSourceGetPrimaryImageIndex)(source.as_ptr());
+            let whole = Cf::take((os.io.CGImageSourceCreateImageAtIndex)(source.as_ptr(), shown, std::ptr::null())).ok_or("cannot read the picture")?;
+            let (width, height) = ((os.cg.CGImageGetWidth)(whole.as_ptr()), (os.cg.CGImageGetHeight)(whole.as_ptr()));
+            if width.saturating_mul(height) > most {
+                return Err(format!("a picture of {width} by {height} pixels"));
+            }
+            let truth = os.cf.kCFBooleanTrue;
+            let options = dictionary(&[
+                (os.io.kCGImageSourceCreateThumbnailFromImageAlways, truth),
+                (os.io.kCGImageSourceCreateThumbnailWithTransform, truth),
+                (os.io.kCGImageSourceThumbnailMaxPixelSize, cf::number(class, longest as f64).cast_const().cast()),
+            ])?;
+            let seen = Cf::take((os.io.CGImageSourceCreateThumbnailAtIndex)(source.as_ptr(), shown, options.cast_const().cast())).ok_or("cannot read the picture")?;
+            let (width, height) = ((os.cg.CGImageGetWidth)(seen.as_ptr()), (os.cg.CGImageGetHeight)(seen.as_ptr()));
+            let space = Cf::take((os.cg.CGColorSpaceCreateWithName)(os.cg.kCGColorSpaceSRGB)).ok_or("no sRGB")?;
+            let context = Cf::take((os.cg.CGBitmapContextCreate)(std::ptr::null_mut(), width, height, 8, width * 4, space.as_ptr(), ALPHA_NONE_SKIP_FIRST | BYTE_ORDER_32_LITTLE))
+                .ok_or("cannot draw the picture")?;
+            let rect = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: width as f64, height: height as f64 } };
+            (os.cg.CGContextSetRGBFillColor)(context.as_ptr(), 1.0, 1.0, 1.0, 1.0);
+            (os.cg.CGContextFillRect)(context.as_ptr(), rect);
+            (os.cg.CGContextDrawImage)(context.as_ptr(), rect, seen.as_ptr());
+            let image = Cf::take((os.cg.CGBitmapContextCreateImage)(context.as_ptr())).ok_or("cannot draw the picture")?;
+            let destination = Cf::take((os.io.CGImageDestinationCreateWithURL)(target.as_ptr(), kind.as_ptr(), 1, std::ptr::null()))
+                .ok_or_else(|| format!("cannot write {}", to.display()))?;
+            let options = dictionary(&[(os.io.kCGImageDestinationLossyCompressionQuality, cf::number(class, quality).cast_const().cast())])?;
+            (os.io.CGImageDestinationAddImage)(destination.as_ptr(), image.as_ptr(), options.cast_const().cast());
+            if (os.io.CGImageDestinationFinalize)(destination.as_ptr()) { Ok(()) } else { Err(format!("cannot write {}", to.display())) }
+        }
+    })
 }
 
 /// Reads an 8-bit image: its width, height and pixels, red, green, blue

@@ -129,6 +129,7 @@ framework! {
         fn CGBitmapContextCreate(data: *mut c_void, width: usize, height: usize, bits_per_component: usize, bytes_per_row: usize, space: CFTypeRef, info: u32) -> CFTypeRef;
         fn CGBitmapContextGetData(context: CFTypeRef) -> *mut c_void;
         fn CGBitmapContextGetBytesPerRow(context: CFTypeRef) -> usize;
+        fn CGBitmapContextCreateImage(context: CFTypeRef) -> CFTypeRef;
         fn CGContextSetGrayFillColor(context: CFTypeRef, gray: f64, alpha: f64);
         fn CGContextSetRGBFillColor(context: CFTypeRef, red: f64, green: f64, blue: f64, alpha: f64);
         fn CGContextFillRect(context: CFTypeRef, rect: CGRect);
@@ -242,8 +243,16 @@ framework! {
         fn CGImageSourceCreateWithURL(url: CFTypeRef, options: CFTypeRef) -> CFTypeRef;
         fn CGImageSourceCreateWithData(data: CFTypeRef, options: CFTypeRef) -> CFTypeRef;
         fn CGImageSourceCreateImageAtIndex(source: CFTypeRef, index: usize, options: CFTypeRef) -> CFTypeRef;
+        fn CGImageSourceCreateThumbnailAtIndex(source: CFTypeRef, index: usize, options: CFTypeRef) -> CFTypeRef;
+        fn CGImageSourceGetCount(source: CFTypeRef) -> usize;
+        fn CGImageSourceGetPrimaryImageIndex(source: CFTypeRef) -> usize;
     }
-    const {}
+    const {
+        kCGImageSourceCreateThumbnailFromImageAlways: CFTypeRef;
+        kCGImageSourceCreateThumbnailWithTransform: CFTypeRef;
+        kCGImageSourceThumbnailMaxPixelSize: CFTypeRef;
+        kCGImageDestinationLossyCompressionQuality: CFTypeRef;
+    }
 }
 
 framework! {

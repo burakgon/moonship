@@ -747,7 +747,7 @@ impl Talk {
         if drawn {
             self.look_came();
         }
-        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() || again || drawn;
+        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() || again || drawn;
         let Some(line) = &self.line else { return made };
         let heard = line.take();
         if heard.is_empty() { made } else { self.hear(heard) }

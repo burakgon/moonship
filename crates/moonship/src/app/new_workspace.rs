@@ -698,7 +698,7 @@ impl NewWorkspace {
     /// project's own starts; and so with the rest of what was chosen.
     pub fn go_on(&mut self, draft: Draft) {
         self.composer.set(&draft.words);
-        self.composer.files = draft.files.iter().filter_map(|path| File::of(path)).collect();
+        self.composer.files = draft.files.iter().filter_map(|path| self.file_of(path)).collect();
         self.composer.menu = None;
         if std::mem::take(&mut self.by_hand) {
             self.take_projects();
@@ -952,16 +952,33 @@ impl NewWorkspace {
         }
     }
 
-    /// Where the files are, on this computer.
+    /// Where the files are, on this computer: the person's own.
     pub fn paths(&self) -> Vec<String> {
-        self.composer.files.iter().map(|f| f.path.display().to_string()).collect()
+        self.composer.files.iter().map(|f| f.own().display().to_string()).collect()
+    }
+
+    /// The file at `path`, as it goes with the words.
+    fn file_of(&self, path: &str) -> Option<File> {
+        let mut file = File::of(path)?;
+        file.begins_jpeg(self.waker.as_ref());
+        Some(file)
+    }
+
+    /// Takes the JPEGs that were made meanwhile of pictures no model is shown
+    /// as they are; whether there was one.
+    fn poll_jpegs(&mut self) -> bool {
+        let came: Vec<_> = self.composer.files.iter_mut().filter_map(File::takes_jpeg).collect();
+        if let Some(why) = came.iter().find_map(|came| came.as_ref().err()) {
+            self.says = Some(why.clone());
+        }
+        !came.is_empty()
     }
 
     /// Takes pictures and files to go with the words, as a chat's composer
     /// takes them; whether each could be. A folder is not one: its path is
     /// written instead.
     fn attach(&mut self, path: &str) -> bool {
-        let Some(file) = File::of(path) else { return false };
+        let Some(file) = self.file_of(path) else { return false };
         match attached::admit(&self.composer.files, &file) {
             Ok(()) => self.composer.files.push(file),
             Err(why) => self.says = Some(why),
@@ -1218,7 +1235,7 @@ impl NewWorkspace {
     /// Takes what the computer told of its branches. One that was lost is
     /// asked again once it is back.
     pub fn wake(&mut self, view: View) -> bool {
-        let told = self.poll_setup() | self.poll_count() | self.pictures.get_mut().poll() | self.poll_named() | self.recent.poll() | self.poll_asked();
+        let told = self.poll_setup() | self.poll_count() | self.pictures.get_mut().poll() | self.poll_named() | self.recent.poll() | self.poll_asked() | self.poll_jpegs();
         let branches = self.wake_branches(view);
         // The branch "@" names files of may be known only now.
         if branches && self.composer.menu.is_some() {
@@ -2995,7 +3012,7 @@ mod tests {
     fn files_wait_for_an_agent_to_go_to_and_count_in_the_first_message() {
         let mut card = card(true, true);
         card.agents = vec!["claude".into()];
-        let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None };
+        let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None };
         card.composer.files = vec![file("notes.txt", "/tmp/a b/notes.txt")];
         // The shell takes no first message: the files would go nowhere.
         assert!(!card.ready());

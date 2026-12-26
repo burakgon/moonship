@@ -1,6 +1,7 @@
 //! The App: Moonship's window onto its Terminals, drawn with Metal.
 
 mod alerts;
+mod as_jpeg;
 mod attached;
 mod boxes;
 mod browser_pane;

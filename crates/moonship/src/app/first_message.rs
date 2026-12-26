@@ -106,7 +106,7 @@ pub fn send(route: &Connection, terminal: u32, words: &str, paths: &[String]) ->
     let mut line = Line::open(route, terminal)?;
     let mut ids = vec![];
     for path in paths {
-        let mut file = File::of(path).ok_or_else(|| format!("{path} is not there any more."))?;
+        let mut file = File::to_go(path).ok_or_else(|| format!("{path} is not there any more."))?;
         let taken = line.ask(J::obj().with("do", "file").with("name", file.name.as_str()).with("type", file.kind.as_str()).with("bytes", file.bytes))?;
         let id = taken.str("file").ok_or("The chat did not take a file.")?.to_owned();
         while file.sent < file.bytes {

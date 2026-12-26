@@ -718,7 +718,7 @@ impl Marking {
 impl Talk {
     /// Marks the picture of the field `n` up, in the chat's place.
     pub fn mark_up_file(&mut self, n: usize) {
-        let Some(file) = self.composer.files.get(n).filter(|f| f.picture() && !f.there) else { return };
+        let Some(file) = self.composer.files.get(n).filter(|f| f.picture() && !f.there && !f.jpeg_comes()) else { return };
         let path = file.path.clone();
         let read = path.clone();
         let coming = load(move || std::fs::read(read).ok(), self.waker.clone());

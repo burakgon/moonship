@@ -730,17 +730,38 @@ impl Talk {
         }
     }
 
-    pub(super) fn attach_file(&mut self, file: File) {
+    pub(super) fn attach_file(&mut self, mut file: File) {
         if let Err(why) = crate::app::attached::admit(&self.composer.files, &file) {
             self.composer.warning = Some(why);
             return;
         }
-        let request = J::obj().with("do", "file").with("name", file.name.as_str()).with("type", file.kind.as_str()).with("bytes", file.bytes);
+        let waits = file.begins_jpeg(Some(&self.waker));
         self.composer.files.push(file);
-        let key = self.ask(request);
-        if let Some(last) = self.composer.files.last_mut() {
-            last.asking = Some(key);
+        if !waits {
+            self.say_file(self.composer.files.len() - 1);
         }
+    }
+
+    /// Tells the chat's program that file `at` of the field comes.
+    fn say_file(&mut self, at: usize) {
+        let Some(file) = self.composer.files.get(at) else { return };
+        let key = self.ask(J::obj().with("do", "file").with("name", file.name.as_str()).with("type", file.kind.as_str()).with("bytes", file.bytes));
+        if let Some(file) = self.composer.files.get_mut(at) {
+            file.asking = Some(key);
+        }
+    }
+
+    /// Sends the pictures on their way of which a JPEG was made meanwhile;
+    /// whether there was one.
+    pub(super) fn jpegs_came(&mut self) -> bool {
+        let came: Vec<_> = self.composer.files.iter_mut().enumerate().filter_map(|(at, file)| Some((at, file.takes_jpeg()?))).collect();
+        for (at, made) in &came {
+            if let Err(why) = made {
+                self.composer.warning = Some(why.clone());
+            }
+            self.say_file(*at);
+        }
+        !came.is_empty()
     }
 
     /// The files of this computer a draft kept, sent on their way again as
@@ -2338,5 +2359,44 @@ impl Talk {
         };
         self.choose(&access.option, &next);
         true
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::super::asking::tests::heard::chat;
+    use super::*;
+    use crate::app::as_jpeg::tests::{bitmap, folder};
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The chat's program hears of a picture no model is shown once its JPEG
+    /// is there, by that; and of one that none could be made of as of any
+    /// file, which the field says.
+    #[test]
+    fn a_picture_no_model_is_shown_goes_on_its_way_as_its_jpeg() {
+        let folder = folder("field");
+        let place = |name: &str| folder.join(name).to_string_lossy().into_owned();
+        for name in ["photo.bmp", "shut.tiff", "notes.txt"] {
+            std::fs::write(place(name), bitmap()).unwrap();
+        }
+        std::fs::set_permissions(place("shut.tiff"), PermissionsExt::from_mode(0o000)).unwrap();
+        let mut talk = chat();
+        let told = |talk: &Talk| {
+            let named = |request: &J| Some((request.str("name")?.to_owned(), request.str("type")?.to_owned()));
+            talk.asked.iter().filter(|(_, request)| request.str("do") == Some("file")).filter_map(|(_, request)| named(request)).collect::<Vec<_>>()
+        };
+        talk.attach(&["photo.bmp", "shut.tiff", "notes.txt"].map(place));
+        assert_eq!(told(&talk), [("notes.txt".to_owned(), "text/plain".to_owned())]);
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while talk.composer.files.iter().any(File::jpeg_comes) {
+            talk.jpegs_came();
+            assert!(std::time::Instant::now() < until, "no JPEG came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut told = told(&talk);
+        told.sort();
+        assert_eq!(told, [("notes.txt", "text/plain"), ("photo.jpg", "image/jpeg"), ("shut.tiff", "application/octet-stream")].map(|(name, kind)| (name.to_owned(), kind.to_owned())));
+        assert_eq!(talk.composer.warning.as_deref(), Some("shut.tiff goes as a file: no JPEG could be made of it."));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

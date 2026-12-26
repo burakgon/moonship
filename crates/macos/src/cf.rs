@@ -160,6 +160,8 @@ methods! {
     pub fn init() -> Id = Instance c"NSObject" c"init";
     fn utf8_string() -> *const c_char = Instance c"NSString" c"UTF8String";
     fn localized_description() -> Id = Instance c"NSError" c"localizedDescription";
+    /// `+[NSNumber numberWithDouble:]`, autoreleased.
+    pub fn number(value: f64) -> Id = Class c"NSNumber" c"numberWithDouble:";
     /// `+[NSFont monospacedSystemFontOfSize:weight:]`: SF Mono.
     pub fn monospaced_system_font(size: f64, weight: f64) -> Id = Class c"NSFont" c"monospacedSystemFontOfSize:weight:";
     /// `+[NSFont systemFontOfSize:weight:]`: SF Pro.

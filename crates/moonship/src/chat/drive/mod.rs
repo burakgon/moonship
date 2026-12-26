@@ -760,11 +760,17 @@ pub trait Driver {
 /// provider's limit nor holds a picture's base64 past it in one line.
 pub const PICTURE_MOST: u64 = 5 << 20;
 
-/// Whether a message's file is a picture an agent is given whole: one of
-/// at most `PICTURE_MOST`, as its file is now.
+/// Whether a message's file is of a kind of picture that models are shown.
+/// Of any other a provider refuses the whole message (0.48).
+fn shown(file: &J) -> bool {
+    matches!(file.str("type"), Some("image/png" | "image/jpeg" | "image/gif" | "image/webp"))
+}
+
+/// Whether a message's file is a picture an agent is given whole: one of a
+/// kind it is shown and of at most `PICTURE_MOST`, as its file is now.
 pub fn whole(file: &J) -> bool {
     let path = file.str("path").unwrap_or_default();
-    file.str("type").is_some_and(|kind| kind.starts_with("image/")) && std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= PICTURE_MOST)
+    shown(file) && std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= PICTURE_MOST)
 }
 
 /// A picture given whole, read: its kind and its bytes. Kind and size are
@@ -780,18 +786,21 @@ pub fn picture(file: &J) -> Option<(String, Vec<u8>)> {
 }
 
 /// What a message's words say of a picture larger than an agent is given
-/// whole, for the agent and, in the conversation, for the person: "orbit.png,
-/// 12 MB, is given by its path."
+/// whole, or of a kind it is not shown, for the agent and, in the
+/// conversation, for the person: "orbit.png, 12 MB, is given by its path."
 pub fn by_its_path(file: &J) -> Option<String> {
     let path = file.str("path")?;
     if !file.str("type").is_some_and(|kind| kind.starts_with("image/")) {
         return None;
     }
+    let name = file.str("name").filter(|name| !name.is_empty()).map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()))?;
+    if !shown(file) {
+        return Some(format!("{name} is given by its path: no agent is shown a picture of its kind."));
+    }
     let size = std::fs::metadata(path).map(|meta| meta.len()).ok().or_else(|| file.num("bytes").map(|n| n as u64))?;
     if size <= PICTURE_MOST {
         return None;
     }
-    let name = file.str("name").filter(|name| !name.is_empty()).map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()))?;
     let mb = size as f64 / f64::from(1u32 << 20);
     let size = if mb < 10. { format!("{mb:.1} MB") } else { format!("{mb:.0} MB") };
     Some(format!("{name}, {size}, is given by its path."))
@@ -806,7 +815,7 @@ pub fn closed(words: &str) -> String {
 }
 
 /// What follows a message's words for a file given by its path: the path,
-/// and of a picture larger than `PICTURE_MOST` that it is so.
+/// and of a picture that is not given whole that it is so.
 pub fn path_words(file: &J) -> String {
     let mut words = format!("\n\n[Attached file: {}]", file.str("path").unwrap_or_default());
     if let Some(said) = by_its_path(file) {
@@ -816,8 +825,8 @@ pub fn path_words(file: &J) -> String {
 }
 
 /// A message's files as an agent is given them, one rule for every agent
-/// (0.29): a picture of at most `PICTURE_MOST` whole where the agent takes
-/// pictures (`pictures`), every other file by its path after the message's
+/// (0.29): a picture that is `whole` as such where the agent takes pictures
+/// (`pictures`), every other file by its path after the message's
 /// words (`path_words`). The pictures given whole, by their kind and bytes;
 /// and the words that follow the message's.
 pub fn given(files: &[J], pictures: bool) -> (Vec<(String, Vec<u8>)>, String) {

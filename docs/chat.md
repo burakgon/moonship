@@ -1039,9 +1039,17 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      say so ("orbit.png, 12 MB, is given by its path."),
                                                                      also in a note of the conversation; an agent that
                                                                      takes no pictures gets each by its path, as any other
-                                                                     file. `instead` (0.48), the id of a message that is
-                                                                     `failed` or `unsure`: that goes from the chat once
-                                                                     this one is there. Refused, and nothing sent, where
+                                                                     file. Whole goes a PNG, a JPEG, a GIF or a WebP
+                                                                     alone (0.48): no model is shown another kind, and
+                                                                     its provider refuses the message. HEIC, HEIF, AVIF,
+                                                                     TIFF and BMP, told by the file's own header whatever
+                                                                     `type` says, go by their paths, with a note, too
+                                                                     ("photo.heic is given by its path: no agent is shown
+                                                                     a picture of its kind."): a client that can makes a
+                                                                     JPEG of one before it sends it. `instead` (0.48),
+                                                                     the id of a message that is `failed` or `unsure`:
+                                                                     that goes from the chat once this one is there.
+                                                                     Refused, and nothing sent, where
                                                                      it is neither any more: "It arrived after all, and
                                                                      was not sent again.", "It is on its way already.",
                                                                      "It was sent again already, or dismissed."

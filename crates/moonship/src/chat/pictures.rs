@@ -81,6 +81,34 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
     fits.then_some(Facts { kind, width, height })
 }
 
+/// The kind of a picture no model is shown as it is, by its own header,
+/// whatever it is said to be: HEIC and HEIF, AVIF, TIFF and BMP.
+fn unshown(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.get(4..8) == Some(b"ftyp") {
+        // Its own name, and after a number those it goes by, too.
+        let brands = bytes.get(8..(be32(bytes, 0)? as usize).min(bytes.len()))?.as_chunks::<4>().0;
+        let any = |names: &[&[u8; 4]]| brands.iter().any(|brand| names.contains(&brand));
+        return match () {
+            () if any(&[b"avif", b"avis"]) => Some("image/avif"),
+            () if any(&[b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"]) => Some("image/heic"),
+            () => None,
+        };
+    }
+    match bytes {
+        [b'I', b'I', b'*', 0, ..] | [b'M', b'M', 0, b'*', ..] => Some("image/tiff"),
+        [b'B', b'M', ..] if matches!(le32(bytes, 14), Some(12 | 40 | 52 | 56 | 64 | 108 | 124)) => Some("image/bmp"),
+        _ => None,
+    }
+}
+
+/// As `unshown`, of the file at `path`.
+pub fn unshown_of_file(path: &Path) -> Option<&'static str> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut head = vec![0; file.metadata().ok()?.len().min(256) as usize];
+    file.read_exact_at(&mut head, 0).ok()?;
+    unshown(&head)
+}
+
 /// Which way a picture's pixels lie, 1 to 8, as Exif counts them: 1 where
 /// they lie as they are seen.
 pub fn way(bytes: &[u8]) -> u32 {

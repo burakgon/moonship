@@ -2,6 +2,7 @@
 //! worker while the user goes on. The list shows it from the first moment,
 //! under the name it will have.
 use super::{
+    attached::File,
     connection::Connection,
     new_workspace::{self, Order, Place},
     projects::{self, Projects},
@@ -249,14 +250,17 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
     // paths behind the words. The words alone name it then.
     let chat = order.agent.starts_with("chat:");
     let by_line = chat && !order.files.is_empty();
+    // Of a picture no model is shown as it is, an agent in a Terminal gets
+    // the JPEG (0.48).
+    let shown: Vec<String> = order.files.iter().filter(|_| order.task && !chat).map(|path| File::to_go(path).map_or_else(|| path.clone(), |file| file.path.display().to_string())).collect();
     // On another computer the files go over first, and their paths there
     // are written: nothing is made if one does not get there.
     let over;
-    let files = if order.task && !chat && connection.remote() && !order.files.is_empty() {
-        over = super::sending::over(connection, &order.files, &|_, _| {}).map_err(|why| if why == crate::projects::UNKNOWN { super::projects::older(connection) } else { format!("{why} Press Start to send it again.") })?;
+    let files = if connection.remote() && !shown.is_empty() {
+        over = super::sending::over(connection, &shown, &|_, _| {}).map_err(|why| if why == crate::projects::UNKNOWN { super::projects::older(connection) } else { format!("{why} Press Start to send it again.") })?;
         &over
     } else {
-        &order.files
+        &shown
     };
     let task = match order.task {
         false => None,

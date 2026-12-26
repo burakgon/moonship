@@ -4,6 +4,7 @@
 //! it off.
 
 use crate::app::{
+    as_jpeg::{self, Making},
     card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
@@ -11,7 +12,8 @@ use crate::app::{
     sidebar::Rect,
     theme::Theme,
 };
-use std::path::PathBuf;
+use desktop::window::Waker;
+use std::path::{Path, PathBuf};
 
 /// A file's tile over the field, and a picture's own in it, in points.
 pub const TILE: f64 = 52.;
@@ -50,13 +52,24 @@ pub struct File {
     /// A long paste kept as a file of this computer, and how many lines it
     /// has.
     pub pasted: Option<usize>,
+    /// The JPEG that goes in the place of a picture no model is shown as it
+    /// is (0.48).
+    pub jpeg: Option<Jpeg>,
+}
+
+/// It is being made; or it was, and the file is it, where the person's own
+/// is at this path.
+#[derive(Debug, Clone)]
+pub enum Jpeg {
+    Comes(Making),
+    Of(PathBuf),
 }
 
 impl File {
     pub fn of(path: &str) -> Option<File> {
         let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
         let name = std::path::Path::new(path).file_name()?.to_string_lossy().into_owned();
-        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None })
+        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None })
     }
 
     /// A file on the chat's computer, as the `files` of a message or a draft
@@ -68,18 +81,69 @@ impl File {
         let name = j.str("name").map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()))?;
         let bytes = j.num("bytes").unwrap_or(0.).max(0.) as u64;
         let kind = j.str("type").map_or_else(|| kind_of(&name).to_owned(), str::to_owned);
-        Some(File { kind, name, bytes, path: path.into(), id: None, sent: bytes, failed: None, asking: None, there: true, pasted: None })
+        Some(File { kind, name, bytes, path: path.into(), id: None, sent: bytes, failed: None, asking: None, there: true, pasted: None, jpeg: None })
     }
 
     /// How a draft keeps it: one of this computer by `local`, one on the
     /// chat's computer by `path`.
     pub fn j(&self) -> crate::chat::js::J {
-        let path = self.path.display().to_string();
+        let path = self.own().display().to_string();
         let mut j = crate::chat::js::J::obj().with(if self.there { "path" } else { "local" }, path).with("name", self.name.as_str()).with("type", self.kind.as_str()).with("bytes", self.bytes);
         if let Some(lines) = self.pasted {
             j.set("pasted", lines);
         }
         j
+    }
+
+    /// Where the person's own file is, also once a JPEG goes in its place.
+    pub fn own(&self) -> &Path {
+        if let Some(Jpeg::Of(own)) = &self.jpeg { own } else { &self.path }
+    }
+
+    /// Begins the JPEG that goes in its place where it is a picture no model
+    /// is shown as it is; whether it did. `waker` wakes the window once it
+    /// is there.
+    pub fn begins_jpeg(&mut self, waker: Option<&Waker>) -> bool {
+        let begins = self.jpeg.is_none() && !self.there && as_jpeg::needed(&self.name);
+        if begins {
+            self.jpeg = Some(Jpeg::Comes(Making::of(&self.path, waker)));
+        }
+        begins
+    }
+
+    /// The file at `path` as it goes to an agent, for work beside the
+    /// window: of a picture no model is shown the JPEG, begun as the file was
+    /// put there and waited for here; where none can be made, the file.
+    pub fn to_go(path: &str) -> Option<File> {
+        let mut file = File::of(path)?;
+        if file.begins_jpeg(None) {
+            while file.takes_jpeg().is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        Some(file)
+    }
+
+    /// Whether its JPEG is being made.
+    pub fn jpeg_comes(&self) -> bool {
+        matches!(self.jpeg, Some(Jpeg::Comes(_)))
+    }
+
+    /// Takes the JPEG once it is there: the file is that from then on. What
+    /// to say where none could be made: it goes as it is, as any other file.
+    pub fn takes_jpeg(&mut self) -> Option<Result<(), String>> {
+        let Some(Jpeg::Comes(making)) = &self.jpeg else { return None };
+        let made = making.came()?.and_then(|path| std::fs::metadata(&path).map(|meta| (path, meta.len())).map_err(|why| why.to_string()));
+        self.jpeg = None;
+        Some(match made {
+            Ok((path, bytes)) => {
+                self.jpeg = Some(Jpeg::Of(std::mem::replace(&mut self.path, path)));
+                self.name = Path::new(&self.name).with_extension("jpg").to_string_lossy().into_owned();
+                (self.kind, self.bytes) = ("image/jpeg".into(), bytes);
+                Ok(())
+            }
+            Err(_) => Err(format!("{} goes as a file: no JPEG could be made of it.", self.name)),
+        })
     }
 
     pub fn ready(&self) -> bool {
@@ -99,7 +163,7 @@ impl File {
     }
 
     pub fn picture(&self) -> bool {
-        self.kind.starts_with("image/")
+        self.kind.starts_with("image/") || !self.there && as_jpeg::needed(&self.name)
     }
 
     /// The next part of it to say, from where it got to.
@@ -117,6 +181,7 @@ impl File {
     pub fn says(&self) -> String {
         match &self.failed {
             Some(why) => why.clone(),
+            None if self.jpeg_comes() => "Getting it ready…".into(),
             None if let Some(lines) = self.pasted.filter(|_| self.ready() || self.id.is_none() && self.asking.is_none()) => crate::app::talk::chips::pasted_lines(lines),
             None if self.ready() || self.id.is_none() && self.asking.is_none() => bytes(self.bytes),
             None => format!("{} %", (self.sent * 100).checked_div(self.bytes.max(1)).unwrap_or(0)),
@@ -124,14 +189,14 @@ impl File {
     }
 }
 
-/// The type a file is said to be of, by its name.
+/// The type a file is said to be of, by its name. A picture of a kind that
+/// no model is shown is a file like any other.
 fn kind_of(name: &str) -> &'static str {
     match name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
-        "heic" => "image/heic",
         "pdf" => "application/pdf",
         "txt" | "md" | "rs" | "swift" | "kt" | "py" | "js" | "ts" | "json" | "toml" | "yaml" | "yml" | "sh" | "log" | "csv" => "text/plain",
         _ => "application/octet-stream",
@@ -289,7 +354,7 @@ mod tests {
     use super::*;
 
     fn file(name: &str) -> File {
-        File { name: name.into(), kind: kind_of(name).into(), bytes: 412_000, path: name.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None }
+        File { name: name.into(), kind: kind_of(name).into(), bytes: 412_000, path: name.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None }
     }
 
     /// What another tells of a file on its computer: its name, its kind and
@@ -306,6 +371,31 @@ mod tests {
         // place there is no file.
         assert_eq!(told(r#"{"path":"/home/b/shot.png","bytes":-4}"#).map(|f| (f.name, f.kind, f.bytes)), Some(("shot.png".into(), "image/png".into(), 0)));
         assert!(told(r#"{"path":"","name":"a.txt"}"#).is_none() && told(r#"{"local":"/etc/passwd","name":"a.txt"}"#).is_none() && told(r#"{"path":"/"}"#).is_none());
+    }
+
+    /// The JPEG goes under the picture's name, and a draft names the
+    /// person's own all the same, of which it is made anew.
+    #[test]
+    fn a_picture_no_model_is_shown_goes_as_its_jpeg() {
+        let folder = as_jpeg::tests::folder("goes");
+        let own = folder.join("My photo.v2.bmp");
+        std::fs::write(&own, as_jpeg::tests::bitmap()).unwrap();
+        let mut file = File::of(&own.to_string_lossy()).unwrap();
+        assert!(file.picture() && file.kind == "application/octet-stream");
+        assert!(file.begins_jpeg(None) && !file.begins_jpeg(None));
+        assert_eq!((file.says().as_str(), file.ready()), ("Getting it ready…", false));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while file.takes_jpeg().is_none() {
+            assert!(std::time::Instant::now() < until, "no JPEG came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!((file.name.as_str(), file.kind.as_str(), file.own()), ("My photo.v2.jpg", "image/jpeg", own.as_path()));
+        assert!(file.path != own && file.bytes == std::fs::metadata(&file.path).unwrap().len());
+        assert_eq!(file.j().str("local"), own.to_str());
+        // Beside the window it is waited for, and made once.
+        let goes = File::to_go(&own.to_string_lossy()).unwrap();
+        assert_eq!((goes.name.as_str(), &goes.path), ("My photo.v2.jpg", &file.path));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

@@ -56,13 +56,13 @@ fn security() -> Result<&'static Security, String> {
 ///
 /// # Safety
 /// Within an autorelease pool; every key and value a live object.
-unsafe fn dictionary(pairs: &[(CFTypeRef, CFTypeRef)]) -> Result<Id, String> {
+pub(crate) unsafe fn dictionary(pairs: &[(CFTypeRef, CFTypeRef)]) -> Result<Id, String> {
     let class = objc::class(c"NSDictionary").ok_or("no NSDictionary")?;
     let mut keys: Vec<Id> = pairs.iter().map(|(k, _)| k.cast_mut().cast()).collect();
     let mut values: Vec<Id> = pairs.iter().map(|(_, v)| v.cast_mut().cast()).collect();
     // SAFETY: as the caller says; the arrays live through the call.
     let made = unsafe { dictionary_with(class, values.as_mut_ptr(), keys.as_mut_ptr(), keys.len()) };
-    if made.is_null() { Err("cannot make the keychain's question".into()) } else { Ok(made) }
+    if made.is_null() { Err("cannot make a dictionary".into()) } else { Ok(made) }
 }
 
 /// The secret kept for `account` of `service`, if there is one.

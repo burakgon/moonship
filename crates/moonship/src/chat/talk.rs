@@ -2688,6 +2688,8 @@ impl Talk {
                     file.set("type", facts.kind);
                     file.set("w", u64::from(facts.width));
                     file.set("h", u64::from(facts.height));
+                } else if let Some(kind) = pictures::unshown_of_file(std::path::Path::new(path)) {
+                    file.set("type", kind);
                 }
                 // One its agent could not read is refused before it is sent.
                 super::drive::readable(std::slice::from_ref(&file))?;
@@ -2709,6 +2711,8 @@ impl Talk {
                 file.set("type", facts.kind);
                 file.set("w", u64::from(facts.width));
                 file.set("h", u64::from(facts.height));
+            } else if let Some(kind) = pictures::unshown_of_file(&upload.path) {
+                file.set("type", kind);
             }
             files.push(file);
         }
@@ -3491,6 +3495,15 @@ mod tests {
         let id = J::parse(answer.trim()).and_then(|a| a.str("id").map(str::to_owned)).unwrap_or_default();
         let note = t.item(&format!("bypath-{id}"));
         assert_eq!(note.as_ref().and_then(|n| n.str("text")), Some("orbit.png, 12 MB, is given by its path."), "{note:?}");
+        // So does one of a kind no model is shown, whatever it is said to be.
+        let photo = t.1.join("photo.png");
+        std::fs::write(&photo, b"\0\0\0\x18ftypheic\0\0\0\0mif1heic").unwrap();
+        let answer = t.request(&person(), &send(&photo, "k0"), &mut d);
+        let id = J::parse(answer.trim()).and_then(|a| a.str("id").map(str::to_owned)).unwrap_or_default();
+        let (note, item) = (t.item(&format!("bypath-{id}")), t.item(&id));
+        assert_eq!(note.as_ref().and_then(|n| n.str("text")), Some("photo.png is given by its path: no agent is shown a picture of its kind."), "{note:?}");
+        assert_eq!(item.as_ref().and_then(|item| item.arr("files").first()?.str("type")), Some("image/heic"), "{item:?}");
+        assert!(crate::chat::drive::given(item.unwrap().arr("files"), true).0.is_empty());
         // Closed to the agent: refused, and nothing more is sent.
         let closed = t.1.join("closed.png");
         std::fs::write(&closed, b"png").unwrap();
@@ -3498,7 +3511,7 @@ mod tests {
         if std::fs::File::open(&closed).is_err() {
             let answer = t.request(&person(), &send(&closed, "k2"), &mut d);
             assert!(answer.contains("closed.png cannot be read where the agent runs: it may not be read."), "{answer}");
-            assert_eq!(d.sent.len(), 1);
+            assert_eq!(d.sent.len(), 2);
         }
     }
 
