@@ -490,6 +490,9 @@ STATE:
                                           nothing of the agent. A message sent past it does not end it by going.
                                           "Paused since you stopped it." after a stop while some waited (0.29): a
                                           person's next message ends it, and so does a queue none waits in any more.
+                                          Since 0.48 a stop in the agent's own program, with Esc in the Terminal
+                                          this chat follows, holds them as well, and the next message may be typed
+                                          there; a No there to what the agent asked holds nothing.
                                           "Moonship was restarted." where some waited as the chat began again: `go`
                                           ends it, and so does a queue none waits in any more
      "can":["images","steer","queue","terminal","compact","clear","stop","move","draft"],   "hard" too, ten seconds into a stop;

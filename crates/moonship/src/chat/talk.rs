@@ -1106,6 +1106,10 @@ impl Talk {
                 self.running = Some(id.clone());
                 self.stopping = None;
                 self.stuck = false;
+                // The person went on there: what waited goes after it.
+                if self.held.as_deref() == Some(PAUSED) && self.typed_there() {
+                    self.held = None;
+                }
             }
             Some(end) if self.running.as_deref() == Some(&id) => {
                 let end = end.to_owned();
@@ -1131,7 +1135,8 @@ impl Talk {
 
     /// However the running turn ends, everything open in it ends with it
     /// (rule 3); after a failed one the queue is held (rule 4), until one
-    /// ends well; else the next waiting message goes.
+    /// ends well, and after one the person stopped in the agent's own
+    /// program as after Stop here; else the next waiting message goes.
     fn settle(&mut self, end: &str) {
         let Some(turn) = self.running.take() else { return };
         if let Some(item) = self.item(&turn) {
@@ -1139,7 +1144,7 @@ impl Talk {
             self.marks.push(Mark::Ended { turn: turn.clone(), checkpoint, began: item.num("began").unwrap_or(0.0) });
             self.ran_waits(&turn);
         }
-        self.stopping = None;
+        let stopped_here = self.stopping.take().is_some();
         self.stuck = false;
         // The turn itself last: what was open in it closes first.
         let mut open: Vec<J> = self
@@ -1208,8 +1213,40 @@ impl Talk {
             // the person ran says nothing of whether the agent takes words
             // again, nor of the plan.
             ("done", Some(FAILED | going_on::WAITS)) if !self.ran_only(&turn) => self.held = None,
+            // Stopped in the Terminal, with Esc (0.48).
+            ("stopped", None) if !stopped_here && self.told.flag("follows") && !self.queue().is_empty() && !self.said_no(&turn) => self.hold(PAUSED),
             _ => {}
         }
+    }
+
+    /// Whether the person ended turn `turn` with a No to what its agent asked:
+    /// nothing was done or said in it since. The next message is what they
+    /// want instead, and is not held.
+    fn said_no(&self, turn: &str) -> bool {
+        for entry in self.entries.iter().rev().filter(|e| e.turn.as_deref() == Some(turn)) {
+            let Some(item) = entry.item.as_ref() else { return false };
+            match (entry.kind.as_str(), item.str("state")) {
+                ("step", Some("refused")) => return true,
+                // Asked for beside it, and given up with it.
+                ("step", Some("stopped")) => {}
+                ("step" | "text" | "thought", _) => return false,
+                ("ask", Some("answered")) => {
+                    let choice = item.get("answer").and_then(|answer| answer.str("choice"));
+                    if item.arr("choices").iter().any(|c| c.flag("no") && c.str("id") == choice) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether the last that was said is a message the person typed in the
+    /// Terminal this chat follows, and none of the chat's.
+    fn typed_there(&self) -> bool {
+        let last = self.entries.iter().rev().find(|e| e.kind != "turn");
+        self.told.flag("follows") && last.is_some_and(|e| e.kind == "user" && !self.of_the_person(&e.id))
     }
 
     /// Whether turn `turn` held only a line the person ran, as Codex and
@@ -3712,6 +3749,43 @@ mod tests {
         assert_eq!(d.sent, ["first", "third", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert_eq!(d.sent, ["first", "third", "second", "fourth"]);
+    }
+
+    /// Esc in the Terminal is a stop as any other: what waits in the chat
+    /// goes on Resume, or once the person said something there. A No to what
+    /// the agent asked is none, and what waits goes as the turn ends.
+    #[test]
+    fn what_waits_is_held_as_the_person_stops_the_agent_in_its_terminal_and_not_as_they_say_no_there() {
+        let begun = |name: &str| {
+            let (mut t, mut d) = (talk(name), Taker { turns: true, ..Taker::default() });
+            t.told.set("can", J::Arr(Vec::new()));
+            t.told.set("follows", true);
+            for (key, text) in [("a", "first"), ("b", "second")] {
+                t.request(&person(), &request(&format!(r#"{{"key":"{key}","do":"send","text":"{text}","when":"after"}}"#)), &mut d);
+            }
+            let turn = t.running.clone().unwrap();
+            (t, d, turn)
+        };
+        let step = |turn: &str, state: &str| Event::Set(request(&format!(r#"{{"id":"s1","kind":"step","turn":"{turn}","verb":"run","title":"Ran","what":"make","state":"{state}"}}"#)));
+
+        let (mut t, mut d, turn) = begun("esc");
+        t.apply(step(&turn, "stopped"), &mut d);
+        t.apply(Event::Ended("stopped"), &mut d);
+        assert_eq!((t.state().str("held"), d.sent.as_slice()), (Some(PAUSED), &["first".to_owned()][..]));
+        // Words typed there are the person's next message.
+        t.apply(Event::Set(request(r#"{"id":"u-1","kind":"user","text":"Not that","state":"sent","by":"Terminal"}"#)), &mut d);
+        t.apply(Event::Set(request(r#"{"id":"t-1","kind":"turn","began":2}"#)), &mut d);
+        assert_eq!((t.state().get("held"), d.sent.len()), (None, 1));
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["first", "second"]);
+
+        for refused in [step(&turn, "refused"), Event::Set(request(&format!(r#"{{"id":"k1","kind":"ask","turn":"{turn}","of":"allow","title":"Start on this plan?","choices":[{{"id":"4","name":"Keep Planning","no":true}}],"state":"answered","answer":{{"by":"Mac","choice":"4"}}}}"#)))] {
+            let (mut t, mut d, now) = begun("no");
+            assert_eq!(now, turn);
+            t.apply(refused, &mut d);
+            t.apply(Event::Ended("stopped"), &mut d);
+            assert_eq!((t.state().get("held"), d.sent.as_slice()), (None, &["first".to_owned(), "second".to_owned()][..]));
+        }
     }
 
     /// What a message changes for its agent is told above it, though it is
