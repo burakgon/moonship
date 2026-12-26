@@ -31,8 +31,16 @@ pub const TRUST: &str = concat!(
     " and certificate leaf[subject.OU] = QCB78CL77T",
 );
 
+mod alone;
+mod own;
 mod shared;
-pub use shared::{Version, Lock};
+pub use own::{Own, run_command};
+pub use shared::{Lock, Version, aloud};
+
+/// Why a Moonship does not update itself: one that lies where somebody else
+/// put it, and one of nobody's release.
+const ELSEWHERE: &str = "this moonship is not in Moonship.app: it is updated with the app it came in";
+const BY_HAND: &str = "this Moonship was not signed by BGN Research: it is updated by hand";
 
 /// Compact archives and deltas have a size and digest for early
 /// rejection. Only the signed app inside establishes trust.
@@ -137,15 +145,15 @@ impl Source {
     /// BGN Research's, for a bundle it signed. A build it did not sign
     /// updates from `MOONSHIP_UPDATE_FEED`, trusting what
     /// `MOONSHIP_UPDATE_TRUST` requires, when both are set, as the tests
-    /// do; else not at all. A signed build never reads them, so that no
-    /// environment leads it to install what BGN Research did not sign.
-    pub fn of(bundle: &Path) -> Option<Source> {
+    /// do, or from what `stands_in` for them; else not at all. A signed build
+    /// never reads them, so that no environment leads it to install what BGN
+    /// Research did not sign.
+    pub fn of(bundle: &Path, stands_in: Option<&(String, String)>) -> Option<Source> {
         let original = plist(bundle).filter(|_| bundle_version(bundle) == Some(Version::current()));
         if signed(bundle, TRUST) {
             return Some(Source { feed: FEED.into(), trust: TRUST.into(), protocols: "=https", original });
         }
-        let feed = std::env::var("MOONSHIP_UPDATE_FEED").ok()?;
-        let trust = std::env::var("MOONSHIP_UPDATE_TRUST").ok()?;
+        let (feed, trust) = stands_in.cloned().or_else(stands_in_for)?;
         Some(Source { feed, trust, protocols: "=https,file", original })
     }
 
@@ -165,6 +173,12 @@ impl Source {
         let bytes = property(bundle, "BGNMoonshipReleaseNotes")?;
         (bytes.len() <= 32768).then_some(bytes)
     }
+}
+
+/// What stands in for the releases and for whom they are signed by, as the
+/// environment of a build for tests says it.
+pub fn stands_in_for() -> Option<(String, String)> {
+    Some((std::env::var("MOONSHIP_UPDATE_FEED").ok()?, std::env::var("MOONSHIP_UPDATE_TRUST").ok()?))
 }
 
 /// The bundle the running binary is in: the `.app` above its
@@ -489,32 +503,12 @@ pub fn install(source: &Source, app: &Path, bundle: &Path, expected: Version) ->
     }
 }
 
-/// `moonship update`, or with `check_only` `moonship update --check`.
-pub fn run_command(check_only: bool) -> Result<(), String> {
-    let bundle = running_bundle().ok_or("this moonship is not in Moonship.app: it is updated with the app it came in")?;
-    let source = Source::of(&bundle).ok_or("this Moonship was not signed by BGN Research: it is updated by hand")?;
-    let Some(release) = check(&source)? else {
-        println!("Moonship {} is the newest", Version::current());
-        return Ok(());
-    };
-    if check_only {
-        println!("Moonship {} is out; this is {}", release.version, Version::current());
-        return Ok(());
-    }
-    let cache = cache();
-    let _lock = Lock::take(&cache)?;
-    let app = fetch(&source, &release, &cache, &bundle)?;
-    let version = install(&source, &app, &bundle, release.version)?;
-    let _ = std::fs::remove_dir_all(cache.join(release.version.to_string()));
-    println!("Moonship {version} is installed: every Terminal runs on in it, and the App takes it on when opened again");
-    Ok(())
-}
-
-/// `moonship relaunch <pid> <bundle>`, which the App starts as it quits
-/// after an update: opens the bundle anew once process `pid` is gone.
-pub fn relaunch(pid: &str, bundle: &str) -> Result<(), String> {
+/// `moonship relaunch [--behind] <pid> <bundle>`, which the App starts as it
+/// quits after an update: opens the bundle anew once process `pid` is gone,
+/// and `behind` what a person works in where it was not in front.
+pub fn relaunch(pid: &str, bundle: &str, behind: bool) -> Result<(), String> {
     quit(pid, std::time::Duration::from_secs(30))?;
-    open(bundle)
+    if behind { run("/usr/bin/open", &[Path::new("-g"), Path::new(bundle)]) } else { open(bundle) }
 }
 
 /// Waits until the App, process `pid`, has quit, and no longer than `patience`.

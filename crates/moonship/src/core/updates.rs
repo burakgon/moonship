@@ -130,6 +130,7 @@ impl Core {
         let exe = self.exe.to_str().unwrap_or_default();
         let argv = match entry.kind {
             Kind::Update => crate::versions::aside(exe, id, &entry.profile),
+            Kind::Moonship => crate::updates::own::aside(exe, id),
             Kind::Install => crate::app::welcome::catalogue::aside(exe, id, &entry.profile),
         };
         let opened = self.open_aside(argv);
@@ -159,7 +160,11 @@ impl Core {
         let entry = self.updates.book.get(id).ok_or(GONE)?;
         let Some(terminal) = entry.terminal.filter(|id| self.terminals.contains_key(id)) else { return Err(GONE.into()) };
         if !entry.shown {
-            let name = format!("{} {}", if entry.kind == Kind::Install { "Install" } else { "Update" }, entry.title);
+            let name = match entry.kind {
+                Kind::Install => format!("Install {}", entry.title),
+                Kind::Moonship if !entry.on.is_empty() => format!("Update Moonship on {}", entry.on),
+                _ => format!("Update {}", entry.title),
+            };
             if let Some(entry) = self.updates.book.get_mut(id) {
                 entry.shown = true;
             }
@@ -235,7 +240,13 @@ impl Core {
             ["away"] => self.updates.book.away(None),
             ["away", id] => self.updates.book.away(Some(number(id)?)),
             ["show", id] => return self.show_update(number(id)?),
-            [word @ ("told" | "mode" | "ended"), id, rest @ ..] => return self.update_told(client, word, number(id)?, rest),
+            // What a window of here says of itself: whether it takes the new
+            // Moonship on later, once nothing is lost by it.
+            ["window", id, says] => {
+                self.updates.book.get_mut(number(id)?).filter(|entry| entry.kind == Kind::Moonship && entry.state == State::Done).ok_or(GONE)?.window = *says == "waits";
+                Vec::new()
+            }
+            [word @ ("mine" | "told" | "mode" | "ended"), id, rest @ ..] => return self.update_told(client, word, number(id)?, rest),
             _ => return Err("moonship agents update --help says what there is".into()),
         };
         for terminal in left {
@@ -256,6 +267,8 @@ impl Core {
         let told = rest.first().and_then(|word| crate::chat::js::J::parse(word)).unwrap_or_default();
         let said = |key: &str| told.str(key).map(str::to_owned);
         match word {
+            // What it is to do.
+            "mine" => return Ok(Reply::Text { text: crate::updates::told(std::slice::from_ref(entry)) }),
             "mode" => self.updates.mode = Mode::of(rest.first().copied().unwrap_or_default()),
             "told" => {
                 (entry.from, entry.to) = (said("from").unwrap_or_default(), said("to").unwrap_or_default());
@@ -292,7 +305,7 @@ fn unsaid(kind: Kind, status: Option<Option<i32>>, took_over: bool) -> State {
 /// How the agent in Terminal `id` stands where it runs the program of
 /// `entry`: none where it runs another, or no agent.
 fn runs(entry: &Entry, id: u32, t: &Terminal, layout: &Layout) -> Option<String> {
-    if t.ended || t.exit_status.is_some() || entry.kind == Kind::Install || layout.gone(id) {
+    if t.ended || t.exit_status.is_some() || entry.kind != Kind::Update || layout.gone(id) {
         return None;
     }
     let facts = facts(id, t, layout);

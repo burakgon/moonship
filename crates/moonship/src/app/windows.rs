@@ -225,6 +225,8 @@ struct Register {
     came: u32,
     /// The one with the keys: none while another program has them.
     keys: Option<View>,
+    /// When a person pressed, typed or scrolled in one of them last.
+    used: Option<Instant>,
     reach: Reach,
     /// Those that were open when Moonship was closed and are not yet again,
     /// and whether one could not open: then it waits for the next start.
@@ -927,6 +929,16 @@ pub fn keys(view: View, has: bool) {
     if came {
         views().into_iter().filter(|other| *other != view).for_each(|other| other.waker().wake());
     }
+}
+
+/// A person does something in a window.
+pub fn used() {
+    REGISTER.with_borrow_mut(|register| register.used = Some(Instant::now()));
+}
+
+/// Whether nobody did anything in any of them for so long.
+pub fn unused(long: Duration) -> bool {
+    REGISTER.with_borrow(|register| register.used.is_none_or(|used| used.elapsed() >= long))
 }
 
 /// The window in front, as [`front`] tells of it.

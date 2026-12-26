@@ -155,6 +155,16 @@ pub fn absent(reason: &str, host: &str) -> Option<Result<(), String>> {
     Some(program(system.trim().trim_end_matches('.'), host).map(drop))
 }
 
+/// How large the program called `name` is, packed, and its SHA-256, as a list
+/// of them says.
+pub fn listed_as(list: &str, name: &str) -> Option<(u64, String)> {
+    list.lines().find_map(|line| {
+        let mut words = line.split(' ');
+        (words.next()? == name).then_some(())?;
+        Some((words.next()?.parse::<u64>().ok().filter(|size| (1..64 << 20).contains(size))?, words.next()?.to_owned()))
+    })
+}
+
 struct Servers {
     list: String,
     /// Of a build that is nobody's release: they are in this folder.
@@ -173,15 +183,7 @@ impl Servers {
 
     /// The program for a system: its file, and that it is the very one.
     fn get(&self, name: &str, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<PathBuf, String> {
-        let (size, digest) = self
-            .list
-            .lines()
-            .find_map(|line| {
-                let mut words = line.split(' ');
-                (words.next()? == name).then_some(())?;
-                Some((words.next()?.parse::<u64>().ok().filter(|size| (1..64 << 20).contains(size))?, words.next()?.to_owned()))
-            })
-            .ok_or("This version of Moonship has no program for that system.")?;
+        let (size, digest) = listed_as(&self.list, name).ok_or("This version of Moonship has no program for that system.")?;
         let file = format!("moonship-server-{name}.gz");
         let whole = |path: &Path| fs::read(path).is_ok_and(|bytes| bytes.len() as u64 == size && hex(&crate::sys::sha256(&bytes)) == digest);
         if let Some(folder) = &self.beside {
@@ -276,7 +278,7 @@ impl Drop for Place {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

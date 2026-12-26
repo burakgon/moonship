@@ -1,7 +1,8 @@
-//! The updates and installs of agents on one computer, from the press of a
-//! button until the person put away what came of them: what waits and for
-//! what, what runs, what asks something, and what was brought or why not
-//! (ADR 0069). The Core of the computer they run on keeps them, so that they
+//! The updates and installs of agents on one computer, and those of Moonship
+//! itself that are asked for from elsewhere, from the press of a button until
+//! the person put away what came of them: what waits and for what, what runs,
+//! what asks something, and what was brought or why not (ADR 0069, ADR 0076).
+//! The Core of the computer they run on keeps them, so that they
 //! go on with no window open and every window tells the same, each in a
 //! Terminal of its own that is shown nowhere; a file beside Restore's keeps
 //! them over a restart.
@@ -12,12 +13,17 @@ use std::path::{Path, PathBuf};
 
 pub mod asks;
 pub mod command;
+pub mod own;
 pub mod run;
 pub mod why;
 
 /// The flag by which a computer tells that it keeps its updates itself, so
 /// that a window need not open a Terminal for them.
 pub const FLAG: &str = "agentUpdates";
+
+/// The flag by which a computer tells that it brings its own Moonship up to
+/// date when it is asked to, and that of the computers it is connected with.
+pub const MOONSHIP: &str = "moonshipUpdates";
 
 /// What is said of a computer that does not, after its name.
 pub const EARLIER: &str = "has an older Moonship, which updates its agents in a Terminal";
@@ -35,6 +41,18 @@ pub enum Kind {
     #[default]
     Update,
     Install,
+    /// Moonship itself, here or on another computer.
+    Moonship,
+}
+
+impl Kind {
+    fn word(self) -> &'static str {
+        match self {
+            Kind::Update => "update",
+            Kind::Install => "install",
+            Kind::Moonship => "moonship",
+        }
+    }
 }
 
 /// How one stands.
@@ -87,13 +105,14 @@ impl State {
     }
 }
 
-/// One program's update, or one agent's install.
+/// One program's update, one agent's install, or Moonship's own update.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Entry {
     /// Its number on its computer, which no other gets while Moonship runs.
     pub id: u32,
     pub kind: Kind,
-    /// The profile it is updated as; of an install, the agent's name.
+    /// The profile it is updated as; of an install, the agent's name; of
+    /// Moonship, `own::NAME`.
     pub profile: String,
     /// Every profile that runs the same program, the one above first.
     pub profiles: Vec<String>,
@@ -114,6 +133,12 @@ pub struct Entry {
     pub shown: bool,
     /// How many agents still ran the version before as it was done.
     pub kept: usize,
+    /// The other computer that this one brings Moonship up to date on, as it
+    /// calls that; empty where it is itself.
+    pub on: String,
+    /// The window that is open there still is of the version before: it
+    /// takes the new one on as soon as nothing is lost by it.
+    pub window: bool,
 }
 
 impl Entry {
@@ -176,8 +201,8 @@ impl Entry {
     }
 
     fn json(&self) -> J {
-        let mut told = J::obj().with("id", u64::from(self.id)).with("kind", if self.kind == Kind::Install { "install" } else { "update" });
-        for (key, value) in [("profile", &self.profile), ("title", &self.title), ("from", &self.from), ("to", &self.to)] {
+        let mut told = J::obj().with("id", u64::from(self.id)).with("kind", self.kind.word());
+        for (key, value) in [("profile", &self.profile), ("title", &self.title), ("on", &self.on), ("from", &self.from), ("to", &self.to)] {
             if !value.is_empty() {
                 told.set(key, value);
             }
@@ -202,6 +227,9 @@ impl Entry {
         }
         if self.kept > 0 {
             told.set("kept", self.kept);
+        }
+        if self.window {
+            told.set("window", "waits");
         }
         told
     }
@@ -228,7 +256,11 @@ impl Entry {
         }
         Some(Entry {
             id: count("id") as u32,
-            kind: if told.str("kind") == Some("install") { Kind::Install } else { Kind::Update },
+            kind: match told.str("kind") {
+                Some("install") => Kind::Install,
+                Some("moonship") => Kind::Moonship,
+                _ => Kind::Update,
+            },
             title: Some(said("title")).filter(|title| !title.is_empty()).unwrap_or_else(|| profile.clone()),
             profile,
             profiles,
@@ -240,13 +272,15 @@ impl Entry {
             terminal: told.num("terminal").map(|id| id as u32),
             shown: told.flag("shown"),
             kept: count("kept"),
+            on: said("on"),
+            window: told.str("window") == Some("waits"),
         })
     }
 
     /// What asks a computer for it: a word of `Request::Updates`.
     pub fn asked(&self) -> String {
         let mut told = self.json();
-        for key in ["id", "state", "terminal", "shown", "kept"] {
+        for key in ["id", "state", "terminal", "shown", "kept", "window"] {
             told.remove(key);
         }
         told.text()
@@ -255,7 +289,7 @@ impl Entry {
     /// What asks for it, read.
     pub fn from_asked(word: &str) -> Option<Entry> {
         let told = J::parse(word)?.with("state", "queued");
-        let entry = Entry { id: 0, terminal: None, shown: false, kept: 0, ..Entry::read(&told)? };
+        let entry = Entry { id: 0, terminal: None, shown: false, kept: 0, window: false, ..Entry::read(&told)? };
         (!entry.profile.is_empty()).then_some(entry)
     }
 }
@@ -277,6 +311,11 @@ pub fn told(entries: &[Entry]) -> String {
 /// What a computer told, read: nothing of what does not read.
 pub fn read(told: &str) -> Vec<Entry> {
     J::parse(told).map(|told| told.as_arr().iter().filter_map(Entry::read).collect()).unwrap_or_default()
+}
+
+/// Those of them that are of agents.
+pub fn of_agents(told: &str) -> Vec<Entry> {
+    read(told).into_iter().filter(|entry| entry.kind != Kind::Moonship).collect()
 }
 
 impl Book {
@@ -308,7 +347,7 @@ impl Book {
             left = self.away(None);
         }
         for entry in asked {
-            let same = |had: &Entry| had.kind == entry.kind && (had.of(&entry.profile) || entry.of(&had.profile));
+            let same = |had: &Entry| had.kind == entry.kind && had.on == entry.on && (had.of(&entry.profile) || entry.of(&had.profile));
             if let Some(had) = self.entries.iter_mut().find(|had| same(had) && !had.state.over()) {
                 // Asked for at once, one that waits waits no longer.
                 had.now |= entry.now;
@@ -355,7 +394,8 @@ impl Book {
     /// waits for them holds up none of the others.
     pub fn next(&mut self, at_work: impl Fn(&Entry) -> usize) -> Option<u32> {
         for entry in self.entries.iter_mut().filter(|entry| entry.state.to_begin()) {
-            let waits = if entry.now || entry.beside || entry.kind == Kind::Install { 0 } else { at_work(entry) };
+            // No agent comes to harm by Moonship's own: every Terminal runs on.
+            let waits = if entry.now || entry.beside || entry.kind != Kind::Update { 0 } else { at_work(entry) };
             entry.state = if waits > 0 { State::Waits(waits) } else { State::Queued };
         }
         if self.running().is_some() {

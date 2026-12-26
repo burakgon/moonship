@@ -1362,11 +1362,13 @@ pub struct Can {
     pub updates: bool,
     /// It signs a profile in for a window elsewhere (`SIGN_IN`).
     pub signs: bool,
+    /// It brings Moonship up to date (`updates::MOONSHIP`).
+    pub moonship: bool,
 }
 
 impl Can {
     /// All of it, as a Core of this version does.
-    pub const ALL: Can = Can { updates: true, signs: true };
+    pub const ALL: Can = Can { updates: true, signs: true, moonship: true };
 }
 
 impl Profiles {
@@ -1398,8 +1400,8 @@ impl Profiles {
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        let Can { updates, signs } = can;
-        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true,"{SIGN_IN}":{signs},"{}":{updates},"{}":true}}"#, profiles.join(","), problems.join(","), crate::updates::FLAG, crate::mcp_list::asked::HERE)
+        let Can { updates, signs, moonship } = can;
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true,"{SIGN_IN}":{signs},"{}":{updates},"{}":{moonship},"{}":true}}"#, profiles.join(","), problems.join(","), crate::updates::FLAG, crate::updates::MOONSHIP, crate::mcp_list::asked::HERE)
     }
 }
 
@@ -2197,11 +2199,11 @@ mod tests {
         let listed = Profiles::parse(text).json(&[Agent::Claude, Agent::Codex], Can::ALL);
         assert_eq!(
             listed,
-            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"profileSignIn":true,"agentUpdates":true,"mcpServers":true}"#
+            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"profileSignIn":true,"agentUpdates":true,"moonshipUpdates":true,"mcpServers":true}"#
         );
         assert!(!listed.contains("sk-1") && !listed.contains("proxy:3128"), "{listed}");
         // And where the Core is of before, what that one cannot.
-        for (can, word) in [(Can { updates: false, ..Can::ALL }, "agentUpdates"), (Can { signs: false, ..Can::ALL }, "profileSignIn")] {
+        for (can, word) in [(Can { updates: false, ..Can::ALL }, "agentUpdates"), (Can { signs: false, ..Can::ALL }, "profileSignIn"), (Can { moonship: false, ..Can::ALL }, "moonshipUpdates")] {
             assert_eq!(Profiles::parse(text).json(&[Agent::Claude, Agent::Codex], can), listed.replace(&format!(r#""{word}":true"#), &format!(r#""{word}":false"#)));
         }
     }

@@ -49,7 +49,7 @@ pub enum State {
 }
 
 impl State {
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             State::Current => "current",
             State::Behind => "behind",
@@ -478,10 +478,13 @@ pub(crate) fn kept(runtime: &crate::runtime::Runtime) -> Option<PathBuf> {
     runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).ok().map(|()| folder)
 }
 
-/// The version of `profile`'s agent on this computer, as `Reading::json`
-/// writes it. What was read is told again while it holds, unless `fresh`.
-/// Blocks for seconds, as `read`.
+/// The version of `profile`'s agent on this computer, or of its Moonship, as
+/// `Reading::json` writes it. What was read is told again while it holds,
+/// unless `fresh`. Blocks for seconds, as `read`.
 pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
+    if profile == crate::updates::own::NAME {
+        return Ok(crate::updates::own::reading(fresh));
+    }
     let runs = crate::usage::runs(profile)?;
     let runtime = crate::runtime::Runtime::locate();
     let kept = kept(&runtime);

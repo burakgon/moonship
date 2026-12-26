@@ -169,7 +169,7 @@ class Release:
             Step("range", self.range, ("version",), 10),
             Step("main", self.to_main, ("range",), 10, line=True),
             Step("draft", self.draft, ("main",), 10, line=True),
-            Step("send-programs", self.send("moonship-server-linux-x86_64.gz", "moonship-server-linux-aarch64.gz", "moonship-server-macos-arm64.gz"), ("draft", "list"), 60, line=True),
+            Step("send-programs", self.send("moonship-server-linux-x86_64.gz", "moonship-server-linux-aarch64.gz", "moonship-server-macos-arm64.gz", "servers.txt", "servers.txt.sig"), ("draft", "list"), 60, line=True),
             Step("send-linux", self.send(f"Moonship-{self.version}-linux-x86_64.tar.xz", "linux-x86_64.txt", "linux-x86_64.txt.sig", "linux-release.pem"), ("draft", "linux-package"), 110, line=True),
             Step("send-archives", self.send(f"Moonship-{self.version}.zip", f"Moonship-{self.version}.tar.xz"), ("draft", "archives"), 120, line=True),
             Step("send-updates", self.send("*.delta", "update.txt", "release-notes.md"), ("draft", "updates"), 60, line=True),
@@ -408,6 +408,9 @@ class Release:
         listed = self.made / "servers.txt"
         listed.write_text("".join(hand.beside(*[lambda name=name, program=program: pack(name, program) for name, program in programs.items()])))
         self.there(hand, "put", listed, "servers")
+        # What one of them that stands alone on a computer goes by to become the next: the list with its version, signed as the Linux packages are.
+        (self.files / "servers.txt").write_text(f"moonship-servers-v1 {self.version}\n" + listed.read_text())
+        self.sign_linux(hand, self.files / "servers.txt", "servers")
 
     def parts(self, hand):
         """The App as it will be, but for the list in its program: all else in it is built and signed while Linux still compiles."""
@@ -538,13 +541,16 @@ class Release:
         """Every file that is published, and its sum; what the feed and the lists say of them is held against the files themselves."""
         linux, servers = f"Moonship-{self.version}-linux-x86_64.tar.xz", ("linux-x86_64", "linux-aarch64", "macos-arm64")
         wanted = sorted(["Moonship.dmg", f"Moonship-{self.version}.zip", f"Moonship-{self.version}.tar.xz", *self.left("updates"), "update.txt", "release-notes.md",
-                         linux, "linux-x86_64.txt", "linux-x86_64.txt.sig", "linux-release.pem", *[f"moonship-server-{name}.gz" for name in servers]])
+                         linux, "linux-x86_64.txt", "linux-x86_64.txt.sig", "linux-release.pem", "servers.txt", "servers.txt.sig", *[f"moonship-server-{name}.gz" for name in servers]])
         there = {path.name for path in self.files.iterdir()} - {"SHA256SUMS"}
         if there != set(wanted):
             raise Stop(f"files that are missing or should not be there: {sorted(there ^ set(wanted))}")
         sums = dict(zip(wanted, hand.beside(*[lambda name=name: sha(self.files / name) for name in wanted])))
         said = {line.rsplit("/", 1)[1]: line.split()[-3:-1] for line in (self.files / "update.txt").read_text().split("\n") if line.startswith(("xz ", "delta "))}
-        said |= {f"moonship-server-{line.split()[0]}.gz": line.split()[1:] for line in (self.made / "servers.txt").read_text().splitlines()}
+        first, *listed = (self.files / "servers.txt").read_text().splitlines()
+        if first != f"moonship-servers-v1 {self.version}" or listed != (self.made / "servers.txt").read_text().splitlines():
+            raise Stop("the list of the programs for other computers is not the one that both packages have")
+        said |= {f"moonship-server-{line.split()[0]}.gz": line.split()[1:] for line in listed}
         said[linux] = (self.files / "linux-x86_64.txt").read_text().split()[2:]
         for name, (size, digest) in said.items():
             if [str((self.files / name).stat().st_size), sums[name]] != [size, digest]:

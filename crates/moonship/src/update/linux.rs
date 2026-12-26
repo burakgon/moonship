@@ -1,8 +1,11 @@
 //! The Linux distribution has one installed tree, exchanged atomically.
 //! Only the built-in public key can authorize an archive. Recheck the
 //! signed version and every byte before extraction, including on quit.
+mod alone;
+mod own;
 mod shared;
-pub use shared::{Lock, Version};
+pub use own::{Own, run_command};
+pub use shared::{Lock, Version, aloud};
 
 use crate::{
     cli,
@@ -19,6 +22,10 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// Why a Moonship does not update itself: one that lies where somebody else
+/// put it, and one of nobody's release.
+const ELSEWHERE: &str = "use the official Linux package for automatic updates";
+const BY_HAND: &str = "this build is updated by hand";
 const KEY: &str = include_str!("../../../../tools/linux-release.pem");
 const RELEASES: &str = "https://github.com/burakgon/moonship/releases";
 const CLIENT: &str = "moonship-linux-client-x86_64-v1";
@@ -39,8 +46,14 @@ fn version_file(bundle: &Path) -> Option<VersionFile> {
         .then(|| VersionFile(file.dev(), file.ino(), file.ctime(), file.ctime_nsec()))
 }
 
+/// What stands in for the releases, as the environment of a build for tests
+/// says it: of a program alone, as a package is trusted for its key only.
+pub fn stands_in_for() -> Option<(String, String)> {
+    Some((std::env::var("MOONSHIP_UPDATE_FEED").ok()?, std::env::var("MOONSHIP_UPDATE_TRUST").ok()?))
+}
+
 impl Source {
-    pub fn of(bundle: &Path) -> Option<Self> {
+    pub fn of(bundle: &Path, _: Option<&(String, String)>) -> Option<Self> {
         // Unsigned, locally built packages always update by hand. This
         // proof has its own purpose string, separate from archive signatures.
         if !cfg!(target_arch = "x86_64") {
@@ -319,7 +332,7 @@ pub fn install(_: &Source, dir: &Path, bundle: &Path, expected: Version) -> Resu
         KEY,
         dir,
     )?;
-    Source::of(bundle).ok_or("the installed client has changed")?;
+    Source::of(bundle, None).ok_or("the installed client has changed")?;
     replace(dir, bundle, expected, &release)?;
     let _ = Command::new(bundle.join("bin/moonship"))
         .args(["skill", "refresh"])
@@ -400,27 +413,9 @@ fn replace(dir: &Path, bundle: &Path, expected: Version, release: &Release) -> R
     Ok(())
 }
 
-pub fn run_command(check_only: bool) -> Result<(), String> {
-    let root = running_bundle().ok_or("use the official Linux package for automatic updates")?;
-    let source = Source::of(&root).ok_or("this build is updated by hand")?;
-    if let Some(release) = check(&source)? {
-        if check_only {
-            println!("Moonship {} is available", release.version);
-            return Ok(());
-        }
-        let dir = cache();
-        let _lock = Lock::take(&dir)?;
-        let files = fetch(&source, &release, &dir, &root)?;
-        let version = install(&source, &files, &root, release.version)?;
-        let _ = fs::remove_dir_all(files);
-        println!("Moonship {version} installed");
-    } else {
-        println!("Moonship {} is the newest", Version::current());
-    }
-    Ok(())
-}
-
-pub fn relaunch(pid: &str, bundle: &str) -> Result<(), String> {
+/// `moonship relaunch [--behind] <pid> <bundle>`: where its window comes is
+/// the desktop's to say.
+pub fn relaunch(pid: &str, bundle: &str, _behind: bool) -> Result<(), String> {
     if running_bundle().as_deref() != Some(Path::new(bundle)) {
         return Err("unknown Moonship installation".into());
     }
@@ -718,7 +713,7 @@ mod tests {
         edited[0] ^= 1;
         assert!(verified(edited, signature.clone(), &key, dir).is_err());
         assert!(verify_for(CLIENT, manifest.clone(), signature.clone(), &key, dir).is_err());
-        assert!(Source::of(&new).is_none());
+        assert!(Source::of(&new, None).is_none());
         let release = verified(manifest, signature, &key, dir).unwrap();
         let version = Version::parse("99.3.8").unwrap();
         assert!(replace(dir, &bundle, Version::current(), &release).is_err());

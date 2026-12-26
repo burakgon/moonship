@@ -68,6 +68,7 @@ mod review;
 mod rows;
 mod runtime;
 mod settings;
+mod signature;
 mod sys;
 mod tasks;
 mod updates;
@@ -311,7 +312,9 @@ fn main() -> ExitCode {
         ["install"] => update::install_package(),
         ["update"] => update::run_command(false),
         ["update", "--check"] => update::run_command(true),
-        ["relaunch", pid, bundle] => update::relaunch(pid, bundle),
+        ["update", "--here", args @ ..] => updates::own::run(args),
+        ["relaunch", pid, bundle] => update::relaunch(pid, bundle, false),
+        ["relaunch", "--behind", pid, bundle] => update::relaunch(pid, bundle, true),
         ["relaunch", pid, bundle, keeper, started] => again::relaunch(pid, bundle, keeper, started),
         // The Keeper and the Core end once they are told: this command
         // returns when they have, so that the next starts a Moonship anew.

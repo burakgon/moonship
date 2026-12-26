@@ -15417,6 +15417,96 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     assert_eq!(ms.ok(&["layout"]), format!("tab {id}\n"));
 }
 
+/// Somebody asks for it from elsewhere, as from a phone: the Core brings the
+/// new Moonship and tells how it goes, and the window that is open here goes
+/// on as it with nobody at it.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_update_asked_for_from_elsewhere_is_brought_by_the_core_and_the_window_goes_on_as_it_by_itself() {
+    let ms = Moonship::new();
+    let installed = ms.dir.join("Applications/Moonship.app");
+    make_bundle(&installed, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    let binary = installed.join("Contents/MacOS/moonship");
+    let release = ms.dir.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
+    let env = [
+        ("MOONSHIP_UPDATE_FEED", format!("file://{}", release.join("update.txt").display())),
+        ("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\"")),
+    ];
+    write_settings(&ms, "updates = check\n");
+    let opened = ms.command_from(&binary, &["open", "--", "sh", "-c", "echo before; exec sleep 600"]).envs(env.clone()).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let mut app = AppWindow::open_app_from(&ms, &binary, &env);
+    app.describe_until(|d| d.find("tab", &id).is_some());
+
+    let told = brought::brought(&ms.dir.join("run"), "");
+    assert!(told.contains(r#""to":"99.0.0""#) && told.contains(r#""state":"done""#), "{told}");
+    assert_eq!(bundle_version(&installed), "99.0.0");
+    let canonical = std::fs::canonicalize(&installed).unwrap().display().to_string();
+    let deadline = patience();
+    while app.ask("relaunched").trim_start_matches("ok").trim() != canonical {
+        assert!(Instant::now() < deadline, "the window never went on as the new version");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap(), keeper);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
+    // Nothing of it stands among the Terminals.
+    assert_eq!(ms.ok(&["layout"]), format!("tab {id}\n"));
+}
+
+/// A Moonship that is one program alone, as a window puts it on a server,
+/// becomes the next one by the signed list that every release has.
+#[test]
+fn a_program_alone_becomes_the_next_version_by_a_signed_list_and_every_terminal_lives_on() {
+    let ms = Moonship::new();
+    let program = ms.dir.join("home/.local/lib/moonship/bin/moonship");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &program).unwrap();
+    let release = ms.dir.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let list = release.join("servers.txt");
+    std::fs::write(&list, include_str!("data/alone/servers.txt").replace("99.0.0", "99.0.1")).unwrap();
+    std::fs::write(release.join("servers.txt.sig"), include_bytes!("data/alone/servers.txt.sig")).unwrap();
+    for name in ["linux-x86_64", "linux-aarch64", "macos-arm64"] {
+        std::fs::write(release.join(format!("moonship-server-{name}.gz")), include_bytes!("data/alone/moonship-server.gz")).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let out = ms
+            .command_from(&program, args)
+            .env("MOONSHIP_UPDATE_FEED", format!("file://{}", list.display()))
+            .env("MOONSHIP_UPDATE_TRUST", include_str!("data/alone/key.pem"))
+            .env("NEXT_PROGRAM", env!("CARGO_BIN_EXE_moonship"))
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+    };
+    let version = || String::from_utf8(ms.command_from(&program, &["--version"]).output().unwrap().stdout).unwrap();
+    let (_, id) = run(&["open", "--", "sh", "-c", "echo before; exec sleep 600"]);
+    let id = id.trim();
+    ms.wait_for_screen(id, |rows| rows.contains(&"before"));
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+
+    // A list that somebody changed brings nothing.
+    let (ok, said) = run(&["update"]);
+    assert!(!ok && said.contains("not signed as Moonship"), "{said}");
+    assert!(version().contains(env!("CARGO_PKG_VERSION")));
+
+    std::fs::write(&list, include_str!("data/alone/servers.txt")).unwrap();
+    let (ok, said) = run(&["update", "--check"]);
+    assert!(ok && said.contains("99.0.0"), "{said}");
+    let told = brought::brought(&ms.dir.join("run"), "");
+    assert!(told.contains(r#""to":"99.0.0""#) && told.contains(r#""state":"done""#), "{told}");
+    assert_eq!(version(), "moonship 99.0.0\n");
+    assert_eq!(std::fs::read_to_string(program.with_file_name("VERSION")).ok(), None);
+    assert_eq!(std::fs::read_to_string(ms.dir.join("home/.local/lib/moonship/VERSION")).unwrap(), "99.0.0\n");
+    let left: Vec<_> = std::fs::read_dir(program.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["moonship"]);
+    assert_eq!(std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap(), keeper);
+    ms.wait_for_screen(id, |rows| rows.contains(&"before"));
+}
+
 /// Exercise the actual publisher, including a change beyond the first
 /// block of an existing resource. Missing downloads prove which path won.
 #[cfg(target_os = "macos")]
@@ -17174,6 +17264,8 @@ mod hangup;
 mod chat;
 mod consultations;
 mod mcp_list;
+#[path = "harness/brought.rs"]
+mod brought;
 #[cfg(target_os = "macos")]
 #[path = "harness/bundle.rs"]
 mod bundle;

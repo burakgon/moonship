@@ -299,6 +299,8 @@ pub const TABLE: &[Line] = &[
     // updates. One that asks something is answered in its Terminal, which
     // comes in front of the person: theirs to ask for.
     line(Request::UPDATES_TAG, &["show"], 2, Need::Person("bring an update's Terminal to the front")),
+    // And Moonship on another computer is a person's, as it is of `bridge install`.
+    Line { tag: Request::UPDATES_TAG, words: &["start"], least: 2, only: Some(update_elsewhere), need: Need::Person(crate::bridge::PUT) },
     // agents set up. What Moonship puts among an agent's own files is the
     // person's to allow, for every computer: a program asks how it stands,
     // and has it looked at.
@@ -443,6 +445,10 @@ const AGENT_TAB: u8 = 54;
 /// Made of the table itself, so that a part's new line is never missed.
 pub fn gated(tag: u8) -> bool {
     tag == LEGACY_CONSULT || TABLE.iter().any(|line| line.tag == tag)
+}
+
+fn update_elsewhere(words: &[&str]) -> bool {
+    words[1..].iter().any(|word| crate::updates::Entry::from_asked(word).is_some_and(|entry| !entry.on.is_empty()))
 }
 
 /// As a refusal names it.

@@ -133,10 +133,23 @@ It takes some seconds. The programs in the terminals there run on, and what you
 type there meanwhile arrives. A package and the Mac’s app are updated by their
 own updater, which can take a few minutes; the row says so.
 
+**From your phone**, **More › Updates** does the same for every computer it
+reaches: Moonship and the agents of each, with the version there is, the newest
+one and how far it is, and **Update All** for everything at once. A computer
+whose Moonship cannot do it for itself yet is updated by way of another one
+that is connected with it. Where a Mac or a Linux PC has its window open, that
+goes on as the new version by itself, once nothing in it is unsaved and nobody
+has used it for a minute. Until then the phone says that the window waits.
+
+**On the computer itself**, `moonship update` brings the newest release, also
+to one that a window put there: the app, the Linux package and the single
+program on a server each become the next version of their own kind.
+
 On a slow line Moonship is downloaded for as long as something comes. If that
 breaks off, or you cancel it, the next press goes on from there.
 
-Nothing is updated without a press, and no program in a terminal can do it. A
+Nothing is updated without a press, and no program in a terminal can put
+Moonship on another computer or update it there. A
 newer Moonship is left alone, and one that somebody else installed for
 everybody is named, not replaced. A computer that isn’t connected is not
 counted until it is.

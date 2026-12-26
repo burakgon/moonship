@@ -9,6 +9,7 @@
 //! instead, for tests, and answers each on standard output. The explicit
 //! --window-input variant gives the isolated test a real key window.
 
+mod adopting;
 mod computers;
 mod previews;
 mod navigation;
@@ -688,6 +689,7 @@ fn open(
         turned: Instant::now(),
         next_step: None,
         updater,
+        adopts: Default::default(),
         relaunched: None,
         again,
         ended: Default::default(),
@@ -1481,6 +1483,8 @@ pub(super) struct Viewer {
     /// The updates of the bundle the App runs from, if it is one that
     /// updates (ADR-0007).
     updater: Option<Updater>,
+    /// A newer Moonship that a person had put here from elsewhere.
+    adopts: adopting::Adopts,
     /// What the App has a helper do once it has quit: the bundle it opens
     /// anew, and the Keeper of another login it ends before.
     relaunched: Option<Vec<std::ffi::OsString>>,
@@ -1605,6 +1609,7 @@ impl Handler for Viewer {
         }
         if (claim_before || claim_after) && !matches!(event, Event::Focus(_) | Event::Resized { .. }) {
             self.tell_used();
+            windows::used();
         }
         let passive = matches!(&event, Event::Frame | Event::Scroll(_) | Event::Pinch(_) | Event::Left | Event::Copy)
             || matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Moved);
@@ -4751,6 +4756,7 @@ impl Viewer {
             view.request_frame();
         }
         self.sync_notes(view, &stage);
+        self.adopt(view);
         if !matches!(stage, Stage::Installed(_)) || self.relaunched.is_some() {
             return;
         }
@@ -4776,8 +4782,12 @@ impl Viewer {
             return Ok(());
         }
         let helper = bundle.join(if cfg!(target_os = "linux") { "bin/moonship" } else { "Contents/MacOS/moonship" });
+        // Where a person works in another program, it comes back behind that.
+        let behind = self.adopts.waited() && windows::front().is_none();
         std::process::Command::new(helper)
-            .args(["relaunch", &std::process::id().to_string()])
+            .arg("relaunch")
+            .args(behind.then_some("--behind"))
+            .arg(std::process::id().to_string())
             .args(words)
             .process_group(0)
             .stdin(std::process::Stdio::null())

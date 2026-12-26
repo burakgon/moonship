@@ -278,7 +278,7 @@ impl Worker {
             waker.wake();
         };
         let mut next = Instant::now() + self.first;
-        let Some(source) = Source::of(&self.bundle) else {
+        let Some(source) = Source::of(&self.bundle, None) else {
             // A build that updates by hand says so when asked.
             loop {
                 if self.wait(&mut next, waker) == Asked::Check {

@@ -106,7 +106,7 @@ mod gates {
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
-pub use place::{ROOM, Step, absent};
+pub use place::{ROOM, Step, absent, hex, listed_as};
 pub use worker::Destination;
 pub(crate) use worker::{Broken, Keeper};
 /// This installation of Moonship, as every greeting tells it.
@@ -293,7 +293,7 @@ pub enum Failure {
 
 impl Failure {
     /// The same for a shell.
-    fn says(self, name: &str) -> String {
+    pub fn says(self, name: &str) -> String {
         match self {
             Failure::Place(why) => why,
             Failure::Connect(why) => format!("Moonship is on {name} now, and it does not answer yet. {}", goes_on(why, name)),
@@ -321,7 +321,7 @@ pub fn install(name: &str, stop: &AtomicBool, tell: impl Fn(Step)) -> Result<(),
 }
 
 /// What only a person does, as the refusal of anybody else says it.
-const PUT: &str = "put Moonship on another computer, or update it there";
+pub const PUT: &str = "put Moonship on another computer, or update it there";
 
 /// `moonship bridge install --all`: brings Moonship up to date on every
 /// connected computer that has an older one, side by side, and tells each

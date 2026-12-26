@@ -74,6 +74,8 @@ class Quick(release.Release):
         names = ("linux-x86_64", "linux-aarch64", "macos-arm64")
         self.write(*[f"moonship-server-{name}.gz" for name in names])
         (self.made / "servers.txt").write_text("".join(f"{name} {(self.files / f'moonship-server-{name}.gz').stat().st_size} {release.sha(self.files / f'moonship-server-{name}.gz')}\n" for name in names))
+        self.write("servers.txt.sig")
+        (self.files / "servers.txt").write_text(f"moonship-servers-v1 {self.version}\n" + (self.made / "servers.txt").read_text())
 
     def archives(self, hand):
         self.write(f"Moonship-{self.version}.zip", f"Moonship-{self.version}.tar.xz")
@@ -185,7 +187,7 @@ def whole(world):
     commit = world.last.commit
     assert world.main == commit == world.tag and git(world.public, "rev-parse", f"{commit}^") == before
     assert git(world.public, "cat-file", "-t", f"refs/tags/v{world.next}") == "tag" and git(world.public, "log", "-1", "--format=%an %s", commit) == f"Ada Make it {world.next}"
-    assert not world.there["isDraft"] and len(world.there["assets"]) == 14 and world.there["body"].startswith(f"## {world.next} · ") and world.told(f"PUBLIC: Moonship {world.next}")
+    assert not world.there["isDraft"] and len(world.there["assets"]) == 16 and world.there["body"].startswith(f"## {world.next} · ") and world.told(f"PUBLIC: Moonship {world.next}")
     assert world.told("update: well") and git(world.home, "rev-parse", "HEAD") == commit
     said = json.loads(world.github.read_text())["said"]
     assert world.go() and world.began() == [] and json.loads(world.github.read_text())["said"] == said, "a release that is out was touched again"

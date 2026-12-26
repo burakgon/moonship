@@ -59,6 +59,11 @@ impl Runner {
         }
     }
 
+    /// What the Core keeps of it: none where it keeps none that runs here.
+    pub fn mine(&self) -> Option<super::Entry> {
+        super::read(&self.tell("mine", String::new())?).into_iter().next()
+    }
+
     /// The version there is and the one that comes.
     pub fn brings(&self, from: &str, to: &str) {
         self.tell("told", J::obj().with("from", from).with("to", to).text());

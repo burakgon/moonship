@@ -39,9 +39,9 @@ if args[1] == "--init" || args[1] == "--public" {
     print("-----BEGIN PUBLIC KEY-----\n\(der.base64EncodedString())\n-----END PUBLIC KEY-----")
 } else {
     let manifest = try Data(contentsOf: URL(fileURLWithPath: args[1]))
-    let purposes = ["moonship-linux-x86_64-v1 ", "moonship-linux-client-x86_64-v1 "]
+    let purposes = ["moonship-linux-x86_64-v1 ", "moonship-linux-client-x86_64-v1 ", "moonship-servers-v1 "]
     guard purposes.contains(where: { manifest.starts(with: Data($0.utf8)) }), manifest.count < 1024 else {
-        fail("expected a Linux release manifest")
+        fail("expected a release manifest")
     }
     FileHandle.standardOutput.write(try key.signature(for: manifest))
 }

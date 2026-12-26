@@ -139,7 +139,7 @@ impl Section {
     /// Takes what its computer tells of them: those it told before.
     pub fn take_updates(&mut self, told: &str) -> Vec<updates::Entry> {
         self.heard = told.to_owned();
-        std::mem::replace(&mut self.updates, updates::read(told))
+        std::mem::replace(&mut self.updates, updates::of_agents(told))
     }
 
     /// The agents installed there: those that have a profile of their own.

@@ -49,6 +49,8 @@ const REPOSITORIES: u8 = 4;
 const UPDATES: u8 = 5;
 /// The same, that it signs a profile in for a window elsewhere.
 const SIGN_INS: u8 = 6;
+/// The same, that it brings Moonship up to date.
+const MOONSHIP: u8 = 10;
 /// How Moonship is set up in the agents of its computer: JSON, as text.
 const SET_UP: u8 = 8;
 
@@ -313,7 +315,7 @@ impl Snapshot {
                 if let Some(kept) = &self.repositories {
                     w.u32(REPOSITORIES.into()).bytes(&kept.section());
                 }
-                for (tag, can) in [(UPDATES, self.can.updates), (SIGN_INS, self.can.signs)] {
+                for (tag, can) in [(UPDATES, self.can.updates), (SIGN_INS, self.can.signs), (MOONSHIP, self.can.moonship)] {
                     if can {
                         w.u32(tag.into()).bytes(&[]);
                     }
@@ -376,6 +378,10 @@ impl Snapshot {
             }
             if tag == u32::from(SIGN_INS) {
                 can.signs = true;
+                continue;
+            }
+            if tag == u32::from(MOONSHIP) {
+                can.moonship = true;
                 continue;
             }
             if tag == u32::from(SET_UP) {
@@ -1920,9 +1926,9 @@ mod tests {
     fn the_order_the_ports_the_repositories_and_what_the_core_can_are_told_together() {
         let row = |id: char, folder: &str| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
         let group = || Told { id: "g".repeat(32), name: "Work".into(), color: "blue".into(), projects: vec!["/work/orbit".into()] };
-        for n in 0..64 {
+        for n in 0..128 {
             let (order, ports, repositories) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
-            let can = Can { updates: n & 8 != 0, signs: n & 16 != 0 };
+            let can = Can { updates: n & 8 != 0, signs: n & 16 != 0, moonship: n & 64 != 0 };
             let told = Snapshot {
                 rows: vec![row('a', "/work/orbit"), row('b', "/work/orbit-status")],
                 titles: true,

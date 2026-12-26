@@ -32,11 +32,35 @@ struct Bare {
 impl Bare {
     /// `system` is what its `uname -sm` says.
     fn new(system: &str) -> Self {
+        let bare = Self::still(system);
+        bare.here.ok(&["open", "--", "cat"]);
+        bare
+    }
+
+    /// Where no Moonship runs here yet.
+    fn still(system: &str) -> Self {
         let (here, there) = (Client::new(), Client::new());
         leads(&here.0.join("ssh"), &there, system);
         servers(&here);
-        here.ok(&["open", "--", "cat"]);
         Self { here, there }
+    }
+
+    /// A Moonship here as a release has it, with the list of the programs
+    /// written into it, and those fetched already.
+    fn released(&self) -> PathBuf {
+        let (servers, released) = (self.here.0.join("servers"), self.here.0.join("released"));
+        std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &released).unwrap();
+        // Written once more, the later list stands in the place of the earlier one.
+        for _ in 0..2 {
+            let wrote = Command::new("/usr/bin/python3").arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/stamp.py")).arg(servers.join("servers.txt")).arg(&released).output().unwrap();
+            assert!(wrote.status.success(), "{}", String::from_utf8_lossy(&wrote.stderr));
+        }
+        // What was fetched before is taken from here, once it is the very one.
+        let caches = if cfg!(target_os = "macos") { "Library/Caches/com.bgnresearch.moonship" } else { ".cache/moonship" };
+        let fetched = self.here.0.join(caches).join("servers").join(VERSION);
+        std::fs::create_dir_all(&fetched).unwrap();
+        std::fs::copy(servers.join("moonship-server-linux-x86_64.gz"), fetched.join("moonship-server-linux-x86_64.gz")).unwrap();
+        released
     }
 
     fn window(&self) -> App {
@@ -257,25 +281,33 @@ fn a_window_says_of_one_that_does_not_answer_after_the_install_that_it_connects_
 #[test]
 fn a_release_puts_there_what_the_list_written_into_it_names() {
     let bare = Bare::new("Linux x86_64");
-    let (servers, released) = (bare.here.0.join("servers"), bare.here.0.join("released"));
-    std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &released).unwrap();
-    let write = || Command::new("/usr/bin/python3").arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/stamp.py")).arg(servers.join("servers.txt")).arg(&released).output().unwrap();
-    // Written once more, the later list stands in the place of the earlier one.
-    for _ in 0..2 {
-        let wrote = write();
-        assert!(wrote.status.success(), "{}", String::from_utf8_lossy(&wrote.stderr));
-    }
-    // What was fetched before is taken from here, once it is the very one.
-    let caches = if cfg!(target_os = "macos") { "Library/Caches/com.bgnresearch.moonship" } else { ".cache/moonship" };
-    let fetched = bare.here.0.join(caches).join("servers").join(VERSION);
-    std::fs::create_dir_all(&fetched).unwrap();
-    std::fs::copy(servers.join("moonship-server-linux-x86_64.gz"), fetched.join("moonship-server-linux-x86_64.gz")).unwrap();
+    let released = bare.released();
     bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
     let path = format!("{}:/usr/bin:/bin", bare.here.0.display());
     let mut install = bare.here.command_of(&released, &["bridge", "install", "bare"]);
     let out = install.env("PATH", path).env_remove("MOONSHIP_SERVERS").output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(bare.left(), ["moonship"]);
+}
+
+/// As a phone asks for it that has no way to that computer of its own, or
+/// where the Moonship there cannot do it for itself yet.
+#[test]
+fn the_core_updates_another_computer_for_who_asks_from_elsewhere() {
+    let bare = Bare::still("Linux x86_64");
+    let released = bare.released();
+    let path = format!("{}:/usr/bin:/bin", bare.here.0.display());
+    let run = |args: &[&str]| assert!(bare.here.command_of(&released, args).env("PATH", &path).output().unwrap().status.success(), "{args:?}");
+    let kept = bare.earlier();
+    run(&["bridge", "add", "bare", "ada@bare"]);
+    run(&["bridge", "connect", "bare"]);
+    run(&["open", "--", "cat"]);
+    let told = crate::brought::brought(&bare.here.0.join("r"), r#","on":"bare""#);
+    assert!(told.contains(r#""on":"bare""#) && told.contains(&format!(r#""to":"{VERSION}""#)) && told.contains(r#""state":"done""#), "{told}");
+    assert_eq!(bare.left(), ["moonship"]);
+    // The program at work there went on under it.
+    bare.there.ok(&["write", &kept, "well\r"]);
+    until(|| bare.there.ok(&["read", &kept]).contains("still here: well"));
 }
 
 #[test]
