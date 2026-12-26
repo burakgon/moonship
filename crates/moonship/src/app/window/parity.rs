@@ -40,12 +40,12 @@ impl Viewer {
     /// Opens the page where a person signs an agent of `route`'s computer in
     /// to an MCP server, as any link beside Terminal `beside`. Where that is
     /// another computer the browser comes back to this one, whose port leads
-    /// there first. Whether it finds its way back by itself: where it does
-    /// not, the person pastes the address it ended on.
+    /// there. Whether it finds its way back by itself: where it does not, the
+    /// person pastes the address it ended on.
     pub(super) fn open_sign_in(&mut self, view: View, route: &Connection, beside: Option<u32>, url: &str) -> bool {
-        let comes_back = !route.remote() || crate::app::forwards::with(|open| open.lead(route, url));
         self.open_link(view, beside, url);
-        comes_back
+        // After the link, which may have led the port to the computer in sight.
+        !route.remote() || crate::app::forwards::with(|open| open.lead(route, url))
     }
 
     /// A file of this computer outside a chat's folder, opened from a panel

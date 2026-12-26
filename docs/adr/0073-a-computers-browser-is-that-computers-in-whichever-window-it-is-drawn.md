@@ -35,5 +35,5 @@ So a browser belongs to a computer as its Terminals do. **A page of a workspace 
 - HTTP/3 has no way through the door, so these pages use HTTP/2. A video call works where its service can do with TCP.
 - Chromium has at most 32 connections at once by one proxy: a page that holds many open, as one with dozens of event streams from several hosts, waits for one of them.
 - Where the Moonship on the other computer is of before this, or this one is, all is as it was: a link to a server there opens by a port of this computer, and its agents open pages in a window of their own computer.
-- A phone has no such browser. A page that an agent opens while one looks from a phone opens in the window that was used before. For a row there that says so and opens it, the Core has what it takes: the address, the title and whose page it is, by the page's number.
+- A phone shows none of these pages: its browser for a computer goes out from there in the same way and has pages of its own (ADR-0075). A page that an agent opens while one looks from a phone opens in the window that was used before. For a row there that says so and opens it, the Core has what it takes: the address, the title and whose page it is, by the page's number.
 - The Core counts nothing that a page does and keeps no picture. The list is gone with the last window that shows a page, after a day at the latest.

@@ -46,8 +46,12 @@ in Default Browser** and **Copy Link**. In a chat or a Terminal of another
 computer `localhost` is that computer: such a link opens in [its
 browser](#the-browser-of-another-computer), and so does one to an address of
 its own network. In your default browser it opens through a port of this
-computer (see [Development servers](#development-servers)). Where Moonship has
-no browser, every link opens in your default browser.
+computer (see [Development servers](#development-servers)). A sign-in that a
+program of that computer began, and that comes back to `localhost`, comes back
+to that computer from your default browser too. Where Moonship has no browser,
+every link opens in your default browser.
+
+On a phone, see [Browser and Screens](../mobile/README.md#browser-and-screens).
 
 ## Tabs and the page beside a Terminal
 

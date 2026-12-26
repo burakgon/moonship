@@ -217,6 +217,11 @@ impl Viewer {
             let reason = format!("Cannot open the link: only {} itself reaches {uri}.", self.connection.name());
             return self.toast_failed(view, reason);
         }
+        // A sign-in that a program there began comes back to a port of that
+        // computer, and the browser of this one looks for it here.
+        if self.connection.remote() {
+            crate::app::forwards::with(|open| open.lead(&self.connection, uri));
+        }
         if how == Open::Moonship && is_page(uri) && self.has_place_for_a_page() {
             return self.open_link_here(view, beside, uri);
         }
