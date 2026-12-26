@@ -30,6 +30,7 @@ mod there;
 pub use there::STAYED;
 pub use unread::WAITED;
 mod times;
+mod todos;
 mod unplanned;
 mod unread;
 
@@ -306,6 +307,8 @@ pub struct Talk {
     times: Option<times::Times>,
     /// What is noted of the steps for what ran in each turn.
     ran: ran::Notes,
+    /// The agent's list of what it does that stands over the field.
+    list: Option<todos::List>,
     /// What the agent does now, and what each of its sub-agents.
     now: now::Now,
     subagents: subagents::Subagents,
@@ -494,6 +497,7 @@ impl Talk {
             since: f64::NEG_INFINITY,
             times: None,
             ran: ran::Notes::default(),
+            list: None,
             now: now::Now::default(),
             subagents: subagents::Subagents::default(),
             repositories: None,
@@ -659,6 +663,7 @@ impl Talk {
         for (index, entry) in self.entries.iter().enumerate() {
             self.ids.insert(entry.id.clone(), index);
         }
+        self.find_list();
     }
 
     pub fn new_id(&mut self) -> String {
@@ -1122,6 +1127,7 @@ impl Talk {
         }
         let when = self.now.note(item);
         self.subagents.note(item, when);
+        self.note_list(item, new);
         // A message of the person's that this chat sent after the draft
         // was kept, saying its words, took the draft along.
         if item.str("kind") == Some("user")
@@ -1847,6 +1853,12 @@ impl Talk {
         if let Some(now) = self.now.told() {
             state.set("now", now.clone());
         }
+        if let Some(since) = self.now.compacts() {
+            state.set("compacting", since);
+        }
+        if let Some(todos) = self.todos() {
+            state.set("todos", todos.clone());
+        }
         if let Some(options) = self.told.get("options") {
             state.set("options", options.clone());
         }
@@ -2019,7 +2031,8 @@ impl Talk {
                 let last = || (self.entries.len().saturating_sub(last)..self.entries.len()).collect();
                 let at_work = part.as_ref().map(|part| self.at_work_before(part.start));
                 let mut wanted: Vec<usize> = part.map_or_else(last, |part| part.wanted);
-                for id in self.asks().into_iter().chain(self.queue()) {
+                let list = self.todos().and_then(|todos| todos.str("item").map(str::to_owned));
+                for id in self.asks().into_iter().chain(self.queue()).chain(list) {
                     if let Some(&index) = self.ids.get(&id) {
                         wanted.push(index);
                     }

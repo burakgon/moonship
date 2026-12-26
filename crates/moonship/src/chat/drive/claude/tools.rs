@@ -136,7 +136,22 @@ pub(in crate::chat::drive) fn why_ended(how: &str, summary: &str) -> Option<Stri
 /// The tasks Claude Code keeps a list of (`TaskCreate`, `TaskUpdate`; before
 /// them `TodoWrite`): the plan of the chat.
 #[derive(Debug, Default)]
-pub(in crate::chat::drive) struct Tasks(Vec<(String, String, &'static str)>);
+pub(in crate::chat::drive) struct Tasks(Vec<Task>);
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Task {
+    id: String,
+    subject: String,
+    /// Its words while it is under way ("Running the tests").
+    does: String,
+    state: &'static str,
+}
+
+impl Task {
+    fn new(id: String, input: &J, subject: &str, state: &'static str) -> Task {
+        Task { id, subject: input.str(subject).unwrap_or_default().to_owned(), does: input.str("activeForm").unwrap_or_default().to_owned(), state }
+    }
+}
 
 /// How a task stands, in the words of a plan.
 fn stands(status: Option<&str>) -> &'static str {
@@ -148,9 +163,12 @@ fn stands(status: Option<&str>) -> &'static str {
 }
 
 impl Tasks {
-    /// Another turn begins: what was done before it is none of its plan.
+    /// Another turn begins: a list that is all done is over, while one with
+    /// something left goes on, with what of it is done.
     pub fn turns(&mut self) {
-        self.0.retain(|(_, _, state)| *state != "done");
+        if self.0.iter().all(|task| task.state == "done") {
+            self.0.clear();
+        }
     }
 
     /// Whether `name` is one of the tools it is kept with: none of them is a
@@ -161,7 +179,7 @@ impl Tasks {
 
     /// Claude wrote the whole list anew.
     pub fn written(&mut self, input: &J) {
-        self.0 = input.arr("todos").iter().map(|t| (String::new(), t.str("content").unwrap_or_default().to_owned(), stands(t.str("status")))).collect();
+        self.0 = input.arr("todos").iter().map(|t| Task::new(String::new(), t, "content", stands(t.str("status")))).collect();
     }
 
     /// What came of one of them; whether the list is another now.
@@ -170,26 +188,29 @@ impl Tasks {
             "TaskCreate" => {
                 let Some(id) = result.get("task").and_then(|task| task.str("id")).map(str::to_owned) else { return false };
                 // Its numbers begin anew once every one before is done.
-                self.0.retain(|(known, _, _)| *known != id);
-                self.0.push((id, input.str("subject").unwrap_or_default().to_owned(), "next"));
+                self.0.retain(|task| task.id != id);
+                self.0.push(Task::new(id, input, "subject", "next"));
                 true
             }
             "TaskUpdate" if result.flag("success") => {
                 let id = input.str("taskId").unwrap_or_default();
                 if input.str("status") == Some("deleted") {
                     let before = self.0.len();
-                    self.0.retain(|(known, _, _)| known != id);
+                    self.0.retain(|task| task.id != id);
                     return self.0.len() != before;
                 }
-                let Some((_, subject, state)) = self.0.iter_mut().find(|(known, _, _)| known == id) else { return false };
-                let before = (subject.clone(), *state);
+                let Some(task) = self.0.iter_mut().find(|task| task.id == id) else { return false };
+                let before = task.clone();
                 if let Some(anew) = input.str("subject") {
-                    anew.clone_into(subject);
+                    anew.clone_into(&mut task.subject);
+                }
+                if let Some(anew) = input.str("activeForm") {
+                    anew.clone_into(&mut task.does);
                 }
                 if let Some(status) = input.str("status") {
-                    *state = stands(Some(status));
+                    task.state = stands(Some(status));
                 }
-                before != (subject.clone(), *state)
+                before != *task
             }
             _ => false,
         }
@@ -197,7 +218,11 @@ impl Tasks {
 
     /// The plan of the turn `turn`.
     pub fn plan(&self, turn: &str) -> J {
-        let steps = self.0.iter().map(|(_, text, state)| J::obj().with("text", text.as_str()).with("state", *state)).collect();
+        let step = |task: &Task| {
+            let step = J::obj().with("text", task.subject.as_str()).with("state", task.state);
+            if task.does.is_empty() || task.does == task.subject { step } else { step.with("does", task.does.as_str()) }
+        };
+        let steps = self.0.iter().map(step).collect();
         J::obj().with("id", format!("plan-{turn}")).with("kind", "plan").with("steps", J::Arr(steps)).with("turn", turn)
     }
 }

@@ -709,7 +709,8 @@ impl Claude {
             }
             "api_retry" => {
                 self.retries = true;
-                self.events.push(Event::State(J::obj().with("doing", retries(frame))));
+                let until = frame.num("retry_delay_ms").map_or(J::Null, |delay| J::from(js::now_ms() + delay));
+                self.events.push(Event::State(J::obj().with("doing", retries(frame)).with("until", until)));
             }
             "background_tasks_changed" => {
                 let tasks = frame.arr("tasks");
@@ -1087,7 +1088,7 @@ impl Claude {
     /// An answer comes: it asks for it no more.
     fn tries_no_more(&mut self) {
         if std::mem::take(&mut self.retries) {
-            self.events.push(Event::State(J::obj().with("doing", J::Null)));
+            self.events.push(Event::State(J::obj().with("doing", J::Null).with("until", J::Null)));
         }
     }
 

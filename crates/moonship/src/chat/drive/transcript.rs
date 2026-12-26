@@ -2608,17 +2608,19 @@ mod tests {
     }
 
     #[test]
-    fn the_tasks_claude_keeps_a_list_of_are_the_plan_of_each_turn() {
-        let task = |id: &str, when: u32, name: &str| [calls(id, when, "TaskCreate", &format!(r#"{{"subject":"{name}","description":"…"}}"#)), came(id, when, &format!(r#"{{"task":{{"id":"{id}","subject":"{name}"}}}}"#))];
+    fn the_tasks_claude_keeps_a_list_of_are_the_plan_of_each_turn_until_all_are_done() {
+        let task = |id: &str, when: u32, name: &str| [calls(id, when, "TaskCreate", &format!(r#"{{"subject":"{name}","activeForm":"{name}ing"}}"#)), came(id, when, &format!(r#"{{"task":{{"id":"{id}","subject":"{name}"}}}}"#))];
         let turn = |id: &str, when: u32, input: &str| [calls(id, when, "TaskUpdate", input), came(id, when, r#"{"success":true}"#)];
         let mut lines = vec![ASKS.to_owned()];
         lines.extend([task("1", 1, "Read"), task("2", 2, "Build"), task("3", 3, "Tell")].concat());
         lines.extend([turn("4", 4, r#"{"taskId":"1","status":"completed"}"#), turn("5", 5, r#"{"taskId":"2","status":"in_progress","subject":"Build it"}"#), turn("6", 6, r#"{"taskId":"3","status":"deleted"}"#)].concat());
         lines.push(r#"{"type":"user","uuid":"u2","timestamp":"2026-12-16T23:11:00.000Z","message":{"role":"user","content":"Go on"}}"#.into());
-        lines.extend(turn("7", 70, r#"{"taskId":"2","status":"completed"}"#));
+        lines.extend(turn("7", 70, r#"{"taskId":"2","status":"completed","activeForm":""}"#));
+        lines.push(r#"{"type":"user","uuid":"u3","timestamp":"2026-12-16T23:12:00.000Z","message":{"role":"user","content":"And more"}}"#.into());
+        lines.extend(task("1", 130, "Rest"));
         let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(steps(&items), Vec::<String>::new());
-        let plans: Vec<String> = items.iter().filter(|item| item.str("kind") == Some("plan")).map(|plan| format!("{} {}", plan.str("turn").unwrap(), plan.arr("steps").iter().map(|step| format!("{} {}", step.str("text").unwrap(), step.str("state").unwrap())).collect::<Vec<_>>().join(", "))).collect();
-        assert_eq!(plans, ["t-u1 Read done, Build it doing", "t-u2 Build it done"]);
+        let plans: Vec<String> = items.iter().filter(|item| item.str("kind") == Some("plan")).map(|plan| format!("{} {}", plan.str("turn").unwrap(), plan.arr("steps").iter().map(|step| format!("{} {}", step.str("does").or(step.str("text")).unwrap(), step.str("state").unwrap())).collect::<Vec<_>>().join(", "))).collect();
+        assert_eq!(plans, ["t-u1 Reading done, Building doing", "t-u2 Reading done, Build it done", "t-u3 Resting next"]);
     }
 }

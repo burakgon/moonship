@@ -26,6 +26,8 @@ pub(super) struct Now {
     agents: HashSet<String>,
     /// What was told last.
     does: Option<Told>,
+    /// Since when the conversation is compacted.
+    compacts: Option<f64>,
 }
 
 /// What is done as it is told: by what it is known from what is done next,
@@ -41,11 +43,13 @@ pub(super) struct Does {
     item: Option<String>,
     agents: usize,
     since: f64,
+    /// When it is tried again.
+    until: Option<f64>,
 }
 
 impl Does {
     fn new(key: &str, text: impl Into<String>, since: f64) -> Option<Does> {
-        Some(Does { key: key.to_owned(), text: text.into(), item: None, agents: 0, since })
+        Some(Does { key: key.to_owned(), text: text.into(), item: None, agents: 0, since, until: None })
     }
 
     /// It waits for sub-agents that began at these times.
@@ -82,6 +86,9 @@ impl Does {
         }
         if self.agents > 0 {
             told.set("agents", self.agents as u64);
+        }
+        if let Some(until) = self.until {
+            told.set("until", until.round());
         }
         (self.key, since, told)
     }
@@ -122,6 +129,25 @@ impl Now {
     pub fn told(&self) -> Option<&J> {
         self.does.as_ref().map(|(.., told)| told)
     }
+
+    /// Since when the conversation is compacted, while it is.
+    pub fn compacts(&self) -> Option<f64> {
+        self.compacts
+    }
+}
+
+/// What a thought is about, in a line: the newest heading in it, as Codex
+/// writes one over each part, else its first sentence once that is whole.
+fn about(thought: &str) -> Option<String> {
+    let heads = |line: &str| line.starts_with('#') || line.len() > 4 && line.starts_with("**") && line.ends_with("**");
+    let bare = |words: &str| words.trim_start_matches('#').replace("**", "").replace('`', "").trim().to_owned();
+    let heading = thought.lines().rev().map(str::trim).find(|line| heads(line));
+    let first = || {
+        let line = thought.trim_start();
+        let end = line.char_indices().find(|&(at, c)| c == '\n' || matches!(c, '.' | '?' | '!') && line[at + 1..].starts_with([' ', '\n']))?;
+        Some(&line[..end.0 + usize::from(end.1 != '\n')])
+    };
+    heading.or_else(first).map(bare).filter(|words| !words.is_empty())
 }
 
 impl Talk {
@@ -135,6 +161,8 @@ impl Talk {
     /// Looks anew at what is done now, before the state is told.
     pub(super) fn look_now(&mut self) {
         self.now.does = self.does().map(|does| does.tell(self.now.does.as_ref(), !self.helper));
+        let since = self.now.compacts.unwrap_or_else(|| js::now_ms().round());
+        self.now.compacts = (self.phase() == "compacting").then_some(since);
     }
 
     /// What is done now; nothing where a card says what is asked, while the
@@ -146,7 +174,7 @@ impl Talk {
             "stopping" => Does::new("stopping", "Stopping…", js::now_ms()),
             "starting" if turn.is_some() && self.told.get("setup").is_none() => Does::new("starting", format!("Starting {}", self.head.str("name").unwrap_or("the agent")), began()),
             "working" => match (self.told.str("doing"), turn) {
-                (Some(doing), _) => Does::new(doing, doing, js::now_ms()),
+                (Some(doing), _) => Does::new(doing, doing, js::now_ms()).map(|does| Does { until: self.told.num("until"), ..does }),
                 (None, Some(turn)) => self.does_in(turn, began()),
                 (None, None) => Does::new("working", "Working", js::now_ms()),
             },
@@ -191,7 +219,10 @@ impl Talk {
         let id = newest.str("id").unwrap_or_default();
         match newest.str("kind") {
             Some("text") if newest.flag("open") => Does::new(id, "Writing", last),
-            Some("thought") if newest.flag("open") => Does::new(id, "Thinking", last).map(|does| Does { item: Some(id.to_owned()), ..does }),
+            Some("thought") if newest.flag("open") => {
+                let words = about(newest.str("text").unwrap_or_default()).unwrap_or_else(|| "Thinking".to_owned());
+                Does::new(id, words, last).map(|does| Does { item: Some(id.to_owned()), ..does })
+            }
             // It thinks on after what it did last.
             _ => Does::new(&format!("after {id}"), "Thinking", last),
         }
@@ -221,6 +252,11 @@ mod tests {
         assert_eq!(now(&mut t), is("Waiting for Claude", 1000., ""));
         t.put(request(r#"{"id":"h1","kind":"thought","text":"","open":true,"wrote":2000}"#));
         assert_eq!(now(&mut t), is("Thinking", 2000., "h1"));
+        // What it is about is said once that is known; the time stays.
+        for (thought, text) in [("I look at", "Thinking"), ("I look at `a.rs`. Then", "I look at a.rs."), ("**Reading a**\\n\\nHm.\\n\\n**Mending**\\n\\nSo\\n**Tes", "Mending"), ("## Plan\\nOne", "Plan"), ("a.rs is 3.5 long", "Thinking")] {
+            t.put(request(&format!(r#"{{"id":"h1","kind":"thought","text":"{thought}","open":true,"wrote":2100}}"#)));
+            assert_eq!(now(&mut t), is(text, 2000., "h1"), "{thought}");
+        }
         // Thinking goes on after the thought, but it is another.
         t.put(request(r#"{"id":"h1","kind":"thought","text":"Hm.","ms":400,"wrote":2400}"#));
         assert_eq!(now(&mut t), is("Thinking", 2400., ""));
@@ -241,9 +277,15 @@ mod tests {
         assert_eq!(now(&mut t), is("", 0., ""));
         t.put(request(r#"{"id":"k1","kind":"ask","of":"allow","title":"Run this command?","state":"answered","choices":[],"wrote":9000}"#));
         assert_eq!(now(&mut t), is("Run the tests", 9000., "s1"));
-        t.told.set("doing", "Retrying (3 of 10)");
+        t.told = J::obj().with("doing", "Retrying (3 of 10)").with("until", 9100.4);
         assert_eq!(now(&mut t).0, "Retrying (3 of 10)");
-        t.told.remove("doing");
+        assert_eq!(t.state().get("now").and_then(|now| now.num("until")), Some(9100.));
+        t.told = J::obj().with("phase", "compacting");
+        assert_eq!(now(&mut t).0, "");
+        assert!(t.state().num("compacting").is_some_and(|since| since > 9000.));
+        t.told = J::obj();
+        assert_eq!(now(&mut t).0, "Run the tests");
+        assert!(t.state().get("compacting").is_none());
         t.put(request(r#"{"id":"s1","kind":"step","verb":"run","title":"Ran","what":"cargo test","about":"Run the tests","state":"done","wrote":9500}"#));
         t.put(request(r#"{"id":"x1","kind":"text","text":"All","open":true,"wrote":9800}"#));
         assert_eq!(now(&mut t), is("Writing", 9800., ""));

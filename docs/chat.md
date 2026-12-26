@@ -591,7 +591,21 @@ rest, while sub-agents still work in the background: "Waiting for 3 agents", sin
 running is nothing it waits for. `item` is the step or thought it speaks of: a client that has that item's own row at the
 end of the chat, with the same words and time, leaves the line out; a thought with no words yet needs no row beside it.
 `agents` is how many sub-agents it waits for: a client that says over its field how many work says these words and their
-time there, and leaves the line out. No `since`: not known, as in a Helper's chat.
+time there, and leaves the line out. No `since`: not known, as in a Helper's chat. Since 0.49 a thought says what it is
+about in place of "Thinking", once it has said so: its newest heading, else its first sentence. A client shows no more of
+an open thought than this line, and its words where the person opens it. `until` (0.49) is when something is tried again:
+the line counts down to it ("in 12 s") in place of counting up.
+
+`"compacting":MS` (0.49) is since when the conversation is compacted, while it is, for the line a client has for that.
+
+`"todos":{"item":ID,"done":2,"of":5,"at":2?,"text"?}` (0.49) is the list of what the agent does that stands over the field
+now: the `plan` item it is, which every client is told with the first lines however far back it is; how many of its steps
+are done, of how many; and the one it is at, by its place, with its words: the one under way, else the first that is not
+done, and none where all are. The program decides which list stands, and until when, for all clients alike: the newest the
+agent wrote. It stays past its turn until another begins, so that the last tick is seen; and past that, too, while
+something of it is left and the agent keeps one list through the conversation, as Claude does. A client shows it as one
+row over the field, a press opens and folds its steps in place, and nothing is drawn as under way while the agent rests.
+With a program of before, which tells no `todos`, it takes the `plan` of the turn that runs.
 
 ### Items
 
@@ -795,8 +809,9 @@ has no `turn`; a message sent into a running turn has it.
             A Helper asks one thing at a time, in words of its own: a `choose` card with one question `q1`, `own` and no
             choices, and `"skip":"stop"`: an answer with nothing in it ends the turn that asked. Its opener may answer
             it first; the card's `by` is that Terminal then.
-    plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes; Claude Code's list
-            of tasks is told as one (0.48), with what was done before the turn left out
+    plan    {"steps":[{"text","state":"next|doing|done","does"?}]}    one per turn, replaced as it goes; Claude Code's list
+            of tasks is told as one (0.48), but for one that was all done as the turn began. `does` (0.49): the words
+            for a step while it is under way ("Running the tests"), where the agent has some
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
             More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for
             clients that know only that.
