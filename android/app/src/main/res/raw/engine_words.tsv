@@ -2093,34 +2093,48 @@ Install lsof on %s to see what runs there.	Orada neyin çalıştığını görme
 Update Moonship on %s for this.	Bunun için %s bilgisayarındaki Moonship’i güncelleyin.
 The phone said nothing.	Telefon bir şey söylemedi.
 This account has no settings folder.	Bu hesabın ayarlar klasörü yok.
-No connection to %s.	%s adresine bağlanılamadı.
-The address leads elsewhere, to %s.	Adres başka bir yere yönlendiriyor: %s.
-The address answers %s.	Adres %s yanıtını veriyor.
-The address answers, but not as an MCP server.	Adres yanıt veriyor ama bir MCP sunucusu gibi değil.
-curl, which asks an address, is not on %s.	Bir adrese sormak için gereken curl orada yok: %s.
-curl, which asks an address, is not on this Mac.	Bir adrese sormak için gereken curl bu Mac’te yok.
-curl, which asks an address, is not on this computer.	Bir adrese sormak için gereken curl bu bilgisayarda yok.
-%s is not on this Mac.	%s bu Mac’te yok.
-%s is no longer in Moonship's list.	%s artık Moonship’in listesinde yok.
-It could not be started.	Başlatılamadı.
-It ended at once.	Hemen sona erdi.
-It ended without an answer.	Yanıt vermeden sona erdi.
-The server refused the token.	Sunucu belirteci kabul etmedi.
-It sent more than Moonship reads.	Moonship’in okuduğundan fazlasını gönderdi.
-It speaks a newer MCP than this Moonship: update Moonship.	Bu Moonship’inkinden daha yeni bir MCP kullanıyor: Moonship’i güncelleyin.
-This address is for SSE, an older way that most agents no longer take.	Bu adres SSE için; ajanların çoğu bu eski yolu artık kabul etmiyor.
-The server's page may name a newer one, often ending in /mcp.	Sunucunun sayfasında, çoğunlukla /mcp ile biten daha yeni bir adres yazıyor olabilir.
-There is no home folder to start a server in.	Sunucunun başlatılacağı bir ev klasörü yok.
+This Moonship does not know that of MCP servers.	Bu Moonship, MCP sunucularıyla ilgili bu isteği bilmiyor.
+There is no home folder to keep your MCP servers in.	MCP sunucularınızın saklanacağı bir ev klasörü yok.
+%s is no agent on this computer.	Bu bilgisayarda %s adında bir ajan yok.
+A command begins with its program.	Bir komut, programıyla başlar.
+That command is too long.	Bu komut çok uzun.
+%s is there twice.	%s iki kez geçiyor.
+The value of %s has a character no variable can hold.	%s değerinde, hiçbir değişkenin tutamayacağı bir karakter var.
+%s is no header’s name: one is letters, digits and dashes, as Authorization.	%s bir üstbilgi adı değil: Authorization gibi harf, rakam ve tirelerden oluşur.
+A name has letters, digits, - and _ only.	Bir adda yalnızca harf, rakam, - ve _ olabilir.
+A name has up to %s letters.	Bir ad en çok %s harf olabilir.
+That name is Moonship's own.	Bu ad Moonship’in kendisine ait.
 There is a “%s” in your list already.	Listenizde zaten bir “%s” var.
 There is no “%s” in your list.	Listenizde “%s” yok.
 %s was changed elsewhere.	%s başka bir yerde değiştirildi.
-This is how it is now.	Şimdiki hali bu.
+This is how it is now.	Şimdiki hâli bu.
+An address is one word, as https://mcp.linear.app/mcp.	Bir adres tek sözcüktür, https://mcp.linear.app/mcp gibi.
+An address is taken as it is, so it holds no variable: a key goes into a header.	Bir adres olduğu gibi alınır, içinde değişken olamaz: anahtar bir üstbilgiye yazılır.
+An address begins with https://, or with http://, and names a host.	Bir adres https:// ya da http:// ile başlar ve bir sunucunun adını söyler.
+Another change of your MCP servers did not end.	MCP sunucularınızdaki başka bir değişiklik bitmedi.
+That would make your list of MCP servers larger than the 4 MB Moonship keeps.	MCP sunucularınızın listesi, bununla Moonship’in sakladığı 4 MB’ı aşardı.
+Moonship could not save your MCP servers.	Moonship MCP sunucularınızı kaydedemedi.
+It answered with an error.	Bir hatayla yanıt verdi.
+curl, which asks an address, is not on this Mac.	Bir adrese sormak için gereken curl bu Mac’te yok.
+curl, which asks an address, is not on this computer.	Bir adrese sormak için gereken curl bu bilgisayarda yok.
+No connection to %s.	%s adresine bağlanılamadı.
+The address leads elsewhere, to %s.	Adres başka bir yere yönlendiriyor: %s.
+The address answers %s.	Adres %s koduyla yanıt veriyor.
+The address answers, but not as an MCP server.	Adres yanıt veriyor, ama bir MCP sunucusu olarak değil.
+It could not be started.	Başlatılamadı.
+It ended at once.	Başlar başlamaz kapandı.
+It ended without an answer.	Yanıt vermeden kapandı.
+The server refused the token.	Sunucu belirteci kabul etmedi.
+It sent more than Moonship reads.	Moonship’in okuduğundan fazlasını gönderdi.
+It speaks a newer MCP than this Moonship: update Moonship.	Bu Moonship’in bildiğinden daha yeni bir MCP kullanıyor: Moonship’i güncelleyin.
+This address is for SSE, an older way that most agents no longer take.	Bu adres SSE için: çoğu ajanın artık kabul etmediği eski bir yol.
+The server's page may name a newer one, often ending in /mcp.	Sunucunun sayfasında daha yeni bir adres yazıyor olabilir; sonu çoğu zaman /mcp olur.
+There is no home folder to start a server in.	Sunucunun başlatılacağı bir ev klasörü yok.
+curl, which asks an address, is not on %s.	Bir adrese sormak için gereken curl orada yok: %s.
+%s is not on this Mac.	%s bu Mac’te yok.
+%s is no longer in Moonship's list.	%s artık Moonship’in listesinde yok.
 A list has up to %s servers.	Bir listede en çok %s sunucu olabilir.
 Another change of your MCP servers did not end. Try again.	MCP sunucularınızdaki başka bir değişiklik bitmedi. Yeniden deneyin.
-That would make your list of MCP servers larger than the 4 MB Moonship keeps.	Bununla MCP sunucularınızın listesi, Moonship’in sakladığı 4 MB’tan büyük olurdu.
-Moonship could not save your MCP servers.	Moonship MCP sunucularınızı kaydedemedi.
-There is no home folder to keep your MCP servers in.	MCP sunucularınızın saklanacağı bir ev klasörü yok.
-%s is no agent on this computer.	Bu bilgisayarda %s adında bir ajan yok.
 %1$s is out of your list, but still in %2$s: Moonship may not read it.	%1$s listenizden çıkarıldı ama hâlâ %2$s içinde: Moonship’in onu okuma izni yok.
 %1$s is out of your list, but still in %2$s: Moonship may not write to it.	%1$s listenizden çıkarıldı ama hâlâ %2$s içinde: Moonship’in oraya yazma izni yok.
 %1$s is out of your list, but still in %2$s: it is not text.	%1$s listenizden çıkarıldı ama hâlâ %2$s içinde: metin değil.

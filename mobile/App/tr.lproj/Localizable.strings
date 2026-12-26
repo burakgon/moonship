@@ -2472,7 +2472,7 @@
 
 /* MCP servers on the computers. mcp.put.several: the same question of several computers */
 "No MCP servers yet" = "Henüz MCP sunucusu yok";
-"Add one in Moonship’s window, in Settings › MCP Servers. Then choose here which of your computers have it." = "Moonship penceresinde Ayarlar › MCP Servers sayfasından ekleyin. Sonra hangi bilgisayarlarınızda olacağını buradan seçersiniz.";
+"Add one in Moonship’s window, in Settings › MCP Servers. Then choose here which of your computers have it." = "Moonship penceresinde Settings › MCP Servers sayfasından ekleyin. Sonra hangi bilgisayarlarınızda olacağını buradan seçersiniz.";
 "Put on All" = "Tümüne Ekle";
 "Not there" = "Burada yok";
 "Being put there…" = "Ekleniyor…";

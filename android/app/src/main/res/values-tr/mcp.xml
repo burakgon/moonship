@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="mcp_empty">Henüz MCP sunucusu yok</string>
-    <string name="mcp_empty_how">Moonship penceresinde Ayarlar › MCP Servers sayfasından ekleyin. Sonra hangi bilgisayarlarınızda olacağını buradan seçersiniz.</string>
+    <string name="mcp_empty_how">Moonship penceresinde Settings › MCP Servers sayfasından ekleyin. Sonra hangi bilgisayarlarınızda olacağını buradan seçersiniz.</string>
     <string name="mcp_put_all">Tümüne Ekle</string>
     <string name="mcp_absent">Burada yok</string>
     <string name="mcp_puts">Ekleniyor…</string>

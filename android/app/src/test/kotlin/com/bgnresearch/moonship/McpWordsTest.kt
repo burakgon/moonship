@@ -47,7 +47,7 @@ class McpWordsTest {
         val row = row(computer("pc"), refusal = refused)
         assertEquals(listOf("Not there", "There is no “github” in your list." to "Listenizde “github” yok.", false, null), listOf(says(row.line).first, says(row.refused), row.on, row.update))
         // What each of them may say instead of doing it is said in Turkish, too, as why an agent keeps one that is out of the list.
-        for ((told, turkish) in listOf("github was changed elsewhere. This is how it is now." to "github başka bir yerde değiştirildi. Şimdiki hali bu.",
+        for ((told, turkish) in listOf("github was changed elsewhere. This is how it is now." to "github başka bir yerde değiştirildi. Şimdiki hâli bu.",
             "Another change of your MCP servers did not end. Try again." to "MCP sunucularınızdaki başka bir değişiklik bitmedi. Yeniden deneyin.",
             "Moonship could not save your MCP servers." to "Moonship MCP sunucularınızı kaydedemedi.",
             // One of 0.46 takes a phone that reaches it directly for a program.
