@@ -69,4 +69,25 @@
     <string name="updates_cut">Not finished</string>
     <string name="updates_cut_computer">Not finished: the computer restarted</string>
     <string name="updates_cut_moonship">Not finished: Moonship ended</string>
+    <!-- Of one that came by itself; behind it stands when. -->
+    <string name="updates_itself">Updated by itself</string>
+    <!-- The switch at the foot of a computer's card, and under it what that computer does now. The last one stands in More. -->
+    <string name="updates_itself_name">Update by Itself</string>
+    <string name="updates_itself_all">New versions of Moonship and your agents install by themselves.</string>
+    <string name="updates_itself_moonship">Only new versions of Moonship install by themselves.</string>
+    <string name="updates_itself_agents">Only new versions of your agents install by themselves.</string>
+    <string name="updates_itself_told">You are told of new versions, and install them yourself.</string>
+    <string name="updates_itself_off">Nothing looks for new versions here.</string>
+    <string name="updates_itself_everything">Everything updates by itself</string>
+    <!-- What Moonship gives to the agents there. A place holds one agent or several: "Claude Code, Codex and Pi". -->
+    <string name="updates_setup">Moonship in Your Agents</string>
+    <string name="updates_setup_is">Set up in %1$s.</string>
+    <string name="updates_setup_lacks">Not set up in %1$s.</string>
+    <string name="updates_setup_none">Not set up yet.</string>
+    <string name="updates_setup_what">Your agents learn to ask each other, open pages and run servers through Moonship.</string>
+    <string name="updates_setup_first">It can be set up from here once its Moonship is updated.</string>
+    <!-- The second place holds why: "it is not valid JSON". -->
+    <string name="updates_setup_cannot">It could not be set up in %1$s: %2$s</string>
+    <string name="updates_setup_changed">Changed by you in %1$s.</string>
+    <string name="updates_setup_asks">Codex asks once whether Moonship’s hook may run: say yes in its next session.</string>
 </resources>

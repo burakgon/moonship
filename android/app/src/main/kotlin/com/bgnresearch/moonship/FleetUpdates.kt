@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.snapshotFlow
+import com.bgnresearch.moonship.bridge.ByItself
 import com.bgnresearch.moonship.bridge.Neighbour
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
@@ -26,12 +27,13 @@ internal data class UpdateSum(val moonships: Int = 0, val agents: Int = 0, val g
     operator fun plus(other: UpdateSum) = UpdateSum(moonships + other.moonships, agents + other.agents, going + other.going)
 }
 
-/** Of these [things] of a computer that can do so much ([can]), those that one press on all of them brings up to date, its Moonship first. Agents that an older Moonship
- * cannot update come with it, once it is a newer one. While others go on, one that did not go through is left to its own Try Again. */
-internal fun startable(things: List<UpdateThing>, can: UpdateAbility?): List<UpdateThing> {
+/** Of these [things] of a computer that can do so much ([can]), those that one press on all of them brings up to date, its Moonship first: not what the computer brings by
+ * itself ([itself]). Agents that an older Moonship cannot update come with it, once it is a newer one. While others go on, one that did not go through is left to its own
+ * Try Again. */
+internal fun startable(things: List<UpdateThing>, can: UpdateAbility?, itself: ByItself? = null): List<UpdateThing> {
     if (can == null) return emptyList()
     val goes = things.any { it.underWay }
-    val all = things.filter { it.startable && (it.entry == null || !goes) }
+    val all = things.filter { it.startable && it.needs(itself) && (it.told == null || !goes) }
     val moonship = all.any { it.isMoonship }
     return all.filter { it.isMoonship || can.agents || moonship && !can.moonship }.sortedBy { !it.isMoonship }
 }
@@ -51,6 +53,8 @@ internal class FleetUpdates(private val fleet: Fleet) {
     private val own = mutableStateMapOf<String, UpdateEntry>()
     /** What was pressed and has no answer yet, by the computer and the thing. */
     private val pressed = mutableStateSetOf<Pair<String, String>>()
+    /** What a person had a computer do of itself, until it answered. */
+    private val wished = mutableStateMapOf<String, ByItself>()
     /** The agents that wait for the Moonship of their computer, by that computer. */
     private val behind = mutableStateMapOf<String, Set<String>>()
     /** When each update was seen to be done, by the computer that keeps it. */
@@ -84,7 +88,8 @@ internal class FleetUpdates(private val fleet: Fleet) {
             for (other in fleet.saved) if (other !== host && (other.interactive || host.renews))
                 other.sidebar.updates.lastOrNull { it.kind == UpdateEntry.Kind.Moonship && it.on.isNotEmpty() && led(other, it.on) === host }?.let { add(Held(it, other)) }
         }
-        return all.firstOrNull { !it.entry.state.over } ?: all.firstOrNull()
+        // What came by itself stands for days: what came of another update is to be heard before it.
+        return all.firstOrNull { !it.entry.state.over } ?: all.firstOrNull { !it.entry.stays } ?: all.firstOrNull()
     }
 
     /** The computer of this phone that [keeper] calls [name]. */
@@ -140,8 +145,21 @@ internal class FleetUpdates(private val fleet: Fleet) {
     /** The computers that have something to tell here, each once: one may be on this phone by two addresses. */
     private val all get() = fleet.saved.filter(::shows).distinctBy { it.profile.installation ?: it.id }
 
-    /** So many things are behind on the computers that are connected. */
-    val count: Int get() = all.sumOf { host -> things(host).count { it.behind && it.named.isEmpty() } }
+    /** So many things on the computers that are connected need the person: what a computer brings by itself does not. */
+    val count: Int get() = all.sumOf { host -> itself(host).let { itself -> things(host).count { it.needs(itself) && it.named.isEmpty() } } }
+
+    /** Nobody has to see to anything: every computer brings all that is newer by itself, and nothing goes on. */
+    val runItself: Boolean get() = fleet.saved.filter { it.profile.isBridge }.let { hosts -> hosts.isNotEmpty() && hosts.all { itself(it)?.on == true } } &&
+        all.none { host -> itself(host).let { itself -> things(host).any { it.underWay || it.needs(itself) } } }
+
+    /** What [host] does of itself about newer versions, as a person has it from the press on; none where its Moonship does nothing of itself. */
+    fun itself(host: Computer): ByItself? = host.projects.byItself?.let { wished[host.id] ?: it }
+
+    /** What Moonship gives to agents can be put there from here. One of before 0.47 takes a phone on the direct way for a program, which may not ask for that. */
+    fun setsUp(host: Computer) = host.link?.direct == null || host.versions.ability?.moonship != false
+
+    /** That was pressed, and has no answer yet. */
+    fun isSetUp(host: Computer) = host.id to SETUP in pressed
 
     /** What Update All is for on all of them, and what goes on. */
     val sum: UpdateSum get() = all.map(::sum).fold(UpdateSum(), UpdateSum::plus)
@@ -150,7 +168,7 @@ internal class FleetUpdates(private val fleet: Fleet) {
     fun sum(host: Computer): UpdateSum {
         if (!host.interactive) return UpdateSum()
         val things = things(host)
-        val starts = startable(things, host.versions.ability).filter { !isPressed(host, it) }
+        val starts = startable(things, host.versions.ability, itself(host)).filter { !isPressed(host, it) }
         return UpdateSum(starts.count { it.isMoonship }, starts.count { !it.isMoonship }, things.count { it.underWay || isPressed(host, it) })
     }
 
@@ -161,7 +179,7 @@ internal class FleetUpdates(private val fleet: Fleet) {
         for (host in all.sortedBy { it.versions.ability?.moonship != true }) startAll(host)
     }
 
-    fun startAll(host: Computer) = start(host, startable(things(host), host.versions.ability))
+    fun startAll(host: Computer) = start(host, startable(things(host), host.versions.ability, itself(host)))
 
     /** Brings these [things] of [host] up to date: its Moonship first, then its agents. */
     fun start(host: Computer, things: List<UpdateThing>) {
@@ -259,6 +277,32 @@ internal class FleetUpdates(private val fleet: Fleet) {
         try { host.request(Request.close(id, emptyList())) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
     }
 
+    /** From now on all that is newer comes to [host] by itself, or is only told there. How it stands then is seen at once, and is as before where the computer refuses it. */
+    fun turn(host: Computer, on: Boolean) {
+        val goes = host.id in wished
+        wished[host.id] = ByItself.of(on)
+        // The one on its way goes on with what was pressed last.
+        if (goes) return
+        host.scope.launch {
+            try {
+                do {
+                    val wish = wished.getValue(host.id)
+                    val done = tries(host) { host.projects.answered(UpdateBook { host.request(it) }.byItself(wish.on)) }
+                } while (done && wished[host.id] != wish)
+            } finally {
+                wished -= host.id
+            }
+        }
+    }
+
+    /** Puts what Moonship gives to agents into those of [host] that lack it. */
+    fun setUp(host: Computer) {
+        val setup = host.projects.setup ?: return
+        val key = host.id to SETUP
+        if (!pressed.add(key)) return
+        host.scope.launch { try { tries(host) { host.projects.answered(setup.put { host.request(it) }) } } finally { pressed -= key } }
+    }
+
     /** It waits for the agents at work no longer. */
     fun now(host: Computer, thing: UpdateThing) = of(host, thing) { keeper, entry -> tell(keeper) { now(entry.id) } }
 
@@ -292,7 +336,7 @@ internal class FleetUpdates(private val fleet: Fleet) {
     /** What was done is known: its row goes to those that are up to date. A window that is open there hears by the update that it has a newer Moonship to go on as, and says
      * within a moment whether it waits with that: so long it stays. */
     fun putAway(host: Computer, thing: UpdateThing) {
-        val entry = thing.entry?.takeIf { it.state == UpdateEntry.State.Done } ?: return
+        val entry = thing.told?.takeIf { it.state == UpdateEntry.State.Done } ?: return
         if (entry.id == 0L) {
             own -= host.id
             return
@@ -321,8 +365,11 @@ internal class FleetUpdates(private val fleet: Fleet) {
     }
 
     /** Asks [host] for something about the updates it keeps. What it answers is how they stand from then on. Whether it did. */
-    private suspend fun tell(host: Computer, what: suspend UpdateBook.() -> List<UpdateEntry>): Boolean = try {
-        host.keeps(UpdateBook { host.request(it) }.what())
+    private suspend fun tell(host: Computer, what: suspend UpdateBook.() -> List<UpdateEntry>): Boolean = tries(host) { host.keeps(UpdateBook { host.request(it) }.what()) }
+
+    /** Whether [host] did it. Why it did not is said. */
+    private suspend fun tries(host: Computer, what: suspend () -> Unit): Boolean = try {
+        what()
         true
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -351,7 +398,8 @@ internal class FleetUpdates(private val fleet: Fleet) {
                 for (entry in done) if (met.add(entry.id)) {
                     doneAt[host.id to entry.id] = SystemClock.elapsedRealtime()
                     if (entry.kind != UpdateEntry.Kind.Moonship) host.versions.brought(entry.profiles, entry.to)
-                    else (if (entry.on.isEmpty()) host else led(host, entry.on))?.versions?.renewed(entry.to)
+                    // One that came by itself is no news where nothing was read yet: another may have come since.
+                    else (if (entry.on.isEmpty()) host else led(host, entry.on))?.versions?.takeIf { it.whole || !entry.stays }?.renewed(entry.to)
                 }
             }
         }
@@ -373,6 +421,8 @@ internal class FleetUpdates(private val fleet: Fleet) {
 
     private companion object {
         val VERSION = Regex("""\d+\.\d+\.\d+.*""")
+        /** Among what is pressed: no profile is called so. */
+        const val SETUP = "/setup"
         const val SOON = 6_000L
         const val HOUR = 3_600_000L
         /** What was done is told for so long, in ms. */

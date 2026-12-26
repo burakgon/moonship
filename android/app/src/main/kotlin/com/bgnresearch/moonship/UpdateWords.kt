@@ -1,6 +1,10 @@
 package com.bgnresearch.moonship
 
 import androidx.annotation.StringRes
+import com.bgnresearch.moonship.bridge.AgentProfile
+import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.AgentSetup
+import com.bgnresearch.moonship.bridge.ByItself
 import com.bgnresearch.moonship.bridge.UpdateEntry
 import com.bgnresearch.moonship.bridge.UpdateThing
 import com.bgnresearch.moonship.bridge.VersionReading
@@ -43,14 +47,20 @@ internal fun UpdateThing.acts(takes: Boolean): List<UpdateAct> {
     }
 }
 
-/** What stands under a thing's name: whose it is where that is to be said, its version and the newest, and how its update goes. */
-internal fun UpdateThing.lines(): List<UpdateLine> = buildList {
+/** What stands under a thing's name: whose it is where that is to be said, its version and the newest, and how its update goes, or when one came by itself, by the
+ * computer's [clock]. */
+internal fun UpdateThing.lines(clock: PlanClock? = null): List<UpdateLine> = buildList {
     if (isMoonship && named.isNotEmpty()) add(UpdateLine(Say.name(named)))
     if (profiles.size > 1) add(UpdateLine(Say.name(profiles.joinToString(", ") { it.name.ifEmpty { it.title } })))
     val entry = tells
     if (entry == null) {
         versions(null)?.let(::add)
         why(reading)?.let { add(UpdateLine(it)) }
+        came?.let {
+            val itself = Say.of(R.string.updates_itself)
+            add(UpdateLine(if (it.at == 0L || clock == null) itself else Say.all(itself, " · ", saidOn(it.at * 1000, clock.now * 1000, clock.zone, clock.locale))))
+            if (it.windowWaits) add(UpdateLine(Say.of(R.string.updates_window)))
+        }
         return@buildList
     }
     when (entry.state) {
@@ -128,6 +138,36 @@ private fun says(entry: UpdateEntry): Say = when (entry.state) {
         else -> R.string.updates_cut
     })
 }
+
+/** What a computer does of itself about newer versions. */
+internal fun ByItself.says(): Say = Say.of(when {
+    on -> R.string.updates_itself_all
+    moonship == ByItself.How.Install -> R.string.updates_itself_moonship
+    agents == ByItself.How.Install -> R.string.updates_itself_agents
+    moonship == ByItself.How.Off && agents == ByItself.How.Off -> R.string.updates_itself_off
+    else -> R.string.updates_itself_told
+})
+
+/** How what Moonship gives to agents stands in those of a computer with these [profiles]. [able]: it can be put there from here. */
+internal fun AgentSetup.lines(profiles: List<AgentProfile>, able: Boolean = true): List<UpdateLine> = buildList {
+    fun say(id: Int, names: List<String>) = add(UpdateLine(Say.of(id, RepositoryWords.listed(names))))
+    val lacks = ids(AgentSetup.State.Never, AgentSetup.State.Gone)
+    if (lacks.isNotEmpty() && lacks.size < rows.size) say(R.string.updates_setup_lacks, names(lacks, profiles))
+    else if (lacks.isNotEmpty()) for (id in listOf(R.string.updates_setup_none, R.string.updates_setup_what)) add(UpdateLine(Say.of(id)))
+    for (row in rows) if (row.state == AgentSetup.State.Cannot)
+        add(UpdateLine(Say.of(R.string.updates_setup_cannot, Say.name(names(listOf(row.id), profiles).single()), Say.theirs(row.why)), UpdateLine.Tone.Failed))
+    if (!able && wishes.isNotEmpty()) add(UpdateLine(Say.of(R.string.updates_setup_first)))
+    ids(AgentSetup.State.Changed).let { if (it.isNotEmpty()) say(R.string.updates_setup_changed, names(it, profiles)) }
+    if (ids(AgentSetup.State.Asks).isNotEmpty()) add(UpdateLine(Say.of(R.string.updates_setup_asks)))
+    if (isEmpty()) say(R.string.updates_setup_is, names(ids(AgentSetup.State.Set), profiles))
+}.distinct()
+
+/** The agents of these profiles, each once. A profile is called by its own name where another of the same agent stands otherwise. */
+private fun AgentSetup.names(ids: List<String>, profiles: List<AgentProfile>): List<String> = ids.map { id ->
+    val agent = id.substringBefore('@')
+    val whole = rows.all { it.id.substringBefore('@') != agent || it.id in ids }
+    (if (whole) null else profiles.firstOrNull { it.id == id }?.title) ?: AgentProgram.named(agent)?.label ?: agent
+}.distinct()
 
 private fun goes(entry: UpdateEntry) = if (entry.to.isEmpty()) Say.of(R.string.changes_updating) else Say.of(R.string.updates_to, entry.to)
 

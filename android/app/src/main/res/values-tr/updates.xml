@@ -8,7 +8,7 @@
     <string name="updates_one">Güncelle</string>
     <string name="updates_way">Güncelle…</string>
     <string name="updates_now">Şimdi Güncelle</string>
-    <string name="updates_out">Güncelleme</string>
+    <string name="updates_out">Vazgeç</string>
     <string name="updates_terminal">Terminal’i Aç</string>
     <!-- What Update All is for, and how many go on. -->
     <plurals name="updates_moonships">
@@ -69,4 +69,25 @@
     <string name="updates_cut">Yarım kaldı</string>
     <string name="updates_cut_computer">Yarım kaldı: bilgisayar yeniden başladı</string>
     <string name="updates_cut_moonship">Yarım kaldı: Moonship kapandı</string>
+    <!-- Of one that came by itself; behind it stands when. -->
+    <string name="updates_itself">Kendiliğinden güncellendi</string>
+    <!-- The switch at the foot of a computer's card, and under it what that computer does now. The last one stands in More. -->
+    <string name="updates_itself_name">Kendiliğinden Güncelle</string>
+    <string name="updates_itself_all">Moonship’in ve ajanlarınızın yeni sürümleri kendiliğinden kurulur.</string>
+    <string name="updates_itself_moonship">Yalnızca Moonship’in yeni sürümleri kendiliğinden kurulur.</string>
+    <string name="updates_itself_agents">Yalnızca ajanlarınızın yeni sürümleri kendiliğinden kurulur.</string>
+    <string name="updates_itself_told">Yeni sürümler size bildirilir, siz kurarsınız.</string>
+    <string name="updates_itself_off">Burada yeni sürümlere bakılmaz.</string>
+    <string name="updates_itself_everything">Her şey kendiliğinden güncelleniyor</string>
+    <!-- What Moonship gives to the agents there. A place holds one agent or several: "Claude Code, Codex and Pi". -->
+    <string name="updates_setup">Ajanlarınızda Moonship</string>
+    <string name="updates_setup_is">%1$s içinde kurulu.</string>
+    <string name="updates_setup_lacks">%1$s içinde kurulu değil.</string>
+    <string name="updates_setup_none">Henüz kurulmadı.</string>
+    <string name="updates_setup_what">Ajanlarınız Moonship aracılığıyla birbirine danışmayı, sayfa açmayı ve sunucu çalıştırmayı öğrenir.</string>
+    <string name="updates_setup_first">Önce Moonship’i güncelleyin: sonra buradan kurabilirsiniz.</string>
+    <!-- The second place holds why: "it is not valid JSON". -->
+    <string name="updates_setup_cannot">%1$s içinde kurulamadı: %2$s</string>
+    <string name="updates_setup_changed">%1$s içindekini siz değiştirdiniz.</string>
+    <string name="updates_setup_asks">Codex, Moonship’in kancasının çalışıp çalışamayacağını bir kez sorar: sonraki oturumunda evet deyin.</string>
 </resources>

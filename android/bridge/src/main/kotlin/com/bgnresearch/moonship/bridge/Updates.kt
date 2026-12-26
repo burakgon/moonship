@@ -24,6 +24,33 @@ data class UpdateAbility(
     }
 }
 
+/** What a computer does of itself about newer versions, of its Moonship and of its agents, as it tells it with its list
+ * (0.47). */
+data class ByItself(val moonship: How, val agents: How) {
+    enum class How(internal val word: String) {
+        /** It brings them, once no agent is disturbed by that. */
+        Install("install"),
+        /** It looks for them, and tells. */
+        Check("check"),
+        Off("off"),
+    }
+
+    /** All that is newer comes there by itself. */
+    val on get() = moonship == How.Install && agents == How.Install
+    fun brings(moonship: Boolean) = (if (moonship) this.moonship else agents) == How.Install
+
+    companion object {
+        /** Both, as one switch sets them. */
+        fun of(on: Boolean) = (if (on) How.Install else How.Check).let { ByItself(it, it) }
+
+        /** None from a computer that does nothing of itself, or says it in words not known here. */
+        internal fun of(told: JSONObject?): ByItself? {
+            fun how(key: String) = How.entries.firstOrNull { it.word == told?.opt(key) }
+            return ByItself(how("moonship") ?: return null, how("agents") ?: return null)
+        }
+    }
+}
+
 /** The version of a program on a computer, an agent's or Moonship's own, and the newest there is, as that computer read
  * them (`Request.versions`, tag 65). */
 data class VersionReading(
@@ -91,7 +118,14 @@ data class UpdateEntry(
     /** A window that is open there goes on in the version before, and takes the new one on by itself once nothing unsaved
      * is open in it. */
     val windowWaits: Boolean = false,
+    /** The computer began it by itself, and nobody waits for it (0.47). */
+    val byItself: Boolean = false,
+    /** When it was over, in seconds since 1970; 0 before that, and from a computer that does not say it. */
+    val at: Long = 0,
 ) {
+    /** It is done, and nobody waited for it: it says when that was until the next one comes, and nobody puts it away. */
+    val stays get() = byItself && state == State.Done
+
     /** One that a later version names is an update for all this one knows. */
     enum class Kind { Update, Install, Moonship }
 
@@ -142,7 +176,7 @@ data class UpdateEntry(
                     // One that a later version tells goes on, for all this one knows.
                     else -> State.Runs
                 }, count("at_work"), count("minutes"), told.line("says"), told.many("terminal")?.takeIf { it in 1..Int.MAX_VALUE }?.toInt(), count("kept"),
-                told.opt("window") == "waits")
+                told.opt("window") == "waits", told.opt("by_itself") == true, told.many("at") ?: 0)
         }
     }
 }
@@ -195,14 +229,24 @@ data class UpdateThing(
     val title get() = named.ifEmpty { if (profiles.size > 1) profiles.first().program.label else profiles.firstOrNull()?.title ?: "Moonship" }
 
     /** A newer version is out that is not there yet. What a computer keeps of an update that did not go through is old news once the version is there. */
-    val behind get() = if (entry != null && !entry.state.over) true else reading.state == VersionReading.State.Behind && entry?.state != UpdateEntry.State.Done
+    val behind get() = underWay || reading.state == VersionReading.State.Behind && (entry?.state != UpdateEntry.State.Done || entry.stays && entry.to != reading.newest)
     val underWay get() = entry != null && !entry.state.over
     /** What came of its update is still to be told. */
-    val told get() = entry?.takeIf { it.state == UpdateEntry.State.Done || it.state.over && reading.state != VersionReading.State.Current }
+    val told get() = entry?.takeIf { it.state.over && !it.stays && (it.state == UpdateEntry.State.Done || reading.state != VersionReading.State.Current) }
+    /** What brought the version that is there by itself, until a newer one is out. */
+    val came get() = entry?.takeIf { it.stays && !behind && (it.to.isEmpty() || it.to == reading.installed) }
     /** It has something to tell, or a newer version is out: all else is quiet. */
     val stands get() = behind || told != null
     /** The computer brings it once it is asked, and was not yet, or in vain. */
-    val startable get() = reading.updatable && (entry == null || entry.state.over && entry.state != UpdateEntry.State.Done)
+    val startable get() = reading.updatable && behind && !underWay
+
+    /** A person has to see to it, on a computer that does so much by itself ([itself]): its update asks something or did not go through, or it is behind and does not come
+     * by itself. One that began by itself waits for nobody as long as it goes on. */
+    fun needs(itself: ByItself?): Boolean = when {
+        entry != null && underWay -> !entry.byItself && (entry.state == UpdateEntry.State.Asks || entry.state == UpdateEntry.State.Quiet && entry.minutes > 0)
+        told != null -> told?.state != UpdateEntry.State.Done
+        else -> behind && !(reading.runs && itself?.brings(isMoonship) == true)
+    }
 
     /** What asks for its update. */
     val order get() = if (isMoonship) UpdateOrder.moonship(reading.installed, reading.newest)
@@ -251,17 +295,24 @@ class UpdateBook(private val send: suspend (Request) -> Reply) {
     /** Its Terminal is a tab from now on. */
     suspend fun show(id: Long): Int = (send(Request.updates("show", "$id")) as? Reply.Opened)?.id ?: throw LinkException(Failure.Invalid)
 
-    private suspend fun ask(vararg words: String): List<UpdateEntry> =
-        UpdateEntry.book((send(Request.updates(*words)) as? Reply.Text)?.text ?: throw LinkException(Failure.Invalid))
+    /** From now on newer versions of its Moonship and of its agents come by themselves, or are only told: what the computer does of itself then (0.47). */
+    suspend fun byItself(on: Boolean): ByItself {
+        val how = (if (on) ByItself.How.Install else ByItself.How.Check).word
+        text("by-itself", "moonship", how)
+        return ByItself.of(told(text("by-itself", "agents", how))) ?: throw LinkException(Failure.Invalid)
+    }
+
+    private suspend fun ask(vararg words: String): List<UpdateEntry> = UpdateEntry.book(text(*words))
+    private suspend fun text(vararg words: String): String = (send(Request.updates(*words)) as? Reply.Text)?.text ?: throw LinkException(Failure.Invalid)
 }
 
-private fun told(text: String): JSONObject? = try { boundedJson(text.encodeToByteArray(), 4 * MIB) as? JSONObject } catch (_: Exception) { null }
+internal fun told(text: String): JSONObject? = try { boundedJson(text.encodeToByteArray(), 4 * MIB) as? JSONObject } catch (_: Exception) { null }
 
 /** What is no words but has to stay as it is: a path, a command. None where something in it could not be seen. */
-private fun JSONObject.word(key: String) = (opt(key) as? String)?.takeIf { it.safeLabel(4096) }.orEmpty()
+internal fun JSONObject.word(key: String) = (opt(key) as? String)?.takeIf { it.safeLabel(4096) }.orEmpty()
 
 /** Words as they may be shown, on one line. */
-private fun JSONObject.line(key: String, most: Int = 600) = (opt(key) as? String)?.let { oneLine(it, most) }.orEmpty()
+internal fun JSONObject.line(key: String, most: Int = 600) = (opt(key) as? String)?.let { oneLine(it, most) }.orEmpty()
 
 /** A whole number of at least 0, or none. */
 private fun JSONObject.many(key: String): Long? = opt(key).let { if (it is Int || it is Long) (it as Number).toLong().takeIf { n -> n >= 0 } else null }

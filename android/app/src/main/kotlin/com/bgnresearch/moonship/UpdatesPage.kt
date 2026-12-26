@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -37,12 +38,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.ByItself
 import com.bgnresearch.moonship.bridge.UpdateEntry
 import com.bgnresearch.moonship.bridge.UpdateThing
 import com.bgnresearch.moonship.kit.CardNote
@@ -51,6 +54,7 @@ import com.bgnresearch.moonship.kit.LocalEnd
 import com.bgnresearch.moonship.kit.MainAction
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
+import com.bgnresearch.moonship.kit.OnOff
 import com.bgnresearch.moonship.kit.PageFoot
 import com.bgnresearch.moonship.kit.PageHead
 import com.bgnresearch.moonship.kit.PlaceState
@@ -84,7 +88,11 @@ internal class UpdatesPage(val fleet: Fleet, at: Computer? = null) : Panel, Clos
 /** A thing of a computer with what can be done about it. [pressed]: that was asked for a moment ago, and is not answered yet. */
 internal data class UpdateRow(val thing: UpdateThing, val acts: List<UpdateAct> = emptyList(), val pressed: Boolean = false)
 
-/** A computer on the page: what there is on it, and what one press on all of that is for. */
+/** What Moonship gives to the agents of a computer: how that stands, and whether it can be put there from here now. [pressed]: that is under way. */
+internal data class SetupRow(val lines: List<UpdateLine>, val puts: Boolean = false, val pressed: Boolean = false)
+
+/** A computer on the page: what there is on it, what one press on all of that is for, and at its foot what Moonship gives to its agents and whether all that is newer
+ * comes there by itself. */
 internal class UpdateCard(
     val id: String,
     val name: String,
@@ -94,13 +102,21 @@ internal class UpdateCard(
     val reads: Boolean = false,
     /** Its agents can be updated from here only once its Moonship is. */
     val later: Boolean = false,
+    /** None where it does not tell of it. */
+    val setup: SetupRow? = null,
+    /** None where it does nothing of itself. */
+    val itself: ByItself? = null,
+    /** It is there, and can be told something. */
+    val here: Boolean = true,
+    /** Its own, by which it says when something was. */
+    val clock: PlanClock? = null,
     /** What stands between the person and the computer. */
     val net: (@Composable () -> Unit)? = null,
 ) {
     /** It has a plane, and its name stands over that. */
     val stands get() = rows.isNotEmpty() || reads
     /** So many of the list's items are its own. */
-    val items get() = (if (net == null) 0 else 1) + if (stands) 2 + rows.size + (if (reads) 1 else 0) + (if (later) 1 else 0) else 0
+    val items get() = (if (net == null) 0 else 1) + if (stands) 2 + rows.size + listOf(reads, later, setup != null, itself != null).count { it } else 0
 }
 
 @Composable
@@ -142,7 +158,8 @@ internal fun UpdatesScreen(fleet: Fleet, page: UpdatesPage) {
                 }
             }
         }
-    }, { card -> fleet.lookup(card.id)?.let(updates::startAll) }, fleet::back, list, lone?.takeIf { it.id in away }?.let { t(it.awayWord) }, pulled, {
+    }, { card -> fleet.lookup(card.id)?.let(updates::startAll) }, { card -> fleet.lookup(card.id)?.let(updates::setUp) },
+        { card, on -> fleet.lookup(card.id)?.let { updates.turn(it, on) } }, fleet::back, list, lone?.takeIf { it.id in away }?.let { t(it.awayWord) }, pulled, {
         scope.launch {
             pulled = true
             try {
@@ -170,7 +187,7 @@ private fun cardOf(fleet: Fleet, host: Computer, away: Boolean, several: Boolean
     if (away) return UpdateCard(host.id, name, net = if (several && !behind) ({ ComputerNet(host, true, "updates", back) {} }) else null)
     val things = updates.things(host)
     // What is done is told for a minute, and then stands among what is up to date.
-    for (thing in things) if (thing.entry?.state == UpdateEntry.State.Done) key(thing.id) {
+    for (thing in things) if (thing.told?.state == UpdateEntry.State.Done) key(thing.id) {
         LaunchedEffect(thing.entry?.id, thing.entry?.windowWaits) {
             delay(TOLD)
             updates.putAway(host, thing)
@@ -178,8 +195,11 @@ private fun cardOf(fleet: Fleet, host: Computer, away: Boolean, several: Boolean
     }
     val rows = things.filter { drawn || it.underWay }.map { UpdateRow(it, it.acts(updates.takes(host, it)), updates.isPressed(host, it)) }
     val silent = book.failed && !book.whole
+    val able = updates.setsUp(host)
+    val setup = host.projects.setup?.takeIf { drawn && it.rows.isNotEmpty() }
+        ?.let { SetupRow(it.lines(host.agentProfiles.orEmpty(), able), able && host.interactive && it.wishes.isNotEmpty(), updates.isSetUp(host)) }
     return UpdateCard(host.id, name, rows, updates.sum(host), reads = !silent && (!book.whole || !drawn),
-        later = drawn && book.ability?.agents == false && things.any { !it.isMoonship && it.reading.updatable },
+        later = drawn && book.ability?.agents == false && things.any { !it.isMoonship && it.reading.updatable }, setup, updates.itself(host).takeIf { drawn }, host.interactive, planClock(host.clockNow),
         net = if (silent && host.interactive) ({ ComputerNet(host, false, "updates", back) { host.scope.launch { book.read(fresh = true) } } }) else null)
 }
 
@@ -187,14 +207,15 @@ private fun cardOf(fleet: Fleet, host: Computer, away: Boolean, several: Boolean
  * everything everywhere. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun UpdatesView(cards: List<UpdateCard>, act: (UpdateCard, UpdateThing, UpdateAct) -> Unit, all: (UpdateCard) -> Unit, back: () -> Unit, list: LazyListState = rememberLazyListState(),
-    subtitle: String? = null, pulled: Boolean = false, pull: () -> Unit = {}, place: (@Composable () -> Unit)? = null, foot: (@Composable () -> Unit)? = null) {
+internal fun UpdatesView(cards: List<UpdateCard>, act: (UpdateCard, UpdateThing, UpdateAct) -> Unit, all: (UpdateCard) -> Unit, setUp: (UpdateCard) -> Unit,
+    turn: (UpdateCard, Boolean) -> Unit, back: () -> Unit, list: LazyListState = rememberLazyListState(), subtitle: String? = null, pulled: Boolean = false, pull: () -> Unit = {},
+    place: (@Composable () -> Unit)? = null, foot: (@Composable () -> Unit)? = null) {
     Column(Modifier.fillMaxSize().testTag("updates-page")) {
         PageHead(t(R.string.updates_title), subtitle = subtitle, back = back)
         PullToRefreshBox(pulled, pull, Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize().then(if (foot == null) Modifier.toEnd() else Modifier).testTag("updates-list"), list,
                 contentPadding = PaddingValues(bottom = if (foot != null) FOOT_FADE else 12.dp + LocalEnd.current)) {
-                for (one in cards) cardIn(one, several = cards.size > 1, { all(one) }) { thing, what -> act(one, thing, what) }
+                for (one in cards) cardIn(one, several = cards.size > 1, { all(one) }, { setUp(one) }, { turn(one, it) }) { thing, what -> act(one, thing, what) }
                 if (place != null) item("place") { Box(Modifier.fillParentMaxHeight(.75f)) { place() } }
             }
         }
@@ -202,7 +223,7 @@ internal fun UpdatesView(cards: List<UpdateCard>, act: (UpdateCard, UpdateThing,
     }
 }
 
-private fun LazyListScope.cardIn(one: UpdateCard, several: Boolean, all: () -> Unit, act: (UpdateThing, UpdateAct) -> Unit) {
+private fun LazyListScope.cardIn(one: UpdateCard, several: Boolean, all: () -> Unit, setUp: () -> Unit, turn: (Boolean) -> Unit, act: (UpdateThing, UpdateAct) -> Unit) {
     if (one.net != null) item(one.id + "/net", "net") { Box(Modifier.inPage().padding(top = Measure.gap)) { one.net() } }
     if (!one.stands) return
     // With one computer alone the page's own press is the same, and one thing alone has its own.
@@ -210,6 +231,8 @@ private fun LazyListScope.cardIn(one: UpdateCard, several: Boolean, all: () -> U
     card(one.id, apart = 0.dp, under = if (one.later) ({ CardNote(t(R.string.updates_after)) }) else null, moves = true) {
         for (row in one.rows) row(row.thing.id, WORDS) { ThingRow(one, row) { act(row.thing, it) } }
         if (one.reads) row("reads", WORDS) { Reading() }
+        if (one.setup != null) row("setup", WORDS) { Given(one, one.setup, setUp) }
+        if (one.itself != null) row("itself", WORDS) { Itself(one, one.itself, turn) }
     }
 }
 
@@ -224,30 +247,27 @@ private fun CardName(one: UpdateCard, all: (() -> Unit)?) = Row(Modifier.inPage(
 private fun ThingRow(card: UpdateCard, row: UpdateRow, act: (UpdateAct) -> Unit) {
     val thing = row.thing
     val name = if (thing.isMoonship) "Moonship" else visibleText(thing.title)
-    val lines = thing.lines()
+    val lines = thing.lines(card.clock)
     val heard = (listOf(name) + lines.map { said(it.spoken) }).joinToString(", ")
     val entry = if (thing.underWay) thing.entry else thing.told
     val alone = row.acts.singleOrNull().takeIf { entry == null }
     val tag = "update-${card.id}-${thing.id}"
+    val end: (@Composable () -> Unit)? = when {
+        row.pressed -> ({ AtEnd { TurningRing(size = SIGN.grown(), tint = ink.muted) } })
+        alone != null -> ({ t(alone.words).let { words -> Word(words, "$tag-${alone.tag}", "$words, $name") { act(alone) } } })
+        entry != null -> ({ AtEnd { Sign(entry) } })
+        else -> null
+    }
     Row(Modifier.fillMaxWidth().testTag(tag).padding(start = Measure.inset), Arrangement.spacedBy(GAP)) {
         Box(Modifier.padding(top = ROOM + 2.dp)) { if (thing.isMoonship) MoonshipTile() else AgentTile(thing.profiles.firstOrNull()?.program, TILE) }
         Column(Modifier.weight(1f)) {
             // A sign is small enough to stand beside any words.
-            WordsAndEnd(Type.body, Modifier.fillMaxWidth(), gap = 4.dp, around = ROOM, below = -ROOM, hang = Measure.margin, most = if (alone == null) 99 else 4, end = when {
-                row.pressed -> ({ AtEnd { TurningRing(size = SIGN.grown(), tint = ink.muted) } })
-                alone != null -> ({ t(alone.words).let { words -> Word(words, "$tag-${alone.tag}", "$words, $name") { act(alone) } } })
-                entry != null -> ({ AtEnd { Sign(entry) } })
-                else -> null
-            }) {
-                Column(Modifier.heightIn(min = 56.dp).padding(vertical = ROOM).semantics(mergeDescendants = true) { contentDescription = heard },
+            WordsAndEnd(Type.body, Modifier.fillMaxWidth(), gap = 4.dp, around = ROOM, below = -ROOM, hang = Measure.margin, most = if (alone == null) 99 else 4, end = end) {
+                Column(Modifier.padding(end = if (end == null) Measure.inset else 0.dp).heightIn(min = 56.dp).padding(vertical = ROOM).semantics(mergeDescendants = true) { contentDescription = heard },
                     Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                     NameText(name, color = if (thing.stands) ink.text else ink.muted, style = Type.body.copy(fontWeight = if (thing.stands) FontWeight.Medium else FontWeight.Normal,
                         lineHeight = Type.row.lineHeight))
-                    for (line in lines) NameText(said(line.words), color = when (line.tone) {
-                        UpdateLine.Tone.Quiet -> ink.muted
-                        UpdateLine.Tone.Asks -> ink.warning
-                        UpdateLine.Tone.Failed -> ink.danger
-                    }, style = Type.second)
+                    for (line in lines) Line(line)
                 }
             }
             // Under each other the finger's room keeps them apart, but for the largest text, which fills it.
@@ -258,6 +278,53 @@ private fun ThingRow(card: UpdateCard, row: UpdateRow, act: (UpdateAct) -> Unit)
         }
     }
 }
+
+@Composable
+private fun Line(line: UpdateLine) = NameText(said(line.words), color = when (line.tone) {
+    UpdateLine.Tone.Quiet -> ink.muted
+    UpdateLine.Tone.Asks -> ink.warning
+    UpdateLine.Tone.Failed -> ink.danger
+}, style = Type.second)
+
+/** What Moonship gives to the agents of the computer, and one press that puts it there. */
+@Composable
+private fun Given(card: UpdateCard, setup: SetupRow, put: () -> Unit) {
+    val name = t(R.string.updates_setup)
+    val tag = "updates-setup-" + card.id
+    val end: (@Composable () -> Unit)? = when {
+        setup.pressed -> ({ AtEnd { TurningRing(size = SIGN.grown(), tint = ink.muted) } })
+        setup.puts -> ({ t(R.string.there_set_up_go).let { words -> Word(words, "$tag-go", "$words, $name", put) } })
+        else -> null
+    }
+    WithSign(G.Plug, Modifier.testTag(tag)) {
+        WordsAndEnd(Type.body, Modifier.fillMaxWidth(), gap = 4.dp, around = ROOM, below = -ROOM, hang = Measure.margin, most = 6, end = end) {
+            NameAndLines(name, setup.lines, Modifier.padding(end = if (end == null) Measure.inset else 0.dp).semantics(mergeDescendants = true) {})
+        }
+    }
+}
+
+/** The switch for all that is newer, and under its name what the computer does now. */
+@Composable
+private fun Itself(card: UpdateCard, itself: ByItself, turn: (Boolean) -> Unit) =
+    WithSign(G.RefreshCw, Modifier.toggleable(itself.on, card.here, Role.Switch, onValueChange = turn).testTag("updates-itself-" + card.id).padding(end = Measure.inset)) {
+        WordsAndEnd(Type.body, Modifier.fillMaxWidth(), gap = 16.dp, around = ROOM, below = 0.dp, most = 6, end = { OnOff(itself.on, enabled = card.here) }) {
+            NameAndLines(t(R.string.updates_itself_name), listOf(UpdateLine(itself.says())))
+        }
+    }
+
+/** A row of a card's foot: its sign stands where the things over it have theirs. */
+@Composable
+private fun WithSign(sign: G, modifier: Modifier, content: @Composable () -> Unit) = Row(Modifier.fillMaxWidth().then(modifier).padding(start = Measure.inset), Arrangement.spacedBy(GAP)) {
+    Box(Modifier.padding(top = ROOM + 2.dp).size(TILE), contentAlignment = Alignment.Center) { Glyph(sign, tint = ink.muted, size = SIGN) }
+    Box(Modifier.weight(1f)) { content() }
+}
+
+@Composable
+private fun NameAndLines(name: String, lines: List<UpdateLine>, modifier: Modifier = Modifier) =
+    Column(modifier.heightIn(min = 56.dp).padding(vertical = ROOM), Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+        NameText(name, style = Type.body.copy(lineHeight = Type.row.lineHeight))
+        for (line in lines) Line(line)
+    }
 
 private val UpdateAct.tag get() = name.lowercase()
 

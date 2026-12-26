@@ -2,6 +2,8 @@ package com.bgnresearch.moonship
 
 import androidx.compose.runtime.*
 import com.bgnresearch.moonship.bridge.AgentProfile
+import com.bgnresearch.moonship.bridge.AgentSetup
+import com.bgnresearch.moonship.bridge.ByItself
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
@@ -67,6 +69,12 @@ internal class WorkspaceLibrary(private val host: Computer) {
         val saved = snapshot ?: return
         if (saved.profiles != null && saved.profiles != profiles) snapshot = saved.with(profiles = profiles)
     }
+
+    /** What the computer does of itself about newer versions, and how what Moonship gives to its agents stands: as its list told it, or as it answered since. */
+    val byItself get() = snapshot?.byItself
+    val setup get() = snapshot?.setup
+    fun answered(byItself: ByItself) { snapshot = snapshot?.with(byItself = byItself) }
+    fun answered(setup: AgentSetup) { snapshot = snapshot?.with(setup = setup) }
 
     fun clear() {
         snapshot = null

@@ -7,6 +7,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,6 +45,74 @@ class UpdatesTest {
         assertEquals(UpdateEntry(5, Kind.Update, listOf("pi"), "pi", state = State.Runs), pi)
         assertEquals(3, UpdateEntry.book(book).size)
         assertTrue(UpdateEntry.book("").isEmpty() && UpdateEntry.book("{}").isEmpty() && UpdateEntry.book("[{").isEmpty())
+        // One that a computer began by itself says so, and when it was over.
+        val itself = UpdateEntry.book("""[{"id":9,"kind":"update","profile":"pi","state":"done","to":"0.59.0","by_itself":true,"at":1798200300}]""").single()
+        assertEquals(Triple(true, 1_798_200_300L, true), Triple(itself.byItself, itself.at, itself.stays))
+        assertEquals(Triple(false, 0L, false), Triple(moonship.byItself, moonship.at, moonship.stays))
+    }
+
+    /** What a computer does of itself comes with its list of projects, and so does how its agents are set up. */
+    private fun listing(more: String) = runBlocking { ProjectDirectory { Reply.Text("""{"version":1,"workspaces":[],"bots":[],"agents":[]$more}""") }.list()!! }
+
+    @Test fun whatAComputerDoesOfItselfIsReadAndOneSwitchSetsBoth() = runBlocking {
+        val install = ByItself.How.Install
+        val told = listing(""","byItself":{"moonship":"install","agents":"check"}""")
+        assertEquals(ByItself(install, ByItself.How.Check), told.byItself)
+        assertFalse(told.byItself!!.on)
+        assertTrue(told.byItself.brings(moonship = true) && !told.byItself.brings(moonship = false))
+        assertEquals(told.byItself, told.with(workspaces = emptyList()).byItself)
+        // One of before does nothing of itself, and words of a later one are none that a switch could stand for.
+        assertNull(listing("").byItself)
+        assertNull(listing(""","byItself":{"moonship":"install","agents":"nightly"}""").byItself)
+
+        val asked = mutableListOf<List<String>>()
+        var answer = """{"moonship":"install","agents":"install"}"""
+        val book = UpdateBook { request -> asked += words(request.frame, 131); Reply.Text(answer) }
+        assertTrue(book.byItself(true).on)
+        answer = """{"moonship":"check","agents":"check"}"""
+        assertEquals(ByItself.of(false), book.byItself(false))
+        assertEquals(listOf("moonship install", "agents install", "moonship check", "agents check"), asked.map { it.drop(1).joinToString(" ") })
+        assertEquals(setOf("by-itself"), asked.map { it.first() }.toSet())
+        // One that does nothing of itself answers with nothing.
+        answer = ""
+        assertThrows(LinkException::class.java) { runBlocking { book.byItself(true) } }
+        Unit
+    }
+
+    @Test fun whatMoonshipGivesToAgentsIsReadAndPutWhereItLacks() = runBlocking {
+        fun told(said: String, vararg rows: String) = """{"later":false,$said"profiles":[${rows.joinToString()}]}"""
+        fun row(id: String, state: String, more: String = "") = """{"id":"$id","state":"$state"$more}"""
+        val mixed = told("", row("claude", "set"), row("codex", "cannot", ""","why":"it is not valid JSON""""), row("codex@work", "never"), row("pi", "dreams"), row("", "set"))
+        val setup = listing(""","agentSetup":$mixed""").setup!!
+        // One that stands in a way only a later Moonship knows is left out.
+        assertEquals(listOf("claude" to AgentSetup.State.Set, "codex" to AgentSetup.State.Cannot, "codex@work" to AgentSetup.State.Never), setup.rows.map { it.id to it.state })
+        assertEquals(null to "it is not valid JSON", setup.said to setup.rows[1].why)
+        assertNull(listing("").setup)
+
+        // One yes for all of them; and once that was said, each that lacks it.
+        assertEquals(listOf(listOf("yes", "later")), setup.wishes)
+        assertEquals(listOf(listOf("yes", "later")), setup.copy(said = false).wishes)
+        assertEquals(listOf(listOf("put", "codex"), listOf("put", "codex@work")), setup.copy(said = true).wishes)
+        assertTrue(AgentSetup(listOf(AgentSetup.Row("claude", AgentSetup.State.Changed), AgentSetup.Row("codex", AgentSetup.State.Asks))).wishes.isEmpty())
+        val asked = mutableListOf<List<String>>()
+        val done = told(""""said":"yes",""", row("claude", "set"), row("codex", "asks"))
+        val then = setup.copy(said = true).put { request ->
+            asked += words(request.frame, 132)
+            // It waits there for whatever else sets up the agents, and holds up no other way to the computer.
+            assertTrue(request.timeout > 20_000L && !request.blocksRecovery)
+            Reply.Text("""{"agentSetup":$done,"files":[]}""")
+        }
+        assertEquals(listOf(listOf("put", "codex"), listOf("put", "codex@work")), asked)
+        assertEquals(true to listOf("codex"), then.said to then.ids(AgentSetup.State.Asks))
+        assertThrows(LinkException::class.java) { runBlocking { setup.put { Reply.Text("") } } }
+        Unit
+    }
+
+    /** A Moonship serves what is a person's alone to the end that says it judges those requests, and to `bridge serve` alone is it said. */
+    @Test fun theCommandOfABridgeSaysThatThisPhoneJudgesWhatIsAPersonsAlone() {
+        assertTrue(Desktop.BRIDGE, Desktop.BRIDGE.startsWith("exec /usr/bin/env MOONSHIP_BRIDGE_GATES=4 /bin/sh -c 'for p in ") && Desktop.BRIDGE.endsWith("' moonship bridge serve"))
+        for (other in listOf(Desktop.BROWSER, Desktop.SKILL, Desktop.command("network phone"))) assertTrue(other, other.startsWith("exec /bin/sh -c 'for p in ") && "GATES" !in other)
+        assertEquals(Desktop.command("bridge serve").removePrefix("exec "), Desktop.BRIDGE.removePrefix("exec /usr/bin/env MOONSHIP_BRIDGE_GATES=4 "))
     }
 
     /** They stand at the very end of the list's answer, behind the Helpers that a chat shows and the agents asleep, each part closed by the awake flag. */
@@ -126,6 +195,33 @@ class UpdatesTest {
         with(State.Failed, current.reading).let { assertTrue(!it.behind && !it.stands && it.told == null) }
         assertEquals(1L, with(State.Done, current.reading).told?.id)
         assertFalse(behind.copy(reading = reading("b", VersionReading.State.Behind, runs = false)).startable)
+    }
+
+    @Test fun whatAComputerBringsByItselfNeedsNobody() {
+        val codex = UpdateThing(listOf(AgentProfile("codex", "codex")), reading("b", VersionReading.State.Behind))
+        val (both, told) = ByItself.of(true) to ByItself.of(false)
+        // Behind: counted where a person has to bring it, be it that the computer cannot.
+        assertEquals(listOf(true, true, false), listOf(null, told, both).map(codex::needs))
+        assertFalse(codex.needs(ByItself(ByItself.How.Check, ByItself.How.Install)))
+        assertTrue(UpdateThing(emptyList(), codex.reading).needs(ByItself(ByItself.How.Check, ByItself.How.Install)))
+        assertTrue(codex.copy(reading = reading("b", VersionReading.State.Behind, runs = false)).needs(both))
+        assertFalse(codex.copy(reading = reading("b", VersionReading.State.Current)).needs(null))
+        // Its update: what asks, and what did not go through. One that began by itself is given up where it asks, and no person is waited for.
+        fun with(state: State, itself: Boolean = false, minutes: Int = 3) = codex.copy(entry = UpdateEntry(1, state = state, byItself = itself, minutes = minutes, to = "1.1"))
+        assertEquals(listOf(false, false, false, true, true, false, true, true), State.entries.map { with(it).needs(both) })
+        assertEquals(listOf(false, false, false, false, false, false, true, true), State.entries.map { with(it, itself = true).needs(both) })
+        // One that this phone looks after is slow, which is no question.
+        assertFalse(with(State.Quiet, minutes = 0).needs(null))
+
+        // What came by itself is told among what is up to date, and there is nothing to put away, until a newer one is out.
+        val came = with(State.Done, itself = true).copy(reading = VersionReading("b", "1.1", "1.1", VersionReading.State.Current))
+        assertEquals(listOf(1L, null, false, false, false), listOf(came.came?.id, came.told, came.stands, came.behind, came.startable))
+        val newer = came.copy(reading = VersionReading("b", "1.1", "1.2", VersionReading.State.Behind, runs = true))
+        assertEquals(listOf(null, null, true, true, true), listOf(newer.came, newer.told, newer.stands, newer.behind, newer.startable))
+        // Where the version of before is still what was read it is done all the same; and once another came by a person's hand it says nothing.
+        with(State.Done, itself = true).let { assertTrue(!it.stands && !it.startable && !it.needs(told)) }
+        assertNull(came.copy(reading = VersionReading("b", "1.3", "1.3", VersionReading.State.Current)).came)
+        assertEquals(listOf(newer, came), UpdateThing.inOrder(listOf(came, newer)))
     }
 
     private fun JSONObject.toMap(): Map<String, Any> = keys().asSequence().associateWith { key -> get(key).let { if (it is org.json.JSONArray) List(it.length(), it::get) else it } }

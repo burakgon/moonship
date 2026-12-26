@@ -70,9 +70,9 @@ internal fun MorePage(fleet: Fleet, compact: Boolean) {
                 }
             }
             Group {
-                val behind = fleet.updates.count
-                Detail(t(R.string.updates_title), Modifier.openBeside("updates", card = true).testTag("more-updates"), icon = G.Download,
-                    end = if (behind > 0) ({ Text(behind.toString(), color = ink.muted, fontSize = 14.sp) }) else null) { fleet.openRow(UpdatesPage(fleet)) }
+                val needs = fleet.updates.count
+                Detail(t(R.string.updates_title), Modifier.openBeside("updates", card = true).testTag("more-updates"), if (fleet.updates.runItself) t(R.string.updates_itself_everything) else null,
+                    G.Download, end = if (needs > 0) ({ Text(needs.toString(), color = ink.muted, fontSize = 14.sp) }) else null) { fleet.openRow(UpdatesPage(fleet)) }
                 Rule()
                 Detail(t(R.string.settings), Modifier.openBeside("settings", card = true).testTag("more-settings"), icon = G.Settings) { fleet.openRow(Panel.Settings) }
             }

@@ -330,6 +330,8 @@ class Request private constructor(
         47 -> 40_000L
         // It asks an agent's own program, and for a version also whoever makes it.
         64, 65 -> 45_000L
+        // It waits there for whatever else sets up the agents.
+        132 -> 45_000L
         57 -> 90_000L
         // Allow the host to finish the confirmed operation and send its receipt.
         56 -> when (directoryOperation) {
@@ -349,7 +351,7 @@ class Request private constructor(
         else -> 20_000L
     }
     internal val blocksRecovery get() = when (tag) {
-        8, 11, 21, 39, 42, 64, 65, 130, 131 -> false
+        8, 11, 21, 39, 42, 64, 65, 130, 131, 132 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
         56 -> directoryOperation !in setOf("list", "ship", "bases", "files", "conversations", "ports")
         else -> true
@@ -517,13 +519,17 @@ class Request private constructor(
             flag(fresh)
         }
         /** The updates that a computer keeps (0.42.2, tag 131), in the words of [UpdateBook]. */
-        internal fun updates(vararg words: String): Request {
+        internal fun updates(vararg words: String) = said(131, words)
+        /** What Moonship gives to the agents of a computer (0.43, tag 132), in the words of [AgentSetup.wishes]. */
+        internal fun setup(vararg words: String) = said(132, words)
+
+        private fun said(code: Int, words: Array<out String>): Request {
             val frame = Writer().apply {
-                tag(131, words.size)
+                tag(code, words.size)
                 words.forEach { blob(it.encodeToByteArray(throwOnInvalidSequence = true)) }
             }.frame()
             verify(frame.size <= 64 * 1024, Failure.Overflow)
-            return Request(131, frame, null, null, null)
+            return Request(code, frame, null, null, null)
         }
         internal fun present(id: Int, size: GridSize?, claim: Boolean) = command(42, id) {
             if (size != null) { flag(claim); grid(size) }

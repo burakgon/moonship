@@ -220,10 +220,14 @@ fun BytePipe.readMessage(maximum: Int = 1 shl 20): ByteArray {
 }
 
 object Desktop {
-    private const val PREFIX =
-        """exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "${ '$' }HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "${ '$' }p"; then exec "${ '$' }p" "$@"; fi; done; exec moonship "$@"' moonship """
+    private const val SHELL =
+        """/bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "${ '$' }HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "${ '$' }p"; then exec "${ '$' }p" "$@"; fi; done; exec moonship "$@"' moonship """
 
-    const val BRIDGE = PREFIX + "bridge serve"
+    private const val PREFIX = "exec $SHELL"
+
+    /** The computer's end of the wire. It does what is a person's alone only for one who says how many of those requests they judge (`bridge::GATES` there): all of them,
+     * for no program runs here that could ask in a person's name. A Moonship of before does not know the word. */
+    const val BRIDGE = "exec /usr/bin/env MOONSHIP_BRIDGE_GATES=4 ${SHELL}bridge serve"
     const val BROWSER = PREFIX + "browser status"
     const val SKILL = PREFIX + "skill status"
     internal fun command(arguments: String) = PREFIX + arguments
