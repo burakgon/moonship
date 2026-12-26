@@ -647,6 +647,12 @@ impl Transcript {
             self.goes_on(&uuid, "The usage limit was over, so it went on by itself.", when);
             return;
         }
+        // A hook of the person's held its answer back.
+        if record.flag("isMeta") && words.starts_with("Stop hook feedback:") {
+            self.next(record);
+            self.goes_on(&uuid, "A hook asked it to go on.", when);
+            return;
+        }
         if words.starts_with("<bash-") {
             self.next(record);
             self.bash(&words, &uuid, when);
@@ -1909,6 +1915,8 @@ mod tests {
             wrote("n3", 11, r#""type":"user","isMeta":true,"origin":{"kind":"auto-continuation"},"message":{"role":"user","content":"Your usage limit has reset. Continue."}"#),
             wrote("i1", 12, r#""type":"system","subtype":"informational","level":"warning","content":"Usage limit reached"}"#.trim_end_matches('}')),
             says("a5", 13),
+            wrote("n4", 13, r#""type":"user","isMeta":true,"message":{"role":"user","content":"Stop hook feedback:\n[tests]: They fail."}"#),
+            says("a6", 14),
             wrote("i2", 14, r#""type":"system","subtype":"away_summary","content":"All of it is done. (turn off recaps in /config)""#),
         ];
         let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1933,6 +1941,8 @@ mod tests {
                 "note|The usage limit was over, so it went on by itself.",
                 "turn",
                 "note|Usage limit reached|t-n3",
+                "note|A hook asked it to go on.",
+                "turn",
                 "note|Recap: All of it is done.",
             ]
         );

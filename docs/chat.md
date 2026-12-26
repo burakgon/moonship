@@ -743,9 +743,10 @@ has no `turn`; a message sent into a running turn has it.
             held where the agent tells them (Claude Code). While it compacts, the state's `phase`
             is `compacting`.
             `"of":"why"` (0.48), with no `turn`, before a turn the agent began by itself: what it went on for ("“Run the
-            tests” ended.", "“Look at the parser” sent a message."). `"of":"recap"` (0.48): what the agent said the
-            conversation stands at, as the person came back to it, in its own words behind "Recap: ". Claude Code's own
-            words to the person, on a limit for one, are plain or warning notes in the turn they came in (0.48).
+            tests” ended.", "“Look at the parser” sent a message.", "A hook asked it to go on."). `"of":"recap"` (0.48):
+            what the agent said the conversation stands at, as the person came back to it, in its own words behind
+            "Recap: ". Claude Code's own words to the person, on a limit for one, are plain or warning notes in the turn
+            they came in (0.48).
             `"of":"asleep|waking|asks"`, id `asleep`: how an agent stands that was put to sleep (above).
             `"of":"again"` (0.29), id `again-ITEM`: Codex left the answer it was giving for a message read into
             its turn and gave it anew; the words it left (ITEM the first of them) are `gone`, as they are not in
