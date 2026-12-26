@@ -896,7 +896,9 @@ impl Follow {
         // What waited in an earlier process of the conversation went with it.
         // What is written while it is followed waits in one that is there.
         if whole && !left {
-            self.reader.unread(self.reader.shared.unwrap_or(self.began as f64 / 1000.0));
+            let since = self.reader.shared.unwrap_or(self.began as f64 / 1000.0);
+            self.reader.unread(since);
+            self.reader.outlived(since);
             self.tell();
         }
     }
@@ -982,8 +984,10 @@ impl Driver for Follow {
         let slept = self.watch.slept()?;
         self.grow();
         self.landed(Instant::now());
-        // What it left open has ended, too: it does not sleep in a turn.
+        // What it left open has ended, too: it does not sleep in a turn, and
+        // what went on in the background went with it.
         self.reader.finish("done");
+        self.reader.outlived(f64::INFINITY);
         self.tell();
         self.none_changed(FELL_ASLEEP);
         self.none_shown(FELL_ASLEEP);

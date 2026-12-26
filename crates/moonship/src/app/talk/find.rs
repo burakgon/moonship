@@ -171,7 +171,7 @@ fn words(item: &Item) -> String {
             shown(&markdown::parse(item.str("text"), item.open()), &mut out);
             out
         }
-        "step" => format!("{} {}", item.str("title"), item.str("what")),
+        "step" => format!("{} {} {}", item.str("about"), item.str("title"), item.str("what")),
         "note" => format!("{}\n{}", item.str("text"), item.str("more")),
         "plan" => item.j.arr("steps").iter().filter_map(|s| s.str("text")).collect::<Vec<_>>().join("\n"),
         "ask" => {

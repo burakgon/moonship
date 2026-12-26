@@ -107,8 +107,10 @@ impl Notes {
     /// What a driver set on item `id` for this program alone.
     pub(super) fn told(&mut self, id: &str, [part, tame, ended, here]: [Option<J>; 4]) {
         for (told, all) in [(part, &mut self.part), (tame, &mut self.tame)] {
-            if told == Some(J::Bool(true)) {
-                all.insert(id.to_owned());
+            match told {
+                Some(J::Bool(true)) => drop(all.insert(id.to_owned())),
+                Some(J::Bool(false)) => drop(all.remove(id)),
+                _ => {}
             }
         }
         if let Some(ended) = ended.and_then(|at| at.as_num()).filter(|at| at.is_finite() && *at > 0.0) {

@@ -239,11 +239,12 @@ pub fn works(conv: &Conversation) -> Vec<Work> {
         .iter()
         .filter(|item| item.kind == "step" && item.inside.is_none() && item.str("state") == "doing")
         .filter(|item| item.j.flag("background") || item.str("verb") == "agent")
-        .map(|item| Work {
+        .map(|item| (item, super::feed::called(item)))
+        .map(|(item, (called, told))| Work {
             id: item.id.clone(),
             agent: item.str("verb") == "agent",
-            title: item.str("title").to_owned(),
-            what: item.j.str("short").filter(|s| !s.is_empty()).unwrap_or(item.str("what")).lines().next().unwrap_or_default().to_owned(),
+            title: if told { called.clone() } else { item.str("title").to_owned() },
+            what: if told { String::new() } else { called },
             since: item.j.num("began").filter(|b| *b > 1e12).or_else(|| conv.doing_since.get(&item.id).copied()),
             stop: item.j.flag("stop"),
             asks: open.contains(item.id.as_str()),
@@ -295,7 +296,7 @@ enum Line {
     Pair(&'static str, String),
     Fill(f64),
     Section(String),
-    Running { id: String, what: String, address: Option<String>, stop: bool },
+    Running { id: String, what: String, told: bool, address: Option<String>, stop: bool },
     Pull(String, String),
     File(String, f64, f64),
     More(String),
@@ -484,8 +485,8 @@ impl Talk {
             lines.push(Line::Rule);
             lines.push(Line::Section("Running".into()));
             for item in running {
-                let what = item.j.str("short").filter(|s| !s.is_empty()).unwrap_or(item.str("what")).lines().next().unwrap_or_default().to_owned();
-                lines.push(Line::Running { id: item.id.clone(), what, address: address(item.str("out")), stop: item.j.flag("stop") });
+                let (what, told) = super::feed::called(item);
+                lines.push(Line::Running { id: item.id.clone(), what, told, address: address(item.str("out")), stop: item.j.flag("stop") });
             }
         }
         if let Some((number, url)) = pull(&self.conv) {
@@ -1105,7 +1106,7 @@ impl Talk {
             Line::Section(words) => {
                 p.text(Rect { y: r.y + p.px(4.), ..r }, words, Style::Note, Align::Start, c.tertiary);
             }
-            Line::Running { id, what, address, stop } => {
+            Line::Running { id, what, told, address, stop } => {
                 let mark = Rect { x: r.x, y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
                 p.sized(mark, Icon::Spinner(spin), 14., t.accent());
                 let mut end = r.x + r.width;
@@ -1123,7 +1124,11 @@ impl Talk {
                 }
                 let x = mark.x + p.px(24.);
                 let said = address.as_deref().map_or_else(|| what.clone(), |url| url.trim_start_matches("http://").trim_start_matches("https://").to_owned());
-                let style = if address.is_some() { Style::Note } else { Style::Mono };
+                let style = match (address, told) {
+                    (Some(_), _) => Style::Note,
+                    (None, true) => Style::Entry,
+                    (None, false) => Style::Mono,
+                };
                 p.text(Rect { x, width: end - x - p.px(4.), ..r }, &said, style, Align::Start, if address.is_some() { t.accent() } else { c.label });
             }
             Line::Pull(number, _) => {

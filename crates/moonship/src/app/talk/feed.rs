@@ -32,8 +32,10 @@ pub enum Body {
     /// in the warning tone, of a turn its plan stopped.
     Fold { label: String, open: bool, warn: bool },
     /// A step: what it did, to what, and what it came to; and a Stop of its
-    /// own at its end, where the agent lets it be stopped alone.
-    Step { icon: Icon, ink: Ink, verb: String, what: String, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool },
+    /// own at its end, where the agent lets it be stopped alone. Where the
+    /// agent says what it is for, that is its words (`told`), and what it did
+    /// is for the one who opens or copies it.
+    Step { icon: Icon, ink: Ink, verb: String, told: bool, what: String, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool },
     /// What an opened step shows: lines in a box; a diff's in the colours
     /// of the file at `path`.
     Box { lines: Vec<BoxLine>, more: Option<String>, framed: bool, path: String },
@@ -271,6 +273,18 @@ pub fn copied(item: &Item) -> &str {
     }
 }
 
+/// What the agent says a step is for, in its own words.
+pub fn about(item: &Item) -> Option<&str> {
+    item.j.str("about").map(str::trim).filter(|about| !about.is_empty())
+}
+
+/// What a step is called where there is room for a line alone: what it is
+/// for, else what it does, and whether that is the agent's words.
+pub fn called(item: &Item) -> (String, bool) {
+    let what = || line_of(item).unwrap_or(item.str("what")).lines().next().unwrap_or_default();
+    (about(item).unwrap_or_else(what).to_owned(), about(item).is_some())
+}
+
 /// A command as the line of its step has it, where that is shorter.
 fn line_of(item: &Item) -> Option<&str> {
     item.j.str("short").filter(|line| !line.is_empty())
@@ -310,6 +324,9 @@ pub const RAN_GAP: f64 = 13.;
 /// Between two texts of a folded turn, beyond a paragraph's space: work was
 /// done between them that is out of sight.
 const APART: f64 = 16.;
+
+/// Where a step's words begin, right of its sign.
+pub const TOLD: f64 = 24.;
 
 /// Where the words after a step's verb begin, and where they end at most;
 /// a Stop of its own takes its room at the end.
@@ -1211,7 +1228,7 @@ impl<'a> Builder<'a> {
                 // words at the left as a card, folded to their first lines.
                 if let Some(part) = crate::chat::part_of(&item.j) {
                     let verb = format!("Moonship · {part}");
-                    self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Step { icon: Icon::PullRequest, ink: Ink::Accent, verb, what: String::new(), right: Vec::new(), depth, opens: false, open: false, spins: false, stop: false }, None);
+                    self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Step { icon: Icon::PullRequest, ink: Ink::Accent, verb, told: false, what: String::new(), right: Vec::new(), depth, opens: false, open: false, spins: false, stop: false }, None);
                     let room = width - indent - 22.;
                     let laid = self.laid(item, 1, Lay::Markdown(room));
                     let long = laid.folds(CARD_LONG, CARD_FOLDED);
@@ -1384,7 +1401,7 @@ impl<'a> Builder<'a> {
                     28.,
                     indent,
                     width - indent,
-                    Body::Step { icon: Icon::Thought, ink: Ink::Tertiary, verb, what: String::new(), right, depth, opens: true, open, spins: false, stop: false },
+                    Body::Step { icon: Icon::Thought, ink: Ink::Tertiary, verb, told: false, what: String::new(), right, depth, opens: true, open, spins: false, stop: false },
                     Some(Act::Thought(item.id.clone())),
                 );
                 if open && !item.str("text").trim().is_empty() {
@@ -1557,7 +1574,8 @@ impl<'a> Builder<'a> {
             right.push((found(item.str("out")), Ink::Tertiary));
         }
         let has = |k: &str| !item.str(k).is_empty();
-        let verb_text = item.j.str("title").unwrap_or("Step").to_owned();
+        let about = about(item);
+        let verb_text = about.or(item.j.str("title")).unwrap_or("Step").to_owned();
         // One that goes on by itself may be stopped alone, where the agent
         // says it can be.
         let stop = spins && j.flag("stop");
@@ -1568,7 +1586,7 @@ impl<'a> Builder<'a> {
         let what = line_of(item).unwrap_or(whole).trim_end().lines().next().unwrap_or_default().to_owned();
         let (from, to) = step_room(width - indent, &verb_text, &right, stop);
         let across = || if what.is_ascii() { what.len() as f64 * text::wide(Style::Mono, "0") } else { text::wide(Style::Mono, &what) };
-        let cut = verb == "run" && (what != whole || across() > to - from);
+        let cut = verb == "run" && (about.is_some() || what != whole || across() > to - from);
         let opens = has("diff") || has("out") || has("why") || cut || !kids.is_empty();
         // A new workspace's setup shows what it says while it runs and
         // once it failed, as a Terminal would; a press closes it.
@@ -1581,7 +1599,7 @@ impl<'a> Builder<'a> {
             28.,
             indent,
             width - indent,
-            Body::Step { icon, ink, verb: verb_text, what, right, depth, opens, open, spins, stop },
+            Body::Step { icon, ink, verb: verb_text, told: about.is_some(), what, right, depth, opens, open, spins, stop },
             opens.then(|| Act::Step(item.id.clone())),
         );
         // A command that runs writes as it runs: its last lines are under
@@ -1820,8 +1838,8 @@ pub fn words(row: &Row) -> String {
     match &row.body {
         Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } => of(laid),
         Body::Fold { label, .. } => label.clone(),
-        Body::Step { verb, what, right, .. } => {
-            let mut s = format!("{verb} {what}");
+        Body::Step { verb, told, what, right, .. } => {
+            let mut s = if *told { verb.clone() } else { format!("{verb} {what}") };
             for (r, _) in right {
                 s += " ";
                 s += r;

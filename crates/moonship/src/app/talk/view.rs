@@ -2169,10 +2169,11 @@ fn held_buttons(row: &Row) -> Vec<(Act, &'static str, f64, f64, f64)> {
 /// `feed::FOOT` wide and high.
 fn copy_place(row: &Row) -> Option<(f64, f64)> {
     match &row.body {
-        Body::Step { verb, what, right, stop, .. } if !what.is_empty() => {
+        Body::Step { verb, told, what, right, stop, .. } if !what.is_empty() => {
             let (at, end) = feed::step_room(row.width, verb, right, *stop);
+            let (at, wide) = if *told { (feed::TOLD, text::wide(Style::Entry, verb)) } else { (at, text::wide(Style::Mono, what)) };
             let room = end - at - feed::FOOT;
-            (room >= 0.).then(|| (at + text::wide(Style::Mono, what).min(room) + 1., 0.))
+            (room >= 0.).then(|| (at + wide.min(room) + 1., 0.))
         }
         _ => None,
     }
@@ -2460,7 +2461,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.sized(Rect { x: x + px(width + 7.), width: px(13.), ..r }, icon, 13., c.tertiary);
             }
         }
-        Body::Step { icon, ink, verb, what, right, depth, opens, open, spins, stop } => {
+        Body::Step { icon, ink, verb, told, what, right, depth, opens, open, spins, stop } => {
             let r = Rect { x, y, width: w, height: h };
             if *depth > 0 {
                 p.fill(Rect { x: x - px(12.5), y, width: px(1.5).max(1), height: h }, 0., c.edge);
@@ -2472,10 +2473,15 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.sized(icon_box, *icon, 15., ink.rgb(t));
             }
             let (from, to) = feed::step_room(row.width, verb, right, *stop);
-            p.text(Rect { x: x + px(15. + 9.), width: px(from - 33.) + 2, ..r }, verb, Style::Tab, Align::Start, c.label);
-            if !what.is_empty() {
-                // The button that copies it stands after it.
-                let to = if near.over { to - feed::FOOT } else { to };
+            // The button that copies what it did stands after its words.
+            let end = if near.over && !what.is_empty() { to - feed::FOOT } else { to };
+            if *told {
+                p.text(Rect { x: x + px(feed::TOLD), width: px(end - feed::TOLD).max(0), ..r }, verb, Style::Entry, Align::Start, c.label);
+            } else {
+                p.text(Rect { x: x + px(feed::TOLD), width: px(from - 33.) + 2, ..r }, verb, Style::Tab, Align::Start, c.label);
+            }
+            if !what.is_empty() && !*told {
+                let to = end;
                 p.text(Rect { x: x + px(from), width: px(to - from).max(0), ..r }, what, Style::Mono, Align::Start, if lit { c.label } else { c.secondary });
             }
             let mut rx = x + px(to + 12.);
@@ -2991,7 +2997,7 @@ mod tests {
         let right = vec![("+14".to_owned(), text::Ink::Green), ("−3".to_owned(), text::Ink::Red)];
         let mut copies = [0, 0];
         for width in (110..420).step_by(5).map(f64::from) {
-            let step = row(width, Body::Step { icon: Icon::File, ink: text::Ink::Label, verb: "Edited".into(), what: "src/render.rs".into(), right: right.clone(), depth: 0, opens: true, open: false, spins: false, stop: false });
+            let step = row(width, Body::Step { icon: Icon::File, ink: text::Ink::Label, verb: "Edited".into(), told: false, what: "src/render.rs".into(), right: right.clone(), depth: 0, opens: true, open: false, spins: false, stop: false });
             let end = feed::step_room(width, "Edited", &right, false).1;
             let copy = copy_place(&step);
             assert!(copy.is_none_or(|(left, _)| left + feed::FOOT <= end + 1.), "{width}: {copy:?} before {end}");

@@ -8,6 +8,7 @@ mod asking;
 pub mod cut;
 mod parity;
 mod servers;
+pub(super) mod tools;
 
 pub(super) use parity::context;
 
@@ -132,6 +133,11 @@ pub struct Claude {
     streamed: HashMap<String, Vec<String>>,
     snapshots: HashMap<String, usize>,
     tools: HashMap<String, Tool>,
+    /// The tasks it keeps a list of, the calls about them that wait for their
+    /// result, and the turn whose plan they are.
+    tasked: tools::Tasks,
+    listed: HashMap<String, (String, J)>,
+    turn: String,
     asks: HashMap<String, Ask>,
     /// Each message written, by its uuid: its item, and whether Claude
     /// started it.
@@ -238,6 +244,9 @@ impl Claude {
             streamed: HashMap::new(),
             snapshots: HashMap::new(),
             tools: HashMap::new(),
+            tasked: tools::Tasks::default(),
+            listed: HashMap::new(),
+            turn: String::new(),
             asks: HashMap::new(),
             sent: HashMap::new(),
             models: Vec::new(),
@@ -796,12 +805,18 @@ impl Claude {
                 continue;
             }
             let id = block.str("tool_use_id").unwrap_or_default().to_owned();
-            let Some(tool) = self.tools.remove(&id) else { continue };
             let result = frame.get("tool_use_result").cloned().unwrap_or_default();
+            if let Some((name, input)) = self.listed.remove(&id) {
+                if self.tasked.came(&name, &input, &result) {
+                    self.events.push(Event::Set(self.tasked.plan(&self.turn)));
+                }
+                continue;
+            }
+            let Some(tool) = self.tools.remove(&id) else { continue };
             // Its result came, its work goes on: a sub-agent launched in the
             // background, a command started there or moved there.
             let task = self.tasks.values().find(|t| t.tool == id).is_some_and(|t| t.behind);
-            if result.flag("isAsync") || result.str("status") == Some("async_launched") || result.str("backgroundTaskId").is_some_and(|t| !t.is_empty()) || task {
+            if tools::goes_on(&tool.name, &result).is_some() || task {
                 self.goes_on(tool, &result);
                 continue;
             }
@@ -813,10 +828,8 @@ impl Claude {
     /// A step stays `doing` past its result, through the end of its turn,
     /// with the time it began, until Claude says how it ended.
     fn goes_on(&mut self, tool: Tool, result: &J) {
-        let mut item = tool.item;
         let began = js::now_ms() - tool.began.elapsed().as_millis() as f64;
-        item.set("background", true);
-        item.set("began", began.round());
+        let mut item = tools::on(tool.item, &tool.name, began);
         // Claude stops one task alone, by the id it gave it.
         if self.task_of(&tool.id).is_some() || result.str("backgroundTaskId").is_some_and(|t| !t.is_empty()) {
             item.set("stop", true);
@@ -851,8 +864,7 @@ impl Claude {
                 item.remove("stop");
                 item.set("state", how);
                 item.set("ms", behind.began.elapsed().as_millis() as f64);
-                let (_, _, done, _) = describe(&behind.name, &behind.input, &self.folder);
-                item.set("title", done);
+                item.set("title", tools::done(&item, &behind.name, &behind.input, &self.folder));
                 (item, behind.name, output.map(str::to_owned).or(behind.output), None)
             }
             None => match self.ended.remove(tool) {
@@ -1147,30 +1159,27 @@ impl Claude {
                 self.planned(&id, &input);
                 return;
             }
-            "TodoWrite" => {
-                let steps: Vec<J> = input
-                    .arr("todos")
-                    .iter()
-                    .map(|t| {
-                        let state = match t.str("status") {
-                            Some("completed") => "done",
-                            Some("in_progress") => "doing",
-                            _ => "next",
-                        };
-                        J::obj().with("text", t.str("content").unwrap_or_default()).with("state", state)
-                    })
-                    .collect();
-                let plan = format!("plan-{}", &self.session[..8.min(self.session.len())]);
-                self.events.push(Event::Set(J::obj().with("id", plan).with("kind", "plan").with("steps", J::Arr(steps))));
+            // The list of a sub-agent is its own.
+            _ if tools::Tasks::keeps(&name) => {
+                if name == "TodoWrite" && inside.is_none() {
+                    self.tasked.written(&input);
+                    self.events.push(Event::Set(self.tasked.plan(&self.turn)));
+                } else if inside.is_none() {
+                    self.listed.insert(id, (name, input));
+                }
                 return;
             }
             _ => {}
         }
-        let (verb, doing, _, what) = describe(&name, &input, &self.folder);
-        let mut item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", verb).with("title", doing).with("what", what).with("state", "doing");
+        let mut item = tools::begun(&id, &name, &input, &self.folder);
+        if let Some(of) = tools::task_asked(&name, &input).and_then(|task| self.tasks.get(task)) {
+            let step = self.behind.get(&of.tool).map(|behind| &behind.item).or_else(|| self.ended.get(&of.tool));
+            item.set("what", step.map(tools::called).unwrap_or_default());
+        }
         if let Some(inside) = &inside {
             item.set("in", inside.as_str());
         }
+        let verb = item.str("verb").unwrap_or_default();
         // A sub-agent that is sent elsewhere: to a folder, or to a copy of
         // the project whose place is not told.
         if verb == "agent"
@@ -1432,7 +1441,7 @@ impl Claude {
         self.result = false;
         self.own = false;
         self.ours = vec![uuid.to_owned()];
-        self.events.push(Event::Set(J::obj().with("id", format!("t-{uuid}")).with("kind", "turn").with("began", js::now_ms())));
+        self.turns(format!("t-{uuid}"));
     }
 
     /// Claude begins without a message of ours, while nothing of ours
@@ -1452,7 +1461,14 @@ impl Claude {
         self.own = true;
         self.ours.clear();
         let turn = format!("t-{}", uuid_of(&crate::chat::journal_id()));
-        self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", js::now_ms())));
+        self.turns(turn);
+    }
+
+    /// The turn `id` begins.
+    fn turns(&mut self, id: String) {
+        self.tasked.turns();
+        self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", "turn").with("began", js::now_ms())));
+        self.turn = id;
     }
 
     /// The turn that runs ends: everything in it with it, but for what goes
@@ -2167,8 +2183,7 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
     let how = how.or(no.then_some("refused"));
     let failed = block.flag("is_error");
     item.set("state", how.unwrap_or(if failed { "failed" } else { "done" }));
-    let (_, _, done, _) = describe(name, input, folder);
-    item.set("title", done);
+    item.set("title", tools::done(&item, name, input, folder));
     match name {
         "Bash" => {
             let out = match (result.str("stdout"), result.str("stderr")) {
@@ -2205,6 +2220,15 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
             }
         }
         "Read" if !failed => {}
+        // What it said, in the place of how that was sent.
+        "SendMessage" if !failed => {
+            if let Some(said) = input.str("message").map(str::trim).filter(|said| !said.is_empty()) {
+                item.set("out", said);
+            }
+        }
+        "ToolSearch" | "TaskStop" | "KillShell" | "PushNotification" if !failed => {}
+        // Words to go by, unless a sub-agent was sent with them.
+        "Skill" if !failed && content.starts_with("Launching skill") => item.set(crate::chat::ran::TAME, true),
         // A sub-agent's report alone, never the words Claude wraps it
         // in for itself; none where the report is inside the step.
         "Task" | "Agent" => {
@@ -2232,28 +2256,6 @@ pub(super) fn shown_path(path: &str, folder: &str) -> String {
         Some(rest) if rest.starts_with('/') => format!("~{rest}"),
         _ => path.to_owned(),
     }
-}
-
-pub(super) fn describe(name: &str, input: &J, folder: &str) -> (&'static str, String, String, String) {
-    let rel = |key: &str| shown_path(input.str(key).unwrap_or_default(), folder);
-    let s = |key: &str| input.str(key).unwrap_or_default().to_owned();
-    let (verb, doing, done, what) = match name {
-        "Bash" => ("run", "Running", "Ran", s("command")),
-        "Read" => ("read", "Reading", "Read", rel("file_path")),
-        "Edit" | "MultiEdit" => ("edit", "Editing", "Edited", rel("file_path")),
-        "Write" => ("edit", "Writing", "Wrote", rel("file_path")),
-        "NotebookEdit" => ("edit", "Editing", "Edited", rel("notebook_path")),
-        "Grep" => ("search", "Searching", "Searched", s("pattern")),
-        "Glob" => ("search", "Finding", "Found", s("pattern")),
-        "WebFetch" => ("fetch", "Fetching", "Fetched", s("url")),
-        "WebSearch" => ("fetch", "Searching the web", "Searched the web", s("query")),
-        "Task" | "Agent" => ("agent", "Asking a sub-agent", "Asked a sub-agent", s("description")),
-        _ => match name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
-            Some((server, tool)) => ("tool", "Calling", "Called", format!("{server} · {tool}")),
-            None => ("tool", "Using", "Used", name.to_owned()),
-        },
-    };
-    (verb, doing.to_owned(), done.to_owned(), what)
 }
 
 /// How a task ended, as a step's state, from what Claude says of it; none
@@ -2586,11 +2588,12 @@ pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<
                         Some("tool_use") => {
                             let name = block.str("name").unwrap_or_default();
                             let input = block.get("input").cloned().unwrap_or_default();
-                            if matches!(name, "AskUserQuestion" | "ExitPlanMode" | "TodoWrite") {
+                            if matches!(name, "AskUserQuestion" | "ExitPlanMode") || tools::Tasks::keeps(name) {
                                 continue;
                             }
-                            let (verb, _, done, what) = describe(name, &input, folder);
-                            let step = J::obj().with("id", block.str("id").unwrap_or_default()).with("kind", "step").with("verb", verb).with("title", done).with("what", what).with("state", "stopped");
+                            let step = tools::begun(block.str("id").unwrap_or_default(), name, &input, folder);
+                            let title = tools::done(&step, name, &input, folder);
+                            let step = step.with("title", title).with("state", "stopped");
                             steps.insert(block.str("id").unwrap_or_default().to_owned(), items.len());
                             items.push(step);
                         }

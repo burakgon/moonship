@@ -4,7 +4,7 @@
 //! Claude writes each block of its answer as a record of its own once the
 //! block is whole, a tool's result once it ran, and the end of a turn.
 use super::Event;
-use super::claude::{answered_card, describe, filler, iso_ms, output_of, step_end, told_mode};
+use super::claude::{answered_card, filler, iso_ms, output_of, step_end, told_mode, tools};
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use crate::chat::ran::{ENDED, HERE, PART};
@@ -37,7 +37,8 @@ impl Turn {
 }
 
 /// A step whose result has not come, or whose work goes on in the
-/// background.
+/// background: under the name Claude has for that work, and up to when, where
+/// it has a time (a monitor).
 #[derive(Debug)]
 struct Open {
     item: J,
@@ -46,6 +47,8 @@ struct Open {
     began: f64,
     behind: bool,
     output: Option<String>,
+    task: String,
+    until: Option<f64>,
 }
 
 /// A message a client sent: its words, the files whose paths went with
@@ -70,6 +73,13 @@ pub struct Transcript {
     /// that message comes belongs to it.
     ended: Option<(String, String)>,
     steps: HashMap<String, Open>,
+    /// Sub-agents that ended, by Claude's name for them: a message sets one
+    /// to work again. And what each is called.
+    rested: HashMap<String, (String, Open)>,
+    /// The tasks Claude keeps a list of, and the calls about them that wait
+    /// for their result.
+    tasked: tools::Tasks,
+    listed: HashMap<String, (String, J)>,
     /// What the person typed while Claude worked, told already, until
     /// Claude takes it.
     queued: Vec<Queued>,
@@ -290,7 +300,7 @@ impl Transcript {
             return [&b"user\""[..], b"assistant\"", b"system\"", b"queue-operation\""].iter().any(|kind| rest.starts_with(kind));
         }
         if let Some(at) = find(head, b"\"attachment\":{\"type\":\"") {
-            return [&b"queued_command\""[..], b"plan_mode\""].iter().any(|kind| head[at + 22..].starts_with(kind));
+            return [&b"queued_command\""[..], b"plan_mode\"", b"task_status\""].iter().any(|kind| head[at + 22..].starts_with(kind));
         }
         find(head, b"\"isSidechain\":true").is_none()
     }
@@ -532,6 +542,7 @@ impl Transcript {
     }
 
     fn begin(&mut self, id: String, when: f64) {
+        self.tasked.turns();
         let turn = Turn { id, began: when, access: self.mode.as_deref().and_then(access_of) };
         let item = turn.item();
         self.set(match &self.cwd {
@@ -702,27 +713,23 @@ impl Transcript {
                 return;
             }
             "TodoWrite" => {
-                let steps: Vec<J> = input
-                    .arr("todos")
-                    .iter()
-                    .map(|t| {
-                        let state = match t.str("status") {
-                            Some("completed") => "done",
-                            Some("in_progress") => "doing",
-                            _ => "next",
-                        };
-                        J::obj().with("text", t.str("content").unwrap_or_default()).with("state", state)
-                    })
-                    .collect();
-                self.set(J::obj().with("id", format!("plan-{turn}")).with("kind", "plan").with("steps", J::Arr(steps)).with("turn", turn));
+                self.tasked.written(&input);
+                self.set(self.tasked.plan(turn));
+                return;
+            }
+            _ if tools::Tasks::keeps(&name) => {
+                self.listed.insert(id, (name, input));
                 return;
             }
             _ => {}
         }
-        let (verb, doing, _, what) = describe(&name, &input, &self.folder);
-        let item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", verb).with("title", doing).with("what", what).with("state", "doing").with("turn", turn);
+        let mut item = tools::begun(&id, &name, &input, &self.folder).with("turn", turn);
+        if let Some(task) = tools::task_asked(&name, &input) {
+            let step = self.steps.values().find(|open| open.behind && open.task == task).or_else(|| self.rested.get(task).map(|(_, open)| open));
+            item.set("what", step.map(|open| tools::called(&open.item)).unwrap_or_default());
+        }
         self.set(item.clone());
-        self.steps.insert(id, Open { item, name, input, began: when, behind: false, output: None });
+        self.steps.insert(id, Open { item, name, input, began: when, behind: false, output: None, task: String::new(), until: None });
     }
 
     fn result(&mut self, block: &J, record: &J, when: f64) {
@@ -738,6 +745,14 @@ impl Transcript {
             None => item,
         };
         let words = words.map(in_turn);
+        if let Some((name, input)) = self.listed.remove(&id) {
+            if self.tasked.came(&name, &input, &told)
+                && let Some(turn) = self.turn_id().or_else(|| Some(self.ended.as_ref()?.1.clone()))
+            {
+                self.set(self.tasked.plan(&turn));
+            }
+            return;
+        }
         let Some(open) = self.steps.remove(&id) else {
             let card = J::obj().with("id", format!("asked-{id}")).with("kind", "ask");
             let card = answered_card(card, &told).map(in_turn);
@@ -745,13 +760,27 @@ impl Transcript {
             return;
         };
         let result = if matches!(told, J::Obj(_)) { told.clone() } else { J::obj() };
-        // It goes on in the background: a sub-agent, or a command.
-        let output = result.str("backgroundOutputPath").map(str::to_owned);
-        if result.flag("isAsync") || result.str("status") == Some("async_launched") || result.str("backgroundTaskId").is_some_and(|t| !t.is_empty()) {
-            let item = open.item.with("background", true).with("began", open.began.round());
+        // It goes on in the background: a sub-agent, a command, a monitor.
+        if let Some(task) = tools::goes_on(&open.name, &result) {
+            let item = tools::on(open.item, &open.name, open.began);
             self.set(item.clone());
-            self.steps.insert(id, Open { item, behind: true, output, ..open });
+            let output = result.str("backgroundOutputPath").map(str::to_owned);
+            let until = result.num("timeoutMs").filter(|_| open.name == "Monitor" && !result.flag("persistent")).map(|ms| when + ms);
+            // One that works again had ended, heard or not.
+            if let Some(before) = self.of_task(&task) {
+                self.over(&before, "done", "", when);
+            }
+            self.rested.remove(&task);
+            self.steps.insert(id, Open { item, behind: true, output, task, until, ..open });
             return;
+        }
+        // Claude is told of no end of what it stopped itself.
+        if matches!(open.name.as_str(), "TaskStop" | "KillShell")
+            && !block.flag("is_error")
+            && let Some(task) = tools::task_asked(&open.name, &open.input)
+            && let Some(step) = self.of_task(task)
+        {
+            self.over(&step, "stopped", "", when);
         }
         let how = match record.str("toolCallEnded") {
             Some("stopped_during_run") => Some("stopped"),
@@ -770,20 +799,54 @@ impl Transcript {
         self.events.extend(words.map(Event::Set));
     }
 
-    /// Claude's notice of work in the background that ended.
+    /// The step whose work in the background Claude calls `task`.
+    fn of_task(&self, task: &str) -> Option<String> {
+        self.steps.iter().find(|(_, open)| open.behind && !task.is_empty() && open.task == task).map(|(id, _)| id.clone())
+    }
+
+    /// Claude's notice of work in the background: that it ended, or that a
+    /// sub-agent works again. It is told as it comes, while Claude works too,
+    /// and once more as Claude reads it.
     fn notice(&mut self, words: &str, when: f64) {
-        let Some(open) = tag(words, "tool-use-id").and_then(|id| self.steps.remove(id)) else { return };
+        // A monitor says each thing it saw, and at last that its time is over.
+        let timed: Vec<String> = self.steps.iter().filter(|(_, open)| open.until.is_some_and(|until| when >= until - 1000.0)).map(|(id, _)| id.clone()).collect();
+        for id in timed {
+            self.over(&id, "done", "", when);
+        }
+        let task = tag(words, "task-id").unwrap_or_default();
         let how = match tag(words, "status") {
+            Some("completed") => "done",
             Some("failed") => "failed",
             Some("killed" | "stopped") => "stopped",
-            _ => "done",
+            Some(_) => return,
+            // Another sub-agent wrote to it.
+            None => {
+                if tag(words, "event").is_none()
+                    && let Some((id, open)) = self.rested.remove(task)
+                {
+                    let mut item = open.item.with("state", "doing").with("title", "Asking a sub-agent").with("background", true).with("began", when.round());
+                    item.remove("ms");
+                    self.set(item.clone());
+                    self.steps.insert(id, Open { item, began: when, ..open });
+                }
+                return;
+            }
         };
-        let mut item = open.item.with("state", how).with("ms", (when - open.began).max(0.0));
-        let (_, _, done, _) = describe(&open.name, &open.input, &self.folder);
-        item.set("title", done);
+        let step = tag(words, "tool-use-id").filter(|id| self.steps.get(*id).is_some_and(|open| open.behind)).map(str::to_owned);
+        if let Some(step) = step.or_else(|| self.of_task(task)) {
+            self.over(&step, how, words, when);
+        }
+    }
+
+    /// The work of step `id` in the background ended, as `how`: what Claude's
+    /// notice says of it is `words`.
+    fn over(&mut self, id: &str, how: &'static str, words: &str, when: f64) {
+        let Some(open) = self.steps.remove(id) else { return };
+        let mut item = open.item.clone().with("state", how).with("ms", (when - open.began).max(0.0));
+        item.set("title", tools::done(&item, &open.name, &open.input, &self.folder));
         if !self.lean {
             match open.name.as_str() {
-                "Agent" | "Task" => {
+                "Agent" | "Task" | "SendMessage" | "Skill" => {
                     if let Some(report) = tag(words, "result").map(str::trim).filter(|r| !r.is_empty()) {
                         item.set("out", report);
                     }
@@ -809,7 +872,20 @@ impl Transcript {
         {
             item.set("exit", exit);
         }
-        self.set(item.with(ENDED, when));
+        self.set(item.clone().with(ENDED, when));
+        if item.str("verb") == Some("agent") && !open.task.is_empty() {
+            self.rested.insert(open.task.clone(), (id.to_owned(), Open { item, ..open }));
+        }
+    }
+
+    /// What went on in the background as the process that ran it ended ended
+    /// with that: all that began before `began`.
+    pub fn outlived(&mut self, began: f64) {
+        let gone: Vec<(String, f64)> = self.steps.iter().filter(|(_, open)| open.behind && open.began < began).map(|(id, open)| (id.clone(), open.began)).collect();
+        for (id, since) in gone {
+            // When, nobody knows: no sooner than it began.
+            self.over(&id, "stopped", "", self.last.min(began).max(since));
+        }
     }
 
     fn system(&mut self, record: &J, when: f64) {
@@ -867,6 +943,7 @@ impl Transcript {
     fn queue(&mut self, record: &J, when: f64) {
         let words = unpaste(record.str("content").unwrap_or_default());
         match record.str("operation") {
+            Some("enqueue") if words.starts_with("<task-notification>") => self.notice(&words, when),
             Some("enqueue") if !words.starts_with('<') && !words.trim().is_empty() => {
                 let name = format!("q-{}-{}", when as u64, self.queued.len());
                 if let Some(item) = self.claim(&words, &name, true) {
@@ -927,10 +1004,29 @@ impl Transcript {
             self.plan = attachment.str("planFilePath").map(std::path::PathBuf::from);
             return;
         }
+        // What still went on as the conversation was compacted.
+        if attachment.str("type") == Some("task_status") {
+            let how = match attachment.str("status") {
+                Some("completed") => "done",
+                Some("failed") => "failed",
+                Some("killed" | "stopped") => "stopped",
+                _ => return,
+            };
+            if let Some(step) = attachment.str("taskId").and_then(|task| self.of_task(task)) {
+                self.over(&step, how, "", self.last);
+            }
+            return;
+        }
+        // A notice was told as it came, but for one of a Claude Code that
+        // writes down only what it reads.
+        let words = words_of(attachment.get("prompt"));
+        if words.starts_with("<task-notification>") && tag(&words, "status").is_some() {
+            return self.notice(&words, self.last);
+        }
         if attachment.str("type") != Some("queued_command") || attachment.get("origin").and_then(|o| o.str("kind")).is_some_and(|k| k != "human") {
             return;
         }
-        let words = unpaste(&words_of(attachment.get("prompt")));
+        let words = unpaste(&words);
         let uuid = attachment.str("source_uuid").or_else(|| record.str("uuid")).unwrap_or_default();
         let (prompt, paths) = (attachment.get("prompt"), attachment.arr("inlinedImagePaths"));
         if let Some(at) = self.absorbed.iter().position(|absorbed| absorbed.words == words) {
@@ -1007,6 +1103,7 @@ pub fn items(reader: &mut Transcript, book: Option<&Book>, lines: impl Iterator<
     }
     // Whoever reads it whole goes on with it in a process of its own.
     reader.unread(f64::INFINITY);
+    reader.outlived(f64::INFINITY);
     reader.finish("unknown");
     ended.take(reader.take());
     ended.items()
@@ -1582,5 +1679,121 @@ mod tests {
         assert!(own.contains(r#""end":"done""#), "{own}");
         assert!(text.iter().any(|t| t.contains(r#""text":"Two files.","turn":"t-n1""#)), "{text:#?}");
         assert!(!text.iter().any(|t| t.contains("task-notification")), "{text:#?}");
+    }
+
+    /// Records as Claude Code writes them while it works: what it calls, what
+    /// came of that, and a notice as it comes in, `at` so many seconds.
+    fn at(at: u32) -> String {
+        format!("2026-12-16T23:{:02}:{:02}.000Z", 10 + at / 60, at % 60)
+    }
+
+    fn calls(id: &str, when: u32, name: &str, input: &str) -> String {
+        format!(r#"{{"type":"assistant","uuid":"a-{id}","timestamp":"{}","message":{{"id":"m-{id}","content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}],"stop_reason":"tool_use"}}}}"#, at(when))
+    }
+
+    fn came(id: &str, when: u32, result: &str) -> String {
+        format!(r#"{{"type":"user","uuid":"r-{id}","timestamp":"{}","message":{{"role":"user","content":[{{"tool_use_id":"{id}","type":"tool_result","content":"Told."}}]}},"toolUseResult":{result}}}"#, at(when))
+    }
+
+    fn hears(when: u32, notice: &str) -> String {
+        format!(r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"{}","content":"<task-notification>\\n{notice}\\n</task-notification>"}}"#, at(when))
+    }
+
+    const ASKS: &str = r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:10:00.000Z","message":{"role":"user","content":"Go"}}"#;
+
+    /// Each step as `id verb title "what" state seconds`.
+    fn steps(items: &[J]) -> Vec<String> {
+        let seconds = |item: &J| item.num("ms").map_or("-".to_owned(), |ms| format!("{}", ms / 1000.0));
+        items.iter().filter(|item| item.str("kind") == Some("step")).map(|item| [item.str("id").unwrap(), item.str("title").unwrap(), item.str("about").or_else(|| item.str("what")).unwrap(), item.str("state").unwrap(), &seconds(item)].join("|")).collect()
+    }
+
+    /// The steps as the lines leave them, with nobody to say more.
+    fn standing(lines: &[String]) -> Vec<String> {
+        let mut reader = Transcript::new("/tmp/orbit");
+        let mut ended = Ended::default();
+        for line in lines {
+            reader.line(line.as_bytes());
+        }
+        ended.take(reader.take());
+        steps(&ended.items())
+    }
+
+    #[test]
+    fn work_in_the_background_ends_as_claude_hears_of_it_while_it_works() {
+        let begun = [
+            ASKS.to_owned(),
+            calls("t1", 1, "Bash", r#"{"command":"make","description":"Build the\n  whole thing","run_in_background":true}"#),
+            came("t1", 2, r#"{"stdout":"","backgroundTaskId":"b1"}"#),
+            calls("t2", 3, "Bash", r#"{"command":"make watch"}"#),
+            came("t2", 4, r#"{"stdout":"","backgroundTaskId":"b2"}"#),
+        ];
+        let then = |lines: &[String]| standing(&[&begun[..], lines].concat());
+        assert_eq!(then(&[]), ["t1|Running|Build the whole thing|doing|-", "t2|Running|make watch|doing|-"]);
+        // While it works it reads the notice later, and both are written down.
+        let notice = "<task-id>b1</task-id>\\n<tool-use-id>t1</tool-use-id>\\n<status>failed</status>\\n<summary>Background command failed with exit code 3</summary>";
+        let taken = format!(r#"{{"parentUuid":"r-t2","isSidechain":false,"attachment":{{"type":"queued_command","prompt":"<task-notification>\\n{notice}\\n</task-notification>","origin":{{"kind":"task-notification"}}}},"type":"attachment","uuid":"n1","timestamp":"{}"}}"#, at(30));
+        assert_eq!(then(&[hears(21, notice), taken.clone()]), ["t1|Ran|Build the whole thing|failed|20", "t2|Running|make watch|doing|-"]);
+        // One that writes down only what it reads.
+        assert_eq!(then(&[calls("t3", 30, "Read", r#"{"file_path":"/tmp/orbit/a.rs"}"#), taken])[0], "t1|Ran|Build the whole thing|failed|29");
+        // Of one it stopped itself Claude hears nothing more, and the notice
+        // of a sub-agent's own command is none of these.
+        let other = hears(8, "<task-id>b9</task-id>\\n<tool-use-id>elsewhere</tool-use-id>\\n<status>completed</status>");
+        assert_eq!(then(&[other, calls("t3", 10, "TaskStop", r#"{"task_id":"b2"}"#), came("t3", 11, r#"{"message":"Successfully stopped task: b2 (make watch)","task_id":"b2"}"#)]), ["t1|Running|Build the whole thing|doing|-", "t2|Ran|make watch|stopped|8", "t3|Stopped a task|make watch|done|1"]);
+        // It is told again as the conversation is compacted.
+        assert_eq!(then(&[r#"{"parentUuid":"r-t2","isSidechain":false,"attachment":{"type":"task_status","taskId":"b2","status":"completed","taskType":"local_bash"},"type":"attachment","uuid":"n1","timestamp":"2026-12-16T23:10:13.000Z"}"#.to_owned()])[1], "t2|Ran|make watch|done|10");
+        // What a process ran went with it.
+        let mut reader = Transcript::new("/tmp/orbit");
+        begun.iter().for_each(|line| reader.line(line.as_bytes()));
+        reader.take();
+        reader.outlived(iso_ms(&at(3)).unwrap());
+        let mut ended = Ended::default();
+        ended.take(reader.take());
+        assert_eq!(steps(&ended.items()), ["t1|Ran|Build the whole thing|stopped|2"]);
+        assert_eq!(steps(&read(&begun.iter().map(String::as_str).collect::<Vec<_>>())), ["t1|Ran|Build the whole thing|stopped|3", "t2|Ran|make watch|stopped|1"]);
+    }
+
+    #[test]
+    fn a_monitor_goes_on_until_its_time_is_over() {
+        let begun = [ASKS.to_owned(), calls("t1", 1, "Monitor", r#"{"command":"tail -f log","description":"what the log says","timeout_ms":60000}"#), came("t1", 2, r#"{"taskId":"w1","timeoutMs":60000,"persistent":false}"#)];
+        let saw = |when: u32, words: &str| hears(when, &format!("<task-id>w1</task-id>\\n<summary>Monitor event: \\\"what the log says\\\"</summary>\\n<event>{words}</event>"));
+        assert_eq!(standing(&[&begun[..], &[saw(20, "signed in")]].concat()), ["t1|Watching|what the log says|doing|-"]);
+        assert_eq!(standing(&[&begun[..], &[saw(20, "signed in"), saw(62, "[Monitor expired after 1m with 1 event delivered.]")]].concat()), ["t1|Watched|what the log says|done|61"]);
+    }
+
+    #[test]
+    fn a_sub_agent_that_is_told_more_works_again_whoever_told_it() {
+        let ended = |when: u32, by: &str, report: &str| hears(when, &format!("<task-id>helper</task-id>\\n<tool-use-id>{by}</tool-use-id>\\n<status>completed</status>\\n<summary>Agent finished</summary>\\n<result>{report}</result>"));
+        let mut lines = vec![ASKS.to_owned(), calls("t1", 1, "Agent", r#"{"description":"Rooms","prompt":"Look"}"#), came("t1", 2, r#"{"isAsync":true,"status":"async_launched","agentId":"helper"}"#)];
+        // Told something while it works: a message, and no more.
+        lines.extend([calls("t2", 5, "SendMessage", r#"{"to":"helper","summary":"Facts about the zone","message":"There is one."}"#), came("t2", 6, r#"{"success":true,"message":"Message queued for delivery"}"#)]);
+        assert_eq!(standing(&lines), ["t1|Asking a sub-agent|Rooms|doing|-", "t2|Sent a message|Facts about the zone|done|1"]);
+        lines.push(ended(11, "t1", "Two rooms."));
+        // As it had stopped: what it does from here on is asked by this one.
+        lines.extend([calls("t3", 20, "SendMessage", r#"{"to":"helper","summary":"Build them","message":"Now build."}"#), came("t3", 21, r#"{"success":true,"message":"Resuming agent helper","resumedAgentId":"helper"}"#)]);
+        assert_eq!(standing(&lines), ["t1|Asked a sub-agent|Rooms|done|10", "t2|Sent a message|Facts about the zone|done|1", "t3|Asking a sub-agent|Build them|doing|-"]);
+        lines.push(ended(50, "t3", "Built."));
+        assert_eq!(standing(&lines)[2], "t3|Asked a sub-agent|Build them|done|30");
+        // Another sub-agent wrote to it, and that one's call is not here.
+        lines.push(hears(60, "<task-id>helper</task-id>\\n<summary>Agent \\\"Rooms\\\" is working again: another agent sent it a message after it had stopped</summary>\\n<note>Nothing is needed from you.</note>"));
+        assert_eq!(standing(&lines)[2], "t3|Asking a sub-agent|Build them|doing|-");
+        lines.push(ended(75, "elsewhere", "Mended."));
+        let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(steps(&items)[2], "t3|Asked a sub-agent|Build them|done|15");
+        assert_eq!(items.iter().filter_map(|item| item.str("out")).collect::<Vec<_>>(), ["Two rooms.", "There is one.", "Mended."]);
+    }
+
+    #[test]
+    fn the_tasks_claude_keeps_a_list_of_are_the_plan_of_each_turn() {
+        let task = |id: &str, when: u32, name: &str| [calls(id, when, "TaskCreate", &format!(r#"{{"subject":"{name}","description":"…"}}"#)), came(id, when, &format!(r#"{{"task":{{"id":"{id}","subject":"{name}"}}}}"#))];
+        let turn = |id: &str, when: u32, input: &str| [calls(id, when, "TaskUpdate", input), came(id, when, r#"{"success":true}"#)];
+        let mut lines = vec![ASKS.to_owned()];
+        lines.extend([task("1", 1, "Read"), task("2", 2, "Build"), task("3", 3, "Tell")].concat());
+        lines.extend([turn("4", 4, r#"{"taskId":"1","status":"completed"}"#), turn("5", 5, r#"{"taskId":"2","status":"in_progress","subject":"Build it"}"#), turn("6", 6, r#"{"taskId":"3","status":"deleted"}"#)].concat());
+        lines.push(r#"{"type":"user","uuid":"u2","timestamp":"2026-12-16T23:11:00.000Z","message":{"role":"user","content":"Go on"}}"#.into());
+        lines.extend(turn("7", 70, r#"{"taskId":"2","status":"completed"}"#));
+        let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(steps(&items), Vec::<String>::new());
+        let plans: Vec<String> = items.iter().filter(|item| item.str("kind") == Some("plan")).map(|plan| format!("{} {}", plan.str("turn").unwrap(), plan.arr("steps").iter().map(|step| format!("{} {}", step.str("text").unwrap(), step.str("state").unwrap())).collect::<Vec<_>>().join(", "))).collect();
+        assert_eq!(plans, ["t-u1 Read done, Build it doing", "t-u2 Build it done"]);
     }
 }
