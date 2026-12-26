@@ -354,7 +354,9 @@ pub struct Finder {
     places: Vec<Entry>,
     commands: Vec<Entry>,
     names: Option<Names>,
-    servers: Option<Servers>,
+    /// What listens on each connected computer, the one in front first:
+    /// none before they are looked for.
+    servers: Vec<Servers>,
     /// Those of the computer in front, once asked for, where it has them;
     /// the rows of the project in front first.
     conversations: Option<Conversations>,
@@ -581,7 +583,7 @@ impl Finder {
             places: listed.places,
             commands: listed.commands,
             names: None,
-            servers: None,
+            servers: Vec::new(),
             conversations: None,
             talks: vec![],
             talks_here: 0,
@@ -648,7 +650,9 @@ impl Finder {
         }
         if !away {
             let near = self.near();
-            self.servers.take_if(|servers| servers.failed());
+            if self.servers.first().is_some_and(Servers::failed) {
+                self.servers.clear();
+            }
             self.conversations.take_if(|talks| talks.error.is_some());
             self.files_asked = self.names.as_ref().is_some_and(|names| names.failed.is_none());
             self.said.clear();
@@ -660,7 +664,7 @@ impl Finder {
 
     /// Whether something that the tab shown lists has not come yet.
     fn waits(&self) -> bool {
-        let servers = self.servers.as_ref().is_some_and(Servers::waits);
+        let servers = self.servers.iter().any(Servers::waits);
         let talks = self.conversations.as_ref().is_some_and(Conversations::waits) || self.saying_waits();
         match self.scope {
             Scope::Commands => false,
@@ -741,8 +745,8 @@ impl Finder {
         self.names = Some(names);
     }
 
-    pub fn with_servers(mut self, servers: Servers) -> Self {
-        self.servers = Some(servers);
+    pub fn with_servers(mut self, servers: Vec<Servers>) -> Self {
+        self.servers = servers;
         self.find();
         self
     }
@@ -939,14 +943,17 @@ impl Finder {
         let typed = self.typed();
         let port = typed.trim_start_matches("localhost").trim_start_matches(':');
         let asked = typed.len() >= 5 && "localhost".starts_with(typed) || typed != port && !typed.is_empty() || port.len() >= 4 && port.bytes().all(|b| b.is_ascii_digit());
-        self.servers.is_none() && (self.scope == Scope::Servers || self.scope == Scope::Everything && asked)
+        self.servers.is_empty() && (self.scope == Scope::Servers || self.scope == Scope::Everything && asked)
     }
 
     /// Takes what came in: every answer that did, as one wake can tell of
     /// several. Whether other rows are found by it, or it says otherwise.
     pub fn wake(&mut self, view: View, recent: &Recent) -> bool {
         let near = self.near();
-        let mut came = self.servers.as_mut().is_some_and(Servers::poll);
+        let mut came = false;
+        for servers in &mut self.servers {
+            came |= servers.poll();
+        }
         if self.conversations.as_mut().is_some_and(Conversations::poll) {
             self.take_talks();
             came = true;
@@ -1053,12 +1060,12 @@ impl Finder {
                 (Some(Only::Conversations), _) => (0..self.talks.len()).filter(|&at| !only_here || at < self.talks_here).map(Row::Conversation).collect(),
                 (Some(Only::Kinds), _) => (0..KINDS.len()).map(Row::Kind).collect(),
                 (None, Scope::Commands) => self.command_rows(),
-                (None, Scope::Servers) => self.servers.iter().flat_map(|servers| servers.matches("")).map(Row::Server).collect(),
+                (None, Scope::Servers) => self.server_rows(""),
                 (None, _) => self.places.iter().enumerate().filter(|(_, place)| !place.tab).map(|(at, _)| Row::Place(at)).collect(),
             };
             return;
         }
-        let servers: Vec<_> = self.servers.iter().flat_map(|servers| servers.matches(&typed)).map(Row::Server).collect();
+        let servers = self.server_rows(&typed);
         let ranked = |entries: &[Entry]| {
             let mut found: Vec<_> = entries.iter().enumerate().filter_map(|(at, entry)| Some((entry.grade(&words)?, at))).collect();
             found.sort_by_key(|&(grade, _)| grade);
@@ -1277,9 +1284,39 @@ impl Finder {
         Some((goal, ""))
     }
 
+    /// The servers that match, those of the computer in front first, each by
+    /// its place among all of them.
+    fn server_rows(&self, typed: &str) -> Vec<Row> {
+        let mut first = 0;
+        let mut rows = Vec::new();
+        for servers in &self.servers {
+            rows.extend(servers.matches(typed).into_iter().map(|at| Row::Server(first + at)));
+            first += servers.count();
+        }
+        rows
+    }
+
+    /// The server at a place among all of them, with those of its computer.
+    fn server_at(&self, mut at: usize) -> Option<(&Servers, &crate::bridge::preview::Server)> {
+        for servers in &self.servers {
+            match servers.row(at) {
+                Some(server) => return Some((servers, server)),
+                None => at -= servers.count(),
+            }
+        }
+        None
+    }
+
+    /// What is said where no server is found: why the computer in front could
+    /// not tell its own, that there is none, or that none matches.
+    fn no_servers(&self) -> &'static str {
+        let front = self.servers.first();
+        if self.servers.iter().any(|servers| servers.count() > 0) { "No matching servers" } else { front.map_or(LOOKING, Servers::empty) }
+    }
+
     fn server(&self, at: usize) -> Option<Goal> {
-        let servers = self.servers.as_ref()?;
-        Some(Goal::Server(servers.route.clone(), *servers.row(at)?))
+        let (servers, server) = self.server_at(at)?;
+        Some(Goal::Server(servers.route.clone(), *server))
     }
 
     pub fn select_all(&mut self) {
@@ -1320,10 +1357,10 @@ impl Finder {
                 Item { face: Face::Tile(sign.into(), 0), name: name.into(), aside: aside.into(), end: "".into(), ink: None, state: None }
             }
             Row::Server(at) => {
-                let servers = self.servers.as_ref().and_then(|servers| Some((servers.row(at)?, servers.route.name())));
-                let (name, aside, end) = servers.map_or_else(Default::default, |(server, computer)| {
+                let (name, aside, end) = self.server_at(at).map_or_else(Default::default, |(servers, server)| {
+                    let computer = servers.route.name();
                     let end = if computer == "local" { String::new() } else { computer.to_owned() };
-                    let of = self.servers.as_ref().and_then(|servers| servers.workspace(server));
+                    let of = servers.workspace(server);
                     (format!("localhost:{}", server.port), of.map_or_else(|| server.runtime.to_owned(), |of| format!("{of} · {}", server.runtime)), end)
                 });
                 Item { face: Face::Icon(Icon::Server), name: name.into(), aside: aside.into(), end: end.into(), ink: None, state: None }
@@ -1353,8 +1390,9 @@ impl Finder {
         let nothing = self.typed().is_empty();
         Cow::Borrowed(match self.scope {
             Scope::Commands => "Nothing found",
-            Scope::Servers => match &self.servers {
-                Some(servers) => servers.empty(),
+            Scope::Servers => match self.servers.first() {
+                Some(_) if self.waits() => LOOKING,
+                Some(_) => self.no_servers(),
                 None if self.away => AWAY,
                 None => LOOKING,
             },
@@ -1377,7 +1415,7 @@ impl Finder {
                     LOOKING
                 } else if self.typed().starts_with(':') {
                     // A port typed asks for servers alone.
-                    self.servers.as_ref().map_or(if self.away { AWAY } else { "Nothing found" }, Servers::empty)
+                    if self.servers.is_empty() { if self.away { AWAY } else { "Nothing found" } } else { self.no_servers() }
                 } else if self.away {
                     "Nothing found while this computer is not connected"
                 } else {
@@ -2035,7 +2073,7 @@ mod tests {
             ],
             commands: commands(false, &[]),
             names: None,
-            servers: None,
+            servers: Vec::new(),
             conversations: None,
             talks: vec![],
             talks_here: 0,
@@ -2729,7 +2767,7 @@ mod tests {
         finder.find();
         assert_eq!(finder.note(), "This computer is not connected");
         // Back again: what it could not tell is asked for again.
-        finder.servers = Some(Servers::new(Connection::default(), Some("This computer is not connected"), || {}));
+        finder.servers = vec![Servers::new(Connection::default(), Some("This computer is not connected"), || {})];
         finder.files_asked = true;
         assert!(!finder.wants_servers() && !finder.wants_files());
         assert!(finder.set_away(false));

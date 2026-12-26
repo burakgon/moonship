@@ -188,9 +188,10 @@ browser](browser.md#the-browser-of-another-computer), in this window and by that
 same address, and with **⇧** held too in your default browser. An agent there
 that opens a page opens it in this window as well.
 
-To choose from all its servers, type `localhost` in Search or choose **View →
-Open Development Server…**. Right-click one to copy its address, to use HTTPS
-or to stop forwarding. The other computer needs `lsof` for this list.
+To choose from the servers of every connected computer, type `localhost` in
+Search or choose **View → Open Development Server…**. Right-click one to copy
+its address, to use HTTPS or to stop forwarding. The other computer needs
+`lsof` for this list.
 
 Your default browser, and any other program here, reaches such a server through
 a port of this computer. It listens on 127.0.0.1, so other programs here can use it

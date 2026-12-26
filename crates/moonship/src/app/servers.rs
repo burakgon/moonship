@@ -129,6 +129,11 @@ impl Servers {
             .collect()
     }
 
+    /// How many there are, whatever is typed.
+    pub fn count(&self) -> usize {
+        self.rows.len()
+    }
+
     pub fn row(&self, at: usize) -> Option<&Server> {
         self.rows.get(at)
     }
@@ -137,17 +142,9 @@ impl Servers {
         if let Some(error) = self.error {
             error
         } else if self.pending.is_some() {
-            if self.route.remote() {
-                "Reading remote servers…"
-            } else {
-                "Reading local servers…"
-            }
+            "Looking for servers…"
         } else if self.rows.is_empty() {
-            if self.route.remote() {
-                "No remote dev servers"
-            } else {
-                "No local dev servers"
-            }
+            "No dev servers"
         } else {
             "No matching servers"
         }

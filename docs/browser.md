@@ -249,8 +249,9 @@ Terminal.
 ## Development servers
 
 **View ▸ Open Development Server…**, **Servers** in Search, or a press on “3
-servers” in the bar at the bottom lists the development servers of the
-computer in front, by port, workspace and tool. Return opens one in Moonship,
+servers” in the bar at the bottom lists the development servers of every
+connected computer, by port, workspace and tool, those of the computer in front
+first; the bar counts these alone. Return opens one in Moonship,
 beside your Terminal when there is room. **→**, or a right click, offers your
 default browser, **Copy Address** and **Use HTTPS**. A server of another
 computer opens in that computer's browser, by its own address there. Your

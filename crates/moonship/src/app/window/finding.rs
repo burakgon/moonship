@@ -205,7 +205,7 @@ impl Viewer {
             view.request_frame();
         }
         if self.finding.as_ref().is_some_and(Finder::wants_servers) {
-            let servers = self.read_servers(view);
+            let servers = self.read_every_server(view);
             self.finding = self.finding.take().map(|finder| finder.with_servers(servers));
         }
         self.ask_for_conversations(view);

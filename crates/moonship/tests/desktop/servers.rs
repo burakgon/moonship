@@ -95,7 +95,7 @@ fn at_studio(pair: &Pair, line: &str) -> App {
     app
 }
 
-/// Looks for the server among those of the computer in front.
+/// Looks for the server among those of every connected computer.
 #[track_caller]
 fn find(app: &mut App, port: u16) {
     app.ask("command 63");
@@ -230,6 +230,34 @@ fn a_link_to_a_server_of_another_computer_opens_though_its_terminal_went_on() {
     });
     app.at_once(&[format!("click {} {} 0 command", x + 28, y + 8), super::along::then_round_trip(&super::along::workspace(&pair.there, "Atlas"))]);
     until(|| app.ask("links").trim().starts_with("ok http://127.0.0.1:"));
+}
+
+/// With this computer in front, too: its row says which one it is of, and it
+/// opens through a port of this one; or, where Moonship has a browser, beside
+/// what runs on its own computer, which comes in front.
+#[test]
+fn a_server_of_another_computer_is_found_and_opened_with_this_one_in_front() {
+    let pair = Pair::new();
+    let server = Server::on(0, &pair);
+    let mut app = at_studio(&pair, "ready");
+    app.back_to("local.Orbit");
+    see(&mut app, "active-computer local ");
+    find(&mut app, server.port);
+    assert!(app.picks()[0].ends_with("studio"), "{:?}", app.picks());
+    for _ in 0..3 {
+        send_key(&mut app, 0x35, 0);
+    }
+    until(|| !app.scene().contains("\nsearch "));
+    assert_ne!(open(&mut app, server.port), server.port);
+    assert!(app.scene().contains("active-computer local "), "{}", app.scene());
+    if !can_look() {
+        return;
+    }
+    app.ask("page on");
+    find(&mut app, server.port);
+    send_key(&mut app, 0x24, 0);
+    see(&mut app, "active-computer studio ");
+    until(|| app.ask("page done").contains(&format!("open-in @studio 1 http://127.0.0.1:{}/", server.port)));
 }
 
 /// A server of another computer opens in that one's browser, in Moonship

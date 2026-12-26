@@ -94,6 +94,15 @@ impl Viewer {
         Servers::new(self.connection.clone(), unavailable, move || waker.wake()).among(tens)
     }
 
+    /// The same of every connected computer, the one in front first.
+    pub(super) fn read_every_server(&self, view: View) -> Vec<Servers> {
+        let others = self.fleet.every_bar().filter(|(.., answers)| *answers).map(|(_, route, bar, _)| {
+            let waker = view.waker();
+            Servers::new(route.clone(), None, move || waker.wake()).among(bar.projects.tens())
+        });
+        std::iter::once(self.read_servers(view)).chain(others).collect()
+    }
+
     /// The port of the development server an address is of: in the browser of
     /// this computer, `here`, the one that a server of another has there, not
     /// its forward's.
@@ -231,6 +240,18 @@ impl Viewer {
         if preview.route.stale() {
             return Err("This computer is not connected.");
         }
+        // A page of another computer's server opens where that one's pages do:
+        // it comes in front first.
+        let elsewhere = how == Open::Moonship && !self.connection.same(&preview.route);
+        let preview = &if elsewhere {
+            self.leave_front(view);
+            if !self.go_to(view, preview.route.name()) {
+                return Err("This computer is not connected.");
+            }
+            Preview { local: self.local_preview(), ..preview.clone() }
+        } else {
+            preview.clone()
+        };
         // Its own computer's browser reaches it as it is.
         let there = how == Open::Moonship && preview.local.as_ref().is_some_and(|local| local.route.same(&preview.route));
         let mut url = if preview.route.remote() && !there {
