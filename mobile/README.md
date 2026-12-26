@@ -325,19 +325,43 @@ Press the address to write another, or a port of the computer. Meanwhile
 the list shows the pages that are open and the servers that run on the
 computer. Another path on the same server goes on in the page in front;
 any other address opens in a page of its own, beside those already open.
-Swipe a page to close it. Before a tunnel opens to a server, Moonship
-asks.
+Swipe a page to close it.
+
+**The browser goes out from the computer.** `localhost:3000` is the server
+that runs there, and a page that only its network or its VPN reaches opens
+on the phone too. Under the address stands which computer it goes through.
+You sign in to a site once: that is kept on the phone, for each computer by
+itself. **Clear Browser Data…** on the computer's page signs you out of all
+of them, and they go as you remove the computer. While the computer is away
+its pages stay, and one that did not load comes by itself once it is back.
 
 **…** holds Reload, Find in Page and Desktop Site, then Share… and
-**Mark Up and Send to Agent**, then Close Page. When a page did not load
-or its tunnel ended, one line over the address says so, with the way back.
-What a page asks by its own script comes as the system's question, under
-the name of the page's host.
+**Mark Up and Send to Agent**, then Close Page. When a page did not load,
+one line over the address says why, with the way back. What a page asks by
+its own script comes as the system's question, under the name of the page's
+host.
 
 <a id="find-computers-and-servers"></a>The browser lists the development
-servers running on the computer; opening one brings it to the phone
-through a tunnel, and **Close Tunnel**, under a swipe of its row, ends
-that and closes its pages.
+servers running on the computer: press one to see it. **Close**, under a
+swipe of its row, closes its pages.
+
+### Links
+
+A link in a chat or a Terminal to a page of the computer itself, such as
+`localhost:3000`, opens at once in that browser. For every other link you
+are asked where:
+
+- **Open on This Phone** opens it as your phone opens any link: in the app
+  it belongs to, or in your own browser, where you are signed in.
+- **Open via** the computer opens it in the computer's browser, here on the
+  phone.
+
+A sign-in that ends at a program on the computer, as Codex’s or an MCP
+server’s does, arrives there by itself either way.
+
+A Mac that you connected by its code needs Moonship 0.46 for this. Whether
+phones may open web pages through it is a switch there, in Settings ›
+Computers and Phones; it is on until you turn it off.
 
 <a id="remote-desktop-and-live-windows"></a>**Screens**, in the **…** of a
 Terminal, lists the screens, windows, browser pages and simulators of a Mac

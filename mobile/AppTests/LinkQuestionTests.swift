@@ -7,13 +7,13 @@ import XCTest
 /// Where a link opens is asked by the window, which stays as the device is
 /// folded or opened: the page with the link is made anew then.
 @MainActor final class LinkQuestionTests: XCTestCase {
-    private let address = "localhost:4173/?week=w12#plan"
+    private let address = "docs.invalid/?week=w12#plan"
 
     /// A link is tapped in the Terminal in sight, and asked about.
     private func tap(in stage: Stage) async throws -> UIAlertController {
         stage.fleet.compactColumn = .detail
         try await stage.until("No Terminal is in sight") { stage.canvas?.openURL != nil }
-        let url = try XCTUnwrap(URL(string: "http://" + address))
+        let url = try XCTUnwrap(URL(string: "https://" + address))
         stage.canvas?.openURL?(url)
         return try await question(in: stage)
     }
@@ -32,7 +32,6 @@ import XCTest
 
     private func nothingOpened(in stage: Stage, line: UInt = #line) {
         XCTAssertNil(stage.fleet.panel, line: line)
-        XCTAssertNil(stage.host.browser.pending, line: line)
         XCTAssertTrue(stage.host.browser.pages.isEmpty, line: line)
     }
 
@@ -46,14 +45,14 @@ import XCTest
             _ = try await question(in: stage)
             nothingOpened(in: stage)
         }
-        try await stage.answer(question(in: stage), String(localized: "Open on This Phone"))
-        try await stage.until("The link did not open") { stage.host.browser.pending != nil }
-        XCTAssertEqual(stage.host.browser.pending?.site.url.absoluteString, "http://" + address)
+        try await stage.answer(question(in: stage), String(localized: "Open via \(stage.fleet.computerName(stage.host))"))
+        try await stage.until("The link did not open") { stage.host.browser.current != nil }
+        XCTAssertEqual(stage.host.browser.current?.address.absoluteString, "https://" + address)
         guard case .browser? = stage.fleet.panel else { return XCTFail("The browser is not in sight.") }
         // It was asked once and is not asked again.
         XCTAssertNil(stage.fleet.link)
         try await stage.sheet()
-        stage.host.browser.pending = nil
+        stage.host.browser.reset()
         stage.fleet.panel = nil
         try await stage.until("The browser stands on") { stage.over == nil }
         try await stage.fold(open: false)
@@ -100,21 +99,56 @@ import XCTest
         }
     }
 
-    /// What became of a link sent to its computer went with the page too. It
-    /// is told where the link was, and nowhere else.
+    /// A page of the computer is nowhere else: it opens at once. A link that
+    /// leads to a program does nothing.
+    func testAPageOfTheComputerItselfIsNotAskedAbout() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        stage.fleet.compactColumn = .detail
+        try await stage.until("No Terminal is in sight") { stage.canvas?.openURL != nil }
+        for address in ["ssh://office.invalid", "file:///etc/hosts", "javascript:alert(1)"] {
+            stage.canvas?.openURL?(try XCTUnwrap(URL(string: address)))
+            XCTAssertNil(stage.fleet.link, address)
+            nothingOpened(in: stage)
+        }
+        stage.canvas?.openURL?(try XCTUnwrap(URL(string: "http://localhost:4173/?week=w12#plan")))
+        XCTAssertNil(stage.fleet.link)
+        XCTAssertEqual(stage.host.browser.current?.address.absoluteString, "http://localhost:4173/?week=w12#plan")
+        guard case .browser? = stage.fleet.panel else { return XCTFail("The browser is not in sight.") }
+        stage.host.browser.reset()
+    }
+
+    /// The program that waits for a sign-in is told by the address that the
+    /// sign-in comes back to, as the window reads it.
+    func testASignInThatComesBackToTheComputerIsKnown() throws {
+        func back(_ query: String) throws -> OwnPort? {
+            PressedLink.comesBack(try XCTUnwrap(URL(string: "https://accounts.invalid/authorize?" + query)))
+        }
+        XCTAssertEqual(try back("a=1&redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Fcallback"), OwnPort(43117))
+        XCTAssertEqual(try back("redirect_uri=http://127.0.0.1:8080/"), OwnPort(8080))
+        XCTAssertEqual(try back("redirect_uri=http%3A%2F%2F%5B%3A%3A1%5D%3A8080%2F"), OwnPort(8080, ipv6: true))
+        for query in [
+            "", "redirect_uri=", "redirect_uri=http%3A%2F%2Flocalhost%2F", "redirect_uri=http%3A%2F%2Flocalhost%3A80%2F",
+            "redirect_uri=https%3A%2F%2Flocalhost%3A43117%2F", "redirect_uri=http%3A%2F%2Foffice.invalid%3A43117%2F",
+            "redirect_uri=http%3A%2F%2Flocalhost%3A43117%2F&redirect_uri=http%3A%2F%2Flocalhost%3A43118%2F",
+        ] { XCTAssertNil(try back(query), query) }
+    }
+
+    /// Why a link did not open went with the page too. It is told where the
+    /// link was, and nowhere else.
     func testWhatBecameOfItIsToldThroughAFold() async throws {
         let stage = try await Stage()
         defer { stage.close() }
         stage.fleet.compactColumn = .detail
         let terminal = try XCTUnwrap(stage.host.terminals[1])
-        stage.fleet.said = SessionNotice(text: "Opened on Office", terminal: ObjectIdentifier(terminal))
-        try await stage.until("It is not told") { stage.says("Opened on Office") }
+        stage.fleet.said = SessionNotice(text: "Port 43117 is in use on this phone.", terminal: ObjectIdentifier(terminal))
+        try await stage.until("It is not told") { stage.says("Port 43117 is in use on this phone.") }
         for open in [true, false] {
             try await stage.fold(open: open)
-            try await stage.until("It is not told after a fold") { stage.says("Opened on Office") }
+            try await stage.until("It is not told after a fold") { stage.says("Port 43117 is in use on this phone.") }
         }
         let other = Terminal(id: 2, host: stage.host)
-        stage.fleet.said = SessionNotice(text: "Opened on Office", terminal: ObjectIdentifier(other))
-        try await stage.until("It is told of another Terminal's link") { !stage.says("Opened on Office") }
+        stage.fleet.said = SessionNotice(text: "Port 43117 is in use on this phone.", terminal: ObjectIdentifier(other))
+        try await stage.until("It is told of another Terminal's link") { !stage.says("Port 43117 is in use on this phone.") }
     }
 }

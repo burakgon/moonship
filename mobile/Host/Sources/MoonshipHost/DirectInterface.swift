@@ -34,13 +34,12 @@ struct DirectRequest: Decodable {
     var announce: Bool?
     var screens: Bool?
     var input: Bool?
-    var links: Bool?
     var web: Bool?
     var directory: Bool?
 
     private enum CodingKeys: String, CodingKey {
         case wish = "do"
-        case over, digits, yes, access, on, network, port, announce, screens, input, links, web
+        case over, digits, yes, access, on, network, port, announce, screens, input, web
         case directory = "tailscale_list"
     }
 }
@@ -120,7 +119,6 @@ struct SettingsReply: Encodable, Equatable {
     let elsewhere: Bool
     let screens: Bool
     let input: Bool
-    let links: Bool
     let web: Bool
     let directory: Bool
     /// What macOS lets Moonship do, whether or not a phone may.
@@ -132,7 +130,7 @@ struct SettingsReply: Encodable, Equatable {
     let failed: HostRefusal?
 
     private enum CodingKeys: String, CodingKey {
-        case on, elsewhere, screens, input, links, web, networks, port, announce, failed
+        case on, elsewhere, screens, input, web, networks, port, announce, failed
         case directory = "tailscale_list"
         case screensAllowed = "screens_allowed"
         case inputAllowed = "input_allowed"
@@ -236,7 +234,6 @@ final class DirectInterface {
         try console.change { saved in
             if let port = request.port { saved.port = port }
             if let announce = request.announce { saved.advertise = announce }
-            if let links = request.links { saved.links = links }
             if let web = request.web { saved.web = web }
             if let directory = request.directory { saved.directory = directory }
             if let screens = request.screens {
@@ -273,7 +270,7 @@ final class DirectInterface {
         }.sorted().map { NetworkReply(address: $0, kind: .other, here: false) }
         return SettingsReply(
             on: console.running, elsewhere: console.elsewhere, screens: saved.screens, input: saved.input,
-            links: saved.links == true, web: saved.web == true, directory: saved.directory,
+            web: saved.opensPages, directory: saved.directory,
             screensAllowed: console.allowed(.screens), inputAllowed: console.allowed(.input),
             networks: [local, tail] + there + gone, port: saved.port, announce: saved.advertise, failed: failed)
     }

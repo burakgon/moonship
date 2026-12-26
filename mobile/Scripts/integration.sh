@@ -109,7 +109,7 @@ PermitUserEnvironment no
 PermitUserRC no
 AllowAgentForwarding no
 AllowTcpForwarding local
-PermitOpen 127.0.0.1:* [::1]:*
+PermitOpen 127.0.0.1:* [::1]:* nowhere.invalid:*
 X11Forwarding no
 # The SFTP subsystem chooses its own start directory, independently of HOME.
 Subsystem sftp internal-sftp -d "$dir"

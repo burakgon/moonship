@@ -259,7 +259,7 @@ final class Terminal: Identifiable {
             host.select(id)
         }
     }
-    let browser = Browser()
+    let browser: Browser
     var keyboard = false
     /// The view of its chat whose field the keyboard writes in, or will again
     /// once what stands over the session is gone.
@@ -457,6 +457,7 @@ final class Terminal: Identifiable {
         self.id = id
         self.host = host
         self.recovery = recovery
+        browser = Browser { [weak host] in host?.pageHome }
         agent.owner = self
     }
 

@@ -228,8 +228,8 @@ private struct ChatCodeFiles: ViewModifier {
     }
 }
 
-/// What the links in a chat do: a file opens beside it; a page is asked
-/// about where it opens, as a terminal's links are.
+/// What the links in a chat do: a file opens beside it, and any other does
+/// what a Terminal's does.
 struct ChatLinks: ViewModifier {
     let host: Computer
     let terminal: Terminal
@@ -245,11 +245,7 @@ struct ChatLinks: ViewModifier {
                 \.openURL,
                 OpenURLAction { url in
                     guard let link = ChatLink(url: url) else {
-                        if let page = WebInvitation(url, host: host, terminal: terminal) {
-                            fleet.link = page
-                            return .handled
-                        }
-                        return ChatLink.outside(url.absoluteString) == nil ? .discarded : .systemAction
+                        return fleet.press(url, on: host, in: terminal) ? .handled : .discarded
                     }
                     opening?.cancel()
                     opening = Task {

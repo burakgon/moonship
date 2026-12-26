@@ -2647,21 +2647,19 @@ struct EngineTests {
         #expect(choices.map(\.title) == ["Model"] && choices.first?.efforts == ["low", "high"])
     }
 
-    @Test func loopbackRequiresAnExplicitTunnel() throws {
-        let browser = Browser()
-        browser.visit("localhost:8080/demo?a=x#two")
-        #expect(browser.pages.isEmpty)
-        let site = try #require(browser.pending?.site)
-        #expect(site.loopback && site.port == 8080)
-        #expect(try site.via(60701).absoluteString == "http://127.0.0.1:60701/demo?a=x#two")
-        #expect(try Site("5173").loopback)
-        #expect(try Site("http://127.1/path").loopback)
-        #expect(try Site("http://2130706433/path").loopback)
-        #expect(try Site("http://[::ffff:127.0.0.1]/path").loopback)
-        #expect(try !Site("127.example.org").loopback)
+    @Test func thePagesOfTheComputerItselfAreKnown() throws {
+        let site = try Site("localhost:8080/demo?a=x#two")
+        #expect(site.isOwn && Site.own(site.url) == OwnPort(8080))
+        #expect(Site.at(60701, site.url).absoluteString == "http://localhost:60701/demo?a=x#two")
+        #expect(try Site("5173").isOwn)
+        #expect(try Site("http://127.1/path").isOwn)
+        #expect(try Site("http://2130706433/path").isOwn)
+        #expect(try Site("http://[::ffff:127.0.0.1]/path").isOwn)
+        #expect(try !Site("127.example.org").isOwn)
         #expect(try Site("localhost.example.org").url.scheme == "https")
-        #expect(try Site("http://[::1]:8888").loopback)
-        #expect(try !Site("example.org").loopback)
+        #expect(try Site("http://[::1]:8888").isOwn)
+        #expect(Site.own(try Site("http://[::1]:8888").url) == OwnPort(8888, ipv6: true))
+        #expect(try !Site("example.org").isOwn)
         for url in ["file:///etc/hosts", "ssh://a", "http://u:p@localhost:8080/", "https://localhost:99999"] {
             #expect(throws: BridgeFailure.self) { try Site(url) }
         }

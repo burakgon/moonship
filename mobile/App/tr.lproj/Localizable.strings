@@ -199,7 +199,6 @@
 "On" = "Açık";
 "Open" = "Aç";
 "Open %@" = "%@ bağlantısını aç";
-"Opening was not confirmed. Check the computer before trying again." = "Bağlantının açıldığı doğrulanamadı. Tekrar denemeden önce bilgisayarı kontrol edin.";
 "Option" = "Option";
 "Original line %@" = "Eski satır %@";
 "Page Down" = "Sayfa Aşağı";
@@ -250,7 +249,6 @@
 "Save in Keychain" = "Anahtar Zinciri’ne Kaydet";
 "Drafts of its Terminals couldn’t be deleted from this device." = "Terminallerinin taslakları bu aygıttan silinemedi.";
 "Screenshot" = "Ekran görüntüsü";
-"Only a server that the list has can be opened here. Refresh the list, or start the server." = "Burada yalnızca listedeki bir sunucu açılabilir. Listeyi yenileyin ya da sunucuyu başlatın.";
 "Select a verified SSH jump host." = "Kimliği doğrulanmış bir SSH ara sunucusu seçin.";
 "Selection" = "Seçim";
 "Send" = "Gönder";
@@ -303,7 +301,6 @@
 "This proxy can receive its own login in plain text. Use a trusted network or choose HTTPS CONNECT." = "Proxy, kendi giriş bilgilerini açık metin olarak alabilir. Güvenilir bir ağ kullanın veya HTTPS CONNECT’i seçin.";
 "This session is no longer available" = "Bu oturum artık kullanılamıyor";
 "This shell ended." = "Bu kabuk kapandı.";
-"To open links on %@, allow that there in Moonship: Settings › Computers and Phones." = "%@ üzerinde bağlantı açmak için orada, Moonship’te izin verin: Settings › Computers and Phones.";
 "Too much data in flight. No input was replayed." = "Aktarım kapasitesi aşıldı. Yazdıkların yeniden gönderilmedi.";
 "Tool" = "Araç";
 "Trackpad" = "İzleme Dörtgeni";
@@ -492,7 +489,6 @@
 "Needs your approval" = "Onayınızı bekliyor";
 "No agent works in this workspace. Open one with + beside the tabs." = "Bu çalışma alanında ajan çalışmıyor. Sekmelerin yanındaki + ile birini açın.";
 "None running." = "Çalışan yok.";
-"Open tunnel?" = "Tünel açılsın mı?";
 "Opened #%@." = "#%@ açıldı.";
 "Push" = "Gönder";
 "Push %@ to %@?" = "%@, %@ hedefine gönderilsin mi?";
@@ -1039,7 +1035,6 @@
 "After the last" = "Öncekinden sonra";
 "Its words wait in the conversation’s queue." = "Sözleri konuşmanın kuyruğunda bekliyor.";
 "Reading…" = "Okunuyor…";
-"Reopen" = "Yeniden Aç";
 "Closing…" = "Kapatılıyor…";
 "Commenting…" = "Yorum gönderiliyor…";
 "Commented." = "Yorum gönderildi.";
@@ -1247,9 +1242,21 @@
 "Show in Chat" = "Sohbette Göster";
 "Compact Conversation" = "Konuşmayı Özetle";
 "Open on This Phone" = "Bu Telefonda Aç";
-"Open on %@" = "%@ Üzerinde Aç";
-"Opened on %@" = "%@ üzerinde açıldı";
 "Copy Link" = "Bağlantıyı Kopyala";
+"Open via %@" = "%@ Üzerinden Aç";
+"Via %@ the page comes over its network, so pages that only it reaches open too." = "%@ üzerinden açılan sayfa onun ağından gelir; yalnızca onun ulaşabildiği sayfalar da açılır.";
+"The sign-in reaches %@ by itself either way." = "Giriş her iki yolda da %@ bilgisayarına kendiliğinden ulaşır.";
+"Port %@ is in use on this phone. Open the link via %@ instead." = "%1$@ numaralı bağlantı noktası bu telefonda kullanılıyor. Bağlantıyı %2$@ üzerinden açın.";
+/* Why a page did not come from the computer whose browser it is in. */
+"%@ is not connected." = "%@ bağlı değil.";
+"Update Moonship on %@ to open pages through it." = "Sayfaları %@ üzerinden açmak için oradaki Moonship’i güncelleyin.";
+"%@ does not let this phone open web pages. Allow it there in Settings › Computers and Phones." = "%@ bu telefonun web sayfası açmasına izin vermiyor. Orada Settings › Computers and Phones bölümünden izin verin.";
+"%@ can’t find %@." = "%1$@, %2$@ adresini bulamıyor.";
+"%@ does not answer %@." = "%1$@, %2$@ bilgisayarına yanıt vermiyor.";
+/* What its pages keep on this phone. */
+"Clear Browser Data…" = "Tarayıcı Verilerini Temizle…";
+"Clear browser data?" = "Tarayıcı verileri temizlensin mi?";
+"This signs you out of the sites you opened via %@ on this phone and closes its pages." = "Bu telefonda %@ üzerinden açtığınız sitelerdeki oturumlarınız ve açık sayfaları kapanır.";
 /* The Terminal's foot: Add, the field a longer command is written in, marked words, what is in the way of typing, and full screen's way out. */
 "Compose…" = "Yaz…";
 "compose.insert" = "Satıra Koy";
@@ -1680,10 +1687,6 @@
 "Desktop Site" = "Masaüstü Sitesi";
 "Mark Up and Send to Agent" = "İşaretle ve Ajana Gönder";
 "Close Page" = "Sayfayı Kapat";
-"Open Tunnel" = "Tünel Aç";
-"Close Tunnel" = "Tüneli Kapat";
-"%@ is on %@." = "%@, %@ üzerinde.";
-"Preview ended" = "Önizleme sona erdi";
 "The page was closed to free memory" = "Sayfa bellekte yer açmak için kapatıldı";
 "Close a page to make room." = "Yer açmak için bir sayfayı kapatın.";
 "This file can’t be shown here." = "Bu dosya burada gösterilemiyor.";
@@ -2354,7 +2357,6 @@
 "Its screens can be seen once this phone reaches %@ directly." = "Ekranları görmek için bu telefonun %@ bilgisayarına doğrudan ulaşması gerekir.";
 "Screens come only to a phone that was connected by the code this computer shows." = "Ekranlar yalnızca bu bilgisayarın gösterdiği kodla bağlanan bir telefona gelir.";
 "Update Moonship on %@. You then turn its screens on there, in Settings › Computers and Phones." = "%@ bilgisayarındaki Moonship’i güncelleyin. Ekranlarını sonra orada, Settings › Computers and Phones’da açarsınız.";
-"Update Moonship on %@. You then allow links there, in Settings › Computers and Phones." = "%@ bilgisayarındaki Moonship’i güncelleyin. Bağlantılara sonra orada, Settings › Computers and Phones’da izin verirsiniz.";
 "This phone has not been connected with %@ before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place." = "Bu telefon %@ adresine daha önce bağlanmadı. Bilgisayar sizinse devam edin. Telefon onu bundan sonra tanır; yerine başka bir bilgisayar yanıt verirse durur.";
 "%@ is reached through it and leaves this phone too." = "%@ onun üzerinden bağlı; o da bu telefondan kalkar.";
 "%@ are reached through it and leave this phone too." = "%@ onun üzerinden bağlı; onlar da bu telefondan kalkar.";

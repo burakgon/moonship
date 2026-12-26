@@ -5,12 +5,10 @@ import Network
 import Observation
 import WebKit
 
-struct Site: Identifiable, Equatable {
-    let id = UUID()
+struct Site: Equatable {
     let url: URL
-    let loopback: Bool
-    let ipv6: Bool
-    let port: Int
+    /// It is a page of the computer itself.
+    let isOwn: Bool
 
     init(_ raw: String) throws {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -32,9 +30,7 @@ struct Site: Identifiable, Equatable {
             let host = parts.host, !host.isEmpty, !host.contains(where: \.isWhitespace),
             (1...65535).contains(parts.port ?? 80)
         else { throw BridgeFailure.remote(String(localized: "Enter an HTTP or HTTPS address.")) }
-        loopback = Self.isLocal(host)
-        ipv6 = loopback && IPv6Address(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))) == .loopback
-        port = parts.port ?? (scheme == "https" ? 443 : 80)
+        isOwn = Self.isLocal(host)
         url = address
     }
 
@@ -97,54 +93,50 @@ struct Site: Identifiable, Equatable {
         return text
     }
 
-    func via(_ localPort: Int) throws -> URL {
-        guard loopback, (1...65535).contains(localPort),
-            var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        else { throw BridgeFailure.malformed }
-        parts.host = "127.0.0.1"
-        parts.port = localPort
-        guard let result = parts.url else { throw BridgeFailure.malformed }
-        return result
+    /// The port of the computer that an address is at, where a web view would
+    /// look for it on this phone. For a name that ends in localhost it does
+    /// not: that goes by the computer as every other name does.
+    static func own(_ url: URL) -> OwnPort? {
+        guard let host = url.host(), isLocal(host) else { return nil }
+        let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        guard !name.hasSuffix(".localhost"),
+            let port = UInt16(exactly: url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80))
+        else { return nil }
+        return OwnPort(port, ipv6: IPv6Address(name) == .loopback)
+    }
+
+    /// The same address at a port of this phone. A name for the computer that
+    /// no system connects to, such as 0.0.0.0, becomes one that it does.
+    static func at(_ port: UInt16, _ url: URL) -> URL {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true), let own = own(url) else { return url }
+        if url.port == Int(port) && connects(url) { return url }
+        parts.port = Int(port)
+        if !connects(url) && !own.ipv6 { parts.host = "127.0.0.1" }
+        return parts.url ?? url
+    }
+
+    private static func connects(_ url: URL) -> Bool {
+        ["localhost", "127.0.0.1", "::1", "[::1]"].contains(url.host()?.lowercased() ?? "")
     }
 }
 
-/// The pages of a Terminal's browser and the address being written. A page is
-/// never replaced by another: further on its own server it goes itself, with
-/// the way back, and any other address opens beside it. One on the computer
-/// is asked about before a tunnel is opened to it.
+/// The pages of a Terminal's browser and the address being written. All of
+/// them come from its computer. A page is never replaced by another: further
+/// on its own server it goes itself, with the way back, and any other address
+/// opens beside it.
 @MainActor @Observable
 final class Browser {
     static var full: BridgeFailure { .remote(String(localized: "Close a page to make room.")) }
     nonisolated static let pageLimit = 24
 
-    /// An address on its way to a page.
-    struct Opening: Equatable {
-        let site: Site
-        /// The page whose place it takes: one whose tunnel ended, or one that has nothing to show.
-        var replacing: UUID?
-        /// The page itself comes back in its place, whatever the person does meanwhile.
-        var returns = false
-        /// What stood in the address field when it was asked for: that is done with once the page is there.
-        var typed: String?
-    }
-
-    /// An address that did not open: why, and what would open on another try.
-    struct Refusal: Equatable {
-        let words: String
-        var again: Opening?
-    }
-
     private(set) var pages = [Page]()
     private(set) var selected: UUID?
     var current: Page? { pages.first { $0.id == selected } }
     /// The address being written; nil while none is. It stays until its page
-    /// is there: a wrong address, or a tunnel not wanted, loses no word.
+    /// is there: a wrong address loses no word.
     private(set) var typed: String?
-    /// The tunnel that is asked about.
-    var pending: Opening?
-    /// The address whose tunnel is being opened.
-    private(set) var opening: Opening?
-    private(set) var refusal: Refusal?
+    /// Why an address is none.
+    private(set) var refusal: String?
     /// The servers the computer ran when last asked, for the list to stand at once.
     private(set) var servers: [DevelopmentServer]?
     /// They could not be read.
@@ -154,9 +146,10 @@ final class Browser {
     /// Whether the page in sight is light: the bars over it are light too.
     var light: Bool? { typed == nil && current?.seen == true ? current?.light : nil }
 
-    @ObservationIgnored private var job: Task<Void, Never>?
-    /// Opens the tunnel to an address on the computer.
-    @ObservationIgnored var dial = Browser.forward
+    /// What the pages of its computer share.
+    @ObservationIgnored private let home: @MainActor () -> PageHome?
+
+    init(home: @escaping @MainActor () -> PageHome? = { nil }) { self.home = home }
 
     // MARK: The address
 
@@ -170,17 +163,16 @@ final class Browser {
         typed = standing
     }
 
-    /// What the field holds now. Another word means another address: one on
-    /// its way is let go.
+    /// What the field holds now.
     func write(_ text: String) {
         guard let typed, typed != text else { return }
-        letGo()
+        refusal = nil
         self.typed = text
     }
 
     /// Back to the page, or to the start where none is open.
     func stopWriting() {
-        letGo()
+        refusal = nil
         typed = nil
     }
 
@@ -190,26 +182,30 @@ final class Browser {
     /// other address, and any that was not written over the page (`beside`),
     /// opens a page of its own.
     func visit(_ raw: String, beside: Bool = false) {
-        stopOpening()
+        refusal = nil
         do {
             let site = try Site(raw)
             let there = pages.filter { $0.stands(at: site) }
             if let page = there.first(where: { $0.id == selected }) ?? there.first {
-                guard page.stopped else {
-                    if page.id == selected { page.reload() }
-                    return show(page)
-                }
-                // Its tunnel ended: the page comes back in its own place.
-                pending = Opening(site: site, replacing: page.id, returns: true)
-                return
+                if page.id == selected { page.reload() }
+                return show(page)
             }
             if !beside, let page = current, page.go(to: site) { return show(page) }
+            guard let home = home() else { throw BridgeFailure.disconnected }
             // One that has nothing to show makes way: a wrong port leaves no page behind.
-            let void = current.flatMap { $0.void(for: site) ? $0.id : nil }
+            let void = pages.firstIndex { $0.id == selected && $0.void }
             guard void != nil || pages.count < Self.pageLimit else { throw Self.full }
-            let asked = Opening(site: site, replacing: void, typed: typed)
-            if site.loopback { pending = asked } else { start(asked, forward: nil) }
-        } catch { refusal = Refusal(words: error.localizedDescription) }
+            let page = Page(site: site, home: home)
+            page.newTab = { [weak self] url in self?.open(url) }
+            if let void {
+                pages[void].stop()
+                pages[void] = page
+            } else {
+                pages.append(page)
+            }
+            selected = page.id
+            typed = nil
+        } catch { refusal = error.localizedDescription }
     }
 
     func open(_ url: URL) { visit(url.absoluteString, beside: true) }
@@ -218,14 +214,13 @@ final class Browser {
 
     /// Brings a page to the front.
     func show(_ page: Page) {
-        letGo()
+        refusal = nil
         selected = page.id
         typed = nil
     }
 
     func close(_ page: Page) {
         guard let index = pages.firstIndex(where: { $0 === page }) else { return }
-        if let asked = pending ?? opening, asked.returns, asked.replacing == page.id { stopOpening() }
         refusal = nil
         page.stop()
         pages.remove(at: index)
@@ -234,194 +229,26 @@ final class Browser {
 
     /// The page a server is seen in, the one in front first.
     func page(of server: DevelopmentServer) -> Page? {
-        let there = pages.filter { !$0.stopped && $0.forward?.remotePort == Int(server.port) }
+        let there = pages.filter { Site.own($0.address)?.port == server.port }
         return there.first { $0.id == selected } ?? there.first
     }
 
-    /// Ends every tunnel to a server, with its pages.
+    /// Closes every page of a server.
     func close(_ server: DevelopmentServer) {
         while let page = page(of: server) { close(page) }
     }
 
     /// What was said with no way on has been read.
     func forget() {
-        if refusal?.again == nil { refusal = nil }
+        refusal = nil
         current?.forget()
     }
 
-    // MARK: Tunnels
-
-    /// The answer to the question: opens the tunnel, and its page. Where the
-    /// computer is reached through another one, that carries it.
-    func openTunnel(
-        _ asked: Opening, on session: SSHSession?, direct: DirectDestination?, through: ThroughComputer? = nil,
-        to installation: Data? = nil
-    ) {
-        stopOpening()
-        if asked.returns {
-            selected = asked.replacing
-            typed = nil
-        }
-        guard session?.active == true || direct != nil || through != nil else {
-            return refuse(asked, BridgeFailure.disconnected)
-        }
-        opening = asked
-        job = Task { [dial] in
-            do {
-                let forward =
-                    if let through, session?.active != true, direct == nil {
-                        try await PortForward.start(through: through, port: asked.site.port)
-                    } else {
-                        try await dial(asked.site, session, direct)
-                    }
-                forward.installation = installation
-                // What was asked for since then counts, not this late answer.
-                guard !Task.isCancelled else { return forward.close() }
-                guard forward.active else { throw BridgeFailure.disconnected }
-                stopOpening()
-                start(asked, forward: forward)
-            } catch {
-                guard !Task.isCancelled else { return }
-                stopOpening()
-                refuse(asked, error)
-            }
-        }
-    }
-
-    /// Says why an address did not open. A page that was to come back says so
-    /// itself, when it is looked at: not over another one.
-    private func refuse(_ asked: Opening, _ error: Error) {
-        guard awaits(asked) else { return }
-        refusal = Refusal(words: error.localizedDescription, again: asked)
-    }
-
-    /// Whether the person still looks where this address opens.
-    func awaits(_ asked: Opening) -> Bool { !asked.returns || asked.replacing == selected && typed == nil }
-
-    /// Opens a page whose tunnel ended once more, where it was.
-    func reopen(
-        _ page: Page, on session: SSHSession?, direct: DirectDestination?, through: ThroughComputer? = nil,
-        to installation: Data? = nil
-    ) {
-        guard page.stopped, let site = try? Site(page.address.absoluteString) else { return }
-        openTunnel(
-            Opening(site: site, replacing: page.id, returns: true), on: session, direct: direct, through: through,
-            to: installation)
-    }
-
-    /// The person went another way. A page that opens again in its own place
-    /// goes on: it comes over nothing.
-    private func letGo() {
-        guard opening?.returns == true else { return stopOpening() }
-        pending = nil
-        refusal = nil
-    }
-
-    private func stopOpening() {
-        job?.cancel()
-        job = nil
-        opening = nil
-        pending = nil
-        refusal = nil
-    }
-
-    private static func forward(
-        to site: Site, on session: SSHSession?, direct: DirectDestination?
-    ) async throws -> PortForward {
-        if let session, session.active {
-            return try await PortForward.start(on: session, port: site.port, lifetime: .recoverable, ipv6: site.ipv6)
-        }
-        guard let direct else { throw BridgeFailure.disconnected }
-        let targets = try await direct.servers()
-        guard let target = targets.first(where: { Int($0.port) == site.port }) else {
-            throw BridgeFailure.remote(
-                String(
-                    localized:
-                        "Only a server that the list has can be opened here. Refresh the list, or start the server."))
-        }
-        return try await PortForward.start(
-            preview: .init(address: direct.host, ticket: direct.ticket, server: target))
-    }
-
-    func start(_ asked: Opening, forward: PortForward?) {
-        do {
-            let place = asked.replacing.flatMap { id in pages.firstIndex { $0.id == id } }
-            // The page it was for was closed meanwhile.
-            guard place != nil || !asked.returns else {
-                forward?.close()
-                return
-            }
-            guard place != nil || pages.count < Self.pageLimit else { throw Self.full }
-            let page = try Page(site: asked.site, forward: forward)
-            page.newTab = { [weak self] url in self?.open(url) }
-            if let place {
-                let old = pages[place]
-                if asked.returns { page.follow(old) }
-                pages[place] = page
-                if selected == old.id { selected = page.id }
-                old.stop()
-            } else {
-                pages.append(page)
-            }
-            guard !asked.returns else { return }
-            selected = page.id
-            // An address begun since then goes on being written.
-            if typed == asked.typed { typed = nil }
-        } catch {
-            forward?.close()
-            refusal = Refusal(words: error.localizedDescription)
-        }
-    }
-
-    func suspendPreviews(keepingSSH: Bool = false) {
-        if !keepingSSH { interrupt() }
-        for page in pages where !keepingSSH || page.forward?.usesDirect == true { page.forward?.suspend() }
-    }
-
-    func replaceSSHPreviews(_ old: SSHSession, with new: SSHSession) {
-        for page in pages { page.forward?.replace(old, with: new) }
-    }
-
-    func resumePreviews(direct: DirectDestination) {
-        for page in pages {
-            guard let forward = page.forward, let server = forward.developmentServer, forward.localPort != 0,
-                !forward.active
-            else { continue }
-            do { try forward.resume(preview: .init(address: direct.host, ticket: direct.ticket, server: server)) } catch
-            { page.expire() }
-        }
-    }
-
-    func resumePreviews(on session: SSHSession, to installation: Data?) {
-        for page in pages {
-            guard let forward = page.forward, !forward.usesDirect, forward.localPort != 0, !forward.active else {
-                continue
-            }
-            do { try forward.resume(on: session, to: installation) } catch { page.expire() }
-        }
-    }
-
-    func resumePreviews(through way: ThroughComputer) {
-        for page in pages {
-            guard let forward = page.forward, forward.localPort != 0, !forward.active else { continue }
-            do { try forward.resume(through: way) } catch { page.expire() }
-        }
-    }
-
-    func stopPreviews() {
-        interrupt()
-        for page in pages where page.forward != nil { page.expire() }
-    }
-
-    /// The connection went while a tunnel was being opened: it can be asked for again.
-    private func interrupt() {
-        guard let asked = opening else { return }
-        stopOpening()
-        refuse(asked, BridgeFailure.disconnected)
-    }
+    /// The computer is there again: what did not come from it is asked for once more.
+    func back() { for page in pages where page.waits { page.reload() } }
 
     func reset() {
-        stopOpening()
+        refusal = nil
         for page in pages { page.stop() }
         pages = []
         selected = nil
@@ -473,12 +300,12 @@ final class PageQuestion: Identifiable {
 final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     /// What went wrong with a page; each has one way out.
     enum Trouble: Equatable {
-        /// Its tunnel ended: it opens again through a new one.
-        case ended
         /// The system took its memory: read anew, it is back.
         case freed
-        /// An address did not load, and why.
+        /// An address did not load, and what the system says of it.
         case failed(String)
+        /// It did not come from the computer: why, and from where there.
+        case lost(PageTrouble, String)
         /// A link led to a file that no page can show: the page stays.
         case file
     }
@@ -486,14 +313,9 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     let id = UUID()
     let web: WKWebView
     let site: Site
-    let forward: PortForward?
-    /// Closed, or its tunnel ended: it loads nothing any more.
+    private let home: PageHome
+    /// Closed: it loads nothing any more.
     private(set) var stopped = false
-    /// Its web view holds nothing any more, and shows nothing.
-    private(set) var blank = false
-    /// What it showed when its tunnel ended; one that comes back has it from
-    /// the one before it, until it shows something itself.
-    private(set) var picture: UIImage?
     private(set) var title = ""
     private(set) var displayURL: URL?
     private(set) var loading = false
@@ -502,7 +324,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     private(set) var desktop = false
     /// Something of it can be seen.
     private(set) var drawn = false
-    /// Its colours are known: its own, or those of the one it comes back from.
+    /// Its colours are known.
     private(set) var seen = false
     /// The colour the page stands on, and whether that is light.
     private(set) var ground = UIColor.systemBackground
@@ -517,8 +339,10 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     var newTab: ((URL) -> Void)?
     /// What the bars cover of its web view, as last handed to it.
     @ObservationIgnored var covered = UIEdgeInsets.zero
-    /// Where an address that did not load leads, through the tunnel.
+    /// The address that did not load.
     @ObservationIgnored private var failed: URL?
+    /// It is being found out where an address leads.
+    @ObservationIgnored private var going: Task<Void, Never>?
     /// How many times in a row the page was sent on to its own address.
     @ObservationIgnored private var sentOn = 0
     /// When its last question was answered, and how many came at once after one.
@@ -529,33 +353,26 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     var address: URL { displayURL ?? site.url }
     /// The host and the port, as a person reads where they are.
     var place: String { Site.place(address) }
-    /// What is seen is the page itself, not what is left of one that ended.
-    var alive: Bool {
+    /// What is seen is the page itself, not what is left of it.
+    var alive: Bool { trouble != .freed }
+    /// It waits for the computer to be there again.
+    var waits: Bool { if case .lost(.away, _) = trouble { true } else { false } }
+    /// Nothing is lost when an address takes its place: it never showed anything.
+    var void: Bool {
         switch trouble {
-        case .ended, .freed: false
-        case .failed, .file, nil: true
-        }
-    }
-
-    /// Nothing is lost when an address takes its place: it never showed
-    /// anything, or its tunnel ended and the address is on the same server.
-    func void(for other: Site) -> Bool {
-        switch trouble {
-        case .failed: !drawn
-        case .ended: Site.near(address, other.url)
+        case .failed, .lost: !drawn
         case .freed, .file, nil: false
         }
     }
 
     func stands(at other: Site) -> Bool { Site.same(address, other.url) }
 
-    init(site: Site, forward: PortForward?) throws {
-        guard site.loopback == (forward != nil) else { throw BridgeFailure.disconnected }
+    init(site: Site, home: PageHome) {
         self.site = site
-        self.forward = forward
+        self.home = home
         self.displayURL = site.url
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = home.store
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         web.navigationDelegate = self
@@ -586,69 +403,52 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
                 Task { @MainActor in self?.readGround() }
             },
         ]
-        forward?.onExpired = { [weak self] in self?.expire() }
         web.allowsBackForwardNavigationGestures = true
-        load(try routed(site.url))
+        home.opened()
+        load(site.url)
     }
 
-    /// Asks for an address. That it is on its way is told from the first
-    /// moment, while the system still makes ready to show it.
+    /// Asks the computer for an address. That it is on its way is told from
+    /// the first moment, while the way there is still being made.
     private func load(_ url: URL) {
         dropQuestion()
-        web.load(URLRequest(url: url))
+        trouble = nil
+        failed = nil
+        going?.cancel()
+        going = Task { [weak self, home] in
+            let there: Result<URL, any Error>
+            do { there = .success(try await home.leads(url)) } catch { there = .failure(error) }
+            guard let self, !Task.isCancelled, !stopped else { return }
+            going = nil
+            switch there {
+            case .success(let there): web.load(URLRequest(url: there))
+            case .failure(let error):
+                failed = url
+                trouble = .failed(error.localizedDescription)
+            }
+            update()
+        }
         update()
     }
 
-    /// Comes back in the place of one whose tunnel ended: what was left of
-    /// that one stands until something of this one can be seen.
-    func follow(_ old: Page) {
-        guard old.seen else { return }
-        picture = old.picture
-        ground = old.ground
-        light = old.light
-        seen = true
-    }
-
-    /// Where an address of this page leads: through its tunnel, where it has one.
-    private func routed(_ url: URL) throws -> URL {
-        guard let forward else { return url }
-        return try Site(url.absoluteString).via(forward.localPort)
-    }
-
-    /// Where an address leads that a server gives itself, such as the
-    /// "http://localhost:5173/app" it sends on to: the same place, through
-    /// this page's tunnel.
-    func through(_ url: URL) -> URL? {
-        guard let forward, forward.active, let own = try? Site(url.absoluteString), own.loopback,
-            own.port == site.port, own.ipv6 == site.ipv6, own.url.scheme?.lowercased() == site.url.scheme?.lowercased()
-        else { return nil }
-        return try? own.via(forward.localPort)
-    }
-
-    /// Goes on to an address of the server it shows, or back to its own;
-    /// false where that is another server's.
+    /// Goes on to an address of the server it shows; false where that is
+    /// another server's.
     func go(to other: Site) -> Bool {
-        guard !stopped else { return false }
-        let near = Site.near(address, other.url) ? other.url : nil
-        guard let url = other.loopback ? through(other.url) : near else { return false }
-        trouble = nil
-        failed = nil
-        load(url)
+        guard !stopped, Site.near(address, other.url) else { return false }
+        load(other.url)
         return true
     }
 
     /// Reads the page anew; an address that did not load is asked for once more.
     func reload() {
         guard !stopped else { return }
+        // The port that it was at here may be gone.
+        let gone = web.url.map { !home.has($0) } ?? true
+        if failed != nil || gone { return load(failed ?? address) }
         dropQuestion()
         trouble = nil
-        if let url = failed ?? (web.url == nil ? try? routed(address) : nil) {
-            failed = nil
-            load(url)
-        } else {
-            web.reload()
-            update()
-        }
+        web.reload()
+        update()
     }
 
     /// A file that could not be shown leaves the page as it was.
@@ -683,90 +483,60 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         reload()
     }
 
+    /// It is closed: nothing more is loaded, and nothing told.
     func stop() {
         guard !stopped else { return }
-        halt()
-        clear()
-    }
-
-    /// Nothing more is loaded, and nothing told.
-    private func halt() {
         stopped = true
-        forward?.onExpired = nil
         dropQuestion()
+        going?.cancel()
+        going = nil
         webObservations.removeAll()
         web.navigationDelegate = nil
         web.uiDelegate = nil
         web.stopLoading()
-        forward?.close()
-        loading = false
-        back = false
-        next = false
-    }
-
-    /// A closed local port can later belong to another application. Tear
-    /// down the page and timers that know the old origin.
-    private func clear() {
-        guard !blank else { return }
-        blank = true
-        if forward != nil { web.loadHTMLString("", baseURL: nil) }
-    }
-
-    /// The tunnel ended. A page in sight leaves its picture behind the words
-    /// that say so.
-    func expire() {
-        guard !stopped else { return }
-        let seen = drawn && web.window != nil && UIApplication.shared.applicationState != .background
-        halt()
-        trouble = .ended
-        guard seen else { return clear() }
-        web.takeSnapshot(with: nil) { [weak self] image, _ in
-            guard let self, !self.blank else { return }
-            self.picture = image
-            self.clear()
-        }
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
-            self?.clear()
-        }
-    }
-
-    private func isAllowed(_ url: URL) -> Bool {
-        guard let host = url.host, let scheme = url.scheme?.lowercased(),
-            ["http", "https"].contains(scheme), url.user == nil, url.password == nil
-        else { return false }
-        if Site.isLocal(host) {
-            return host == "127.0.0.1" && forward?.active == true && url.port == forward?.localPort
-                && scheme == site.url.scheme?.lowercased()
-        }
-        return true
+        // Its scripts end with it, not when the system comes to that.
+        web.loadHTMLString("", baseURL: nil)
+        (loading, back, next) = (false, false, false)
+        home.closed()
     }
 
     func webView(
         _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
         preferences: WKWebpagePreferences
     ) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
-        guard let url = navigationAction.request.url else { return (.cancel, preferences) }
-        if isAllowed(url) {
-            preferences.preferredContentMode = desktop ? .desktop : .recommended
-            return (.allow, preferences)
-        }
+        let request = navigationAction.request
+        guard let url = request.url, let scheme = url.scheme?.lowercased() else { return (.cancel, preferences) }
+        preferences.preferredContentMode = desktop ? .desktop : .recommended
         let pressed = navigationAction.navigationType == .linkActivated
-        if navigationAction.request.httpMethod == "GET", navigationAction.targetFrame?.isMainFrame != false,
-            let own = through(url)
-        {
+        let whole = navigationAction.targetFrame?.isMainFrame != false
+        switch scheme {
+        case "http", "https":
+            guard url.user == nil, url.password == nil, let there = try? await home.leadsOn(url) else {
+                return (.cancel, preferences)
+            }
+            // A link that is pressed may belong to an app of this phone: the
+            // page goes on here. An address of the computer may have another
+            // port here; what is more than asked for cannot be sent there anew.
+            guard there != url || pressed && whole && url.host() != web.url?.host() else {
+                return (.allow, preferences)
+            }
+            guard whole, request.httpMethod == "GET" else { return (.cancel, preferences) }
             sentOn = pressed ? 0 : sentOn + 1
             if sentOn < 20 {
-                web.load(URLRequest(url: own))
+                web.load(URLRequest(url: there))
             } else {
                 sentOn = 0
                 trouble = .failed(String(localized: "The page redirects too many times."))
             }
-        } else if pressed && Site.isLocal(url.host ?? "") {
-            newTab?(url)
+        case "about", "blob": return (.allow, preferences)
+        case "data": return (whole ? .cancel : .allow, preferences)
+        // A letter, a number, an address of another app: this phone's.
+        default: if pressed && scheme != "file" && scheme != "javascript" { leave(for: url) }
         }
         return (.cancel, preferences)
     }
+
+    private func leave(for url: URL) { UIApplication.shared.open(url) }
 
     func webView(
         _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse
@@ -784,7 +554,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url,
             ["http", "https"].contains(url.scheme?.lowercased())
         {
-            if Site.isLocal(url.host ?? ""), isAllowed(url) { web.load(navigationAction.request) } else { newTab?(url) }
+            newTab?(home.shown(url))
         }
         return nil
     }
@@ -824,8 +594,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         }
         let origin = frame.securityOrigin
         let own =
-            frame.isMainFrame || origin.host.isEmpty
-            || origin.host == "127.0.0.1" && origin.port == forward?.localPort
+            frame.isMainFrame || origin.host.isEmpty || origin.host == web.url?.host() && origin.port == web.url?.port ?? 0
         let host = own ? place : origin.port == 0 ? origin.host : "\(origin.host):\(origin.port)"
         return await withCheckedContinuation { answered in
             question = PageQuestion(kind, host: host, words: words, line: line, answered: answered)
@@ -851,18 +620,16 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         title = String((web.title ?? "").prefix(512))
         back = web.canGoBack
         next = web.canGoForward
-        loading = web.isLoading
-        progress = web.estimatedProgress
-        guard let url = web.url else { return }
-        if let forward, url.host == "127.0.0.1", url.port == forward.localPort,
+        loading = going != nil || web.isLoading
+        progress = going != nil ? 0.05 : web.estimatedProgress
+        guard let url = web.url.map(home.shown) else { return }
+        displayURL = url
+        // As it was written, where a web view needs another name for the computer.
+        guard site.isOwn, url.host() == "127.0.0.1", url.port == site.url.port,
             var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        {
-            parts.host = site.url.host
-            parts.port = site.url.port
-            displayURL = parts.url
-        } else {
-            displayURL = url
-        }
+        else { return }
+        parts.host = site.url.host()
+        displayURL = parts.url
     }
 
     private func readGround() {
@@ -901,7 +668,6 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         readGround()
         seen = true
         drawn = true
-        picture = nil
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -916,13 +682,17 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         // Let go on purpose: by the person, or for where the page may not go.
         let interrupted = error.domain == WKError.errorDomain || error.domain == "WebKitErrorDomain"
         guard error.code != NSURLErrorCancelled, !(interrupted && error.code == 102) else { return }
-        failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
-        // The tunnel is there, and nobody at its end: the system would say
-        // that the network is lost.
-        let silent = [NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorTimedOut]
-        trouble = .failed(
-            forward != nil && silent.contains(error.code)
-                ? String(localized: "\(place) did not answer.") : error.localizedDescription)
+        let there = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL).map(home.shown) ?? address
+        failed = there
+        // The system knows only that nothing came over the way it was given.
+        let silent = [
+            NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorTimedOut,
+            NSURLErrorCannotFindHost, NSURLErrorNotConnectedToInternet,
+        ]
+        let known = home.trouble(at: there)
+        trouble =
+            known != nil || silent.contains(error.code)
+            ? .lost(known ?? .silent, Site.place(there)) : .failed(error.localizedDescription)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

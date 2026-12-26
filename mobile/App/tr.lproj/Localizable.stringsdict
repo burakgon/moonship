@@ -22,6 +22,16 @@
 			<string>%@ onun üzerinden bağlı; onlar da bu telefondan kalkar.</string>
 		</dict>
 	</dict>
+	<key>%@ does not let this phone open web pages. Allow it there in Settings › Computers and Phones.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ bu iPad’in web sayfası açmasına izin vermiyor. Orada Settings › Computers and Phones bölümünden izin verin.</string>
+			<key>iphone</key>
+			<string>%@ bu telefonun web sayfası açmasına izin vermiyor. Orada Settings › Computers and Phones bölümünden izin verin.</string>
+		</dict>
+	</dict>
 	<key>%@ forgets this phone too.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -282,6 +292,16 @@
 			<string>Bu Telefonda Aç</string>
 		</dict>
 	</dict>
+	<key>Port %@ is in use on this phone. Open the link via %@ instead.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%1$@ numaralı bağlantı noktası bu iPad’de kullanılıyor. Bağlantıyı %2$@ üzerinden açın.</string>
+			<key>iphone</key>
+			<string>%1$@ numaralı bağlantı noktası bu telefonda kullanılıyor. Bağlantıyı %2$@ üzerinden açın.</string>
+		</dict>
+	</dict>
 	<key>Screens come only to a phone that was connected by the code this computer shows.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -350,6 +370,16 @@
 			<string>Bu iPad’in bilgisayarınıza erişim süresi doldu. Bilgisayarda yeni bir kod gösterip tarayın.</string>
 			<key>iphone</key>
 			<string>Bu telefonun bilgisayarınıza erişim süresi doldu. Bilgisayarda yeni bir kod gösterip tarayın.</string>
+		</dict>
+	</dict>
+	<key>This signs you out of the sites you opened via %@ on this phone and closes its pages.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’de %@ üzerinden açtığınız sitelerdeki oturumlarınız ve açık sayfaları kapanır.</string>
+			<key>iphone</key>
+			<string>Bu telefonda %@ üzerinden açtığınız sitelerdeki oturumlarınız ve açık sayfaları kapanır.</string>
 		</dict>
 	</dict>
 	<key>“%@” was sent to this phone</key>

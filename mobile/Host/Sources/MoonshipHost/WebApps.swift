@@ -1,35 +1,9 @@
-import AppKit
 import Darwin
 import Foundation
 import MoonshipLink
 import Network
 
 enum WebApps {
-    /// One confirmed stream carries one request. Do not pass the URL to
-    /// a shell, store it as a preference, or retry if the reply is lost.
-    static func launch(_ stream: DirectStream, using open: @escaping @MainActor @Sendable (URL) -> Bool) async throws {
-        try await stream.confirm()
-        let raw = try await stream.limited(to: .seconds(5)) {
-            try await stream.message(String.self, maximum: 16_384)
-        }
-        guard let address = WebAddress(raw) else { throw LinkFailure.invalid }
-        try Task.checkCancellation()
-        let accepted = await open(address.url)
-        try await stream.reply(Data([accepted ? 1 : 0]))
-    }
-
-    @MainActor static func openPage(_ url: URL) -> Bool {
-        #if DEBUG
-            if let root = HostStore.fixtureDirectory {
-                guard url.host == "example.invalid" || url.host == "localhost" else { return false }
-                return
-                    (try? Data(url.absoluteString.utf8).write(to: root.appending(path: "opened-link"), options: .atomic))
-                    != nil
-            }
-        #endif
-        return NSWorkspace.shared.open(url)
-    }
-
     static func list() async throws -> [DevelopmentServer] {
         try await TerminalRelay.io {
             #if DEBUG
@@ -58,7 +32,6 @@ enum WebApps {
             try await stream.reply(Data([0]))
             return
         }
-        // Never accept an address or a command from the viewer.
         let local = NWConnection(host: item.ipv6 ? .ipv6(.loopback) : .ipv4(.loopback), port: port, using: .tcp)
         defer { local.cancel() }
         local.stateUpdateHandler = { [weak local] state in
@@ -67,5 +40,57 @@ enum WebApps {
         local.start(queue: DispatchQueue.global(qos: .userInitiated))
         try await stream.confirm()
         try await stream.forwardPreview(local)
+    }
+
+    /// Connects to where a page of the phone wants to go, as a browser of this
+    /// Mac would, and hands every byte on both ways. A phone that may open web
+    /// pages has a Terminal here, which reaches no less.
+    static func reach(_ stream: DirectStream) async throws {
+        let place = try await stream.limited(to: .seconds(3)) {
+            try await stream.message(FarPlace.self, maximum: 1024)
+        }
+        guard place.valid, let port = NWEndpoint.Port(rawValue: place.port) else {
+            return try await stream.reply(Data([FarPlace.Answer.refused.rawValue]))
+        }
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let there = NWConnection(
+            host: NWEndpoint.Host(place.isOwn ? "localhost" : place.host), port: port,
+            using: NWParameters(tls: nil, tcp: tcp))
+        defer { there.cancel() }
+        let answer = await withTaskCancellationHandler {
+            await stands(there)
+        } onCancel: {
+            there.cancel()
+        }
+        guard answer == .stands else { return try await stream.reply(Data([answer.rawValue])) }
+        try await stream.confirm()
+        try await stream.forward(there)
+    }
+
+    /// Whether anything answers there. The system tries each address of the
+    /// name, and would then wait for the network to change: that is a no.
+    private static func stands(_ there: NWConnection) async -> FarPlace.Answer {
+        let told = AsyncStream<FarPlace.Answer> { tell in
+            there.stateUpdateHandler = { state in
+                switch state {
+                case .ready: tell.yield(.stands)
+                case .waiting(.dns), .failed(.dns): tell.yield(.unknown)
+                case .waiting, .failed, .cancelled: tell.yield(.silent)
+                default: return
+                }
+                tell.finish()
+            }
+            there.start(queue: DispatchQueue.global(qos: .userInitiated))
+        }
+        return await withTaskGroup(of: FarPlace.Answer.self) { group in
+            group.addTask { for await answer in told { return answer }; return .silent }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(12))
+                return .silent
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? .silent
+        }
     }
 }

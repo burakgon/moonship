@@ -1038,8 +1038,10 @@ private func credentials() throws -> (Endpoint, Credential) {
         #expect(try await session.download(path) == Data((start + "print(42)\n").utf8))
     }
 
+    /// A page of the computer, by the port it has on the phone and by name,
+    /// through a sign-in that ends and another that takes its place.
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil), arguments: [false, true]) @MainActor
-    func loopbackPreview(ipv6: Bool) async throws {
+    func pagesGoOnByTheNextConnection(ipv6: Bool) async throws {
         let (endpoint, credential) = try credentials()
         let session = try await SSHSession.connect(to: endpoint, using: credential)
         defer { session.close() }
@@ -1063,56 +1065,70 @@ private func credentials() throws -> (Endpoint, Credential) {
             """
         let server = try await session.open(.execute("python3 -I -u -c " + Shell.quote(fixture)))
         defer { server.close() }
-        var port: Int?
+        var told: UInt16?
         for try await event in server.output {
             guard case .bytes(let data) = event else { continue }
-            port = Int(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            told = UInt16(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
             break
         }
-        let forward = try await PortForward.start(on: session, port: try #require(port), ipv6: ipv6)
-        defer { forward.close() }
-        #expect(forward.active && (ipv6 || forward.remotePort != forward.localPort))
-        let url = try #require(URL(string: "http://127.0.0.1:\(forward.localPort)/"))
-        let (content, _) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 6))
-        #expect(content == Data("Moonship ✓".utf8))
-        let first = try await SSHSession.connect(to: endpoint, using: credential)
-        defer { first.close() }
-        let retained = try await PortForward.start(
-            on: first, port: try #require(port), lifetime: .recoverable, ipv6: ipv6)
-        defer { retained.close() }
-        let before = retained.localPort
-        let testURL = try #require(URL(string: "http://127.0.0.1:\(before)/preview"))
-        let request = URLRequest(url: testURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
-        let (page, _) = try await URLSession.shared.data(for: request)
-        #expect(page == content)
-        let slowURL = try #require(URL(string: "http://127.0.0.1:\(before)/slow"))
-        async let slow = URLSession.shared.data(for: URLRequest(url: slowURL, timeoutInterval: 5))
+        let port = try #require(told)
+        // The connection that leads there now, as an app has it.
+        var now: SSHSession? = try await SSHSession.connect(to: endpoint, using: credential)
+        defer { now?.close() }
+        let road = PageRoad(seed: UUID()) {
+            for _ in 0..<200 {
+                if let now, now.active { return .itself(.ssh(now)) }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw PageTrouble.away
+        }
+        defer { road.close() }
+        // One that asks by the older address finds a server on the newer one too.
+        let near = try await road.port(OwnPort(port))
+        #expect(road.own(near) == OwnPort(port) && (ipv6 || near != port))
+        func read(_ path: String) async throws -> Data {
+            let url = try #require(URL(string: "http://127.0.0.1:\(near)/\(path)"))
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+            return try await URLSession.shared.data(for: request).0
+        }
+        let words = Data("Moonship ✓".utf8)
+        #expect(try await read("") == words)
+        // One that takes its time is no sign of a connection that stands still.
+        async let slow = read("slow")
         for try await event in server.output {
             guard case .bytes(let bytes) = event else { continue }
             try #require(String(decoding: bytes, as: UTF8.self).contains("accepted"))
             break
         }
         try await Task.sleep(for: .milliseconds(550))
-        #expect(first.hasEstablishedChannels)
-        #expect(!first.hasStalledForward)
-        let (delayed, _) = try await slow
-        #expect(delayed == content)
-        first.close()
-        await first.waitUntilClosed()
-        retained.suspend()
-        #expect(!retained.active && retained.localPort == before)
-        let second = try await SSHSession.connect(to: endpoint, using: credential)
-        defer { second.close() }
-        try retained.resume(on: second)
-        #expect(retained.active && retained.localPort == before)
-        let (after, _) = try await URLSession.shared.data(for: request)
-        #expect(after == page)
-        retained.close()
-        #expect(throws: BridgeFailure.disconnected) { try retained.resume(on: second) }
-        #expect(retained.localPort == 0)
-        session.close()
-        for _ in 0..<30 where forward.localPort != 0 { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(!forward.active && forward.localPort == 0)
+        #expect(now?.hasEstablishedChannels == true && now?.hasStalledForward == false)
+        #expect(try await slow == words)
+        // It ends; asked meanwhile, the page comes by the next one, at the same port.
+        now?.close()
+        async let waiting = read("again")
+        try await Task.sleep(for: .milliseconds(200))
+        now = try await SSHSession.connect(to: endpoint, using: credential)
+        #expect(try await waiting == words)
+        #expect(try await road.port(OwnPort(port)) == near)
+        // By name, as everything else that a page loads.
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.proxyConfigurations = [try await road.door().proxy]
+        let named = URLSession(configuration: configuration)
+        defer { named.invalidateAndCancel() }
+        let url = try #require(URL(string: "http://pages.localhost:\(port)/"))
+        #expect(try await named.data(from: url).0 == words)
+        // Nobody answers there any more.
+        let gone = try #require(URL(string: "http://pages.localhost:\(port)/gone"))
+        await #expect(throws: (any Error).self) { try await named.data(from: gone) }
+        #expect(road.trouble("pages.localhost", port) == .silent)
+        // A name that nobody knows, and one that this sign-in may not connect to.
+        for (host, trouble) in [("nowhere.invalid", PageTrouble.unknown), ("elsewhere.invalid", .refused)] {
+            let address = try #require(URL(string: "http://\(host)/"))
+            await #expect(throws: (any Error).self) { try await named.data(from: address) }
+            #expect(road.trouble(host, 80) == trouble)
+        }
+        road.close()
+        await #expect(throws: (any Error).self) { try await read("") }
     }
 
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil), arguments: [true, false])

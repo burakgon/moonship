@@ -1959,70 +1959,70 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("file-add").isEnabled)
     }
 
+    /// An address over three rows of a Terminal: a press on any of them leads
+    /// to the whole of it. Where it opens is asked, and by way of the computer
+    /// it goes out from there. A page of the computer itself opens at once.
     private func tapWrappedAddress(direct: Bool) throws {
         if direct { try useDirectOnly() } else { try start() }
         let grid = try newTestTerminal()
-        button("keyboard").tap()
-        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
-        // Put the URL at the top of a clean viewport. Use the local test
-        // website, never the network, the clipboard or a real browser.
-        app.typeText(
-            "printf '\\033[2J\\033[H  http://localhost:%s/\\n  ?week=w12&team=orange\\n  #plan.\\n' \"$(cat \"$HOME/preview-port\")\"\n"
-        )
-        button("keyboard").tap()
-        let text = expectation(for: NSPredicate(format: "value CONTAINS '#plan.'"), evaluatedWith: grid)
-        wait(for: [text], timeout: 5)
+        // At the top of a clean viewport. A name that nobody has, and the
+        // local test website: never the network, nor a real browser.
+        func write(_ place: String, _ argument: String = "") {
+            button("keyboard").tap()
+            XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+            app.typeText(
+                "printf '\\033[2J\\033[H  http://\(place)/\\n  ?week=w12&team=orange\\n  #plan.\\n'\(argument)\n")
+            button("keyboard").tap()
+        }
+        /// Once the command itself is off the screen.
+        func waitFor(_ words: String) {
+            let shown = NSPredicate(format: "value CONTAINS %@ AND NOT value CONTAINS '033['", words)
+            wait(for: [expectation(for: shown, evaluatedWith: grid)], timeout: 6)
+        }
+        write("nowhere.invalid")
+        waitFor("nowhere.invalid/")
         capture("Wrapped address in terminal", fold: false)
         // The system's dialog asks where it opens, titled with the address
         // as it is read, without "http://".
-        let value = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'localhost:'")).firstMatch
-        // "Open on" the computer, by its name.
-        let there = app.buttons.matching(
-            NSPredicate(
-                format: "identifier == 'link-computer' OR (label BEGINSWITH 'Open on ' AND label != %@)",
-                "Open on This Phone")
-        ).firstMatch
-        func tap(_ y: CGFloat) throws -> String {
+        let value = app.staticTexts["nowhere.invalid/?week=w12&team=orange#plan"].firstMatch
+        let there = questionButton("link-computer", "Open via Studio")
+        func tap(_ y: CGFloat) {
             grid.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: 32, dy: y)).tap()
-            XCTAssertTrue(value.waitForExistence(timeout: 3), app.debugDescription)
-            XCTAssertTrue(value.label.hasSuffix("/?week=w12&team=orange#plan"), value.label)
+        }
+        for (row, y) in [CGFloat(10), 22, 34].enumerated() {
+            tap(y)
+            XCTAssertTrue(value.waitForExistence(timeout: 3), "\(row) " + app.debugDescription)
             XCTAssertTrue(there.waitForExistence(timeout: 3), app.debugDescription)
             XCTAssertTrue(questionButton("link-here", "Open on This Phone").isHittable)
             XCTAssertTrue(questionButton("link-copy", "Copy Link").exists)
             XCTAssertFalse(app.webViews.firstMatch.exists)
-            return "http://" + value.label
+            if row == 0 { capture("Link destination", fold: false) }
+            if row < 2 {
+                cancelQuestion("link-cancel")
+                XCTAssertTrue(value.waitForNonExistence(timeout: 3))
+                XCTAssertTrue(grid.exists)
+            }
         }
-        let original = try tap(10)
-        capture("Link destination", fold: false)
-        cancelQuestion("link-cancel")
-        XCTAssertTrue(value.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(grid.exists)
-        XCTAssertEqual(try tap(22), original)
         there.tap()
-        XCTAssertTrue(value.waitForNonExistence(timeout: 6), app.debugDescription)
-        // What became of it stands at the foot a moment.
+        // It was the computer that looked for the name.
         XCTAssertTrue(
-            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Opened on '")).firstMatch
-                .waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(grid.exists)
-        XCTAssertFalse(app.webViews.firstMatch.exists)
-        // Both test transports write only to the disposable fixture.
-        button("keyboard").tap()
-        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
-        app.typeText("printf 'opened=%s\\n' \"$(cat \"$HOME/opened-link\")\"\n")
-        // The terminal's accessibility value separates physical rows. A
-        // narrow viewport can break the fixture's reply inside the URL.
-        let printed = ("opened=" + original).map { NSRegularExpression.escapedPattern(for: String($0)) }
-            .joined(separator: #"\n?"#)
-        let returned = NSPredicate(format: "value MATCHES %@", "(?s).*" + printed + ".*")
-        wait(for: [expectation(for: returned, evaluatedWith: grid)], timeout: 6)
-        button("keyboard").tap()
-        XCTAssertEqual(try tap(34), original)
-        questionButton("link-here", "Open on This Phone").tap()
-        answerTunnel()
+            app.staticTexts["Studio can’t find nowhere.invalid."].firstMatch.waitForExistence(timeout: 15),
+            app.debugDescription)
+        XCTAssertTrue(button("browser-again").isHittable)
+        capture("A name that the computer does not know", fold: false)
+        button("browser-close").tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 4))
+        write("localhost:%s", " \"$(cat \"$HOME/preview-port\")\"")
+        waitFor("localhost:")
+        tap(34)
         XCTAssertTrue(
             app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 10),
             app.debugDescription)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        let address = button("browser-address")
+        XCTAssertTrue((address.value as? String ?? "").hasPrefix("localhost:"), "\(address.value ?? "")")
+        XCTAssertTrue((address.value as? String ?? "").hasSuffix("Through Studio"), "\(address.value ?? "")")
+        capture("A page of the computer", fold: false)
         button("browser-close").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 4))
         endTestTerminal(grid)
@@ -2045,24 +2045,21 @@ final class Flows: XCTestCase {
         let grid = try newTestTerminal()
         button("keyboard").tap()
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
-        app.typeText(
-            "printf '\\033[2J\\033[H  http://localhost:%s/?week=w12\\n' \"$(cat \"$HOME/preview-port\")\"\n")
+        app.typeText("printf '\\033[2J\\033[H  http://nowhere.invalid/?week=w12\\n'\n")
         button("keyboard").tap()
-        let text = expectation(for: NSPredicate(format: "value CONTAINS '?week=w12'"), evaluatedWith: grid)
+        let text = expectation(
+            for: NSPredicate(format: "value CONTAINS '?week=w12' AND NOT value CONTAINS '033['"), evaluatedWith: grid)
         wait(for: [text], timeout: 5)
         grid.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: 32, dy: 10)).tap()
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3), app.debugDescription)
         capture("Fold, link")
         sleep(1)
-        let here = questionButton("link-here", "Open on This Phone")
-        XCTAssertTrue(here.waitForExistence(timeout: 3) && here.isHittable, app.debugDescription)
+        let there = questionButton("link-computer", "Open via Studio")
+        XCTAssertTrue(there.waitForExistence(timeout: 3) && there.isHittable, app.debugDescription)
         XCTAssertEqual(app.alerts.count, 1, app.debugDescription)
         XCTAssertFalse(app.webViews.firstMatch.exists)
-        here.tap()
-        answerTunnel()
-        XCTAssertTrue(
-            app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 10),
-            app.debugDescription)
+        there.tap()
+        XCTAssertTrue(button("browser-again").waitForExistence(timeout: 15), app.debugDescription)
         button("browser-close").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 4))
         XCTAssertFalse(app.alerts.firstMatch.exists)
@@ -2137,21 +2134,11 @@ final class Flows: XCTestCase {
         return system.allElementsBoundByIndex.first { $0.isHittable } ?? system.firstMatch
     }
 
-    /// The answer to the question before a tunnel opens.
-    private func answerTunnel(_ answer: String = "Open Tunnel") {
-        let question = app.alerts["Open tunnel?"].firstMatch
-        XCTAssertTrue(question.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(question.staticTexts.allElementsBoundByIndex.contains { $0.label.hasSuffix(" is on Studio.") })
-        question.buttons[answer].tap()
-        XCTAssertTrue(question.waitForNonExistence(timeout: 5), app.debugDescription)
-    }
-
     /// The fixture's website, from the list of running servers.
     private func openServerPage() -> XCUIElement {
         let server = app.buttons["running-server"].firstMatch
         XCTAssertTrue(server.waitForExistence(timeout: 10), app.debugDescription)
         server.tap()
-        answerTunnel()
         let first = app.webViews.staticTexts["A day near the shore"].firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
         return first
@@ -2170,22 +2157,15 @@ final class Flows: XCTestCase {
         return second
     }
 
-    /// A server of the computer opens through a tunnel that is asked about.
-    /// The page has the whole screen, its history goes back and forth, and
-    /// closing the browser leaves the session as it was.
+    /// A server of the computer opens as it is pressed. The page has the whole
+    /// screen, its history goes back and forth, and closing the browser leaves
+    /// the session as it was.
     func testBrowserOverSSH() throws {
         try start()
         // Someone types in the Terminal: the browser only borrows the keyboard.
         button("keyboard").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         openBrowser()
-        // Not wanted: nothing opens, and nothing written is lost.
-        let server = app.buttons["running-server"].firstMatch
-        XCTAssertTrue(server.waitForExistence(timeout: 10), app.debugDescription)
-        server.tap()
-        answerTunnel("Cancel")
-        XCTAssertTrue(server.isHittable)
-        XCTAssertFalse(app.webViews.firstMatch.exists)
         let first = openServerPage()
         capture("Preview via SSH", fold: false)
         let page = app.webViews.firstMatch
@@ -2242,16 +2222,11 @@ final class Flows: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
         button("browser-back").tap()
         XCTAssertTrue(first.waitForExistence(timeout: 6), app.debugDescription)
-        // A port where nothing listens. Not wanted at first: what was written stays, and so does the keyboard.
+        // A port where nothing listens.
         button("browser-address").tap()
         XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
         app.typeText("localhost:9")
         app.typeText("\n")
-        answerTunnel("Cancel")
-        XCTAssertEqual(field.value as? String, "localhost:9")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), app.debugDescription)
-        app.typeText("\n")
-        answerTunnel()
         let again = button("browser-again")
         XCTAssertTrue(again.waitForExistence(timeout: 12), app.debugDescription)
         capture("Page that did not load", fold: false)
@@ -3247,7 +3222,6 @@ final class Flows: XCTestCase {
         let server = app.buttons["running-server"].firstMatch
         XCTAssertTrue(server.waitForExistence(timeout: 9), app.debugDescription)
         server.tap()
-        button("Open Tunnel").tap()
         let first = app.webViews.staticTexts["A day near the shore"].firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
         capture("Paired preview")

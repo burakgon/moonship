@@ -223,31 +223,14 @@ final class Computer: Identifiable {
     /// New work came in front of what is still opening, or something was
     /// done on its page since: what opens stays behind that.
     @ObservationIgnored var opensBehind = false
-    private let standaloneBrowser = Browser()
+    /// What the pages of its browser share, whichever Terminal they are beside.
+    @ObservationIgnored private(set) lazy var pageHome = makePageHome()
+    @ObservationIgnored var reaching: (connection: UUID, able: Bool)?
+    @ObservationIgnored private lazy var standaloneBrowser = Browser { [weak self] in self?.pageHome }
     var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
-    private var browsers: [Browser] { [standaloneBrowser] + terminals.values.map(\.browser) }
+    var browsers: [Browser] { [standaloneBrowser] + terminals.values.map(\.browser) }
 
     var shells = ShellLayout()
-    private(set) var forwards = [PortForward]()
-
-    func track(_ forward: PortForward) {
-        guard forward.active else {
-            forward.close()
-            return
-        }
-        let id = forward.id
-        forward.onExpired = { [weak self] in self?.forwards.removeAll { $0.id == id } }
-        forwards.append(forward)
-    }
-
-    func closeForwards() {
-        let old = forwards
-        forwards = []
-        for forward in old {
-            forward.onExpired = nil
-            forward.close()
-        }
-    }
     @ObservationIgnored var lookup: ((UUID) -> Computer?)?
     @ObservationIgnored var changed: (() -> Void)?
     /// It is connected, by itself: what is reached through it can go on.
@@ -385,7 +368,6 @@ final class Computer: Identifiable {
         disconnect(permanent: false)
         userStopped = false
         if let credential {
-            closeForwards()
             temporaryCredential = credential
             #if DEBUG && targetEnvironment(simulator)
                 if case .password(let words) = credential, let known = Self.testPassword, known.words == words {
@@ -1085,11 +1067,9 @@ final class Computer: Identifiable {
                 }
                 detail = Self.reason(error)
                 if error is TurnedAway { turnedAway = true }
-                // Only transient path failures may keep a preview alive.
+                // Only transient path failures may keep a roaming Terminal alive.
                 defer {
                     if token == generation && state != .suspended {
-                        closeForwards()
-                        for browser in browsers { browser.stopPreviews() }
                         for t in terminals.values where t.roaming != nil { t.detach() }
                     }
                 }
@@ -1365,11 +1345,8 @@ final class Computer: Identifiable {
                     replacement.session.close()
                     return
                 }
-                for browser in browsers { browser.replaceSSHPreviews(original, with: replacement.session) }
-                for forward in forwards { forward.replace(original, with: replacement.session) }
                 original.close()
                 retainTools(replacement.session, endpoint: replacement.endpoint)
-                if online { resumeTools() }
             } catch {
                 guard eligible(), !check.progressed else { return }
                 toolsRetry.failed(error)
@@ -1404,7 +1381,6 @@ final class Computer: Identifiable {
                 }
                 auxiliary = nil
                 retainTools(session, endpoint: endpoint)
-                if online { resumeTools() }
             } catch {
                 guard let self, !Task.isCancelled, connectionID == current else { return }
                 auxiliary = nil
@@ -1427,27 +1403,7 @@ final class Computer: Identifiable {
         }
     }
 
-    private func resumeTools() {
-        if let directDestination {
-            for browser in browsers { browser.resumePreviews(direct: directDestination) }
-        }
-        if let crossing {
-            for browser in browsers { browser.resumePreviews(through: crossing.way) }
-            for forward in forwards where !forward.active {
-                do { try forward.resume(through: crossing.way) } catch { forward.close() }
-            }
-        }
-        if let ssh {
-            for browser in browsers { browser.resumePreviews(on: ssh, to: profile.installation) }
-            for forward in forwards where !forward.active {
-                // Resume only after successful installation and Keeper checks.
-                do { try forward.resume(on: ssh, to: profile.installation) } catch { forward.close() }
-            }
-        }
-    }
-
     private func established() {
-        resumeTools()
         state = .online
         turnedAway = false
         misses = 0
@@ -1456,6 +1412,7 @@ final class Computer: Identifiable {
         liveSince = .now
         firstScreenMs = Self.elapsed(since: started)
         if passage != nil { arrived?() }
+        for browser in browsers { browser.back() }
     }
 
     private static func elapsed(since instant: ContinuousClock.Instant?) -> Int? {
@@ -1867,7 +1824,6 @@ final class Computer: Identifiable {
             keeperLoss = nil
             detail = nil
             directRetry = DirectRetry()
-            closeForwards()
             lostAt = nil
             roundTrips = TimingSamples()
             waitingForGrid = nil
@@ -1909,10 +1865,6 @@ final class Computer: Identifiable {
         let old = bridge
         bridge = nil
         old?.close()
-        for browser in browsers { browser.suspendPreviews(keepingSSH: keepingTools) }
-        if !keepingTools {
-            for forward in forwards { forward.suspend() }
-        }
         auxiliary?.cancel()
         auxiliary = nil
         directFiles?.close()

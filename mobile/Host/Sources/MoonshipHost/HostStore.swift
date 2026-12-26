@@ -14,11 +14,13 @@ struct HostStore: Sendable {
         var screens = false
         var input = false
         var directory = false
+        /// What was chosen for web pages; nil where nobody ever did.
         var web: Bool?
-        var links: Bool?
         // Older versions have no enabled field. Preserve their network
         // selection and all explicit permissions during the upgrade.
         var enabled: Bool?
+        /// A phone that gets in has a Terminal here, which reaches no less.
+        var opensPages: Bool { web != false }
         static let initial = Self(addresses: ["local"], port: 47761, advertise: false, enabled: true)
 
         func endpoints(on interfaces: [HostInterface], tailscale: String?) -> Set<String> {

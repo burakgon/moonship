@@ -8,6 +8,7 @@ struct ComputerPage: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
     @State private var removing = false
+    @State private var clearing = false
     /// How it is signed in to, as the Keychain has it.
     @State private var login: Login?
 
@@ -23,6 +24,7 @@ struct ComputerPage: View {
             Section { if host.profile.byItself { reached } else { through } }
             Section {
                 NavigationLink("Diagnostics", value: MoreRoute.diagnostics).accessibilityIdentifier("diagnostics")
+                clear
             }
             Section {
                 if host.online || host.state == .dialing {
@@ -165,6 +167,20 @@ struct ComputerPage: View {
                 })
         )
         .toggleStyle(GreenSwitch())
+    }
+
+    /// The sites that a person signed in to by way of it.
+    private var clear: some View {
+        Button("Clear Browser Data…") { clearing = true }
+            .accessibilityIdentifier("computer-browser-clear")
+            .askBeside(
+                Text("Clear browser data?"), isPresented: $clearing,
+                message: Text(
+                    "This signs you out of the sites you opened via \(name) on this phone and closes its pages.")
+            ) {
+                Button("Clear", role: .destructive) { host.clearPages() }
+                    .accessibilityIdentifier("computer-browser-clear-now")
+            }
     }
 
     // MARK: Letting it go

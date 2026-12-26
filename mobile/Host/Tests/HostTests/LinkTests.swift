@@ -31,13 +31,17 @@ struct Fixture {
 }
 @Suite(.serialized)
 struct LinkTests {
-    @Test func openingABrowserIsSeparateFromPreviewAndRequiresAWebAddress() throws {
-        let legacy = try JSONDecoder().decode(
-            HostStore.Settings.self,
-            from: Data(
-                #"{"addresses":["127.0.0.1"],"port":47761,"advertise":false,"screens":false,"input":false,"directory":true,"web":true}"#
-                    .utf8))
-        #expect(legacy.web == true && legacy.links != true)
+    /// What was chosen stays; where nobody ever chose, pages open. An older
+    /// Moonship kept whether links open here too, which no phone asks any more.
+    @Test func pagesOpenByWayOfThisMacUnlessThatWasTurnedOff() throws {
+        for (kept, opens) in [("", true), (#","web":true,"links":true"#, true), (#","web":false,"links":true"#, false)] {
+            let words = #"{"addresses":["127.0.0.1"],"port":47761,"advertise":false,"screens":false,"input":false,"directory":true\#(kept)}"#
+            let settings = try JSONDecoder().decode(HostStore.Settings.self, from: Data(words.utf8))
+            #expect([.servers, .browser, .reach].allSatisfy { settings.allows($0) == opens } && !settings.allows(.openLink))
+        }
+    }
+
+    @Test func aLinkIsAWebAddressAndNothingElse() throws {
         for value in [
             "file:///tmp/page", "javascript:alert('x')", "data:text/plain,x", "moonship://command",
             "//example.org/x", "http:example.org", "https://", "https://user@example.org",
@@ -48,38 +52,6 @@ struct LinkTests {
         for value in ["http://[::1]:4321/ok", "HTTPS://example.org/page?q=1&x=a%2Fb#go", "https://example.org/日本"] {
             #expect(WebAddress(value) != nil)
         }
-    }
-
-    @Test @MainActor func oneConfirmedLinkOpensOnlyOnceEvenWithAnExtraMessage() async throws {
-        @MainActor final class Receiver { var addresses = [URL]() }
-        let spy = Receiver()
-        let fixture = try Fixture()
-        defer { fixture.clean() }
-        let listener = try LinkListener(store: fixture.store, address: "127.0.0.1", port: 0) { channel, stream, _ in
-            guard channel == .openLink else { throw LinkFailure.rejected }
-            try await WebApps.launch(stream) { url in
-                spy.addresses.append(url)
-                return true
-            }
-        }
-        defer { listener.stop() }
-        let port = try await listener.start()
-        func connect() async throws -> DirectStream {
-            try await DirectStream.dial("127.0.0.1", ticket: fixture.ticket, channel: .openLink, port: port)
-        }
-        let bad = try await connect()
-        defer { bad.close() }
-        try await bad.send(LinkMessage.encode("file:///tmp/skip"))
-        await #expect(throws: (any Error).self) { try await bad.read(count: 1) }
-        #expect(spy.addresses.isEmpty)
-        let valid = try await connect()
-        defer { valid.close() }
-        #expect(spy.addresses.isEmpty)
-        let address = "https://example.org/story?q=123&lang=tr#note"
-        try await valid.send(LinkMessage.encode(address) + LinkMessage.encode(address))
-        let confirmed = try await valid.read(count: 1)
-        #expect(confirmed == Data([1]))
-        #expect(spy.addresses.map(\.absoluteString) == [address])
     }
 
     @Test func onlyAnAuthenticatedPathCanUseTheReplyWindow() async throws {

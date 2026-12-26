@@ -11,6 +11,8 @@ public struct ThroughRequest: Encodable, Hashable, Sendable {
         case files
         /// What one of its programs serves on this port.
         case web(UInt16)
+        /// What that computer reaches there.
+        case reach(FarPlace)
         /// Which programs serve something: one message, and the end.
         case servers
     }
@@ -46,17 +48,24 @@ public struct ThroughRequest: Encodable, Hashable, Sendable {
         case .terminal: "terminal"
         case .files: "files"
         case .web: "web"
+        case .reach: "reach"
         case .servers: "servers"
         }
     }
 
-    private enum Key: String, CodingKey { case computer, what, port }
+    private enum Key: String, CodingKey { case computer, what, host, port }
 
     public func encode(to encoder: any Encoder) throws {
         var list = encoder.container(keyedBy: Key.self)
         try list.encode(computer, forKey: .computer)
         try list.encode(what, forKey: .what)
-        if case .web(let port) = purpose { try list.encode(port, forKey: .port) }
+        switch purpose {
+        case .web(let port): try list.encode(port, forKey: .port)
+        case .reach(let place):
+            try list.encode(place.host, forKey: .host)
+            try list.encode(place.port, forKey: .port)
+        case .terminal, .files, .servers: break
+        }
     }
 }
 

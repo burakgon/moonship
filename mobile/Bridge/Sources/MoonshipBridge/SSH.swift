@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import MoonshipLink
 import NIOCore
 import NIOSSH
 import NIOTransportServices
@@ -255,6 +256,8 @@ public enum SSHRequest: Sendable {
     case terminal(command: String?, columns: Int, rows: Int)
     case files
     case forward(port: Int, ipv6: Bool = false)
+    /// Whatever the computer reaches there. It may take its time to answer.
+    case reach(FarPlace)
 }
 
 public enum SSHOutput: Sendable {
@@ -740,6 +743,12 @@ public final class SSHSession: Sendable {
                         .init(
                             targetHost: ipv6 ? "::1" : "127.0.0.1", targetPort: port,
                             originatorAddress: try .init(ipAddress: "127.0.0.1", port: 0)))
+                } else if case .reach(let place) = request {
+                    guard place.valid else { throw BridgeFailure.malformed }
+                    type = .directTCPIP(
+                        .init(
+                            targetHost: place.host, targetPort: Int(place.port),
+                            originatorAddress: try .init(ipAddress: "127.0.0.1", port: 0)))
                 } else {
                     type = .session
                 }
@@ -780,7 +789,7 @@ public final class SSHSession: Sendable {
                 try await pipe.triggerUserOutboundEvent(
                     SSHChannelRequestEvent.SubsystemRequest(subsystem: "sftp", wantReply: true)
                 ).get()
-            case .forward: break
+            case .forward, .reach: break
             }
             return result
         } catch {

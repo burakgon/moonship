@@ -293,9 +293,10 @@ the other computer for any of this, and no phone gets into it by itself.
 ### What a phone may do on this Mac
 
 At the end of the same page, on a Mac: whether a phone may see a screen or a
-window that you pick on it, use the keyboard and pointer there, open links here,
-and show the pages of web servers that run here. The first two are off until
-you turn them on, and macOS asks you once for each.
+window that you pick on it, use the keyboard and pointer there, and open web
+pages through this Mac. The first two are off until you turn them on, and macOS
+asks you once for each. Web pages are on until you turn them off: they reach
+what a Terminal here reaches.
 
 Under **This Mac**, **Details** has the rest: whether phones can connect at
 all, on which networks, on which port, whether this Mac announces itself on the

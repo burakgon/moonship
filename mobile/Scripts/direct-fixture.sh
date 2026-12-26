@@ -4,7 +4,7 @@ set -euo pipefail
 : "$MS_TEST_DIR" "$MS_TEST_BIN" "$MOONSHIP_RUNTIME_DIR"
 [[ "$MS_TEST_DIR" == "$HOME"/.moonship-check.* && "$MOONSHIP_RUNTIME_DIR" == "$MS_TEST_DIR/run" ]] || exit 2
 export MS_DIRECT_FIXTURE="$MS_TEST_DIR"
-host="$PWD/mobile/Host/.build/debug/moonship-direct"
+host="${MS_DIRECT_HOST:-$PWD/mobile/Host/.build/debug/moonship-direct}"
 [[ -x "$host" ]] || { echo 'Build mobile/Host first.' >&2; exit 2; }
 tools="$MS_TEST_DIR/Applications/Moonship.app/Contents/Helpers"
 mkdir -p "$tools" "$MS_TEST_DIR/.local/bin"
@@ -26,7 +26,7 @@ exec "$host" "\$@"
 EOF
 chmod 700 "$tools/moonship-direct"
 port=$(python3 -I -c 'import socket; s=socket.socket(type=socket.SOCK_DGRAM); s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
-printf '{"addresses":["127.0.0.1"],"port":%d,"advertise":false,"screens":true,"input":true,"directory":true,"web":true,"links":true}' "$port" | "$host" configure
+printf '{"addresses":["127.0.0.1"],"port":%d,"advertise":false,"screens":true,"input":true,"directory":true,"web":true}' "$port" | "$host" configure
 [[ -r "$MS_TEST_DIR/Direct/settings.json" ]] || exit 3
 "$host" serve >"$MS_TEST_DIR/direct.log" 2>&1 &
 server=$!

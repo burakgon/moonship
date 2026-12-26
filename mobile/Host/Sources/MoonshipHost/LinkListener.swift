@@ -87,7 +87,7 @@ final class LinkListener: Sendable {
                     let id = ObjectIdentifier(stream)
                     guard
                         state.withLock({ state in
-                            guard !state.closed, state.streams.count < 64 else { return false }
+                            guard !state.closed, state.streams.count < 160 else { return false }
                             state.streams[id] = stream
                             return true
                         })

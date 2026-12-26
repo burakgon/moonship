@@ -13,7 +13,7 @@ struct IntegratedDirectTests {
         let settings = try store.prepare()
         #expect(settings.enabled == true && settings.addresses == ["local"])
         #expect(!settings.screens && !settings.input && !settings.directory && !settings.advertise)
-        #expect(settings.links != true && settings.web != true)
+        #expect(settings.web == nil && settings.opensPages)
         #expect(try store.members().isEmpty)
         let lan = HostInterface(name: "en0", address: "10.1.1.5", loopback: false)
         let changed = HostInterface(name: "en1", address: "192.168.218.43", loopback: false)
@@ -43,7 +43,7 @@ struct IntegratedDirectTests {
         let store = fixture.store
         var prefs = try store.settings()
         prefs.addresses = ["tailscale", "10.5.3.1"]
-        prefs.links = true
+        prefs.web = false
         try store.configure(prefs)
         #expect(try store.prepare() == prefs)
         #expect(try store.identity().pin == fixture.ticket.server)
@@ -148,8 +148,8 @@ struct IntegratedDirectTests {
         let text = try #require(shows.code)
         // What is changed beside it does not end the code, nor does a phone
         // that is on its way have to be told another port.
-        #expect(window.answer(Data(#"{"do":"set","links":true,"port":50321}"#.utf8)) != nil)
-        #expect(try fixture.store.settings().port == 50321 && fixture.store.settings().links == true)
+        #expect(window.answer(Data(#"{"do":"set","web":false,"port":50321}"#.utf8)) != nil)
+        #expect(try fixture.store.settings().port == 50321 && fixture.store.settings().web == false)
         #expect(try ask(#"{"do":"look"}"#).code == text)
         let offer = try JSONDecoder().decode(LinkInvitation.self, from: Data(text.utf8))
         let phone = Display()
@@ -219,7 +219,7 @@ struct IntegratedDirectTests {
     /// What Moonship's window reads of the settings.
     private struct Settings: Decodable {
         struct Network: Decodable { let address: String; let on, here: Bool }
-        let on, elsewhere, screens, input, links, tailscale_list: Bool
+        let on, elsewhere, screens, input, web, tailscale_list: Bool
         let port: UInt16
         let networks: [Network]
         let failed: String?
@@ -234,18 +234,18 @@ struct IntegratedDirectTests {
             try JSONDecoder().decode(Settings.self, from: try #require(window.answer(Data(said.utf8))))
         }
         let first = try ask(#"{"do":"settings"}"#)
-        #expect(!first.on && !first.elsewhere && first.port == 47761 && !first.links && first.failed == nil)
+        #expect(!first.on && !first.elsewhere && first.port == 47761 && first.web && first.failed == nil)
         #expect(first.chosen == ["127.0.0.1"])
         #expect(first.networks.prefix(2).map(\.address) == ["local", "tailscale"])
-        #expect(try ask(#"{"do":"set","links":true}"#).links)
+        #expect(try !ask(#"{"do":"set","web":false}"#).web)
         #expect(try ask(#"{"do":"set","tailscale_list":true}"#).tailscale_list)
-        #expect(try fixture.store.settings().links == true && fixture.store.settings().directory)
+        #expect(try fixture.store.settings().web == false && fixture.store.settings().directory)
         // Nobody controls a screen that they do not see.
         let unseen = try ask(#"{"do":"set","input":true}"#)
         #expect(unseen.failed == "unseen" && !unseen.input)
         #expect(try ask(#"{"do":"set","screens":true,"input":true}"#).input)
         let without = try ask(#"{"do":"set","screens":false}"#)
-        #expect(!without.screens && !without.input && without.links && without.failed == nil)
+        #expect(!without.screens && !without.input && !without.web && without.failed == nil)
         #expect(try ask(#"{"do":"set","network":"local","yes":true}"#).networks.first?.on == true)
         // Direct has to be reached at one at least, and not at a port of the
         // system's own: it stays as it was, and that is said.
@@ -256,9 +256,9 @@ struct IntegratedDirectTests {
         #expect(port.failed == "port" && port.port == 47761)
         // The command line changes them as well.
         var other = try fixture.store.settings()
-        other.links = false
+        other.web = true
         try fixture.store.configure(other)
-        #expect(try !ask(#"{"do":"settings"}"#).links)
+        #expect(try ask(#"{"do":"settings"}"#).web)
     }
 
     @Test func theNetworksAtHomeAreChosenTogetherOrOneByOne() throws {
@@ -291,7 +291,7 @@ struct IntegratedDirectTests {
         defer { fixture.clean() }
         let all = HostStore.Settings(
             addresses: ["127.0.0.1"], port: 50321, advertise: true, screens: true, input: true, directory: true,
-            web: true, links: true, enabled: false)
+            web: true, enabled: false)
         try fixture.store.configure(all)
         let mac = try fixture.store.identity().pin
         // Turned on again it is as it was.
@@ -300,9 +300,9 @@ struct IntegratedDirectTests {
         try Data("{".utf8).write(to: fixture.store.home.appending(path: "settings.json"))
         #expect(throws: (any Error).self) { try fixture.store.prepare() }
         let window = DirectInterface(HostConsole(preview: fixture.store, interfaces: []))
-        let told = try #require(window.answer(Data(#"{"do":"set","links":true}"#.utf8)))
+        let told = try #require(window.answer(Data(#"{"do":"set","tailscale_list":true}"#.utf8)))
         let settings = try JSONDecoder().decode(Settings.self, from: told)
-        #expect(settings.failed == "kept" && !settings.on && !settings.links && !settings.screens)
+        #expect(settings.failed == "kept" && !settings.on && !settings.tailscale_list && !settings.screens)
         #expect(throws: (any Error).self) { try fixture.store.settings() }
         // Nobody sees or controls anything by it, and the phones that were
         // connected are those that get in.

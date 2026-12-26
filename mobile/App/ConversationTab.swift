@@ -136,14 +136,11 @@ struct ConversationTab: View {
             below = $0
         }
         .background(Color(rgb: theme.background))
-        // An agent's words lead to a page, which asks where it opens, and to
-        // nothing else of this phone.
+        // An agent's words lead to a page or a letter, and to nothing else of
+        // this phone.
         .environment(
             \.openURL,
-            OpenURLAction { url in
-                fleet.link = WebInvitation(url, host: host, terminal: terminal)
-                return fleet.link == nil ? .discarded : .handled
-            }
+            OpenURLAction { url in fleet.press(url, on: host, in: terminal) ? .handled : .discarded }
         )
         .task(id: reading) {
             draft.target = terminal.id

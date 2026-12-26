@@ -334,17 +334,44 @@ Başka bir adres ya da bilgisayardaki bir portu yazmak için adrese dokunun.
 Yazarken liste açık sayfaları ve bilgisayarda çalışan sunucuları gösterir.
 Aynı sunucudaki başka bir yol öndeki sayfada açılır; başka her adres, açık
 olanların yanında kendi sayfasında açılır. Bir sayfayı kapatmak için
-satırını kaydırın. Moonship bir sunucuya tünel açmadan önce sorar.
+satırını kaydırın.
+
+**Tarayıcı bilgisayarın ağından çıkar.** `localhost:3000` orada çalışan
+sunucudur; yalnızca onun ağının ya da VPN’inin ulaşabildiği bir sayfa da
+telefonda açılır. Hangi bilgisayar üzerinden gidildiği adresin altında yazar.
+Bir siteye bir kez giriş yaparsınız: girişler telefonda, her bilgisayar için
+ayrı tutulur. Bilgisayarın sayfasındaki **Tarayıcı Verilerini Temizle…**
+hepsinden çıkış yapar; bilgisayarı kaldırdığınızda da silinirler. Bilgisayar
+bağlı değilken sayfaları yerinde kalır; yüklenemeyen bir sayfa, bilgisayar
+döndüğünde kendiliğinden gelir.
 
 **…** menüsünde Yenile, Sayfada Bul ve Masaüstü Sitesi, sonra Paylaş… ve
 **İşaretle ve Ajana Gönder**, en sonda Sayfayı Kapat vardır. Bir sayfa
-yüklenemediğinde ya da tüneli sona erdiğinde adresin üstündeki tek satır
-bunu ve geri dönüş yolunu söyler. Bir sayfanın kendi sorduğu şey, başlığında
-sayfanın adresiyle, sistemin sorusu olarak gelir.
+yüklenemediğinde adresin üstündeki tek satır nedenini ve geri dönüş yolunu
+söyler. Bir sayfanın kendi sorduğu şey, başlığında sayfanın adresiyle,
+sistemin sorusu olarak gelir.
 
-Tarayıcı, bilgisayarda çalışan geliştirme sunucularını listeler; birini açmak
-onu bir tünelle telefona getirir. Satırını kaydırınca çıkan **Tüneli Kapat**
-bunu bitirir ve sayfalarını kapatır.
+Tarayıcı, bilgisayarda çalışan geliştirme sunucularını listeler; görmek için
+birine dokunun. Satırını kaydırınca çıkan **Kapat** sayfalarını kapatır.
+
+### Bağlantılar
+
+Bir sohbette ya da Terminal’de `localhost:3000` gibi bilgisayarın kendi
+sayfasına giden bir bağlantı hemen o tarayıcıda açılır. Öteki her bağlantı
+için nerede açılacağı sorulur:
+
+- **Bu Telefonda Aç**, onu telefonunuzdaki herhangi bir bağlantı gibi açar:
+  ait olduğu uygulamada ya da oturumlarınızın açık olduğu kendi
+  tarayıcınızda.
+- Bilgisayarın adıyla **… Üzerinden Aç**, onu telefonda, bilgisayarın
+  tarayıcısında açar.
+
+Codex’in ya da bir MCP sunucusununki gibi sonunda bilgisayardaki programa dönen
+bir giriş, her iki yolda da oraya kendiliğinden ulaşır.
+
+Koduyla bağladığınız bir Mac’te bunun için Moonship 0.46 gerekir. Telefonların
+onun üzerinden web sayfası açıp açamayacağı oradaki Settings › Computers and
+Phones bölümünde bir anahtardır; siz kapatana kadar açıktır.
 
 **Ekranlar** (bir Terminal’in **…** menüsünde) koduyla bağladığınız bir
 Mac’in ekranlarını, pencerelerini, tarayıcı sayfalarını ve simülatörlerini

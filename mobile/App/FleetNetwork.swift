@@ -437,6 +437,7 @@ extension Fleet {
                     target.state = .stopped(String(localized: "Select a verified SSH jump host."))
                 }
                 drop(going, telling: forgets(going))
+                Computer.forgetPages(of: going.id)
             }
             for other in computers where other.profile.ways.contains(where: { $0.over == host.id }) {
                 other.profile.ways.removeAll { $0.over == host.id }
@@ -455,6 +456,7 @@ extension Fleet {
         } catch { notice = error.localizedDescription }
         forget(host.id)
         drop(host)
+        Computer.forgetPages(of: host.id)
         scheduleSave()
     }
 
@@ -632,20 +634,6 @@ extension Computer {
     /// screens could be seen here, and do not come that way.
     var hidesScreens: Bool {
         directDestination == nil && (crossing != nil || !profile.byItself) && system?.hasPrefix("macOS") == true
-    }
-
-    /// Why it did not open a link: it `said` no to that, or nothing came back.
-    /// An older one has the switch elsewhere, under another name.
-    func refusedLink(named name: String, said: Bool) -> String {
-        guard said else {
-            return String(localized: "Opening was not confirmed. Check the computer before trying again.")
-        }
-        return neighbours.older
-            ? String(
-                localized:
-                    "Update Moonship on \(name). You then allow links there, in Settings › Computers and Phones.")
-            : String(
-                localized: "To open links on \(name), allow that there in Moonship: Settings › Computers and Phones.")
     }
 
     /// The computer that this one is reached through now, or would be: none

@@ -232,7 +232,7 @@ import Testing
         #expect(servers.map(\.port) == [5173, 8000] && servers.allSatisfy(\.valid))
         for (name, purpose) in [
             ("terminal", ThroughRequest.Purpose.terminal), ("files", .files), ("servers", .servers),
-            ("web", .web(5173)),
+            ("web", .web(5173)), ("reach", .reach(try FarPlace("wiki.acme.example", 8443))),
         ] {
             let read = try JSONSerialization.jsonObject(with: example("through-" + name)) as? NSDictionary
             #expect(try object(ThroughRequest("studio", purpose)) == read)
@@ -247,6 +247,11 @@ import Testing
             (.files, ["computer": "studio", "what": "files"], " files"),
             (.servers, ["computer": "studio", "what": "servers"], " servers"),
             (.web(5173), ["computer": "studio", "what": "web", "port": 5173], " web 5173"),
+            (
+                .reach(try FarPlace("wiki.acme.example", 8443)),
+                ["computer": "studio", "what": "reach", "host": "wiki.acme.example", "port": 8443],
+                " reach wiki.acme.example 8443"
+            ),
         ] {
             let request = try ThroughRequest("studio", purpose)
             #expect(try object(request) == opening)
@@ -256,6 +261,10 @@ import Testing
         }
         #expect(DesktopTool.network.arguments == "network phone")
         #expect(throws: LinkFailure.invalid) { try ThroughRequest("studio", .web(0)) }
+        for host in ["", "-oProxyCommand=x", "a b", "a;b", "$(a)", "a/b", String(repeating: "a", count: 254)] {
+            #expect(throws: LinkFailure.invalid) { try FarPlace(host, 80) }
+        }
+        #expect(throws: LinkFailure.invalid) { try FarPlace("wiki.acme.example", 0) }
     }
 
     /// The name goes into a command: one that no computer can be kept under

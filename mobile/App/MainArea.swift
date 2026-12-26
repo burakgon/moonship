@@ -732,7 +732,7 @@ struct PaneView: View {
         return ZStack(alignment: .bottom) {
             TerminalCanvas(
                 terminal: terminal, active: active, type: preferences.type,
-                openURL: { fleet.link = WebInvitation($0, host: host, terminal: terminal) },
+                openURL: { fleet.press($0, on: host, in: terminal) },
                 activate: { host.select(terminal.id) },
                 paste: { terminal.paste($0, source: .clipboard) }
             )

@@ -290,7 +290,7 @@ fn pictures_of_the_card_the_switches_and_the_question() {
         put(
             "settings",
             &format!(
-                r#"{{"on":{on},"elsewhere":false,"port":47761,"networks":[{{"address":"local","here":true,"interface":"","kind":"local","on":true}},{{"address":"tailscale","here":true,"interface":"","kind":"tailscale","on":false}},{{"address":"192.0.2.7","here":true,"interface":"en0","kind":"other","on":false}},{{"address":"192.0.2.9","here":false,"interface":"","kind":"other","on":true}}],"announce":true,"screens":{screens},"screens_allowed":"{}","input":false,"input_allowed":"unasked","links":true,"web":true,"tailscale_list":true}}"#,
+                r#"{{"on":{on},"elsewhere":false,"port":47761,"networks":[{{"address":"local","here":true,"interface":"","kind":"local","on":true}},{{"address":"tailscale","here":true,"interface":"","kind":"tailscale","on":false}},{{"address":"192.0.2.7","here":true,"interface":"en0","kind":"other","on":false}},{{"address":"192.0.2.9","here":false,"interface":"","kind":"other","on":true}}],"announce":true,"screens":{screens},"screens_allowed":"{}","input":false,"input_allowed":"unasked","web":true,"tailscale_list":true}}"#,
                 if sees { "yes" } else { "unasked" }
             ),
         )

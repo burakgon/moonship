@@ -585,10 +585,11 @@
     }
 
     /// Report one completed draw per connection. A stale canvas, a hidden
-    /// pane and a half-finished frame cannot advance the test. The optional
-    /// loopback tunnel is created once and must survive every subsequent cut.
+    /// pane and a half-finished frame cannot advance the test. The port that a
+    /// page would have here is made once and must survive every subsequent cut.
     @MainActor private final class MeasuredFrame: NSObject {
         private let forward: Int?
+        private var road: PageRoad?
         private var reported: UUID?
         private var direct: Bool?
         // Only a fresh marker painted in the selected, interactive live grid
@@ -613,6 +614,16 @@
         private func publish(_ phase: String) {
             let pid = ProcessInfo.processInfo.processIdentifier
             try? "\(pid) \(phase)".write(to: phaseFile, atomically: true, encoding: .utf8)
+        }
+
+        private func way(to host: Computer) -> PageRoad {
+            if let road { return road }
+            let made = PageRoad(seed: host.id) { [weak host] in
+                guard let host else { throw PageTrouble.away }
+                return try await host.pageWay()
+            }
+            road = made
+            return made
         }
 
         func capture(_ terminal: Terminal, in host: Computer) {
@@ -647,11 +658,10 @@
                                 try await Task.sleep(for: .milliseconds(10))
                             }
                         }
-                        if host.errorCount == 0, host.forwards.isEmpty, let session = host.ssh {
-                            let tunnel = try await PortForward.start(on: session, port: forward, lifetime: .recoverable)
-                            host.track(tunnel)
-                        }
-                        values["local"] = host.forwards.first(where: { $0.active })?.localPort ?? 0
+                        let road = way(to: host)
+                        values["local"] =
+                            host.errorCount == 0 || road.stands
+                            ? Int(try await road.port(OwnPort(UInt16(clamping: forward)))) : 0
                     }
                     let file = URL.temporaryDirectory.appending(path: "MoonshipRecovery.json")
                     try JSONEncoder().encode(values).write(to: file, options: .atomic)

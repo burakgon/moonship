@@ -344,7 +344,7 @@ impl Direct {
         self.put(
             "settings",
             &format!(
-                r#"{{"on":true,"elsewhere":false,"port":47761,"networks":[{{"address":"local","here":true,"interface":"","kind":"local","on":true}},{{"address":"tailscale","here":true,"interface":"","kind":"tailscale","on":false}}],"announce":true,"screens":false,"screens_allowed":"unasked","input":false,"input_allowed":"unasked","links":true,"web":true,"tailscale_list":true{more}}}"#
+                r#"{{"on":true,"elsewhere":false,"port":47761,"networks":[{{"address":"local","here":true,"interface":"","kind":"local","on":true}},{{"address":"tailscale","here":true,"interface":"","kind":"tailscale","on":false}}],"announce":true,"screens":false,"screens_allowed":"unasked","input":false,"input_allowed":"unasked","web":true,"tailscale_list":true{more}}}"#
             ),
         );
     }

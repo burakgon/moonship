@@ -231,7 +231,7 @@ final class Fleet {
     func told(_ words: ChatWords = .shared) -> String? { (notice ?? current?.notice).map(words.sentences) }
     var formQuestion: FormQuestion?
     /// The link that was tapped, while it is asked where it opens.
-    var link: WebInvitation?
+    var link: PressedLink?
     /// The agent that would lose something by its sleep, while that is asked.
     var losing: Losing?
     /// What a session says of itself for a moment.

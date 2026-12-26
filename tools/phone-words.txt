@@ -99,7 +99,7 @@ This account has no home folder.
 %s does not let this phone in any more.
 
 # A program is told it that asks for a way to another computer in the wrong words.
-moonship bridge through NAME [files | web PORT | servers] --phone ID is how a phone reaches another computer through this one.
+moonship bridge through NAME [files | web PORT | reach HOST PORT | servers] --phone ID is how a phone reaches another computer through this one.
 
 # ssh says it, or the shell of another computer, and Moonship only reads it.
 Authenticated to

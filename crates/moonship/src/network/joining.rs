@@ -119,9 +119,7 @@ pub struct Settings {
     /// A phone may see the screens, and control what it sees.
     pub screens: bool,
     pub input: bool,
-    /// It may open web pages here.
-    pub links: bool,
-    /// It sees the pages of web servers that run here.
+    /// It may open web pages by way of this computer.
     pub web: bool,
     /// It is told of the other computers of this Tailscale network.
     pub tailscale_list: bool,
@@ -179,7 +177,6 @@ pub enum Set {
     /// Off takes `Input` with it.
     Screens(bool),
     Input(bool),
-    Links(bool),
     Web(bool),
     TailscaleList(bool),
     Announce(bool),
@@ -202,7 +199,6 @@ pub fn set(change: &Set) -> Option<Settings> {
         Set::On(yes) => wish.with("on", J::Bool(*yes)),
         Set::Screens(yes) => wish.with("screens", J::Bool(*yes)),
         Set::Input(yes) => wish.with("input", J::Bool(*yes)),
-        Set::Links(yes) => wish.with("links", J::Bool(*yes)),
         Set::Web(yes) => wish.with("web", J::Bool(*yes)),
         Set::TailscaleList(yes) => wish.with("tailscale_list", J::Bool(*yes)),
         Set::Announce(yes) => wish.with("announce", J::Bool(*yes)),
@@ -326,7 +322,6 @@ fn read_settings(told: &J) -> Option<Settings> {
         elsewhere: told.flag("elsewhere"),
         screens: told.flag("screens"),
         input: told.flag("input"),
-        links: told.flag("links"),
         web: told.flag("web"),
         tailscale_list: told.flag("tailscale_list"),
         screens_allowed: allowed("screens_allowed"),
@@ -412,9 +407,9 @@ mod tests {
 
     #[test]
     fn the_rows_say_which_networks_were_chosen_and_which_are_there() {
-        let told = r#"{"announce":false,"elsewhere":false,"failed":"port","input":false,"input_allowed":"yes","links":true,"networks":[{"address":"local","here":true,"interface":"","kind":"local","on":true},{"address":"192.0.2.7","here":true,"interface":"en0","kind":"other","on":false},{"address":"192.0.2.9","here":false,"interface":"","kind":"other","on":true}],"on":true,"port":47761,"screens":true,"screens_allowed":"asked","tailscale_list":false,"web":false}"#;
+        let told = r#"{"announce":false,"elsewhere":false,"failed":"port","input":false,"input_allowed":"yes","networks":[{"address":"local","here":true,"interface":"","kind":"local","on":true},{"address":"192.0.2.7","here":true,"interface":"en0","kind":"other","on":false},{"address":"192.0.2.9","here":false,"interface":"","kind":"other","on":true}],"on":true,"port":47761,"screens":true,"screens_allowed":"asked","tailscale_list":false,"web":false}"#;
         let settings = read_settings(&J::parse(told).unwrap()).unwrap();
-        assert!(settings.on && settings.screens && settings.links && !settings.input && !settings.web);
+        assert!(settings.on && settings.screens && !settings.input && !settings.web);
         assert_eq!((settings.port, settings.screens_allowed, settings.input_allowed), (47761, Allowed::Asked, Allowed::Yes));
         assert!(settings.failed.is_some_and(|why| why.contains("1024")));
         let network = |address: &str, name: &str, on, here| Network { address: address.into(), name: name.into(), on, here };

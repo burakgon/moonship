@@ -25,7 +25,6 @@ const PORTS: std::ops::RangeInclusive<u16> = 1024..=65535;
 pub enum May {
     Screens,
     Input,
-    Links,
     Web,
     /// macOS is to let Moonship see the screens, or control them.
     Allow(Access),
@@ -46,7 +45,6 @@ impl May {
         match self {
             Self::Screens => "screens",
             Self::Input => "input",
-            Self::Links => "links",
             Self::Web => "web",
             Self::Allow(Access::Screens) => "allow-screens",
             Self::Allow(Access::Input) => "allow-input",
@@ -190,8 +188,7 @@ impl Allowed {
         vec![
             Row { allow: sees, ..Row::new(May::Screens, "See this Mac’s screens", screens, Control::Switch(settings.screens)) }.off(shut),
             Row { allow: controls, ..Row::new(May::Input, "Use its keyboard and pointer", input, Control::Switch(settings.input)) }.off(shut || !settings.screens),
-            Row::new(May::Links, "Open links from the phone here", "A link that you share on the phone opens in the browser of this Mac.", Control::Switch(settings.links)).off(shut),
-            Row::new(May::Web, "Reach its web servers", "A page that you are building here opens on the phone.", Control::Switch(settings.web)).off(shut),
+            Row::new(May::Web, "Open web pages through it", "The phone then reaches the pages that this Mac reaches, also those that you are building here.", Control::Switch(settings.web)).off(shut),
         ]
     }
 
@@ -324,7 +321,6 @@ impl Allowed {
             }
             May::Screens => Set::Screens(!settings.screens),
             May::Input => Set::Input(!settings.input),
-            May::Links => Set::Links(!settings.links),
             May::Web => Set::Web(!settings.web),
             May::On => Set::On(!settings.on),
             May::Network(address) => {
@@ -480,7 +476,6 @@ mod tests {
             elsewhere: false,
             screens: false,
             input: false,
-            links: true,
             web: true,
             tailscale_list: true,
             screens_allowed: joining::Allowed::Unasked,
@@ -531,9 +526,9 @@ mod tests {
         let mut all = allowed(|_| {});
         let why = "This Mac could not keep that. All is as it was.";
         let kept = all.settings.clone().unwrap();
-        all.takes(&May::Links, Some(Settings { failed: Some(why), ..kept.clone() }));
+        all.takes(&May::Screens, Some(Settings { failed: Some(why), ..kept.clone() }));
         let row = |all: &Allowed, word: &str| told(all).lines().find(|line| line.starts_with(&format!("computers-may {word} "))).unwrap().to_owned();
-        assert!(row(&all, "links").ends_with(why) && !row(&all, "web").contains(why));
+        assert!(row(&all, "screens").ends_with(why) && !row(&all, "web").contains(why));
         all.takes(&May::Web, Some(Settings { web: false, ..kept }));
         assert!(!told(&all).contains(why));
     }

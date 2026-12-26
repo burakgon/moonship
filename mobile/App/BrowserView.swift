@@ -21,8 +21,6 @@ struct BrowserView: View {
     @Environment(\.horizontalSizeClass) private var width
     /// What the system keeps free below the browser: its own room, or the keyboard.
     @State private var below: CGFloat = 0
-    /// A tunnel takes long enough to say so.
-    @State private var slow = false
 
     init(host: Computer) {
         self.host = host
@@ -58,28 +56,10 @@ struct BrowserView: View {
         .toolbarVisibility(column ? .automatic : .hidden, for: .navigationBar)
         .toolbar { bar }
         .tint(.primary)
-        .inSystemInk {
-            $0.alert(
-                "Open tunnel?",
-                isPresented: Binding(get: { browser.pending != nil }, set: { if !$0 { browser.pending = nil } }),
-                presenting: browser.pending
-            ) { asked in
-                Button("Open Tunnel") { open(asked) }.keyboardShortcut(.defaultAction)
-                Button("Cancel", role: .cancel) {}
-            } message: { asked in
-                Text("\(Site.place(asked.site.url)) is on \(fleet.computerName(host)).")
-            }
-        }
-        .modifier(PageAsks(page: browser.pending == nil && browser.capture == nil ? page : nil))
+        .modifier(PageAsks(page: browser.capture == nil ? page : nil))
         .fullScreenCover(item: picture) { capture in
             MarkupView(capture: capture, host: host, terminal: host.selectedTerminal)
                 .preferredColorScheme(theme.isDark ? .dark : .light)
-        }
-        .task(id: browser.opening) {
-            slow = false
-            guard browser.opening != nil else { return }
-            try? await Task.sleep(for: .milliseconds(400))
-            if !Task.isCancelled { slow = true }
         }
     }
 
@@ -149,7 +129,8 @@ struct BrowserView: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("browser-cancel")
             } else {
-                AddressButton(page: page) { browser.startWriting() }.background(under, in: .capsule)
+                AddressButton(page: page, through: fleet.computerName(host)) { browser.startWriting() }
+                    .background(under, in: .capsule)
             }
             if !column, let page {
                 GlassCircleMenu("More", systemImage: "ellipsis") {
@@ -168,31 +149,12 @@ struct BrowserView: View {
     /// What stands between the person and the page, one thing at a time, and
     /// the one way on.
     @ViewBuilder private var line: some View {
-        if !host.online && (page == nil || page?.forward != nil) {
+        if !host.online {
             reaching
-        } else if let asked = browser.opening, browser.awaits(asked) {
-            if slow { NetLine(.dialing, text: Text("Connecting to \(Site.place(asked.site.url))")) }
         } else if let refusal = browser.refusal {
-            if let again = refusal.again {
-                NetLine(
-                    .failed, text: Text(verbatim: refusal.words), actionTitle: Text("Try Again"),
-                    actionID: "browser-again"
-                ) { open(again) }
-            } else if typing {
-                NetLine(.failed, text: Text(verbatim: refusal.words))
-            } else {
-                passing(Text(verbatim: refusal.words))
-            }
+            if typing { NetLine(.failed, text: Text(verbatim: refusal)) } else { passing(Text(verbatim: refusal)) }
         } else if let page, let trouble = page.trouble {
             switch trouble {
-            case .ended:
-                NetLine(
-                    .failed, text: Text("Preview ended"), actionTitle: Text("Reopen"), actionID: "browser-reopen"
-                ) {
-                    browser.reopen(
-                        page, on: host.ssh, direct: host.directDestination, through: host.crossing?.way,
-                        to: host.profile.installation)
-                }
             case .freed:
                 NetLine(
                     .failed, text: Text("The page was closed to free memory"), actionTitle: Text("Reload"),
@@ -200,11 +162,15 @@ struct BrowserView: View {
                 ) { page.reload() }
             case .file:
                 passing(Text("This file can’t be shown here."))
-            case .failed(let words):
-                NetLine(
-                    .failed, text: Text(verbatim: words), actionTitle: Text("Try Again"), actionID: "browser-again"
-                ) { page.reload() }
+            case .failed(let words): again(page, words)
+            case .lost(let why, let place): again(page, host.says(why, at: place, name: fleet.computerName))
             }
+        }
+    }
+
+    private func again(_ page: Page, _ words: String) -> some View {
+        NetLine(.failed, text: Text(verbatim: words), actionTitle: Text("Try Again"), actionID: "browser-again") {
+            page.reload()
         }
     }
 
@@ -228,12 +194,6 @@ struct BrowserView: View {
         case .idle, .suspended, .stopped: host.connect()
         default: fleet.connect(host)
         }
-    }
-
-    private func open(_ asked: Browser.Opening) {
-        browser.openTunnel(
-            asked, on: host.ssh, direct: host.directDestination, through: host.crossing?.way,
-            to: host.profile.installation)
     }
 
     private func close() {
@@ -291,16 +251,8 @@ private struct PageSight: View {
     var body: some View {
         GeometryReader { box in
             ZStack {
-                if !page.blank {
-                    WebPage(page: page, covered: box.safeAreaInsets, dark: dark)
-                        .opacity(!page.drawn ? 0 : page.alive ? 1 : 0.45)
-                }
-                if let picture = page.picture {
-                    Color.clear.overlay(alignment: .top) {
-                        Image(uiImage: picture).resizable().scaledToFill().accessibilityHidden(true)
-                    }
-                    .clipped().opacity(0.45)
-                }
+                WebPage(page: page, covered: box.safeAreaInsets, dark: dark)
+                    .opacity(!page.drawn ? 0 : page.alive ? 1 : 0.45)
             }
             .ignoresSafeArea(.container, edges: .vertical)
         }
@@ -510,15 +462,21 @@ private struct AddressButton: View {
     /// On a wide screen an address is no wider than it reads.
     static let width: CGFloat = 440
     let page: Page?
+    /// The computer whose browser it is.
+    let through: String
     let write: () -> Void
 
     var body: some View {
         Button(action: write) {
             Group {
                 if let page {
-                    // The end of a long host says whose it is.
-                    Text(verbatim: page.place).font(.callout).truncationMode(.head)
-                        .frame(maxWidth: .infinity)
+                    VStack(spacing: 0) {
+                        // The end of a long host says whose it is.
+                        Text(verbatim: page.place).font(.callout).truncationMode(.head)
+                        Text("Through \(through)").font(.caption2).foregroundStyle(Ink.secondary)
+                            .truncationMode(.tail)
+                    }
+                    .frame(maxWidth: .infinity)
                 } else {
                     HStack(spacing: Measure.gap) {
                         Image(systemName: "magnifyingglass").frame(width: 20)
@@ -540,7 +498,8 @@ private struct AddressButton: View {
         .glassEffect(.regular.interactive(), in: .capsule)
         .frame(maxWidth: Self.width)
         .accessibilityLabel(page == nil ? Text("Address or port") : Text("Address"))
-        .accessibilityValue(Text(verbatim: page?.place ?? ""))
+        .accessibilityValue(
+            Text(verbatim: page.map { $0.place + ", " + String(localized: "Through \(through)") } ?? ""))
         .accessibilityIdentifier("browser-address")
     }
 }
@@ -577,9 +536,6 @@ private struct AddressField: View {
     @State private var selection: TextSelection?
     @FocusState private var focused: Bool
 
-    /// A question about the address, or its tunnel, is under way.
-    private var asked: Bool { browser.pending != nil || browser.opening != nil }
-
     var body: some View {
         HStack(spacing: Measure.gap) {
             if !size.isAccessibilitySize {
@@ -607,8 +563,6 @@ private struct AddressField: View {
             guard focused, let typed = browser.typed, browser.untouched else { return }
             selection = TextSelection(range: typed.startIndex..<typed.endIndex)
         }
-        // The question took the keyboard: answered no, or without a page, it comes back.
-        .onChange(of: asked) { _, asked in if !asked { focused = true } }
     }
 
     private func go() {
@@ -617,7 +571,7 @@ private struct AddressField: View {
             return
         }
         browser.visit(typed)
-        if browser.typed != nil && !asked { focused = true }
+        if browser.typed != nil { focused = true }
     }
 }
 
@@ -730,7 +684,7 @@ private struct BrowserStart: View {
         .modifier(StartRow())
         .swipeActions {
             if page != nil {
-                Button("Close Tunnel", systemImage: "xmark", role: .destructive) { browser.close(server) }
+                Button("Close", systemImage: "xmark", role: .destructive) { browser.close(server) }
                     .tint(.red).accessibilityIdentifier("server-stop")
             }
         }

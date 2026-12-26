@@ -6,7 +6,8 @@ import MoonshipLink
 
 /// The same executable as "bridge serve". Only fixed command names and
 /// enumerated switches cross the shell boundary, and of what a computer told
-/// the name of another one, whose letters mean nothing to any shell. No path
+/// the name of another one, and of what a page asks for a host, whose letters
+/// mean nothing to any shell. No path
 /// from status or the change preview is passed back to the command.
 enum DesktopTool {
     case bridge
@@ -26,6 +27,7 @@ enum DesktopTool {
             case .terminal: break
             case .files, .servers: words.append(request.what)
             case .web(let port): words += [request.what, String(port)]
+            case .reach(let place): words += [request.what, place.host, String(place.port)]
             }
             return (words + ["--phone", phone]).joined(separator: " ")
         }

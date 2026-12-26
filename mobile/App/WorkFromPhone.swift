@@ -227,8 +227,7 @@ struct ProjectActionItems: View {
 }
 
 extension ProjectActionItems {
-    /// The page of a server that runs, as an address in a Terminal opens:
-    /// through a tunnel, which the browser asks about first.
+    /// The page of a server that runs, as an address in a Terminal opens.
     private func open(_ port: Int) {
         guard let url = URL(string: "http://localhost:\(port)/") else { return }
         host.browser.open(url)

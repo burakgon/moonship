@@ -8,8 +8,9 @@ extension HostStore.Settings {
         // Which computers a phone reaches through this Mac is not for all
         // phones alike: it stands in what Moonship keeps of each.
         case .terminal, .resume, .latency, .files, .network, .through: return true
-        case .servers, .browser: return web == true
-        case .openLink: return links == true
+        case .servers, .browser, .reach: return opensPages
+        // An older phone asks for it.
+        case .openLink: return false
         case .directory: return directory
         case .displays, .video: return screens
         case .input: return input && screens
@@ -148,10 +149,10 @@ actor HostRuntime {
         case .servers where settings.web == true:
             try await stream.confirm()
             try await stream.reply(LinkMessage.encode(await WebApps.list()))
-        case .openLink where settings.links == true:
-            try await WebApps.launch(stream, using: WebApps.openPage)
-        case .browser where settings.web == true:
+        case .browser where settings.opensPages:
             try await WebApps.open(stream)
+        case .reach where settings.opensPages:
+            try await WebApps.reach(stream)
         case .directory where settings.directory:
             try await stream.confirm()
             try await stream.reply(LinkMessage.encode(await Tailscale.online()))

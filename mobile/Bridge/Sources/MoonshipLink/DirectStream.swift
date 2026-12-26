@@ -74,6 +74,8 @@ public final class DirectStream: Sendable {
                 try await stream.send(channel.preface + opening)
                 switch try await stream.read(count: 1).first {
                 case 1: break
+                case let answer? where channel == .reach:
+                    throw ReachFailure(FarPlace.Answer(rawValue: answer) ?? .refused)
                 case 0 where channel == .through:
                     throw WayRefused(try await stream.message(Refusal.self, maximum: 4096).why)
                 case 2: throw LinkFailure.changedKeeper

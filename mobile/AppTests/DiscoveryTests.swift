@@ -215,8 +215,9 @@ import Testing
         #expect(listeners.allSatisfy { $0.valid })
         for item in listeners {
             let site = try Site("http://" + item.endpoint)
-            #expect(site.loopback && site.ipv6 == item.ipv6 && site.port == Int(item.port))
-            #expect(try site.via(8790).absoluteString == "http://127.0.0.1:8790")
+            #expect(site.isOwn && Site.own(site.url) == OwnPort(item.port, ipv6: item.ipv6))
+            let here = Site.at(8790, site.url).absoluteString
+            #expect(here == (item.ipv6 ? "http://[::1]:8790" : "http://localhost:8790"))
         }
         let json = String(decoding: try JSONEncoder().encode(listeners), as: UTF8.self)
         #expect(!json.contains("127.0.0.1") && !json.contains("Unknown") && !json.contains("192.168.1.1"))
