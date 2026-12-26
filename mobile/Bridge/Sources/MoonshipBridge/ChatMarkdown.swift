@@ -917,13 +917,73 @@ private struct Spans {
 
     private func styled(_ style: MarkdownSpan, _ mark: Character, _ size: Int) -> MarkdownSpan {
         var style = style
-        if mark == "~" {
+        if mark == "`" {
+            style.code = true
+        } else if mark == "~" {
             style.strike = true
         } else {
             if size != 2 { style.italic = true }
             if size >= 2 { style.bold = true }
         }
         return style
+    }
+
+    // MARK: Tags
+
+    /// What of HTML is read (0.49), beside a line break and a comment: these in pairs, with nothing
+    /// in them but their name, each as the marks that it stands for. All else is text.
+    private static let tags: [(name: [Character], mark: Character, size: Int)] = [
+        ("b", "*", 2), ("strong", "*", 2), ("i", "*", 1), ("em", "*", 1), ("s", "~", 2), ("del", "~", 2),
+        ("code", "`", 1), ("kbd", "`", 1), ("samp", "`", 1),
+    ].map { (Array($0.0), $0.1, $0.2) }
+
+    private enum Tag {
+        /// Up to where a line break, or a comment, goes.
+        case line(Int), comment(Int)
+        /// What the two of a pair have between them, how it looks, and where the second one ends.
+        case pair(Range<Int>, MarkdownSpan, Int)
+    }
+
+    /// Whether `name` stands at `at`, in any case, and `>` right behind it.
+    private func named(_ c: [Character], _ at: Int, _ name: [Character]) -> Bool {
+        let end = at + name.count
+        return end < c.count && c[end] == ">"
+            && zip(c[at..<end], name).allSatisfy { $0 == $1 || $0.isASCII && $0.lowercased() == String($1) }
+    }
+
+    /// The tag at the `<` that stands at `at`. `end`: the text ends where the stream does, and one
+    /// that nothing ends goes up to there. `none`: those that nothing ends from here on, -1 a comment.
+    private func tag(_ c: [Character], _ at: Int, _ style: MarkdownSpan, end: Bool, _ none: inout Set<Int>) -> Tag? {
+        if let line = ["br", "br/", "br /"].first(where: { named(c, at + 1, Array($0)) }) {
+            // The line's end behind it in the source is the same one.
+            var after = at + 2 + line.count
+            while after < c.count, c[after] == " " { after += 1 }
+            return .line(after < c.count && c[after] == "\n" ? after + 1 : after)
+        }
+        if c[at...].starts(with: "<!--") {
+            let close = none.contains(-1) ? nil : (at + 4..<max(at + 4, c.count - 2)).first {
+                c[$0] == "-" && c[$0 + 1] == "-" && c[$0 + 2] == ">"
+            }
+            if close == nil { none.insert(-1) }
+            return close.map { .comment($0 + 3) } ?? (end ? .comment(c.count) : nil)
+        }
+        guard let kind = Self.tags.firstIndex(where: { named(c, at + 1, $0.name) }) else { return nil }
+        let (name, mark, size) = Self.tags[kind]
+        let from = at + 2 + name.count, look = styled(style, mark, size)
+        let close = none.contains(kind) ? nil : (from..<c.count).first {
+            c[$0] == "<" && $0 + 1 < c.count && c[$0 + 1] == "/" && named(c, $0 + 2, name)
+        }
+        if let close { return .pair(from..<close, look, close + 3 + name.count) }
+        none.insert(kind)
+        return end ? .pair(from..<c.count, look, c.count) : nil
+    }
+
+    /// Whether what a text that streams ends with is a tag half written.
+    private func half(_ c: [Character], _ at: Int) -> Bool {
+        var written = c[(at + 1)...].prefix(9)
+        if written.first == "/" { written.removeFirst() }
+        let begun = String(written).lowercased()
+        return (Self.tags.map { String($0.name) } + ["br/", "br /", "!--"]).contains { $0.hasPrefix(begun) }
     }
 
     /// The spans of the part `c` of the text, which begins at `from`. `end`:
@@ -945,6 +1005,7 @@ private struct Spans {
         // so it is for what follows too.
         var unclosed = Set<ArraySlice<Character>>()
         var more = Set<ArraySlice<Character>>()
+        var none = Set<Int>()
         var at = 0
         while at < c.count {
             let character = c[at]
@@ -1032,14 +1093,32 @@ private struct Spans {
                     plain.append(character)
                     at += 1
                 }
-            case "<" where links:
-                if case let close = reach.angle[at + 1], close < reach.space[at + 1], autolink(c[(at + 1)..<close]) {
+            case "<":
+                if links, case let close = reach.angle[at + 1], close < reach.space[at + 1],
+                    autolink(c[(at + 1)..<close])
+                {
                     flush()
                     var span = style
                     span.text = String(c[(at + 1)..<close])
                     span.link = span.text
                     out.append(span)
                     at = close + 1
+                } else if depth < ChatMarkdown.deepest, end, half(c, at) {
+                    at = c.count
+                } else if depth < ChatMarkdown.deepest, let tag = tag(c, at, style, end: end, &none) {
+                    switch tag {
+                    case .line(let next):
+                        plain.append("\n")
+                        at = next
+                    case .comment(let next):
+                        at = next
+                    case .pair(let inside, let look, let next):
+                        flush()
+                        out += parse(
+                            Array(c[inside]), from: from + inside.lowerBound, look, depth: depth + 1, links: links,
+                            end: end && inside.upperBound == c.count)
+                        at = next
+                    }
                 } else {
                     plain.append(character)
                     at += 1
