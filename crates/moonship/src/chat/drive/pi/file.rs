@@ -148,11 +148,19 @@ impl Said {
         if when > self.last {
             self.last = when;
         }
+        let before = self.items.len();
+        self.said(entry, &id, when);
+        for item in &mut self.items[before..] {
+            item.set(crate::chat::talk::now::WROTE, when);
+        }
+    }
+
+    fn said(&mut self, entry: &J, id: &str, when: f64) {
         match entry.str("type").unwrap_or_default() {
             "message" if !id.is_empty() => {
                 self.moved = None;
                 let message = entry.get("message").cloned().unwrap_or_default();
-                self.message(&id, &message, when);
+                self.message(id, &message, when);
             }
             "custom" if entry.str("customType") == Some("moonship") => {
                 let data = entry.get("data").cloned().unwrap_or_default();

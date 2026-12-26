@@ -8,7 +8,7 @@ use super::claude::{answered_card, filler, iso_ms, output_of, step_end, told_mod
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use crate::chat::ran::{ENDED, HERE, PART, TAME};
-use crate::chat::talk::{ACCESS, width};
+use crate::chat::talk::{ACCESS, now::WROTE, width};
 use std::collections::HashMap;
 
 /// A turn that runs: its item's id, when it began, and the most Claude Code
@@ -508,7 +508,7 @@ impl Transcript {
     }
 
     fn set(&mut self, item: J) {
-        self.events.push(Event::Set(item));
+        self.events.push(Event::Set(item.with(WROTE, self.last)));
     }
 
     /// A line the person ran with `!` in Claude Code, as it writes it down
@@ -1690,7 +1690,11 @@ mod tests {
             again.sort_unstable();
             assert_eq!(again, first);
             // Whole again, for one that was taken out of the chat meanwhile.
-            let item = |id: &str| items.iter().find(|item| item.str("id") == Some(id)).unwrap().text();
+            let item = |id: &str| {
+                let mut item = items.iter().find(|item| item.str("id") == Some(id)).unwrap().clone();
+                assert!(item.remove(WROTE).is_some());
+                item.text()
+            };
             assert_eq!(item("i1"), r#"{"id":"i1","kind":"user","text":"From the chat","key":"k-i1","state":"sent"}"#);
             assert_eq!(item("i4"), format!(r#"{{"id":"i4","kind":"user","text":"Sent as it worked","key":"k-i4","state":"sent","turn":"t-{}"}}"#, id(1)));
             assert_eq!(items.iter().filter(|item| item.str("text") == Some("Typed as it worked")).count(), 1);

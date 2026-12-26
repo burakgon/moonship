@@ -1,6 +1,7 @@
 //! The line above a chat's field: what goes on now, each a chip with its
 //! words, there only while it is true ("To-dos 2 of 5", "1 sub-agent
-//! working", "2 commands in the background"), and at its right while the
+//! working", or that the agent waits for them, and since when, "2 commands
+//! in the background"), and at its right while the
 //! conversation is still read, that it is. When nothing goes on there is
 //! no line. The agent's panels are in the head's "…", under Agent. It has
 //! its own height in the chat: it never lies over an answer.
@@ -22,6 +23,8 @@ const CHIP_GAP: f64 = 6.;
 /// Where a chip's words begin, after its sign, and the room after them.
 const CHIP_WORDS: f64 = 31.;
 const CHIP_SIDE: f64 = 10.;
+/// The room between a chip's words and its time.
+const TIME: f64 = 8.;
 /// The least room between the chips and the words at the right.
 const APART: f64 = 16.;
 /// What the line says while the conversation is still read.
@@ -79,7 +82,8 @@ pub fn about(of: &str) -> &'static str {
 /// Where the line's parts are, with their words, and where it says that
 /// the conversation is still read.
 pub struct Laid {
-    pub parts: Vec<(Part, Rect, String)>,
+    /// The last is since when, where it says that.
+    pub parts: Vec<(Part, Rect, String, Option<String>)>,
     pub reading: Option<Rect>,
 }
 
@@ -125,17 +129,21 @@ impl Talk {
         let Some(row) = self.reading.line_row else { return laid };
         let px = |v: f64| frame.px(v);
         let mut x = row.x;
-        let mut chips: Vec<(Part, String)> = vec![];
+        let mut chips: Vec<(Part, String, Option<String>)> = vec![];
         if let Some(plan) = &self.reading.plan {
             let done = plan.steps.iter().filter(|s| s.1 == "done").count();
-            chips.push((Part::Todos, format!("To-dos {done} of {}", plan.steps.len())));
+            chips.push((Part::Todos, format!("To-dos {done} of {}", plan.steps.len()), None));
         }
+        // The first is that of the sub-agents, where there are any.
+        let mut waits = self.conv.waits().filter(|_| self.reading.works.iter().any(|work| work.agent));
         for words in work_words(&self.reading.works) {
-            chips.push((Part::Work, words));
+            let (words, time) = waits.take().map_or((words, None), |(words, time)| (words.to_owned(), time));
+            chips.push((Part::Work, words, time));
         }
-        for (part, words) in chips {
-            let width = px(CHIP_WORDS + Style::Entry.wide(&words) + CHIP_SIDE);
-            laid.parts.push((part, Rect { x, width, ..row }, words));
+        for (part, words, time) in chips {
+            let long = time.as_ref().map_or(0., |time| TIME + Style::Figure.wide(time));
+            let width = px(CHIP_WORDS + Style::Entry.wide(&words) + long + CHIP_SIDE);
+            laid.parts.push((part, Rect { x, width, ..row }, words, time));
             x += width + px(CHIP_GAP);
         }
         // At the right, while the conversation is still read.
@@ -169,7 +177,7 @@ impl Talk {
     fn paint_above(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8, hover: Option<&Part>) {
         let c = &t.chrome;
         let laid = self.lay_line(frame);
-        for (part, r, words) in &laid.parts {
+        for (part, r, words, time) in &laid.parts {
             let lit = hover == Some(part);
             let shown = match part {
                 Part::Todos => self.reading.planned,
@@ -191,6 +199,9 @@ impl Talk {
                 p.sized(icon, Icon::Spinner(spin), 14., t.accent());
             }
             p.text(Rect { x: r.x + p.px(CHIP_WORDS), width: r.width - p.px(CHIP_WORDS), ..*r }, words, Style::Entry, Align::Start, c.label);
+            if let Some(time) = time {
+                p.text(Rect { width: r.width - p.px(CHIP_SIDE), ..*r }, time, Style::Figure, Align::End, c.tertiary);
+            }
         }
         if let Some(r) = laid.reading {
             p.text(r, READING, Style::Note, Align::End, c.tertiary);
@@ -202,12 +213,13 @@ impl Talk {
         use std::fmt::Write as _;
         let id = self.terminal;
         let laid = self.lay_line(frame);
-        for (part, r, words) in &laid.parts {
+        for (part, r, words, time) in &laid.parts {
+            let time = time.as_ref().map(|time| format!(" {time}")).unwrap_or_default();
             let (name, state) = match part {
                 Part::Todos => ("talk-line-todos", if self.reading.planned { " open" } else { "" }),
                 Part::Work => ("talk-line-work", if self.reading.listed { " open" } else { "" }),
             };
-            let _ = writeln!(out, "{name} {id} {} {} {} {} {words}{state}", r.x, r.y, r.width, r.height);
+            let _ = writeln!(out, "{name} {id} {} {} {} {} {words}{time}{state}", r.x, r.y, r.width, r.height);
         }
         if let Some(r) = laid.reading {
             let _ = writeln!(out, "talk-line-reading {id} {} {} {} {} {READING}", r.x, r.y, r.width, r.height);

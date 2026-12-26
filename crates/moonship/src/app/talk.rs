@@ -27,6 +27,7 @@ pub(crate) mod mentions;
 mod model;
 pub(crate) mod named;
 mod notices;
+mod now;
 mod drafts;
 pub(crate) mod panel;
 mod place;

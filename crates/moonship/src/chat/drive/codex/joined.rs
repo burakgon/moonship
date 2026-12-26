@@ -924,6 +924,7 @@ impl Joined {
                 self.turn = Some(now);
             }
             let goes_on = item.str("status") == Some("inProgress");
+            let (before, wrote) = (self.events.len(), entry.num("completedAtMs").or_else(|| item.num("startedAtMs")).or_else(|| entry.num("startedAtMs")));
             let runs = self.turn.as_ref().is_some_and(|turn| turn.ended.is_none());
             if goes_on && !runs && item.str("id").is_some_and(|i| behind.iter().any(|b| b == i)) {
                 self.began(item.clone(), id);
@@ -936,6 +937,11 @@ impl Joined {
                     item.set("status", "completed");
                 }
                 self.done(&item, id, entry.num("completedAtMs"));
+            }
+            for event in &mut self.events[before..] {
+                if let (Event::Set(item), Some(wrote)) = (event, wrote) {
+                    item.set(crate::chat::talk::now::WROTE, wrote);
+                }
             }
         }
         if let Some((turn, why, tone)) = failed {

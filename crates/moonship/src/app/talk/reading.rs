@@ -699,7 +699,7 @@ impl Talk {
         {
             return Some(Spot::Card);
         }
-        if let Some((part, ..)) = self.lay_line(frame).parts.into_iter().find(|(_, r, _)| has(*r)) {
+        if let Some((part, ..)) = self.lay_line(frame).parts.into_iter().find(|(_, r, ..)| has(*r)) {
             return Some(Spot::Line(part));
         }
         if let Some((title, more)) = self.head_place(frame) {
@@ -1012,7 +1012,7 @@ impl Talk {
                 p.fill(all, 12., tint(c.label, if lit { 0x26 } else { 0x14 }));
                 p.text(all, "Stop All", Style::Note, Align::Center, c.label);
             }
-            let now = crate::chat::js::now_ms();
+            let now = self.conv.now();
             for ((row, stop), work) in rows.iter().zip(&self.reading.works) {
                 if self.reading.hover == Some(Spot::Work(work.id.clone())) {
                     p.fill(*row, 8., c.hover);

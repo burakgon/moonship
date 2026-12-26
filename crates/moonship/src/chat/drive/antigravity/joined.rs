@@ -19,6 +19,7 @@ use crate::chat::drive::join::{AGAIN, AWAY, Elsewhere, NEWEST, Outbox, Reads, as
 use crate::chat::drive::watch::{Told, Watch};
 use crate::chat::drive::{Driver, Event, Message};
 use crate::chat::js::{self, J};
+use crate::chat::talk::now::WROTE;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
@@ -453,7 +454,7 @@ impl Joined {
         let items = items.into_iter().map(|item| {
             // What it means to do is one list for the turn.
             let item = if item.str("kind") == Some("plan") { item.with("id", format!("plan-{run}")) } else { item };
-            item.with("turn", named(&run))
+            item.with("turn", named(&run)).with(WROTE, when)
         });
         let mut items: Vec<J> = items.collect();
         // Questions answered before anyone was here.

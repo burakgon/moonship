@@ -71,6 +71,8 @@ pub enum Body {
     Divider { label: String, sizes: String, running: bool },
     /// Over what was said while nobody looked (`left_off`).
     New,
+    /// What the agent does now, and for how long.
+    Now { text: String, time: Option<String> },
     /// What was sent with a message, a chip for each file and a tile for
     /// each picture, or the pictures of steps, where each is from the row's
     /// left and top.
@@ -939,7 +941,7 @@ impl<'a> Builder<'a> {
             let answers = answers(inside);
             let known = self.opened;
             // It did nothing but answer, or compact.
-            let idle = !lacks && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || i.kind == "note" && i.str("of") == "compact" || brief(i) || decided(i));
+            let idle = !lacks && inside.iter().all(|i| answers_alone(i));
             let shown = |k: usize, item: &Item| match item.kind.as_str() {
                 "user" => true,
                 "ask" => decided(item),
@@ -995,6 +997,13 @@ impl<'a> Builder<'a> {
             // note, else by its fold.
             self.came_to(turn, inside, cut);
         } else {
+            // For how long it has worked, where that will stand once it is
+            // over: over what will fold then.
+            let began = turn.j.num("began").filter(|began| *began > 0. && *began <= self.now);
+            if let Some(began) = began.filter(|_| self.opened.shows != Steps::Messages && !inside.iter().all(|i| answers_alone(i) || i.open())) {
+                let label = format!("Working for {}", took((self.now - began).max(1000.)));
+                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: false, warn: false }, None);
+            }
             self.run_of(inside, true);
         }
     }
@@ -1415,6 +1424,8 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+            // Until it has words, the line at the end says that it thinks.
+            "thought" if item.open() && item.str("text").trim().is_empty() && self.c.does_now(&item.id) => {}
             "thought" => {
                 let open = item.open() || self.opened.thoughts.contains(&item.id);
                 let ms = item.j.num("ms");
@@ -1566,15 +1577,7 @@ impl<'a> Builder<'a> {
         }
         let kids = self.children.get(item.id.as_str()).cloned().unwrap_or_default();
         match state {
-            "doing" if verb == "run" || verb == "agent" => {
-                // Only a start that can be believed is shown: its own, from
-                // within its turn, or when this window saw it start.
-                let turn = item.turn.as_deref().and_then(|t| self.c.get(t)).and_then(|t| t.j.num("began"));
-                let own = item.j.num("began").filter(|b| *b <= self.now && turn.is_none_or(|t| *b >= t - 1000.));
-                if let Some(since) = own.or_else(|| self.c.doing_since.get(&item.id).copied()).filter(|since| self.now - since >= 1000.) {
-                    right.push((took(self.now - since), Ink::Tertiary));
-                }
-            }
+            "doing" => right.extend(super::now::time(self.c.since(item, self.now), self.now).map(|time| (time, Ink::Tertiary))),
             "failed" if j.num("exit").is_none() => right.push(("failed".into(), Ink::Red)),
             "stopped" => right.push(("stopped".into(), Ink::Tertiary)),
             "refused" => right.push(("not allowed".into(), Ink::Tertiary)),
@@ -1733,6 +1736,11 @@ fn lies(item: &Item, opened: &Opened) -> bool {
         }
 }
 
+/// Whether `item` leaves its turn one that only answered, or compacted.
+fn answers_alone(item: &Item) -> bool {
+    matches!(item.kind.as_str(), "text" | "user") || item.kind == "note" && item.str("of") == "compact" || brief(item) || decided(item)
+}
+
 /// A finished thought of under five seconds: no work of its own.
 fn brief(item: &Item) -> bool {
     item.kind == "thought" && !item.open() && item.j.num("ms").unwrap_or(0.) < 5000.
@@ -1877,6 +1885,7 @@ pub fn words(row: &Row) -> String {
         Body::Divider { label, sizes, .. } if !sizes.is_empty() => format!("{label} · {sizes}"),
         Body::Divider { label, .. } => label.clone(),
         Body::New => NEW.to_owned(),
+        Body::Now { text, time } => std::iter::once(text.as_str()).chain(time.as_deref()).collect::<Vec<_>>().join(" "),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
         Body::Summary { files, place, add, del } => std::iter::once(of_files(*files) + place).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),

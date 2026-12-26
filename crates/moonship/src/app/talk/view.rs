@@ -858,8 +858,8 @@ impl Talk {
     pub(super) fn rows(&mut self, width: f64) -> &Built {
         let _size = super::size::held();
         self.lay_notes(width);
-        let now = crate::chat::js::now_ms();
-        let ticking = self.conv.running().is_some();
+        let now = self.conv.now();
+        let ticking = self.conv.running().is_some() || self.conv.state.get("now").is_some();
         let tick = if ticking { (now / 1000.) as u64 } else { 0 };
         let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, Size::now(), tick, super::drawing::turned());
         if self.built.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -868,6 +868,8 @@ impl Talk {
             // Pictures of this computer's chats can be read to be shown.
             self.cache.thumbs = !self.route.remote();
             let mut built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
+            let chip = !self.line_dropped.get() && super::reading::works(&self.conv).iter().any(|work| work.agent);
+            super::now::say(&self.conv, &mut built, width, now, chip);
             self.mark_new(&mut built, width);
             self.reading.marks = super::reading::marks(&self.conv, &built);
             if let Some((was, mut before)) = self.built.replace((key, built)) {
@@ -1676,6 +1678,7 @@ impl Talk {
                 over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
                 copied,
                 lost: self.lost.is_some(),
+                now: self.conv.now(),
             };
             // A plan with notes, or that takes some: their lines on a ground
             // under its words, and their cards in the room between them. One
@@ -1694,7 +1697,7 @@ impl Talk {
                 }
                 p.marks.push(Mark::Clip(Some(frame.feed)));
             }
-            turns |= super::ran::turns(&row.body);
+            turns |= super::ran::turns(&row.body) || matches!(row.body, Body::Now { .. });
             drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
             if let Some((sheet, false)) = &sheet {
                 self.plans.paint_cards(p, t, sheet, on, self.focused);
@@ -1816,6 +1819,7 @@ impl Talk {
                 Body::Other { .. } => "other",
                 Body::Divider { .. } => "divider",
                 Body::New => "new",
+                Body::Now { .. } => "now",
                 Body::Files { .. } => "files",
             };
             let words = feed::words(row).replace('\n', "⏎");
@@ -2353,6 +2357,8 @@ struct Near<'s> {
     copied: Option<&'s str>,
     /// The computer cannot be reached.
     lost: bool,
+    /// The time by the clock of the chat's computer.
+    now: f64,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2643,7 +2649,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         Body::Files { chips } => paint_chips(chips, p, t, (x, y), want),
         Body::Ran { sign, words, open } => super::ran::paint_button(p, t, Rect { x, y, width: w, height: h }, (*sign, words), *open, lit, spin),
         Body::WhatRan { lines } => {
-            super::ran::paint(p, t, Rect { x, y, width: w, height: h }, lines, hovered, spin, crate::chat::js::now_ms());
+            super::ran::paint(p, t, Rect { x, y, width: w, height: h }, lines, hovered, spin, near.now);
             for line in lines.iter().filter(|line| !line.tiles.is_empty()) {
                 paint_chips(&line.tiles, p, t, (x, y + px(line.y)), want);
             }
@@ -2664,6 +2670,16 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Other { title } => {
             p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);
+        }
+        Body::Now { text, time } => {
+            let r = Rect { x, y, width: w, height: h };
+            p.sized(Rect { width: px(15.), ..r }, Icon::Spinner(spin), 15., t.accent());
+            let took = time.as_ref().map_or(0., |time| 8. + text::wide(Style::Figure, time));
+            let wide = Style::Entry.wide_in(text, (row.width - feed::TOLD - took).max(0.));
+            p.text(Rect { x: x + px(feed::TOLD), width: px(wide) + 2, ..r }, text, Style::Entry, Align::Start, c.secondary);
+            if let Some(time) = time {
+                p.text(Rect { x: x + px(feed::TOLD + wide + 8.), width: px(took) + 2, ..r }, time, Style::Figure, Align::Start, c.tertiary);
+            }
         }
         // A rule over the whole column, its word in the middle.
         Body::New => {
@@ -3010,7 +3026,7 @@ mod tests {
                 let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
                 let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale, window, line: false };
                 let mut marks = Vec::new();
-                let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false };
+                let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0. };
                 paint_row(&row, 0, &mut Paint { marks: &mut marks, scale }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
                 let ends: Vec<(i32, i32)> = marks.iter().filter_map(|m| if let Mark::Rect { y, height, color: [_, _, _, 0x24], .. } = m { Some((*y, y + i32::from(*height))) } else { None }).collect();
                 assert!(ends.len() == 9 && ends.windows(2).all(|two| two[0].1 == two[1].0), "{points} at {window}: {ends:?}");
@@ -3036,7 +3052,7 @@ mod tests {
             copies[usize::from(copy.is_some())] += 1;
             let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
             let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale: 1., window: 1., line: false };
-            let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false };
+            let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0. };
             // One with nothing to open has no arrow.
             for act in [Some(Act::Turn("t".into())), None] {
                 let mut marks = Vec::new();

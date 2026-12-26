@@ -121,6 +121,8 @@ pub struct Claude {
     /// This turn said its plan is used up: its result, which says it too,
     /// says it not twice.
     limit_said: bool,
+    /// It asks its servers again for an answer that did not come.
+    retries: bool,
     /// Claude said it runs since this turn's message went: an idle before
     /// that belongs to the turn before.
     running: bool,
@@ -263,6 +265,7 @@ impl Claude {
             fresh: false,
             limit_until: None,
             limit_said: false,
+            retries: false,
             after: None,
             after_since: None,
             background: false,
@@ -701,11 +704,8 @@ impl Claude {
                 }
             }
             "api_retry" => {
-                let doing = match (frame.num("attempt"), frame.num("max_retries")) {
-                    (Some(a), Some(m)) => format!("Retrying ({a} of {m})"),
-                    _ => "Retrying".to_owned(),
-                };
-                self.events.push(Event::State(J::obj().with("doing", doing)));
+                self.retries = true;
+                self.events.push(Event::State(J::obj().with("doing", retries(frame))));
             }
             "background_tasks_changed" => {
                 let tasks = frame.arr("tasks");
@@ -1020,6 +1020,7 @@ impl Claude {
             "message_start" => {
                 // Claude begins by itself while nothing of ours runs.
                 self.own_work();
+                self.tries_no_more();
                 let message = event.get("message").cloned().unwrap_or_default();
                 self.message = message.str("id").unwrap_or_default().to_owned();
                 self.usage(message.get("usage"));
@@ -1057,6 +1058,13 @@ impl Claude {
             }
             "message_delta" => self.usage(event.get("usage")),
             _ => {}
+        }
+    }
+
+    /// An answer comes: it asks for it no more.
+    fn tries_no_more(&mut self) {
+        if std::mem::take(&mut self.retries) {
+            self.events.push(Event::State(J::obj().with("doing", J::Null)));
         }
     }
 
@@ -1107,6 +1115,9 @@ impl Claude {
         if let Some(error) = frame.str("error").filter(|_| inside.is_none()) {
             let text: String = message.arr("content").iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n");
             return self.failure(error, &text);
+        }
+        if inside.is_none() {
+            self.tries_no_more();
         }
         let id = message.str("id").unwrap_or_default().to_owned();
         for block in message.arr("content") {
@@ -2750,6 +2761,21 @@ fn read_since(session: &str, after: Option<&str>, folder: &str) -> Option<Vec<J>
     let (user, turn) = (format!("u-{after}"), format!("t-{after}"));
     let at = items.iter().position(|item| item.str("id") == Some(user.as_str()))?;
     Some(items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect())
+}
+
+/// That Claude Code asks its servers again, why where it says so, and how
+/// often it does.
+fn retries(frame: &J) -> String {
+    let why = match frame.str("error") {
+        Some("rate_limit") => "Rate limited, retrying",
+        Some("overloaded") => "Claude is overloaded, retrying",
+        _ if frame.get("error_status") == Some(&J::Null) => "No connection to Claude, retrying",
+        _ => "Retrying",
+    };
+    match (frame.num("attempt"), frame.num("max_retries")) {
+        (Some(attempt), Some(all)) => format!("{why} ({attempt} of {all})"),
+        _ => why.to_owned(),
+    }
 }
 
 /// A time as Claude's transcript writes it, `2026-12-16T15:05:24.774Z`, in

@@ -412,9 +412,11 @@ Client first: `{"hello":1,"app":"mac 0.18.0","by":"Ada's iPhone","since":{"epoch
 when it already holds a part of this chat; `by` is how its answers are signed, else `app`; `last` at most 500). The program
 answers with
 
-    {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit"}
+    {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit",
+     "clock":1797…}
 
-and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
+(`clock` is the time by the program's computer, 0.48: a client whose own differs by more than a second counts what is told
+as "since then" by that one) and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
 or, when the epoch is another, the last `last` items and every item the state names (`asks`, `queue`), with `"around":true`
 in the client's line the turns and the steps of the sub-agents they came in too, however long before (0.41.1); then the
 `draft` where there is one (0.29), then the `state`.
@@ -470,6 +472,8 @@ STATE:
 
     {"phase":"quiet|starting|working|asking|compacting|stopping|ended",
      "turn":{"began":1797…,"doing":"Running cargo bench"},          only while a turn runs
+     "now":{"text":"Run the tests","since":1797…?,"item":"i31"?,"agents":3?}?,   what the agent does now, in the words to show, and
+                                          since when (0.48): one line at the end of the chat, see below
      "options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id","name","about"?}]},
                 {"id":"effort",…},{"id":"mode",…},{"id":"fast",…}],  only what this agent has; "locked":true while it can't change
           A choice of "mode" may carry, since 0.29, "access":"ask|edits|auto|full": what it lets the agent do unasked,
@@ -555,6 +559,19 @@ STATE:
 `turn.doing` is what the main agent does: while a step inside a sub-agent runs, it stays the sub-agent's own step
 ("Asking a sub-agent: Survey the repository"). With `background` the phase may be quiet: a message can go, and the
 Terminal's Status stays working, in the words of the newest of those steps. It ends with the agent's process at the latest.
+
+`now` (0.48) is one line for the end of the chat, with a ring that turns, its `text` as it is told and the time since
+`since`, which stays for as long as the same goes on. It is there whenever the agent works, and gone while a card asks,
+while the conversation is compacted (that has a line of its own) and at rest. What it says, the first that holds:
+"Stopping…"; "Starting Claude Code"; what the agent waits for or tries again, as it says itself ("Claude is overloaded,
+retrying (3 of 10)"); the main agent's newest step under way, by its `about`, else as in `turn.doing`, with "and 2 more"
+where others run beside it, or "Waiting for 3 agents" where all of them are sub-agents; "Thinking", "Writing"; "Waiting for
+Claude" until the first word, thought or step of the turn; "Working" where the Terminal says so and no turn is known. At
+rest, while sub-agents still work in the background: "Waiting for 3 agents", since the first of them began; a server left
+running is nothing it waits for. `item` is the step or thought it speaks of: a client that has that item's own row at the
+end of the chat, with the same words and time, leaves the line out; a thought with no words yet needs no row beside it.
+`agents` is how many sub-agents it waits for: a client that says over its field how many work says these words and their
+time there, and leaves the line out. No `since`: not known, as in a Helper's chat.
 
 ### Items
 

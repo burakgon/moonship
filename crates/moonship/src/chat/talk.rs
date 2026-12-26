@@ -22,6 +22,7 @@ mod folded;
 mod going_on;
 #[cfg(test)]
 pub use going_on::reset_came;
+pub mod now;
 mod ran;
 mod there;
 pub use there::STAYED;
@@ -294,6 +295,8 @@ pub struct Talk {
     times: Option<times::Times>,
     /// What is noted of the steps for what ran in each turn.
     ran: ran::Notes,
+    /// What the agent does now.
+    now: now::Now,
     /// When the folders of the project's repositories were found, for the
     /// lines of commands, and which they are.
     repositories: Option<(Instant, Vec<String>)>,
@@ -475,6 +478,7 @@ impl Talk {
             since: f64::NEG_INFINITY,
             times: None,
             ran: ran::Notes::default(),
+            now: now::Now::default(),
             repositories: None,
             copying: None,
             keeps_first: false,
@@ -1016,6 +1020,7 @@ impl Talk {
         }
         let noted = [super::ran::PART, super::ran::TAME, super::ran::ENDED, super::ran::HERE].map(&mut take);
         self.ran.told(&id, noted);
+        self.now.wrote(take(now::WROTE));
         let turn = match take("turn") {
             Some(J::Str(turn)) => Some(turn),
             Some(_) => None,
@@ -1082,6 +1087,7 @@ impl Talk {
         if let Some(times) = self.times.as_mut() {
             times.note(item);
         }
+        self.now.note(item);
         // A message of the person's that this chat sent after the draft
         // was kept, saying its words, took the draft along.
         if item.str("kind") == Some("user")
@@ -1790,16 +1796,7 @@ impl Talk {
         let asks = self.asks();
         let queue = self.queue();
         let stuck = self.stuck && self.stopping.is_some();
-        let phase = match self.told.str("phase") {
-            Some(phase @ ("starting" | "compacting" | "ended")) => phase,
-            _ if !asks.is_empty() => "asking",
-            _ if self.stopping.is_some() && self.running.is_some() => "stopping",
-            // A conversation followed in its Terminal works as its Status says.
-            Some(phase @ ("working" | "asking" | "quiet")) if self.told.flag("follows") => phase,
-            _ if self.running.is_some() => "working",
-            _ => "quiet",
-        };
-        let mut state = J::obj().with("phase", phase);
+        let mut state = J::obj().with("phase", self.phase());
         if let Some(turn) = self.running.as_deref().and_then(|id| self.memory(id)) {
             let doing = self.told.str("doing").map(str::to_owned).or_else(|| self.doing());
             // A Helper's record tells no times.
@@ -1811,6 +1808,9 @@ impl Talk {
                 t.set("doing", doing);
             }
             state.set("turn", t);
+        }
+        if let Some(now) = self.now.told() {
+            state.set("now", now.clone());
         }
         if let Some(options) = self.told.get("options") {
             state.set("options", options.clone());
@@ -1885,6 +1885,18 @@ impl Talk {
         state
     }
 
+    fn phase(&self) -> &str {
+        match self.told.str("phase") {
+            Some(phase @ ("starting" | "compacting" | "ended")) => phase,
+            _ if !self.asks().is_empty() => "asking",
+            _ if self.stopping.is_some() && self.running.is_some() => "stopping",
+            // A conversation followed in its Terminal works as its Status says.
+            Some(phase @ ("working" | "asking" | "quiet")) if self.told.flag("follows") => phase,
+            _ if self.running.is_some() => "working",
+            _ => "quiet",
+        }
+    }
+
     /// What the running turn does now, in a few words: its step under
     /// way, else the one it did last ("Running python3 -m unittest", "Ran
     /// …"); none before the first.
@@ -1899,6 +1911,7 @@ impl Talk {
 
     /// Tells clients the state when it changed.
     pub fn publish_state(&mut self) {
+        self.look_now();
         let state = self.state();
         let text = state.text();
         if text != self.state_text {
@@ -1926,7 +1939,8 @@ impl Talk {
             .with("epoch", self.epoch.as_str())
             .with("agent", self.head.str("agent").unwrap_or_default())
             .with("name", self.head.str("name").unwrap_or_default())
-            .with("folder", self.head.str("folder").unwrap_or_default());
+            .with("folder", self.head.str("folder").unwrap_or_default())
+            .with("clock", js::now_ms());
         // A copy of another chat says of which, and how (0.29).
         let mut head = head;
         if let Some(from) = self.head.get("from").filter(|from| matches!(from, J::Obj(_))) {

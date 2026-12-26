@@ -92,8 +92,11 @@ pub struct Conversation {
     version: u64,
     /// Items whose growth did not fit: asked for whole.
     pub stale: Vec<String>,
-    /// When this window first saw each step that runs: a step says no
-    /// time of its own until it ends.
+    /// How far the clock of the program's computer is ahead of this one's,
+    /// in milliseconds.
+    ahead: f64,
+    /// When this window first saw each step that runs, by that clock: a step
+    /// says no time of its own until it ends.
     pub doing_since: HashMap<String, f64>,
     /// What stands in the field as the program last told it, by whoever
     /// wrote it (0.29); whether it is new to the field, and whether the
@@ -126,7 +129,8 @@ impl Conversation {
         // when the window came is not, unless it says when it began.
         if item.str("state") == "doing" {
             if self.ready {
-                self.doing_since.entry(item.id.clone()).or_insert_with(js::now_ms);
+                let now = self.now();
+                self.doing_since.entry(item.id.clone()).or_insert(now);
             }
         } else {
             self.doing_since.remove(&item.id);
@@ -154,6 +158,12 @@ impl Conversation {
             _ => false,
         };
         over(item) && !item.str("id").and_then(|id| self.get(id)).is_some_and(|held| over(&held.j))
+    }
+
+    /// The time by the clock of the program's computer: what it tells is
+    /// counted from there.
+    pub fn now(&self) -> f64 {
+        js::now_ms() + self.ahead
     }
 
     pub fn version(&self) -> u64 {
@@ -190,6 +200,8 @@ impl Conversation {
                 self.part(part);
                 self.more = part.flag("more");
             }
+            // What the way here takes is no difference.
+            self.ahead = line.num("clock").map(|clock| clock - js::now_ms()).filter(|ahead| ahead.abs() >= 1000.).unwrap_or_default();
             self.hello = line.clone();
             self.ready = false;
             self.draft = None;

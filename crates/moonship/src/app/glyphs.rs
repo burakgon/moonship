@@ -210,7 +210,7 @@ impl Style {
         match self {
             Style::Letter => Font::letter(size).ok(),
             Style::Code | Style::Diff | Style::Mono => Font::monospaced(size).ok(),
-            Style::Pill | Style::Count | Style::Age | Style::Figure => Font::figures(size, weight).ok(),
+            Style::Pill | Style::Count | Style::Age | Style::Figure | Style::Fold => Font::figures(size, weight).ok(),
             Style::Italic | Style::StrongItalic => Font::system(size, weight).ok()?.styled(self == Style::StrongItalic, true),
             _ => Font::system(size, weight).ok(),
         }
