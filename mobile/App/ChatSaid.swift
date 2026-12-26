@@ -187,7 +187,7 @@ struct ChatGiven: View {
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
         }
-        .accessibilityIdentifier("chat-given")
+        .accessibilityElement(children: .contain).accessibilityIdentifier("chat-given")
     }
 }
 

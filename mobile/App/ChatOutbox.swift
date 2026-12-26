@@ -195,13 +195,14 @@ extension ChatFeed {
         delivery = Task {
             await before?.value
             // Taken back meanwhile, it goes nowhere.
-            guard !ended, writing.outbox.contains(where: { $0.key == entry.key }) else { return }
+            var stands: Bool { writing.outbox.contains { $0.key == entry.key } }
+            guard !ended, stands else { return }
             await heard(entry, writing) {
                 guard let line = try await line(of: entry) else { return done(entry, writing) }
-                guard writing.outbox.contains(where: { $0.key == entry.key }) else { return }
                 // What the chat says to it is heard while the next one goes.
                 Task {
                     await heard(entry, writing) {
+                        guard stands else { return }
                         try await session.request(line, key: entry.key)
                         done(entry, writing)
                         tookIt()

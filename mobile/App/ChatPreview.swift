@@ -32,7 +32,7 @@ struct ChatPreview {
         var lines = ChatVisible.text(told.replacing("\r\n", with: "\n").replacing("\t", with: "    "))
             .split(separator: "\n", omittingEmptySubsequences: false)
             .filter { line in !["```", "~~~"].contains { line.drop(while: \.isWhitespace).hasPrefix($0) } }
-            .map { line in String(line.prefix(through: line.lastIndex { !$0.isWhitespace } ?? line.startIndex)) }
+            .map { line in line.lastIndex { !$0.isWhitespace }.map { String(line[...$0]) } ?? "" }
         while lines.first?.allSatisfy(\.isWhitespace) == true { lines.removeFirst() }
         while lines.last?.allSatisfy(\.isWhitespace) == true { lines.removeLast() }
         self.lines = lines

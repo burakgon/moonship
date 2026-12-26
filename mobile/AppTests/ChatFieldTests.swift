@@ -7,6 +7,8 @@ import Testing
 /// What a chat's field takes for words, for a line to run and for a file, what it says while it is
 /// empty, and that no press beside it counts that was meant for what stood there before.
 @MainActor @Suite(.serialized) struct ChatFieldTests {
+    private final class Here {}
+
     @Test func aLongPasteIsAFileBesideTheWordsAndTurnsBackIntoThem() async throws {
         #expect(["", "a", "a\nb", "a\nb\n"].map { ChatPasted.count($0.utf8) } == [1, 1, 2, 2])
         let log = (1...41).map { "line \($0)" }.joined(separator: "\n")
@@ -27,7 +29,8 @@ import Testing
     }
 
     @Test func anEmptyFieldSaysWhatItTakesAsFarAsThatHasRoom() throws {
-        let english = try #require(Bundle(path: Bundle.main.bundlePath))
+        // The tests' own bundle has no table.
+        let english = Bundle(for: Here.self)
         let turkish = try #require(Bundle.main.path(forResource: "tr", ofType: "lproj").flatMap(Bundle.init))
         #expect(
             ChatFeed.asks(lines: true, bundle: english) == [
@@ -41,6 +44,7 @@ import Testing
         let talk = try await ScriptedChat()
         defer { talk.end() }
         talk.can.append("shell")
+        talk.plan([:])
         try await talk.appear()
         let feed = talk.feed
         try await talk.until { feed.runsLines }
