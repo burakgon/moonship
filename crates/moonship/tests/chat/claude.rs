@@ -272,7 +272,7 @@ fn questions_are_answered_in_claudes_own_words_and_an_approved_plan_leaves_plan_
     let (ms, _, mut client) = claude_chat();
     send(&mut client, "question");
     let card = client.until(|l| l.contains(r#""of":"choose""#)).pop().unwrap();
-    assert!(card.contains(r#"{"id":"q2","title":"Which sizes?","own":true,"choices":[{"id":"choice-1","name":"Small"},{"id":"choice-2","name":"Large"}],"many":true}"#), "{card}");
+    assert!(card.contains(r#"{"id":"q2","title":"Which sizes?","own":true,"choices":[{"id":"choice-1","name":"Small"},{"id":"choice-2","name":"Large"}],"header":"Size","many":true}"#), "{card}");
     let ask = card_id(&card);
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["choice-2"],"q2":["choice-1","Medium, please"]}}}}"#));
     let turn = quiet(&mut client);
