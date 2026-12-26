@@ -267,6 +267,18 @@ import Testing
         #expect(throws: LinkFailure.invalid) { try FarPlace("wiki.acme.example", 0) }
     }
 
+    /// A person's requests alone are judged by whoever asks: said of what
+    /// serves this phone, and of nothing else that runs there.
+    @Test func theFarEndIsToldThatThisPhoneJudgesWhatIsAPersons() throws {
+        let bridge = DesktopTool.bridge.command
+        #expect(bridge.hasPrefix("exec /usr/bin/env MOONSHIP_BRIDGE_GATES=4 /bin/sh -c 'for p in /Applications/"))
+        #expect(bridge.hasSuffix(" moonship bridge serve"))
+        let through = DesktopTool.through(try ThroughRequest("studio", .terminal), phone: id)
+        for other in [DesktopTool.network, through] {
+            #expect(other.command.hasPrefix("exec /bin/sh -c 'for p in /Applications/"))
+        }
+    }
+
     /// The name goes into a command: one that no computer can be kept under
     /// is none, whoever told it.
     @Test func onlyANameOfAComputerGoesIntoACommand() throws {
