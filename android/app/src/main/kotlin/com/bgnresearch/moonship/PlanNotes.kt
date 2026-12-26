@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -114,7 +113,7 @@ private val LocalPlanLines = staticCompositionLocalOf<PlanLines?> { null }
 
 /** A plan in the conversation. While the agent waits for an answer to it, a press on a block writes a note on its lines, which stands under them. */
 @Composable
-internal fun PlanWords(room: ChatRoom, fleet: Fleet, item: ChatItem, modifier: Modifier, link: (String) -> Unit) {
+internal fun PlanWords(room: ChatRoom, fleet: Fleet, item: ChatItem, modifier: Modifier, link: (String) -> Unit, spot: ChatSpot?) {
     val plans = room.asks.plans
     val (blocks, places) = remember(item.text, item.open) { ChatMarkdown.placed(item.text, item.open) }
     val column = remember { Placed() }
@@ -131,7 +130,7 @@ internal fun PlanWords(room: ChatRoom, fleet: Fleet, item: ChatItem, modifier: M
     }
     // A plan is full of files' names: while it takes notes a finger on one is for a note on its line.
     CompositionLocalProvider(LocalPlanLines provides plan, LocalCodeFiles provides LocalCodeFiles.current.takeUnless { takes }) {
-        ChatMarkdownView(blocks, link, modifier.onPlaced { column.at = it }, places = places)
+        ChatMarkdownView(blocks, link, modifier.onPlaced { column.at = it }, places = places, spot = spot)
     }
 }
 
@@ -165,7 +164,7 @@ internal fun PlanBlock(lines: IntRange, block: @Composable () -> Unit) {
             } else Modifier)
             .then(if (plan.takes) Modifier.semantics(mergeDescendants = true) { onClick(add) { plan.add(lines); true } }
                 .hangs(OUT).clip(RoundedCornerShape(OUT)).clickable { plan.press(lines) }.padding(horizontal = OUT) else Modifier)) { block() }
-        for (note in plan.under(lines)) key(note.id) { DisableSelection { NoteCard(note, plan) } }
+        for (note in plan.under(lines)) key(note.id) { NoteCard(note, plan) }
     }
 }
 

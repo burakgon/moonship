@@ -3,6 +3,7 @@ package com.bgnresearch.moonship.terminal
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.os.Build
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
@@ -41,7 +42,9 @@ internal class SelectionControls(private val view: TerminalView) : ActionMode.Ca
     }
 
     fun draw(canvas: Canvas, grid: GridProjection) {
-        val span = locate(grid) ?: return
+        val span = locate(grid)
+        keepsEdges(span)
+        if (span == null) return
         val radius = 5f * view.density
         paint.color = view.painter.cursor
         paint.strokeWidth = max(1f, view.density * 1.4f)
@@ -55,13 +58,20 @@ internal class SelectionControls(private val view: TerminalView) : ActionMode.Ca
         }
     }
 
+    /** A handle can stand at an edge of the screen: a finger that takes it from there is not the system's Back. */
+    private fun keepsEdges(span: MarkSpan?) {
+        if (Build.VERSION.SDK_INT < 29 || span == null && view.systemGestureExclusionRects.isEmpty()) return
+        fun around(x: Float, y: Float) = (REACH * view.density).toInt().let { Rect(x.toInt() - it, y.toInt() - it, x.toInt() + it, y.toInt() + it) }
+        view.systemGestureExclusionRects = listOfNotNull(if (span?.seesTop == true) around(startX, startY) else null, if (span?.seesBottom == true) around(endX, endY) else null)
+    }
+
     /** The end that a finger takes hold of there, if one is near enough. */
     fun handleAt(x: Float, y: Float): MarkHandle? {
         val grid = view.projection ?: return null
         val span = locate(grid) ?: return null
         val a = if (span.seesTop) hypot(startX - x, startY - y) else Float.MAX_VALUE
         val b = if (span.seesBottom) hypot(endX - x, endY - y) else Float.MAX_VALUE
-        if (min(a, b) > 24 * view.density) return null
+        if (min(a, b) > REACH * view.density) return null
         // The finger is above the first row or below the last one, and has the character beside it all the same.
         val isLast = b <= a
         val left = if (isLast) endX - grid.colWidth else startX
@@ -108,5 +118,7 @@ internal class SelectionControls(private val view: TerminalView) : ActionMode.Ca
     private companion object {
         /** Beyond every view: nothing of what is marked is in sight, and the tools wait until it is. */
         const val OUT = -100_000
+        /** So near to it, in dp, a finger takes hold of a handle. */
+        const val REACH = 24
     }
 }

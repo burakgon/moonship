@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -106,6 +105,9 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         stand.comes()
         onStopOrDispose { stand.leaves() }
     }
+    val marks = remember(room) { ChatMarks() }
+    SideEffect { marks.has(rows) }
+    val marking = rememberMarking(marks, list) { host.notice = it }
     val names by rememberUpdatedState(remember(rows) { rows.mapTo(HashSet()) { it.key } })
     LaunchedEffect(list) {
         // Folded or turned meanwhile, the screen has the row in other lines: as much of it as before lies under the edge.
@@ -114,9 +116,13 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         if (row != null && first.viewportSize.width != stand.wide && stand.high > 0) list.requestScrollToItem(row.index, stand.under * row.size / stand.high)
         snapshotFlow {
             val from = list.firstVisibleItemIndex
+            // Who marks something reads there: the end is not followed until nothing is marked any more, and then only from where it is in sight.
             Triple(list.layoutInfo.visibleItemsInfo.filter { it.index >= from }.map { ChatStand.Row(it.key.toString(), it.offset, it.size) },
-                if (from == 0) list.firstVisibleItemScrollOffset else null, list.layoutInfo.viewportSize.width)
-        }.collect { (sight, end, wide) -> stand.sees(sight, end, slack, wide) { it in names } }
+                if (from == 0 && !marks.stands) list.firstVisibleItemScrollOffset else null, list.layoutInfo.viewportSize.width)
+        }.collect { (sight, end, wide) ->
+            if (marks.stands) stand.follows = false
+            stand.sees(sight, end, slack, wide) { it in names }
+        }
     }
     // Under a finger that holds a message nothing moves but what that makes room.
     LaunchedEffect(room.revision, waits.size) { if (stand.follows && !held && (rows.isNotEmpty() || waits.isNotEmpty())) list.scrollToItem(0) }
@@ -137,6 +143,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     LaunchedEffect(room.writing.sayings) {
         if (seen[0] == room.writing.sayings) return@LaunchedEffect
         seen[0] = room.writing.sayings
+        marks.clear()
         stand.follows = true
         list.scrollToItem(0)
     }
@@ -156,7 +163,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             room.goTo = null
         }
     }
-    val draws = remember(room, list) { ChatDraws(ChatDrawings.shared, ListHold(list) { stand.follows }) { room.drawing = it } }
+    val draws = remember(room, list) { ChatDraws(ChatDrawings.shared, ListHold(list, marks) { stand.follows }) { room.drawing = it } }
     // A turn whose commands were asked for has its line at the top, and them under it.
     LaunchedEffect(room.sought, rows) {
         val key = room.sought ?: return@LaunchedEffect
@@ -192,18 +199,18 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
     }
     val files by remember(room, session) { derivedStateOf { CodeFiles(room.folder(session), session.repositories.map { it.folder } + session.workspaceFolder) } }
-    Box(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
+    Box(modifier.fillMaxSize().background(chatGround()).testTag("chat").then(marking.around), contentAlignment = Alignment.TopCenter) {
         OverFoot(list, { stand.follows }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } },
             at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + ahead } }) {
             Box(Modifier.fillMaxSize().then(hand.touch)) {
                 LazyColumn(
-                    Modifier.fillMaxSize().onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
+                    Modifier.fillMaxSize().then(marking.touch).onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
                     contentPadding = PaddingValues(horizontal = SIDES, vertical = ENDS),
                 ) {
                     waits(room, waits, queue)
                     if (compacting) item("compacting") { CompactingRow() }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
-                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files) { ChatRowView(room, session, state, row, link) }
+                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files) { ChatRowView(room, session, state, row, marks, link) }
                     }
                     if (room.loadingOlder) item("older") { Older() }
                 }
@@ -216,6 +223,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 InHand(room, hand, SIDES)
             }
         }
+        MarksOver(marking)
     }
     invitation?.let { WebReview(it) { invitation = null } }
     // A picture in it is looked at over it.
@@ -309,11 +317,14 @@ private fun Beginning(room: ChatRoom, session: Session) {
 @Composable
 internal fun ChatRowView(
     room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow,
+    /** In these its words can be marked, together with those of the other rows. */
+    marks: ChatMarks? = null,
     link: (String) -> Unit,
 ) {
+    val spot = marks?.let { ChatSpot(it, row.key) }
     when (row) {
-        is ChatRow.Said -> Said(room, row.item) { state.fleet.repeatAsTask(room, row.item.text) }
-        is ChatRow.Words -> Words(room, state.fleet, row, link)
+        is ChatRow.Said -> Said(room, row.item, spot?.plus(0)) { state.fleet.repeatAsTask(room, row.item.text) }
+        is ChatRow.Words -> Words(room, state.fleet, row, spot, link)
         is ChatRow.Fold -> TurnRow(room, row)
         is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
         is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)
@@ -329,7 +340,7 @@ internal fun ChatRowView(
 
 /** What a person said: at the right, with what went along over it and what became of it under it. */
 @Composable
-private fun Said(room: ChatRoom, item: ChatItem, repeat: () -> Unit) {
+private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, repeat: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), horizontalAlignment = Alignment.End) {
         val pictures = remember(item) { ChatPicture.of(item) }
         val others = remember(item) { ChatPicture.others(item) }
@@ -339,13 +350,12 @@ private fun Said(room: ChatRoom, item: ChatItem, repeat: () -> Unit) {
         if (item.text.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             val sending = item.state == "sending"
             val spoken = t(R.string.said_by_you, item.text)
-            // A press offers Copy and Edit from Here (0.29); a long press selects words, as before.
-            SelectionContainer {
-                Text(item.text, Modifier.widthIn(max = maxWidth * .84f).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { menu = true }.background(Plane.field)
-                    .semantics { contentDescription = spoken }.padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}"),
-                    // Set as the answers are: Material spaces letters wider by itself.
-                    color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp, letterSpacing = 0.sp)
-            }
+            val lines = remember { TextLines() }
+            // A press offers Copy and Edit from Here (0.29); a long press marks words, as in all that was said.
+            Text(item.text, Modifier.widthIn(max = maxWidth * .84f).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { menu = true }.background(Plane.field)
+                .semantics { contentDescription = spoken }.padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}").markable(spot, lines),
+                // Set as the answers are: Material spaces letters wider by itself.
+                color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp, letterSpacing = 0.sp, onTextLayout = lines)
             Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu, { menu = false }, repeat) }
         }
         // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.
@@ -388,15 +398,15 @@ private fun Sent(room: ChatRoom, item: ChatItem, words: String, tint: Color, why
 
 /** What the agent said. A sub-agent's words stand where its work does. */
 @Composable
-private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, link: (String) -> Unit) {
+private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSpot?, link: (String) -> Unit) {
     val item = row.item
+    val blocks = remember(item.text, item.open) { readCached(item.text, item.open) }
+    // What is still written grows at its end. Where something in it is drawn, that holds its own place.
+    val hold = LocalDraws.current?.hold?.takeIf { item.open && blocks.all { it.places.isEmpty() } }
     // Where work between two texts is out of sight the second stands further down than a paragraph does.
     Column(Modifier.within(row.depth).padding(top = if (row.apart) 21.dp else 5.dp, bottom = 5.dp)) {
-        val whole = Modifier.fillMaxWidth().testTag("words-${item.id}")
-        SelectionContainer {
-            if (item.json.opt("plan") == true) PlanWords(room, fleet, item, whole, link)
-            else ChatMarkdownView(remember(item.text, item.open) { readCached(item.text, item.open) }, link, whole)
-        }
+        val whole = Modifier.fillMaxWidth().heldBy(hold, grows = true).testTag("words-${item.id}")
+        if (item.json.opt("plan") == true) PlanWords(room, fleet, item, whole, link, spot) else ChatMarkdownView(blocks, link, whole, spot = spot)
         if (item.json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 4.dp), color = ink.muted, style = Type.second)
     }
 }
@@ -404,7 +414,7 @@ private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, link: (Strin
 private val read = object : android.util.LruCache<Pair<String, Boolean>, List<MdBlock>>(400) {}
 
 /** What a text item reads as, kept for the items that scroll back into view. */
-private fun readCached(text: String, open: Boolean): List<MdBlock> =
+internal fun readCached(text: String, open: Boolean): List<MdBlock> =
     read.get(text to open) ?: ChatMarkdown.read(text, open).also { read.put(text to open, it) }
 
 /** Under an answer: what its turn changed and what ran in it, and the buttons that copy it and go on from it. The newest one's have their words where the whole row

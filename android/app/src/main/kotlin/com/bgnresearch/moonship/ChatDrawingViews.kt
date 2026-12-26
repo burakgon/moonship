@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -269,24 +268,24 @@ private val List<MdSpan>.places get() = mapNotNull { span -> span.formula?.let {
 
 /** A block of code that stands for something drawn, or as its text: a diagram, a formula. */
 @Composable
-internal fun DrawnCode(block: MdBlock.Code) {
+internal fun DrawnCode(block: MdBlock.Code, spot: ChatSpot?) {
     val answer = LocalAnswer.current
     val place = block.places.firstOrNull()
     val one = place?.let { answer?.one(it.what, it.text) }
     when {
-        answer == null || one == null -> CodeBlock(block)
-        one.what == ChatDrawing.What.Diagram -> ChatDiagram(answer, one)
-        else -> ChatFormula(answer, one) { CodeBlock(MdBlock.Code("math", block.text), one, answer.draws.drawings) }
+        answer == null || one == null -> CodeBlock(block, spot)
+        one.what == ChatDrawing.What.Diagram -> ChatDiagram(answer, one, spot)
+        else -> ChatFormula(answer, one, spot) { CodeBlock(MdBlock.Code("math", block.text), spot, one, answer.draws.drawings) }
     }
 }
 
 /** A formula on lines of its own, or its text. */
 @Composable
-internal fun DrawnFormula(block: MdBlock.Formula, words: @Composable () -> Unit) {
+internal fun DrawnFormula(block: MdBlock.Formula, spot: ChatSpot?, words: @Composable () -> Unit) {
     val answer = LocalAnswer.current
     val one = answer?.one(ChatDrawing.What.Block, block.text)
     if (one == null) return words()
-    ChatFormula(answer, one) {
+    ChatFormula(answer, one, spot) {
         words()
         one.why?.let { WhyNotDrawn(it, answer.draws.drawings, Modifier.padding(top = 4.dp)) }
     }
@@ -295,11 +294,11 @@ internal fun DrawnFormula(block: MdBlock.Formula, words: @Composable () -> Unit)
 /** A diagram in the colours of its chat, on the card that a block of code has: at most as wide, and large with a press on it. Its text stands there until it is
  * drawn, where it cannot be, and with Show Text. */
 @Composable
-private fun ChatDiagram(answer: AnswerDrawings, one: ChatDrawing) = Box(Modifier.heldBy(answer.draws.hold)) {
+private fun ChatDiagram(answer: AnswerDrawings, one: ChatDrawing, spot: ChatSpot?) = Box(Modifier.heldBy(answer.draws.hold)) {
     val drawn = one.drawn
-    if (drawn == null || one.asText) return@Box CodeBlock(MdBlock.Code("mermaid", one.text), one, answer.draws.drawings)
+    if (drawn == null || one.asText) return@Box CodeBlock(MdBlock.Code("mermaid", one.text), spot, one, answer.draws.drawings)
     val name = drawingName(drawn.kind)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.text.copy(alpha = CARD))) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.text.copy(alpha = CARD)).markable(spot, null)) {
         DiagramHead(name, one) { answer.draws.look(one) }
         val density = LocalDensity.current
         val (wide, high) = with(density) {
@@ -323,7 +322,7 @@ private fun ChatDiagram(answer: AnswerDrawings, one: ChatDrawing) = Box(Modifier
 }
 
 @Composable
-private fun DiagramHead(name: String, one: ChatDrawing, look: () -> Unit) = DisableSelection {
+private fun DiagramHead(name: String, one: ChatDrawing, look: () -> Unit) {
     // What it is, its picture says as well.
     CardHead(name, Modifier.semantics { hideFromAccessibility() }) {
         AnswerButton(G.FileText, t(R.string.drawing_text), t(R.string.drawing_text), Modifier.testTag("chat-diagram-text")) { one.asText = true }
@@ -355,7 +354,7 @@ internal fun CardHead(name: String, modifier: Modifier = Modifier, buttons: @Com
 
 /** A formula in the middle of its lines, or the [words] it is written in. One wider than the chat moves sideways, as code does. */
 @Composable
-private fun ChatFormula(answer: AnswerDrawings, one: ChatDrawing, words: @Composable () -> Unit) = Column(Modifier.heldBy(answer.draws.hold)) {
+private fun ChatFormula(answer: AnswerDrawings, one: ChatDrawing, spot: ChatSpot?, words: @Composable () -> Unit) = Column(Modifier.heldBy(answer.draws.hold)) {
     val drawn = one.drawn ?: return@Column words()
     val density = LocalDensity.current
     val by = with(density) { drawn.fit(ChatSizes.text.toDp().value) * answer.share * this.density }
@@ -372,13 +371,13 @@ private fun ChatFormula(answer: AnswerDrawings, one: ChatDrawing, words: @Compos
     Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         // In the middle of all of it where its button has room beside it there, else of what that leaves.
         Box(Modifier.fillMaxWidth().padding(end = if (wide + 2 * copy <= answer.wide) 0.dp else FORMULA_COPY)
-            .then(if (wide + copy <= answer.wide) Modifier else Modifier.fadingEdges(scroll).horizontalScroll(scroll))
+            .markable(spot, null).then(if (wide + copy <= answer.wide) Modifier else Modifier.fadingEdges(scroll).horizontalScroll(scroll))
             .semantics { contentDescription = one.text; role = Role.Image }.testTag("chat-formula"), contentAlignment = Alignment.Center) {
             Canvas(with(density) { Modifier.size(wide.toDp(), high.toDp()) }) { picture?.let { picture(it, IntOffset.Zero, IntSize(wide, high), tint) } }
         }
         // Its sign ends with the lines of the words; it makes this one no higher.
         Box(Modifier.matchParentSize().wrapContentSize(Alignment.CenterEnd, unbounded = true).offset(x = 11.5.dp)) {
-            DisableSelection { ChatCopyButton(one.text, tint = ink.quiet) }
+            ChatCopyButton(one.text, tint = ink.quiet)
         }
     }
 }
@@ -387,7 +386,7 @@ private val FORMULA_COPY = 36.dp
 
 /** Why something is not drawn, and Try Again where that may help. */
 @Composable
-internal fun WhyNotDrawn(why: NotDrawn, drawings: ChatDrawings, modifier: Modifier = Modifier) = DisableSelection {
+internal fun WhyNotDrawn(why: NotDrawn, drawings: ChatDrawings, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(why.words(), Modifier.weight(1f, fill = false).testTag("chat-not-drawn"), color = ink.muted, style = Type.second)
         if (why == NotDrawn.Failed) WordButton(t(R.string.chat_try_again), "chat-draw-again", Modifier.padding(start = 14.dp)) { drawings.tryAgain() }

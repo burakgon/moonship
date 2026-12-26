@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship.terminal
 
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.test.core.app.ActivityScenario
@@ -81,7 +82,8 @@ class TerminalMarkTest {
             finger(MotionEvent.ACTION_MOVE, 1.5f, 2.5f)
             assertEquals("ee $word", text)
             finger(MotionEvent.ACTION_UP, 1.5f, 2.5f)
-            // Each end has a handle, and one can go past the other.
+            // Each end has a handle, and one can go past the other. The system's Back takes no finger from there.
+            if (Build.VERSION.SDK_INT >= 29) until("Back begins at a handle") { view.systemGestureExclusionRects.size == 2 }
             finger(MotionEvent.ACTION_DOWN, 18f, 3f)
             finger(MotionEvent.ACTION_MOVE, 12.5f, 2.5f)
             assertEquals("ee ./src/東京", text)
@@ -94,6 +96,7 @@ class TerminalMarkTest {
             finger(MotionEvent.ACTION_DOWN, 30.5f, 10.5f)
             finger(MotionEvent.ACTION_UP, 30.5f, 10.5f)
             onMain { assertNull(view.selection) }
+            if (Build.VERSION.SDK_INT >= 29) until("Back stays away") { view.systemGestureExclusionRects.isEmpty() }
             press(18.5f, 2.5f)
             assertEquals(":", text)
             finger(MotionEvent.ACTION_UP, 18.5f, 2.5f)

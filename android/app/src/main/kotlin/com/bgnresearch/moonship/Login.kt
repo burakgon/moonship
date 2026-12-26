@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +53,14 @@ internal suspend fun Context.document(uri: Uri, maximum: Int): ByteArray = withC
 
 internal fun Context.copy(text: String) {
     getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Moonship", text))
+}
+
+/** Hands [text] to an app that the person chooses. False where it is too long: the system hands over no more than a megabyte. */
+internal fun Context.share(text: String): Boolean = try {
+    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+    true
+} catch (_: RuntimeException) {
+    false
 }
 
 internal fun Context.pasted(): String? {

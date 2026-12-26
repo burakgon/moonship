@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -10,13 +11,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.appendInlineContent
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -160,28 +159,30 @@ private fun Modifier.opens(files: List<AnnotatedString.Range<String>>, laid: () 
 }
 
 /** Text whose code lies on rounded tiles with room beside it, as on the desktop, in a sentence and in a table, and whose [formulas] are drawn on its lines.
- * Code that names a file is [open]ed by a press. */
+ * Code that names a file is [open]ed by a press. In a chat it is marked at its [spot]; [sideways]: the box moves so that it is in. */
 @Composable
 internal fun MdText(
     text: AnnotatedString, open: (String) -> Unit, modifier: Modifier = Modifier, style: TextStyle, color: Color = ink.text, textAlign: TextAlign? = null, formulas: TextFormulas? = null,
+    spot: ChatSpot? = null, sideways: ScrollState? = null,
 ) {
     val codes = remember(text) { text.getStringAnnotations(CODE, 0, text.length) }
-    if (codes.isEmpty() && formulas == null) return Text(text, modifier, color = color, style = style, textAlign = textAlign)
-    var laid by remember { androidx.compose.runtime.mutableStateOf<TextLayoutResult?>(null) }
+    val lines = remember { TextLines() }
+    if (codes.isEmpty() && formulas == null)
+        return Text(text, modifier.markable(spot, lines, sideways), color = color, style = style, textAlign = textAlign, onTextLayout = lines)
     val tile = ink.text.copy(alpha = if (ink.dark) .12f else .07f)
     // It is said by what its formulas say.
     val said = if (formulas == null) Modifier else remember(text) { text.saidFormulas() }.let { words -> Modifier.semantics { contentDescription = words } }
     val files = remember(text) { text.getStringAnnotations(FILE, 0, text.length) }
-    Text(text, modifier.then(said).opens(files, { laid }, open).drawBehind {
-        val layout = laid ?: return@drawBehind
+    Text(text, modifier.then(said).opens(files, { lines.laid }, open).drawBehind {
+        val layout = lines.laid ?: return@drawBehind
         val pad = TILE.toPx()
         for (code in codes) for (box in layout.boxes(code.start, code.end)) {
             val inset = box.height * .13f
             drawRoundRect(tile, Offset(box.left - pad, box.top + inset), Size(box.width + pad * 2, box.height - inset * 2), CornerRadius(5.dp.toPx()))
         }
         formulas?.paint(this, layout, color)
-    }, color = color, style = if (formulas == null) style else style.copy(lineHeightStyle = TALLER), textAlign = textAlign,
-        inlineContent = formulas?.inline ?: emptyMap(), onTextLayout = { laid = it })
+    }.markable(spot, lines, sideways), color = color, style = if (formulas == null) style else style.copy(lineHeightStyle = TALLER), textAlign = textAlign,
+        inlineContent = formulas?.inline ?: emptyMap(), onTextLayout = lines)
 }
 
 /** Lines as high as their text has them, and higher where a formula in one is. */
@@ -211,7 +212,7 @@ internal fun languageName(lang: String): String = when (lang.lowercase()) {
 }
 
 /** A chat's Markdown, block by block (the shared rules in [ChatMarkdown]), with its diagrams and formulas drawn where a chat has that done; of a plan, with
- * the [places] of its blocks in its text. */
+ * the [places] of its blocks in its text. In a chat's list each text of it can be marked, at a place in this [spot]. */
 @Composable
 internal fun ChatMarkdownView(
     blocks: List<MdBlock>,
@@ -219,43 +220,49 @@ internal fun ChatMarkdownView(
     modifier: Modifier = Modifier,
     color: Color = ink.text,
     places: List<MdPlace> = emptyList(),
+    spot: ChatSpot? = null,
 ) {
     val draws = LocalDraws.current
     val drawn = remember(blocks, draws == null) { if (draws == null) emptyList() else blocks.flatMap { it.places } }
-    if (draws == null || drawn.isEmpty()) Blocks(blocks, link, modifier, color, places)
-    else DrawnAnswer(draws, drawn, modifier) { Blocks(blocks, link, Modifier.fillMaxWidth(), color, places) }
+    if (draws == null || drawn.isEmpty()) Blocks(blocks, link, modifier, color, places, spot)
+    else DrawnAnswer(draws, drawn, modifier) { Blocks(blocks, link, Modifier.fillMaxWidth(), color, places, spot) }
 }
 
+/** The places of what they say are those of [ChatPiece.of]. */
 @Composable
-private fun Blocks(blocks: List<MdBlock>, link: (String) -> Unit, modifier: Modifier, color: Color, places: List<MdPlace>) {
+private fun Blocks(blocks: List<MdBlock>, link: (String) -> Unit, modifier: Modifier, color: Color, places: List<MdPlace>, spot: ChatSpot?) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         blocks.forEachIndexed { at, block ->
             val place = places.getOrNull(at)
+            val here = spot?.plus(at)
             // One that holds others leaves it to them.
-            if (place == null || block is MdBlock.Quote || block is MdBlock.Listing) Block(block, link, color, place)
-            else PlanBlock(place.lines) { Block(block, link, color) }
+            if (place == null || block is MdBlock.Quote || block is MdBlock.Listing) Block(block, link, color, here, place)
+            else PlanBlock(place.lines) { Block(block, link, color, here) }
         }
     }
 }
 
 /** The words of a paragraph or of a heading. */
 @Composable
-private fun SpansText(spans: List<MdSpan>, link: (String) -> Unit, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+private fun SpansText(spans: List<MdSpan>, link: (String) -> Unit, style: TextStyle, color: Color, spot: ChatSpot?, modifier: Modifier = Modifier) {
     val answer = LocalAnswer.current
-    if (answer == null || spans.none { it.formula != null }) return MdText(spans(spans, link), link, modifier, style, color)
+    if (answer == null || spans.none { it.formula != null }) return MdText(spans(spans, link), link, modifier, style, color, spot = spot)
     val formulas = textFormulas(spans, style, answer.wide)
     // What is held is the same before and after they are drawn; the text in it is not.
-    Box(Modifier.heldBy(answer.draws.hold)) { MdText(spans(spans, link, formulas?.names.orEmpty()), link, modifier, style, color, formulas = formulas) }
+    Box(Modifier.heldBy(answer.draws.hold)) { MdText(spans(spans, link, formulas?.names.orEmpty()), link, modifier, style, color, formulas = formulas, spot = spot) }
 }
 
 @Composable
-private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, place: MdPlace? = null) {
+private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, spot: ChatSpot?, place: MdPlace? = null) {
     when (block) {
-        is MdBlock.Paragraph -> SpansText(block.spans, link, TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line), color)
+        is MdBlock.Paragraph -> SpansText(block.spans, link, TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line), color, spot)
         is MdBlock.Heading -> SpansText(block.spans, link, TextStyle(fontSize = ChatSizes.heading(block.level), lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
-            color, Modifier.padding(top = 4.dp).semantics { heading() })
-        is MdBlock.Code -> DrawnCode(block)
-        is MdBlock.Formula -> DrawnFormula(block) { Text(block.written, color = color, style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line)) }
+            color, spot, Modifier.padding(top = 4.dp).semantics { heading() })
+        is MdBlock.Code -> DrawnCode(block, spot)
+        is MdBlock.Formula -> DrawnFormula(block, spot) {
+            val lines = remember { TextLines() }
+            Text(block.written, Modifier.markable(spot, lines), color = color, style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line), onTextLayout = lines)
+        }
         is MdBlock.Quote -> {
             // Its bar is drawn once its words stand: a table among them cannot say beforehand how high it will be.
             val bar = ink.text.copy(alpha = .16f)
@@ -263,7 +270,7 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, place: M
                 Blocks(block.blocks, link, Modifier.drawBehind {
                     val wide = 3.dp.toPx()
                     drawRoundRect(bar, Offset(if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - wide, 0f), Size(wide, size.height), CornerRadius(2.dp.toPx()))
-                }.padding(start = 15.dp), ink.muted, place?.blocks.orEmpty())
+                }.padding(start = 15.dp), ink.muted, place?.blocks.orEmpty(), spot)
             }
         }
         is MdBlock.Listing -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -286,31 +293,30 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, place: M
                     Text(mark, line.widthIn(min = wide).padding(end = 6.dp), color = if (item.check == true) ink.good else ink.muted,
                         style = style, textAlign = TextAlign.End)
                     val words = line.weight(1f)
-                    Inwards(inwards) { Blocks(item.blocks, link, words, color, place?.items?.getOrNull(index)?.blocks.orEmpty()) }
+                    Inwards(inwards) { Blocks(item.blocks, link, words, color, place?.items?.getOrNull(index)?.blocks.orEmpty(), spot?.plus(index)) }
                 }
             }
         }
         MdBlock.Rule -> HorizontalDivider(Modifier.padding(vertical = 6.dp), color = ink.hairline)
-        is MdBlock.Table -> ChatTable(block, link)
+        is MdBlock.Table -> ChatTable(block, link, spot)
     }
 }
 
 /** Code in its card. Of what is or was to be drawn ([one]) it is the text: with the way back to its picture, or with why there is none. */
 @Composable
-internal fun CodeBlock(block: MdBlock.Code, one: ChatDrawing? = null, drawings: ChatDrawings? = null) {
+internal fun CodeBlock(block: MdBlock.Code, spot: ChatSpot?, one: ChatDrawing? = null, drawings: ChatDrawings? = null) {
     // On a phone the block moves sideways like a table and never wraps.
     val codeScroll = rememberScrollState()
+    val lines = remember { TextLines() }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.text.copy(alpha = CARD))) {
         CardHead(languageName(block.lang).ifEmpty { " " }) {
-            if (one?.drawn != null) DisableSelection {
-                AnswerButton(G.Image, t(R.string.drawing_show), t(R.string.drawing_show), Modifier.testTag("chat-diagram-show")) { one.asText = false }
-            }
+            if (one?.drawn != null) AnswerButton(G.Image, t(R.string.drawing_show), t(R.string.drawing_show), Modifier.testTag("chat-diagram-show")) { one.asText = false }
             ChatCopyButton(block.text, label = t(R.string.agent_copy_code))
         }
         Text(
             block.text,
-            Modifier.fillMaxWidth().fadingEdges(codeScroll).horizontalScroll(codeScroll).padding(start = 14.dp, end = 14.dp, bottom = 13.dp),
-            fontFamily = FontFamily.Monospace, fontSize = ChatSizes.code, lineHeight = ChatSizes.codeLine, softWrap = false, color = ink.text,
+            Modifier.fillMaxWidth().fadingEdges(codeScroll).horizontalScroll(codeScroll).padding(start = 14.dp, end = 14.dp, bottom = 13.dp).markable(spot, lines, codeScroll),
+            fontFamily = FontFamily.Monospace, fontSize = ChatSizes.code, lineHeight = ChatSizes.codeLine, softWrap = false, color = ink.text, onTextLayout = lines,
         )
         val why = one?.why
         if (why != null && drawings != null) WhyNotDrawn(why, drawings, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 13.dp))
@@ -325,7 +331,7 @@ private val TABLE_WORD = 180.dp
 /** No column narrower than its longest word; what is left over goes to the columns by the length of their text.
  * A table that then needs more than the column has moves sideways alone, its edge fading where more follows. */
 @Composable
-private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit) {
+private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit, spot: ChatSpot?) {
     val columns = table.head.size
     val all = listOf(table.head) + table.rows
     val plain = TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
@@ -354,7 +360,7 @@ private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit) {
                             cells[c], link, Modifier.alignByBaseline().width(widths[c]).padding(vertical = 8.dp),
                             style = if (index == 0) bold else plain, color = ink.text,
                             textAlign = when (table.align.getOrNull(c)) { "right" -> TextAlign.End; "center" -> TextAlign.Center; else -> TextAlign.Start },
-                            formulas = formulas?.takeIf { cells[c].hasStringAnnotations(FORMULA, 0, cells[c].length) },
+                            formulas = formulas?.takeIf { cells[c].hasStringAnnotations(FORMULA, 0, cells[c].length) }, spot = spot?.plus(index)?.plus(c), sideways = scroll,
                         )
                     }
                     if (index < all.lastIndex) HorizontalDivider(Modifier.width(total), color = ink.hairline)
