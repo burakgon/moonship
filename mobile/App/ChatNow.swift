@@ -47,8 +47,11 @@ struct ChatGoing: Equatable {
 
     private static func says(_ now: ChatNow, _ rows: [ChatFeed.Row]) -> Bool {
         guard let id = now.item else { return false }
-        if case .steps(_, _, let shown, _)? = rows.last, let last = shown.last, [last.id, last["in"]?.string].contains(id) {
-            return true
+        switch rows.last {
+        case .steps(_, _, let shown, _):
+            if let last = shown.last, [last.id, last["in"]?.string].contains(id) { return true }
+        case .agents: if rows.last?.holds(id) == true { return true }
+        default: break
         }
         return rows.contains { if case .thought(let item) = $0 { item.id == id } else { false } }
     }

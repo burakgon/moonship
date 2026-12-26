@@ -74,7 +74,7 @@ import UIKit
         ]
         func pictures(_ opened: Set<String>) -> [String]? {
             ChatFeed.rows(all, state: nil, opened: opened).lazy.compactMap { row -> [String]? in
-                if case .turn(_, _, let pictures, _, _) = row { pictures.map(\.id) } else { nil }
+                if case .turn(_, _, let pictures, _, _, _) = row { pictures.map(\.id) } else { nil }
             }.first
         }
         #expect(pictures([]) == ["0 a", "0 b", "1 b"])
@@ -103,8 +103,8 @@ import UIKit
         let opened = ChatFeed.open("t1", at: seen, all, state: nil, opened: [])
         #expect(opened == ["t1", "b", "fold-a"])
         #expect(shown(opened) == ["a", "b", "c", "f"])
-        // Where everything shows, a folded turn opens as it was.
-        #expect(ChatFeed.open("t1", at: seen, all, state: nil, opened: ["t1"], shows: .everything) == [])
+        // Where every step shows, no line folds them in an open turn that is over.
+        #expect(ChatFeed.open("t1", at: seen, all, state: nil, opened: [], shows: .everything) == ["t1", "b"])
     }
 
     private static let png: Data = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48), format: {

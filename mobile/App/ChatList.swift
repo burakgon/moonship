@@ -765,10 +765,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             if ids.contains(row) { return row }
             guard row.hasPrefix(ChatFeed.Row.run) else { return nil }
             let step = row.dropFirst(ChatFeed.Row.run.count)
-            return ids.first { id in
-                guard case .steps(_, let folded, let shown, _) = rows[id] else { return false }
-                return folded.contains { $0.id == step } || shown.contains { $0.id == step }
-            }
+            return ids.first { rows[$0]?.holds(String(step)) == true }
         }
     }
     private struct Settled: Equatable {
@@ -789,7 +786,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     /// until they fold it.
     private func read() -> Made {
         let made = make()
-        guard feed.shows != .everything, let place = feed.stand.place, held(place, in: made) == nil,
+        guard let place = feed.stand.place, held(place, in: made) == nil,
             let turn = turn(of: place.row.row), !feed.opened.contains(turn),
             feed.items.contains(where: { $0.id == turn && $0["end"] != nil })
         else { return made }
@@ -830,7 +827,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         }
         // The head of a turn at work shows nothing until there is something to fold.
         var works = false
-        if case .turn(_, _, _, _, true)? = rows[..<cut].first(where: { $0.id == head }) { works = true }
+        if case .turn(_, _, _, _, true, _)? = rows[..<cut].first(where: { $0.id == head }) { works = true }
         for row in rows[..<cut] where byID[row.id] == nil && (row.id != head || works) {
             ids.append(row.id)
             byID[row.id] = row

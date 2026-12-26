@@ -171,7 +171,13 @@ extension ChatLeftOff.Place {
         if let own, grew(item) { return own }
         let folds = item.turn.flatMap { turn in rows.firstIndex { $0.id == "turn-" + turn } }
         guard var from = own.map({ $0 + 1 }) ?? folds ?? rows.firstIndex(where: { $0.at > item.at }) else { return nil }
-        if own != nil, let next = rows[from...].firstIndex(where: { if case .steps = $0 { false } else { true } }),
+        let left = { (row: ChatFeed.Row) in
+            switch row {
+            case .steps, .agents: true
+            default: false
+            }
+        }
+        if own != nil, let next = rows[from...].firstIndex(where: { !left($0) }),
             case .foot = rows[next]
         {
             // What it left running in the background is over the buttons of its answer.

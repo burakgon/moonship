@@ -315,6 +315,7 @@ struct ChatSheets: ViewModifier {
                 case .shows: ChatShowsSheet(feed: feed)
                 case .note: PlanNoteSheet(terminal: terminal, feed: feed)
                 case .ran(let turn): ChatRanSheet(feed: feed, turn: turn)
+                case .output(let step): ChatOutputSheet(feed: feed, step: step)
                 case .running: ChatWorkingSheet(feed: feed)
                 case .panel, .about: EmptyView()
                 }

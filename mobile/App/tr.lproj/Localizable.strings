@@ -573,8 +573,6 @@
 "read 1 file" = "1 dosya okudu";
 "searched %lld times" = "%lld kez aradı";
 "searched once" = "bir kez aradı";
-"used %lld tools" = "%lld araç kullandı";
-"used 1 tool" = "1 araç kullandı";
 "you, on the iPhone" = "siz, iPhone’da";
 "you, on the iPad" = "siz, iPad’de";
 "The rest didn’t come. Press again to fetch it." = "Kalanı gelmedi. Yeniden istemek için tekrar basın.";
@@ -2522,9 +2520,24 @@
 /* 0.49: chat: the last line, the list over the field and what works by itself */
 "chat.until %@" = "%@ sonra";
 "All done" = "Hepsi bitti";
-"To-dos: %lld of %lld done" = "Yapılacaklar: %2$lld adımın %1$lld tanesi bitti";
+"To-dos: %lld of %lld done" = "Yapılacaklar: %2$lld adımdan %1$lld tanesi bitti";
 "Opens the list" = "Listeyi açar";
 "Folds the list" = "Listeyi kapatır";
 "1 sub-agent" = "1 alt ajan";
 "%lld sub-agents" = "%lld alt ajan";
 "Working Now" = "Şu An Çalışanlar";
+/* 0.49: chat: the rows of the work */
+"stopped" = "durduruldu";
+"1 found" = "1 sonuç";
+"%lld found" = "%lld sonuç";
+"thought once" = "bir kez düşündü";
+"thought %lld times" = "%lld kez düşündü";
+"1 other step" = "1 başka adım";
+"%lld other steps" = "%lld başka adım";
+"%lld working" = "%lld çalışıyor";
+"%lld stopped" = "%lld durduruldu";
+"1 earlier line" = "önceki 1 satır";
+"%lld earlier lines" = "önceki %lld satır";
+"%@ earlier" = "önceki %@";
+"%@ more" = "%@ daha";
+"Copy Output" = "Çıktıyı Kopyala";

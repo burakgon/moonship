@@ -5,8 +5,10 @@ struct ChatTurnPart {
     /// Its id, its name in the project's list and its folder: empty where the
     /// project had it alone as the turn began.
     let id, name, folder: String
-    /// How many files it changed there, as far as that was counted.
+    /// How many files it changed there, as far as that was counted, and the way to the only
+    /// one, where that is told (0.49).
     let files: Int?
+    let file: String?
     let added, removed: Int
     /// A checkpoint of the files from before the turn is kept there.
     let kept: Bool
@@ -22,9 +24,16 @@ struct ChatTurnChange: Equatable {
     var files = 0
     var added = 0
     var removed = 0
+    /// The name of the one file it changed, where it is one and its computer names it.
+    var file: String?
     /// The names of those where it changed any, as a button says them, where
     /// the project has several.
     var within = [String]()
+
+    /// What a file is called under an answer: its name alone.
+    static func named(_ path: String) -> String {
+        ReviewSource.visible(path.split(separator: "/").last.map(String.init) ?? path)
+    }
 }
 
 /// The files of one repository, as going back to before a message finds them.
@@ -48,7 +57,7 @@ extension ChatItem {
             func words(_ name: String) -> String? { place?[name]?.string.flatMap { $0.isEmpty ? nil : $0 } }
             return ChatTurnPart(
                 id: words("id") ?? "", name: words("name") ?? "", folder: words("folder") ?? "",
-                files: counts("files")?.int, added: counts("add")?.int ?? 0, removed: counts("del")?.int ?? 0,
+                files: counts("files")?.int, file: words("file"), added: counts("add")?.int ?? 0, removed: counts("del")?.int ?? 0,
                 kept: words("before") != nil, why: place?["why"]?.string,
                 began: words("base") ?? words("before"), ended: words("after"))
         }
@@ -63,6 +72,7 @@ extension ChatItem {
             sum.files += files
             sum.added += part.added
             sum.removed += part.removed
+            sum.file = sum.files == 1 ? part.file.map(ChatTurnChange.named) : nil
             // The only one goes without its name.
             if parts.count > 1, !part.name.isEmpty { sum.within.append(short(part.name)) }
         }
@@ -159,10 +169,10 @@ extension ChatFeed {
 
 extension RepositoryWords {
     /// Where a turn changed files, for the button under an answer: "6 files
-    /// in web and server". Where there is no room for the names, how many
-    /// there are.
-    static func files(_ change: ChatTurnChange, named: Bool = true) -> String {
-        let files = files(change.files)
+    /// in web and server", or of one file its name. Where there is no room for the
+    /// names, how many there are.
+    static func files(_ change: ChatTurnChange, named: Bool = true, file: String? = nil) -> String {
+        let files = file ?? files(change.files)
         guard let first = change.within.first else { return files }
         if change.within.count == 1 { return named ? step(files, in: first) : files }
         guard named, change.within.count == 2 else {

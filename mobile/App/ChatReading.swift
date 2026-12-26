@@ -365,7 +365,7 @@ extension ChatSheet {
     var page: Bool {
         switch self {
         case .panel, .about: true
-        case .running, .continueWith, .access, .shows, .note, .ran: false
+        case .running, .continueWith, .access, .shows, .note, .ran, .output: false
         }
     }
 }

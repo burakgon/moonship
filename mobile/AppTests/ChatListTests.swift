@@ -423,6 +423,7 @@ import UIKit
         talk.feed.shows = .hide
         try await talk.appear()
         try await talk.until { talk.reads("It is fixed.") && !talk.reads("make check") }
+        talk.feed.opened.insert("t")
         talk.feed.shows = .everything
         try await talk.until { talk.reads("make check") }
         talk.feed.shows = .messages

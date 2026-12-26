@@ -62,7 +62,7 @@ struct ChatPiece: Equatable {
         switch row {
         case .user(let item): item.text.isEmpty ? [] : [ChatPiece(path: [0], words: item.text)]
         case .text(let item, _): of(ChatMarkdown.blocks(item.text, open: item.open))
-        case .steps(_, _, let shown, _):
+        case .steps(_, _, let shown, _), .agents(_, _, let shown, _):
             // What a sub-agent said stands among them.
             shown.enumerated().flatMap { at, item in
                 item.kind == "text" ? of(ChatMarkdown.blocks(item.text, open: item.open), path: [at]) : []

@@ -28,7 +28,7 @@ import Testing
     @Test func whatATurnCameToIsCopiedUnderItsWords() {
         func feet(_ items: [ChatItem]) -> [String] {
             ChatFeed.rows(items, state: nil, opened: []).compactMap { row in
-                guard case .foot(_, let words, _) = row else { return nil }
+                guard case .foot(_, let words, _, _) = row else { return nil }
                 return words?.copied ?? "files alone"
             }
         }
@@ -83,8 +83,8 @@ import Testing
         }
         let whole = ["u1", "turn-t1", "a", "steps-s", "b", "foot-t1"]
         #expect(shown(.hide) == ["u1", "turn-t1", "b", "foot-t1"])
-        #expect(shown(.everything) == whole)
-        #expect(shown(.everything, ["t1"]) == ["u1", "turn-t1", "b", "foot-t1"])
+        #expect(shown(.everything) == shown(.hide))
+        #expect(shown(.everything, ["t1"]) == whole && shown(.hide, ["t1"]) == whole)
         #expect(shown(.messages) == ["u1", "b", "foot-t1"])
         #expect(shown(.messages, ["t1"]) == ["u1", "turn-t1", "a", "b", "foot-t1"])
         #expect(shown(.messages, ["t1", "steps-t1"]) == whole)
@@ -96,7 +96,8 @@ import Testing
         func steps(_ shows: ChatShows, _ opened: Set<String> = []) -> [String] {
             ids(ChatFeed.rows(Array(work), state: nil, opened: opened, shows: shows)).filter { $0.hasPrefix("steps-") }
         }
-        #expect(steps(.hide) == ["steps-r"] && steps(.everything) == ["steps-s"])
+        #expect(steps(.hide) == ["steps-r"] && steps(.everything) == ["steps-r"])
+        #expect(steps(.everything, ["t1"]) == ["steps-s"])
         #expect(steps(.messages).isEmpty && steps(.messages, ["r"]) == ["steps-r"])
     }
 
@@ -132,7 +133,7 @@ import Testing
                 finished, state: nil, opened: opened, shows: shows, left: left, rests: rest.map { ["t1": $0] } ?? [:]
             ).map { row in
                 switch row {
-                case .turn(_, let open, _, let steps, let folds):
+                case .turn(_, let open, _, let steps, let folds, _):
                     "\(steps) steps" + (open ? ", open" : "") + (folds ? "" : ", nothing to open")
                 case .rest(_, let steps, let failed): "\(steps) " + (failed ? "did not come" : "on their way")
                 default: row.id
@@ -209,7 +210,7 @@ import Testing
             let state = ChatState(
                 json: ["phase": "working"].merging(now.map { ["now": ["text": "Thinking", "item": $0]] } ?? [:]) { $1 })
             return ChatFeed.rows(([turn, words] + more).map(item), state: state, opened: [], shows: shows).map { row in
-                if case .turn(_, _, _, _, let says) = row { says ? "working" : "" } else { row.id }
+                if case .turn(_, _, _, _, let says, _) = row { says ? "working" : "" } else { row.id }
             }
         }
         #expect(shown([]) == ["", "x"] && shown([step]) == ["working", "x", "steps-s"])
@@ -324,7 +325,7 @@ import Testing
         let whole = ChatFeed.whole(items, more: true, floor: floor)
         return ChatFeed.rows(whole, state: state, opened: opened, floor: floor, live: live).map { row in
             switch row {
-            case .turn(let turn, _, _, let steps, _): "\(turn.id), \(steps) steps"
+            case .turn(let turn, _, _, let steps, _, _): "\(turn.id), \(steps) steps"
             case .steps(_, let folded, let shown, _):
                 "\(folded.isEmpty ? "" : "\(folded.count) folded ")[\(shown.map(\.id).joined(separator: " "))]"
             default: row.id
@@ -483,10 +484,10 @@ import Testing
                 .contains { $0.shows(id) }
         }
         func show(_ id: String) throws { feed.show(try #require(feed.items.first { $0.id == id })) }
+        // The three are one line, which opens to them.
+        #expect(!shown("c"))
         try show("c")
-        #expect(feed.opened == ["c"] && shown("c") && !shown("b"))
-        try show("b")
-        #expect(shown("b"))
+        #expect(feed.opened.isSuperset(of: ["c", "agents-a"]) && shown("c") && shown("b"))
         talk.working = false
         feed.opened = []
         talk.begin(with: [turn.merging(["ms": 60_000, "end": "done"]) { $1 }] + steps)
@@ -545,7 +546,7 @@ import Testing
             all += more.map { ["id": "m", "at": 2, "turn": "t"].merging($0) { $1 } }
             all.append(["id": "x", "kind": "text", "at": 3, "turn": "t", "text": "Half an ans"])
             let rows = ChatFeed.rows(all.map(item), state: nil, opened: opened, shows: shows)
-            for case .turn(_, _, _, _, let folds) in rows { return folds }
+            for case .turn(_, _, _, _, let folds, _) in rows { return folds }
             return nil
         }
         let ran: [String: Any] = ["kind": "step", "verb": "run", "state": "done"]
@@ -595,7 +596,7 @@ import Testing
         #expect(folded.map(\.id) == ["s0", "s1", "s2", "s3", "s4"] && shown.isEmpty)
         // In the simulator's own language, as the other tests read words.
         let read = String(localized: "read \(5) files")
-        #expect(ChatTime.summary(folded) == read.prefix(1).uppercased() + read.dropFirst())
+        #expect(ChatWork.summary(folded) == read.prefix(1).uppercased() + read.dropFirst())
         let failed = ChatFeed.rows(steps(failing: 3), state: ChatState(json: ["phase": "asking"]), opened: [])
         guard case .steps(_, let well, let left, _) = failed.last else {
             Issue.record("no row of steps with one failed")
@@ -720,7 +721,8 @@ import Testing
         done[5] = item([
             "id": "ask", "kind": "ask", "at": 6, "turn": "t", "of": "allow", "code": "x", "state": "answered",
         ])
-        #expect(shown(done, .everything).contains("quick") && shown(done, .everything).contains("p"))
+        let open = ids(ChatFeed.rows(done, state: nil, opened: ["t"], shows: .everything))
+        #expect(open.contains("quick") && open.contains("p") && !shown(done, .everything).contains("p"))
         #expect(!shown(done, .hide).contains("p") && !shown(done, .messages).contains("p"))
     }
 
@@ -744,7 +746,8 @@ import Testing
         #expect(shown(.hide, ended: false) == ["turn-t", "steps-a", "x"])
         #expect(shown(.hide, ended: false, opened: ["h"]) == ["turn-t", "steps-a", "h", "steps-b", "x"])
         #expect(shown(.hide, ended: false, thinks: true) == ["turn-t", "steps-a", "h", "steps-b", "x"])
-        #expect(shown(.everything, ended: true) == ["turn-t", "steps-a", "h", "steps-b", "x", "foot-t"])
+        #expect(
+            shown(.everything, ended: true, opened: ["t"]) == ["turn-t", "steps-a", "h", "steps-b", "x", "foot-t"])
     }
 
     @Test func whatThePersonDecidedStaysInAFoldedTurn() {
