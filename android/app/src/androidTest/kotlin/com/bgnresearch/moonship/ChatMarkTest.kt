@@ -31,7 +31,7 @@ internal class ChatMarkTest {
 
     /** Many times what a screen shows: each question, and its answer. */
     private val questions = (1..14).map { "Question $it of the day" }
-    private val answers = (1..14).map { "Answer $it begins here.\n\n- one of $it\n- two of $it\n\nAnd number $it ends with this line, which is so long that it goes on in the next one" }
+    private val answers = (1..14).map { "Answer $it begins here.\n\n- one of $it\n- two of $it\n\n${if (it % 5 == 0) DRAWN else ""}And number $it ends with this line, which is so long that it goes on in the next one" }
 
     @Test fun whatIsMarkedGoesOnOverTheMessagesAndTheEdges() {
         lateinit var chat: ToldChat
@@ -84,7 +84,7 @@ internal class ChatMarkTest {
             Thread.sleep(800)
             File(ui.activity.getExternalFilesDir(null), "picture-marks.png").outputStream().use { ui.picture().compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
-        val all = questions.indices.joinToString("\n\n") { questions[it] + "\n\n" + answers[it] } + "\n\n" + more
+        val all = questions.indices.joinToString("\n\n") { questions[it] + "\n\n" + answers[it].replace(DRAWN, READ) } + "\n\n" + more
         assertEquals(all.substring(0, all.lastIndexOf("ends") + 4), copied())
 
         // The oldest are in sight now. A finger that stays on after it marked a word goes to the bottom, and the chat goes on under it to its end.
@@ -134,5 +134,11 @@ internal class ChatMarkTest {
         var node: AccessibilityNodeInfo? = waits(words)
         while (node != null && !node.isClickable) node = node.parent
         assertTrue("$words is pressed", node!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    private companion object {
+        /** Code and a table as an agent writes them, and as they are copied. */
+        const val DRAWN = "```kotlin\nval rows = 4\n\nval columns = 2\n```\n\n| Part | Time |\n|---|---|\n| Rows | 4 ms |\n| Columns | |\n\n> Said by **others**, with `code`\n\n"
+        const val READ = "val rows = 4\n\nval columns = 2\n\nPart\tTime\nRows\t4 ms\nColumns\t\n\nSaid by others, with code\n\n"
     }
 }
