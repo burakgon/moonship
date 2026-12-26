@@ -411,8 +411,9 @@ pub enum Event {
     /// is over, or the turn (0.48).
     Waits(String, bool),
     /// The user message with this id waited there and begins the turn that
-    /// comes next: it stands after all that was said before.
-    Begins(String),
+    /// comes next: it stands after all that was said before. Told `again` as
+    /// the record is read again, it stands there already.
+    Begins { id: String, again: bool },
     /// The agent will never read it: back to the head of the queue.
     Unread(String),
     /// What the sub-agent of step `step` is at, where what it does is told in

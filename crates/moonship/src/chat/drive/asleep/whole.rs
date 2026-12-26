@@ -52,7 +52,7 @@ impl Whole {
                 }
             }
             // After all that was told before it, and in no turn.
-            Event::Begins(id) => {
+            Event::Begins { id, .. } => {
                 if let Some(mut item) = self.at.get(&id).and_then(|&at| self.items[at].take()) {
                     item.remove("turn");
                     item.remove("unread");

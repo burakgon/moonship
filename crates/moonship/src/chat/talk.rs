@@ -28,6 +28,7 @@ mod ran;
 mod subagents;
 mod there;
 pub use there::STAYED;
+pub use unread::WAITED;
 mod times;
 mod unplanned;
 mod unread;
@@ -259,6 +260,9 @@ pub struct Talk {
     held: Option<String>,
     /// Why what waited was held until the last of it was taken away.
     was_held: Option<String>,
+    /// The message typed in the agent's own program that waited there last,
+    /// and begins a turn: said before that, whatever happened meanwhile.
+    waited: Option<String>,
     /// What the driver told of the state.
     told: J,
     state_text: String,
@@ -467,6 +471,7 @@ impl Talk {
             running: None,
             held: None,
             was_held: None,
+            waited: None,
             told: J::obj(),
             state_text: String::new(),
             stopping: None,
@@ -1035,6 +1040,9 @@ impl Talk {
         let noted = [super::ran::PART, super::ran::TAME, super::ran::ENDED, super::ran::HERE].map(&mut take);
         self.ran.told(&id, noted);
         self.now.wrote(take(now::WROTE));
+        if take(unread::WAITED).is_some() {
+            self.waited = Some(id.clone());
+        }
         let turn = match take("turn") {
             Some(J::Str(turn)) => Some(turn),
             Some(_) => None,
@@ -1120,6 +1128,10 @@ impl Talk {
             && says(item, &words)
         {
             let _ = self.spend_draft(item.str("by").unwrap_or("someone"), true);
+        }
+        // Typed there since the stop, as the agent went on with another.
+        if new && item.flag("unread") && self.running.is_some() && self.held.as_deref() == Some(PAUSED) && self.typed_there() {
+            self.held = None;
         }
         if item.str("kind") != Some("turn") {
             return;
@@ -1274,10 +1286,11 @@ impl Talk {
     }
 
     /// Whether the last that was said is a message the person typed in the
-    /// Terminal this chat follows, and none of the chat's.
+    /// Terminal this chat follows, and none of the chat's; nor one that
+    /// waited there, which they may have typed before they stopped the agent.
     fn typed_there(&self) -> bool {
         let last = self.entries.iter().rev().find(|e| e.kind != "turn");
-        self.told.flag("follows") && last.is_some_and(|e| e.kind == "user" && !self.of_the_person(&e.id))
+        self.told.flag("follows") && last.is_some_and(|e| e.kind == "user" && !self.of_the_person(&e.id) && self.waited.as_ref() != Some(&e.id))
     }
 
     /// Whether turn `turn` held only a line the person ran, as Codex and
@@ -1614,7 +1627,8 @@ impl Talk {
                 }
             }
             Event::Waits(id, waits) => self.waits_there(&id, waits),
-            Event::Begins(id) => self.begins_next(&id),
+            Event::Begins { id, again: false } => self.begins_next(&id),
+            Event::Begins { .. } => {}
             Event::Inside { step, own, last } => self.is_inside(&step, own, last),
             Event::Unread(id) => {
                 let first = self.queue().first().and_then(|q| self.entries.get(self.ids[q]).map(|e| e.at));
@@ -3858,12 +3872,29 @@ mod tests {
         t.apply(step(&turn, "stopped"), &mut d);
         t.apply(Event::Ended("stopped"), &mut d);
         assert_eq!((t.state().str("held"), d.sent.as_slice()), (Some(PAUSED), &["first".to_owned()][..]));
-        // Words typed there are the person's next message.
-        t.apply(Event::Set(request(r#"{"id":"u-1","kind":"user","text":"Not that","state":"sent","by":"Terminal"}"#)), &mut d);
+        // What waited there since before the stop the agent goes on with by
+        // itself.
+        let typed = |id: &str, more: &str| Event::Set(request(&format!(r#"{{"id":"{id}","kind":"user","text":"Not that","state":"sent","by":"Terminal"{more}}}"#)));
+        t.apply(typed("u-0", r#","waited":true"#), &mut d);
+        t.apply(Event::Set(request(r#"{"id":"t-0","kind":"turn","began":2}"#)), &mut d);
+        assert_eq!((t.state().str("held"), t.item("u-0").unwrap().get("waited")), (Some(PAUSED), None));
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!((t.state().str("held"), d.sent.len()), (Some(PAUSED), 1));
+        // Words typed there now are the person's next message.
+        t.apply(typed("u-1", ""), &mut d);
         t.apply(Event::Set(request(r#"{"id":"t-1","kind":"turn","began":2}"#)), &mut d);
         assert_eq!((t.state().get("held"), d.sent.len()), (None, 1));
         t.apply(Event::Ended("done"), &mut d);
         assert_eq!(d.sent, ["first", "second"]);
+
+        // So are those typed as the agent goes on with what waited there.
+        let (mut t, mut d, _) = begun("esc-goes-on");
+        t.apply(Event::Ended("stopped"), &mut d);
+        t.apply(typed("u-0", r#","waited":true"#), &mut d);
+        t.apply(Event::Set(request(r#"{"id":"t-0","kind":"turn","began":2}"#)), &mut d);
+        assert_eq!(t.state().str("held"), Some(PAUSED));
+        t.apply(typed("q-1", r#","turn":"t-0","unread":true"#), &mut d);
+        assert_eq!((t.state().get("held"), d.sent.len()), (None, 1));
 
         for refused in [step(&turn, "refused"), Event::Set(request(&format!(r#"{{"id":"k1","kind":"ask","turn":"{turn}","of":"allow","title":"Start on this plan?","choices":[{{"id":"4","name":"Keep Planning","no":true}}],"state":"answered","answer":{{"by":"Mac","choice":"4"}}}}"#)))] {
             let (mut t, mut d, now) = begun("no");
@@ -3894,11 +3925,20 @@ mod tests {
         t.apply(Event::Set(request(&format!(r#"{{"id":"w1","kind":"text","turn":"{turn}","text":"First."}}"#))), &mut d);
         let over = t.item(&turn).unwrap().with("end", "done");
         t.apply(Event::Set(over), &mut d);
-        t.apply(Event::Begins(second.clone()), &mut d);
+        t.apply(Event::Begins { id: second.clone(), again: false }, &mut d);
         t.apply(Event::Set(request(r#"{"id":"t-2","kind":"turn","began":2}"#)), &mut d);
         assert_eq!(t.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), [&first, &turn, "w1", &second, "t-2"]);
         let read = t.item(&second).unwrap();
         assert!(read.get("turn").is_none() && read.get("unread").is_none(), "{read:?}");
+        // Read again it stays; and of two sent one right after the other
+        // while nothing ran the first stays before the second.
+        t.apply(Event::Begins { id: second.clone(), again: true }, &mut d);
+        t.apply(Event::Ended("done"), &mut d);
+        for id in ["i8", "i9"] {
+            t.put(J::obj().with("id", id).with("kind", "user").with("text", id).with("state", "sending"));
+        }
+        t.apply(Event::Begins { id: "i8".into(), again: false }, &mut d);
+        assert_eq!(t.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), [&first, &turn, "w1", &second, "t-2", "i8", "i9"]);
     }
 
     /// One not sent goes again in its own place, once however often that is

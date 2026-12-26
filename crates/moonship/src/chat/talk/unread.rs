@@ -5,6 +5,9 @@ use super::{J, Talk, mark_of};
 
 /// The mark of one that was not read yet.
 const UNREAD: &str = "unread";
+/// The mark of one typed in the agent's own program that waited there: for
+/// this program alone.
+pub const WAITED: &str = "waited";
 
 /// `item` without the mark: it is read, or goes another way now.
 pub(super) fn read_by_now(mut item: J) -> J {
@@ -24,8 +27,9 @@ impl Talk {
     pub(super) fn begins_next(&mut self, id: &str) {
         let Some(item) = self.item(id).filter(|item| item.str("kind") == Some("user")) else { return };
         // A note of its own, as of a picture that went by its path, stays
-        // under it.
-        let more = self.ids.get(id).is_some_and(|&at| self.entries[at + 1..].iter().any(|entry| entry.kind != "note"));
+        // under it; and one sent right after it, in no turn, comes later.
+        let before = |entry: &super::Entry| entry.kind != "note" && (entry.kind != "user" || entry.turn.is_some());
+        let more = self.ids.get(id).is_some_and(|&at| self.entries[at + 1..].iter().any(before));
         if more || item.str("turn").is_some() {
             self.stands_last(read_by_now(item));
         } else {

@@ -605,13 +605,20 @@ impl Follow {
         self.none_measured();
         while let Some(out) = self.out.front() {
             if out.step == Step::Lands {
-                self.events.push(Event::Unsure(out.id.clone()));
+                let id = out.id.clone();
+                self.unsure(id);
                 self.next_out(now);
             } else {
                 self.fail(why, now);
             }
         }
         self.over = true;
+    }
+
+    /// Whether message `id` went is not known.
+    fn unsure(&mut self, id: String) {
+        self.reader.doubt(&id);
+        self.events.push(Event::Unsure(id));
     }
 
     /// The message being typed, a step on: put aside what the person typed
@@ -647,7 +654,7 @@ impl Follow {
                 self.next_out(now);
             } else if now >= until {
                 // Return did not seem to take it: it may have.
-                self.events.push(Event::Unsure(id));
+                self.unsure(id);
                 self.next_out(now);
             } else {
                 self.out[0].at = worked(now, began) + STEP;
@@ -1001,7 +1008,7 @@ impl Driver for Follow {
         self.none_shown(FELL_ASLEEP);
         self.none_measured();
         for out in std::mem::take(&mut self.out).into_iter().rev() {
-            self.events.push(if out.step == Step::Lands { Event::Unsure(out.id) } else { Event::Unread(out.id) });
+            if out.step == Step::Lands { self.unsure(out.id) } else { self.events.push(Event::Unread(out.id)) }
         }
         if let Some(card) = self.card.take() {
             self.events.push(Event::Set(card.with("state", "gone")));

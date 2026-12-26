@@ -8,7 +8,7 @@ use super::claude::{answered_card, filler, iso_ms, output_of, step_end, told_mod
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use crate::chat::ran::{ENDED, HERE, PART, TAME};
-use crate::chat::talk::{ACCESS, now::WROTE, width};
+use crate::chat::talk::{ACCESS, WAITED, now::WROTE, width};
 use std::collections::HashMap;
 
 /// A turn that runs: its item's id, when it began, and the most Claude Code
@@ -70,6 +70,8 @@ struct Ours {
     files: Vec<String>,
     item: J,
     sent: bool,
+    /// Whether it went is not known, and it may have been sent again.
+    doubted: bool,
 }
 
 #[derive(Debug, Default)]
@@ -442,13 +444,20 @@ impl Transcript {
     /// paths of `files` among them: what Claude makes of it is told of that
     /// item.
     pub fn expect(&mut self, words: &str, files: Vec<String>, item: J) {
-        self.ours.push(Ours { words: spaced(&same(&without(words, &files))), files, item: item.with("state", "sent"), sent: false });
+        self.ours.push(Ours { words: spaced(&same(&without(words, &files))), files, item: item.with("state", "sent"), sent: false, doubted: false });
+    }
+
+    /// Whether the client's message `id` went is not known.
+    pub fn doubt(&mut self, id: &str) {
+        self.ours.iter_mut().filter(|ours| ours.item.str("id") == Some(id)).for_each(|ours| ours.doubted = true);
     }
 
     /// The client's message whose words these are, told sent once: its item,
-    /// which record `name` goes by from now on.
+    /// which record `name` goes by from now on. One that may have gone is
+    /// meant where no other has the same words.
     fn claim(&mut self, words: &str, name: &str, keep: bool) -> Option<J> {
-        let at = self.ours.iter().position(|ours| if ours.files.is_empty() { ours.words == same(words) } else { ours.words == same(&without(unmarked(words), &ours.files)) })?;
+        let meant = |ours: &Ours| if ours.files.is_empty() { ours.words == same(words) } else { ours.words == same(&without(unmarked(words), &ours.files)) };
+        let at = self.ours.iter().position(|ours| !ours.doubted && meant(ours)).or_else(|| self.ours.iter().position(meant))?;
         let ours = &mut self.ours[at];
         let item = ours.item.clone();
         let id = item.str("id").unwrap_or_default();
@@ -703,16 +712,22 @@ impl Transcript {
             self.end("unknown", when, None);
         }
         // A client's: its item is the client's own, or was as it was read
-        // before, and stands where it was sent.
-        let ours = self.claim(&words, &uuid, false).or_else(|| {
-            let known = self.named(&uuid, false)?;
-            self.set(known.clone());
-            Some(known)
-        });
-        match ours.as_ref().and_then(|ours| ours.str("id")) {
-            Some(id) => self.events.push(Event::Begins(id.to_owned())),
+        // before.
+        let ours = self.claim(&words, &uuid, false);
+        let again = ours.is_none();
+        match ours.or_else(|| self.named(&uuid, false)) {
+            Some(item) => {
+                let id = item.str("id").unwrap_or_default().to_owned();
+                if again {
+                    self.set(item);
+                }
+                self.events.push(Event::Begins { id, again });
+            }
             None => {
-                let user = self.typed(format!("u-{uuid}"), &words, message.get("content"), &[], &uuid);
+                let mut user = self.typed(format!("u-{uuid}"), &words, message.get("content"), &[], &uuid);
+                if record.str("promptSource") == Some("queued") {
+                    user.set(WAITED, true);
+                }
                 self.set(user);
             }
         }
@@ -1293,7 +1308,7 @@ impl Ended {
                 }
                 Event::Gone(ids) => ids.iter().filter_map(|id| self.at.remove(id)).for_each(|i| self.items[i] = J::Null),
                 // After all that came before, and in no turn.
-                Event::Begins(id) => {
+                Event::Begins { id, .. } => {
                     let last = self.items.len();
                     if let Some(i) = self.at.get_mut(&id) {
                         let mut item = std::mem::take(&mut self.items[std::mem::replace(i, last)]);
@@ -1880,6 +1895,25 @@ mod tests {
         ended.take(told);
         let says = |item: &J| format!("{}{}", item.str("text").or_else(|| item.str("end")).unwrap_or("runs"), if item.flag("unread") { " unread" } else if item.str("kind") == Some("user") && item.str("turn").is_some() { " in a turn" } else { "" });
         assert_eq!(ended.items().iter().map(says).collect::<Vec<_>>(), ["Look at it", "done", "At once in a turn", "Looked.", "From the chat", "Typed there", "done", "Both."]);
+    }
+
+    /// One that may have gone and was sent again is the one sent last; the
+    /// first comes where both did. Read again, a message begins nothing anew.
+    #[test]
+    fn a_message_sent_twice_is_told_as_the_one_that_went_and_once_however_often_it_is_read() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        let ours = |id: &str| J::obj().with("id", id).with("kind", "user").with("text", "Go on").with("state", "sending");
+        reader.expect("Go on", Vec::new(), ours("i1"));
+        reader.doubt("i1");
+        reader.expect("Go on", Vec::new(), ours("i2"));
+        let begins = |reader: &mut Transcript, n: u32| {
+            reader.line(says(n, None, "Go on").as_bytes());
+            reader.take().into_iter().filter(|event| matches!(event, Event::Sent(_) | Event::Begins { .. })).collect::<Vec<_>>()
+        };
+        let went = |id: &str| vec![Event::Sent(id.into()), Event::Begins { id: id.into(), again: false }];
+        assert_eq!((begins(&mut reader, 1), begins(&mut reader, 2)), (went("i2"), went("i1")));
+        reader = reader.anew("/tmp/orbit");
+        assert_eq!(begins(&mut reader, 1), [Event::Begins { id: "i2".into(), again: true }]);
     }
 
     /// What waits in a Claude Code goes with its process, and no line says so:
