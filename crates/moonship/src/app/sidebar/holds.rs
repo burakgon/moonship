@@ -230,6 +230,7 @@ impl Bar {
             | Action::Snooze { .. }
             | Action::Put { .. }
             | Action::Read { .. }
+            | Action::ReadAll
             | Action::LetGo
             | Action::BlocksPresses
             | Action::ChosenMenu

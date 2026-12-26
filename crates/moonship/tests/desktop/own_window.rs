@@ -303,11 +303,11 @@ fn news_rings_once_and_as_the_window_in_front_has_it() {
     assert_eq!(within(&mut app, own, rung), Default::default());
 }
 
-/// So do those of every computer that a window is open for, whatever the main
-/// one shows: once each, and nothing that was there before its window came. A
-/// press on one leads to the window that has it.
+/// So do those of every connected computer, whatever the main window shows and
+/// with one of its own for them or without: once each. A press on one leads to
+/// the window that has it.
 #[test]
-fn news_ring_once_for_every_computer_that_a_window_is_open_for() {
+fn news_ring_once_for_every_connected_computer() {
     let pair = Pair::new();
     let host = &pair.here;
     std::fs::create_dir_all(host.0.join("config")).unwrap();
@@ -324,10 +324,10 @@ fn news_ring_once_for_every_computer_that_a_window_is_open_for() {
     let rang = |app: &mut App, front: Option<u32>, computer: &Client, title: &str| {
         keys_to(app, front);
         let orbit = listed(computer, "Orbit", "id");
-        let (sounds, posted) = rings(app, title != "Before", || drop(computer.ok(&["list", "notify", "checks", title, "test failed", &orbit, "0", "", title])));
+        let (sounds, posted) = rings(app, true, || drop(computer.ok(&["list", "notify", "checks", title, "test failed", &orbit, "0", "", title])));
         (sounds.len(), posted.into_iter().filter_map(|line| line.strip_suffix('*').map(str::to_owned)).collect::<Vec<_>>())
     };
-    assert_eq!(rang(&mut app, None, &pair.there, "Before"), (0, vec![]));
+    assert_eq!(rang(&mut app, None, &pair.there, "Before").1.len(), 1);
     let own = open(&mut app, &project(host, "Orbit"));
     app.back_to("studio.Comet");
     see(&mut app, "active-computer studio ");
@@ -335,7 +335,6 @@ fn news_ring_once_for_every_computer_that_a_window_is_open_for() {
     app.back_to("local.Atlas");
     see(&mut app, "active-computer local ");
     assert_eq!(rings(&mut app, false, || ()), Default::default());
-    assert_eq!(rung(&mut app), Default::default());
 
     assert_eq!(rang(&mut app, Some(far), &pair.there, "One"), (1, vec![]));
     assert_eq!(rang(&mut app, None, &pair.there, "Two").1.len(), 1);

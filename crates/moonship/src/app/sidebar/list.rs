@@ -487,8 +487,10 @@ pub enum Action {
     /// Puts rows where the person chose, from a menu or a key: each row
     /// with its computer.
     Put { rows: Vec<(String, Row)>, how: How },
-    /// Marks a notification of a computer read or unread, or all of them.
-    Read { computer: String, number: Option<u64>, read: bool },
+    /// Marks a notification of a computer read or unread.
+    Read { computer: String, number: u64, read: bool },
+    /// Marks all of every connected computer read.
+    ReadAll,
     /// Shows what the person chose of the list.
     See(super::tidy::Seeing),
     /// Lets go of the rows chosen.

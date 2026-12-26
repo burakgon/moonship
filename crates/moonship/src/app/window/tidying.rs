@@ -1,8 +1,8 @@
 //! The window's side of a tidy list and of the notifications: what a
 //! press, a menu or a key does to rows, the toast that says it with Undo
 //! (the window's own, at the bottom right),
-//! the rows chosen with ⌘ and Shift, the bell's list and the page of
-//! archived workspaces, and what rings.
+//! the rows chosen with ⌘ and Shift, the page of archived workspaces, and
+//! what rings. The bell's list is in `bell`.
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::icons::Icon;
@@ -12,15 +12,29 @@ use crate::app::tidy::{self, Floating, Line, Notices, Outcome, Until, UntilOutco
 use crate::notifications::{Kind, Read, Ways};
 use crate::rows::{Put, Row};
 
+mod bell;
+
 /// What a computer's list knows of the workspace that news are of.
 fn known<'a>(bar: Option<&'a Bar>, n: &'a Read) -> tidy::Of<'a> {
     bar.map_or_else(|| tidy::Of::unknown(n), |bar| bar.news_of(n))
 }
 
+/// The computer a row is of, where that is not this one.
+fn elsewhere(computer: &str) -> Option<&str> {
+    (computer != "local").then_some(computer)
+}
+
 /// The title and the words of the system's own notification, which has no
 /// room of its own for the place: a program's says where it came from before
-/// its words, news of a pull request where that is after them.
-fn shown(notice: &Read, of: &tidy::Of<'_>) -> (String, String) {
+/// its words, news of a pull request where that is after them. One of another
+/// computer says that first, as an agent's does.
+fn shown(notice: &Read, of: &tidy::Of<'_>, there: Option<&str>) -> (String, String) {
+    use crate::notifications::{TITLE, clip};
+    let (title, words) = shown_here(notice, of);
+    (there.map_or_else(|| title.clone(), |computer| clip(&format!("{computer} · {title}"), TITLE)), words)
+}
+
+fn shown_here(notice: &Read, of: &tidy::Of<'_>) -> (String, String) {
     use crate::notifications::{TITLE, clip, from_program};
     if from_program(&notice.about) {
         return (clip(&format!("{}: {}", notice.about, notice.title), TITLE), notice.body.clone());
@@ -41,10 +55,10 @@ pub(super) struct Tidying {
     told: isize,
     /// Asks on their way, and what they were about.
     sending: Vec<mpsc::Receiver<Result<(), String>>>,
-    /// The notices of the computer in front, which the bell lists.
+    /// The notices of the computer in front.
     notices: Notices,
-    /// Those of the other computers that a window is open for: news there
-    /// rings as well.
+    /// Those of the other computers that are connected: the bell lists them
+    /// as well.
     elsewhere: Vec<Notices>,
     /// The system's notifications a Terminal's number does not say enough
     /// of: the number a press on one comes back with, the computer it is
@@ -64,8 +78,8 @@ impl Tidying {
         self.archived.is_some() || self.until.is_some()
     }
 
-    /// A computer is in front from now on: what was followed of it for
-    /// another window goes on, and so does that of the one before.
+    /// A computer is in front from now on: what was followed of it goes on,
+    /// and so does that of the one before.
     fn comes_in_front(&mut self, computer: &str) {
         if self.notices.computer != computer {
             let at = self.elsewhere.iter().position(|of| of.computer == computer);
@@ -267,13 +281,16 @@ impl Viewer {
             }
             Action::Put { rows, how } => self.put_rows(view, rows, how),
             Action::Read { computer, number, read } => {
-                let words = match number {
-                    Some(number) => vec![if read { "read" } else { "unread" }.to_owned(), number.to_string()],
-                    None => ["read".to_owned(), "all".to_owned()].into_iter().chain(crate::notifications::kinds_words()).collect(),
-                };
+                let words = vec![if read { "read" } else { "unread" }.to_owned(), number.to_string()];
                 if let Some(route) = self.route_of(&computer) {
                     self.tidying.sending.push(tidy::send(vec![(route, words)], view.waker()));
                 }
+            }
+            Action::ReadAll => {
+                let words: Vec<String> = ["read".to_owned(), "all".to_owned()].into_iter().chain(crate::notifications::kinds_words()).collect();
+                let unread = self.tidying.lists().filter(|of| of.unread > 0);
+                let asks: Asks = unread.filter_map(|of| Some((self.route_of(&of.computer)?, words.clone()))).collect();
+                self.tidying.sending.push(tidy::send(asks, view.waker()));
             }
             other => return Some(other),
         }
@@ -565,31 +582,6 @@ impl Viewer {
         rows.iter().all(|(computer, row)| self.bar.as_ref().and_then(|bar| bar.muted_of(computer, row)).is_some_and(|(_, muted)| muted))
     }
 
-    fn toggle_bell(&mut self, view: View) {
-        if self.tidying.bell.take().is_some() {
-            view.request_frame();
-            return;
-        }
-        self.tidying.archived = None;
-        let anchor = self.bar.as_ref().and_then(|bar| bar.bell_button());
-        let mut bell = Floating::new(anchor, "Notifications", ("No notifications yet", "What an agent finishes, asks or fails at is listed here, newest first."));
-        bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
-        bell.gear = true;
-        self.tidying.bell = Some(bell);
-        self.tidying.notices.again();
-        view.request_frame();
-    }
-
-    /// Whether the bell's list is open.
-    pub(super) fn bell_open(&self) -> bool {
-        self.tidying.bell.is_some()
-    }
-
-    pub(super) fn close_bell(&mut self, view: View) {
-        self.tidying.bell = None;
-        view.request_frame();
-    }
-
     /// What rings: Settings, at its Notifications.
     pub(super) fn open_rings(&mut self, view: View) {
         self.tidying.bell = None;
@@ -605,12 +597,15 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// The archived workspaces of the computer in front, as the page lists
-    /// them.
+    /// The archived workspaces of all computers, as the page lists them.
     fn archived_lines(&self) -> (Vec<(String, String)>, Vec<Line>) {
         let Some(bar) = &self.bar else { return (Vec::new(), Vec::new()) };
         let now = crate::core::seconds();
         let rows = bar.archived();
+        // One that shares a folder is removed from the list, not deleted.
+        let deletable = |one: &crate::app::sidebar::tidy::Archived| {
+            self.list_named(&one.computer).and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == one.workspace)).is_none_or(|ws| ws.deletable)
+        };
         let lines = rows
             .iter()
             .map(|one| Line {
@@ -619,9 +614,9 @@ impl Viewer {
                 ink: one.asks.then(|| self.theme.chrome.status[2]),
                 title: one.name.clone(),
                 end: crate::notifications::age(now, one.at),
-                under: one.project.clone(),
+                under: elsewhere(&one.computer).map_or_else(|| one.project.clone(), |computer| format!("{computer} · {}", one.project)),
                 unread: false,
-                buttons: vec!["Restore", if one.deletable { "Delete…" } else { "Remove…" }],
+                buttons: vec!["Restore", if deletable(one) { "Delete…" } else { "Remove…" }],
             })
             .collect();
         (rows.into_iter().map(|one| (one.computer, one.workspace)).collect(), lines)
@@ -702,44 +697,8 @@ impl Viewer {
             }
             return true;
         }
-        if let Some(bell) = &mut self.tidying.bell {
-            let lines = tidy::bell_lines(&self.tidying.notices.list, |n| known(self.bar.as_ref(), n), &self.theme);
-            match bell.input(event, &lines, size, scale, above, view) {
-                Outcome::Stay => return matches!(event, Event::Mouse(_) | Event::Scroll(_)),
-                Outcome::Through => {}
-                Outcome::Close => {
-                    self.tidying.bell = None;
-                    view.request_frame();
-                    return true;
-                }
-                Outcome::Head => {
-                    let computer = self.connection.name().to_owned();
-                    self.tidy_action(view, Action::Read { computer, number: None, read: true });
-                    return true;
-                }
-                Outcome::Gear => {
-                    self.open_rings(view);
-                    return true;
-                }
-                Outcome::Row(at) | Outcome::First(at) | Outcome::Other(at) => {
-                    let Some(notice) = self.tidying.notices.list.get(at).cloned() else { return true };
-                    self.tidying.bell = None;
-                    self.press_notice(view, notice);
-                    view.request_frame();
-                    return true;
-                }
-                Outcome::Menu(at) => {
-                    let Some(notice) = self.tidying.notices.list.get(at) else { return true };
-                    let computer = self.connection.name().to_owned();
-                    let mut menu = Menu::new();
-                    menu.add(if notice.read { "Mark as Unread" } else { "Mark as Read" }, Offer::List(Action::Read { computer: computer.clone(), number: Some(notice.number), read: !notice.read }));
-                    if self.tidying.notices.unread > 0 {
-                        menu.add("Mark All Read", Offer::List(Action::Read { computer, number: None, read: true }));
-                    }
-                    self.offer_at(view, menu, None);
-                    return true;
-                }
-            }
+        if let Some(taken) = self.bell_input(view, event, above) {
+            return taken;
         }
         if self.tidying.archived.is_some() {
             let (rows, lines) = self.archived_lines();
@@ -772,11 +731,10 @@ impl Viewer {
                 Outcome::Menu(at) => {
                     if let (Some((computer, workspace)), Some(line)) = (rows.get(at).cloned(), lines.get(at)) {
                         let mut menu = Menu::new();
-                        let id = workspace.clone();
-                        menu.add("Restore", Offer::List(Action::Put { rows: vec![(computer, Row::Workspace(workspace))], how: How::Back }));
+                        menu.add("Restore", Offer::List(Action::Put { rows: vec![(computer.clone(), Row::Workspace(workspace.clone()))], how: How::Back }));
                         menu.rule();
                         for words in line.buttons.iter().skip(1) {
-                            menu.add(*words, Offer::Delete(id.clone()));
+                            menu.add(*words, Offer::DeleteThere(computer.clone(), workspace.clone()));
                             if words.starts_with("Delete") {
                                 menu.danger();
                             }
@@ -792,9 +750,9 @@ impl Viewer {
                     return true;
                 }
                 Outcome::Other(at) => {
-                    if let Some((_, workspace)) = rows.get(at).cloned() {
+                    if let Some((computer, workspace)) = rows.get(at).cloned() {
                         self.tidying.archived = None;
-                        self.delete_workspace(view, &workspace);
+                        self.go_to_computer(view, computer, computers::Then::Delete(workspace));
                     }
                     return true;
                 }
@@ -874,51 +832,7 @@ impl Viewer {
             self.player.want_own(self.settings.rings.sound().as_deref(), &view.waker());
             self.player.take_own();
         }
-        self.tidying.comes_in_front(self.connection.name());
-        for route in self.followed() {
-            let Some((revision, snoozed)) = self.bar_at(&route).map(|bar| (bar.notices().0, bar.snoozed())) else { continue };
-            let notices = self.tidying.notices_of(route.name());
-            // Taken in before they are asked for again: what was posted while
-            // an answer was on its way is asked for as that comes, for nothing
-            // else may wake the window for it.
-            let came = notices.take();
-            notices.tend(&route, revision, &view.waker());
-            let woken = notices.woken(snoozed, crate::core::seconds());
-            self.ring_woken(&route, &woken);
-            if let Some(ring) = came {
-                self.notices_came(view, &route, &ring);
-            }
-        }
-        self.tidying.elsewhere.retain(|of| of.awaits() || windows::shown(&of.computer));
-        self.close_bell_without_list();
-    }
-
-    /// The computers whose news ring, as do questions that were snoozed
-    /// there: the one in front here, and those that a window of its own is
-    /// open for. Where that closed with an answer on its way, until it came.
-    fn followed(&self) -> Vec<Connection> {
-        let elsewhere = |name: &str| windows::shown(name) || self.tidying.elsewhere.iter().any(|of| of.computer == name && of.awaits());
-        let others = self.fleet.every_bar().filter(|(name, .., answers)| *answers && elsewhere(name)).map(|(_, route, ..)| route.clone());
-        std::iter::once(self.connection.clone()).chain(others).collect()
-    }
-
-    /// A computer told its notifications: what is new of them rings, and the
-    /// bell counts and lists them where it is in front.
-    fn notices_came(&mut self, view: View, route: &Connection, ring: &[Read]) {
-        let notices = self.tidying.notices_of(route.name());
-        // The kinds the Sidebar's count leaves out, as this list has them.
-        let more = notices.list.iter().filter(|n| !n.read && !crate::notifications::FIRST_KINDS.contains(&n.kind)).count();
-        if let Some(bar) = self.bar_of(route) {
-            bar.notices_more = u32::try_from(more).unwrap_or(u32::MAX);
-        }
-        // Drawn anew only when an answer came: never a frame for nothing.
-        if self.connection.same(route) {
-            if let Some(bell) = &mut self.tidying.bell {
-                bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
-            }
-            view.request_frame();
-        }
-        self.ring_notices(route, ring);
+        self.tend_bell(view);
     }
 
     /// A question the person snoozed rings again when its time comes, as
@@ -930,39 +844,13 @@ impl Viewer {
         }
     }
 
-    /// The bell's list goes with the list it stands on.
-    fn close_bell_without_list(&mut self) {
-        if self.tidying.bell.is_some() && self.bar.is_none() {
-            self.tidying.bell = None;
-        }
-    }
-
-    /// A press on a row of the bell's list, which the window does that has
-    /// what it tells of.
-    fn press_notice(&mut self, view: View, notice: Read) {
-        if let Some(there) = self.window_told(&notice) {
-            let computer = self.connection.name().to_owned();
-            return self.lead(view, there, &computer, move |there, view| there.press_notice(view, notice));
-        }
-        // Its page, if it has one on the web, opens as every link. All else
-        // is on its computer.
-        let web = web_link(&notice.link);
-        let front = self.connection.name().to_owned();
-        if (!web || crate::app::pull_marks::at(&notice.link).is_some()) && self.told_once_there(view, &front, &notice) {
-            return;
-        }
-        if !self.go_to_notice(view, &notice) && web {
-            self.open_link(view, None, &notice.link);
-        }
-    }
-
     /// Goes to what a notification of the computer in front tells of, which
     /// is read with it: a workspace's pull request in its own tab, else the
     /// Terminal or the workspace. Whether it was a pull request.
     pub(super) fn go_to_notice(&mut self, view: View, notice: &Read) -> bool {
         let computer = self.connection.name().to_owned();
         if !notice.read {
-            self.tidy_action(view, Action::Read { computer: computer.clone(), number: Some(notice.number), read: true });
+            self.tidy_action(view, Action::Read { computer: computer.clone(), number: notice.number, read: true });
         }
         let open = notice.terminal != 0 && self.bar.as_ref().is_some_and(|bar| bar.has_terminal(notice.terminal));
         if open {
@@ -1042,7 +930,7 @@ impl Viewer {
                     let identifier = format!("moonship-notice-{}", self.next_notification);
                     // The newest alone carries the sound.
                     let carries = sounds && !std::mem::replace(&mut sound, true);
-                    let (title, body) = shown(notice, &known(self.bar_at(route), notice));
+                    let (title, body) = shown(notice, &known(self.bar_at(route), notice), elsewhere(route.name()));
                     let number = self.number_shown(route, notice);
                     self.notifications.post(&identifier, number, &title, &body, if carries { notify::Sound::Default } else { notify::Sound::None });
                     if let Some(rang) = self.tidying.rang.iter_mut().find(|rang| rang.computer == route.name() && rang.title == notice.title && rang.shown.is_none()) {
@@ -1138,22 +1026,10 @@ impl Viewer {
     pub(super) fn draw_tidy(&self, view: View, over: &mut Vec<Mark<'_>>) {
         let (size, scale) = (self.size, self.glyphs.scale);
         let above = self.bar.as_ref().map_or(size.1 as i32, |bar| bar.above_foot());
-        if let Some(bell) = &self.tidying.bell {
-            let notices = &self.tidying.notices;
-            let lines = tidy::bell_lines(&notices.list, |n| known(self.bar.as_ref(), n), &self.theme);
-            let failed = if notices.loaded { None } else { notices.failed.as_deref() };
-            let lines = if notices.loaded || failed.is_some() { lines } else { Vec::new() };
-            let mut bell = bell;
-            let loading;
-            if !notices.loaded && failed.is_none() {
-                loading = Floating::new(bell.anchor, bell.title, ("Loading…", "Asking this computer for its notifications."));
-                bell = &loading;
-            }
-            bell.draw(&lines, &self.computer_title(), failed, size, scale, above, &self.theme, over);
-        }
+        self.draw_bell(above, over);
         if let Some(page) = &self.tidying.archived {
             let (_, lines) = self.archived_lines();
-            page.draw(&lines, &format!("{} · kept whole until you delete one", self.computer_title()), None, size, scale, above, &self.theme, over);
+            page.draw(&lines, "Kept whole until you delete one", None, size, scale, above, &self.theme, over);
         }
         if let Some(card) = &self.tidying.until
             && let Some(at) = card.draw(size, scale, &self.theme, over)
@@ -1170,10 +1046,7 @@ impl Viewer {
             let (revision, unread) = bar.notices();
             out.push_str(&format!("notifications {} 0 0 0 0 revision {revision} unread {unread}\n", self.connection.name()));
         }
-        if let Some(bell) = &self.tidying.bell {
-            let lines = tidy::bell_lines(&self.tidying.notices.list, |n| known(self.bar.as_ref(), n), &self.theme);
-            out.push_str(&bell.describe("bell", &lines, size, scale, above));
-        }
+        out.push_str(&self.describe_bell(above));
         if let Some(page) = &self.tidying.archived {
             let (_, lines) = self.archived_lines();
             out.push_str(&page.describe("archived", &lines, size, scale, above));

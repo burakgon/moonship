@@ -117,6 +117,8 @@ pub(super) enum Then {
     AddProject,
     /// A temp project in its home.
     Temp,
+    /// The question whether a workspace there is deleted.
+    Delete(String),
     /// The page of a folder of this computer that came from outside.
     Given(String),
     /// A Terminal pressed while the way to its computer was being renewed, by
@@ -132,7 +134,7 @@ impl Then {
     /// Whether it leads to one of the projects: that is known once the
     /// computer has told them.
     fn asks_projects(&self) -> bool {
-        matches!(self, Then::StartIn(_) | Then::Resume(_) | Then::Work(_) | Then::Terminal { workspace: Some(_), .. } | Then::Told { .. })
+        matches!(self, Then::StartIn(_) | Then::Resume(_) | Then::Work(_) | Then::Delete(_) | Then::Terminal { workspace: Some(_), .. } | Then::Told { .. })
     }
 
     /// Whether it waits for a computer that was connected as it was asked.
@@ -1599,7 +1601,7 @@ impl Viewer {
                 }
             }
             Action::Starting(id) => self.open_start(view, id),
-            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
+            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::ReadAll | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
         }
         view.request_frame();
     }
@@ -1732,6 +1734,7 @@ impl Viewer {
             Then::Folder => self.want_folder(view),
             Then::AddProject => self.open_projects(view, crate::app::projects_page::Pick::Add, None),
             Then::Temp => self.new_temp_project(view),
+            Then::Delete(workspace) => self.delete_workspace(view, &workspace),
             Then::Given(folder) => self.open_folder(view, &folder),
             Then::Terminal { id, keeper, workspace, as_left } => {
                 let there = self.numbers_of(&keeper) && self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id));

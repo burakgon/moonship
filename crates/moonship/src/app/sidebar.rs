@@ -676,6 +676,9 @@ pub struct Bar {
     /// The unread notifications of kinds the Sidebar's count leaves out,
     /// as this window's list has them (0.31): the bell counts both.
     pub notices_more: u32,
+    /// The unread ones of the other connected computers, which the bell
+    /// counts and lists as well (0.47).
+    pub news_elsewhere: u32,
     /// The named rows under the list (0.30).
     pub named: named::Rows,
     /// The scheduled tasks of the computer in front, a row each (0.31).
@@ -761,6 +764,7 @@ impl Bar {
             others: None,
             foot: Default::default(),
             notices_more: 0,
+            news_elsewhere: 0,
             named: Default::default(),
             tasks: Vec::new(),
             editor: None,

@@ -1,7 +1,7 @@
 //! What a window does to keep its list tidy and to find notifications
 //! again: it asks the computers off its own thread, says what it did with a
-//! way to undo it, holds the bell's list of the computer in front and the
-//! page of archived workspaces, and rings what is new as the settings say.
+//! way to undo it, holds the bell's list and the page of archived
+//! workspaces, and rings what is new as the settings say.
 //!
 //! The two floating lists and the card that asks until when wear the
 //! window's one look: the bell's list is a pop-over over its button, the
@@ -135,8 +135,8 @@ fn told(connection: &Connection, request: &Request) -> Result<(), String> {
 /// the list, newest first.
 type Told = (usize, Vec<Read>);
 
-/// The notifications of a computer that a window is open for, as last
-/// asked, and which rows are snoozed there.
+/// The notifications of a computer, as last asked, and which rows are
+/// snoozed there.
 #[derive(Default)]
 pub struct Notices {
     pub computer: String,
@@ -160,15 +160,10 @@ pub struct Notices {
 }
 
 impl Notices {
-    /// Those of a computer that a window came for now: what it has by then
-    /// rings nothing.
+    /// Those of a computer that is connected now: what it has by then rings
+    /// nothing.
     pub fn of(computer: &str) -> Notices {
         Notices { computer: computer.to_owned(), ..Notices::default() }
-    }
-
-    /// Whether an answer is on its way, or is still to be taken in.
-    pub fn awaits(&self) -> bool {
-        self.asking.is_some()
     }
 
     /// Takes in which rows are snoozed now: those whose time came since,
@@ -686,14 +681,14 @@ pub fn said(n: &Read, of: &Of<'_>) -> Said {
     Said { title: format!("{number} {called}").trim_end().to_owned(), place, line }
 }
 
-/// The bell's rows, with what `of` knows of the pull requests in them.
-pub fn bell_lines<'a>(list: &'a [Read], of: impl Fn(&'a Read) -> Of<'a>, theme: &Theme) -> Vec<Line> {
+/// The bell's rows: each with what its computer's list knows of the
+/// workspace it is of, and that computer where the row says it.
+pub fn bell_lines<'a>(news: impl Iterator<Item = (&'a Read, Of<'a>, Option<&'a str>)>, theme: &Theme) -> Vec<Line> {
     let now = crate::core::seconds();
-    list.iter()
-        .map(|n| {
+    news.map(|(n, of, computer)| {
             let (icon, ink) = kind_icon(n.kind, theme);
-            let Said { title, place, line } = said(n, &of(n));
-            let under = [place, line].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
+            let Said { title, place, line } = said(n, &of);
+            let under = [computer.unwrap_or_default(), &place, &line].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
             Line { icon, ink, title, end: crate::notifications::age(now, n.at), under, unread: !n.read, buttons: Vec::new() }
         })
         .collect()

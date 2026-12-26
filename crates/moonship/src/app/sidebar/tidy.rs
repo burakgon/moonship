@@ -567,7 +567,6 @@ pub struct Archived {
     pub name: String,
     pub project: String,
     pub at: u64,
-    pub deletable: bool,
     /// An agent in it asks now.
     pub asks: bool,
 }
@@ -593,10 +592,15 @@ impl Bar {
         self.sidebar.notices
     }
 
-    /// How many the bell counts: the Sidebar's, of the kinds every client
-    /// knows, and the others this window's list has unread.
-    pub fn bell_count(&self) -> u32 {
+    /// How many of them are unread: the Sidebar's, of the kinds every client
+    /// knows, and the others this window's list has.
+    pub fn news(&self) -> u32 {
         self.sidebar.notices.1.saturating_add(self.notices_more)
+    }
+
+    /// How many the bell counts: with those of the other computers.
+    pub fn bell_count(&self) -> u32 {
+        self.news().saturating_add(self.news_elsewhere)
     }
 
     /// The filter's button, for its menu to go under.
@@ -675,19 +679,16 @@ impl Bar {
         ids
     }
 
-    /// The archived workspaces of the computer in front, the last archived
-    /// first.
+    /// The archived workspaces of every computer in the list, the last
+    /// archived first.
     pub fn archived(&self) -> Vec<Archived> {
-        let Some(group) = self.list.groups.iter().find(|group| group.name == self.list.active) else { return Vec::new() };
-        let mut all: Vec<Archived> = group
-            .rows
-            .iter()
-            .filter(|entry| !entry.own)
-            .filter_map(|entry| {
+        let rows = self.list.groups.iter().flat_map(|group| group.rows.iter().map(move |entry| (group, entry)));
+        let mut all: Vec<Archived> = rows
+            .filter(|(_, entry)| !entry.own)
+            .filter_map(|(group, entry)| {
                 let mark = entry.put.filter(|mark| mark.put == Put::Archived)?;
-                let deletable = self.projects.workspaces.iter().find(|ws| ws.id == entry.workspace).is_none_or(|ws| ws.deletable);
                 let asks = entry.state == State::Waiting || entry.agents.iter().any(|agent| agent.state == State::Waiting) || entry.helpers.iter().any(|helper| helper.state == State::Waiting);
-                Some(Archived { computer: group.name.clone(), workspace: entry.workspace.clone(), name: entry.name.clone(), project: entry.project.clone(), at: mark.at, deletable, asks })
+                Some(Archived { computer: group.name.clone(), workspace: entry.workspace.clone(), name: entry.name.clone(), project: entry.project.clone(), at: mark.at, asks })
             })
             .collect();
         all.sort_by_key(|one| std::cmp::Reverse(one.at));

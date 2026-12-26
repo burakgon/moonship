@@ -94,11 +94,10 @@ impl Viewer {
         }
     }
 
-    /// The other window that has what a notification of the computer in
-    /// front tells of: its Terminal while that is open, else its workspace.
-    pub(super) fn window_told(&self, notice: &Read) -> Option<View> {
-        let computer = self.connection.name();
-        match self.bar.as_ref()?.has_terminal(notice.terminal) {
+    /// The other window that has what a notification of a computer tells of:
+    /// its Terminal while that is open, else its workspace.
+    pub(super) fn window_told(&self, computer: &str, notice: &Read) -> Option<View> {
+        match self.list_named(computer)?.has_terminal(notice.terminal) {
             true => self.window_with(computer, notice.terminal),
             false => self.window_of(computer, &notice.workspace),
         }

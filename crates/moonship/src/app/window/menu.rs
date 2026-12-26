@@ -43,6 +43,8 @@ pub(super) enum Offer {
     CloseTemp(String),
     /// Its folder and branch go with it, or it only leaves the list.
     Delete(String),
+    /// The same of a workspace on the computer named first.
+    DeleteThere(String, String),
     Beside(u32, u32),
     /// A tab moved into a split beside what is in front, or back among the
     /// tabs (0.31).
@@ -1421,6 +1423,7 @@ impl Viewer {
             Offer::KeepTemp(id) => self.keep_temp(view, id),
             Offer::CloseTemp(id) => self.close_temp(view, &id),
             Offer::Delete(id) => self.delete_workspace(view, &id),
+            Offer::DeleteThere(computer, id) => self.go_to_computer(view, computer, computers::Then::Delete(id)),
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),
             Offer::MoveTab(id, to) if self.bar.as_ref().is_some_and(|bar| bar.has_terminal(id)) => {
                 let Some(bar) = &mut self.bar else { return };
