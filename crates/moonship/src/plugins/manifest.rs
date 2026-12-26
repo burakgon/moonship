@@ -1,0 +1,228 @@
+//! What a Plugin says of itself in the `moonship-plugin.json` at its root
+//! (ADR-0080).
+
+use crate::json::{self, Kind, Value};
+use std::path::{Component, Path};
+
+pub const FILE: &str = "moonship-plugin.json";
+
+/// The api of plugins this Moonship knows.
+const API: &str = "1";
+
+const MEMBERS: [&str; 10] = ["api", "moonship", "id", "name", "version", "description", "agents", "icon", "skills", "commands"];
+const COMMAND_MEMBERS: [&str; 6] = ["id", "name", "skill", "words", "input", "script"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    /// The agents it is for, by their programs; empty for every one.
+    pub agents: Vec<String>,
+    pub icon: Option<String>,
+    /// The folders of its skills, each with a `SKILL.md`; a skill is called
+    /// by its folder's name.
+    pub skills: Vec<String>,
+    pub commands: Vec<Command>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Command {
+    pub id: String,
+    pub name: String,
+    pub run: Run,
+    /// What the person is asked for, which goes behind the words.
+    pub input: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Run {
+    Skill { skill: String, words: String },
+    Script { path: String },
+}
+
+impl Manifest {
+    /// What `text` says, for a Moonship of `version`.
+    pub fn parse(text: &str, version: &str) -> Result<Manifest, String> {
+        read(text, version).map_err(|why| format!("{FILE}: {why}"))
+    }
+
+    /// The name a skill of its folder `path` is called by.
+    pub fn skill_name(path: &str) -> &str {
+        path.rsplit('/').next().unwrap_or(path)
+    }
+
+    pub fn command(&self, id: &str) -> Option<&Command> {
+        self.commands.iter().find(|command| command.id == id)
+    }
+}
+
+fn read(text: &str, version: &str) -> Result<Manifest, String> {
+    let value = json::parse(text).ok_or("it is not JSON.")?;
+    known(&value, &MEMBERS)?;
+    let api = value.get("api").map(|api| &text[api.start..api.end]).ok_or("it says no api.")?;
+    if api != API {
+        return Err(format!("this Moonship knows plugins of api {API}, not {api}."));
+    }
+    let needs = string(&value, "moonship")?;
+    let least = needs.strip_prefix(">=").ok_or_else(|| format!("moonship is {needs}, where >=VERSION is meant."))?;
+    if numbers(version) < numbers(least) {
+        return Err(format!("it needs Moonship {least} or newer; this is {version}."));
+    }
+    let id = string(&value, "id")?;
+    if !valid_id(&id) {
+        return Err(format!("{id} is no id: lowercase letters, digits and hyphens, a letter first, at most 48."));
+    }
+    let skills = strings(&value, "skills")?;
+    for skill in &skills {
+        inside(skill)?;
+    }
+    let icon = optional(&value, "icon")?;
+    if let Some(icon) = &icon {
+        inside(icon)?;
+    }
+    let names: Vec<&str> = skills.iter().map(|path| Manifest::skill_name(path)).collect();
+    let commands = match value.get("commands") {
+        None => Vec::new(),
+        Some(Value { kind: Kind::Array(items), .. }) => items.iter().map(|item| command(item, &names)).collect::<Result<_, _>>()?,
+        Some(_) => return Err("commands is not a list.".into()),
+    };
+    Ok(Manifest {
+        id,
+        name: string(&value, "name")?,
+        version: string(&value, "version")?,
+        description: optional(&value, "description")?.unwrap_or_default(),
+        agents: if value.get("agents").is_some() { strings(&value, "agents")? } else { Vec::new() },
+        icon,
+        skills,
+        commands,
+    })
+}
+
+fn command(value: &Value, skills: &[&str]) -> Result<Command, String> {
+    known(value, &COMMAND_MEMBERS)?;
+    let id = string(value, "id")?;
+    if !valid_id(&id) {
+        return Err(format!("{id} is no id of a command: lowercase letters, digits and hyphens, a letter first, at most 48."));
+    }
+    let run = match (optional(value, "skill")?, optional(value, "script")?) {
+        (Some(_), Some(_)) => return Err(format!("command {id} has a skill and a script; it runs one.")),
+        (None, None) => return Err(format!("command {id} has neither a skill nor a script.")),
+        (Some(skill), None) if !skills.contains(&skill.as_str()) => return Err(format!("command {id} names {skill}, which is no skill of this plugin.")),
+        (Some(skill), None) => Run::Skill { skill, words: optional(value, "words")?.unwrap_or_default() },
+        (None, Some(path)) => {
+            inside(&path)?;
+            Run::Script { path }
+        }
+    };
+    Ok(Command { name: string(value, "name")?, id, run, input: optional(value, "input")? })
+}
+
+fn known(value: &Value, members: &[&str]) -> Result<(), String> {
+    let Kind::Object(found) = &value.kind else { return Err("it is not an object.".into()) };
+    match found.iter().find(|member| !members.contains(&member.name.as_str())) {
+        Some(member) => Err(format!("{} is not a member Moonship knows.", member.name)),
+        None => Ok(()),
+    }
+}
+
+fn optional(value: &Value, name: &str) -> Result<Option<String>, String> {
+    match value.get(name) {
+        None => Ok(None),
+        Some(found) => found.as_str().map(|text| Some(text.to_owned())).ok_or_else(|| format!("{name} is not a string.")),
+    }
+}
+
+fn string(value: &Value, name: &str) -> Result<String, String> {
+    optional(value, name)?.filter(|text| !text.trim().is_empty()).ok_or_else(|| format!("it says no {name}."))
+}
+
+fn strings(value: &Value, name: &str) -> Result<Vec<String>, String> {
+    let Some(Value { kind: Kind::Array(items), .. }) = value.get(name) else { return Err(format!("{name} is not a list.")) };
+    items.iter().map(|item| item.as_str().map(str::to_owned).ok_or_else(|| format!("{name} holds what is not a string."))).collect()
+}
+
+/// Whether `path` names a place inside the plugin, and nothing above it.
+fn inside(path: &str) -> Result<(), String> {
+    let normal = !path.is_empty() && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
+    if normal { Ok(()) } else { Err(format!("{path:?} is not a path inside the plugin.")) }
+}
+
+pub fn valid_id(id: &str) -> bool {
+    id.len() <= 48 && id.starts_with(|c: char| c.is_ascii_lowercase()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn numbers(version: &str) -> Vec<u32> {
+    let mut numbers: Vec<u32> = version.split(['.', '-', '+']).take(3).map(|part| part.parse().unwrap_or(0)).collect();
+    numbers.resize(3, 0);
+    numbers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SWEEP: &str = r#"{
+        "api": 1,
+        "moonship": ">=0.48",
+        "id": "post-quantum-migrate",
+        "name": "Post-Quantum Migrate",
+        "version": "0.1.0",
+        "description": "Find classical cryptography and plan its move to post-quantum.",
+        "skills": ["skills/post-quantum-migrate"],
+        "commands": [
+            {"id": "sweep", "name": "Sweep", "skill": "post-quantum-migrate", "words": "sweep"},
+            {"id": "check", "name": "Check technologies", "skill": "post-quantum-migrate", "input": "Technologies, as nginx tailscale"},
+            {"id": "detect", "name": "Detect only", "script": "skills/post-quantum-migrate/scripts/detect.sh"}
+        ]
+    }"#;
+
+    #[test]
+    fn a_plugin_says_its_skills_and_commands() {
+        let manifest = Manifest::parse(SWEEP, "0.48.0").unwrap();
+        assert_eq!(manifest.id, "post-quantum-migrate");
+        assert_eq!(manifest.name, "Post-Quantum Migrate");
+        assert_eq!(manifest.skills, ["skills/post-quantum-migrate"]);
+        assert_eq!(manifest.commands.len(), 3);
+        assert_eq!(manifest.commands[0].run, Run::Skill { skill: "post-quantum-migrate".into(), words: "sweep".into() });
+        assert_eq!(manifest.commands[1].input.as_deref(), Some("Technologies, as nginx tailscale"));
+        assert_eq!(manifest.commands[2].run, Run::Script { path: "skills/post-quantum-migrate/scripts/detect.sh".into() });
+    }
+
+    #[test]
+    fn a_member_this_moonship_does_not_know_is_refused() {
+        let text = SWEEP.replace(r#""version": "0.1.0","#, r#""version": "0.1.0", "verison": "0.1.0","#);
+        assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: verison is not a member Moonship knows.");
+    }
+
+    #[test]
+    fn another_api_or_a_newer_moonship_is_refused() {
+        let text = SWEEP.replace(r#""api": 1"#, r#""api": 2"#);
+        assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: this Moonship knows plugins of api 1, not 2.");
+        assert_eq!(Manifest::parse(SWEEP, "0.47.3").unwrap_err(), "moonship-plugin.json: it needs Moonship 0.48 or newer; this is 0.47.3.");
+        assert!(Manifest::parse(SWEEP, "1.0.0").is_ok());
+    }
+
+    #[test]
+    fn a_path_out_of_the_plugin_is_refused() {
+        for path in ["../elsewhere", "/etc/passwd", "skills/../../x", ""] {
+            let text = SWEEP.replace(r#""skills": ["skills/post-quantum-migrate"]"#, &format!(r#""skills": ["{path}"]"#));
+            assert!(Manifest::parse(&text, "0.48.0").unwrap_err().contains("is not a path inside the plugin"), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_command_names_a_skill_of_its_own_and_one_way_to_run() {
+        let text = SWEEP.replace(r#""skill": "post-quantum-migrate", "words": "sweep""#, r#""skill": "other""#);
+        assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: command sweep names other, which is no skill of this plugin.");
+        let text = SWEEP.replace(r#""words": "sweep""#, r#""words": "sweep", "script": "x.sh""#);
+        assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: command sweep has a skill and a script; it runs one.");
+    }
+
+    #[test]
+    fn an_id_is_lowercase_words_with_hyphens() {
+        let text = SWEEP.replace(r#""id": "post-quantum-migrate""#, r#""id": "Post Quantum""#);
+        assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: Post Quantum is no id: lowercase letters, digits and hyphens, a letter first, at most 48.");
+    }
+}

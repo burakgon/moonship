@@ -579,3 +579,7 @@ _Avoid_: plugin (but for Claude Code's `/plugin`), integration
 **Extension**:
 What Pi calls a file it loads to do more. Moonship's own is put into Pi's folder with the Skill, with the user's consent, and does nothing outside Moonship's Terminals. With it the chat of a Pi that goes on in its Terminal goes back, stays with Pi in a new conversation, sends pictures whole, and shows the context and the cost.
 _Avoid_: plugin, add-on, mod (Claude Code's)
+
+**Plugin**:
+A repository of somebody's, with a `moonship-plugin.json` at its root, that a person added to a computer and allowed as it was, by its sum (ADR-0080). Its **Skills** are given to every agent there, and its commands run with the agent the person chooses, in a Tab. Moonship's own Skill, Hooks, **Mod** and **Extension** are no Plugin: they come with **Agent setup**.
+_Avoid_: extension (Pi's), mod (Claude Code's), add-on, package
