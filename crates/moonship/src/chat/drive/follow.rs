@@ -17,7 +17,7 @@ use super::asleep::FELL_ASLEEP;
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
 use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
-use super::{Driver, ELSEWHERE, Event, Message};
+use super::{Driver, ELSEWHERE, Event, Message, closed};
 use crate::chat::js::J;
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
@@ -1067,6 +1067,7 @@ impl Driver for Follow {
             }
             words.push_str(&path);
         }
+        let words = closed(&words);
         let now = Instant::now();
         let at = if self.out.is_empty() { now } else { now + LANDS };
         self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at, until: now, behind: None });

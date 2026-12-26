@@ -796,6 +796,14 @@ pub fn by_its_path(file: &J) -> Option<String> {
     Some(format!("{name}, {size}, is given by its path."))
 }
 
+/// Words as they are typed into an agent's own prompt before Return: with a
+/// space after a backslash at their end. Without one Claude Code and Pi take
+/// it for the sign that the line goes on: they make a new line of Return, and
+/// the words stay in the prompt. Both leave the space out of the message.
+pub fn closed(words: &str) -> String {
+    format!("{words}{}", if words.ends_with('\\') { " " } else { "" })
+}
+
 /// What follows a message's words for a file given by its path: the path,
 /// and of a picture larger than `PICTURE_MOST` that it is so.
 pub fn path_words(file: &J) -> String {

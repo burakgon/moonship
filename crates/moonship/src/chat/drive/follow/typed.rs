@@ -10,7 +10,7 @@
 //! both for the conversation that is open alone.
 use super::pasted;
 use crate::chat::drive::alone::{Errand, Next, Stands};
-use crate::chat::drive::open;
+use crate::chat::drive::{closed, open};
 use crate::chat::drive::prompt::models::{self, LEVELS, List};
 use crate::chat::drive::prompt::{self, prompt};
 use crate::chat::js::J;
@@ -157,7 +157,7 @@ impl Compact {
     /// None where what to keep is longer than a line it takes.
     pub(super) fn new(words: &str) -> Option<Compact> {
         let words = pasted(words).split_whitespace().collect::<Vec<_>>().join(" ");
-        let line = format!("/compact {words}").trim_end().to_owned();
+        let line = closed(format!("/compact {words}").trim_end());
         (line.chars().count() <= LINE).then(|| Compact(Line::new(line)))
     }
 }

@@ -131,7 +131,7 @@ impl Errand for Command {
             return Next::Later(why);
         }
         self.typed = true;
-        let mut keys = screen.modes().paste(&self.words);
+        let mut keys = screen.modes().paste(&closed(&self.words));
         keys.push(b'\r');
         Next::Type(keys)
     }

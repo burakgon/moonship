@@ -22,7 +22,7 @@ use crate::chat::drive::alone;
 use crate::chat::drive::asleep::FELL_ASLEEP;
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
-use crate::chat::drive::{Driver, ELSEWHERE, Event, Message, whole};
+use crate::chat::drive::{Driver, ELSEWHERE, Event, Message, closed, whole};
 use crate::chat::js::J;
 use asks::Wish;
 use extension::Extension;
@@ -755,7 +755,7 @@ impl Follow {
                     return self.next_at(now);
                 }
                 let words = self.out[0].words.clone();
-                match self.write(&modes.paste(&words)) {
+                match self.write(&modes.paste(&closed(&words))) {
                     Ok(()) => {
                         let out = &mut self.out[0];
                         (out.step, out.until, out.at, out.behind) = (Step::Pastes, now + SHOWS, worked(now, began) + STEP, None);

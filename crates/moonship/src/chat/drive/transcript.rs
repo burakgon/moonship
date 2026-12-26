@@ -1820,6 +1820,18 @@ mod tests {
         assert_eq!(said, ["i1"]);
     }
 
+    /// It goes with a space after its last backslash, which Claude Code
+    /// 2.1.358 leaves out of it: without one it would never have gone.
+    #[test]
+    fn a_message_that_ends_in_a_backslash_is_told_once() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        let typed = crate::chat::drive::closed("Look in C:\\temp\\");
+        assert_eq!((typed.as_str(), crate::chat::drive::closed("Look there").as_str()), ("Look in C:\\temp\\ ", "Look there"));
+        reader.expect(&typed, Vec::new(), J::obj().with("id", "i1").with("kind", "user").with("text", "Look in C:\\temp\\").with("state", "sending"));
+        reader.line(says(1, None, "Look in C:\\\\temp\\\\").as_bytes());
+        assert_eq!(reader.told().filter(|id| !id.starts_with("t-")).collect::<Vec<_>>(), ["i1"]);
+    }
+
     /// Up in the Terminal takes what waits back into the prompt, a client's
     /// too: it is not said until it is sent from there, and once then.
     #[test]

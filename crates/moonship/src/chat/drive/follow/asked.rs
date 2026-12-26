@@ -5,6 +5,7 @@ use super::{Follow, HELD, SHOWS, pasted, shows};
 use crate::chat::drive::alone::{AGAIN, TRIES};
 use crate::chat::drive::asks::{self, Asks, Question, Sight};
 use crate::chat::drive::claude::{allow_card, choice_id};
+use crate::chat::drive::closed;
 use crate::chat::drive::watch::{SEEN, Wrote};
 use crate::chat::drive::{Driver, Event, plan_file};
 use crate::chat::js::J;
@@ -329,7 +330,7 @@ impl Follow {
             Seen::Cut(sight) => sight.is_of(words),
             _ => seen.over(),
         };
-        let now = match self.press(asked, &modes.paste(words), there)? {
+        let now = match self.press(asked, &modes.paste(&closed(words)), there)? {
             Seen::Same(now) => now.question().cloned(),
             Seen::Cut(_) => None,
             _ => return Err(ELSE.into()),
