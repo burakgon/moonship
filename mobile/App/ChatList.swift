@@ -128,12 +128,37 @@ extension EnvironmentValues {
     static let more = "more"
     /// What waits to be sent, at the conversation's end.
     static let queue = "queue"
-    var rows: [String: ChatFeed.Row] = [:]
+    /// The row of a cell: that is told of a change to this one, and of no other.
+    @MainActor @Observable final class Shown {
+        fileprivate(set) var row: ChatFeed.Row?
+        fileprivate init(_ row: ChatFeed.Row?) { self.row = row }
+    }
+    @ObservationIgnored var rows: [String: ChatFeed.Row] = [:] {
+        didSet {
+            for (id, held) in shown {
+                guard let one = held.one else {
+                    shown[id] = nil
+                    continue
+                }
+                if one.row != rows[id] { one.row = rows[id] }
+            }
+        }
+    }
+    /// For as long as a cell has it.
+    private struct Held { weak var one: Shown? }
+    @ObservationIgnored private var shown = [String: Held]()
     var live: [ChatFeed.Row] = []
     /// Where each of those lies in their cell.
     @ObservationIgnored var places: [String: CGRect] = [:]
     /// What opens the menus of the messages that wait.
     let menus = QueueMenus()
+
+    func shown(_ id: String) -> Shown {
+        if let one = shown[id]?.one { return one }
+        let one = Shown(rows[id])
+        shown[id] = Held(one: one)
+        return one
+    }
 }
 
 /// The place of older items: they are on their way, or come as somebody goes up to it.
@@ -162,6 +187,7 @@ struct ChatListColumn<Content: View>: View {
 struct ChatListRow: View {
     let store: ChatRowStore
     let id: String
+    let shown: ChatRowStore.Shown
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
@@ -185,7 +211,7 @@ struct ChatListRow: View {
                 .coordinateSpace(.named(cell))
             } else if id == ChatRowStore.queue {
                 ChatQueue(feed: feed, menus: store.menus).padding(.top, ChatType.between)
-            } else if let row = store.rows[id] {
+            } else if let row = shown.row {
                 ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
             }
         }
@@ -539,8 +565,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         addSubview(sizer)
         let registration = UICollectionView.CellRegistration<ChatListCell, String> { [unowned self] cell, _, id in
             let width = collection.bounds.width
+            let row = store.shown(id)
             cell.contentConfiguration = UIHostingConfiguration {
-                ChatListRow(store: store, id: id, host: host, terminal: terminal, feed: feed)
+                ChatListRow(store: store, id: id, shown: row, host: host, terminal: terminal, feed: feed)
                     .environment(\.theme, theme).environment(fleet).environment(\.chatWidth, width)
                     .environment(feed.drawings).environment(\.chatMarks, .together(marks))
             }
@@ -569,6 +596,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             if ChatListMeter.on { meter = ChatListMeter(list: self) }
         #endif
         observe()
+        observeGrowth()
         ChatDrawings.shared.lists.add(self)
         // The time that the app was away counts as well.
         away = [
@@ -653,6 +681,33 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
                 self?.schedule()
             }
         }
+    }
+
+    /// More words come to what is said or printed now: its row alone takes them.
+    private func observeGrowth() {
+        guard !stopped else { return }
+        withObservationTracking {
+            _ = feed.grown
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.observeGrowth()
+                self?.grow()
+            }
+        }
+    }
+
+    private func grow() {
+        guard !stopped, collection.bounds.width > 0 else { return }
+        var (live, isOther) = (store.live, false)
+        for at in live.indices {
+            if let row = live[at].grown({ [feed] id in feed.items.last { $0.id == id } }) { (live[at], isOther) = (row, true) }
+        }
+        // Rows wait to go in, or it grows in one that is measured by itself: all are read anew.
+        guard isOther, made == nil, !queued else { return schedule() }
+        store.live = live
+        told(shown, live)
+        follow()
+        report()
     }
 
     private func schedule() {
@@ -907,11 +962,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         }
         store.live = made.live
         running = made.running?.id
-        defer {
-            let running = made.live.map(\.id)
-            if !marks.has(ids.flatMap { $0.hasPrefix(ChatRowStore.running) ? running : [$0] }) { marking.clear() }
-            marking.moved()
-        }
+        defer { told(ids, made.live) }
         guard ids != shown else {
             follow()
             seek()
@@ -957,6 +1008,13 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         keepPlace()
         seek()
         loadIfNearTop()
+    }
+
+    /// What is marked goes by the rows as they are now.
+    private func told(_ ids: [String], _ live: [ChatFeed.Row]) {
+        let running = live.map(\.id)
+        if !marks.has(ids.flatMap { $0.hasPrefix(ChatRowStore.running) ? running : [$0] }) { marking.clear() }
+        marking.moved()
     }
 
     /// What stays where it is on the screen while other rows go in: where a row begins,

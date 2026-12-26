@@ -124,6 +124,30 @@ private func json(_ place: MarkdownPlace, _ block: MarkdownBlock) -> [String: An
         #expect(cases.count >= 100 && drawn.count >= 37 && lines.count >= 15 && notes.count >= 4)
     }
 
+    /// An answer that is being written is read on from where it can change: at each word that is
+    /// all the same as read as a whole. One long text of all cases, and those that change what
+    /// stands before them.
+    @Test func aTextThatGrowsIsReadAsTheWholeOfIt() {
+        let late = ["$$\n# x\ny\n$$\n\nz", "- a\n\n-", " b\n\n  c\n- d\n\ne", "```\na\n\nb\n\nc\n```", "| a |\n", "|---|\n| b |\n\nc"]
+        let whole = late.joined() + "\n\n" + (cases + drawn).map(\.md).joined(separator: "\n\n")
+        var reading = MarkdownReading()
+        var (said, at) = ("", whole.startIndex)
+        var steps = 1
+        while at < whole.endIndex {
+            // The first letters one by one, then as an agent's words come.
+            let next = whole.index(at, offsetBy: said.count < 90 ? 1 : 11 + steps % 7, limitedBy: whole.endIndex) ?? whole.endIndex
+            said += whole[at..<next]
+            (at, steps) = (next, steps + 1)
+            guard reading.blocks(of: said, open: true) == ChatMarkdown.blocks(said, open: true) else {
+                Issue.record("not the same after \(said.suffix(60))")
+                return
+            }
+        }
+        #expect(reading.blocks(of: said) == ChatMarkdown.blocks(said) && steps > 200)
+        // Another text in its place is read from its beginning.
+        #expect(reading.blocks(of: "# b\n\nc", open: true) == ChatMarkdown.blocks("# b\n\nc", open: true))
+    }
+
     @Test(arguments: lines.indices)
     func aBlockIsOnTheLinesItWasWrittenOn(_ index: Int) throws {
         let item = try object(lines[index])

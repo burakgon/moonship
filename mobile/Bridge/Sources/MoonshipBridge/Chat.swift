@@ -13,7 +13,10 @@ public enum ChatValue: Sendable, Equatable {
         switch any {
         case let value as NSNumber where CFGetTypeID(value) == CFBooleanGetTypeID(): self = .bool(value.boolValue)
         case let value as NSNumber: self = .number(value.doubleValue)
-        case let value as String: self = .string(value)
+        case var value as String:
+            // Told in anything but English, one of the system's is read letter by letter, each time.
+            value.makeContiguousUTF8()
+            self = .string(value)
         case let value as [Any]: self = .array(value.map(ChatValue.init))
         case let value as [String: Any]: self = .object(value.mapValues(ChatValue.init))
         default: self = .null
@@ -346,7 +349,10 @@ public final class ChatSession {
     /// what helps there: "terminal", to show the agent's own Terminal, or
     /// "set-up", what the agent needs of Moonship's first.
     public private(set) var refusal: (why: String, offer: String)?
+    /// Once for all the lines that came together.
     public var onChange: (() -> Void)?
+    /// Nothing but more words came to these items, all else is as it was; `onChange` where nobody asks.
+    public var onGrowth: ((Set<String>) -> Void)?
     public var onFailure: ((Error) -> Void)?
 
     private let app: String
@@ -359,7 +365,10 @@ public final class ChatSession {
 
     private weak var bridge: Bridge?
     private var stream: UInt32?
+    /// What came of a line that has no end yet, as far as it was looked through for one.
     private var buffer = Data()
+    /// What the lines read since it was told last changed.
+    private var changed = (all: false, grew: Set<String>())
     private(set) var requests:
         [String: (line: [String: Any], again: Bool, done: CheckedContinuation<[String: ChatValue], Error>)] = [:]
     private var order: [String] = []
@@ -525,18 +534,21 @@ public final class ChatSession {
     private func received(_ result: Result<Reply, Error>) {
         switch result {
         case .success(.chat(let bytes)):
-            buffer.append(bytes)
-            while let end = buffer.firstIndex(of: 10) {
-                let line = buffer[buffer.startIndex..<end]
-                buffer.removeSubrange(buffer.startIndex...end)
+            defer { tell() }
+            var rest = bytes[...]
+            while let end = rest.firstIndex(of: 10) {
+                let line = buffer + rest[..<end]
+                buffer = Data()
+                rest = rest[(end + 1)...]
                 guard !line.isEmpty else { continue }
                 guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
                     fail(ChatFailure.malformed)
                     return
                 }
-                apply(ChatValue(object).object ?? [:])
+                read(ChatValue(object).object ?? [:])
                 if stream == nil { return }
             }
+            buffer.append(rest)
             if buffer.count > 4 << 20 { fail(ChatFailure.malformed) }
         case .success: fail(ChatFailure.malformed)
         case .failure(let error):
@@ -553,8 +565,19 @@ public final class ChatSession {
         onChange?()
     }
 
-    /// One line: members in the order the contract tells them.
     func apply(_ line: [String: ChatValue]) {
+        read(line)
+        tell()
+    }
+
+    private func tell() {
+        let (all, grew) = changed
+        changed = (false, [])
+        if all || !grew.isEmpty && onGrowth == nil { onChange?() } else if !grew.isEmpty { onGrowth?(grew) }
+    }
+
+    /// One line: members in the order the contract tells them.
+    private func read(_ line: [String: ChatValue]) {
         // The answer to no request: this Terminal holds no chat, and the
         // stream ends.
         if line["error"] != nil, line["re"] == nil {
@@ -594,7 +617,14 @@ public final class ChatSession {
             if let at = index(of: item.id) { items.remove(at: at) }
             insert(item)
         }
-        if let grow = line["grow"]?.object { self.grow(grow) }
+        if let grow = line["grow"]?.object {
+            let grew = self.grow(grow)
+            if line.keys.allSatisfy({ $0 == "grow" || $0 == "n" }) {
+                if let number = line["n"]?.int { n = max(n, number) }
+                if let grew { changed.grew.insert(grew) }
+                return
+            }
+        }
         if let draft = line["draft"].flatMap(ChatDraft.init) { self.draft = draft }
         if let state = line["state"]?.object { self.state = ChatState(fields: state) }
         if let number = line["n"]?.int { n = max(n, number) }
@@ -620,10 +650,11 @@ public final class ChatSession {
             // A part of a picture is for who asked: the conversation is as it was.
             if line["data"] != nil { return }
         }
-        onChange?()
+        changed.all = true
     }
 
-    private func index(of id: String) -> Int? { items.firstIndex { $0.id == id } }
+    /// Looked for from the end on: what is told anew is nearly always near it.
+    private func index(of id: String) -> Int? { items.lastIndex { $0.id == id } }
 
     /// Whether an item told anew is from before the part held without a gap and
     /// nothing here asks for it: a page brings it as it is then. In front of that
@@ -636,30 +667,36 @@ public final class ChatSession {
 
     /// Into place by `at`; equal ones keep the order they came in.
     private func insert(_ item: ChatItem) {
-        let at = items.firstIndex { $0.at > item.at } ?? items.endIndex
+        // The first that comes later.
+        var (at, end) = (items.startIndex, items.endIndex)
+        while at < end {
+            let middle = (at + end) / 2
+            if items[middle].at > item.at { end = middle } else { at = middle + 1 }
+        }
         items.insert(item, at: at)
         // Nothing lies before the part held: what is put in at the very front is of it.
         if !more, let floor { self.floor = min(floor, item.at) }
     }
 
     /// Text appended where this side holds exactly `from` UTF-16 units;
-    /// otherwise the whole item is asked for again.
-    private func grow(_ grow: [String: ChatValue]) {
-        guard let id = grow["id"]?.string else { return }
+    /// otherwise the whole item is asked for again. The item that grew.
+    private func grow(_ grow: [String: ChatValue]) -> String? {
+        guard let id = grow["id"]?.string else { return nil }
         guard let at = index(of: id) else {
             // One from before the part held is looked at once: it goes on, or comes
             // with its page.
             if passed.insert(id).inserted { refetch(id) }
-            return
+            return nil
         }
         let member = grow["out"] != nil ? "out" : "text"
-        guard let more = grow[member]?.string else { return }
+        guard let more = grow[member]?.string else { return nil }
         let held = items[at].fields[member]?.string ?? ""
         if held.utf16.count == grow["from"]?.int ?? held.utf16.count {
             items[at].fields[member] = .string(held + more)
-            return
+            return id
         }
         refetch(id)
+        return nil
     }
 
     private func refetch(_ id: String) {

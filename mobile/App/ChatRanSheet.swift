@@ -237,7 +237,7 @@ struct ChatRanOutput: View {
     private var run: ChatRan.Run {
         turn.flatMap { feed.ran(in: $0)?.runs.first { $0.id == opened.id } } ?? opened
     }
-    private var held: ChatItem? { feed.items.first { $0.id == opened.step } }
+    private var held: ChatItem? { feed.item(opened.step) }
     /// All of it, once it was fetched. Of a run that still went on it is only
     /// what that had printed: the phone's own part, which grows, goes before it.
     private var fetched: ChatItem? {

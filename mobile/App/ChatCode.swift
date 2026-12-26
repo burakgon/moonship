@@ -166,22 +166,38 @@ enum CodeInk {
 
 /// A table with its Copy under its own right end, or the column's where it is wider.
 struct ChatTablePlace: Layout {
-    private func width(_ proposal: ProposedViewSize, _ subviews: Subviews) -> CGFloat {
-        let own = max(subviews.first?.sizeThatFits(.unspecified).width ?? 0, subviews.last?.sizeThatFits(.unspecified).width ?? 0)
-        return min(own, proposal.width ?? .infinity)
+    /// The table and its Copy as they are for a width: it is asked for them several times over.
+    struct Measured {
+        var own: CGFloat?
+        var sizes = [CGFloat: [CGSize]]()
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = width(proposal, subviews)
-        return CGSize(width: width, height: subviews.map { $0.sizeThatFits(.init(width: width, height: nil)).height }.reduce(0, +))
+    func makeCache(subviews: Subviews) -> Measured { Measured() }
+
+    private func width(_ room: CGFloat?, _ subviews: Subviews, _ cache: inout Measured) -> CGFloat {
+        let own = cache.own ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        cache.own = own
+        return min(own, room ?? .infinity)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    private func sizes(_ width: CGFloat, _ subviews: Subviews, _ cache: inout Measured) -> [CGSize] {
+        if let known = cache.sizes[width] { return known }
+        let sizes = subviews.map { $0.sizeThatFits(.init(width: width, height: nil)) }
+        cache.sizes[width] = sizes
+        return sizes
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Measured) -> CGSize {
+        let width = width(proposal.width, subviews, &cache)
+        return CGSize(width: width, height: sizes(width, subviews, &cache).map(\.height).reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Measured) {
         var top = bounds.minY
-        for (at, view) in subviews.enumerated() {
-            let size = view.sizeThatFits(.init(width: bounds.width, height: nil))
+        for (at, size) in sizes(bounds.width, subviews, &cache).enumerated() {
             let left = at == 0 ? bounds.minX : bounds.maxX - size.width
-            view.place(at: CGPoint(x: left, y: top), proposal: .init(width: at == 0 ? bounds.width : size.width, height: size.height))
+            subviews[at].place(
+                at: CGPoint(x: left, y: top), proposal: .init(width: at == 0 ? bounds.width : size.width, height: size.height))
             top += size.height
         }
     }

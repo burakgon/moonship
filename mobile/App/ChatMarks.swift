@@ -343,15 +343,20 @@ struct ChatMarkable: ViewModifier {
     func body(content: Content) -> some View {
         switch marks ?? .alone {
         case .together(let marks):
-            let reads = marks.reads
-            content.overlayPreferenceValue(Text.LayoutKey.self) { layouts in
-                if reads {
-                    GeometryReader { place in
-                        ChatPieceMark(
-                            marks: marks, key: .init(row: row, path: outer + path), words: words, drawn: drawn,
-                            further: further, begins: begins, texts: layouts.map { ($0.layout, place[$0.origin]) })
-                    }
-                    .allowsHitTesting(false).accessibilityHidden(true)
+            // SwiftUI lays a text out once more to tell where its letters are, for as long as somebody
+            // asks: so nobody does but while some may be marked, and then of a copy that nobody sees,
+            // as a text that is asked for the first time is another one and loses the finger on it.
+            content.overlay {
+                if marks.reads {
+                    content.fixedSize(horizontal: false, vertical: true).hidden()
+                        .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+                            GeometryReader { place in
+                                ChatPieceMark(
+                                    marks: marks, key: .init(row: row, path: outer + path), words: words, drawn: drawn,
+                                    further: further, begins: begins, texts: layouts.map { ($0.layout, place[$0.origin]) })
+                            }
+                        }
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
         case .alone where begins: content.textSelection(.enabled)

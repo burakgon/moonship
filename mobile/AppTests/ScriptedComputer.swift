@@ -484,8 +484,13 @@ import Testing
         }
 
         func say(_ line: String, on id: UInt32) {
-            let body = Data((line + "\n").utf8)
-            source.yield(.bytes(Data([2]) + little(Int(id)) + little(body.count) + body))
+            // A long line goes in parts, as a computer's program sends it.
+            var rest = Data((line + "\n").utf8)[...]
+            while !rest.isEmpty {
+                let body = Data(rest.prefix(32 << 10))
+                rest = rest.dropFirst(body.count)
+                source.yield(.bytes(Data([2]) + little(Int(id)) + little(body.count) + body))
+            }
         }
 
         func reply(_ id: UInt32, _ said: String, told: Bool = false) {

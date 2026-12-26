@@ -242,6 +242,25 @@ extension EnvironmentValues {
     @Entry var chatHeight: CGFloat = .infinity
 }
 
+/// The blocks of the answers that were drawn last: each is measured before it is drawn, and one
+/// that is being written is read on.
+@MainActor final class ChatRead {
+    private static let most = 80
+    private var read = [String: MarkdownReading]()
+    private var order = [String]()
+
+    func blocks(_ item: ChatItem) -> [MarkdownBlock] {
+        if read[item.id] == nil {
+            order.append(item.id)
+            if order.count > Self.most {
+                for id in order.prefix(Self.most / 2) { read[id] = nil }
+                order.removeFirst(Self.most / 2)
+            }
+        }
+        return read[item.id, default: MarkdownReading()].blocks(of: item.text, open: item.open)
+    }
+}
+
 /// The words of an answer, those that name a file of the project a link to it.
 private struct ChatAnswerWords: View {
     let item: ChatItem
@@ -249,9 +268,7 @@ private struct ChatAnswerWords: View {
     @Environment(\.codeFiles) private var files
 
     var body: some View {
-        ChatMarkdownView(
-            blocks: feed.linked.linked(ChatMarkdown.blocks(item.text, open: item.open), of: item.id, in: files),
-            said: feed.agentName)
+        ChatMarkdownView(blocks: feed.linked.linked(feed.read.blocks(item), of: item.id, in: files), said: feed.agentName)
     }
 }
 

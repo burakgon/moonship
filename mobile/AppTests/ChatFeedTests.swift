@@ -1,8 +1,9 @@
 import Foundation
-import MoonshipBridge
+import Observation
 import Testing
 
 @testable import Moonship
+@testable import MoonshipBridge
 
 /// How the feed lays out a conversation (CONTRACT.md §5).
 @MainActor @Suite struct ChatFeedRows {
@@ -1308,6 +1309,39 @@ import Testing
         #expect(
             ChatAsk.line(gone, said: nil, me: "x", device: "iPhone") == ChatWords.local("Run this command?") + " "
                 + String(localized: "(withdrawn)"))
+    }
+
+    /// Words that come to what is said or printed now are taken by their row alone: nobody who
+    /// draws by the conversation is told, many times a second.
+    @Test func wordsThatComeAreTakenByTheirRowAlone() throws {
+        let feed = ChatFeed(terminal: TerminalID(44))
+        func say(_ json: String) throws {
+            feed.session.apply(try JSONDecoder().decode([String: ChatValue].self, from: Data(json.utf8)))
+        }
+        func rows() -> [ChatFeed.Row] { ChatFeed.rows(feed.items, state: feed.state, opened: []) }
+        try say(#"{"hello":1,"epoch":"e","chat":"c"}"#)
+        try say(
+            #"{"n":1,"set":[{"id":"u","kind":"user","at":1,"text":"Go"},{"id":"t","kind":"turn","at":2,"began":1},"#
+                + #"{"id":"a","kind":"text","at":3,"turn":"t","text":"One","open":true}],"state":{"phase":"working"}}"#)
+        try say(#"{"ready":true}"#)
+        nonisolated(unsafe) var isTold = false
+        withObservationTracking { _ = feed.items } onChange: { isTold = true }
+        let row = try #require(rows().first { $0.id == "a" })
+        #expect(row.grown(feed.item) == nil)
+        try say(#"{"n":2,"grow":{"id":"a","from":3,"text":" two"}}"#)
+        #expect(!isTold && feed.grown == 1 && feed.items.last?.text == "One two")
+        guard case .text(let now, _)? = row.grown(feed.item) else {
+            Issue.record("the row has no more words")
+            return
+        }
+        #expect(now.text == "One two" && rows().first { $0.id == "a" } == row.grown(feed.item))
+        // A new one is told to all, and so are its first words.
+        try say(#"{"n":3,"set":[{"id":"b","kind":"text","at":4,"turn":"t","text":"","open":true}]}"#)
+        #expect(isTold)
+        isTold = false
+        withObservationTracking { _ = feed.items } onChange: { isTold = true }
+        try say(#"{"n":4,"grow":{"id":"b","from":0,"text":"Three"}}"#)
+        #expect(isTold && feed.items.last?.text == "Three")
     }
 
     @Test func onlyAFollowedConversationIsOverOnceTheComputerHasNone() {

@@ -92,13 +92,18 @@ public enum ChatMarkdown {
     /// Its blocks, and for each of them its place in the text.
     public static func placed(
         _ source: String, open: Bool = false
+    ) -> (blocks: [MarkdownBlock], places: [MarkdownPlace]) { placed(source, open: open, first: 1) }
+
+    /// `first`: the number of its first line in the whole text.
+    static func placed(
+        _ source: String, open: Bool, first: Int
     ) -> (blocks: [MarkdownBlock], places: [MarkdownPlace]) {
         var lines = lines(source)
         if open, let last = lines.last {
             let marks = last.trimmingCharacters(in: .whitespaces)
             if (1...2).contains(marks.count) && marks.allSatisfy({ "`~-*_+=".contains($0) }) { lines.removeLast() }
         }
-        return Blocks(lines: lines, first: 1, open: open, depth: 0).read()
+        return Blocks(lines: lines, first: first, open: open, depth: 0).read()
     }
 
     /// Its first words without their marks, in one line: for a row that says
@@ -154,6 +159,52 @@ public enum ChatMarkdown {
             case .table(_, let head, let rows): ([head] + rows).joined().map(said).joined(separator: " · ")
             }
         }.joined(separator: " ")
+    }
+}
+
+/// The blocks of a text that grows, as an answer that is being written: with each word they are
+/// read again only from where that can change them.
+public struct MarkdownReading: Sendable {
+    private var text = ""
+    private var open = false
+    private var blocks = [MarkdownBlock]()
+    private var places = [MarkdownPlace]()
+
+    public init() {}
+
+    public mutating func blocks(of text: String, open: Bool = false) -> [MarkdownBlock] {
+        if open == self.open, text == self.text { return blocks }
+        let kept = self.open && Self.isBegun(text, with: self.text) ? over : 0
+        let line = kept > 0 ? places[kept].from : 1
+        let rest = kept > 0 ? Self.lines(of: text, from: line) : text
+        let read = ChatMarkdown.placed(rest, open: open, first: line)
+        blocks = Array(blocks[..<kept]) + read.blocks
+        places = Array(places[..<kept]) + read.places
+        (self.text, self.open) = (text, open)
+        return blocks
+    }
+
+    /// How many of the first blocks stay as they are, whatever comes. Only a list goes on over a
+    /// blank line, and whether it does is told by the line behind that: so they end where a blank
+    /// line stands before a block that is not the last.
+    private var over: Int {
+        guard blocks.count > 2 else { return 0 }
+        return (1...blocks.count - 2).last { places[$0].from > places[$0 - 1].to + 1 } ?? 0
+    }
+
+    private static func isBegun(_ text: String, with start: String) -> Bool {
+        text.utf8.withContiguousStorageIfAvailable { whole in
+            start.utf8.withContiguousStorageIfAvailable { part in
+                guard let one = whole.baseAddress, let other = part.baseAddress else { return part.isEmpty }
+                return whole.count >= part.count && memcmp(one, other, part.count) == 0
+            } ?? false
+        } ?? false
+    }
+
+    private static func lines(of text: String, from line: Int) -> String {
+        var (at, left) = (text.utf8.startIndex, line - 1)
+        while left > 0, let end = text.utf8[at...].firstIndex(of: 10) { (at, left) = (text.utf8.index(after: end), left - 1) }
+        return String(text[at...])
     }
 }
 

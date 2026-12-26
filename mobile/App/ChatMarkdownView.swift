@@ -66,7 +66,8 @@ private struct ChatBlocks: View {
                     if let place, !blocks[index].holdsBlocks {
                         PlanBlock(lines: place.lines) { block }
                     } else {
-                        block
+                        // Words come to the end of an answer: what stands over them is as it was.
+                        block.equatable()
                     }
                 }
                 // A heading stands nearer to what it heads than to what is over it.
@@ -138,7 +139,7 @@ enum ChatType {
     }
 }
 
-struct ChatBlockView: View {
+struct ChatBlockView: View, Equatable {
     let block: MarkdownBlock
     var said: String?
     var place: MarkdownPlace?
@@ -156,6 +157,10 @@ struct ChatBlockView: View {
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     private var room: CGFloat { ChatType.room(width, measure: measure, inset: inset) }
+
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.block == other.block && one.said == other.said && one.place == other.place && one.path == other.path
+    }
 
     var body: some View {
         switch block {

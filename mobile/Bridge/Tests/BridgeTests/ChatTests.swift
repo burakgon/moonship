@@ -62,6 +62,23 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(chat.item("s")?["out"]?.string == "a\nb\n")
     }
 
+    /// Words that come to an item change nothing else: who draws them is told so, and once for
+    /// all the lines that came together.
+    @Test func wordsThatComeAreToldApartFromEveryOtherChange() {
+        let chat = ChatSession(terminal: 1, app: "test", by: "phone")
+        var (changes, growth) = (0, [Set<String>]())
+        chat.onChange = { changes += 1 }
+        say(#"{"n":1,"set":[{"id":"a","kind":"text","at":1,"text":"One"},{"id":"b","kind":"step","at":2}]}"#, to: chat)
+        say(#"{"n":2,"grow":{"id":"a","from":3,"text":" two"}}"#, to: chat)
+        #expect(changes == 2)
+        chat.onGrowth = { growth.append($0) }
+        say(#"{"n":3,"grow":{"id":"a","from":7,"text":" three"}}"#, #"{"n":4,"grow":{"id":"b","out":"x"}}"#, to: chat)
+        #expect(changes == 2 && growth == [["a"], ["b"]] && chat.n == 4 && chat.items[0].text == "One two three")
+        // With anything else beside it, it is a change.
+        say(#"{"n":5,"grow":{"id":"a","from":13,"text":"."},"state":{"phase":"quiet"}}"#, to: chat)
+        #expect(changes == 3 && growth.count == 2 && chat.items[0].text == "One two three.")
+    }
+
     @Test func whatIsAskedOfAConversationInItsTerminalNamesIt() {
         let chat = ChatSession(terminal: 4, app: "test", by: "Test")
         #expect(chat.asking(["do": "stop"], key: "k1").keys.sorted() == ["do", "key"])

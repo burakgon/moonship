@@ -283,7 +283,7 @@ struct ChatOutputSheet: View {
     @State private var held: ChatItem?
     @Environment(\.theme) private var theme
 
-    private var told: ChatItem? { feed.items.first { $0.id == step } }
+    private var told: ChatItem? { feed.item(step) }
 
     var body: some View {
         NavigationStack {

@@ -6,7 +6,18 @@ import SwiftUI
 @MainActor @Observable
 final class ChatFeed {
     let terminal: TerminalID
-    private(set) var items: [ChatItem] = []
+    /// Who draws by them is told of every change but one: that more words came to what is said
+    /// or printed now. That is so many times a second, and changes nothing else (`grown`).
+    private(set) var items: [ChatItem] {
+        get {
+            access(keyPath: \.items)
+            return held
+        }
+        set { withMutation(keyPath: \.items) { held = newValue } }
+    }
+    @ObservationIgnored private var held: [ChatItem] = []
+    /// How often such words came. Who shows an item while it grows reads it by `item(_:)`.
+    private(set) var grown = 0
     /// The messages a note over them says who sent (0.29).
     private(set) var named: Set<String> = []
     private(set) var state: ChatState?
@@ -229,6 +240,7 @@ final class ChatFeed {
             return (data, answer["bytes"]?.int ?? 0, answer["type"]?.string ?? "")
         }
         session.onChange = { [weak self] in self?.sync() }
+        session.onGrowth = { [weak self] in self?.grew($0) }
         NotificationCenter.default.addObserver(forName: ChatShows.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -416,6 +428,26 @@ final class ChatFeed {
     /// The diagram that is looked at large.
     @ObservationIgnored let drawings = ChatDrawingLook()
 
+    /// One of its items as it is now, also while it grows.
+    func item(_ id: String) -> ChatItem? {
+        _ = grown
+        return items.last { $0.id == id }
+    }
+
+    /// More words came to these items: whoever shows one shows it anew, and nothing else is looked at.
+    private func grew(_ ids: Set<String>) {
+        let told = session.items
+        let isAlone = told.count == held.count && ids.allSatisfy { id in
+            guard let at = told.lastIndex(where: { $0.id == id }), held[at].id == id else { return false }
+            // The first words of one make a row of it, and by those of a plan the notes on it are kept.
+            return held[at].kind == "step" || !held[at].blank && held[at]["plan"]?.bool != true
+        }
+        guard isAlone else { return sync() }
+        held = told
+        stand.heard(told)
+        grown += 1
+    }
+
     private func sync() {
         // The ids of another conversation may be those of this one, and its
         // agent and its folder others.
@@ -498,6 +530,7 @@ final class ChatFeed {
     @ObservationIgnored private var leftOff = ChatLeftOff()
     /// The files its answers name in plain words.
     @ObservationIgnored private(set) lazy var linked = ChatLinked(session)
+    @ObservationIgnored let read = ChatRead()
     /// The words after which the line "New" stands.
     private(set) var newAfter: ChatLeftOff.Place?
 
@@ -637,7 +670,7 @@ final class ChatFeed {
     // MARK: Rows
 
     /// What the feed draws, in order.
-    enum Row: Identifiable {
+    enum Row: Identifiable, Equatable {
         case user(ChatItem)
         /// A turn's head: "Worked for 1 m 12 s · 5 steps ›", open or folded,
         /// with the pictures folded away. `folds`: something of it is out of
@@ -679,6 +712,27 @@ final class ChatFeed {
         case plan(ChatItem)
         /// The end, while something goes on: what the agent does now, and since when.
         case now(ChatGoing)
+
+        /// The same with what grows in it as it is `now`; nil where none of that is another.
+        func grown(_ now: (String) -> ChatItem?) -> Row? {
+            func grows(_ item: ChatItem) -> ChatItem? {
+                guard item.open || item.state == "doing", let now = now(item.id), now != item else { return nil }
+                return now
+            }
+            switch self {
+            case .text(let item, let apart): return grows(item).map { .text($0, apart: apart) }
+            case .thought(let item): return grows(item).map { .thought($0) }
+            case .steps(let id, let folded, var shown, let open):
+                var isOther = false
+                for at in shown.indices { if let now = grows(shown[at]) { (shown[at], isOther) = (now, true) } }
+                return isOther ? .steps(id: id, folded: folded, shown: shown, open: open) : nil
+            case .agents(let id, let group, var shown, let open):
+                var isOther = false
+                for at in shown.indices { if let now = grows(shown[at]) { (shown[at], isOther) = (now, true) } }
+                return isOther ? .agents(id: id, group, shown: shown, open: open) : nil
+            default: return nil
+            }
+        }
 
         /// The turn it is of.
         var turn: String? {
