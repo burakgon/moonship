@@ -64,6 +64,8 @@ pub enum Pick {
     Option(usize),
     Skip,
     Answer,
+    /// To the question before the one shown.
+    Back,
     /// The agent's own program, to sign in in.
     SignIn,
 }
@@ -115,8 +117,12 @@ pub struct Asking {
     /// was on the screen before is not its (0.31).
     pub drawn: bool,
     /// When what it shows came to its place: the card as it was first drawn,
-    /// or the next of its questions.
+    /// or another of its questions.
     pub came: Option<Instant>,
+    /// When the next question comes, once what was chosen for this one was
+    /// seen; and the furthest that was shown.
+    pub due: Option<Instant>,
+    pub reached: usize,
 }
 
 /// The most rows of a command an approval shows at once, the least it
@@ -569,7 +575,8 @@ impl Talk {
     /// one before it, nor for one whose answer is on its way.
     pub(super) fn takes_press(&self, pick: &Pick) -> bool {
         let elsewhere = matches!(pick, Pick::SignIn) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
-        elsewhere || !self.on_its_way() && !self.under_the_press() && !self.just_came()
+        // Back twice goes back by two.
+        elsewhere || !self.on_its_way() && !self.under_the_press() && (*pick == Pick::Back || !self.just_came())
     }
 
     /// Whether what the card shows has only just come to its place.
@@ -594,6 +601,7 @@ impl Talk {
             Pick::Option(n) => self.option(*n),
             Pick::Skip => self.skip_question(),
             Pick::Answer => self.answer_question(),
+            Pick::Back => self.turn_question(false),
             Pick::SignIn => {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
             }
@@ -940,6 +948,7 @@ impl Talk {
                 Pick::Option(n) => format!("option-{}", n + 1),
                 Pick::Skip => "skip".into(),
                 Pick::Answer => "answer".into(),
+                Pick::Back => "back".into(),
                 Pick::SignIn => "sign-in".into(),
             };
             let _ = writeln!(out, "talk-card {name} {} {} {} {}", r.x, r.y, r.width, r.height);
@@ -1279,6 +1288,22 @@ pub(super) mod tests {
             assert!(lines(&mut talk).last().unwrap().starts_with("Line 30 "));
         }
 
+        /// A press on a choice answers a question that stands alone, and one
+        /// after which another comes. The last of several, also where each
+        /// has a card of its own as in a Terminal, waits for its button.
+        #[test]
+        fn the_last_of_several_questions_waits_for_its_button() {
+            for (more, sends) in [("", true), (r#","number":1,"count":2"#, true), (r#","number":2,"count":2"#, false)] {
+                let mut talk = chat();
+                hears(&mut talk, &tells("a", &(question(1) + more), "open"));
+                talk.option(1);
+                assert_eq!(talk.on_its_way(), sends, "{more}");
+                assert_eq!(talk.asking.as_ref().unwrap().chosen, [["blue"]], "{more}");
+                talk.answer_question();
+                assert!(talk.on_its_way(), "{more}");
+            }
+        }
+
         pub(in crate::app::talk) fn approval(code: &str) -> String {
             format!(r#""of":"allow","title":"Run this?","code":"{code}","choices":[{{"id":"yes","name":"Allow","main":true}},{{"id":"no","name":"Don’t Allow","no":true}}]"#)
         }
@@ -1296,6 +1321,7 @@ pub(super) mod tests {
             talk.answer_question();
             if talk.asking.as_ref().unwrap().question == 1 {
                 talk.option(1);
+                talk.answer_question();
             }
             let (key, request) = talk.asked.last().unwrap();
             assert_eq!(request.str("do"), Some("answer"), "{request:?}");

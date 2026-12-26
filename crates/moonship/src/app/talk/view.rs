@@ -737,7 +737,7 @@ impl Talk {
     pub fn poll(&mut self) -> bool {
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
-        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over();
+        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on();
         let drawn = self.drawings.poll();
         if drawn {
             self.look_came();

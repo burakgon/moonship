@@ -92,7 +92,7 @@ fn asking_of(kept: &J) -> Option<(String, Asking)> {
     let mut own = own;
     own.resize_with(questions, Own::default);
     let question = (kept.num("question").unwrap_or(0.) as usize).min(questions - 1);
-    Some((print.clone(), Asking { question, at: kept.num("at").unwrap_or(0.) as usize, chosen, own, print, ..Asking::default() }))
+    Some((print.clone(), Asking { question, reached: question, at: kept.num("at").unwrap_or(0.) as usize, chosen, own, print, ..Asking::default() }))
 }
 
 /// What makes a question card the same one: what it asks and offers, not
@@ -135,7 +135,7 @@ impl Asking {
     /// beside others written since.
     fn take_back(&mut self, before: Asking) -> Vec<String> {
         if self.untouched() {
-            (self.question, self.at, self.writing, self.reveal) = (before.question, before.at, before.writing, true);
+            (self.question, self.reached, self.at, self.writing, self.reveal) = (before.question, before.reached, before.at, before.writing, true);
             (self.drawn, self.came) = (false, None);
         }
         let mut rest = Vec::new();
@@ -319,7 +319,7 @@ impl Talk {
         // as it comes.
         let (since, guarded, next) = self.coming();
         let said = left.asking.unheard.then(|| AGAIN.to_owned());
-        Some(Asking { ask: id.to_owned(), guarded, next, said, unheard: false, told: false, since: Some(since), before: !self.composer.empty(), drawn: false, ..left.asking })
+        Some(Asking { ask: id.to_owned(), guarded, next, said, unheard: false, told: false, since: Some(since), before: !self.composer.empty(), drawn: false, due: None, ..left.asking })
     }
 
     /// Words of one's own for a question that went, not told: in the

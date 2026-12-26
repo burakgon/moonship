@@ -1,7 +1,9 @@
 //! A question of the agent's, on a card over the field: its choices, and
 //! words of one's own written in the field under it. One question at a
-//! time. Nothing goes as an answer that was not chosen or written: passing
-//! a question over is Skip's alone.
+//! time: of several a choice is seen for a moment before the next comes,
+//! Back goes to the one before, and the last waits for the button. Nothing
+//! goes as an answer that was not chosen or written: passing a question over
+//! is Skip's alone.
 
 use super::asking::{Asking, Pick, button, button_width, choices_of, fade_edges, meet};
 use super::model::Item;
@@ -20,7 +22,7 @@ use crate::app::{
 };
 use crate::chat::js::J;
 use desktop::window::{Key, modifiers};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The codes of the keys a question reads.
 const RETURN: u16 = 0x24;
@@ -29,6 +31,12 @@ const ESCAPE: u16 = 0x35;
 const SPACE: u16 = 0x31;
 const UP: u16 = 0x7e;
 const DOWN: u16 = 0x7d;
+const LEFT: u16 = 0x7b;
+const RIGHT: u16 = 0x7c;
+
+/// How long a choice is seen before the next question comes: another press
+/// or key in that time is for the same one.
+const SEEN: Duration = Duration::from_millis(200);
 
 /// A row's line in points, and what stands beside the words of a row.
 const LINE: f64 = 19.;
@@ -59,6 +67,18 @@ impl Asking {
     /// Whether the question shown has an answer: a choice, or words.
     fn given(&self) -> bool {
         self.chosen.get(self.question).is_some_and(|chosen| !chosen.is_empty()) || self.own.get(self.question).is_some_and(|own| own.on && !own.blank())
+    }
+
+    /// Question `n` of those asked at once comes to the card, as it was left:
+    /// the row of what was chosen is the one the keys are at.
+    fn turn_to(&mut self, n: usize, questions: &[J]) {
+        let choices = questions.get(n).map_or(&[][..], |q| q.arr("choices"));
+        let chosen = self.chosen.get(n).and_then(|chosen| chosen.first()).and_then(|id| choices.iter().position(|c| c.str("id") == Some(id)));
+        let written = self.own.get(n).is_some_and(|own| own.on && !own.blank()).then_some(choices.len());
+        self.at = chosen.or(written).unwrap_or(0);
+        (self.question, self.reveal, self.writing, self.due) = (n, true, false, None);
+        self.reached = self.reached.max(n);
+        self.came = Some(Instant::now());
     }
 
     /// Nothing is chosen for the question shown.
@@ -135,6 +155,15 @@ pub fn one_of(ask: &Item, question: usize) -> Option<String> {
         _ => (question + 1, questions),
     };
     (count > 1).then(|| format!("{number} of {count}"))
+}
+
+/// Whether the question shown is the last of several, on this card or on one
+/// of its own as in a Terminal: what answers it sends them all.
+fn ends_several(ask: &Item, question: usize) -> bool {
+    match (ask.j.num("number"), ask.j.num("count"), ask.j.arr("questions").len()) {
+        (Some(number), Some(count), 1) => count > 1. && number >= count,
+        (.., questions) => questions > 1 && question + 1 == questions,
+    }
 }
 
 /// Why an answer was not taken, in the lines it has in a question's card,
@@ -307,6 +336,7 @@ impl Talk {
         }
         let Some(q) = self.question().filter(|q| q.flag("own")) else { return };
         let Some(a) = &mut self.asking else { return };
+        a.due = None;
         let Some(own) = a.own.get_mut(a.question) else { return };
         own.on = true;
         (a.at, a.reveal, a.writing) = (q.arr("choices").len(), true, true);
@@ -352,7 +382,7 @@ impl Talk {
         let Some(id) = q.arr("choices").get(n).and_then(|c| c.str("id")).map(str::to_owned) else { return };
         let Some(a) = &mut self.asking else { return };
         a.leave(q.flag("many"));
-        (a.at, a.reveal) = (n, true);
+        (a.at, a.reveal, a.due) = (n, true, None);
         let Some(list) = a.chosen.get_mut(a.question) else { return };
         match list.iter().position(|c| *c == id) {
             Some(at) if q.flag("many") => {
@@ -363,16 +393,52 @@ impl Talk {
         }
     }
 
-    /// Row `n` of the question pressed: where one choice is enough it is
-    /// the answer.
+    /// Row `n` of the question pressed: where one choice is enough and it
+    /// stands alone, it is the answer. Of several the choice is seen before
+    /// the next comes; and on the last it waits for the button, which sends
+    /// them all.
     pub(super) fn option(&mut self, n: usize) {
         let Some(q) = self.question() else { return };
         if n >= q.arr("choices").len() {
             return self.write_own();
         }
         self.pick(n);
-        if !q.flag("many") {
+        if q.flag("many") {
+            return;
+        }
+        let Some(ask) = self.open_ask() else { return };
+        let (count, ends) = (ask.j.arr("questions").len(), ends_several(ask, self.asking.as_ref().map_or(0, |a| a.question)));
+        match &mut self.asking {
+            _ if ends => {}
+            Some(a) if a.question + 1 < count => {
+                a.due = Some(Instant::now() + SEEN);
+                self.waker.wake_after(SEEN + Duration::from_millis(5));
+            }
+            _ => self.next_question(),
+        }
+    }
+
+    /// Goes to the next question once the choice was seen; whether it went.
+    pub(super) fn steps_on(&mut self) -> bool {
+        let due = self.asking.as_mut().and_then(|a| a.due.take_if(|due| *due <= Instant::now()));
+        if due.is_some() {
             self.next_question();
+        }
+        due.is_some()
+    }
+
+    /// Goes to the question before the one shown, or on again to one that
+    /// was shown: what was chosen and written for each stays.
+    pub(super) fn turn_question(&mut self, later: bool) {
+        let Some(ask) = self.open_ask().cloned() else { return };
+        let Some(a) = &mut self.asking else { return };
+        let to = if later { Some(a.question + 1).filter(|to| *to <= a.reached || a.given()) } else { a.question.checked_sub(1) };
+        let questions = ask.j.arr("questions");
+        if let Some(to) = to.filter(|to| *to < questions.len()) {
+            if a.writing {
+                a.leave(true);
+            }
+            a.turn_to(to, questions);
         }
     }
 
@@ -406,8 +472,7 @@ impl Talk {
         let Some(a) = &mut self.asking else { return };
         let questions = ask.j.arr("questions");
         if a.question + 1 < questions.len() {
-            (a.question, a.at, a.reveal, a.writing) = (a.question + 1, 0, true, false);
-            a.came = Some(Instant::now());
+            a.turn_to(a.question + 1, questions);
             return;
         }
         // The agent does not ask it this moment: no answer goes to it, and
@@ -458,6 +523,8 @@ impl Talk {
         let Some(q) = self.question() else { return false };
         let stands = self.field_taken();
         let Some(a) = &mut self.asking else { return false };
+        // A choice that is only seen yet goes on by what is pressed now.
+        a.due = None;
         let (choices, many) = (q.arr("choices").len(), q.flag("many"));
         let rows = choices + usize::from(q.flag("own"));
         let held = key.modifiers;
@@ -485,11 +552,10 @@ impl Talk {
                 } else if !a.writing && a.at == choices && words.is_some_and(|own| !own.on) {
                     self.write_own();
                 } else {
-                    if !a.writing && !many && a.chosen.get(a.question).is_none_or(Vec::is_empty) {
-                        let at = a.at;
-                        self.pick(at);
-                    }
-                    self.answer_question();
+                    // The row the keys are at, unless it is chosen already.
+                    let (at, row) = (a.at, q.arr("choices").get(a.at).and_then(|c| c.str("id")));
+                    let anew = row.is_some_and(|id| a.chosen.get(a.question).is_none_or(|chosen| chosen.iter().all(|c| c != id)));
+                    if anew && !a.writing && !many { self.option(at) } else { self.answer_question() }
                 }
             }
             // Over the first line of one's own words are the choices.
@@ -513,8 +579,13 @@ impl Talk {
             // Typed on as the card came: for the composer, as it was.
             _ if back => return false,
             // Typed on to the field's own words, it is theirs, a space and a
-            // number too.
-            _ if stands && (key.code == SPACE || text_keys::types(key)) => return false,
+            // number too, and the caret moves in them.
+            _ if stands && (matches!(key.code, SPACE | LEFT | RIGHT) || text_keys::types(key)) => return false,
+            LEFT | RIGHT if !command && !shift && held & modifiers::OPTION == 0 => {
+                if !key.repeat {
+                    self.turn_question(key.code == RIGHT);
+                }
+            }
             SPACE if a.at < choices => {
                 let at = a.at;
                 self.pick(at);
@@ -635,21 +706,38 @@ impl Talk {
         let row = Rect { x: inner.x, y: buttons_y, width: inner.width, height: px(32.) };
         let answer = if asking.question + 1 >= ask.j.arr("questions").len() { "Answer" } else { "Next" };
         let key = if sending::send_held() { super::asking::ALLOW_KEY } else { crate::app::look::RETURN_KEY };
+        // With nothing to go on to, passing it over stops the agent.
+        let skip = if ask.str("skip") == "stop" { "Stop" } else { "Skip" };
+        let sw = button_width(skip, "", false);
+        // Where they do not go beside each other the key goes first, then
+        // the name of Back.
+        let room = f64::from(row.width) / scale - 7. - sw;
+        let named = if asking.question > 0 { button_width("Back", "", false) + 7. } else { 0. };
+        let key = if button_width(answer, key, true) + named <= room { key } else { "" };
         let aw = button_width(answer, key, true);
+        let nameless = aw + named > room;
         let b = Rect { x: row.x + row.width - px(aw), width: px(aw), ..row };
         // It answers once there is an answer.
         button(p, t, b, answer, key, Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.given());
         hits.push((Pick::Answer, b));
-        // With nothing to go on to, passing it over stops the agent.
-        let skip = if ask.str("skip") == "stop" { "Stop" } else { "Skip" };
-        let sw = button_width(skip, "", false);
         let s = Rect { x: b.x - px(7. + sw), width: px(sw), ..row };
         button(p, t, s, skip, "", Kind::Quiet, hover.as_ref() == Some(&Pick::Skip), guard);
         hits.push((Pick::Skip, s));
+        let mut left = row.x;
+        if asking.question > 0 {
+            let r = Rect { x: left, width: px(if nameless { 32. } else { named - 7. }), ..row };
+            let lit = hover.as_ref() == Some(&Pick::Back);
+            button(p, t, r, if nameless { "" } else { "Back" }, "", Kind::Quiet, lit, guard);
+            if nameless {
+                p.sized(r, Icon::Left, 14., if lit { c.label } else { c.secondary });
+            }
+            hits.push((Pick::Back, r));
+            left += r.width + px(7.);
+        }
         // Once an answer did not go: the way to where it can.
         if let Some((id, name, ..)) = choices_of(ask).into_iter().find(|c| c.0 == TERMINAL) {
             let pick = Pick::Choice(id);
-            let w = Rect { width: px(button_width(&name, "", false)).min(s.x - row.x - px(7.)), ..row };
+            let w = Rect { x: left, width: px(button_width(&name, "", false)).min(s.x - left - px(7.)), ..row };
             button(p, t, w, &name, "", Kind::Plain, hover.as_ref() == Some(&pick), false);
             hits.push((pick, w));
         }

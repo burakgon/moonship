@@ -2639,6 +2639,54 @@ fn a_question_is_answered_by_its_numbers_one_at_a_time() {
     assert!(answer.contains(r#""q1":["keep"]"#) && answer.contains(r#""q2":["tabs","split"]"#), "{answer}");
 }
 
+/// Of several questions a choice is seen before the next comes, and another
+/// press in that moment is for the same one. Back and the arrows go to those
+/// before and after, each as it was left. On the last a choice is only shown:
+/// its button sends them all.
+#[test]
+fn a_choice_is_seen_back_goes_to_the_one_before_and_the_last_waits_for_its_button() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]},{"id":"q2","title":"Which side?","own":true,"choices":[{"id":"left","name":"Left"},{"id":"right","name":"Right"}]},{"id":"q3","title":"Which way?","own":true,"choices":[{"id":"up","name":"Up"},{"id":"down","name":"Down"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Thanks."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-card option-2 ");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let at = |scene: &str, option: usize| {
+        let [x, y, w, h] = rect_of(scene, &format!("talk-card option-{option} "));
+        ["down", "up"].map(|kind| format!("mouse {kind} 0 {} {}", x + w / 2, y + h / 2))
+    };
+    let scene = app.scene();
+    assert!(!scene.contains("\ntalk-card back "), "{scene}");
+    app.at_once(&[at(&scene, 1), at(&scene, 2)].concat());
+    see(&mut app, "question 2 at 0 chosen  ");
+    app.click("talk-card back");
+    see(&mut app, "question 1 at 1 chosen blue ");
+    let [left, right, down] = [0x7b, 0x7c, 0x7d];
+    press(&mut app, right, 0, [""; 3]);
+    see(&mut app, "question 2 at 0 chosen  ");
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    see(&mut app, "question 3 at 0 chosen  ");
+    press(&mut app, 0x13, 0, ["2", "2", "@"]);
+    see(&mut app, "question 3 at 1 chosen down ");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(answer_of(&host, &id, "i3"), None);
+    // Return is for the row the arrows went to, not for the one chosen before.
+    press(&mut app, left, 0, [""; 3]);
+    see(&mut app, "question 2 at 0 chosen left ");
+    press(&mut app, down, 0, [""; 3]);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "question 3 at 1 chosen down ");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    let answer = answer_of(&host, &id, "i3").unwrap();
+    assert!([r#""q1":["blue"]"#, r#""q2":["right"]"#, r#""q3":["down"]"#].iter().all(|given| answer.contains(given)), "{answer}");
+}
+
 #[test]
 fn a_chat_shows_its_terminal_from_the_tabs_menu() {
     let host = Client::new();
@@ -3272,7 +3320,10 @@ fn questions_asked_in_a_terminal_are_answered_one_after_another() {
     see(&mut app, "question 1 at 0 chosen  guarded false");
     app.ask(&format!("mouse up 0 {x} {y}"));
     assert!(!app.scene().contains("talk-refused ") && app.scene().contains("chosen  guarded false"), "{}", app.scene());
+    // The last waits for its button.
     app.click("talk-card option-1");
+    see(&mut app, "question 1 at 0 chosen choice-1 ");
+    app.click("talk-card answer");
     see(&mut app, "Send these answers?");
     assert_eq!((chose("2"), chose("1")), (1, 1), "{}", log());
     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -5447,6 +5498,8 @@ fn a_press_meant_for_what_was_there_before_answers_nothing() {
         app.center_of("talk-card choice-allow")
     };
     app.click("talk-card option-2");
+    see(&mut app, " question 2 at 1 chosen large ");
+    app.click("talk-card answer");
     until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""q1":["red"]"#) && a.contains(r#""q2":["large"]"#)));
     // It comes three seconds after that answer, and is pressed there again
     // and again until a moment after it came.
