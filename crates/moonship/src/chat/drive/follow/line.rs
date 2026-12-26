@@ -82,9 +82,9 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
     let listener = host::listen(path, false).ok()?;
     let (mut said, mut asked) = (Lines::default(), Lines::default());
     let mut reader: Option<UnixStream> = None;
-    // What the mod said it can do, and of the context last, and what is
-    // written now, for a reader that comes later.
-    let (mut can, mut context, mut flow) = (Vec::new(), Vec::new(), Flowed::default());
+    // What the mod said it can do, of the context last and of what to say
+    // next, and what is written now, for a reader that comes later.
+    let (mut can, mut context, mut proposes, mut flow) = (Vec::new(), Vec::new(), Vec::new(), Flowed::default());
     loop {
         let input = |fd: RawFd| sys::PollFd { fd, events: sys::POLLIN, revents: 0 };
         let mut fds = vec![input(mods.as_raw_fd()), input(listener.as_raw_fd())];
@@ -97,7 +97,10 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
                     can.clone_from(&line);
                 } else if what.get("context").is_some() {
                     context.clone_from(&line);
+                } else if what.get("proposes").is_some() {
+                    proposes.clone_from(&line);
                 } else if let Some(at) = what.str("flow") {
+                    proposes.clear();
                     flow.takes(at, &line);
                 }
                 reader = reader.filter(|mut reader| reader.write_all(&line).is_ok());
@@ -117,7 +120,7 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
             && sys::peer_pid(stream.as_raw_fd()).is_some_and(|pid| reads(pid as sys::Pid, terminal))
             && stream.set_nonblocking(false).is_ok()
             && stream.set_write_timeout(Some(TAKES)).is_ok()
-            && stream.write_all(&[&can[..], &context[..], &flow.lines[..]].concat()).is_ok()
+            && stream.write_all(&[&can[..], &context[..], &proposes[..], &flow.lines[..]].concat()).is_ok()
         {
             // The one of before gave way.
             (reader, asked) = (Some(stream), Lines::default());
@@ -164,6 +167,8 @@ pub(super) enum Said {
     /// The next pieces of the answer to a request, by which it is known: as
     /// the mod tells them (`register.js`).
     Flow(String, Vec<J>),
+    /// What Claude Code proposes in its empty prompt to say next.
+    Proposes(String),
     /// The person typed this to begin a turn; or it began none.
     Typed(String),
     Untyped(String),
@@ -238,6 +243,8 @@ impl Line {
                 all.push(Said::Context(context.clone()));
             } else if let Some(at) = said.str("flow") {
                 all.push(Said::Flow(at.to_owned(), said.arr("pieces").to_vec()));
+            } else if let Some(words) = said.str("proposes") {
+                all.push(Said::Proposes(words.to_owned()));
             } else if let Some(words) = said.str("typed") {
                 all.push(Said::Typed(words.to_owned()));
             } else if let Some(words) = said.str("untyped") {
@@ -310,7 +317,7 @@ mod tests {
             let mut code = Code::begin(Some("/opt/moonship"))?;
             code.does(r#"{"does":"start"}"#);
             assert_eq!([code.next(), code.next()].map(|said| said.text()), [r#"{"started":true}"#, r#"{"opens":["/opt/moonship","hook","claude-line"]}"#]);
-            assert_eq!(code.said().text(), r#"{"can":["show","compact","context"]}"#);
+            assert_eq!(code.said().text(), r#"{"can":["show","compact","context","prompt"]}"#);
             Some(code)
         }
 
@@ -426,6 +433,30 @@ mod tests {
         code.is(r#""skip":"not today""#);
         code.asks(r#"{"do":"compact"}"#, 9000.);
         assert_eq!(code.answer().unwrap().str("skip"), Some("not today"));
+    }
+
+    #[test]
+    fn the_mod_tells_what_stands_in_the_prompt_lets_it_go_and_says_what_is_proposed() {
+        let Some(mut code) = Code::with_line() else { return };
+        code.is(r#""prompt":"Mend the tests\n""#);
+        code.asks(r#"{"do":"prompt"}"#, 9000.);
+        assert_eq!(code.answer().unwrap().str("text"), Some("Mend the tests\n"));
+        // Other words than those: they stay.
+        code.asks(r#"{"do":"prompt","takes":"Mend"}"#, 9000.);
+        assert_eq!(code.answer().unwrap().str("text"), Some("Mend the tests\n"));
+        // A dialog has the keys.
+        code.is(r#""dialog":true"#);
+        code.asks(r#"{"do":"prompt","takes":"Mend the tests"}"#, 9000.);
+        assert_eq!(code.answer().unwrap().str("text"), Some("Mend the tests\n"));
+        // Nothing is proposed where words stand.
+        code.does(r#"{"does":"suggest","text":"commit it"}"#);
+        assert_eq!(code.next().text(), r#"{"shown":{"isShown":false}}"#);
+        code.is(r#""dialog":false"#);
+        code.asks(r#"{"do":"prompt","takes":"Mend the tests"}"#, 9000.);
+        assert_eq!(code.answer().unwrap().str("text"), Some(""));
+        code.does(r#"{"does":"suggest","text":"commit it"}"#);
+        assert_eq!(code.said().text(), r#"{"proposes":"commit it"}"#);
+        assert_eq!(code.next().text(), r#"{"shown":{"isShown":true}}"#);
     }
 
     #[test]

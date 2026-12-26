@@ -41,6 +41,7 @@ impl Follow {
                     self.reader.flows(&at, &pieces);
                     self.tell();
                 }
+                Said::Proposes(words) => self.proposed(words),
                 Said::Typed(words) => {
                     self.reader.typed_now(&words);
                     self.tell();
@@ -57,7 +58,7 @@ impl Follow {
                         let told = said.as_ref().ok().and_then(|context| context.get("breakdown"));
                         let told = told.map(|kinds| context(kinds, &self.told.folder)).ok_or_else(|| "Claude Code could not do that.".into());
                         self.events.push(Event::Answer(key, told));
-                    } else {
+                    } else if !self.prompt_said(n, &said) {
                         self.mod_changed(Some((n, &said)), now);
                         self.mod_showed(Some((n, &said)), now);
                     }
@@ -99,6 +100,7 @@ impl Follow {
         for (_, key) in std::mem::take(&mut self.measured).looks {
             self.events.push(Event::Answer(key, Err("Claude Code stopped before it answered.".into())));
         }
+        self.none_taken();
     }
 
     /// How full the context is, where it is known how much it takes: from the

@@ -3,7 +3,9 @@
 //
 // The chat of a conversation here asks it for what Claude Code lets only a mod
 // do without a key: open a copy of the conversation or the one it was, begin a
-// new one, compact it, and say what fills the context. A message typed here
+// new one, compact it, say what fills the context, and what stands unsent in
+// the prompt, which can go on in the chat. What Claude Code proposes there to
+// say next the chat shows, too. A message typed here
 // waits until Moonship has kept the files as they are, so that they can be
 // taken back; the chat shows it at once. What Claude writes is shown there as
 // it comes, which its own record has only once a part of it is whole. They
@@ -36,6 +38,12 @@ export function register(on) {
         const entered = await next(e);
         if (shown && entered?.drop !== undefined) say($, { untyped: e.text });
         return entered;
+    });
+    // Claude Code's guess at what comes next, where its empty prompt shows it.
+    on("prompt.suggest", async ($, e, next) => {
+        const proposed = await next(e);
+        if (proposed?.isShown) say($, { proposes: e.text });
+        return proposed;
     });
     // Each request to the model, its answer in pieces. What a sub-agent
     // writes is told as it is in that one's own record.
@@ -112,7 +120,7 @@ async function talk($) {
     if (!moonship) return;
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
     line = token;
-    say($, { can: ["show", "compact", "context"] });
+    say($, { can: ["show", "compact", "context", "prompt"] });
     for (let heard = ""; ; ) {
         const piece = await $.process.read({ token });
         if (piece.exit) break;
@@ -146,8 +154,18 @@ async function act($, ask) {
         case "show": return idle(ask, $, () => $.session.load(ask.id ? { id: ask.id } : { messages: [] }));
         case "compact": return idle(ask, $, () => begun($, $.session.compact(ask.words ? { instructions: ask.words } : {})));
         case "context": return context(await $.session.usage(ask.whole ? { breakdown: "summary" } : undefined));
+        case "prompt": return prompt($, ask.takes);
         default: throw new Error("unknown");
     }
+}
+
+// What stands in the prompt; without the words a chat took over, where they
+// stand there as it has them.
+async function prompt($, takes) {
+    const { text } = await $.prompt.read();
+    if (takes === undefined || text.trimEnd() !== takes) return { text };
+    const { isFilled } = await $.prompt.fill({ text: "", mode: "replace" });
+    return { text: isFilled ? "" : text };
 }
 
 // The numbers, and of what fills it the kinds and the memory files: the rest

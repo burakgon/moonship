@@ -896,6 +896,7 @@ impl Core {
             message: message.into(),
             reports: t.screen.records_version(),
             agent: sleeper.agent.chat_name().into(),
+            keys: t.rest.typed,
         })
     }
 

@@ -19,7 +19,7 @@ for (const module of modules) {
 
 // `turn`: how long one runs still, in milliseconds. `dialog`: a list or a
 // question is open. `heavy`: how long a compaction takes.
-const now = { session: "one", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0 };
+const now = { session: "one", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0, prompt: "" };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const free = () => {
     if (now.turn > Date.now()) throw new Error("session.load: a turn is running; abort it first");
@@ -67,6 +67,15 @@ const $ = {
         },
         usage: async (what) => ({ startedAt: 0, context: { ...context(), ...(what?.breakdown ? { breakdown: breakdown() } : {}) }, rateLimits: [] }),
     },
+    prompt: {
+        read: async () => ({ text: now.prompt, cursor: now.prompt.length }),
+        fill: async ({ text, mode }) => {
+            if (now.dialog) return { isFilled: false, refusal: "dialog", text: now.prompt };
+            if (mode !== "replace") throw new Error("not asked for here");
+            now.prompt = text;
+            return { isFilled: true, text };
+        },
+    },
     process: {
         open: async ({ argv }) => {
             print({ opens: argv });
@@ -101,6 +110,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         case "start": await hooks.get("session.start")($, { cwd: "/", surface: null, isInteractive: true, ...what }, async () => print({ started: true })); break;
         case "measure": await hooks.get("session.measure")($, { context: context(), changed: ["context"] }, async (e) => ({ changed: e.changed })); print({ did: does }); break;
         case "send": void hooks.get("prompt.submit")($, what, async (e) => (print({ sent: e.text }), now.drops ? { drop: "not now" } : { text: e.text })); break;
+        case "suggest": print({ shown: await hooks.get("prompt.suggest")($, { text: what.text, origin: { kind: "suggestion" } }, async () => ({ isShown: !now.prompt })) }); break;
         case "step": {
             const { chunks, breaks, ...e } = what;
             const got = [];

@@ -58,6 +58,8 @@ pub struct Told {
     pub kind: String,
     pub message: String,
     pub reports: u64,
+    /// How often something was typed into the Terminal.
+    pub keys: u64,
 }
 
 impl Told {
@@ -192,7 +194,7 @@ pub fn worked(now: Instant, began: Instant) -> Instant {
 /// The ask of the Core, or why there is none.
 fn ask(core: &mut UnixStream, terminal: u32) -> std::io::Result<Result<Told, String>> {
     match crate::cli::exchange(core, &Request::Talk { id: terminal })? {
-        Reply::Talk { session, folder, pid, status, kind, message, reports, agent } => Ok(Ok(Told { agent, pid, session, folder, status, kind, message, reports })),
+        Reply::Talk { session, folder, pid, status, kind, message, reports, agent, keys } => Ok(Ok(Told { agent, pid, session, folder, status, kind, message, reports, keys })),
         Reply::Failed { reason } => Ok(Err(reason)),
         _ => Ok(Err("This Moonship cannot show a Terminal's conversation.".into())),
     }
@@ -585,7 +587,7 @@ mod older_core {
         std::thread::spawn(move || {
             while let Ok(frame) = crate::wire::receive(&mut theirs, crate::wire::MAX_FRAME) {
                 let reply = match Request::decode(&frame) {
-                    Some(Request::Talk { .. }) => Reply::Talk { session: "s".into(), folder: "/nowhere".into(), pid: 1, status: "idle".into(), kind: String::new(), message: String::new(), reports: 1, agent: "claude".into() },
+                    Some(Request::Talk { .. }) => Reply::Talk { session: "s".into(), folder: "/nowhere".into(), pid: 1, status: "idle".into(), kind: String::new(), message: String::new(), reports: 1, agent: "claude".into(), keys: 0 },
                     Some(Request::Write { id, bytes }) => {
                         let _ = written.send((id, bytes));
                         Reply::Done

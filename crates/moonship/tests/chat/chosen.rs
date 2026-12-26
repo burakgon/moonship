@@ -295,6 +295,8 @@ fn a_conversation_is_compacted_in_the_terminal_with_what_to_keep() {
     // it is over, among what was typed since.
     ms.ok(&["write", &id, "half a thought"]);
     shows(&ms, &id, "❯ half a thought");
+    // Without the mod the screen alone tells of them: a client leads there.
+    client.until(|l| l.contains(r#""unsent":{"text":"half a thought"}"#));
     let refused = client.ask(r#"{"do":"compact"}"#);
     assert!(refused.contains(r#""error":"There is unsent text in the Terminal's own prompt.","offer":"terminal""#), "{refused}");
     shows(&ms, &id, "❯ half a thought");

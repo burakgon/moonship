@@ -562,6 +562,13 @@ STATE:
                                           a client says it at the press, with what helps, and asks nothing (0.38)
      "going":"back|undo|new"?,            the program there is asked to show another conversation (0.38), until it does
                                           or does not: the queue and what is sent wait for that
+     "unsent":{"text":"and the tests","take":true?}?,   what was typed into Claude Code's own prompt there and not sent
+                                          (0.49), as it stands once nothing was typed for a moment: a client says so
+                                          over its field. With `take` it goes on in the chat: the client puts `text`
+                                          under what stands in its field and asks for `take` with it. Without, only the
+                                          screen tells of it, broken over its rows, and a client leads to the Terminal
+     "proposes":"run the tests"?,         what Claude Code proposes in its empty prompt to say next (0.49): a client
+                                          shows it in its own empty field, where one key or touch takes it
      "helper":true?,                      a Helper's, beside `follows`. It has messages, answers, questions and why one
                                           failed, and no steps, thoughts, tokens or times: `turn` has no `began`, the
                                           `turn` items neither `began` nor `ms`. Its options are "model", always
@@ -630,6 +637,8 @@ has no `turn`; a message sent into a running turn has it.
             was sent into stays there; one that waited until that was over begins the next: it gets a new `at` then, after
             all of that turn, and no `turn`. Those that waited together begin one turn. A client says under it
             "Waiting to be read", and, where its `turn` has the `end` "stopped", "Not read before you stopped it."
+            `"unseen":3` (0.49) on one that waits: so many characters nobody sees, as a copied text may hold to give an
+            agent orders, were left out of it; once it goes, a note says so under it.
             `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
             Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
             ("Pull requests"), "A program outside Moonship" (0.30; the computer's name before) for words given with
@@ -838,7 +847,9 @@ has no `turn`; a message sent into a running turn has it.
             other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. Of Claude Code `why`
             ends with the reason it asks for (0.42.1), in its own words ("Dangerous rm operation on critical path: /usr"), or
-            that a hook or one of its ask rules wants it asked. An "always" answer
+            that a hook or one of its ask rules wants it asked. Before that it names the place the command needs, where
+            that has it ask, and, in a chat that may do everything, says that it is asked all the same (0.49).
+            An "always" answer
             names every rule and folder it adds in a button's plain, short words ("Always allow npm test and rm in
             this chat"), the rules whole in the choice's `about`; more than three are not offered as one.
     turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?,"access"?,"ran"?}
@@ -1150,6 +1161,10 @@ are refused: a client that lets a person change what waits takes it back with `d
          ("> " lines) whose first line says in bold where it is from, code fenced inside it, then the person's words.
          FILE: as an item's `files`: {"name","type","bytes","path","w"?,"h"?}, files on this computer; "pasted":412 (its
          lines) for a long paste kept as a file, which a client may show as words again
+    {"key","do":"take","text":"and the tests"}                       (0.49, where `unsent` says "take") these words stand in
+                                                                     a client's field now: they go out of the Terminal's own
+                                                                     prompt. Where others stand there by then, an error, and
+                                                                     they stay: nothing is lost, at worst it is in both
     {"key","do":"page","before":"i12","count":40}                    → {"re","items":[…],"more":true}; no `before`: the end;
                                                                      at most 200, and at most about 1 MB of them, the
                                                                      newest: `more` says what is left

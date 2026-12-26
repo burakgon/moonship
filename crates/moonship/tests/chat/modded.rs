@@ -47,6 +47,31 @@ fn the_mod_goes_back_and_undoes_it_without_a_key_and_leaves_every_draft_where_it
     assert!(std::fs::read(transcript(&ms, &old)).unwrap() == whole && !transcript(&ms, &new).exists());
 }
 
+/// Words begun in the Terminal are seen in the chat, and go on there; and
+/// what Claude Code proposes stands in its field, too.
+#[test]
+fn words_left_in_the_prompt_are_told_and_go_out_of_it_once_the_chat_has_them() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    say(&ms, &id, "proposes run the tests", "proposed", 1);
+    client.until(|l| l.contains(r#""proposes":"run the tests""#));
+    ms.ok(&["write", &id, "a thought – begun there"]);
+    let told = client.until(|l| l.contains(r#""unsent":{"#));
+    let told = told.last().unwrap();
+    assert!(told.contains(r#""unsent":{"text":"a thought – begun there","take":true}"#) && !told.contains(r#""proposes""#), "{told}");
+    // Written on meanwhile: neither what was told nor what stands there goes.
+    let refused = client.ask(r#"{"do":"take","text":"a thought"}"#);
+    assert!(refused.contains("It is not in the Terminal as it was any more."), "{refused}");
+    let took = client.ask_lines(r#"{"do":"take","text":"a thought – begun there"}"#);
+    assert!(took.last().unwrap().contains(r#""ok":true"#), "{took:#?}");
+    logged_once(&ms, "mod empties");
+    shows(&ms, &id, super::gone_back::PROMPT);
+    let state = |lines: &[String]| lines.iter().rfind(|l| l.contains(r#""state":{"#)).cloned();
+    let after = state(&took).unwrap_or_else(|| client.until(|l| l.contains(r#""state":{"#)).pop().unwrap());
+    assert!(!after.contains(r#""unsent""#), "{after}");
+}
+
 #[test]
 fn the_mod_begins_a_new_conversation_and_compacts_with_what_to_keep() {
     let ms = modded();

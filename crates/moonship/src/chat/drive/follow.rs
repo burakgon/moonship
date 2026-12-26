@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 mod asked;
 mod chosen;
 mod inside;
+mod left;
 pub mod line;
 mod measured;
 mod rests;
@@ -176,6 +177,8 @@ pub struct Follow {
     /// The line to Moonship's mod in this Claude Code, and what it measured.
     line: line::Line,
     measured: measured::Measured,
+    /// What stands in its prompt and was not sent.
+    left: left::Left,
     /// The version of this Claude Code, where it says, when it began, in
     /// microseconds since 1970, and whether it runs in the background, where
     /// another program shows it in the Terminal.
@@ -197,6 +200,7 @@ impl Follow {
             inside: inside::Inside::default(),
             line: line::Line::new(pid),
             measured: measured::Measured::default(),
+            left: left::Left::default(),
             told,
             served: Vec::new(),
             path: None,
@@ -273,6 +277,7 @@ impl Follow {
         // Blocked but for a sign-in: it asks the person something.
         let asks = told.status == "blocked" && told.kind != "auth";
         let anew = counted_anew(&self.told, &told, self.asking);
+        let was = self.told.clone();
         // A card answered there ends before what came after it is read; one
         // that Stop's Esc refused goes with its turn.
         if !asks {
@@ -296,6 +301,7 @@ impl Follow {
         } else {
             self.told = told;
         }
+        self.may_be_left(&was, Instant::now());
         self.no_more_to_stop();
         self.grow();
         self.ends_at_rest(Instant::now());
@@ -868,6 +874,7 @@ impl Follow {
 
     fn next_out(&mut self, now: Instant) {
         self.watch.let_go();
+        self.look_at_prompt(now);
         self.out.pop_front();
         if let Some(next) = self.out.front_mut() {
             next.at = now;
@@ -906,6 +913,9 @@ impl Follow {
         // None takes away what was told before.
         state.set("back", self.never_back().map_or(J::Null, |why| why.json()));
         state.set("context", self.room().unwrap_or_default());
+        for (name, said) in self.left_state(phase) {
+            state.set(name, said);
+        }
         if state.text() != self.state.text() {
             self.state = state.clone();
             self.events.push(Event::State(state));
@@ -1149,7 +1159,8 @@ impl Driver for Follow {
             return Some(Instant::now());
         }
         let typing = self.out.front().map(|o| o.at).or(self.drawn);
-        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake)].into_iter().flatten().min()
+        let left = self.left.wake().filter(|_| self.chosen.seen());
+        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake), left].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1165,6 +1176,9 @@ impl Driver for Follow {
             self.hear(now);
         }
         self.look_inside(now);
+        if self.chosen.seen() {
+            self.looks_at_prompt(now);
+        }
     }
 
     fn events(&mut self) -> Vec<Event> {
@@ -1285,13 +1299,17 @@ impl Driver for Follow {
     }
 
     fn takes_a_moment(&self, what: &str) -> bool {
-        matches!(what, "option" | "compact")
+        matches!(what, "option" | "compact" | "take")
     }
 
-    /// A choice and Compact, answered once Claude Code has them.
+    /// A choice, Compact, and words that go out of the prompt there: answered
+    /// once Claude Code has done it.
     fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
         if (what, request.str("at")) == ("look", Some("context")) {
             return self.measures(key).map(|()| None);
+        }
+        if what == "take" {
+            return self.takes(key, request.str("text").unwrap_or_default()).map(|()| None);
         }
         if !self.takes_a_moment(what) {
             return Err(crate::chat::asked::NOT_HERE.into());
@@ -1470,7 +1488,7 @@ mod turns {
     }
 
     fn told(status: &str) -> Told {
-        Told { agent: "claude".into(), pid: i32::MAX, session: String::new(), folder: "/nowhere".into(), status: status.into(), kind: "auth".into(), message: String::new(), reports: 1 }
+        Told { agent: "claude".into(), pid: i32::MAX, session: String::new(), folder: "/nowhere".into(), status: status.into(), kind: "auth".into(), message: String::new(), reports: 1, keys: 0 }
     }
 
     /// A follower whose Core answers as `core` says, with nobody there
@@ -1488,7 +1506,7 @@ mod turns {
                             Core::Tells(status) => told(status),
                             _ => Told { pid: 0, ..told(crate::asleep::TALK_ASLEEP) },
                         };
-                        Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent }
+                        Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent, keys: told.keys }
                     }
                     _ => Reply::Failed { reason: "Not in this test.".into() },
                 };

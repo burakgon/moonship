@@ -465,10 +465,12 @@ pub enum Reply {
     /// A Terminal's Claude Code conversation: its session, folder and
     /// process, and the Terminal's Status, its kind and message.
     /// `reports`: how many Status reports the Terminal has made, so that
-    /// one ask is told from the next. Of an agent asleep the process is 0,
+    /// one ask is told from the next. `keys`: how often something was typed
+    /// into it, so that its prompt is looked at only then. Of an agent asleep
+    /// the process is 0,
     /// the Status one of `asleep::TALK_ASLEEP` and its like, `kind` the file
     /// its whole conversation is kept in, and `message` why it did not wake.
-    Talk { session: String, folder: String, pid: i32, status: String, kind: String, message: String, reports: u64, agent: String },
+    Talk { session: String, folder: String, pid: i32, status: String, kind: String, message: String, reports: u64, agent: String, keys: u64 },
     /// To a window that keeps a connection with `Request::Browser`: what an
     /// agent here asks of a page it shows, and which pages others show.
     Browser { words: Vec<String>, payload: Vec<u8> },
@@ -1003,8 +1005,8 @@ impl Reply {
             Reply::Text { text } => w.tag(18).str(text),
             Reply::ProjectSnapshot(snapshot) => { snapshot.write(w.tag(25)); &mut w }
             Reply::Moved { at, start } => w.tag(19).u64(at.0).u32(at.1).u64(*start),
-            Reply::Talk { session, folder, pid, status, kind, message, reports, agent } => {
-                w.tag(26).str(session).str(folder).u32(*pid as u32).str(status).str(kind).str(message).u64(*reports).str(agent)
+            Reply::Talk { session, folder, pid, status, kind, message, reports, agent, keys } => {
+                w.tag(26).str(session).str(folder).u32(*pid as u32).str(status).str(kind).str(message).u64(*reports).str(agent).u64(*keys)
             }
             Reply::Browser { words, payload } => w.tag(27).strs(words).bytes(payload),
         };
@@ -1089,7 +1091,7 @@ impl Reply {
             18 => Reply::Text { text: r.str()? },
             19 => Reply::Moved { at: (r.u64()?, r.u32()?), start: r.u64()? },
             // What a newer Core adds at its end is left unread.
-            26 => return Some(Reply::Talk { session: r.str()?, folder: r.str()?, pid: r.u32()? as i32, status: r.str()?, kind: r.str()?, message: r.str()?, reports: r.u64()?, agent: r.str().unwrap_or_else(|| "claude".into()) }),
+            26 => return Some(Reply::Talk { session: r.str()?, folder: r.str()?, pid: r.u32()? as i32, status: r.str()?, kind: r.str()?, message: r.str()?, reports: r.u64()?, agent: r.str().unwrap_or_else(|| "claude".into()), keys: r.u64().unwrap_or_default() }),
             27 => Reply::Browser { words: r.strs()?, payload: r.bytes()?.to_vec() },
             _ => return None,
         };
@@ -1607,11 +1609,13 @@ mod tests {
         for backwards in [true, false] {
             check(Request::CopyFind { id: 3, from, text: "word".into(), backwards });
         }
-        let talk = Reply::Talk { session: "8f0c".into(), folder: "/tmp/orbit".into(), pid: 4242, status: "blocked".into(), kind: "permission".into(), message: "approve Bash: ls".into(), reports: 7, agent: "codex".into() };
+        let talk = Reply::Talk { session: "8f0c".into(), folder: "/tmp/orbit".into(), pid: 4242, status: "blocked".into(), kind: "permission".into(), message: "approve Bash: ls".into(), reports: 7, agent: "codex".into(), keys: 3 };
         let bytes = talk.encode();
         assert_eq!(Reply::decode(&bytes[4..]), Some(talk));
-        // A Core of before knew Claude Code's alone, and named nobody.
-        assert!(matches!(Reply::decode(&bytes[4..bytes.len() - 4 - 5]), Some(Reply::Talk { agent, reports: 7, .. }) if agent == "claude"));
+        // A Core of before counted no keys; one before that knew Claude
+        // Code's alone, and named nobody.
+        assert!(matches!(Reply::decode(&bytes[4..bytes.len() - 8]), Some(Reply::Talk { agent, reports: 7, keys: 0, .. }) if agent == "codex"));
+        assert!(matches!(Reply::decode(&bytes[4..bytes.len() - 8 - 4 - 5]), Some(Reply::Talk { agent, reports: 7, keys: 0, .. }) if agent == "claude"));
         let reply = Reply::Moved { at: from, start: from.0 - 8 };
         assert_eq!(Reply::decode(&reply.encode()[4..]), Some(reply));
         let asks = Reply::Browser { words: vec!["asks".into(), "1".into(), "7".into(), "text".into(), "4".into()], payload: vec![0, 255] };

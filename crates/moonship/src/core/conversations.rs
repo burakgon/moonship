@@ -65,6 +65,7 @@ impl Core {
             message: latest.id.clone(),
             reports: book.revision_of(id),
             agent: consult::HELPER.into(),
+            keys: 0,
         })
     }
 

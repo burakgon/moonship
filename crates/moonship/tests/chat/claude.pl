@@ -572,7 +572,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # asks for.
         IPC::Open2::open2($hears, $tells, 'perl', '-e', 'exit(system(@ARGV) >> 8)', $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
         $SIG{PIPE} = 'IGNORE';
-        $mod_says->({ can => ['show', 'compact', 'context'] });
+        $mod_says->({ can => ['show', 'compact', 'context', 'prompt'] });
         logged("mod in $modded");
     }
     my $does = sub {
@@ -585,6 +585,11 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 memoryFiles => [{ path => "$ENV{HOME}/CLAUDE.md", type => 'Project', tokens => 40 }], totalTokens => 4000, rawMaxTokens => 200000, model => $models[$model][2], isAutoCompactEnabled => JSON::PP::true, autoCompactThreshold => 167000,
             } if $asked->{whole};
             return $answers->(ok => $told);
+        }
+        if ($asked->{do} eq 'prompt') {
+            my $there = $typed; utf8::decode($there);
+            if (defined $asked->{takes} && $asked->{takes} eq $there =~ s/\s+$//r) { logged('mod empties'); ($typed, $there) = ('', ''); $draw->() }
+            return $answers->(ok => { text => $there });
         }
         if (delete $told_to{mute}) { close $_ for $tells, $hears; ($tells, $hears) = (); return }
         return $answers->(error => 'session.load: refused by a hook') if $told_to{forbidden};
@@ -854,6 +859,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
             }
             $say->('another'); next;
         }
+        # What it proposes to say next, once its answer is there.
+        if ($line =~ /^proposes (.+)$/) { my $words = $1; $say->('proposed'); utf8::decode($words); $mod_says->({ proposes => $words }); next }
         # Works, or rests again, and tells nobody, as one of before it told
         # its Status.
         if ($line =~ /^(works|rests) untold$/) { $working = $1 eq 'works'; $draw->(); $say->($line); next }

@@ -1270,7 +1270,7 @@ mod line {
     use std::time::{Duration, Instant};
 
     fn told() -> Told {
-        Told { agent: "pi".into(), pid: 4242, session: String::new(), folder: "/nowhere".into(), status: "blocked".into(), kind: "auth".into(), message: String::new(), reports: 1 }
+        Told { agent: "pi".into(), pid: 4242, session: String::new(), folder: "/nowhere".into(), status: "blocked".into(), kind: "auth".into(), message: String::new(), reports: 1, keys: 0 }
     }
 
     /// A follower whose Core tells `told`, begun at `start`.
@@ -1282,7 +1282,7 @@ mod line {
                 let reply = match Request::decode(&frame) {
                     Some(Request::Talk { .. }) => {
                         let t = tells.clone();
-                        Reply::Talk { session: t.session, folder: t.folder, pid: t.pid, status: t.status, kind: t.kind, message: t.message, reports: t.reports, agent: t.agent }
+                        Reply::Talk { session: t.session, folder: t.folder, pid: t.pid, status: t.status, kind: t.kind, message: t.message, reports: t.reports, agent: t.agent, keys: t.keys }
                     }
                     _ => Reply::Failed { reason: "Not in this test.".into() },
                 };

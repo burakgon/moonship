@@ -1171,7 +1171,7 @@ impl Core {
         if speaking(terminal.screen.records()).is_some_and(rests) {
             status = status_word(vt::Status::Done).into();
         }
-        Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version(), agent: whose.into() }
+        Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version(), agent: whose.into(), keys: terminal.rest.typed }
     }
 
     /// Asks to hear when process `pid` ends; false if it has ended.

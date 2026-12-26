@@ -38,6 +38,7 @@ enum Of {
     Held,
     Lost,
     Changing,
+    Unsent,
     Undo,
     Warning,
 }
@@ -52,6 +53,7 @@ impl Of {
             Of::Held => "held",
             Of::Lost => "lost",
             Of::Changing => "changing",
+            Of::Unsent => "unsent",
             Of::Undo => "undo",
             Of::Warning => "warning",
         }
@@ -129,6 +131,9 @@ impl Talk {
         }
         if self.changing_words().is_some() {
             of.push(Of::Changing);
+        }
+        if self.unsent_line().is_some() {
+            of.push(Of::Unsent);
         }
         if self.undo_words().is_some() {
             of.push(Of::Undo);
@@ -275,6 +280,15 @@ impl Talk {
                     let words = self.changing_words().unwrap_or_default().to_owned();
                     let n = Notice { tone: Tone::Plain, icon: Some(Icon::Clock), words: &words, buttons: &[], boxed: true };
                     page::notice(p, &page::notice_at(r, &n, scale), &n, Lit::default(), t, &mut page::quiet);
+                    said.push((of, r, words));
+                }
+                Of::Unsent => {
+                    let (words, button) = self.unsent_line().unwrap_or_default();
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Prompt), words: &words, buttons: &[button], boxed: true };
+                    let laid = page::notice_at(r, &n, scale);
+                    let lit = Lit::hover((self.dock_hover == Some(Press::Unsent)).then_some(Part::NoticeButton(0)));
+                    page::notice(p, &laid, &n, lit, t, &mut page::quiet);
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Unsent, b)));
                     said.push((of, r, words));
                 }
                 Of::Undo => {

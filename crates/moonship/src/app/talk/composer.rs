@@ -847,6 +847,9 @@ pub enum Press {
     /// The button beside why something could not be done: Show Terminal, or
     /// Set Up….
     Offer,
+    /// The button beside what stands unsent in the Terminal: Move Here, or
+    /// Show Terminal.
+    Unsent,
     /// The button beside what is said of the computer while it does not
     /// answer: Connect, or Start Again.
     Reach,

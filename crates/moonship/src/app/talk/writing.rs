@@ -48,6 +48,7 @@ const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
 const ESCAPE: u16 = 0x35;
 const TAB: u16 = 0x30;
+const RIGHT: u16 = 0x7c;
 const UP: u16 = 0x7e;
 const DOWN: u16 = 0x7d;
 
@@ -313,6 +314,7 @@ impl Talk {
             () if self.can("shell") => "Ask anything · @ files · / commands · ! run a line",
             () => "Ask anything · @ files · / commands",
         };
+        let proposed = self.proposed().map(|words| format!("{}  ⇥", words.split_whitespace().collect::<Vec<_>>().join(" ")));
         let placeholder = if own {
             self.own_hint()
         } else if approval && self.refusable() && !self.a_message() {
@@ -320,7 +322,7 @@ impl Talk {
         } else if self.composer.editing.is_some() {
             "Edit what waits"
         } else {
-            asks
+            proposed.as_deref().unwrap_or(asks)
         };
         let state = self.conv.state.clone();
         // Pictures about to be sent are themselves, 44 points square.
@@ -494,6 +496,7 @@ impl Talk {
                 Press::Undo => "undo".to_owned(),
                 Press::Go => "go".to_owned(),
                 Press::Offer => "offer".to_owned(),
+                Press::Unsent => "unsent".to_owned(),
                 Press::Reach => "reach".to_owned(),
                 Press::Approve => "approve".to_owned(),
                 Press::Room => "room".to_owned(),
@@ -1404,6 +1407,7 @@ impl Talk {
                     return true;
                 }
                 TAB if shift && !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.next_access() => return true,
+                TAB | RIGHT if !shift && !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.takes_proposed() => return true,
                 UP | DOWN if option && !primary && !shift && self.moves_what_waits(key.code == UP) => {
                     let count = self.queued().len();
                     if let Some(editing) = &mut self.composer.editing {
@@ -2195,6 +2199,7 @@ impl Talk {
                 self.ask(J::obj().with("do", "go"));
             }
             Press::Offer => self.take_offer(),
+            Press::Unsent => self.move_here(),
             Press::Reach => self.wants.push(Want::Reach),
             Press::Approve => self.wants.push(Want::Approve(self.terminal)),
         }

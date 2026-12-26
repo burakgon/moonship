@@ -1943,8 +1943,9 @@ impl Talk {
         self.tell_going(&mut state, &mut can);
         state.set("can", J::Arr(can));
         // Of a conversation that goes on in its Terminal: why its program
-        // cannot go back here, and what it is asked to show now.
-        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going"] {
+        // cannot go back here, what it is asked to show now, and what stands
+        // in its own prompt.
+        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes"] {
             if let Some(value) = self.told.get(key) {
                 state.set(key, value.clone());
             }
@@ -2187,7 +2188,7 @@ impl Talk {
                 "answer" => self.answer(who, &key, request, driver),
                 // Through the agent's own program in its Terminal: answered
                 // once that has it.
-                "option" | "compact" if driver.takes_a_moment(what) => {
+                "option" | "compact" | "take" if driver.takes_a_moment(what) => {
                     if self.later.waits(&key) {
                         return String::new();
                     }

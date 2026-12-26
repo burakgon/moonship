@@ -743,7 +743,7 @@ mod tests {
     }
 
     fn told(pid: i32, status: &str, message: &str) -> Told {
-        Told { agent: "claude".into(), pid, session: SESSION.into(), folder: "/nowhere".into(), status: status.into(), kind: String::new(), message: message.into(), reports: 1 }
+        Told { agent: "claude".into(), pid, session: SESSION.into(), folder: "/nowhere".into(), status: status.into(), kind: String::new(), message: message.into(), reports: 1, keys: 0 }
     }
 
     /// What the test has the Core tell of Terminal 7, and what the Terminal
@@ -827,7 +827,7 @@ mod tests {
                 let told = core.lock().unwrap().clone();
                 let reply = match Request::decode(&frame) {
                     Some(Request::Talk { .. }) if !told.agent.is_empty() => {
-                        Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent }
+                        Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent, keys: told.keys }
                     }
                     _ => Reply::Failed { reason: CLOSED.into() },
                 };
