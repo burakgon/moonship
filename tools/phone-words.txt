@@ -56,7 +56,6 @@ file link.rs
 file main.rs
 file mcp.rs
 file mcp/
-file mcp_list/client
 file mcp_list/command.rs
 file mcp_list/elsewhere.rs
 file mcp_list/everywhere.rs
@@ -600,35 +599,15 @@ Reads; asks you before it edits a file or runs a command, and the run waits for 
 Edits files in its folder without asking; asks you before it runs a command.
 Its own reviewer allows what is routine; asks you about the rest.
 Edits any file and runs any command without asking.
-This Moonship does not know that of MCP servers.
-There is no home folder to keep your MCP servers in.
-%s is no agent on this computer.
 %s has no %s.
 There is no “%s” there any more.
 %s %s out of your list, but still in %s: %s.
 A server is a command or an address, not both.
 That has several servers, each with a name of its own.
 %s of %s has no value yet: give it one.
-A command begins with its program.
-That command is too long.
 A server has up to %s %s.
-%s is there twice.
-The value of %s has a character no variable can hold.
-%s is no header’s name: one is letters, digits and dashes, as Authorization.
-A name has letters, digits, - and _ only.
-A name has up to %s letters.
-That name is Moonship's own.
-There is a “%s” in your list already.
-There is no “%s” in your list.
 Cannot be added: %s.
-%s was changed elsewhere.
-This is how it is now.
-An address is one word, as https://mcp.linear.app/mcp.
-An address is taken as it is, so it holds no variable: a key goes into a header.
-An address begins with https://, or with http://, and names a host.
-Another change of your MCP servers did not end.
-That would make your list of MCP servers larger than the 4 MB Moonship keeps.
-Moonship could not save your MCP servers.
+Method not found
 Add this folder as a project first.
 This is the project’s own repository.
 %s is in this project already.
