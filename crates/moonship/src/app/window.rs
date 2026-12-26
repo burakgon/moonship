@@ -1664,6 +1664,7 @@ impl Handler for Viewer {
             view.request_frame();
         }
         self.talks.return_waits = self.settings.return_waits;
+        self.talks.in_front = self.in_front(view);
         self.take_page_quote(view);
         self.take_rows_quote(view);
         if let Some(bar) = &mut self.bar {

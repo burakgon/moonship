@@ -1,5 +1,6 @@
-//! How a chat is read: what a press opens stays under the pointer.
-use super::talking::{open, play};
+//! How a chat is read: what a press opens stays under the pointer, and a line
+//! stands over what was said while nobody looked.
+use super::talking::{approval, open, play, press};
 use super::*;
 
 /// A conversation of twelve short turns, and one of thirty steps at its end.
@@ -36,4 +37,29 @@ fn what_a_press_opens_at_the_end_of_a_chat_stays_under_the_pointer() {
     see(&mut app, "\ntalk-fold t99 ");
     let scene = app.scene();
     assert!((rect_of(&scene, "talk-fold t99 ")[1] - at).abs() <= 2 && scene.contains("follow true"), "from {at}: {scene}");
+}
+
+#[test]
+fn what_was_said_while_another_program_was_in_front_stands_under_a_line() {
+    let host = Client::new();
+    let id = play(&host, &approval(0));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 ");
+    app.ask("focus out");
+    host.ok(&["chat", "answer", &id, "i3", "allow"]);
+    see(&mut app, " Ran it.");
+    assert!(!app.scene().contains("\ntalk-new "));
+    app.ask("focus in");
+    see(&mut app, "\ntalk-new new ");
+    let scene = app.scene();
+    let [said, line, text] = ["talk-said i1 ", "talk-new new ", "talk-text i4 "].map(|row| rect_of(&scene, row)[1]);
+    assert!(said < line && line < text, "{scene}");
+    // It stays as they look away and back, and goes as they write.
+    app.ask("focus out");
+    app.ask("focus in");
+    assert!(app.scene().contains("\ntalk-new new "));
+    app.ask("commit Thanks");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| !app.scene().contains("\ntalk-new "));
 }

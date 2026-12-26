@@ -17,6 +17,7 @@ mod feed;
 mod find;
 mod forms;
 mod going_on;
+mod left_off;
 pub(crate) mod pictures;
 mod line;
 pub(crate) mod looking;
@@ -160,6 +161,8 @@ pub(crate) struct Talks {
     /// Return makes a message wait its turn while the agent works, as the
     /// settings say.
     pub return_waits: bool,
+    /// The window is the one in front: what its chats show is seen.
+    pub in_front: bool,
     /// What other parts put in the fields of chats not yet made, by their
     /// Terminal (0.29).
     fills: Vec<(Connection, u32, Fill)>,
@@ -425,6 +428,11 @@ impl Talks {
                     redraw = true;
                 }
             }
+        }
+        // Its Terminal in sight in its place shows what is said there, too.
+        for talk in talks.iter_mut() {
+            let in_sight = talk.route.same(route) && bar.panes().iter().any(|pane| pane.id == talk.terminal);
+            redraw |= talk.looked_at(self.in_front && in_sight);
         }
         if !wake {
             // What a person had open there may be closed now.

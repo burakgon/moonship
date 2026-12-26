@@ -240,6 +240,7 @@ pub struct Talk {
     pub(super) top: f64,
     pub(super) follow: bool,
     pub(super) place: super::place::Place,
+    pub(super) left_off: super::left_off::LeftOff,
     /// The card of its find, over the feed's top right, in pixels of the
     /// window: the first rows can be scrolled out from under it.
     pub(super) find_card: Option<Rect>,
@@ -536,6 +537,7 @@ impl Talk {
             find_card: None,
             follow: true,
             place: Default::default(),
+            left_off: Default::default(),
             asked: vec![],
             page: None,
             missing: Default::default(),
@@ -592,6 +594,7 @@ impl Talk {
     /// Opens the line again after it was let go.
     pub fn wake(&mut self, view: View) {
         if self.line.is_none() {
+            self.left_off.waits();
             let line = Line::open(view, &self.route, self.terminal, self.followed);
             line.hold(&self.conv.epoch, self.conv.n);
             self.line = Some(line);
@@ -715,6 +718,9 @@ impl Talk {
     }
 
     pub(super) fn say(&mut self, key: String, request: J) {
+        if matches!(request.str("do"), Some("send" | "answer" | "shell")) {
+            self.has_read();
+        }
         if let Some(line) = &self.line {
             line.say(&request);
         }
@@ -757,6 +763,7 @@ impl Talk {
                 }
                 Heard::Lost(why) => {
                     self.lost = Some(why);
+                    self.left_off.waits();
                     self.lost_planning();
                     redraw = true;
                 }
@@ -793,6 +800,9 @@ impl Talk {
                             self.composer.synced_before = had.or(self.composer.synced_before.take());
                         }
                         let c = self.conv.apply(&value);
+                        if value.flag("ready") {
+                            self.left_off.ready();
+                        }
                         // At work again as it was asked to give way.
                         if value.flag("ready") && !self.holds_nothing() {
                             self.stays = false;
@@ -840,7 +850,7 @@ impl Talk {
         if changed.any() {
             self.reading.heard(&self.conv, self.follow, changed.epoch);
         }
-        redraw || changed.any()
+        self.came_back() || redraw || changed.any()
     }
 
     /// The rows, built anew when the items, what is opened, the column, the
@@ -857,7 +867,8 @@ impl Talk {
             self.keep_whole();
             // Pictures of this computer's chats can be read to be shown.
             self.cache.thumbs = !self.route.remote();
-            let built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
+            let mut built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
+            self.mark_new(&mut built, width);
             self.reading.marks = super::reading::marks(&self.conv, &built);
             if let Some((was, mut before)) = self.built.replace((key, built)) {
                 self.keep_place(&mut before, (was.2, was.3) == (key.2, key.3));
@@ -1804,6 +1815,7 @@ impl Talk {
                 Body::Foot { .. } => "foot",
                 Body::Other { .. } => "other",
                 Body::Divider { .. } => "divider",
+                Body::New => "new",
                 Body::Files { .. } => "files",
             };
             let words = feed::words(row).replace('\n', "⏎");
@@ -2652,6 +2664,15 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Other { title } => {
             p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);
+        }
+        // A rule over the whole column, its word in the middle.
+        Body::New => {
+            let wide = px(Style::Note.wide(feed::NEW) + 20.);
+            let side = (w - wide).max(0) / 2;
+            for x in [x, x + side + wide] {
+                p.fill(Rect { x, y: y + h / 2, width: side, height: px(1.).max(1) }, 0., tint(t.accent(), 0x73));
+            }
+            p.text(Rect { x: x + side, y, width: wide, height: h }, feed::NEW, Style::Note, Align::Center, t.accent());
         }
         // Centred: the ring (turning while under way), the words and the
         // sizes, and a short rule on each side that fades toward them.

@@ -69,6 +69,8 @@ pub enum Body {
     /// one: its words between two short rules, and the sizes it went
     /// between; turning while it is under way.
     Divider { label: String, sizes: String, running: bool },
+    /// Over what was said while nobody looked (`left_off`).
+    New,
     /// What was sent with a message, a chip for each file and a tile for
     /// each picture, or the pictures of steps, where each is from the row's
     /// left and top.
@@ -406,6 +408,9 @@ fn shown_pictures(text: &str, folder: &str) -> Vec<String> {
 
 /// How tall a break in the conversation is, in points.
 pub const DIVIDER: f64 = 36.;
+
+/// What stands over what was said while nobody looked.
+pub const NEW: &str = "New";
 
 /// How high a button under a finished turn is, and the room between two.
 pub const LINE: f64 = 30.;
@@ -1871,6 +1876,7 @@ pub fn words(row: &Row) -> String {
         Body::Plan { text, .. } | Body::Other { title: text } => text.clone(),
         Body::Divider { label, sizes, .. } if !sizes.is_empty() => format!("{label} · {sizes}"),
         Body::Divider { label, .. } => label.clone(),
+        Body::New => NEW.to_owned(),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
         Body::Summary { files, place, add, del } => std::iter::once(of_files(*files) + place).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
