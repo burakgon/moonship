@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.ContextCompat
 import com.bgnresearch.moonship.bridge.FarPlace
 import com.bgnresearch.moonship.bridge.LinkException
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The sign-ins that a person goes through in this phone's own browser for an agent on a computer. The service sends that browser back to a port of "this computer": for as
  * long as the sign-in is open, the port of this phone leads to the one of the computer, where the agent waits. */
@@ -31,7 +33,9 @@ internal class SignInLeads(private val app: MoonshipApp, private val scope: Coro
     }
 
     private val leads = mutableListOf<Lead>()
-    /** Whether there is one. */
+    /** How many are over, while the person is still in the browser. */
+    private var staying = 0
+    /** Whether there is one, or was until the person is back. */
     val open = MutableStateFlow(false)
 
     /** Leads [place] of this phone to that of [host]. False where another app has the port. */
@@ -72,13 +76,21 @@ internal class SignInLeads(private val app: MoonshipApp, private val scope: Coro
     private fun end(lead: Lead) {
         if (!leads.remove(lead)) return
         lead.door.close()
-        if (leads.none { it.host === lead.host }) lead.host.awaited = false
-        open.value = leads.isNotEmpty()
+        staying++
+        scope.launch {
+            // The browser has a last page to read. Where the computer has no Moonship the agent that waited ends with this connection, which Android takes from an app out of sight.
+            withTimeoutOrNull(BACK) { snapshotFlow { lead.host.background }.first { !it } }
+            staying--
+            if (leads.none { it.host === lead.host }) lead.host.awaited = false
+            open.value = staying > 0 || leads.isNotEmpty()
+        }
     }
 
     private companion object {
         /** How long nothing moves once the browser has come back before the port is let go: its last page may ask for a picture still. */
         const val USED = 10_000L
+        /** As long as Android lets [SignInService] go on. */
+        const val BACK = 180_000L
         fun until() = SystemClock.elapsedRealtime() + 600_000
     }
 }
