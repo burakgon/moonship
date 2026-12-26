@@ -28,6 +28,8 @@ fn what_a_press_opens_at_the_end_of_a_chat_stays_under_the_pointer() {
     let at = rect_of(&app.scene(), "talk-fold t99 ")[1];
     app.click("talk-fold t99");
     see(&mut app, "\ntalk-fold-open t99 ");
+    // Its steps come a moment after it.
+    see(&mut app, "\ntalk-step s0 ");
     let scene = app.scene();
     assert!((rect_of(&scene, "talk-fold-open t99 ")[1] - at).abs() <= 2, "from {at}: {scene}");
     assert!(scene.contains("follow false") && scene.contains("\ntalk-jump "), "{scene}");
