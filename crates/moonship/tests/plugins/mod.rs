@@ -66,6 +66,8 @@ fn a_plugin_a_person_added_gives_its_skill_to_the_agents_and_runs_its_commands_i
     let skill = std::fs::read_link(ms.dir.join("home/.claude/skills/sweeper")).unwrap();
     assert!(skill.ends_with("plugins/sweeper/skills/sweeper"), "{}", skill.display());
     assert!(std::fs::read_link(ms.dir.join("home/.agents/skills/sweeper")).is_ok());
+    let list = ms.ok(&["projects", "list"]);
+    assert!(list.contains(r#""plugins":[{"id":"sweeper","name":"Sweeper","on":true"#), "{list}");
 
     let opened = ms.ok(&["plugin", "run", "sweeper", "detect"]);
     let id = opened.trim();

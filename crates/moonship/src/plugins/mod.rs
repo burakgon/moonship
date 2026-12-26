@@ -44,6 +44,15 @@ pub const USAGE: &str = "usage: moonship plugin list [--json]       the plugins 
 Only a person adds, updates or turns a plugin on, outside Moonship's Terminals.";
 
 pub fn command(args: &[&str]) -> Result<(), String> {
+    let done = asked(args);
+    let changes = matches!(args, ["add" | "update" | "on" | "off" | "remove", ..] | ["data", "set", ..]);
+    if done.is_ok() && changes {
+        told_the_core();
+    }
+    done
+}
+
+fn asked(args: &[&str]) -> Result<(), String> {
     match args {
         [] | ["help" | "--help" | "-h"] => {
             println!("{USAGE}");
@@ -142,22 +151,53 @@ fn list(as_json: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn commands_json(manifest: &manifest::Manifest) -> String {
+    let commands: Vec<String> = manifest.commands.iter().map(|command| {
+        let kind = match command.run {
+            Run::Skill { .. } => "agent",
+            Run::Script { .. } => "script",
+        };
+        let input = command.input.as_deref().map_or("null".to_owned(), quoted);
+        format!(r#"{{"id":{},"name":{},"kind":"{kind}","input":{input}}}"#, quoted(&command.id), quoted(&command.name))
+    }).collect();
+    format!("[{}]", commands.join(","))
+}
+
+/// The Plugins of this computer as the list of projects tells them to
+/// windows and phones (ADR-0081): never what their commands keep, and no
+/// file of theirs summed, as every window asks for that list at every
+/// change.
+pub fn listed() -> String {
+    Plugins::here().map_or_else(|_| "[]".to_owned(), |plugins| listed_of(&plugins))
+}
+
+fn listed_of(plugins: &Plugins) -> String {
+    let items: Vec<String> = plugins.list().into_iter().map(|(manifest, kept)| {
+        let panel = manifest.panel.as_ref().map_or("null".to_owned(), |panel| format!(r#"{{"name":{},"data":{}}}"#, quoted(&panel.name), quoted(&panel.data)));
+        format!(r#"{{"id":{},"name":{},"on":{},"icon":null,"panel":{panel},"commands":{}}}"#, quoted(&manifest.id), quoted(&manifest.name), kept.on, commands_json(&manifest))
+    }).collect();
+    format!("[{}]", items.join(","))
+}
+
+/// Tells the Core that Plugins changed, so that it tells its windows and
+/// phones; where no Core runs here, they see it when one does.
+fn told_the_core() {
+    use crate::{projects::Call, wire::Request};
+    if let Ok(Some(mut core)) = crate::cli::local_connection(false) {
+        let _ = core.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = core.set_write_timeout(Some(Duration::from_secs(5)));
+        let _ = crate::cli::exchange(&mut core, &Request::Projects(Call(vec!["list-changed".into()])));
+    }
+}
+
 /// Every plugin here as JSON, for agents and the tools.
 pub fn json() -> Result<String, String> {
     let plugins = Plugins::here()?;
     let items: Vec<String> = plugins.list().into_iter().map(|(manifest, kept)| {
-        let commands: Vec<String> = manifest.commands.iter().map(|command| {
-            let kind = match command.run {
-                Run::Skill { .. } => "agent",
-                Run::Script { .. } => "script",
-            };
-            let input = command.input.as_deref().map_or("null".to_owned(), quoted);
-            format!(r#"{{"id":{},"name":{},"kind":"{kind}","input":{input}}}"#, quoted(&command.id), quoted(&command.name))
-        }).collect();
         let skills: Vec<String> = manifest.skills.iter().map(|skill| quoted(manifest::Manifest::skill_name(skill))).collect();
         format!(
-            r#"{{"id":{},"name":{},"version":{},"description":{},"on":{},"skills":[{}],"commands":[{}]}}"#,
-            quoted(&manifest.id), quoted(&manifest.name), quoted(&manifest.version), quoted(&manifest.description), kept.on, skills.join(","), commands.join(",")
+            r#"{{"id":{},"name":{},"version":{},"description":{},"on":{},"skills":[{}],"commands":{}}}"#,
+            quoted(&manifest.id), quoted(&manifest.name), quoted(&manifest.version), quoted(&manifest.description), kept.on, skills.join(","), commands_json(&manifest)
         )
     }).collect();
     Ok(format!(r#"{{"plugins":[{}]}}"#, items.join(",")))
@@ -328,6 +368,30 @@ fn exec(id: &str, command: &str, input: &[&str]) -> Result<(), String> {
     };
     let error = process.args(input).exec();
     Err(format!("{} could not start: {error}", script.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use install::Homes;
+    use store::tests::Lab;
+
+    #[test]
+    fn the_list_of_projects_tells_each_plugin_its_commands_and_its_panel_and_nothing_it_keeps() {
+        let lab = Lab::new("listed");
+        let plugins = Plugins { folder: lab.at("state/plugins"), data: lab.at("state/plugin-data"), homes: Homes { claude: vec![lab.at(".claude")], shared: lab.at(".agents/skills") } };
+        assert_eq!(listed_of(&plugins), "[]");
+        lab.write("source/moonship-plugin.json", r#"{"api": 1, "moonship": ">=0.48", "id": "sweeper", "name": "Sweeper", "version": "1",
+            "skills": ["sweeper"], "panel": {"name": "Sweep", "data": "scorecard"},
+            "commands": [{"id": "sweep", "name": "Sweep", "skill": "sweeper", "words": "sweep"}, {"id": "check", "name": "Check", "skill": "sweeper", "input": "What"}]}"#);
+        lab.write("source/sweeper/SKILL.md", "---\nname: sweeper\n---\n");
+        plugins.add(&lab.at("source"), "/x", "", |_| true).unwrap();
+        data::set(&plugins.data, "sweeper", &data::Place::Computer, "scorecard", r#"{"rows":[]}"#).unwrap();
+        assert_eq!(
+            listed_of(&plugins),
+            r#"[{"id":"sweeper","name":"Sweeper","on":true,"icon":null,"panel":{"name":"Sweep","data":"scorecard"},"commands":[{"id":"sweep","name":"Sweep","kind":"agent","input":null},{"id":"check","name":"Check","kind":"agent","input":"What"}]}]"#
+        );
+    }
 }
 
 fn stdin() -> Result<String, String> {

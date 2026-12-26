@@ -9,7 +9,8 @@ pub const FILE: &str = "moonship-plugin.json";
 /// The api of plugins this Moonship knows.
 const API: &str = "1";
 
-const MEMBERS: [&str; 10] = ["api", "moonship", "id", "name", "version", "description", "agents", "icon", "skills", "commands"];
+const MEMBERS: [&str; 11] = ["api", "moonship", "id", "name", "version", "description", "agents", "icon", "skills", "panel", "commands"];
+const PANEL_MEMBERS: [&str; 2] = ["name", "data"];
 const COMMAND_MEMBERS: [&str; 6] = ["id", "name", "skill", "words", "input", "script"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,7 +25,16 @@ pub struct Manifest {
     /// The folders of its skills, each with a `SKILL.md`; a skill is called
     /// by its folder's name.
     pub skills: Vec<String>,
+    pub panel: Option<Panel>,
     pub commands: Vec<Command>,
+}
+
+/// A panel of rows beside a project, of the value `data` its commands keep
+/// there (ADR-0081).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Panel {
+    pub name: String,
+    pub data: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -96,6 +106,7 @@ fn read(text: &str, version: &str) -> Result<Manifest, String> {
         agents: agents(&value)?,
         icon,
         skills,
+        panel: panel(&value)?,
         commands,
     })
 }
@@ -136,6 +147,16 @@ fn optional(value: &Value, name: &str) -> Result<Option<String>, String> {
 
 fn string(value: &Value, name: &str) -> Result<String, String> {
     optional(value, name)?.filter(|text| !text.trim().is_empty()).ok_or_else(|| format!("it says no {name}."))
+}
+
+fn panel(value: &Value) -> Result<Option<Panel>, String> {
+    let Some(panel) = value.get("panel") else { return Ok(None) };
+    known(panel, &PANEL_MEMBERS)?;
+    let data = string(panel, "data")?;
+    if !valid_id(&data) {
+        return Err(format!("the panel's data {data} is no name of a value."));
+    }
+    Ok(Some(Panel { name: string(panel, "name")?, data }))
 }
 
 /// The agents a Plugin is for, each one Moonship gives skills to; none
@@ -231,6 +252,16 @@ mod tests {
         assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: command sweep names other, which is no skill of this plugin.");
         let text = SWEEP.replace(r#""words": "sweep""#, r#""words": "sweep", "script": "x.sh""#);
         assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: command sweep has a skill and a script; it runs one.");
+    }
+
+    #[test]
+    fn a_panel_names_the_value_it_shows() {
+        let text = SWEEP.replace(r#""commands":"#, r#""panel": {"name": "Post-Quantum", "data": "scorecard"}, "commands":"#);
+        assert_eq!(Manifest::parse(&text, "0.48.0").unwrap().panel, Some(Panel { name: "Post-Quantum".into(), data: "scorecard".into() }));
+        let text = SWEEP.replace(r#""commands":"#, r#""panel": {"name": "Post-Quantum", "data": "Score Card"}, "commands":"#);
+        assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: the panel's data Score Card is no name of a value.");
+        let text = SWEEP.replace(r#""commands":"#, r#""panel": {"name": "P", "data": "s", "html": "x"}, "commands":"#);
+        assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: html is not a member Moonship knows.");
     }
 
     #[test]
