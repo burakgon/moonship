@@ -1,15 +1,15 @@
 import SwiftUI
 
 /// What a field offers for the word being written, over it: commands with
-/// what each does, or files with the folder each is in. Rows of one line,
-/// four and a half in sight, the rest a scroll away.
+/// what each does, or files and folders with the folder each is in. Rows of
+/// one line, four and a half in sight, the rest a scroll away.
 struct FieldSuggestions: View {
     struct Row: Hashable {
         let name: String
         var about = ""
         /// A command of the computer alone: shown dimmed, and does nothing here.
         var away = false
-        /// It is a file, by the way to it.
+        /// It is a file, or a folder with a "/" at its end, by the way to it.
         var isFile = false
     }
 
@@ -19,12 +19,17 @@ struct FieldSuggestions: View {
         let words: String
         /// On its way.
         var reads = false
+
+        static var reading: Note { Note(words: String(localized: "Reading the files…"), reads: true) }
+        static var failed: Note { Note(words: String(localized: "The files could not be read.")) }
     }
 
     let rows: [Row]
     var note: Note?
     /// No taller than this, however much there is to show.
     var most = CGFloat.infinity
+    /// A keyboard's Esc: the word stays as it is.
+    let close: () -> Void
     let choose: (Row) -> Void
     @ScaledMetric(relativeTo: .subheadline) private var high: CGFloat = 40
 
@@ -40,6 +45,8 @@ struct FieldSuggestions: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
+        .background { Button("", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
+        .accessibilityAction(.escape, close)
     }
 
     /// In as many lines as its words take.
@@ -81,10 +88,9 @@ struct FieldSuggestions: View {
     }
 
     @ViewBuilder private func file(_ path: String) -> some View {
-        Image(systemName: "doc.text").font(.footnote).foregroundStyle(.secondary)
-        Text(verbatim: (path as NSString).lastPathComponent).font(.subheadline.monospaced())
-            .lineLimit(1).layoutPriority(1)
-        let folder = (path as NSString).deletingLastPathComponent
+        let (name, folder) = ChatFiles.parts(path)
+        Image(systemName: path.hasSuffix("/") ? "folder" : "doc.text").font(.footnote).foregroundStyle(.secondary)
+        Text(verbatim: name).font(.subheadline.monospaced()).lineLimit(1).layoutPriority(1)
         if !folder.isEmpty {
             // In which other repository it is stands at the beginning.
             Text(verbatim: folder).font(.subheadline).foregroundStyle(.secondary)

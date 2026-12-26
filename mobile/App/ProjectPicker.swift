@@ -86,7 +86,7 @@ private struct WorkingFile: View {
     }
 
     private func show(_ value: ProjectDraft) {
-        terminal.recentFiles.remember(value.file.path, in: value.file.key)
+        terminal.opens(value)
         value.go(to: target.line)
         draft = value
     }

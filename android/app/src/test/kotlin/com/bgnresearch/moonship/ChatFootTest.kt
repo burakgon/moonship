@@ -157,17 +157,38 @@ class ChatFootTest {
         assertNull(sought("@a", 0))
     }
 
-    @Test fun filesWhoseNamesBeginSoComeFirstThenThoseThatHoldItThenWhatLiesInSuchAFolder() {
+    @Test fun whatIsCalledSoComesFirstThenNamesThatBeginSoThenThoseThatHoldItThenWhatLiesInSuchAFolder() {
         val files = NamedFiles.of(listOf("app/Main.kt", "app/MainAction.kt", "docs/domain.md", "main/readme.md", "app/Row.kt"))
-        assertEquals(listOf("app/Main.kt", "app/MainAction.kt", "docs/domain.md", "main/readme.md"), files.mentioned("main"))
-        assertEquals(listOf("app/Row.kt", "app/Main.kt", "app/MainAction.kt"), files.mentioned("app/"))
-        assertEquals("the shortest way first", listOf("app/Row.kt", "app/Main.kt"), files.mentioned("", 2))
-        assertEquals(listOf("app/Main.kt"), files.mentioned("main", 1))
+        assertEquals(listOf("app/Main.kt", "main/", "app/MainAction.kt", "docs/domain.md", "main/readme.md"), files.mentioned("main"))
+        assertEquals(listOf("app/", "app/Row.kt", "app/Main.kt", "app/MainAction.kt"), files.mentioned("app/"))
+        assertEquals("the shortest way first", listOf("app/Row.kt", "app/Main.kt"), files.mentioned("", most = 2))
+        assertEquals(listOf("app/Main.kt"), files.mentioned("main", most = 1))
+        assertEquals("its letters in their order", listOf("app/MainAction.kt"), files.mentioned("mact"))
+        assertEquals(listOf("app/MainAction.kt"), files.mentioned("a/mact"))
+        assertEquals(listOf("app/Row.kt"), files.mentioned("app/row.kt"))
+        // What was used lately is first among those as near, and what is no more there is not offered.
+        assertEquals(listOf("app/MainAction.kt", "docs/domain.md", "app/Row.kt"), files.mentioned("", listOf("app/MainAction.kt", "gone.kt", "docs/domain.md", "app/MainAction.kt"), 3))
+        assertEquals("app/Main.kt", files.mentioned("main", listOf("app/MainAction.kt")).first())
+        assertEquals(12, NamedFiles.of((0 until 40).map { "src/part$it.kt" }).mentioned("part").size)
+        assertEquals(listOf("talk/" to "src/app", "Main.kt" to "app", "notes.md" to ""), listOf("src/app/talk/", "app/Main.kt", "notes.md").map(NamedFiles::parts))
         // Of two as near to what was typed the agent's own is first, however long its path; a nearer one of another repository stands before it.
         val several = NamedFiles.of(listOf("../api/ring.ml", "../api/a.c", "src/deep/below/ring.ml", "src/spring.txt", "src/spring.txt"))
         assertEquals(listOf("src/deep/below/ring.ml", "../api/ring.ml", "src/spring.txt"), several.mentioned("ring"))
-        assertEquals(listOf("src/spring.txt", "src/deep/below/ring.ml", "../api/a.c"), several.mentioned("", 3))
+        assertEquals(listOf("src/spring.txt", "src/deep/below/ring.ml", "src/", "src/deep/", "src/deep/below/", "../api/a.c", "../api/ring.ml", "../api/"), several.mentioned(""))
         assertTrue(files.mentioned("nothing").isEmpty())
+    }
+
+    @Test fun theFilesOpenedHereAreKnownFromTheFolderOfTheChat() {
+        val opened = OpenedFiles()
+        for (file in listOf("/work/web/a.ts", "/work/web/src/b.ts", "/work/api/c.rs", "/home/me/d.md", "/work/web/a.ts")) opened.opens(file)
+        assertEquals(listOf("a.ts", "../api/c.rs", "src/b.ts"), opened.from("/work/web/"))
+    }
+
+    @Test fun aWordWhoseListWasClosedStaysAsItIsUntilItsSignIsWrittenAnew() {
+        fun shut(words: String) = Shut(words.indexOf('@'), words)
+        assertEquals(4, shut("Use @media").moved("Use @media here")?.at)
+        assertEquals(11, shut("Use @media").moved("Please use @media")?.at)
+        for (now in listOf("Use media", "", "Use ")) assertNull(now, shut("Use @media").moved(now))
     }
 
     @Test fun aFileAndACommandAreFoundHoweverTheyAreWritten() {

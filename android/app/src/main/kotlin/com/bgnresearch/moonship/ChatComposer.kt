@@ -110,6 +110,8 @@ private fun FootRow(state: WorkspaceState, session: Session, content: @Composabl
 
 /** What can be done with the words in a chat's field: say them, or run what they name. */
 internal class ChatDoes(private val state: WorkspaceState, private val room: ChatRoom, private val says: Saying, private val card: CardKeys,
+    /** What is offered over the field for the word being written. */
+    private val offers: Suggestions? = null,
     private val opens: (FootPage) -> Unit) {
     private val writing = room.writing
 
@@ -171,7 +173,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
 
     /** What a keyboard's keys do in the field: Return says it, with Ctrl or ⌘ after the turn, with Shift it begins a line. In an empty field
      * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows. ↑ in an empty field brings back what was said
-     * last; Esc leaves a message that is being changed, and in an empty field stops the agent. */
+     * last; Esc closes the list over the field, leaves a message that is being changed, and in an empty field stops the agent. */
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val held = event.nativeKeyEvent.repeatCount > 0
@@ -189,6 +191,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
             }
             Key.Escape -> when {
                 held -> Unit
+                offers != null -> writing.shut = Shut(offers.sought.from, writing.draft)
                 writing.editing != null -> writing.leave()
                 writing.empty && says.working && says.stops -> room.stop()
                 else -> return false

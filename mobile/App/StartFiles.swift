@@ -68,8 +68,7 @@ struct StartNames: ViewModifier {
 
         /// What there is to say of them where none can be offered.
         var note: FieldSuggestions.Note? {
-            if reads { return .init(words: String(localized: "Reading the project’s files…"), reads: true) }
-            return files == nil ? .init(words: String(localized: "The project’s files could not be read.")) : nil
+            reads ? .reading : files == nil ? .failed : nil
         }
     }
 

@@ -388,7 +388,7 @@ private val LOW = 400.dp
 /** The files that the word at the caret may mean. The chosen one takes its place, as in a chat. */
 @Composable
 private fun StartNames(draft: StartDraft, named: Suggestions) =
-    SuggestionList(named, reading = R.string.new_work_reading_files, unread = R.string.new_work_no_files) { one ->
+    SuggestionList(named) { one ->
         val (words, caret) = inPlace(draft.words, named.sought, one.value)
         draft.write(words, caret)
     }

@@ -77,6 +77,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
      * and answer no other. */
     var card by mutableStateOf<String?>(null)
         private set
+    /** The "/" or "@" whose list was closed: it stays so while that stands there. */
+    var shut by mutableStateOf<Shut?>(null)
     /** Files chosen for the next message. */
     val files = mutableStateListOf<ChatFile>()
     /** Files that are being read for a message: it goes once they are here. */
@@ -222,6 +224,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     private fun changed(now: String, of: String?) {
         known = now
+        shut = shut?.moved(now)
         keep.draft = now
         if (card != of) {
             card = of

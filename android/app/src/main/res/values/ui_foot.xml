@@ -29,8 +29,8 @@
     <string name="foot_photo">Photo…</string>
     <string name="foot_camera">Camera…</string>
     <string name="foot_file">File…</string>
-    <string name="foot_reading_files">Reading the workspace’s files…</string>
-    <string name="foot_no_files">The workspace’s files could not be read.</string>
+    <string name="foot_reading_files">Reading the files…</string>
+    <string name="foot_no_files">The files could not be read.</string>
 
     <!-- Who answers, and what it may do unasked: in a menu, and in one word beside its mark. -->
     <string name="who_plan">Plan</string>

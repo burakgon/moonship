@@ -684,7 +684,7 @@ final class FilesModel {
         begin()
         if let line { draft.go(to: line) }
         opened[draft.id] = draft
-        terminal?.recentFiles.remember(draft.file.path, in: draft.file.key)
+        terminal?.opens(draft)
         show(.file(draft.id))
     }
 

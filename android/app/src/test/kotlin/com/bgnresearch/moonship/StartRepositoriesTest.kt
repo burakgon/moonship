@@ -291,9 +291,9 @@ class StartRepositoriesTest {
         val soon = ArrayList<List<String>>()
         val named = all.named(studio) { soon += it.toList() }
         assertEquals(listOf("src/draw.rs", "../server/src/draw.rs"), named.mentioned("draw"))
-        assertEquals(setOf("README.md", "src/draw.rs", "../server/src/draw.rs", "../server/src/page.rs", "../docs/next.md"), named.toSet())
+        assertEquals(setOf("README.md", "src/draw.rs", "../server/src/draw.rs", "../server/src/page.rs", "../docs/next.md"), named.filterNot { it.endsWith('/') }.toSet())
         // Its own are there before the others.
-        assertEquals(listOf(listOf("README.md", "src/draw.rs")), soon)
+        assertEquals(listOf(listOf("README.md", "src/draw.rs", "src/")), soon)
         assertTrue(asked.toString(), asked.containsAll(listOf(listOf("files", "1"), listOf("files", "2", key), listOf("files", "4", key))))
         // Without those of the folder its agent starts in there is nothing to say; a computer of before the question names none.
         assertThrows(LinkException::class.java) { runBlocking { listOf(StartFiles("3"), StartFiles("1", "../web")).named(studio) } }

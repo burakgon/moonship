@@ -1,6 +1,7 @@
 import Testing
 
 @testable import Moonship
+@testable import MoonshipBridge
 
 /// What a chat's field offers for the word being written: the files of its
 /// workspace after "@", its commands after "/".
@@ -27,11 +28,56 @@ import Testing
         }
     }
 
-    @Test func filesWhoseNamesBeginSoComeFirst() async {
-        let files = await ChatFiles.of(["a/string.c", "docs/Ring.md", "ring.ml", "ring/notes.md", "spring.txt"])
-        #expect(files.named("ring") == ["ring.ml", "docs/Ring.md", "a/string.c", "spring.txt", "ring/notes.md"])
-        #expect(files.named("ring/") == ["ring/notes.md"] && files.named("ring", most: 1) == ["ring.ml"])
-        #expect(files.named("", most: 2) == ["ring.ml", "a/string.c"] && files.named("box").isEmpty)
+    @Test func whatIsCalledSoComesFirstThenNamesThatBeginSoThenThoseThatHoldIt() async {
+        let files = await ChatFiles.of([
+            "a/string.c", "docs/Ring.md", "ring.ml", "ring/notes.md", "ringer.ml", "spring.txt",
+        ])
+        #expect(
+            files.named("ring") == [
+                "ring.ml", "docs/Ring.md", "ring/", "ringer.ml", "a/string.c", "spring.txt", "ring/notes.md",
+            ])
+        #expect(files.named("ring/") == ["ring/", "ring/notes.md"] && files.named("ring", most: 1) == ["ring.ml"])
+        #expect(files.named("", most: 2) == ["ring.ml", "ringer.ml"] && files.named("box").isEmpty)
+        // Its letters in their order, from three on; with a "/" those of the whole path.
+        #expect(files.named("rgr") == ["ringer.ml"] && files.named("rr").isEmpty)
+        #expect(files.named("r/nts") == ["ring/notes.md"] && files.named("docs/ring.md") == ["docs/Ring.md"])
+        // What was used lately is first among those as near, and what is there no more is not offered.
+        #expect(
+            files.named("", lately: ["spring.txt", "gone.ml", "ring/notes.md", "spring.txt"], most: 3)
+                == ["spring.txt", "ring/notes.md", "ring.ml"])
+        #expect(files.named("ring", lately: ["ringer.ml"]).first == "ring.ml")
+        #expect(await ChatFiles.of((0..<40).map { "src/part\($0).ml" }).named("part").count == 12)
+        let (folder, file) = (ChatFiles.parts("src/app/talk/"), ChatFiles.parts("a.md"))
+        #expect(folder.name == "talk/" && folder.folder == "src/app" && file.name == "a.md" && file.folder.isEmpty)
+    }
+
+    @Test func theFilesUsedLatelyAreThoseOpenedHereAndThoseTheConversationIsAbout() throws {
+        var opened = OpenedFiles()
+        for file in ["/work/web/a.ts", "/work/web/src/b.ts", "/work/api/c.rs", "/home/me/d.md", "/work/web/a.ts"] {
+            opened.opens(file)
+        }
+        #expect(opened.from("/work/web/") == ["a.ts", "../api/c.rs", "src/b.ts"])
+        let items = try [
+            ["id": "u", "kind": "user", "text": "See @src/a.rs, and @b.md (@c) or @"],
+            ["id": "s", "kind": "step", "verb": "run", "what": "ls"],
+            ["id": "r", "kind": "step", "verb": "read", "what": "src/main.rs"],
+            ["id": "e", "kind": "step", "verb": "edit", "what": "docs/x.md"],
+        ].map { try #require(ChatItem(json: $0)) }
+        #expect(ChatFeed.used(in: items) == ["docs/x.md", "src/main.rs", "b.md", "src/a.rs"])
+    }
+
+    @Test func aWordWhoseListWasClosedStaysAsItIsUntilItsSignIsWrittenAnew() {
+        let shut = ShutWord("Use @media")
+        #expect(shut.moved(to: "Use @media here")?.at == 4 && shut.moved(to: "Please use @media")?.at == 11)
+        for words in ["Use media", "", "Use "] { #expect(shut.moved(to: words) == nil) }
+        let draft = StartDraft()
+        draft.words = "Look at @ri"
+        #expect(draft.mention == "ri")
+        draft.shutMention()
+        draft.words += "ng"
+        #expect(draft.mention == nil)
+        draft.words += " and @ri"
+        #expect(draft.mention == "ri")
     }
 
     /// Of two as near to what was typed the agent's own is first, however
@@ -41,7 +87,11 @@ import Testing
             "../api/ring.ml", "../api/a.c", "src/deep/below/ring.ml", "src/spring.txt", "src/spring.txt",
         ])
         #expect(files.named("ring") == ["src/deep/below/ring.ml", "../api/ring.ml", "src/spring.txt"])
-        #expect(files.named("", most: 3) == ["src/spring.txt", "src/deep/below/ring.ml", "../api/a.c"])
+        #expect(
+            files.named("") == [
+                "src/spring.txt", "src/deep/below/ring.ml", "src/", "src/deep/", "src/deep/below/", "../api/a.c",
+                "../api/ring.ml", "../api/",
+            ])
     }
 
     /// A Mac may keep the syllables of a name in several pieces.
@@ -87,7 +137,7 @@ import Testing
         talk.computer.holdsFiles = true
         talk.feed.write("@")
         try await talk.until { talk.shows("suggest-note") }
-        #expect(talk.reads(String(localized: "Reading the workspace’s files…")))
+        #expect(talk.reads(String(localized: "Reading the files…")))
         talk.computer.tellFiles()
         try await talk.until { talk.shows("suggest-ring.ml") }
         #expect(!talk.shows("suggest-note"))
@@ -101,7 +151,7 @@ import Testing
         let talk = try await chat(nil)
         defer { talk.end() }
         talk.feed.write("@")
-        try await talk.until { talk.reads(String(localized: "The workspace’s files could not be read.")) }
+        try await talk.until { talk.reads(String(localized: "The files could not be read.")) }
         talk.feed.write("Look")
         try await talk.until { !talk.shows("suggest-note") }
         talk.computer.files = ["ring.ml"]
@@ -137,7 +187,7 @@ import Testing
         talk.helloAgain()
         try await talk.until { talk.computer.listings == 2 }
         // They leave the plane, which says what became of the others.
-        let none = String(localized: "The workspace’s files could not be read.")
+        let none = String(localized: "The files could not be read.")
         try await talk.until { !talk.shows("suggest-bench.ml") && talk.reads(none) }
         try await Task.sleep(for: .milliseconds(100))
         #expect(!talk.shows("suggest-bench.ml"))

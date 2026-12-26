@@ -61,6 +61,6 @@ internal fun startSuggestions(draft: StartDraft, now: StartNow, host: Computer):
     LaunchedEffect(named, link, asks) { if (asks && link != null && of != null) named.read(anew = true) { soon -> of.named(ProjectDirectory(host::request), soon) } }
     val here = sought ?: return null
     val files = named.value
-    val rows = remember(files, here.word) { files?.mentioned(here.word).orEmpty().map { Suggestion(it, it.substringBeforeLast('/', "")) } }
+    val rows = remember(files, here.word) { files?.mentioned(here.word).orEmpty().map(Suggestion::file) }
     return Suggestions(here, rows, reads = named.reads, failed = named.failed && files == null)
 }

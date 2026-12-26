@@ -27,8 +27,8 @@
     <string name="foot_photo">Fotoğraf…</string>
     <string name="foot_camera">Kamera…</string>
     <string name="foot_file">Dosya…</string>
-    <string name="foot_reading_files">Çalışma alanının dosyaları okunuyor…</string>
-    <string name="foot_no_files">Çalışma alanının dosyaları okunamadı.</string>
+    <string name="foot_reading_files">Dosyalar okunuyor…</string>
+    <string name="foot_no_files">Dosyalar okunamadı.</string>
 
     <string name="who_plan">Plan</string>
     <string name="who_auto">Otomatik</string>

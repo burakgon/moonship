@@ -538,8 +538,8 @@ extension NewWorkRules {
             window.isHidden = true
             window.rootViewController = nil
         }
-        let reads = String(localized: "Reading the project’s files…")
-        let none = String(localized: "The project’s files could not be read.")
+        let reads = String(localized: "Reading the files…")
+        let none = String(localized: "The files could not be read.")
         try await there.computer.until { naming.seen.count == 2 }
         #expect(naming.seen == [reads + " ", none + " "])
 

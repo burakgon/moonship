@@ -109,6 +109,8 @@ struct ChatComposer<Over: View>: View {
     @State private var goesOn = false
     /// The four arrow keys, opened from the pad.
     @State private var arrows = false
+    /// The word whose list was closed.
+    @State private var shut: ShutWord?
 
     init(
         host: Computer, terminal: Terminal, feed: ChatFeed, focused: FocusState<Bool>.Binding,
@@ -135,11 +137,13 @@ struct ChatComposer<Over: View>: View {
 
     private var access: ChatAccess? { ChatAccess(feed.state) }
 
-    /// The word being written, when it is a "/" command or an "@" file.
+    /// The word being written, when it is a "/" command or an "@" file whose list was not
+    /// closed.
     private var asking: (mark: Character, query: String)? {
         let word = text.lastWord
         guard let first = word.first, first == "/" || first == "@" else { return nil }
         if first == "/" && text != word { return nil }
+        if let shut, shut.at == text.count - word.count { return nil }
         return (first, String(word.dropFirst()))
     }
 
@@ -158,18 +162,14 @@ struct ChatComposer<Over: View>: View {
                 .init(name: $0.name, about: $0.about, away: $0.run == .computerOnly)
             }
         }
-        return (feed.paths?.named(asking.query) ?? []).map { .init(name: $0, isFile: true) }
+        return feed.files(named: asking.query, opened: host.opened).map { .init(name: $0, isFile: true) }
     }
 
     /// What there is to say of the files where none can be offered: they are on
     /// their way, or did not come.
     private var filesNote: FieldSuggestions.Note? {
         guard asking?.mark == "@" else { return nil }
-        if feed.pathsReader != nil {
-            return .init(words: String(localized: "Reading the workspace’s files…"), reads: true)
-        }
-        return feed.pathsFailed && feed.paths == nil
-            ? .init(words: String(localized: "The workspace’s files could not be read.")) : nil
+        return feed.pathsReader != nil ? .reading : feed.pathsFailed && feed.paths == nil ? .failed : nil
     }
 
     /// What the plane shows now, the highest claim first.
@@ -195,7 +195,8 @@ struct ChatComposer<Over: View>: View {
         VStack(spacing: Measure.gap) {
             switch shown {
             case .chat: plane
-            case .suggestions: FieldSuggestions(rows: suggestions, note: filesNote, choose: choose)
+            case .suggestions:
+                FieldSuggestions(rows: suggestions, note: filesNote, close: { shut = ShutWord(text) }, choose: choose)
             case .ways: ways.disabled(waits)
             case nil: EmptyView()
             }
@@ -205,6 +206,7 @@ struct ChatComposer<Over: View>: View {
         }
         .animation(.snappy(duration: 0.25), value: shown)
         .onChange(of: focused.wrappedValue) { _, active in if !active { arrows = false } }
+        .onChange(of: text) { shut = shut?.moved(to: $1) }
         .onAppear {
             #if DEBUG
                 // Pictures: -MoonshipTestDraft WORDS writes in the composer, the keyboard up.

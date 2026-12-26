@@ -67,15 +67,16 @@ final class StartDraft {
             guard words != oldValue else { return }
             let long = words.utf8.count > StartOrder.longest
             if long != self.long { self.long = long }
-            let word = words.lastWord
-            let mention = word.hasPrefix("@") ? String(word.dropFirst()) : nil
-            if mention != self.mention { self.mention = mention }
+            shut = shut?.moved(to: words)
+            named()
             wrote()
             changed()
         }
     }
     /// What follows the "@" of the word being written: a file is being named.
     private(set) var mention: String?
+    /// The one whose list was closed.
+    @ObservationIgnored private var shut: ShutWord?
     /// Something is written, or is on its way.
     private(set) var begun = false
     /// They are more than an agent is started with.
@@ -564,6 +565,18 @@ final class StartDraft {
     private func wrote() {
         let begun = !empty
         if begun != self.begun { self.begun = begun }
+    }
+
+    private func named() {
+        let word = words.lastWord
+        let mention = word.hasPrefix("@") && shut?.at != words.count - word.count ? String(word.dropFirst()) : nil
+        if mention != self.mention { self.mention = mention }
+    }
+
+    /// The list for the file being named was closed: that word stays as it is.
+    func shutMention() {
+        shut = ShutWord(words)
+        named()
     }
 
     private func changed() {

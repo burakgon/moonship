@@ -263,6 +263,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** Where its agent works, and names files from: its Terminal's folder, where it does not tell. */
     fun folder(session: Session): String = hello?.folder?.ifEmpty { null } ?: session.facts.folder
 
+    /** Those a person is likely to name, the likeliest first: opened lately on this phone, and what the conversation is about. */
+    fun lately(session: Session) = host.projects.opened.from(folder(session)) + usedIn(items)
+
     /** They are read anew for each "@": the agent makes files meanwhile. */
     fun readPaths(session: Session) {
         val greeting = host.profile.greeting

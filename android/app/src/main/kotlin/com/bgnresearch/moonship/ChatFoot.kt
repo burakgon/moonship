@@ -162,7 +162,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         if (next.part == null) page = next else state.fleet.about(session, room, next.part)
     }
     val keys = remember(room) { CardKeys() }
-    val does = ChatDoes(state, room, saying, keys, opens)
+    val does = ChatDoes(state, room, saying, keys, found?.takeIf { over == Over.Suggestions }, opens)
     // A card that comes while nothing is written has the room of the keyboard. Words being written keep it, and the card waits under its title.
     LaunchedEffect(card?.key) { if (card is FootCard.Asks && typing && writing.empty) focuses.clearFocus() }
     Column(Modifier.fillMaxWidth()) {

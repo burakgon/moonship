@@ -142,7 +142,9 @@ struct StartPage: View {
         return VStack(alignment: .leading, spacing: 0) {
             if offers {
                 // In the room of what else stands over the field.
-                FieldSuggestions(rows: files, note: note, most: max(room - Measure.gap, Measure.line)) {
+                FieldSuggestions(
+                    rows: files, note: note, most: max(room - Measure.gap, Measure.line), close: { draft.shutMention() }
+                ) {
                     draft.write(draft.words.completed(with: "@" + $0.name), for: draft.id)
                 }
                 .padding(.bottom, Measure.gap)

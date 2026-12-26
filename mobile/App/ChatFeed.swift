@@ -100,6 +100,16 @@ final class ChatFeed {
     /// When the Terminal's program last had another conversation to show by
     /// a chat (`changesThere`).
     @ObservationIgnored var changed: ContinuousClock.Instant?
+    /// The files that `typed` may mean, those first that were opened lately on this device
+    /// and those the conversation is about.
+    func files(named typed: String, opened: OpenedFiles) -> [String] {
+        guard let paths else { return [] }
+        if let offered, offered.typed == typed, offered.of == paths.id { return offered.rows }
+        let rows = paths.named(typed, lately: opened.from(hello?.folder ?? "") + Self.used(in: items))
+        offered = (typed, paths.id, rows)
+        return rows
+    }
+
     /// Messages written here that the chat hasn't taken yet.
     var outbox: [ChatOutbox.Entry] { writing.outbox }
     /// The last of them on its way: the next goes after it.
@@ -140,6 +150,9 @@ final class ChatFeed {
     /// They were told: an agent may have none.
     @ObservationIgnored var commandsRead = false
     var paths: ChatFiles?
+    /// What "@" offers for a word: as it is while that stands there, whatever the agent
+    /// opens meanwhile.
+    @ObservationIgnored private var offered: (typed: String, of: UUID, rows: [String])?
     /// Who reads them now: each "@" has them read anew.
     var pathsReader: UUID?
     /// The last who did got no answer.

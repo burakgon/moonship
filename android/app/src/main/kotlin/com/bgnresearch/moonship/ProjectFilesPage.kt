@@ -289,6 +289,7 @@ internal class ProjectFilesPage(
         overflow = false
         problem = null
         editor = value
+        host.projects.opened.opens(value.whole)
         if (line != null) value.current.goto(line)
     }
 

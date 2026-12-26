@@ -129,6 +129,8 @@ final class Computer: Identifiable {
     @ObservationIgnored private(set) lazy var sleeping = SleepBook(self)
     @ObservationIgnored private(set) lazy var joins = Joins(self)
     let unsent = UnsentMessages()
+    /// The files of it that were opened on this device.
+    @ObservationIgnored var opened = OpenedFiles()
     /// What the column beside the work shows: one thing for every computer, as
     /// a person left it.
     var inspectorTool: InspectorTool {
@@ -1561,7 +1563,7 @@ final class Computer: Identifiable {
             for other in terminals.values { other.projectDrafts.removeAll { $0 === draft } }
             terminal.projectDrafts.insert(draft, at: 0)
         }
-        terminal.recentFiles.remember(draft.file.path, in: draft.file.key)
+        terminal.opens(draft)
         terminal.endKeyPresses()
         terminal.keyboard = false
         if terminal.isFinding { terminal.endFind() }

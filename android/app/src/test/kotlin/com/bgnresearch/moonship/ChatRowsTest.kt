@@ -501,4 +501,11 @@ class ChatRowsTest {
         assertEquals(listOf(true, false, false), listOf("m1", "m4", "m5").map { noted(all, of(it)) })
         assertNull(sender(of("m1-task")))
     }
+
+    /** For "@": what a message names, and what was read or edited, the newest first. */
+    @Test fun theFilesThatAConversationIsAbout() {
+        val items = items("""{"id":"u","kind":"user","at":1,"text":"See @src/a.rs, and @b.md (@c) or @","state":"sent"},{"id":"s","kind":"step","at":2,"verb":"run","title":"Ran","what":"ls"},
+            {"id":"r","kind":"step","at":3,"verb":"read","title":"Read","what":"src/main.rs"},{"id":"e","kind":"step","at":4,"verb":"edit","title":"Edited","what":"docs/x.md"}""".replace("\n", ""))
+        assertEquals(listOf("docs/x.md", "src/main.rs", "b.md", "src/a.rs"), usedIn(items))
+    }
 }

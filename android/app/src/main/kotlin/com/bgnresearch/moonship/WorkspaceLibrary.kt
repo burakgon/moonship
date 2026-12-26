@@ -45,6 +45,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
         private set
     private val inspectors = mutableMapOf<String, WorkspaceInspector>()
     fun inspector(folder: String) = inspectors.getOrPut(folder) { WorkspaceInspector(folder) }
+    val opened = OpenedFiles()
     var showProjects by mutableStateOf(true)
     var showContext by mutableStateOf<Boolean?>(null)
 
