@@ -403,7 +403,7 @@ final class ChangesBook {
                     stages = false
                     if writing == .amend {
                         wanted = [:]
-                        issue = String(localized: "Update Moonship on that computer to do this here.")
+                        issue = PullIssue.older
                     }
                 } else {
                     wanted = [:]
@@ -494,8 +494,7 @@ final class ChangesBook {
             case .failure(let refusal):
                 // Another try can go well; an older Moonship there never tells them.
                 olderMore = refusal.words != "Unknown Projects command."
-                issue =
-                    olderMore ? refusal.words : String(localized: "Update Moonship on that computer to do this here.")
+                issue = olderMore ? refusal.words : PullIssue.older
             }
         }
     }

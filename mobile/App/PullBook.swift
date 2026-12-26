@@ -455,9 +455,7 @@ final class PullBook {
             if reading != nil { outdated = true }
             return true
         case .failure(let refusal):
-            issue =
-                refusal.words == "Unknown Projects command."
-                ? String(localized: "Update Moonship on that computer to do this here.") : refusal.words
+            issue = refusal.words == "Unknown Projects command." ? PullIssue.older : refusal.words
             return false
         }
     }

@@ -590,17 +590,20 @@ private struct StartBeginning: View {
                 AgentTile(agent: now.agent.isEmpty ? nil : now.program, size: 52)
                 words
             }
-            words
+            VStack(spacing: 14) { words }
             Color.clear
         }
         .padding(.horizontal, Measure.edge * 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .opacity(now.known ? 1 : 0)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("new-workspace-beginning")
     }
 
-    private var words: some View {
+    @ViewBuilder private var words: some View {
+        said.accessibilityElement(children: .combine).accessibilityIdentifier("new-workspace-beginning")
+        if now.known, let computer = now.computer, computer.hasAgents, !now.tasks { UpdateWay(host: computer) }
+    }
+
+    private var said: some View {
         VStack(spacing: 4) {
             Text(verbatim: now.agent.isEmpty ? String(localized: "Terminal") : now.title)
                 .font(.title3.weight(.semibold)).lineLimit(2)
@@ -636,6 +639,8 @@ enum StartClaim: Equatable {
     case waits
     /// It could not tell them.
     case unread(String)
+    /// Its Moonship is too old for that: it has to be updated first.
+    case older(String)
     /// The last try did not start.
     case failed(String)
     /// It cannot go as it is written.
@@ -652,7 +657,7 @@ enum StartClaim: Equatable {
     /// It stands with a way on.
     var leadsOn: Bool {
         switch self {
-        case .net, .unread: true
+        case .net, .unread, .older: true
         default: false
         }
     }
@@ -665,11 +670,13 @@ extension StartNow {
         guard let computer, computer.online else { return .net }
         if draft.sent != nil { return .sent }
         if !known {
-            if let failure = computer.projects.failure { return .unread(failure) }
+            if let failure = computer.projects.failure {
+                return computer.projects.older ? .older(failure) : .unread(failure)
+            }
             return slow ? .waits : nil
         }
         if let problem = draft.problem { return .failed(problem) }
-        if let stays { return .stays(stays) }
+        if let stays { return outdated ? .older(stays) : .stays(stays) }
         if !draft.missing.isEmpty { return .missing(KeptFile.gone(draft.missing)) }
         if let profile, let plan = computer.plans[profile.id] {
             if plan.problem == .signedOut {
@@ -763,6 +770,13 @@ private struct StartPlane: View {
                 actionID: "new-workspace-read"
             ) {
                 if let computer = now.computer { computer.projects.retry(on: computer) }
+            }
+        case .older(let why):
+            NetLine(
+                .needsYou, text: Text(verbatim: ChatWords.sentences(why)), actionTitle: Text("Update…"),
+                actionID: "open-updates"
+            ) {
+                fleet.openUpdates(of: now.computer)
             }
         case .failed(let why):
             NetLine(.failed, text: Text(verbatim: ChatWords.sentences(why)))

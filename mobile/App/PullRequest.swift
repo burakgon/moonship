@@ -59,7 +59,7 @@ struct PullRequestPage: View {
             book.refresh()
             await book.settled()
         }
-        .modifier(PullIssue(book: book))
+        .modifier(PullIssue(book: book, host: host))
         .alert("Request Review", isPresented: $asking) {
             TextField("Their GitHub login", text: $book.reviewer).textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -554,13 +554,25 @@ private struct PullUnread: View {
 /// What a step was refused with.
 struct PullIssue: ViewModifier {
     @Bindable var book: PullBook
+    let host: Computer
+    @Environment(Fleet.self) private var fleet
+
+    /// That the computer does not know how: its Moonship is to be updated.
+    static var older: String { String(localized: "Update Moonship on that computer to do this here.") }
+
+    /// What such an alert offers: the way to update the computer, where that
+    /// is what it takes.
+    @ViewBuilder static func ways(_ issue: String?, update: @escaping () -> Void) -> some View {
+        if issue == older { Button("Update…", action: update) }
+        Button("OK", role: .cancel) {}
+    }
 
     func body(content: Content) -> some View {
         content.alert(
             "That did not work",
             isPresented: Binding(get: { book.issue != nil }, set: { if !$0 { book.issue = nil } })
         ) {
-            Button("OK", role: .cancel) {}
+            Self.ways(book.issue) { fleet.openUpdates(of: host) }
         } message: {
             Text(verbatim: ChatWords.sentences(book.issue ?? ""))
         }

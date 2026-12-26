@@ -1048,6 +1048,9 @@ private struct ChangesAsking: ViewModifier {
     /// The form stands over the page, or is on its way out.
     @Binding var form: Bool
     @PageStack private var stack
+    @Environment(Fleet.self) private var fleet
+
+    private var host: Computer? { fleet.computers.first { $0.id == output.computer } }
 
     func body(content: Content) -> some View {
         content
@@ -1081,7 +1084,7 @@ private struct ChangesAsking: ViewModifier {
                 "That did not work",
                 isPresented: Binding(get: { book.issue != nil }, set: { if !$0 { book.issue = nil } })
             ) {
-                Button("OK", role: .cancel) {}
+                PullIssue.ways(book.issue) { fleet.openUpdates(of: host) }
             } message: {
                 let words = ChatWords.sentences(book.issue ?? "")
                 Text(verbatim: book.name.map { RepositoryWords.of($0, words) } ?? words)

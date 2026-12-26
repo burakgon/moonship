@@ -33,7 +33,7 @@ struct PullFilesPage: View {
         .listStyle(.plain)
         .overlay {
             if book.more == nil, book.page != nil {
-                PullMoreWaiting("Update Moonship on that computer to see the files here.", book: book)
+                PullMoreWaiting("Update Moonship on that computer to see the files here.", host: host, book: book)
             } else if book.page == nil {
                 PullWaiting(host: host, book: book)
             } else if shown.isEmpty, !files.isEmpty, rest <= 0 {
@@ -52,7 +52,7 @@ struct PullFilesPage: View {
             book.refresh()
             await book.settled()
         }
-        .modifier(PullIssue(book: book))
+        .modifier(PullIssue(book: book, host: host))
         .onAppear {
             if book.more == nil { book.refresh() }
             book.needDiff()
@@ -134,7 +134,7 @@ struct PullFileView: View {
         .navigationTitle(Text(verbatim: ReviewSource.visible((path as NSString).lastPathComponent)))
         .barSubtitle(PatchWords.subtitle(path, diff, in: book.name), beside: 3)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(PullIssue(book: book))
+        .modifier(PullIssue(book: book, host: host))
         .task(id: reading) { await read(book) }
         // The branch moved on: its changes are read anew, and what is being
         // written goes with its line.
@@ -362,7 +362,7 @@ struct PullCommitsPage: View {
                     ContentUnavailableView("No commits", systemImage: "smallcircle.filled.circle")
                 }
             } else {
-                PullMoreWaiting("Update Moonship on that computer to see the commits here.", book: book)
+                PullMoreWaiting("Update Moonship on that computer to see the commits here.", host: host, book: book)
             }
         }
         .navigationTitle("Commits").navigationBarTitleDisplayMode(.inline)
@@ -473,7 +473,7 @@ struct PullCheckPage: View {
                     }
                 }
             }
-            .modifier(PullIssue(book: book))
+            .modifier(PullIssue(book: book, host: host))
             .task(id: reading) { await read(check?.job ?? "") }
             // Reached anew after it could not be read: it is read by itself.
             .onChange(of: host.canInteract && book.item != nil) { _, can in if can, failure != nil { reading += 1 } }
@@ -554,7 +554,7 @@ struct PullThreadPage: View {
                 }
             }
         }
-        .modifier(PullIssue(book: book))
+        .modifier(PullIssue(book: book, host: host))
         .task(id: book.diff?.tip) { await look(thread, book) }
         .onAppear { if book.page == nil { book.refresh() } }
         .followsPull(book, of: terminal, on: host)
@@ -650,16 +650,22 @@ struct PullThreadPage: View {
 private struct PullMoreWaiting: View {
     /// What to do about a Moonship there that does not tell them.
     let update: LocalizedStringKey
+    let host: Computer
     let book: PullBook
 
-    init(_ update: LocalizedStringKey, book: PullBook) {
+    init(_ update: LocalizedStringKey, host: Computer, book: PullBook) {
         self.update = update
+        self.host = host
         self.book = book
     }
 
     var body: some View {
         if book.older {
-            ContentUnavailableView(update, systemImage: "arrow.down.circle")
+            ContentUnavailableView {
+                Label(update, systemImage: "arrow.down.circle")
+            } actions: {
+                UpdateWay(host: host)
+            }
         } else if let failure = book.moreFailure ?? book.failure {
             RetryNotice(error: failure) { book.refresh() }
         } else {

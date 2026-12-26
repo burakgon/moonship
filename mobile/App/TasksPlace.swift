@@ -212,7 +212,10 @@ private struct TasksList: View {
             }
         case .asking: if !bare { sentence(Text("Reading…"), Ink.secondary) }
         case .older:
-            if lone == nil || !bare { sentence(Text("Update Moonship there to schedule tasks on it."), Ink.secondary) }
+            if lone == nil || !bare {
+                UpdateLine(words: Text("Update Moonship there to schedule tasks on it."), host: host)
+                    .font(.subheadline).planeRow()
+            }
         case .failed(let why):
             if why.unanswered { silent(host) } else { failed(Text(verbatim: TaskWords.refusal(why.words)), host) }
         }
@@ -280,10 +283,14 @@ private struct TasksList: View {
             if stands == [.unread] {
                 TasksUnread(host: lone, id: "tasks-again")
             } else if stands == [.older] {
-                ContentUnavailableView(
-                    "No tasks", systemImage: HomeTab.tasks.symbol,
-                    description: Text("Update Moonship there to schedule tasks on it.").foregroundStyle(Ink.secondary))
-            } else if stands == [.away], lone.state != .dialing {
+                ContentUnavailableView {
+                    Label("No tasks", systemImage: HomeTab.tasks.symbol)
+                } description: {
+                    Text("Update Moonship there to schedule tasks on it.").foregroundStyle(Ink.secondary)
+                } actions: {
+                    UpdateWay(host: lone)
+                }
+            } else if stands == [.away], !lone.returns {
                 // The way to reach it is at the foot.
                 ContentUnavailableView("\(fleet.computerName(lone)) is not connected", systemImage: "wifi.slash")
             }

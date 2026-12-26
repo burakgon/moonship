@@ -1169,6 +1169,9 @@ struct StartNow {
         return nil
     }
 
+    /// What it stays for is its computer's Moonship, which is to be updated.
+    var outdated: Bool { !gone && !draft.files.isEmpty && !agent.isEmpty && !tasks }
+
     /// The words are the first message of an agent; else they name the workspace.
     var asks: Bool { !agent.isEmpty && tasks }
 

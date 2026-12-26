@@ -88,7 +88,10 @@ struct ProjectsPage: View {
         case .none: if !bare { sentence(Text("No projects"), Ink.secondary) }
         case .asking: if !bare { sentence(Text("Reading…"), Ink.secondary) }
         case .older:
-            if lone == nil || !bare { sentence(Text("Update Moonship there to see its projects here."), Ink.secondary) }
+            if lone == nil || !bare {
+                UpdateLine(words: Text("Update Moonship there to see its projects here."), host: host)
+                    .font(.subheadline).planeRow()
+            }
         case .failed(let why):
             NetLine(
                 .failed, text: Text(verbatim: ChatWords.sentences(why)), actionTitle: Text("Try Again"),
@@ -117,10 +120,14 @@ struct ProjectsPage: View {
             ProgressView()
         } else if let lone {
             if stands == [.older] {
-                ContentUnavailableView(
-                    "No projects", systemImage: MoreRow.projects.symbol,
-                    description: Text("Update Moonship there to see its projects here.").foregroundStyle(Ink.secondary))
-            } else if stands == [.away], lone.state != .dialing {
+                ContentUnavailableView {
+                    Label("No projects", systemImage: MoreRow.projects.symbol)
+                } description: {
+                    Text("Update Moonship there to see its projects here.").foregroundStyle(Ink.secondary)
+                } actions: {
+                    UpdateWay(host: lone)
+                }
+            } else if stands == [.away], !lone.returns {
                 // The way to reach it is at the foot.
                 ContentUnavailableView("\(fleet.computerName(lone)) is not connected", systemImage: "wifi.slash")
             }

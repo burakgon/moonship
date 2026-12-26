@@ -65,7 +65,8 @@ struct PullsPage: View {
         case .asking: if !bare { sentence(Text("Reading…"), Ink.secondary) }
         case .older:
             if lone == nil || !bare {
-                sentence(Text("Update Moonship there to see its pull requests here."), Ink.secondary)
+                UpdateLine(words: Text("Update Moonship there to see its pull requests here."), host: host)
+                    .font(.subheadline).planeRow()
             }
         case .failed(let why):
             if why.unanswered {
@@ -133,11 +134,14 @@ struct PullsPage: View {
             ProgressView()
         } else if let lone {
             if stands == [.older] {
-                ContentUnavailableView(
-                    "No open pull requests", systemImage: MoreRow.pulls.symbol,
-                    description: Text("Update Moonship there to see its pull requests here.")
-                        .foregroundStyle(Ink.secondary))
-            } else if stands == [.away], lone.state != .dialing {
+                ContentUnavailableView {
+                    Label("No open pull requests", systemImage: MoreRow.pulls.symbol)
+                } description: {
+                    Text("Update Moonship there to see its pull requests here.").foregroundStyle(Ink.secondary)
+                } actions: {
+                    UpdateWay(host: lone)
+                }
+            } else if stands == [.away], !lone.returns {
                 // The way to reach it is at the foot.
                 ContentUnavailableView("\(fleet.computerName(lone)) is not connected", systemImage: "wifi.slash")
             }

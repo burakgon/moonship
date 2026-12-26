@@ -279,7 +279,10 @@ struct ChatComposer<Over: View>: View {
                 NetLine(
                     .failed, text: Text(verbatim: words), textID: "chat-refused", actionTitle: offer.title,
                     actionID: "chat-offer"
-                ) { feed.take(offer) }
+                ) {
+                    feed.take(offer)
+                    if offer == .update { fleet.openUpdates(of: host) }
+                }
             } else {
                 Text(verbatim: words).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)

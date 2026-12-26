@@ -47,6 +47,7 @@ extension ChatFeed {
     /// is none.
     var offer: ChatOffer? {
         guard let why = problemWithSend else { return nil }
+        if why == Self.older { return .update }
         let back = state?["back"]
         let named = back?["why"]?.string == why ? back?["offer"]?.string : nil
         switch named ?? (session.refusal?.why == why ? session.refusal?.offer : nil) {
@@ -56,12 +57,19 @@ extension ChatFeed {
         }
     }
 
+    /// Why nothing goes on from a chat whose computer does not know how.
+    static var older: String {
+        String(localized: "This chat’s computer runs an older Moonship: update it first.")
+    }
+
     /// A press on it.
     func take(_ offer: ChatOffer) {
         problemWithSend = nil
         switch offer {
         case .terminal: showTerminal()
         case .setUp(let file): settingUp = file
+        // The page it opens is the app's, not the chat's.
+        case .update: break
         }
     }
 }
@@ -72,11 +80,14 @@ enum ChatOffer: Equatable {
     case terminal
     /// Has what the agent needs of Moonship's put into this file.
     case setUp(file: String)
+    /// Shows what of its computer is to be updated.
+    case update
 
     var title: Text {
         switch self {
         case .terminal: Text("Show Terminal")
         case .setUp: Text("Set Up…")
+        case .update: Text("Update…")
         }
     }
 }

@@ -92,6 +92,7 @@ struct LiveViewer: View {
     /// The list stands beside it: another one is a tap away.
     let beside: Bool
     let back: () -> Void
+    @Environment(Fleet.self) private var fleet
     @Environment(\.scenePhase) private var phase
     @FocusState private var focused: Bool
 
@@ -233,12 +234,18 @@ struct LiveViewer: View {
                 .accessibilityIdentifier("live-control")
         } else {
             // Where it is allowed: the page of the Mac's settings.
-            FootLine(
-                text: model.host.neighbours.older
-                    ? Text("View only. Update Moonship on the Mac to allow more there.")
-                    : Text("View only. Allow control on the Mac: Settings › Computers and Phones"),
-                id: "live-view-only"
-            )
+            Group {
+                if model.host.neighbours.older {
+                    FootLine(
+                        text: Text("View only. Update Moonship on the Mac to allow more there."), id: "live-view-only",
+                        title: "Update…", undoID: "open-updates"
+                    ) { fleet.openUpdates(of: model.host) }
+                } else {
+                    FootLine(
+                        text: Text("View only. Allow control on the Mac: Settings › Computers and Phones"),
+                        id: "live-view-only")
+                }
+            }
             .padding(.bottom, Measure.gap)
         }
     }
@@ -360,6 +367,7 @@ struct LiveSign<Ways: View>: View {
             default: EmptyView()
             }
         } actions: {
+            if reason == .off, computer.neighbours.older { UpdateWay(host: computer) }
             ways
         }
     }

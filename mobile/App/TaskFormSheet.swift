@@ -509,7 +509,9 @@ struct TaskFormSheet: View {
                         Text("\(fleet.computerName(host)) is not connected")
                     }
                 } else if older {
-                    Text("Update Moonship there to schedule tasks on it.").foregroundStyle(Ink.waitingText)
+                    // The form goes with its place, and what is written in it
+                    // is there again with New Task.
+                    UpdateLine(words: Text("Update Moonship there to schedule tasks on it."), host: host)
                 }
                 if draft.back {
                     Text("What you wrote before is back, as you left it. Cancel lets it go.")

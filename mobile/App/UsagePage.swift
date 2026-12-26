@@ -66,7 +66,7 @@ struct UsagePage: View {
             } else if let lone, UsageStand(lone, asked: true) == .away {
                 CardsGround()
                 // The way to reach it is at the foot.
-                if lone.state != .dialing {
+                if !lone.returns {
                     ContentUnavailableView("\(fleet.computerName(lone)) is not connected", systemImage: "wifi.slash")
                 }
             }
@@ -83,10 +83,11 @@ struct UsageSheet: View {
     let host: Computer
     let name: String
     @State private var asked = Set<UUID>()
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Form { UsageRows(host: host, asked: !asked.isEmpty) }
+            Form { UsageRows(host: host, asked: !asked.isEmpty) { dismiss() } }
                 .navigationTitle("Usage").navigationBarTitleDisplayMode(.inline)
                 .barSubtitle(name)
                 .closesSheet()
@@ -172,6 +173,8 @@ private struct UsageRows: View {
     /// The computer's, where several are on the page.
     var name: String?
     let asked: Bool
+    /// Closes the sheet it is in, where another page is opened from it.
+    var leaves: (() -> Void)?
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
@@ -205,7 +208,14 @@ private struct UsageRows: View {
             } header: {
                 title
             }
-        case .older: sentence(Text("Update Moonship there to see what its agents’ plans have left."))
+        case .older:
+            Section {
+                UpdateLine(
+                    words: Text("Update Moonship there to see what its agents’ plans have left."), host: host,
+                    leaves: leaves)
+            } header: {
+                title
+            }
         case .failed(let why):
             plane(
                 NetLine(

@@ -840,7 +840,7 @@ struct InboxPage: View {
     @ViewBuilder private var emptiness: some View {
         if let lone, !lone.online {
             // The way to reach it is at the foot.
-            if lone.state != .dialing {
+            if !lone.returns {
                 ContentUnavailableView("\(fleet.computerName(lone)) is not connected", systemImage: "wifi.slash")
             }
         } else if shown.contains(where: {
@@ -851,10 +851,14 @@ struct InboxPage: View {
             // Said by its line, with the way to ask again.
             EmptyView()
         } else if let old = shown.first(where: \.online), !shown.contains(where: \.keepsList) {
-            ContentUnavailableView(
-                "No notifications yet", systemImage: "bell",
-                description: Text("Update Moonship on \(fleet.computerName(old)) to see its notifications here.")
-                    .foregroundStyle(Ink.secondary))
+            ContentUnavailableView {
+                Label("No notifications yet", systemImage: "bell")
+            } description: {
+                Text("Update Moonship on \(fleet.computerName(old)) to see its notifications here.")
+                    .foregroundStyle(Ink.secondary)
+            } actions: {
+                UpdateWay(host: old)
+            }
         } else if shown.contains(where: \.online) || shown.isEmpty {
             ContentUnavailableView(
                 "No notifications yet", systemImage: "bell",
