@@ -42,4 +42,21 @@ class ListKindsTest {
         assertTrue(refused is ListRefusal)
         assertTrue(other.namesKinds)
     }
+
+    /** A Bridge has the Core's refusal as its failure. */
+    @Test fun aRefusalOverABridgeIsOneAsWell() = runBlocking {
+        val seen = mutableListOf<Request>()
+        val book = ListBook { request ->
+            seen += request
+            if (seen.size == 1) throw LinkException(Failure.Remote, "moonship list rows | done | snooze | notifications | read") else Reply.Text(list)
+        }
+        assertEquals(2, book.notices()!!.list.size)
+        assertArrayEquals(Request.list("notifications").frame, seen[1].frame)
+        assertFalse(book.namesKinds)
+        val refused = runCatching { ListBook { throw LinkException(Failure.Remote, "It asks you. Answer it, or snooze it.") }.notices() }.exceptionOrNull()
+        assertEquals("It asks you. Answer it, or snooze it.", (refused as? ListRefusal)?.words)
+        // A link that broke is no refusal.
+        val broken = runCatching { ListBook { throw LinkException(Failure.Offline) }.notices() }.exceptionOrNull()
+        assertEquals(Failure.Offline, (broken as? LinkException)?.failure)
+    }
 }

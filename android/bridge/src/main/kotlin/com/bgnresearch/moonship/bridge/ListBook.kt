@@ -59,7 +59,12 @@ class ListRefusal(val words: String) : Exception(words)
 
 /** The list's requests (`Request::List`, tag 130, 0.29): put a row away or bring it back, mute it, read the bell. Only for a
  * computer whose Sidebar tells the list ([Sidebar.list]): an older Core does not know the tag. */
-class ListBook(private val send: suspend (Request) -> Reply) {
+class ListBook(private val wire: suspend (Request) -> Reply) {
+    /** What the Core refuses comes over a Bridge as its failure: here it is an answer like another. */
+    private suspend fun send(request: Request): Reply = try { wire(request) } catch (refused: LinkException) {
+        if (refused.failure == Failure.Remote) Reply.Failed(refused.detail.orEmpty()) else throw refused
+    }
+
     /** Whether the computer takes the kinds this phone knows (0.31); a Core before them refuses the longer words once, and
      * is asked without them from then on. */
     var namesKinds = true
