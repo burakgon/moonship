@@ -1318,19 +1318,36 @@ fn over_the_field_stands_one_row_at_most_and_none_while_the_chat_rests() {
     assert!(over(&scene).is_empty(), "{:?}\n{scene}", over(&scene));
 }
 
-/// The list of to-dos goes on with the agent while it lies open: it stayed
-/// as it was when it was opened, with nothing done of what was.
+/// The list of what the agent does opens over its row, which stays where it
+/// is, and takes room of the conversation instead of covering it. It goes on
+/// with the agent, and Escape, which is the turn's, does not fold it.
 #[test]
-fn an_open_list_of_to_dos_goes_on_with_the_agent() {
+fn the_agents_list_opens_in_place_and_goes_on_with_the_agent() {
     let host = Client::new();
     let done = BUSY.replace(r#""after":60000,"set":["#, r#""after":4000,"set":[{"id":"i5","kind":"plan","turn":"i2","steps":[{"text":"Read the redirect","state":"done"},{"text":"Keep the query string","state":"done"},{"text":"Run the suite","state":"doing"}]},"#);
     play(&host, &done);
     let mut app = open(&host);
     app.ask("focus in");
     see(&mut app, "\ntalk-line-todos ");
+    let line = |app: &mut App, name: &str| app.scene().lines().find_map(|line| line.strip_prefix(name)).map(|line| line.split_once(' ').unwrap().1.to_owned()).unwrap_or_default();
+    let place = |line: &str| -> Vec<i32> { line.split(' ').take(4).map(|n| n.parse().unwrap()).collect() };
+    let row = line(&mut app, "talk-line-todos ");
+    assert!(row.contains(" Keep the query string ") && row.ends_with(" 1/3"), "{row}");
     app.ask("command 266");
-    until(|| app.scene().lines().any(|line| line.starts_with("parity-name ") && line.ends_with(" To-dos · 1 of 3 done")));
-    until(|| app.scene().lines().any(|line| line.starts_with("parity-name ") && line.ends_with(" To-dos · 2 of 3 done")));
+    see(&mut app, "\ntalk-todos ");
+    let (open, list) = (line(&mut app, "talk-line-todos "), line(&mut app, "talk-todos "));
+    assert_eq!(place(&open), place(&row));
+    assert!(open.ends_with(" 1/3 open") && place(&list)[1] + place(&list)[3] <= place(&row)[1], "{open}\n{list}");
+    // What stands last in the conversation is over the list, not under it.
+    let last = line(&mut app, "talk-step ");
+    assert!(place(&last)[1] + place(&last)[3] <= place(&list)[1], "{last}\n{list}");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-todo ") && line.ends_with(" Done Keep the query string")));
+    until(|| line(&mut app, "talk-line-todos ").ends_with(" 2/3 open"));
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| line(&mut app, "talk-fold ").contains("Stopped"));
+    assert!(line(&mut app, "talk-line-todos ").ends_with(" 2/3 open"));
+    app.ask("command 266");
+    until(|| !app.scene().contains("\ntalk-todos "));
 }
 
 /// The chat's "…" finds in it, holds what can be done with the conversation,

@@ -127,8 +127,10 @@ impl Talk {
         let field = self.composer.card_height_with(width, scale, self.own_field());
         let notices = self.notices_height(width, scale);
         let total = |cut: f64| field + notices + self.cards_height(width, scale) - cut;
-        // The line of what goes on, right over the field (0.30).
+        // The line of what goes on, right over the field (0.30), and the
+        // agent's list over that (0.49).
         let line = if self.line_shown() { super::panels::line::ROOM } else { 0. };
+        let line = line + if line > 0. { self.todos_high((room - FEED_LEAST - field - notices - line).max(0.), room) } else { 0. };
         // A panel over the field takes what it needs of what the feed can
         // spare, after the field itself.
         let panel = self.panel.as_ref().filter(|_| !self.question_shown()).map_or(0., |o| {
@@ -343,13 +345,16 @@ impl Talk {
             fresh,
             can_send: !own && !empty && files_ready && !(approval && self.composer.files.is_empty() && self.composer.quotes.is_empty() && self.composer.text().trim().is_empty()),
             stop: self.stops() && self.can("stop"),
+            // It turns until the agent has stopped; once it can be ended
+            // instead, a press counts again.
+            stops: (self.conv.phase() == "stopping" && !self.can("hard")).then_some(self.spin),
             ways,
             field: self.own_field(),
             options: &state,
             full: self.full(),
             placeholder,
             who: self.held_by.as_ref().map(super::composer::HeldBy::who),
-            over: if self.line_shown() { super::panels::line::ROOM } else { 0. },
+            over: self.line_room(),
         };
         let mut heading = None;
         if fresh {
@@ -369,6 +374,10 @@ impl Talk {
         let (dock, hits, caret) = self.composer.paint(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused && caret_here, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
         self.dock = dock;
         self.dock_hits = hits;
+        // Stop where Send was: a second press there right after is not meant
+        // for it (`not_meant`).
+        let has = |press: &Press| self.dock_hits.iter().any(|(hit, _)| hit == press);
+        self.turned = (has(&Press::Stop) && !has(&Press::Send)).then(|| self.turned.unwrap_or_else(Instant::now));
         // The line of what goes on, right over the field; the notices over
         // it, a panel over them, and what the agent asks over all.
         let field = self.dock.card.y;

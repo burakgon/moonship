@@ -911,6 +911,8 @@ pub struct Shown<'a> {
     /// The agent works and can be stopped: Stop stands at the line's end,
     /// in Send's place while nothing is written, quiet beside it after.
     pub stop: bool,
+    /// It was asked to stop and has not yet: how far the ring has turned.
+    pub stops: Option<u8>,
     /// While it works with words written: what Return does and what ⌘Return
     /// does, by their names ("Send Now", "Queue"), where both can be done.
     pub ways: Option<[&'static str; 2]>,
@@ -1185,7 +1187,7 @@ impl Composer {
             let other_w = px(super::asking::button_width(other, other_sign, false));
             let other_r = Rect { x: main_r.x - px(12.) - other_w, width: other_w, ..main_r };
             let stop = Rect { x: other_r.x - px(12. + 32.), width: px(32.), ..send };
-            quiet_stop(p, t, stop, hover == Some(&Press::Stop));
+            quiet_stop(p, t, stop, hover == Some(&Press::Stop), shown.stops);
             hits.push((Press::Stop, stop));
             super::asking::button(p, t, other_r, other, other_sign, crate::app::look::Kind::Plain, hover == Some(&Press::Other), false);
             hits.push((Press::Other, other_r));
@@ -1195,7 +1197,7 @@ impl Composer {
         } else if typed_stop {
             // No room for their names: Stop, quiet, beside Send's arrow.
             let stop = Rect { x: send.x - px(8. + 32.), width: px(32.), ..send };
-            quiet_stop(p, t, stop, hover == Some(&Press::Stop));
+            quiet_stop(p, t, stop, hover == Some(&Press::Stop), shown.stops);
             hits.push((Press::Stop, stop));
             let accent = t.blue();
             let ink = if hover == Some(&Press::Send) { std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)) } else { accent };
@@ -1204,7 +1206,10 @@ impl Composer {
             hits.push((Press::Send, send));
         } else if shown.stop {
             p.fill(send, 16., tint(c.label, if hover == Some(&Press::Stop) { 0xdd } else { 0xff }));
-            p.fill(Rect { x: send.x + px(12.), y: send.y + px(12.), width: px(8.), height: px(8.) }, 2., tint(t.background, 0xff));
+            match shown.stops {
+                Some(turn) => p.sized(send, Icon::Spinner(turn), 15., t.background),
+                None => p.fill(Rect { x: send.x + px(12.), y: send.y + px(12.), width: px(8.), height: px(8.) }, 2., tint(t.background, 0xff)),
+            }
             hits.push((Press::Stop, send));
         } else if shown.can_send {
             // The accent where Return sends, a little lighter under the
@@ -1254,10 +1259,13 @@ fn ways_width(ways: &[&str; 2]) -> f64 {
 }
 
 /// Stop beside what is written: a quiet disc, its square in the label's
-/// ink.
-fn quiet_stop(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, lit: bool) {
+/// ink, a ring while the agent stops.
+fn quiet_stop(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, lit: bool, stops: Option<u8>) {
     let c = &t.chrome;
     p.fill(r, 16., tint(c.label, if lit { 0x26 } else { 0x16 }));
+    if let Some(turn) = stops {
+        return p.sized(r, Icon::Spinner(turn), 15., c.label);
+    }
     p.fill(Rect { x: r.x + p.px(12.), y: r.y + p.px(12.), width: p.px(8.), height: p.px(8.) }, 2., tint(c.label, 0xff));
 }
 
@@ -1595,7 +1603,7 @@ mod tests {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
             let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((left, crate::app::marks::Tone::Plain)) };
-            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0. };
+            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0. };
             let column = Rect { x: 0, y: 0, width: 1280, height: 1000 };
             let (_, hits, _) = c.paint(&mut p, &crate::app::theme::DARK, column, 1000, &shown, None, false, 0);
             let r = hits.iter().find(|(press, _)| *press == Press::Model).unwrap().1;
@@ -1673,7 +1681,7 @@ mod tests {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
             let who = Who { agent: crate::agents::Agent::Claude, account: "", left: None };
-            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0. };
+            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0. };
             Composer::new(None).paint(&mut p, &crate::app::theme::DARK, Rect { x: 0, y: 0, width, height: 1000 }, 1000, &shown, None, false, 0).0
         };
         // Its model's chip stands where there is room and folds into "+"

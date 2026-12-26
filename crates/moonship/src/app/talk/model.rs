@@ -163,6 +163,21 @@ impl Conversation {
 
     /// The time by the clock of the program's computer: what it tells is
     /// counted from there.
+    /// When message or answer `id` was said, in ms since 1970, as its turn
+    /// tells it: what began a turn as that did, what it came to as it ended.
+    /// Of what was said in its middle no time is known. (`at` is an order.)
+    pub fn said(&self, id: &str) -> Option<f64> {
+        let at = self.items.iter().rposition(|item| item.id == id)?;
+        let item = &self.items[at];
+        let turn = match (&item.turn, item.kind.as_str()) {
+            (None, "user") => self.items[at + 1..].iter().find(|next| next.kind != "user").filter(|next| next.kind == "turn")?,
+            (Some(turn), "text") => self.get(turn).filter(|turn| turn.j.get("end").is_some())?,
+            _ => return None,
+        };
+        let took = if item.kind == "text" { turn.j.num("ms")? } else { 0. };
+        turn.j.num("began").filter(|began| *began > 1e12).map(|began| began + took)
+    }
+
     pub fn now(&self) -> f64 {
         js::now_ms() + self.ahead
     }
@@ -450,6 +465,16 @@ mod tests {
 
     fn line(text: &str) -> J {
         J::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_message_was_said_as_its_turn_began_and_an_answer_as_it_ended() {
+        let mut c = Conversation::default();
+        c.apply(&line(r#"{"hello":1,"epoch":"e1","chat":"c"}"#));
+        c.apply(&line(r#"{"n":3,"set":[{"id":"u","kind":"user","at":1,"text":"x"},{"id":"u2","kind":"user","at":2,"text":"y"},{"id":"t","kind":"turn","at":3,"began":1798369500000},{"id":"m","kind":"user","turn":"t","at":4,"text":"z"},{"id":"a","kind":"text","turn":"t","at":5,"text":"ok"}]}"#));
+        assert_eq!(["u", "u2", "m", "a"].map(|id| c.said(id)), [Some(1798369500000.), Some(1798369500000.), None, None]);
+        c.apply(&line(r#"{"n":4,"set":[{"id":"t","kind":"turn","at":3,"began":1798369500000,"ms":60000,"end":"done"}]}"#));
+        assert_eq!(c.said("a"), Some(1798369560000.));
     }
 
     #[test]

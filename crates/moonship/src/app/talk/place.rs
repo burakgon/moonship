@@ -77,6 +77,16 @@ impl Talk {
         self.place.pressed = Some((row.id.clone(), row.part, row.y + self.place.begins));
     }
 
+    /// What stands under the box of step `id` stays where it is, as more of
+    /// what it printed comes over it.
+    pub(super) fn hold_under(&mut self, id: &str) {
+        let Some((_, built)) = &self.built else { return };
+        let Some(at) = built.rows.iter().position(|row| row.id == id && row.part == 1) else { return };
+        if let Some(next) = built.rows.get(at + 1) {
+            self.place.pressed = Some((next.id.clone(), next.part, next.y + self.place.begins));
+        }
+    }
+
     /// The same as what was opened before comes only now, where it is in view.
     pub(super) fn hold_opening(&mut self, act: &Act) {
         let row = self.built.as_ref().and_then(|(_, built)| built.rows.iter().find(|row| row.act.as_ref() == Some(act)));

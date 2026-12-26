@@ -5,7 +5,7 @@
 //! (CONTRACT.md §4, rule 6), and Return alone never allows.
 
 use super::answers::{AGAIN, LINGERS};
-use super::question::{FOLDED, Laid, Own, one_of, said_lines};
+use super::question::{FOLDED, Laid, Own, aside_of, said_lines};
 use super::text::Ink;
 use super::{sending, text};
 use super::view::{TERMINAL, Talk, Want};
@@ -191,12 +191,16 @@ impl Approval {
     pub fn of(ask: &super::model::Item, width: f64) -> Approval {
         let inner = width - 32.;
         let room = inner - 26.;
-        let title = text::wrap_words(&prose(ask.str("title")), Style::Strong, room);
+        // How many wait stands at the end of the title's first line.
+        let count = super::question::cards(ask).unwrap_or_default();
+        let counted = if count.is_empty() { 0. } else { text::wide(Style::Message, &count) + 16. };
+        let title = text::wrap_words(&prose(ask.str("title")), Style::Strong, room - counted);
         let one = |place: &str| text::as_is(place).replace("␊\n", "␊");
         let folders = folders_of(ask).map(one).collect::<Vec<_>>();
         let place = if folders.is_empty() { one(ask.str("what")) } else { String::new() };
-        let fits = title.len() == 1 && text::wide(Style::Strong, &title[0]) + 12. + text::wide(Style::Message, &place) <= room;
+        let fits = title.len() == 1 && text::wide(Style::Strong, &title[0]) + 12. + text::wide(Style::Message, &place) + counted <= room;
         let (beside, under) = if place.is_empty() || fits { (place, vec![]) } else { (String::new(), text::wrap_code(&place, Style::Message, room)) };
+        let beside = [beside, count].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("   ");
         let under = if folders.is_empty() { under } else { folders.iter().map(|folder| text::folder(folder, Style::Message, room)).collect() };
         let mut changed = vec![];
         let code = if let Some((source, numbered)) = edit_of(ask) {
@@ -437,10 +441,16 @@ impl Talk {
     /// along and by which answer.
     fn ask_shown(&self) -> Option<Cow<'_, super::model::Item>> {
         let ask = self.open_ask()?;
-        Some(match self.notes_with(ask) {
+        let mut shown = match self.notes_with(ask) {
             0 => Cow::Borrowed(ask),
             notes => Cow::Owned(super::plan_notes::with_notes(ask, notes)),
-        })
+        };
+        // The others that wait behind it.
+        let cards = self.conv.state.arr("asks").len();
+        if cards > 1 {
+            shown.to_mut().j.set("cards", cards);
+        }
+        Some(shown)
     }
 
     /// How high the card is, uncut, in points; none without one.
@@ -926,7 +936,7 @@ impl Talk {
             if self.folded() {
                 let _ = writeln!(out, "talk-folded {} 0 0 0 0", ask.id);
             }
-            if let Some(aside) = one_of(ask, question).filter(|_| ask.str("of") == "choose") {
+            if let Some(aside) = aside_of(ask, question, self.card_width.get()).filter(|_| ask.str("of") == "choose") {
                 let _ = writeln!(out, "talk-one-of {} 0 0 0 0 {aside}", ask.id);
             }
             if let Some(said) = asking.and_then(|a| a.said.as_deref()) {
@@ -1025,7 +1035,7 @@ fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, _s
     }
     let at = asking.map_or(0, |a| a.question);
     let question = ask.j.arr("questions").get(at).cloned().unwrap_or_default();
-    Laid::of(&question, one_of(ask, at).as_deref(), asking.map_or(0, |a| a.at), width).height(said_lines(asking, width).len())
+    Laid::of(&question, aside_of(ask, at, width).as_deref(), asking.map_or(0, |a| a.at), width).height(said_lines(asking, width).len())
 }
 
 /// An approval's answers, each its id, its name, and whether it is the main

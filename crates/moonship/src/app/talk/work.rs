@@ -199,6 +199,9 @@ impl Talk {
     /// where the point is on it: whether they moved, or none where the wheel
     /// is not the list's.
     pub fn scroll_list(&mut self, frame: &Frame, x: f64, y: f64, dy: f64) -> Option<bool> {
+        if !self.reading.listed && self.todos_at(x, y) {
+            return self.scroll_todos(frame, x, y, dy);
+        }
         let list = self.list_place(frame).filter(|list| list.card.contains(x, y))?;
         Some(self.list_by(list.most, dy))
     }
@@ -244,7 +247,9 @@ impl Talk {
             p.fill(row, 8., c.hover);
         }
         let (sign, ink) = match work.ended {
-            None => (Icon::Spinner(spin), t.accent()),
+            // A ring says that the agent works: a command goes on alone.
+            None if work.agent => (Icon::Spinner(spin), t.accent()),
+            None => (Icon::Prompt, c.secondary),
             Some((End::Failed, _)) => (Icon::Failed, c.status[4]),
             Some((End::Stopped, _)) => (Icon::Unfinished, c.tertiary),
             Some((End::Done, _)) => (Icon::Complete, c.tertiary),

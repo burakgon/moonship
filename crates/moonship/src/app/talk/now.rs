@@ -46,10 +46,11 @@ pub(super) fn say(conv: &Conversation, built: &mut Built, width: f64, now: f64, 
         return;
     }
     let last = built.rows.last();
-    // The step it speaks of, or what a sub-agent does in that, says it.
+    // The step or the thought it speaks of, or what a sub-agent does in that,
+    // says it.
     let says = |row: &&Row| {
         let of = conv.get(&row.id).and_then(|item| item.inside.as_deref()).unwrap_or(&row.id);
-        told.str("item") == Some(of) && matches!(row.body, Body::Step { .. } | Body::Box { .. })
+        told.str("item") == Some(of) && matches!(row.body, Body::Step { .. } | Body::Box { .. } | Body::Now { .. } | Body::Thought { .. })
     };
     if last.is_some_and(|row| says(&row)) {
         return;
@@ -62,7 +63,10 @@ pub(super) fn say(conv: &Conversation, built: &mut Built, width: f64, now: f64, 
             Some(Body::Divider { .. }) => 10.,
             Some(_) => APART,
         };
-    let body = Body::Now { text: text.to_owned(), time: time(told.num("since"), now) };
+    // Until it tries again, how long that is; else for how long it does it.
+    let left = told.num("until").map(|until| until - now).filter(|left| *left > 0.);
+    let time = left.map(|left| format!("in {}", took((left / 1000.).ceil() * 1000.))).or_else(|| time(told.num("since"), now));
+    let body = Body::Now { text: text.to_owned(), time, opens: None };
     built.rows.push(Row { id: "now".into(), part: 0, y, height: HIGH, x: 0., width, body, act: None, lay: None });
     built.height = y + HIGH;
 }
@@ -101,7 +105,10 @@ mod tests {
         // A thought with no words yet, and one that has some.
         let thinks = state(r#"{"text":"Thinking","since":11000,"item":"h"}"#);
         assert_eq!(shown(&[TURN, THOUGHT], &thinks, Steps::Everything), ["Thinking 2 s"]);
-        assert_eq!(shown(&[TURN, &THOUGHT.replace(r#""text":"""#, r#""text":"Hm.""#)], &thinks, Steps::Everything), ["Thinking", "Hm.", "Thinking 2 s"]);
+        let words = THOUGHT.replace(r#""text":"""#, r#""text":"Hm.""#);
+        assert_eq!(shown(&[TURN, &words], &thinks, Steps::Everything), ["Thinking 2 s"]);
+        assert_eq!(shown(&[TURN, &words], &thinks, Steps::Messages), ["Thinking 2 s"]);
+        assert_eq!(shown(&[TURN], &state(r#"{"text":"Trying again","since":9000,"until":24500}"#), Steps::Everything), ["Trying again in 12 s"]);
         // For its agents it waits in the chip over the field.
         assert_eq!(shown(&[TURN, TEXT], &state(r#"{"text":"Waiting for 2 agents","since":9000,"agents":2}"#), Steps::Everything), ["I look."]);
         // An older program tells none.

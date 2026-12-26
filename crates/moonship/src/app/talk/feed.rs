@@ -39,11 +39,13 @@ pub enum Body {
     Step { icon: Icon, ink: Ink, verb: String, told: bool, what: String, letters: Style, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool },
     /// What an opened step shows: lines in a box; a diff's in the colours
     /// of the file at `path`.
-    Box { lines: Vec<BoxLine>, more: Option<String>, framed: bool, path: String },
+    /// `out` is what a step printed, by the side of it that shows, which can
+    /// be copied whole; `more` says what is left out of it there.
+    Box { lines: Vec<BoxLine>, more: Option<String>, framed: bool, path: String, out: Option<Side> },
     /// A thought opened, or streaming.
     Thought { laid: Rc<Laid> },
     /// A step of a plan, in a turn opened.
-    Plan { text: String, state: String },
+    Plan { text: String, state: super::todos::State },
     /// A note of the agent's or the program's, and what it offers.
     /// Its buttons by the action each does and its name, the first the
     /// main one.
@@ -55,7 +57,8 @@ pub enum Body {
     Given { laid: Rc<Laid>, tops: Vec<f64> },
     /// What a finished turn changed, and in which repositories of several:
     /// a button that opens Changes.
-    Summary { files: u64, place: String, add: u64, del: u64 },
+    /// One file alone is named.
+    Summary { files: u64, file: Option<String>, place: String, add: u64, del: u64 },
     /// What ran in it and how that ended, in few words, a line each: a
     /// button that opens What Ran under it.
     Ran { sign: Sign, words: Vec<String>, open: bool },
@@ -73,7 +76,12 @@ pub enum Body {
     /// Over what was said while nobody looked (`left_off`).
     New,
     /// What the agent does now, and for how long.
-    Now { text: String, time: Option<String> },
+    Now {
+        text: String,
+        time: Option<String>,
+        /// Whether what is thought is open under it, where it has words.
+        opens: Option<bool>,
+    },
     /// What was sent with a message, a chip for each file and a tile for
     /// each picture, or the pictures of steps, where each is from the row's
     /// left and top.
@@ -281,6 +289,30 @@ pub fn of_files(n: u64) -> String {
     format!("{n} file{}", if n == 1 { "" } else { "s" })
 }
 
+/// What a turn changed, as its button says it.
+pub fn changed(files: u64, file: Option<&str>, place: &str) -> String {
+    file.map_or_else(|| of_files(files), str::to_owned) + place
+}
+
+/// Where "2 failed" begins at the end of a folded line: it is red.
+pub fn failing(label: &str) -> usize {
+    label.rfind(" · ").filter(|_| label.ends_with(" failed")).map_or(label.len(), |at| at + " · ".len())
+}
+
+/// How many steps failed at last: of each kind those after the last that went
+/// well. What was mended since is no failure any more.
+fn failed<'b>(steps: impl DoubleEndedIterator<Item = &'b Item>) -> usize {
+    let (mut well, mut n) = (HashSet::new(), 0);
+    for step in steps.rev().filter(|step| step.kind == "step") {
+        let bad = step.str("state") == "failed" || step.j.num("exit").is_some_and(|exit| exit != 0.);
+        if !bad && step.str("state") == "done" {
+            well.insert(step.str("verb"));
+        }
+        n += usize::from(bad && !well.contains(step.str("verb")));
+    }
+    n
+}
+
 /// How far chips reach to the right and down.
 pub(super) fn reach(chips: &[Chip]) -> (f64, f64) {
     (chips.iter().map(|c| c.x + c.width).fold(0., f64::max), chips.iter().map(|c| c.y + c.height).fold(0., f64::max))
@@ -292,12 +324,29 @@ pub struct BoxLine {
     pub number: String,
     pub text: String,
     /// +1 added, -1 removed, 0 neither; `RAN` what a step ran, over what
-    /// came of it.
+    /// came of it, and `CUT` how much of that is left out.
     pub sign: i8,
+}
+
+/// Which side of what a step printed shows: a command's end, where it says
+/// how it went; of what was read or found, the beginning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Beginning,
+    End,
 }
 
 /// A line of the command a step ran, in its box.
 pub const RAN: i8 = 2;
+pub const CUT: i8 = 3;
+
+/// How many lines a box shows at first of what a step ran or printed, and
+/// how many more with each press.
+pub const FIT: usize = 12;
+pub const FIT_MORE: usize = 400;
+/// The most the chat's program sends of what a step printed by itself; more
+/// than that is all of it, as it was asked for.
+pub const SENT: usize = 4 << 10;
 
 /// What stands between a command and what it printed.
 pub const RAN_GAP: f64 = 13.;
@@ -497,8 +546,12 @@ pub enum Act {
     Copy(String),
     /// A step that goes on by itself stopped, and nothing else.
     Halt(String),
-    /// A long message shown whole, or folded again.
+    /// A long message shown whole, or folded again; a step's command.
     Whole(String),
+    /// More of what a step printed.
+    Out(String),
+    /// What a step printed into the clipboard, all of it.
+    CopyOut(String),
     /// What ran in a turn, opened under it or closed.
     Ran(String),
     /// A turn opened, at a step of it with what that printed, or at its
@@ -535,6 +588,8 @@ pub struct Opened {
     pub steps: HashSet<String>,
     pub thoughts: HashSet<String>,
     pub whole: HashSet<String>,
+    /// How many lines show of what a step printed, where more were asked for.
+    pub out: HashMap<String, usize>,
     /// The turns under which What Ran is open.
     pub ran: HashSet<String>,
     /// The diagrams of each item that show as text, by where each was
@@ -826,7 +881,8 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     // While the agent compacts the conversation, it says so at the end.
     if c.phase() == "compacting" {
         b.y += b.space(Kind::Divider);
-        let row = Row { id: "compacting".into(), part: 0, y: b.y, height: DIVIDER, x: 0., width, body: Body::Divider { label: "Compacting the conversation".into(), sizes: String::new(), running: true }, act: None, lay: None };
+        let time = super::now::time(c.state.num("compacting"), now).unwrap_or_default();
+        let row = Row { id: "compacting".into(), part: 0, y: b.y, height: DIVIDER, x: 0., width, body: Body::Divider { label: "Compacting the conversation".into(), sizes: time, running: true }, act: None, lay: None };
         b.rows.push(row);
         b.y += DIVIDER;
         b.last = Some(Kind::Divider);
@@ -926,7 +982,7 @@ impl<'a> Builder<'a> {
                 ("stopped", _) => "Stopped".into(),
                 ("failed", _) => "Failed".into(),
                 // Lost unseen: no time can be told.
-                ("unknown", _) => "Ended unseen".into(),
+                ("unknown", _) => "Cut off".into(),
                 _ => "Worked".into(),
             };
             // What it folds: how many steps, as the program told it or once
@@ -935,6 +991,7 @@ impl<'a> Builder<'a> {
             let counted = || inside.iter().filter(|i| i.kind == "step" && i.inside.is_none()).count();
             let steps = self.c.steps_of(&turn.id).unwrap_or_else(|| if self.c.follows(turn) { counted() } else { 0 });
             let label = if steps > 0 { format!("{label} · {}", of_steps(steps)) } else { label };
+            let label = label + &wrong(inside.iter().copied().filter(|i| i.inside.is_none()));
             let messages = self.opened.shows == Steps::Messages;
             // Folded: what the person said into it and the answer to that,
             // its last words, and what asks for a hand; where what worked is
@@ -992,9 +1049,7 @@ impl<'a> Builder<'a> {
                     }
                 }
                 let left: Vec<&'a Item> = inside.iter().enumerate().filter(|(k, i)| i.inside.is_none() && stays(*k, i)).map(|(_, i)| *i).collect();
-                for item in left {
-                    self.item(item, 0);
-                }
+                self.each(&left);
             }
             // A turn that failed or was lost is told once: by the program's
             // note, else by its fold.
@@ -1002,10 +1057,13 @@ impl<'a> Builder<'a> {
         } else {
             // For how long it has worked, where that will stand once it is
             // over: over what will fold then.
+            // While it asks, it is the person it waits for.
             let began = turn.j.num("began").filter(|began| *began > 0. && *began <= self.now);
-            if let Some(began) = began.filter(|_| self.opened.shows != Steps::Messages && !inside.iter().all(|i| answers_alone(i) || i.open())) {
-                let label = format!("Working for {}", took((self.now - began).max(1000.)));
-                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: false, warn: false }, None);
+            let asks = self.c.phase() == "asking";
+            let works = || began.filter(|_| !inside.iter().all(|i| answers_alone(i) || i.open())).map(|began| format!("Working for {}", took((self.now - began).max(1000.))));
+            let label = if asks { Some("Waiting for you".to_owned()) } else { works() };
+            if let Some(label) = label.filter(|_| self.opened.shows != Steps::Messages) {
+                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: false, warn: asks }, None);
             }
             self.run_of(inside, true);
         }
@@ -1020,10 +1078,11 @@ impl<'a> Builder<'a> {
         let mut line: Option<(f64, f64)> = None;
         if let Some(sum) = several::sum(&turn.j).filter(|sum| sum.files > 0) {
             let counts = counted(sum.add, sum.del);
-            let wide = |place: &str| 11. + 14. + 8. + text::wide(Style::Entry, &(of_files(sum.files) + place)) + counts.iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>() + 11.;
+            let file = sum.file.clone().or_else(|| only_file(inside).filter(|_| sum.files == 1));
+            let wide = |place: &str| 11. + 14. + 8. + text::wide(Style::Entry, &changed(sum.files, file.as_deref(), place)) + counts.iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>() + 11.;
             let place = sum.place(|place| wide(place) <= self.width);
             let width = wide(&place);
-            self.push(turn, 2, Kind::Summary, LINE, 0., width, Body::Summary { files: sum.files, place, add: sum.add, del: sum.del }, Some(Act::Changes(turn.id.clone())));
+            self.push(turn, 2, Kind::Summary, LINE, 0., width, Body::Summary { files: sum.files, file, place, add: sum.add, del: sum.del }, Some(Act::Changes(turn.id.clone())));
             line = Some((self.y - LINE, width));
         }
         let ran = turn.j.get("ran").and_then(|ran| Some((ran, ran::said(ran)?)));
@@ -1145,8 +1204,8 @@ impl<'a> Builder<'a> {
     /// While the turn runs its words change no quicker than they are read,
     /// however quickly the steps end; it is built anew each second, and says
     /// the newest then.
-    fn summed<'b>(&mut self, first: &str, steps: impl Iterator<Item = &'b Item>, live: bool) -> String {
-        let label = summary(steps);
+    fn summed(&mut self, first: &str, steps: &[&Item], live: bool) -> String {
+        let label = summary(steps.iter().copied()) + &wrong(steps.iter().copied());
         if !live {
             return label;
         }
@@ -1166,7 +1225,7 @@ impl<'a> Builder<'a> {
         // line of its own; the live one is.
         let kept: Vec<&'a Item>;
         let inside = if live {
-            kept = inside.iter().copied().filter(|i| !brief(i)).collect();
+            kept = inside.iter().copied().filter(|i| !brief(i) || self.opened.thoughts.contains(&i.id)).collect();
             &kept[..]
         } else {
             inside
@@ -1186,11 +1245,20 @@ impl<'a> Builder<'a> {
             // What went well folds into one line for each run of it, which
             // says what it did and opens with a press.
             Steps::HideWorked => {
+                // A thought the person opened stays as it ends.
+                let opened = self.opened;
+                let worked = |item: &Item| worked(item) && !(item.kind == "thought" && opened.thoughts.contains(&item.id));
                 let mut k = 0;
+                // Sub-agents of one line stay together until all ended well.
                 while k < inside.len() {
                     let item = inside[k];
                     if item.inside.is_some() || (item.kind == "plan" && live) {
                         k += 1;
+                        continue;
+                    }
+                    if let Some((group, after)) = group_at(inside, k) {
+                        self.each(&group);
+                        k = after;
                         continue;
                     }
                     if !worked(item) {
@@ -1199,7 +1267,7 @@ impl<'a> Builder<'a> {
                         continue;
                     }
                     let mut end = k;
-                    while end < inside.len() && (worked(inside[end]) || inside[end].inside.is_some()) {
+                    while end < inside.len() && (worked(inside[end]) && group_at(inside, end).is_none() || inside[end].inside.is_some()) {
                         end += 1;
                     }
                     // Thoughts that ended are of what went well: they go.
@@ -1208,13 +1276,11 @@ impl<'a> Builder<'a> {
                     let Some(first) = run.first() else { continue };
                     let open = self.opened.runs.contains(&first.id);
                     if run.len() > 1 {
-                        let label = self.summed(&run[0].id, run.iter().copied(), live);
+                        let label = self.summed(&run[0].id, &run, live);
                         self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open, warn: false }, Some(Act::Run(run[0].id.clone())));
                     }
                     if open || run.len() == 1 {
-                        for step in &run {
-                            self.item(step, 0);
-                        }
+                        self.each(&run);
                     }
                 }
                 return;
@@ -1227,37 +1293,34 @@ impl<'a> Builder<'a> {
                 k += 1;
                 continue;
             }
+            if let Some((group, after)) = group_at(inside, k) {
+                self.each(&group);
+                k = after;
+                continue;
+            }
             if live && is_step(item) {
                 let mut end = k;
-                while end < inside.len() && (is_step(inside[end]) || inside[end].inside.is_some()) {
+                while end < inside.len() && (is_step(inside[end]) && group_at(inside, end).is_none() || inside[end].inside.is_some()) {
                     end += 1;
                 }
                 let run: Vec<&'a Item> = inside[k..end].iter().copied().filter(|i| i.inside.is_none()).collect();
                 let finished = run.iter().filter(|i| !doing(i)).count();
                 let folded = finished.saturating_sub(3);
-                if folded > 1 && !self.opened.runs.contains(&run[0].id) {
-                    let mut kept = 0;
-                    let label = self.summed(&run[0].id, run.iter().filter(|i| !doing(i)).take(folded).copied(), live);
-                    let act = Act::Run(run[0].id.clone());
-                    self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: false, warn: false }, Some(act.clone()));
+                if folded > 1 {
+                    let open = self.opened.runs.contains(&run[0].id);
                     let away: Vec<&Item> = run.iter().copied().filter(|i| !doing(i)).take(folded).collect();
-                    self.folded(run[0], &away, &act);
-                    for step in &run {
-                        if !doing(step) && kept < folded {
-                            kept += 1;
-                            continue;
-                        }
-                        self.item(step, 0);
-                    }
-                } else {
-                    if folded > 1 {
-                        let label = self.summed(&run[0].id, run.iter().filter(|i| !doing(i)).take(folded).copied(), live);
-                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: true, warn: false }, Some(Act::Run(run[0].id.clone())));
-                    }
-                    for step in &run {
-                        self.item(step, 0);
+                    let label = self.summed(&run[0].id, &away, live);
+                    let act = Act::Run(run[0].id.clone());
+                    self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open, warn: false }, Some(act.clone()));
+                    if !open {
+                        self.folded(run[0], &away, &act);
+                        let left: Vec<&'a Item> = run.iter().copied().filter(|step| !away.iter().any(|gone| gone.id == step.id)).collect();
+                        self.each(&left);
+                        k = end;
+                        continue;
                     }
                 }
+                self.each(&run);
                 k = end;
                 continue;
             }
@@ -1266,8 +1329,45 @@ impl<'a> Builder<'a> {
                 k += 1;
                 continue;
             }
-            self.item(item, 0);
-            k += 1;
+            let (row, after) = in_a_row(inside, k);
+            self.each(&row);
+            k = after;
+        }
+    }
+
+    /// The rows of `items`: three sub-agents or more begun in a row are one
+    /// line, which opens to them (0.49), so that a wide search does not push
+    /// away what was said. One that waits for the person stays in sight.
+    fn each(&mut self, items: &[&'a Item]) {
+        let mut k = 0;
+        while let Some(first) = items.get(k) {
+            let group = &items[k..k + items[k..].iter().take_while(|item| is_agent(item)).count()];
+            if group.len() < GROUP {
+                self.item(first, 0);
+                k += 1;
+                continue;
+            }
+            k += group.len();
+            let act = Act::Run(format!("{}/agents", first.id));
+            let open = matches!(&act, Act::Run(id) if self.opened.runs.contains(id));
+            let of = |state: &str| group.iter().filter(|item| item.str("state") == state).count();
+            let states = [(of("doing"), "working"), (of("failed"), "failed"), (of("stopped"), "stopped")];
+            let what = states.iter().filter(|(n, _)| *n > 0).map(|(n, word)| format!("{n} {word}")).collect::<Vec<_>>().join(", ");
+            let spins = states[0].0 > 0;
+            let began = group.iter().filter_map(|item| item.j.num("began")).filter(|began| *began > 1e12).fold(f64::INFINITY, f64::min);
+            let over = group.iter().filter_map(|item| Some(item.j.num("began")? + item.j.num("ms")?)).fold(0., f64::max);
+            let until = if spins { self.now } else { over };
+            let right = Some(until - began).filter(|ms| ms.is_finite() && *ms >= 1000.).map(|ms| (took(ms), Ink::Tertiary)).into_iter().collect();
+            let ink = if states[1].0 > 0 { Ink::Red } else { Ink::Tertiary };
+            let verb = format!("{} sub-agents", group.len());
+            let body = Body::Step { icon: Icon::Agent, ink, verb, told: false, what, letters: letters("agent"), right, depth: 0, opens: true, open, spins, stop: false };
+            self.push(first, 12, Kind::Step, 28., 0., self.width, body, Some(act));
+            for item in group {
+                let asks = self.asked.as_deref().is_some_and(|asked| asked == item.id || self.children.get(item.id.as_str()).is_some_and(|kids| kids.iter().any(|kid| kid.id == asked)));
+                if open || asks {
+                    self.item(item, 1);
+                }
+            }
         }
     }
 
@@ -1440,24 +1540,25 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            // Until it has words, the line at the end says that it thinks.
-            "thought" if item.open() && item.str("text").trim().is_empty() && self.c.does_now(&item.id) => {}
+            // What is thought now is the line that says what the agent does:
+            // what it is about, and its words under it for who opens them.
             "thought" => {
-                let open = item.open() || self.opened.thoughts.contains(&item.id);
-                let ms = item.j.num("ms");
-                let verb = if item.open() { "Thinking".to_owned() } else { "Thought".to_owned() };
-                let right = ms.filter(|ms| !item.open() && *ms >= 1000.).map(|ms| vec![(format!("for {}", took(ms)), Ink::Tertiary)]).unwrap_or_default();
-                self.push(
-                    item,
-                    0,
-                    Kind::Step,
-                    28.,
-                    indent,
-                    width - indent,
-                    Body::Step { icon: Icon::Thought, ink: Ink::Tertiary, verb, told: false, what: String::new(), letters: Style::Entry, right, depth, opens: true, open, spins: false, stop: false },
-                    Some(Act::Thought(item.id.clone())),
-                );
-                if open && !item.str("text").trim().is_empty() {
+                let words = !item.str("text").trim().is_empty();
+                let open = words && self.opened.thoughts.contains(&item.id);
+                let body = if item.open() {
+                    let now = self.c.state.get("now");
+                    let told = now.filter(|_| self.c.does_now(&item.id));
+                    if now.is_some() && told.is_none() && !open {
+                        return;
+                    }
+                    let text = told.and_then(|now| now.str("text")).unwrap_or("Thinking").to_owned();
+                    Body::Now { text, time: super::now::time(told.and_then(|now| now.num("since")), self.now), opens: words.then_some(open) }
+                } else {
+                    let right = item.j.num("ms").filter(|ms| *ms >= 1000.).map(|ms| vec![(format!("for {}", took(ms)), Ink::Tertiary)]).unwrap_or_default();
+                    Body::Step { icon: Icon::Thought, ink: Ink::Tertiary, verb: "Thought".to_owned(), told: false, what: String::new(), letters: Style::Entry, right, depth, opens: true, open, spins: false, stop: false }
+                };
+                self.push(item, 0, Kind::Step, 28., indent, width - indent, body, words.then(|| Act::Thought(item.id.clone())));
+                if open {
                     let room = width - indent - 25.;
                     let laid = self.laid(item, 1, Lay::Thought(room));
                     self.y += 2.;
@@ -1501,14 +1602,21 @@ impl<'a> Builder<'a> {
                         }
                     };
                     self.y += 5.;
-                    self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, framed: change.is_some(), path }, None);
+                    self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, framed: change.is_some(), path, out: None }, None);
                     self.y += 7.;
                 }
             }
+            // One line, which opens to its steps.
+            "plan" if item.j.arr("steps").is_empty() => {}
             "plan" => {
-                for (n, step) in item.j.arr("steps").iter().enumerate() {
-                    let body = Body::Plan { text: step.str("text").unwrap_or_default().to_owned(), state: step.str("state").unwrap_or_default().to_owned() };
-                    self.push(item, n.min(250) as u8, Kind::Step, 26., indent, width - indent, body, None);
+                let steps: Vec<_> = item.j.arr("steps").iter().map(super::todos::step).collect();
+                let done = steps.iter().filter(|(_, state)| *state == super::todos::State::Done).count();
+                let open = self.opened.steps.contains(&item.id);
+                let right = vec![(format!("{done}/{}", steps.len()), Ink::Tertiary)];
+                let line = Body::Step { icon: Icon::Check, ink: Ink::Tertiary, verb: "To-dos".to_owned(), told: false, what: String::new(), letters: Style::Entry, right, depth, opens: true, open, spins: false, stop: false };
+                self.push(item, 0, Kind::Step, 28., indent, width - indent, line, Some(Act::Step(item.id.clone())));
+                for (n, (text, state)) in steps.into_iter().enumerate().filter(|_| open) {
+                    self.push(item, (n + 1).min(250) as u8, Kind::Step, 26., indent + 25., width - indent - 25., Body::Plan { text, state }, None);
                 }
             }
             // A compaction (0.29): a break, with the sizes it went between.
@@ -1667,7 +1775,7 @@ impl<'a> Builder<'a> {
             let lines: Vec<BoxLine> = tail(item.str("out"), LIVE).into_iter().map(|text| BoxLine { number: String::new(), text, sign: 0 }).collect();
             let height = 20. + lines.len() as f64 * 18.;
             self.y += 4.;
-            self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, framed: false, path: String::new() }, Some(Act::Step(item.id.clone())));
+            self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, framed: false, path: String::new(), out: None }, Some(Act::Step(item.id.clone())));
             self.y += 6.;
         }
         // What it looked at is in sight, opened or not.
@@ -1683,33 +1791,48 @@ impl<'a> Builder<'a> {
                 let (lines, more) = diff_lines(item.str("diff"), 12);
                 let height = lines.len() as f64 * 19. + if more.is_some() { 26. } else { 0. } + 2.;
                 self.y += 5.;
-                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: true, path: item.str("what").lines().next().unwrap_or_default().to_owned() }, Some(Act::More(item.id.clone())));
+                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: true, path: item.str("what").lines().next().unwrap_or_default().to_owned(), out: None }, Some(Act::More(item.id.clone())));
                 self.y += 7.;
             } else if cut || (has("out") && !kids.iter().any(|k| k.kind == "text")) {
-                let fit = 12;
                 let mut lines = vec![];
                 if cut {
                     let mut ran: Vec<String> = whole.lines().flat_map(|line| text::wrap_code(&text::as_is(line), Style::Mono, room - 26.)).collect();
-                    let more = ran.len().saturating_sub(fit);
-                    if more > 1 {
-                        ran.truncate(fit);
-                        ran.push(format!("… {more} more lines"));
+                    let more = ran.len().saturating_sub(FIT);
+                    let cut = more > 1 && !self.opened.whole.contains(&item.id);
+                    if cut {
+                        ran.truncate(FIT);
                     }
                     lines.extend(ran.into_iter().map(|text| BoxLine { number: String::new(), text, sign: RAN }));
+                    if cut {
+                        lines.push(BoxLine { number: String::new(), text: format!("{more} more lines"), sign: CUT });
+                    }
                 }
-                let mut more = None;
+                let (mut more, mut act, mut side) = (None, None, None);
                 let mut gap = 0.;
                 if has("out") && !kids.iter().any(|k| k.kind == "text") {
                     gap = if cut { RAN_GAP } else { 0. };
                     let all: Vec<&str> = item.str("out").trim_end_matches('\n').split('\n').collect();
-                    let dropped = j.num("cut").unwrap_or(0.) as usize;
-                    let skipped = all.len().saturating_sub(fit);
-                    lines.extend(all[skipped..].iter().map(|l| BoxLine { number: String::new(), text: (*l).to_owned(), sign: 0 }));
-                    more = (skipped > 0 || dropped > 0).then(|| if dropped > 0 { format!("{dropped} earlier bytes") } else { format!("{skipped} earlier lines") });
+                    let dropped = j.num("cut").unwrap_or(0.) as u64;
+                    let skipped = all.len().saturating_sub(self.opened.out.get(&item.id).copied().unwrap_or(FIT));
+                    let of = if verb == "run" { Side::End } else { Side::Beginning };
+                    let shown = if of == Side::End { &all[skipped..] } else { &all[..all.len() - skipped] };
+                    lines.extend(shown.iter().map(|l| BoxLine { number: String::new(), text: (*l).to_owned(), sign: 0 }));
+                    // What the program left out comes with a press, too;
+                    // beyond what it keeps there is no more.
+                    let asks = dropped > 0 && item.str("out").len() <= SENT;
+                    more = match (of, skipped, dropped) {
+                        (_, 0, 0) => None,
+                        (Side::Beginning, 0, _) => None,
+                        (Side::Beginning, n, _) => Some(format!("{n} more lines")),
+                        (Side::End, _, dropped) if dropped > 0 && (asks || skipped == 0) => Some(format!("{} earlier", crate::app::attached::bytes(dropped))),
+                        (Side::End, n, _) => Some(format!("{n} earlier lines")),
+                    };
+                    act = (skipped > 0 || asks).then(|| Act::Out(item.id.clone()));
+                    side = Some(of);
                 }
                 let height = 20. + gap + lines.len() as f64 * 18. + if more.is_some() { 18. } else { 0. };
                 self.y += 5.;
-                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: false, path: String::new() }, None);
+                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: false, path: String::new(), out: side }, act);
                 self.y += 7.;
             }
             // What let it run without asking, in the quiet ink of a thought.
@@ -1728,6 +1851,14 @@ impl<'a> Builder<'a> {
             }
         } else if spins && let Some(last) = kids.iter().rev().find(|k| k.kind == "step" && self.asked.as_deref() != Some(k.id.as_str())) {
             self.item(last, depth + 1);
+        } else if verb == "agent" && !kids.iter().any(|kid| kid.kind == "step") {
+            // Of one whose steps are not told: what it does, then how what it
+            // came back with begins.
+            let says = if spins { j.get("does").and_then(|does| does.str("text")) } else { j.str("came") };
+            if let Some(says) = says.map(str::trim).filter(|says| !says.is_empty()) {
+                self.y -= 4.;
+                self.push(item, 13, Kind::Step, 22., indent + TOLD, width - indent - TOLD, Body::Other { title: says.to_owned() }, None);
+            }
         }
     }
 }
@@ -1741,6 +1872,54 @@ fn asked_step(c: &Conversation) -> Option<String> {
     }
     let turn = ask.turn.clone().or_else(|| c.running().map(|t| t.id.clone()))?;
     c.items.iter().rev().find(|i| i.kind == "step" && i.turn.as_deref() == Some(turn.as_str()) && i.str("state") == "doing").map(|i| i.id.clone())
+}
+
+/// What went wrong at last in `steps`, as the end of the line they fold into.
+fn wrong<'b>(steps: impl DoubleEndedIterator<Item = &'b Item>) -> String {
+    let n = failed(steps);
+    if n > 0 { format!(" · {n} failed") } else { String::new() }
+}
+
+/// The step of a sub-agent.
+fn is_agent(item: &Item) -> bool {
+    item.kind == "step" && item.str("verb") == "agent"
+}
+
+/// How many sub-agents begun in a row are one line.
+const GROUP: usize = 3;
+
+/// The sub-agents of one line that begin at `k`, where not all of them ended
+/// well, and where what comes after them begins.
+fn group_at<'b>(inside: &[&'b Item], k: usize) -> Option<(Vec<&'b Item>, usize)> {
+    let (row, after) = in_a_row(inside, k);
+    (row.len() >= GROUP && row.iter().any(|agent| !worked(agent))).then_some((row, after))
+}
+
+/// The item at `k` and, where it is a sub-agent's, those begun right after
+/// it; and where what comes next begins.
+fn in_a_row<'b>(inside: &[&'b Item], k: usize) -> (Vec<&'b Item>, usize) {
+    let mut row = vec![inside[k]];
+    let mut after = k + 1;
+    while is_agent(row[0]) && let Some(next) = inside.get(after) && (next.inside.is_some() || is_agent(next)) {
+        if next.inside.is_none() {
+            row.push(next);
+        }
+        after += 1;
+    }
+    (row, after)
+}
+
+/// The name of the file the edits of a turn went into, where it is one.
+fn only_file(inside: &[&Item]) -> Option<String> {
+    let edits = inside.iter().filter(|item| item.kind == "step" && item.str("verb") == "edit" && item.str("state") == "done");
+    let files: HashSet<&str> = edits.flat_map(|edit| names(edit)).collect();
+    let file = files.iter().next().filter(|_| files.len() == 1)?;
+    Some(crate::app::text_field::visible(file.rsplit('/').next().unwrap_or(file)))
+}
+
+/// The files a step read or edited, each by its way there.
+fn names(step: &Item) -> impl Iterator<Item = &str> {
+    step.str("what").lines().flat_map(|line| line.split(", ")).map(str::trim).filter(|name| !name.is_empty())
 }
 
 fn is_step(item: &Item) -> bool {
@@ -1777,13 +1956,17 @@ fn brief(item: &Item) -> bool {
 }
 
 /// What a run of steps did, in words: "Read 6 files, searched 2 times".
+/// A file read or edited more than once is one file.
 fn summary<'b>(steps: impl Iterator<Item = &'b Item>) -> String {
     let mut counts: Vec<(&str, usize)> = vec![];
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
     for step in steps {
         let verb = if step.kind == "thought" { "thought" } else { step.str("verb") };
+        let files: Vec<&str> = if matches!(verb, "read" | "edit") { names(step).collect() } else { Vec::new() };
+        let n = if files.is_empty() { 1 } else { files.into_iter().filter(|file| seen.insert((verb, file))).count() };
         match counts.iter_mut().find(|(v, _)| *v == verb) {
-            Some((_, n)) => *n += 1,
-            None => counts.push((verb, 1)),
+            Some((_, all)) => *all += n,
+            None => counts.push((verb, n)),
         }
     }
     let words: Vec<String> = counts
@@ -1927,15 +2110,19 @@ pub fn words(row: &Row) -> String {
             }
             s.trim().to_owned()
         }
-        Body::Box { lines, .. } => lines.iter().map(|l| if l.number.is_empty() { l.text.clone() } else { format!("{} {}", l.number, l.text) }).collect::<Vec<_>>().join("\n"),
+        Body::Box { lines, more, out, .. } => {
+            let lines = lines.iter().map(|l| if l.number.is_empty() { l.text.clone() } else { format!("{} {}", l.number, l.text) });
+            let (over, under) = if *out == Some(Side::End) { (more.clone(), None) } else { (None, more.clone().filter(|_| out.is_some())) };
+            over.into_iter().chain(lines).chain(under).collect::<Vec<_>>().join("\n")
+        }
         Body::Plan { text, .. } | Body::Other { title: text } => text.clone(),
         Body::Divider { label, sizes, .. } if !sizes.is_empty() => format!("{label} · {sizes}"),
         Body::Divider { label, .. } => label.clone(),
         Body::New => NEW.to_owned(),
-        Body::Now { text, time } => std::iter::once(text.as_str()).chain(time.as_deref()).collect::<Vec<_>>().join(" "),
+        Body::Now { text, time, .. } => std::iter::once(text.as_str()).chain(time.as_deref()).collect::<Vec<_>>().join(" "),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
-        Body::Summary { files, place, add, del } => std::iter::once(of_files(*files) + place).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
+        Body::Summary { files, file, place, add, del } => std::iter::once(changed(*files, file.as_deref(), place)).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
         Body::Ran { words, .. } => words.join(" "),
         Body::WhatRan { lines } => lines.iter().map(|line| line.told(crate::chat::js::now_ms())).collect::<Vec<_>>().join("\n"),
         Body::Foot { .. } => String::new(),
@@ -2053,7 +2240,7 @@ mod tests {
             let built = build(&c, &mut Cache::default(), &Opened::default(), room, 0.);
             let row = built.rows.iter().find(|row| matches!(row.body, Body::Summary { .. })).unwrap();
             assert!(row.width <= room, "{} in {room}", row.width);
-            let Body::Summary { files, place, add, del } = &row.body else { unreachable!() };
+            let Body::Summary { files, place, add, del, .. } = &row.body else { unreachable!() };
             (of_files(*files) + place, *add, *del)
         };
         assert_eq!(button(600.), ("6 files in web and server".into(), 51, 9));
@@ -2420,8 +2607,21 @@ mod tests {
             r#"{"n":2,"state":{"asks":["a"]}}"#,
         ]);
         let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
-        // The live thought streams its words under its line.
-        assert_eq!(kinds(&built), ["step Ran ls", "step Thought ", "step Thinking ", "Thought"]);
+        // The live thought is one line, and has its words under it for who
+        // opened that; they stay as it ends, however short it was and
+        // whatever is hidden of what went well.
+        assert_eq!(kinds(&built), ["step Ran ls", "step Thought ", "Now"]);
+        let mut asked = Opened::default();
+        asked.toggle(&Act::Thought("h3".into()));
+        assert_eq!(kinds(&build(&c, &mut Cache::default(), &asked, 600., 0.)), ["step Ran ls", "step Thought ", "Now", "Thought"]);
+        let ended = |shows: Steps| {
+            let mut c = conversation(&[r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0},{"id":"h3","kind":"thought","turn":"t","at":7,"text":"Now","ms":900}]}"#]);
+            c.apply(&J::parse(r#"{"n":2,"state":{"phase":"working"}}"#).unwrap());
+            let mut opened = Opened { shows, ..Opened::default() };
+            opened.toggle(&Act::Thought("h3".into()));
+            kinds(&build(&c, &mut Cache::default(), &opened, 600., 0.))
+        };
+        assert_eq!((ended(Steps::Everything), ended(Steps::HideWorked)), (vec!["step Thought ".to_owned(), "Thought".into()], vec!["step Thought ".into(), "Thought".into()]));
         let Body::Step { right, .. } = &built.rows[0].body else { panic!() };
         assert!(right.is_empty(), "{right:?}");
         // Opened, a finished turn shows every thought.
@@ -2430,6 +2630,26 @@ mod tests {
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["fold Worked open", "step Thought ", "text", "foot"]);
+    }
+
+    /// While a card asks, the turn waits for the person; and what is left of
+    /// its list in a finished turn is a line that opens.
+    #[test]
+    fn a_turn_says_that_it_waits_for_the_person_and_its_list_is_one_line_later() {
+        let turn = |end: &str, state: &str| {
+            let c = conversation(&[&format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":1000{end}}},{{"id":"p","kind":"plan","turn":"t","at":2,"steps":[{{"text":"One","state":"done"}},{{"text":"Two","does":"Doing two","state":"doing"}}]}},{{"id":"r","kind":"step","turn":"t","at":3,"verb":"run","title":"Ran","what":"ls","state":"done"}},{{"id":"x","kind":"text","turn":"t","at":4,"text":"Done."}}],"state":{state}}}"#)]);
+            let mut opened = Opened::default();
+            opened.toggle(&Act::Turn("t".into()));
+            let shown = |opened: &Opened| build(&c, &mut Cache::default(), opened, 600., 9000.).rows.iter().map(words).collect::<Vec<_>>();
+            let folded = shown(&opened);
+            opened.toggle(&Act::Step("p".into()));
+            (folded, shown(&opened))
+        };
+        assert_eq!(turn("", r#"{"phase":"asking"}"#).0, ["Waiting for you", "Ran ls", "Done."]);
+        assert_eq!(turn("", r#"{"phase":"working"}"#).0[0], "Working for 8 s");
+        let (folded, open) = turn(r#","ms":8000,"end":"done""#, r#"{"phase":"quiet"}"#);
+        assert_eq!(folded[1..3], ["To-dos  1/2", "Ran ls"]);
+        assert_eq!(open[1..4], ["To-dos  1/2", "One", "Doing two"]);
     }
 
     #[test]
@@ -2507,7 +2727,7 @@ mod tests {
         assert_eq!(ends("done", r#","ms":8000"#), ["text", "foot"]);
         assert_eq!(ends("stopped", r#","ms":8000"#), ["fold Stopped after 8 s", "text", "foot"]);
         assert_eq!(ends("failed", r#","ms":8000"#), ["fold Failed after 8 s", "text", "foot"]);
-        assert_eq!(ends("unknown", ""), ["fold Ended unseen", "text", "foot"]);
+        assert_eq!(ends("unknown", ""), ["fold Cut off", "text", "foot"]);
         // One its plan stopped waits for its plan, in the warning tone; one
         // that failed for anything else says so as before.
         assert_eq!(ends("failed", r#","ms":312000,"by":"plan""#), ["fold Plan ran out after 5 m 12 s warn", "text", "foot"]);
@@ -2577,6 +2797,79 @@ mod tests {
         assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Worked for 11 s · 2 steps", "It runs.", ""]);
     }
 
+    /// The rows of one turn with `steps` in it, opened as `opened` says.
+    fn rows_of(steps: &[&str], end: &str, opened: &Opened) -> Vec<String> {
+        let steps: Vec<String> = steps.iter().enumerate().map(|(k, step)| format!(r#"{{"id":"s{k}","kind":"step","turn":"t","at":{},{step}}}"#, k + 2)).collect();
+        let set = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":1{end}}},{}]}}"#, steps.join(","));
+        let built = build(&conversation(&[&set]), &mut Cache::default(), opened, 600., 2e12);
+        built.rows.iter().filter(|row| !matches!(row.body, Body::Now { .. })).map(|row| words(row).replace('\n', " / ")).collect()
+    }
+
+    #[test]
+    fn a_folded_line_counts_a_file_once_and_says_what_was_not_mended_since() {
+        let edit = r#""verb":"edit","title":"Edited","what":"src/render.rs","state":"done""#;
+        let run = |what: &str, exit: u8| format!(r#""verb":"run","title":"Ran","what":"{what}","state":"done","exit":{exit}"#);
+        let (failed, went) = (run("cargo test", 101), run("cargo test", 0));
+        let folded = |steps: &[&str]| rows_of(steps, r#","ms":72000,"end":"done""#, &Opened::default())[0].clone();
+        assert_eq!(folded(&[edit, edit, &failed, &went]), "Worked for 1 m 12 s · 4 steps");
+        assert_eq!(folded(&[edit, &went, &failed, &failed]), "Worked for 1 m 12 s · 4 steps · 2 failed");
+        // While it runs, over the last three.
+        let runs = |steps: &[&str]| rows_of(steps, "", &Opened::default()).iter().find(|said| said.starts_with("Edited")).cloned().unwrap();
+        assert_eq!(runs(&[edit, edit, &failed, &went, &went, &went]), "Edited 1 file, ran 1 command · 1 failed");
+        assert_eq!((failing("Edited 1 file · 1 failed"), failing("Worked for 2 s · 1 step")), (17, 24));
+    }
+
+    #[test]
+    fn three_sub_agents_begun_in_a_row_are_one_line_that_opens_to_them() {
+        let agent = |state: &str| format!(r#""verb":"agent","title":"Asked a sub-agent","what":"Look","began":1999999940000,"ms":30000,"state":"{state}","came":"It is in place.rs.""#);
+        let (works, done, failed) = (agent("doing"), agent("done"), agent("failed"));
+        let all = [works.as_str(), &done, &failed];
+        let mut opened = Opened::default();
+        assert_eq!(rows_of(&all, "", &opened).iter().filter(|said| said.contains("sub-agent")).collect::<Vec<_>>(), ["3 sub-agents 1 working, 1 failed 1 m"]);
+        opened.runs.insert("s0/agents".into());
+        let open = rows_of(&all, "", &opened);
+        assert_eq!(open.iter().filter(|said| said.starts_with("Asked a sub-agent")).count(), 3, "{open:?}");
+        // One that ended does not leave the others where what worked folds,
+        // until all of them ended well.
+        let hides = Opened { shows: Steps::HideWorked, ..Opened::default() };
+        let lines = |steps: &[&str]| rows_of(steps, "", &hides).into_iter().filter(|said| said.contains("agent")).collect::<Vec<_>>();
+        assert_eq!(lines(&[&works, &done, &works]), ["3 sub-agents 2 working 1 m"]);
+        assert_eq!(lines(&[&done, &done, &done]), ["Ran 3 agents"]);
+        // Of two each has its own; under one that ended, what it came to.
+        let two = rows_of(&all[..2], "", &Opened::default());
+        assert!(!two.iter().any(|said| said.contains("sub-agents")) && two.contains(&"It is in place.rs.".to_owned()), "{two:?}");
+    }
+
+    #[test]
+    fn all_a_step_printed_can_be_read_and_what_was_found_shows_from_its_beginning() {
+        let lines: Vec<String> = (1..=30).map(|n| n.to_string()).collect();
+        let step = |verb: &str, more: &str| format!(r#""verb":"{verb}","title":"Did","what":"x","state":"done","out":"{}"{more}"#, lines.join("\\n"));
+        let mut opened = Opened::default();
+        opened.steps.insert("s0".into());
+        opened.turns.insert("t".into());
+        let end = r#","ms":72000,"end":"done""#;
+        let said = |step: &str, opened: &Opened| rows_of(&[step], end, opened)[2].split(" / ").map(str::to_owned).collect::<Vec<_>>();
+        let (ran, found) = (step("run", ""), step("search", ""));
+        let shown = said(&ran, &opened);
+        assert_eq!((shown[0].as_str(), shown[1].as_str(), shown.len()), ("18 earlier lines", "19", 13));
+        let shown = said(&found, &opened);
+        assert_eq!((shown[0].as_str(), shown[12].as_str()), ("1", "18 more lines"));
+        assert_eq!(said(&step("run", r#","cut":90000"#), &opened)[0], format!("{} earlier", crate::app::attached::bytes(90000)));
+        opened.out.insert("s0".into(), FIT + FIT_MORE);
+        assert_eq!(said(&ran, &opened).len(), 30);
+    }
+
+    #[test]
+    fn one_file_a_turn_changed_is_named_under_its_answer() {
+        let edit = r#""verb":"edit","title":"Edited","what":"src/render.rs","state":"done""#;
+        let end = |more: &str| format!(r#","ms":72000,"end":"done","files":1,"add":12,"del":4{more}"#);
+        let said = |more: &str, steps: &[&str]| rows_of(steps, &end(more), &Opened::default()).pop().unwrap();
+        assert_eq!(said("", &[edit, edit]), "render.rs +12 −4");
+        // As the program names it, also where a command changed it.
+        assert_eq!(said(r#","checkpoint":{"file":"docs/guide.md"}"#, &[r#""verb":"run","title":"Ran","what":"x","state":"done""#]), "guide.md +12 −4");
+        assert_eq!(said("", &[r#""verb":"run","title":"Ran","what":"x","state":"done""#]), "1 file +12 −4");
+    }
+
     #[test]
     fn a_command_its_line_cuts_stands_whole_over_what_it_printed() {
         let build_of = |what: &str, out: &str, width: f64| {
@@ -2599,7 +2892,7 @@ mod tests {
         // A script's beginning, and how much more there is.
         let script = (1..=40).map(|n| format!("echo {n}")).collect::<Vec<_>>().join("\n");
         let (_, lines) = build_of(&script, "", 600.).unwrap();
-        assert_eq!((lines.len(), lines[12].1.as_str()), (13, "… 28 more lines"));
+        assert_eq!((lines.len(), lines[12].clone()), (13, line(CUT, "28 more lines")));
     }
 
     #[test]

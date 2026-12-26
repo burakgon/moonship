@@ -315,6 +315,20 @@ pub fn one_of(ask: &Item, question: usize) -> Option<String> {
     (count > 1).then(|| format!("{number} of {count}"))
 }
 
+/// How many cards wait for an answer, where more than this one do.
+pub fn cards(ask: &Item) -> Option<String> {
+    ask.j.num("cards").filter(|cards| *cards > 1.).map(|cards| format!("1 of {cards}"))
+}
+
+/// What stands beside a question's title in a card `width` wide: what it is
+/// about, in its agent's word or two, and which of several it is.
+pub fn aside_of(ask: &Item, question: usize, width: f64) -> Option<String> {
+    let of = ask.j.arr("questions").get(question);
+    let about = of.and_then(|of| of.str("header")).map(text::as_is).filter(|header| width >= 460. && header.chars().count() <= 24);
+    let said: Vec<String> = about.into_iter().chain(one_of(ask, question).or_else(|| cards(ask))).collect();
+    (!said.is_empty()).then(|| said.join(" · "))
+}
+
 /// Whether the question shown is the last of several, on this card or on one
 /// of its own as in a Terminal: what answers it sends them all.
 fn ends_several(ask: &Item, question: usize) -> bool {
@@ -815,7 +829,7 @@ impl Talk {
         let px = |v: f64| (v * scale).round() as i32;
         let (c, lit) = (t.chrome, self.card_hover == Some(Pick::Fold));
         let line = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: px(20.) };
-        let aside = one_of(ask, asking.question);
+        let aside = aside_of(ask, asking.question, f64::from(card.width) / scale);
         let asked = title_of(ask.j.arr("questions").get(asking.question).and_then(|q| q.str("title")).unwrap_or_default(), f64::MAX);
         let begins = asked.iter().flat_map(|(_, part)| &part.lines).map(line_text).find(|line| !line.trim().is_empty()).unwrap_or_default();
         let [edge, begins_at, beside, room] = [16., 26., beside_title(aside.as_deref()), ARROW_ROOM].map(px);
@@ -841,7 +855,7 @@ impl Talk {
         let hover = self.card_hover.clone();
         let Some(asking) = &self.asking else { return };
         let inner = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: card.height - px(29.) };
-        let aside = one_of(ask, asking.question);
+        let aside = aside_of(ask, asking.question, width);
         let laid = Laid::of(q, aside.as_deref(), asking.at, width);
         let mut moved = asking.moved.to((asking.question, asking.at));
         // The arrow that folds it, and which of several it is before that.
@@ -1011,6 +1025,11 @@ mod tests {
     #[test]
     fn the_marks_in_a_question_are_read() {
         let words = |laid: &text::Laid| laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n");
+        // What it is about, and which of several it is or how many wait.
+        let ask = |more: &str| Item::of(J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"choose","questions":[{{"title":"Which?","header":"Layout"}}]{more}}}"#)).unwrap(), 1).unwrap();
+        assert_eq!(aside_of(&ask(""), 0, 700.).as_deref(), Some("Layout"));
+        assert_eq!(aside_of(&ask(r#","number":2,"count":3,"cards":2"#), 0, 700.).as_deref(), Some("Layout · 2 of 3"));
+        assert_eq!(aside_of(&ask(r#","cards":2"#), 0, 400.).as_deref(), Some("1 of 2"));
         let q = J::parse(r#"{"title":"Keep `draw.rs` **whole**?\n\n- as it is\n- in two","choices":[{"id":"a","name":"1. Split `it` (recommended)","about":"See [the notes](https://example.com/n)."},{"id":"b","name":"(Recommended)"}]}"#).unwrap();
         let laid = Laid::of(&q, None, 0, 700.);
         assert_eq!(words(&laid.title[0].1), "Keep draw.rs whole?");

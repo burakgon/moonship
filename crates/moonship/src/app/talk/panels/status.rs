@@ -31,7 +31,7 @@ impl Status {
         let facts = talk.facts();
         // The agent's other panels, but for what the line over the field
         // shows now: Sub-agents and To-dos while they go on.
-        let on_line = |of: &str| (of == super::AGENTS && !talk.reading.works.is_empty()) || (of == super::TODOS && talk.reading.plan.is_some());
+        let on_line = |of: &str| (of == super::AGENTS && !talk.reading.works.is_empty()) || (of == super::TODOS && !talk.reading.todos.steps.is_empty());
         let others = super::ALL.iter().copied().filter(|of| *of != super::STATUS && !on_line(of) && super::offered(&facts, of)).map(|of| (of, super::line::name(of))).collect();
         Status { agent: agent.to_owned(), told: None, state: talk.conv.state.clone(), profile: held.map(|h| h.account.clone()).filter(|a| !a.is_empty()), left: held.and_then(|h| h.left).map(|(n, _)| n), said: held.map(|h| h.said.clone()).unwrap_or_default(), others }
     }

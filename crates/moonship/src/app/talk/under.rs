@@ -96,6 +96,28 @@ fn signs(actions: &[Action]) -> Vec<Action> {
     actions.iter().map(|a| Action { tip: a.title().to_owned(), words: None, ..a.clone() }).collect()
 }
 
+/// When something was said, at `at` as it is `now` (both ms since 1970), as a
+/// clock `east` seconds east of Greenwich shows it, and short: "14:05",
+/// "Yesterday 14:05", "20 Dec 14:05"; the year where it is another. None
+/// where no time was told.
+pub fn when(at: f64, now: f64, east: i64) -> Option<String> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    if at < 1e12 {
+        return None;
+    }
+    let day = |at: f64| ((at / 1000.) as i64 + east).max(0) as u64;
+    let (at, now) = (day(at), day(now));
+    let clock = format!("{:02}:{:02}", at / 3600 % 24, at / 60 % 60);
+    let ((year, month, date), (this, ..)) = (crate::crash::civil(at / 86_400), crate::crash::civil(now / 86_400));
+    let months = || format!("{date} {}", MONTHS[(month as usize).clamp(1, 12) - 1]);
+    Some(match (now / 86_400).saturating_sub(at / 86_400) {
+        0 => clock,
+        1 => format!("Yesterday {clock}"),
+        _ if year == this => format!("{} {clock}", months()),
+        _ => format!("{} {year}", months()),
+    })
+}
+
 /// How wide a row of actions is, in points.
 pub fn width(actions: &[Action]) -> f64 {
     let sum: f64 = actions.iter().map(Action::width).sum();
@@ -188,5 +210,20 @@ impl super::Talks {
         let before = talk.wants.len();
         press(talk, item, id);
         talk.wants.split_off(before.min(talk.wants.len()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::when;
+
+    #[test]
+    fn a_message_says_when_it_was_said_as_short_as_it_can() {
+        const HOUR: f64 = 3_600_000.;
+        // 27 December 2026, 11:05 in Greenwich.
+        let now = 1_798_369_500_000.;
+        let said = |hours: f64| when(now - hours * HOUR, now, 3 * 3600).unwrap();
+        assert_eq!([said(0.), said(14.), said(15.), said(48.), said(24. * 400.)], ["14:05", "00:05", "Yesterday 23:05", "25 Dec 14:05", "22 Nov 2025"]);
+        assert_eq!(when(1., now, 0), None);
     }
 }

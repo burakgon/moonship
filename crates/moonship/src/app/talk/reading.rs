@@ -110,27 +110,6 @@ pub struct Said {
     pub asked: bool,
 }
 
-/// The plan of the turn that runs: each step's words and state, and the
-/// step it is at.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Plan {
-    pub steps: Vec<(String, String)>,
-    pub now: usize,
-}
-
-impl Plan {
-    fn of(conv: &Conversation) -> Option<Plan> {
-        let turn = conv.running()?.id.clone();
-        let plan = conv.items.iter().rev().find(|i| i.kind == "plan" && i.turn.as_deref() == Some(turn.as_str()))?;
-        let steps: Vec<(String, String)> = plan.j.arr("steps").iter().map(|s| (s.str("text").unwrap_or_default().to_owned(), s.str("state").unwrap_or_default().to_owned())).collect();
-        if steps.is_empty() {
-            return None;
-        }
-        let now = steps.iter().position(|s| s.1 == "doing").or_else(|| steps.iter().position(|s| s.1 != "done")).unwrap_or(steps.len() - 1);
-        Some(Plan { steps, now })
-    }
-}
-
 #[derive(Default)]
 pub struct Reading {
     /// The conversation's name: its Terminal's, as the window last drew it.
@@ -151,9 +130,8 @@ pub struct Reading {
     /// list of all is scrolled, in points.
     pub over: Vec<Work>,
     pub scrolled: f64,
-    /// The plan of the turn that runs, and whether its list is open.
-    pub plan: Option<Plan>,
-    pub planned: bool,
+    /// The list of what the agent does.
+    pub todos: super::todos::Todos,
     /// The name being written anew, in place of the name at the head.
     pub renaming: Option<TextField>,
     /// A step to bring into view once the feed's size is known.
@@ -175,10 +153,7 @@ impl Reading {
         if self.works.is_empty() {
             self.listed = false;
         }
-        self.plan = Plan::of(conv);
-        if self.plan.is_none() {
-            self.planned = false;
-        }
+        self.todos.heard(conv);
         let words = newest_words(conv);
         // Taken back, what comes next is new again.
         if follow || renewed || words.0 < self.seen.0 {
@@ -195,13 +170,12 @@ impl Reading {
     /// Whether a card of its own is open: the one about the conversation,
     /// or a list of the strip's.
     pub fn card_open(&self) -> bool {
-        self.about.is_some() || self.listed || self.planned
+        self.about.is_some() || self.listed
     }
 
     pub fn close(&mut self) {
         self.about = None;
         self.listed = false;
-        self.planned = false;
     }
 
     fn toggle_about(&mut self, anchor: Anchor) {
@@ -529,19 +503,6 @@ impl Talk {
         Some((card, places.into_iter().map(|r| Rect { x: card.x + r.x, y: card.y + r.y, ..r }).collect()))
     }
 
-    /// The plan's list over the strip, and each step's row.
-    fn plan_place(&self, frame: &Frame) -> Option<(Rect, Vec<Rect>)> {
-        let plan = self.reading.plan.as_ref().filter(|_| self.reading.planned && frame.strip.height > 0)?;
-        let pad = frame.px(9.);
-        let each = frame.px(28.);
-        let room = (frame.strip.y - frame.feed.y - frame.px(16.) - 2 * pad).max(each);
-        let n = (plan.steps.len() as i32).min(room / each).max(1);
-        let height = each * n + 2 * pad;
-        let card = Rect { x: frame.column.x, y: frame.strip.y - height - frame.px(6.), width: frame.column.width, height };
-        let rows = (0..n).map(|k| Rect { x: card.x + frame.px(14.), y: card.y + pad + each * k, width: card.width - frame.px(28.), height: each }).collect();
-        Some((card, rows))
-    }
-
     /// The head's parts: the name, and "…", which also holds how much of
     /// the work shows and the agent's panels. In a split the Pane's mark
     /// stands before the name and its cross after the "…".
@@ -630,13 +591,11 @@ impl Talk {
         if let Some(spot) = self.listed_at(frame, x, y) {
             return Some(spot);
         }
-        if let Some((card, _)) = self.plan_place(frame)
-            && has(card)
-        {
+        if self.todos_at(x, y) {
             return Some(Spot::Card);
         }
-        if let Some((part, ..)) = self.lay_line(frame).parts.into_iter().find(|(_, r, ..)| has(*r)) {
-            return Some(Spot::Line(part));
+        if let Some((chip, _)) = self.lay_line(frame).parts.into_iter().find(|(_, r)| has(*r)) {
+            return Some(Spot::Line(chip.part));
         }
         if let Some((title, more)) = self.head_place(frame) {
             if has(title) && self.reading.renaming.is_none() {
@@ -684,14 +643,12 @@ impl Talk {
             }
             Spot::Line(Part::Work) => {
                 self.reading.about = None;
-                self.reading.planned = false;
                 self.reading.listed = !self.reading.listed;
                 self.reading.scrolled = 0.;
             }
             Spot::Line(Part::Todos) => {
-                self.reading.about = None;
-                self.reading.listed = false;
-                self.reading.planned = !self.reading.planned;
+                self.reading.close();
+                self.toggle_todos();
             }
             Spot::Work(id) => {
                 self.reading.listed = false;
@@ -944,18 +901,6 @@ impl Talk {
             }
         }
         self.paint_list(frame, p, t, spin);
-        if let (Some((card, rows)), Some(plan)) = (self.plan_place(frame), &self.reading.plan) {
-            card::small(card, 12., scale, t, p.marks);
-            for (row, (words, state)) in rows.iter().zip(&plan.steps) {
-                let icon = Rect { x: row.x, y: row.y + (row.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
-                match state.as_str() {
-                    "done" => p.sized(icon, Icon::Complete, 15., c.tertiary),
-                    "doing" => p.sized(icon, Icon::Spinner(spin), 15., t.accent()),
-                    _ => p.sized(icon, Icon::Dot, 15., c.tertiary),
-                }
-                p.text(Rect { x: row.x + p.px(26.), width: row.width - p.px(26.), ..*row }, words, Style::Quiet, Align::Start, if state == "done" { c.tertiary } else { c.label });
-            }
-        }
         let lines = if self.reading.about.is_some() { self.about_lines() } else { Vec::new() };
         if let Some((card, places)) = self.about_place(frame, &lines) {
             card::small(card, 14., scale, t, p.marks);
@@ -1116,11 +1061,7 @@ impl Talk {
             }
         }
         self.describe_line(frame, out);
-        if let (Some((_, rows)), Some(plan)) = (self.plan_place(frame), &self.reading.plan) {
-            for (k, (row, (words, state))) in rows.iter().zip(&plan.steps).enumerate() {
-                let _ = writeln!(out, "talk-plan-step {id}/{} {} {} {} {} {state} {words}", k + 1, row.x, row.y, row.width, row.height);
-            }
-        }
+        self.describe_todos(frame, out);
         self.describe_list(frame, out);
         let lines = if self.reading.about.is_some() { self.about_lines() } else { Vec::new() };
         if let Some((card, places)) = self.about_place(frame, &lines) {
@@ -1221,9 +1162,12 @@ mod tests {
         conv.apply(&line);
         let works = works(&conv);
         assert_eq!(works.iter().map(|w| (w.id.as_str(), w.stop, w.asks)).collect::<Vec<_>>(), [("a", false, true), ("b", true, false)]);
-        assert_eq!(super::super::panels::line::work_words(&works, 0), ["1 sub-agent working", "1 command in the background"]);
-        assert_eq!(super::super::panels::line::work_words(&works, 1), ["1 sub-agent", "1 command"]);
-        assert_eq!(super::super::panels::line::work_words(&works, 2), ["2 at work"]);
-        assert_eq!(super::super::panels::line::work_words(&works[..1], 2), ["1 sub-agent"]);
+        let words = |works: &[Work], narrow: u8| super::super::panels::line::work_words(works, narrow).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        // A command alone goes by its own name, and says no ring for it.
+        assert_eq!(super::super::panels::line::work_words(&works, 0), [("1 sub-agent working".to_owned(), true), ("make".to_owned(), false)]);
+        assert_eq!(words(&works, 1), ["1 sub-agent", "make"]);
+        assert_eq!(words(&works, 2), ["2 at work"]);
+        assert_eq!(words(&works[..1], 2), ["1 sub-agent"]);
+        assert_eq!(words(&[works[1].clone(), works[1].clone()], 0), ["2 commands in the background"]);
     }
 }

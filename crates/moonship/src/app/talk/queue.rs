@@ -26,6 +26,9 @@ use crate::app::{
 use std::collections::HashSet;
 use std::time::Instant;
 
+/// For how long a press on Stop does nothing once it took Send's place.
+const TURNED: std::time::Duration = std::time::Duration::from_millis(700);
+
 /// Over the first message, its line of how many and the room under it;
 /// a message's bubble, the room between two; the line of what can be done
 /// with one under it, and each further line that takes; the line that says
@@ -259,8 +262,13 @@ impl Talk {
 
     /// Whether a press on one that waits is not for it: the second of a
     /// double click on one that went, over the one that came to its place; or
-    /// where the same, or that it leaves, is asked already.
+    /// where the same, or that it leaves, is asked already. Nor is a press on
+    /// Stop meant that comes as it takes Send's place: the second of two on
+    /// Send would stop what the first began.
     pub(super) fn not_meant(&self, press: &Press) -> bool {
+        if *press == Press::Stop {
+            return self.turned.is_some_and(|at| at.elapsed() < TURNED);
+        }
         let (Press::Queued(id) | Press::Edit(id) | Press::Unqueue(id) | Press::SendNow(id) | Press::Whole(id)) = press else { return false };
         let asked = if matches!(press, Press::SendNow(_)) { &["drop", "edit", "now"][..] } else { &["drop", "edit"] };
         self.slot.changed.is_some_and(|at| at.elapsed() < CLICK) || self.asked_about(id, asked)

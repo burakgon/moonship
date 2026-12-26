@@ -1,12 +1,15 @@
-//! The line above a chat's field: what goes on now, each a chip with its
-//! words, there only while it is true ("To-dos 2 of 5", "1 sub-agent
-//! working", or that the agent waits for them, and since when, "2 commands
-//! in the background"), and at its right while the
-//! conversation is still read, that it is. When nothing goes on there is
-//! no line. The agent's panels are in the head's "…", under Agent. It has
+//! The line above a chat's field: what stands there only while it is true,
+//! each a chip that opens its own list. The step the agent's list is at, for
+//! how long the turn works, and how much is done ("Running the tests 5 m
+//! 2/5"); what goes on by itself ("1 sub-agent working", or that the agent
+//! waits for them, and since when; "npm start 3 h", "2 commands in the
+//! background"); and at its right while the conversation is still read,
+//! that it is. What the agent does now is the last line of the
+//! conversation, never here. When there is nothing there is no line. It has
 //! its own height in the chat: it never lies over an answer.
 
 use super::super::reading::{Read, Work};
+use super::super::todos::State;
 use super::super::view::{Frame, Talk, Want};
 use super::{AGENTS, ALL, CONTEXT, MCP, MEMORY, REVIEW, RULES, STATUS, TODOS, offered};
 use crate::app::card::Paint;
@@ -23,8 +26,14 @@ const CHIP_GAP: f64 = 6.;
 /// Where a chip's words begin, after its sign, and the room after them.
 const CHIP_WORDS: f64 = 31.;
 const CHIP_SIDE: f64 = 10.;
-/// The room between a chip's words and its time.
+/// The room between a chip's words and its time, and the sign at its end.
 const TIME: f64 = 8.;
+const OPENS: f64 = 18.;
+/// The least a step's words have beside what goes on by itself, before that
+/// says less.
+const WORDS: f64 = 180.;
+/// The most of a command's name.
+const NAME: usize = 32;
 /// The least room between the chips and the words at the right.
 const APART: f64 = 16.;
 /// What the line says while the conversation is still read.
@@ -79,32 +88,70 @@ pub fn about(of: &str) -> &'static str {
     }
 }
 
-/// Where the line's parts are, with their words, and where it says that
-/// the conversation is still read.
+/// What a chip says before its words: that the agent works, rests, or is
+/// done with it; or that it is a command, which works by itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sign {
+    Works,
+    Rests,
+    Done,
+    Command,
+}
+
+/// A chip: its words, since when, and how much of the list is done.
+pub struct Chip {
+    pub part: Part,
+    sign: Sign,
+    words: String,
+    time: Option<String>,
+    count: Option<String>,
+}
+
+impl Chip {
+    /// How wide all of it is but its words, in points.
+    fn around(&self) -> f64 {
+        let ends = self.time.iter().chain(&self.count).map(|words| TIME + Style::Figure.wide(words)).sum::<f64>();
+        CHIP_WORDS + ends + OPENS + CHIP_SIDE
+    }
+
+    fn wide(&self) -> f64 {
+        self.around() + Style::Entry.wide(&self.words)
+    }
+}
+
+/// Where the line's parts are, and where it says that the conversation is
+/// still read.
 pub struct Laid {
-    /// The last is since when, where it says that.
-    pub parts: Vec<(Part, Rect, String, Option<String>)>,
+    pub parts: Vec<(Chip, Rect)>,
     pub reading: Option<Rect>,
 }
 
-/// "1 sub-agent working", "2 commands in the background": what goes on by
-/// itself, by its kind, each with its own words. In a pane too narrow for
+/// What goes on by itself, by its kind, each with its own words and whether
+/// sub-agents are in it: "1 sub-agent working", "2 commands in the
+/// background", one command alone by its name. In a pane too narrow for
 /// them, `narrow` 1, "1 sub-agent" and "2 commands"; in one too narrow for
 /// these, 2, "3 at work".
-pub fn work_words(works: &[Work], narrow: u8) -> Vec<String> {
+pub fn work_words(works: &[Work], narrow: u8) -> Vec<(String, bool)> {
     let agents = works.iter().filter(|w| w.agent).count();
     if narrow > 1 && (1..works.len()).contains(&agents) {
-        return vec![format!("{} at work", works.len())];
+        return vec![(format!("{} at work", works.len()), true)];
     }
     let said = |count: usize, what: &str, how: &str| (count > 0).then(|| format!("{count} {what}{}{}", if count == 1 { "" } else { "s" }, if narrow > 0 { "" } else { how }));
-    [said(agents, "sub-agent", " working"), said(works.len() - agents, "command", " in the background")].into_iter().flatten().collect()
+    let mut commands = works.iter().filter(|w| !w.agent);
+    let alone = commands.next().filter(|_| commands.next().is_none()).map(|work| {
+        let name = if work.what.is_empty() { &work.title } else { &work.what };
+        let line = name.lines().next().unwrap_or_default();
+        if line.chars().count() > NAME { format!("{}…", line.chars().take(NAME - 1).collect::<String>().trim_end()) } else { line.to_owned() }
+    });
+    let commands = alone.or_else(|| said(works.len() - agents, "command", " in the background"));
+    [said(agents, "sub-agent", " working").map(|words| (words, true)), commands.map(|words| (words, false))].into_iter().flatten().collect()
 }
 
 impl Talk {
     /// Whether the chat has the line: while its conversation is still
     /// read or something goes on, and no question stands over the field.
     pub(in crate::app::talk) fn line_shown(&self) -> bool {
-        !self.line_dropped.get() && !self.question_shown() && (!self.conv.ready || !self.reading.works.is_empty() || self.reading.plan.is_some())
+        !self.line_dropped.get() && !self.question_shown() && (!self.conv.ready || !self.reading.works.is_empty() || !self.reading.todos.steps.is_empty())
     }
 
     /// How high the line is, in points, with the gap under it.
@@ -112,29 +159,58 @@ impl Talk {
         if self.line_shown() { AIR } else { 0. }
     }
 
+    /// What the line takes over the field, with the agent's list over it.
+    pub(in crate::app::talk) fn line_room(&self) -> f64 {
+        if self.line_shown() { ROOM + self.reading.todos.high() } else { 0. }
+    }
+
+    /// Whether the list of a part stands open.
+    fn line_open(&self, part: &Part) -> bool {
+        match part {
+            Part::Todos => self.reading.todos.high() > 0.,
+            Part::Work => self.reading.listed,
+        }
+    }
+
     /// The tip of a part of the line.
     pub(in crate::app::talk) fn line_tip(&self, part: &Part) -> String {
         match part {
-            Part::Todos => "To-dos: what the agent does in this turn. Press for the list".to_owned(),
+            Part::Todos => {
+                let todos = &self.reading.todos;
+                format!("To-dos: {} of {} done. Press {}", todos.done(), todos.steps.len(), if super::super::todos::open() { "to fold the list" } else { "for the list" })
+            }
             Part::Work => "What goes on by itself now. Press for the list, with Stop".to_owned(),
         }
     }
 
-    /// The line's parts, each with its words and since when, where it says
-    /// that; `narrow` as in `work_words`.
-    fn chips(&self, narrow: u8) -> Vec<(Part, String, Option<String>)> {
-        let mut chips = vec![];
-        if let Some(plan) = &self.reading.plan {
-            let done = plan.steps.iter().filter(|s| s.1 == "done").count();
-            chips.push((Part::Todos, format!("To-dos {done} of {}", plan.steps.len()), None));
-        }
+    /// The chip of the agent's list: the step it is at, for how long the
+    /// turn has worked, and how many are done.
+    fn todos_chip(&self) -> Option<Chip> {
+        let todos = &self.reading.todos;
+        let of = Some(todos.steps.len()).filter(|of| *of > 0)?;
+        let (sign, words) = match todos.at.map(|at| &todos.steps[at]) {
+            None => (Sign::Done, "All done".to_owned()),
+            Some((words, state)) => (if self.working() && *state == State::Doing { Sign::Works } else { Sign::Rests }, words.clone()),
+        };
+        Some(Chip { part: Part::Todos, sign, words, time: self.turn_time(), count: Some(format!("{}/{of}", todos.done())) })
+    }
+
+    /// Those of what goes on by itself; `narrow` as in `work_words`.
+    fn work_chips(&self, narrow: u8) -> Vec<Chip> {
+        let works = &self.reading.works;
         // The first is that of the sub-agents, where there are any.
-        let mut waits = self.conv.waits().filter(|_| self.reading.works.iter().any(|work| work.agent));
-        for words in work_words(&self.reading.works, narrow) {
-            let (words, time) = waits.take().map_or((words, None), |(words, time)| (words.to_owned(), time));
-            chips.push((Part::Work, words, time));
-        }
-        chips
+        let mut waits = self.conv.waits().filter(|_| works.iter().any(|work| work.agent));
+        let since = |agents: bool| works.iter().filter(|work| work.agent == agents).filter_map(|work| work.since).reduce(f64::min);
+        let chip = |(words, agents): (String, bool)| {
+            let (words, time) = match waits.take() {
+                Some((words, time)) => (words.to_owned(), time),
+                // How long a server has run.
+                None if !agents => (words, super::super::now::time(since(false), self.conv.now())),
+                None => (words, None),
+            };
+            Chip { part: Part::Work, sign: if agents { Sign::Works } else { Sign::Command }, words, time, count: None }
+        };
+        work_words(works, narrow).into_iter().map(chip).collect()
     }
 
     /// Where the line's parts go, in the strip's place: never past its end.
@@ -144,17 +220,32 @@ impl Talk {
         let Some(row) = self.reading.line_row else { return laid };
         let px = |v: f64| frame.px(v);
         let (mut x, end) = (row.x, row.x + row.width);
-        let wide = |(_, words, time): &(Part, String, Option<String>)| px(CHIP_WORDS + Style::Entry.wide(words) + time.as_ref().map_or(0., |time| TIME + Style::Figure.wide(time)) + CHIP_SIDE);
-        let fit = |chips: &Vec<_>| chips.iter().map(|chip| wide(chip) + px(CHIP_GAP)).sum::<i32>() - px(CHIP_GAP) <= row.width;
-        for chip in (0..2).map(|narrow| self.chips(narrow)).find(fit).unwrap_or_else(|| self.chips(2)) {
-            let width = wide(&chip).min(end - x);
+        let mut todos = self.todos_chip();
+        // What the list keeps, however much stands beside it.
+        let least = todos.as_ref().map_or(0, |chip| px(chip.wide().min(chip.around() + WORDS) + CHIP_GAP));
+        let beside = |chips: &Vec<Chip>| chips.iter().map(|chip| px(chip.wide() + CHIP_GAP)).sum::<i32>() - px(CHIP_GAP);
+        let works = (0..2).map(|narrow| self.work_chips(narrow)).find(|chips| least + beside(chips) <= row.width).unwrap_or_else(|| self.work_chips(2));
+        if let Some(chip) = &mut todos {
+            let room = row.width - if works.is_empty() { 0 } else { beside(&works) + px(CHIP_GAP) };
+            // Its words before how long the turn works.
+            if px(chip.wide()) > room && room < least {
+                chip.time = None;
+            }
+            let width = px(chip.wide()).min(room.max(px(chip.around())));
+            x += width + px(CHIP_GAP);
+        }
+        for (k, chip) in todos.into_iter().chain(works).enumerate() {
+            let (at, width) = match chip.part {
+                Part::Todos => (row.x, x - px(CHIP_GAP) - row.x),
+                Part::Work if k == 0 => (row.x, px(chip.wide()).min(row.width)),
+                Part::Work => (x, px(chip.wide()).min(end - x)),
+            };
             // Without room for a word it is left out: the list has it, too.
             if width < px(2. * CHIP_WORDS) {
                 break;
             }
-            let (part, words, time) = chip;
-            laid.parts.push((part, Rect { x, width, ..row }, words, time));
-            x += width + px(CHIP_GAP);
+            laid.parts.push((chip, Rect { x: at, width, ..row }));
+            x = at + width + px(CHIP_GAP);
         }
         // At the right, while the conversation is still read.
         if !self.conv.ready {
@@ -180,19 +271,16 @@ impl Talk {
             _ => None,
         };
         self.paint_above(frame, p, t, self.spin, hover.as_ref());
-        Some(row.y)
+        Some(self.paint_todos(frame, p, t, row.y))
     }
 
     /// Draws the line, `hover` the part under the pointer.
     fn paint_above(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8, hover: Option<&Part>) {
         let c = &t.chrome;
         let laid = self.lay_line(frame);
-        for (part, r, words, time) in &laid.parts {
-            let lit = hover == Some(part);
-            let shown = match part {
-                Part::Todos => self.reading.planned,
-                Part::Work => self.reading.listed,
-            };
+        for (chip, r) in &laid.parts {
+            let lit = hover == Some(&chip.part);
+            let shown = self.line_open(&chip.part);
             // An outline on the conversation's ground; filled while its
             // list is open or the pointer is over it.
             if lit || shown {
@@ -200,18 +288,23 @@ impl Talk {
             }
             p.marks.push(Mark::Edge { x: r.x, y: r.y, width: r.width as u16, height: r.height as u16, radius: p.px(8.) as u16, line: p.px(1.).max(1) as u16, color: c.edge });
             let icon = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
-            let done = matches!(part, Part::Todos) && self.reading.plan.as_ref().is_some_and(|plan| plan.steps.iter().all(|s| s.1 == "done"));
-            if done {
-                p.sized(icon, Icon::Complete, 14., c.tertiary);
-            } else if matches!(part, Part::Todos) {
-                p.sized(icon, Icon::Check, 13., t.accent());
-            } else {
-                p.sized(icon, Icon::Spinner(spin), 14., t.accent());
+            match chip.sign {
+                Sign::Works => p.sized(icon, Icon::Spinner(spin), 14., t.accent()),
+                Sign::Rests => p.sized(icon, Icon::Dot, 14., c.tertiary),
+                Sign::Done => p.sized(icon, Icon::Complete, 14., c.tertiary),
+                Sign::Command => p.sized(icon, Icon::Prompt, 14., c.secondary),
             }
-            p.text(Rect { x: r.x + p.px(CHIP_WORDS), width: r.width - p.px(CHIP_WORDS), ..*r }, words, Style::Entry, Align::Start, c.label);
-            if let Some(time) = time {
-                p.text(Rect { width: r.width - p.px(CHIP_SIDE), ..*r }, time, Style::Figure, Align::End, c.tertiary);
+            let mut right = r.x + r.width - p.px(CHIP_SIDE);
+            let opens = Rect { x: right - p.px(11.), width: p.px(12.), ..*r };
+            p.sized(opens, if shown { Icon::Down } else { Icon::Up }, 11., c.tertiary);
+            right -= p.px(OPENS);
+            for (words, ink) in chip.count.iter().map(|count| (count, c.secondary)).chain(chip.time.iter().map(|time| (time, c.tertiary))) {
+                let wide = p.px(Style::Figure.wide(words)) + 2;
+                p.text(Rect { x: right - wide, width: wide, ..*r }, words, Style::Figure, Align::End, ink);
+                right -= wide - 2 + p.px(TIME);
             }
+            let x = r.x + p.px(CHIP_WORDS);
+            p.text(Rect { x, width: (right - x).max(0) + 2, ..*r }, &chip.words, Style::Entry, Align::Start, c.label);
         }
         if let Some(r) = laid.reading {
             p.text(r, READING, Style::Note, Align::End, c.tertiary);
@@ -223,13 +316,11 @@ impl Talk {
         use std::fmt::Write as _;
         let id = self.terminal;
         let laid = self.lay_line(frame);
-        for (part, r, words, time) in &laid.parts {
-            let time = time.as_ref().map(|time| format!(" {time}")).unwrap_or_default();
-            let (name, state) = match part {
-                Part::Todos => ("talk-line-todos", if self.reading.planned { " open" } else { "" }),
-                Part::Work => ("talk-line-work", if self.reading.listed { " open" } else { "" }),
-            };
-            let _ = writeln!(out, "{name} {id} {} {} {} {} {words}{time}{state}", r.x, r.y, r.width, r.height);
+        for (chip, r) in &laid.parts {
+            let ends: String = chip.time.iter().chain(&chip.count).map(|words| format!(" {words}")).collect();
+            let name = if chip.part == Part::Todos { "talk-line-todos" } else { "talk-line-work" };
+            let state = if self.line_open(&chip.part) { " open" } else { "" };
+            let _ = writeln!(out, "{name} {id} {} {} {} {} {}{ends}{state}", r.x, r.y, r.width, r.height, chip.words);
         }
         if let Some(r) = laid.reading {
             let _ = writeln!(out, "talk-line-reading {id} {} {} {} {} {READING}", r.x, r.y, r.width, r.height);

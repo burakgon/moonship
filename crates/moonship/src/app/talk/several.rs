@@ -52,6 +52,8 @@ pub struct Sum {
     pub files: u64,
     pub add: u64,
     pub del: u64,
+    /// The name of the one file it changed, where it is one.
+    pub file: Option<String>,
     /// The names of those where it changed any, as a button says them, where
     /// the project has several.
     pub within: Vec<String>,
@@ -65,6 +67,7 @@ pub fn sum(turn: &J) -> Option<Sum> {
         let sum = sum.get_or_insert_default();
         (sum.files, sum.add, sum.del) = (sum.files + files as u64, sum.add + add as u64, sum.del + del as u64);
         if files > 0. {
+            sum.file = place.and_then(|place| place.str("file")).filter(|_| sum.files == 1).map(|file| visible(file.rsplit('/').next().unwrap_or(file)));
             sum.within.extend(place.and_then(|place| place.str("name")).map(|name| called(turn, name)));
         }
     }
@@ -177,7 +180,7 @@ mod tests {
     fn a_project_with_one_repository_has_one_part_without_a_name() {
         let turn = J::parse(r#"{"id":"i2","kind":"turn","files":1,"add":3,"del":0,"checkpoint":{"before":"aa","base":"bb","after":"cc"}}"#).unwrap();
         assert_eq!(parts(&turn), [Part { files: Some(1), trees: Some(("bb".into(), "cc".into())), ..Part::default() }]);
-        assert_eq!(sum(&turn), Some(Sum { files: 1, add: 3, del: 0, within: Vec::new() }));
+        assert_eq!(sum(&turn), Some(Sum { files: 1, add: 3, ..Sum::default() }));
         // One that counted nothing has no sum, and one that runs has no trees.
         assert_eq!(sum(&J::parse(r#"{"id":"i2","kind":"turn"}"#).unwrap()), None);
         assert!(parts(&self::turn("running")).iter().all(|part| part.trees.is_none()));

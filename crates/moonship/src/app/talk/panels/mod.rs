@@ -112,6 +112,14 @@ pub fn open(talk: &mut Talk, of: &'static str) {
     if talk.question_in_place_of(line::name(of)) {
         return;
     }
+    // The list stands over the field already, folded or open: once more
+    // does the other.
+    if of == TODOS && (!talk.reading.todos.steps.is_empty() || talk.panel.as_ref().is_some_and(|open| open.of == TODOS)) {
+        if talk.panel.take().is_none() || !super::todos::open() {
+            talk.toggle_todos();
+        }
+        return;
+    }
     let agent = talk.conv.hello.str("agent").unwrap_or_default().to_owned();
     let name = talk.conv.agent_name().to_owned();
     let place = talk.place();
@@ -213,11 +221,7 @@ pub fn key(talk: &mut Talk, key: &Key) -> bool {
             true
         }
         (_, modifiers::CONTROL) if key.base.eq_ignore_ascii_case("t") && offered(&talk.facts(), TODOS) => {
-            if talk.panel.as_ref().is_some_and(|o| o.of == TODOS) {
-                talk.panel = None;
-            } else {
-                open(talk, TODOS);
-            }
+            open(talk, TODOS);
             true
         }
         // Esc with nothing written stops the line run with `!`: Claude

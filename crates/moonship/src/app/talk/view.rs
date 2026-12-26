@@ -253,6 +253,8 @@ pub struct Talk {
     pub composer: super::composer::Composer,
     pub(super) dock: super::composer::Dock,
     pub(super) dock_hits: Vec<(super::composer::Press, Rect)>,
+    /// Since when Stop stands where Send stood.
+    pub(super) turned: Option<Instant>,
     pub(super) dock_hover: Option<super::composer::Press>,
     pub(super) dock_pressed: Option<super::composer::Press>,
     /// When a key or a word was last typed in it.
@@ -312,6 +314,8 @@ pub struct Talk {
     /// The approval asked for whole, having come cut, and the one whose
     /// whole came: what it still lacks past 4 MB is not to be had.
     whole_asked: Option<String>,
+    /// The step whose output is copied once all of it is here.
+    copies: Option<String>,
     pub(super) whole_got: Option<String>,
     page: Option<String>,
     /// What is on its way of turns that were told folded.
@@ -507,6 +511,7 @@ impl Talk {
             composer: super::composer::Composer::new(name),
             dock: Default::default(),
             dock_hits: vec![],
+            turned: None,
             dock_hover: None,
             dock_pressed: None,
             typed: None,
@@ -536,6 +541,7 @@ impl Talk {
             cards_place: None,
             foot: None,
             whole_asked: None,
+            copies: None,
             whole_got: None,
             opened: feed::Opened::default(),
             cache: feed::Cache::default(),
@@ -804,7 +810,15 @@ impl Talk {
                             if let Some(id) = item.str("id").filter(|id| self.whole_asked.as_deref() == Some(*id)) {
                                 self.whole_got = Some(id.to_owned());
                             }
+                            // More of what it printed is over what was read.
+                            let id = item.str("id").unwrap_or_default().to_owned();
+                            if self.opened.out.contains_key(&id) {
+                                self.hold_under(&id);
+                            }
                             changed.items |= self.conv.whole(&value).items;
+                            if self.copies.take_if(|waits| *waits == id).is_some() {
+                                self.copy_out(&id);
+                            }
                         }
                     } else {
                         // Another connection, maybe to another program: it
@@ -874,7 +888,7 @@ impl Talk {
         let _size = super::size::held();
         self.lay_notes(width);
         let now = self.conv.now();
-        let ticking = self.conv.running().is_some() || self.conv.state.get("now").is_some();
+        let ticking = self.conv.running().is_some() || ["now", "compacting"].iter().any(|told| self.conv.state.get(told).is_some());
         let tick = if ticking { (now / 1000.) as u64 } else { 0 };
         let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, Size::now(), tick, super::drawing::turned());
         if self.built.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -1151,7 +1165,7 @@ impl Talk {
                     .rows
                     .iter()
                     .filter_map(|r| match (&r.act, &r.body) {
-                        (Some(Act::Run(run)), Body::Fold { open: false, .. }) => Some(run.clone()),
+                        (Some(Act::Run(run)), Body::Fold { open: false, .. } | Body::Step { open: false, .. }) => Some(run.clone()),
                         _ => None,
                     })
                     .collect();
@@ -1249,10 +1263,40 @@ impl Talk {
         }
     }
 
+    /// What a step printed into the clipboard: all of it, once it is here.
+    pub(super) fn copy_out(&mut self, id: &str) {
+        let Some(item) = self.conv.get(id) else { return };
+        if lacks(item) && self.copies.is_none() {
+            self.copies = Some(id.to_owned());
+            self.ask(J::obj().with("do", "item").with("id", id));
+            return;
+        }
+        let out = item.str("out").to_owned();
+        self.copy(format!("{id}/out"), out);
+    }
+
+    /// More of what a step printed, in place: over the lines there are, which
+    /// stay where they are, or under them.
+    fn more_out(&mut self, id: &str) {
+        let Some(item) = self.conv.get(id) else { return };
+        let (asks, run) = (lacks(item), item.str("verb") == "run");
+        *self.opened.out.entry(id.to_owned()).or_insert(feed::FIT) += feed::FIT_MORE;
+        self.opened.rev += 1;
+        if run {
+            self.hold_under(id);
+        } else {
+            self.hold_pressed(&Act::Step(id.to_owned()));
+        }
+        if asks {
+            self.ask(J::obj().with("do", "item").with("id", id));
+        }
+    }
+
     /// What the pointer over a button says, where its sign alone would not.
     pub fn tip_of(&self, act: &Act) -> Option<String> {
         match act {
             Act::Copy(_) => Some("Copy".to_owned()),
+            Act::CopyOut(_) => Some("Copy Output".to_owned()),
             Act::Ran(_) => Some(super::ran::TITLE.to_owned()),
             Act::Under(item, id) => {
                 let rows = &self.built.as_ref()?.1.rows;
@@ -1329,8 +1373,18 @@ impl Talk {
                 if self.opened.toggle(act) {
                     if let Act::Step(id) = act {
                         self.wants_inside(id);
+                        // What was read or found shows from its beginning,
+                        // which is not what came of a long one.
+                        if self.opened.steps.contains(id) && self.conv.get(id).is_some_and(|item| item.str("verb") != "run" && lacks(item)) {
+                            self.ask(J::obj().with("do", "item").with("id", id.as_str()));
+                        }
                     }
-                    self.hold_pressed(act);
+                    // What is thought now goes on at the end, and that stays
+                    // in sight; all else stays under the pointer.
+                    let goes_on = matches!(act, Act::Thought(id) if self.conv.get(id).is_some_and(|item| item.open()));
+                    if !(goes_on && self.follow) {
+                        self.hold_pressed(act);
+                    }
                     return;
                 }
                 match act {
@@ -1341,6 +1395,11 @@ impl Talk {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
                     }
                     Act::Copy(id) => self.copy_item(id),
+                    Act::CopyOut(id) => {
+                        self.copies = None;
+                        self.copy_out(id);
+                    }
+                    Act::Out(id) => self.more_out(id),
                     Act::Halt(id) => {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", "stop"));
                     }
@@ -1707,6 +1766,7 @@ impl Talk {
                 copied,
                 lost: self.lost.is_some(),
                 now: self.conv.now(),
+                said: matches!(row.body, Body::Foot { .. } | Body::Bubble { .. }).then(|| self.conv.said(&row.id)).flatten(),
             };
             // A plan with notes, or that takes some: their lines on a ground
             // under its words, and their cards in the room between them. One
@@ -2208,6 +2268,9 @@ fn action_places(row: &Row) -> Vec<(Act, f64, f64, f64)> {
 /// `feed::FOOT` wide and high.
 fn copy_place(row: &Row) -> Option<(f64, f64)> {
     match &row.body {
+        // A line that stands for several has no command.
+        Body::Step { .. } if matches!(row.act, Some(Act::Run(_))) => None,
+        Body::Box { out: Some(_), .. } => Some((row.width - feed::FOOT - 5., 5.)),
         Body::Step { verb, told, what, letters, right, stop, .. } if !what.is_empty() => {
             let (at, end) = feed::step_room(row.width, verb, right, *stop);
             let (at, wide) = if *told { (feed::TOLD, text::wide(Style::Entry, verb)) } else { (at, text::wide(*letters, what)) };
@@ -2216,6 +2279,34 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
         }
         _ => None,
     }
+}
+
+/// Whether the chat's program left out some of what a step printed, and has
+/// it still.
+fn lacks(item: &super::model::Item) -> bool {
+    item.j.num("cut").is_some_and(|cut| cut > 0.) && item.str("out").len() <= feed::SENT
+}
+
+/// How far under the top of a box the line is that says what is left out of
+/// what a step printed, in points.
+fn more_top(lines: &[feed::BoxLine], more: bool, side: Option<feed::Side>) -> f64 {
+    let ran = lines.iter().take_while(|line| matches!(line.sign, feed::RAN | feed::CUT)).count();
+    let gap = if ran > 0 && (more || lines.len() > ran) { feed::RAN_GAP } else { 0. };
+    let over = if side == Some(feed::Side::Beginning) { lines.len() } else { ran };
+    10. + over as f64 * 18. + gap
+}
+
+/// What a press at height `y` of such a box does: the rest of the command
+/// shows, or more of what it printed.
+fn box_act(row: &Row, y: f64) -> Option<Act> {
+    let Body::Box { lines, more, out, .. } = &row.body else { return None };
+    if let Some(cut) = lines.iter().position(|line| line.sign == feed::CUT)
+        && (0. ..18.).contains(&(y - 10. - cut as f64 * 18.))
+    {
+        return Some(Act::Whole(row.id.clone()));
+    }
+    let top = more_top(lines, more.is_some(), *out);
+    row.act.clone().filter(|_| more.is_some() && (top..top + 18.).contains(&y))
 }
 
 /// The files and pictures a row shows, where each is from its left and top.
@@ -2242,7 +2333,8 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         && (left..=left + feed::FOOT).contains(&x)
         && (top..=top + feed::FOOT).contains(&y)
     {
-        return Some(Hit::Act(Act::Copy(row.id.clone())));
+        let out = matches!(row.body, Body::Box { .. });
+        return Some(Hit::Act(if out { Act::CopyOut(row.id.clone()) } else { Act::Copy(row.id.clone()) }));
     }
     if let Body::Step { stop: true, .. } = &row.body
         && x >= row.width - feed::STOP
@@ -2339,6 +2431,9 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     if let (Body::Box { more: Some(_), framed: true, lines, .. }, Some(act)) = (&row.body, &row.act) {
         return (y > lines.len() as f64 * 19.).then(|| Hit::Act(act.clone()));
     }
+    if let Body::Box { framed: false, out: Some(_), .. } = &row.body {
+        return box_act(row, y).map(Hit::Act);
+    }
     // Others stand on the same line.
     if matches!(row.body, Body::Summary { .. } | Body::Ran { .. }) && !(0.0..=row.width).contains(&x) {
         return None;
@@ -2364,6 +2459,8 @@ struct Near<'s> {
     lost: bool,
     /// The time by the clock of the chat's computer.
     now: f64,
+    /// When what the row says was said.
+    said: Option<f64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2376,24 +2473,51 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
     let h = px(row.height);
     let clip = frame.feed;
     let (lit, hovered, hover) = (near.lit, near.act, (near.code, near.copied));
-    if near.over && let Some((left, top)) = copy_place(row) {
+    let copies = |p: &mut Paint<'_, '_>| {
+        let Some((left, top)) = copy_place(row).filter(|_| near.over) else { return };
         let r = Rect { x: x + px(left), y: y + px(top), width: px(feed::FOOT), height: px(feed::FOOT) };
-        let pressed = matches!(hovered, Some(Act::Copy(id)) if *id == row.id);
+        let out = matches!(row.body, Body::Box { .. });
+        let pressed = matches!(hovered, Some(Act::Copy(id) | Act::CopyOut(id)) if *id == row.id);
+        if out {
+            // Over the lines, on the ground of their box.
+            p.fill(r, 8., tint(t.background, 0xff));
+            p.fill(r, 8., tint(c.label, 0x0d));
+        }
         if pressed {
             p.fill(r, 8., tint(c.label, 0x10));
         }
-        if near.copied == Some(row.id.as_str()) {
+        let copied = near.copied.is_some_and(|copied| copied.strip_prefix(row.id.as_str()) == Some(if out { "/out" } else { "" }));
+        if copied {
             p.sized(r, Icon::Check, 14., c.label);
         } else {
             p.sized(r, Icon::Copy, 14., if pressed { c.label } else { c.tertiary });
         }
+    };
+    if !matches!(row.body, Body::Box { .. }) {
+        copies(p);
     }
     if near.over {
         let actions: &[super::under::Action] = match &row.body {
             Body::Foot { actions } | Body::Bubble { actions, .. } => actions,
             _ => &[],
         };
-        for ((act, left, top, width), action) in action_places(row).into_iter().zip(actions) {
+        let places = action_places(row);
+        // When it was said, quiet, after an answer's buttons and before those
+        // of a message: where there is room.
+        if let Some(when) = near.said.and_then(|at| super::under::when(at, near.now, crate::sys::utc_offset((at / 1000.) as u64))) {
+            let wide = text::wide(Style::Note, &when);
+            let left = match (&row.body, places.last()) {
+                (Body::Bubble { .. }, Some((_, left, ..))) => left - 8. - wide,
+                (Body::Bubble { .. }, None) => -super::under::ASIDE - 4. - wide,
+                (_, Some((_, left, _, width))) => left + width + 8.,
+                (_, None) => 0.,
+            };
+            let (from, top) = (x + px(left), places.last().map_or(0., |(_, _, top, _)| *top));
+            if from >= frame.column.x && from + px(wide) <= frame.column.x + frame.column.width {
+                p.text(Rect { x: from, y: y + px(top), width: px(wide) + 2, height: px(feed::FOOT) }, &when, Style::Note, Align::Start, c.tertiary);
+            }
+        }
+        for ((act, left, top, width), action) in places.into_iter().zip(actions) {
             let r = Rect { x: x + px(left), y: y + px(top), width: px(width), height: px(feed::FOOT) };
             let pressed = hovered == Some(&act);
             if pressed {
@@ -2466,13 +2590,21 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Fold { label, open, warn } => {
             let r = Rect { x, y, width: w, height: h };
-            let width = text::wide(Style::Fold, label).min(row.width - 20.);
+            // What went wrong in it stands at its end, in red, whatever the
+            // rest has room for.
+            let (label, wrong) = label.split_at(feed::failing(label));
+            let after = text::wide(Style::Fold, wrong);
+            let said = text::wide(Style::Fold, label).min((row.width - 20. - after).max(0.));
+            let width = said + after;
             let ink = match (lit, *warn) {
                 (true, _) => c.label,
                 (false, true) => t.status_label("blocked"),
                 (false, false) => c.secondary,
             };
-            p.text(Rect { width: px(width) + 2, ..r }, label, Style::Fold, Align::Start, ink);
+            p.text(Rect { width: px(said) + 2, ..r }, label, Style::Fold, Align::Start, ink);
+            if !wrong.is_empty() {
+                p.text(Rect { x: x + px(said), width: px(after) + 2, ..r }, wrong, Style::Fold, Align::Start, Ink::Red.rgb(t));
+            }
             // A long message's opens down and closes up; the rest point to
             // what they open.
             let icon = match (row.part == 7, *open) {
@@ -2523,7 +2655,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(b, "Stop", Style::Note, Align::Center, c.label);
             }
         }
-        Body::Box { lines, more, framed, path } => {
+        Body::Box { lines, more, framed, path, out } => {
             let r = Rect { x, y, width: w, height: h };
             if *framed {
                 p.fill(r, 11., c.edge);
@@ -2555,38 +2687,45 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.marks.push(Mark::Clip(Some(clip)));
             } else {
                 p.fill(r, 11., tint(c.label, 0x0d));
+                let whole = matches!(hovered, Some(Act::Whole(id)) if *id == row.id);
                 let row = |y: i32| Rect { x: r.x + px(13.), y, width: r.width - px(26.), height: px(18.) };
                 let mut ly = r.y + px(10.);
                 // What ran, whole, then what it printed.
-                let ran = lines.iter().take_while(|line| line.sign == feed::RAN).count();
+                let ran = lines.iter().take_while(|line| matches!(line.sign, feed::RAN | feed::CUT)).count();
+                let quiet = |lit: bool| if lit { c.label } else { c.tertiary };
                 for line in &lines[..ran] {
-                    p.text(row(ly), &line.text, Style::Mono, Align::Start, c.label);
+                    if line.sign == feed::CUT {
+                        p.text(row(ly), &line.text, Style::Note, Align::Start, quiet(whole));
+                    } else {
+                        p.text(row(ly), &line.text, Style::Mono, Align::Start, c.label);
+                    }
                     ly += px(18.);
                 }
                 if ran > 0 && (more.is_some() || lines.len() > ran) {
                     p.fill(Rect { y: ly + px(feed::RAN_GAP / 2.), height: 1.max(px(0.5)), ..row(ly) }, 0., c.rule);
                     ly += px(feed::RAN_GAP);
                 }
-                if let Some(more) = more {
-                    p.text(row(ly), more, Style::Note, Align::Start, c.tertiary);
-                    ly += px(18.);
+                let says = |p: &mut Paint<'_, '_>, y: i32| {
+                    let Some(more) = more else { return y };
+                    p.text(row(y), more, Style::Note, Align::Start, quiet(lit));
+                    y + px(18.)
+                };
+                if *out != Some(feed::Side::Beginning) {
+                    ly = says(p, ly);
                 }
                 for line in &lines[ran..] {
-                    p.text(row(ly), &line.text, Style::Mono, Align::Start, c.secondary);
+                    if ly + px(18.) > clip.y && ly < clip.y + clip.height {
+                        p.text(row(ly), &line.text, Style::Mono, Align::Start, c.secondary);
+                    }
                     ly += px(18.);
                 }
+                if *out == Some(feed::Side::Beginning) {
+                    says(p, ly);
+                }
+                copies(p);
             }
         }
-        Body::Plan { text, state } => {
-            let r = Rect { x, y, width: w, height: h };
-            let icon_box = Rect { width: px(15.), ..r };
-            match state.as_str() {
-                "done" => p.sized(icon_box, Icon::Complete, 15., c.tertiary),
-                "doing" => p.sized(icon_box, Icon::Spinner(spin), 15., t.accent()),
-                _ => p.sized(icon_box, Icon::Dot, 15., c.tertiary),
-            }
-            p.text(Rect { x: x + px(24.), width: w - px(24.), ..r }, text, Style::Quiet, Align::Start, if state == "done" { c.tertiary } else { c.label });
-        }
+        Body::Plan { text, state } => super::todos::paint_step(p, t, Rect { x, y, width: w, height: h }, (text, *state), false, spin),
         Body::Note { laid, tone, actions } => {
             let (icon, ink) = match tone.as_str() {
                 "warn" => (Some(Icon::Question), Ink::Amber),
@@ -2650,14 +2789,14 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
         }
         Body::Foot { .. } => {}
-        Body::Summary { files, place, add, del } => {
+        Body::Summary { files, file, place, add, del } => {
             let r = Rect { x, y, width: w, height: h };
             p.fill(r, 9., tint(c.label, if lit { 0x1c } else { 0x0f }));
             let mut at = x + px(11.);
             p.sized(Rect { x: at, width: px(14.), ..r }, Icon::Branch, 14., c.label);
             at += px(14. + 8.);
             let counts = feed::counted(*add, *del).into_iter().map(|(words, came)| (words, c.status[if came { 3 } else { 4 }]));
-            for (words, ink) in std::iter::once((feed::of_files(*files) + place, c.label)).chain(counts) {
+            for (words, ink) in std::iter::once((feed::changed(*files, file.as_deref(), place), c.label)).chain(counts) {
                 let ww = text::wide(Style::Entry, &words);
                 p.text(Rect { x: at, width: px(ww) + 2, ..r }, &words, Style::Entry, Align::Start, ink);
                 at += px(ww + 8.);
@@ -2666,12 +2805,16 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         Body::Other { title } => {
             p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);
         }
-        Body::Now { text, time } => {
+        Body::Now { text, time, opens } => {
             let r = Rect { x, y, width: w, height: h };
             p.sized(Rect { width: px(15.), ..r }, Icon::Spinner(spin), 15., t.accent());
             let took = time.as_ref().map_or(0., |time| 8. + text::wide(Style::Figure, time));
-            let wide = Style::Entry.wide_in(text, (row.width - feed::TOLD - took).max(0.));
-            p.text(Rect { x: x + px(feed::TOLD), width: px(wide) + 2, ..r }, text, Style::Entry, Align::Start, c.secondary);
+            let end = if opens.is_some() { 20. } else { 0. };
+            let wide = Style::Entry.wide_in(text, (row.width - feed::TOLD - took - end).max(0.));
+            p.text(Rect { x: x + px(feed::TOLD), width: px(wide) + 2, ..r }, text, Style::Entry, Align::Start, if lit { c.label } else { c.secondary });
+            if let Some(open) = opens {
+                p.sized(Rect { x: x + px(feed::TOLD + wide + took + 7.), width: px(13.), ..r }, if *open { Icon::Down } else { Icon::Right }, 13., c.tertiary);
+            }
             if let Some(time) = time {
                 p.text(Rect { x: x + px(feed::TOLD + wide + 8.), width: px(took) + 2, ..r }, time, Style::Figure, Align::Start, c.tertiary);
             }
@@ -3013,7 +3156,7 @@ mod tests {
     #[test]
     fn the_lines_of_a_diff_meet_and_show_their_signs_at_every_size_of_the_text() {
         let (lines, more) = feed::diff_lines("@@ -1,9 +1,9 @@\n-a\n-b\n-c\n-d\n+e\n+f\n+g\n+h\n+i\n", 12);
-        let row = Row { id: "s".into(), part: 1, y: 0., height: 12. * 19. + 2., x: 0., width: 400., body: Body::Box { lines, more, framed: true, path: "a.rs".into() }, act: None, lay: None };
+        let row = Row { id: "s".into(), part: 1, y: 0., height: 12. * 19. + 2., x: 0., width: 400., body: Body::Box { lines, more, framed: true, path: "a.rs".into(), out: None }, act: None, lay: None };
         for points in 11..=20 {
             let _size = Size::of(points).hold();
             for window in [1., 1.25, 2.] {
@@ -3021,7 +3164,7 @@ mod tests {
                 let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
                 let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale, window, line: false };
                 let mut marks = Vec::new();
-                let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0. };
+                let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0., said: None };
                 paint_row(&row, 0, &mut Paint { marks: &mut marks, scale }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
                 let ends: Vec<(i32, i32)> = marks.iter().filter_map(|m| if let Mark::Rect { y, height, color: [_, _, _, 0x24], .. } = m { Some((*y, y + i32::from(*height))) } else { None }).collect();
                 assert!(ends.len() == 9 && ends.windows(2).all(|two| two[0].1 == two[1].0), "{points} at {window}: {ends:?}");
@@ -3047,7 +3190,7 @@ mod tests {
             copies[usize::from(copy.is_some())] += 1;
             let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
             let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale: 1., window: 1., line: false };
-            let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0. };
+            let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0., said: None };
             // One with nothing to open has no arrow.
             for act in [Some(Act::Turn("t".into())), None] {
                 let mut marks = Vec::new();
