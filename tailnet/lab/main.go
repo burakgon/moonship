@@ -71,6 +71,12 @@ func begin(dir string) *network {
 	inner := server.Config.Handler
 	// A person signs in by opening the page.
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Chrome asks for the page's icon, too, and the server ends all of it
+		// at a path that it does not know.
+		if r.URL.Path == "/favicon.ico" {
+			http.NotFound(w, r)
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/auth/") {
 			inner.ServeHTTP(w, r)
 			return
