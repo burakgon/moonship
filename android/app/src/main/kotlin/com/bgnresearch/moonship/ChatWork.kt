@@ -239,9 +239,19 @@ internal fun TurnRow(room: ChatRoom, row: ChatRow.Fold) {
     val how = if (ms < 1_000) t(ended.plainly) else t(ended.after, duration(ms))
     Column {
         FoldLine(if (row.steps > 0) how + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else how, row.open,
-            Modifier.testTag("fold-${row.turn.id}"), waits = ended == Ended.Plan, press = { room.opened[row.turn.id] = !row.open }.takeIf { row.opens })
-        if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 6.dp)) { room.opened[row.turn.id] = true }
+            Modifier.testTag("fold-${row.turn.id}"), waits = ended == Ended.Plan, press = { room.turns.press(row.turn.id) }.takeIf { row.opens })
+        if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 6.dp)) {
+            room.turns.open(row.turn.id) { room.opened[row.turn.id] = true }
+        }
     }
+}
+
+/** Under the line of a turn that was opened and is not all here: "Opening 243 steps", or that they did not come, which a press asks for again. */
+@Composable
+internal fun RestRow(room: ChatRoom, row: ChatRow.Rest) {
+    if (row.failed) WorkRow(Modifier.testTag("rest-again-${row.turn.id}"), null, { room.turns.again(row.turn.id) }, over = 14.dp) {
+        Text(t(R.string.card_not_fetched), color = ink.warning, style = Type.row)
+    } else WaitRow(if (row.steps > 0) pluralStringResource(R.plurals.chat_opening_steps, row.steps, row.steps) else t(R.string.chat_opening), Modifier.testTag("rest-${row.turn.id}"))
 }
 
 /** "› Read 3 files, ran 2 commands": the steps of a running turn beyond its last three, or a run of those that went well. */

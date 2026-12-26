@@ -115,10 +115,11 @@ private func line(_ json: String) -> [String: ChatValue] {
     }
 
     /// A page is asked for and answered; the item it was asked for from.
-    private func page(_ items: String, more: Bool, to chat: ChatSession) async throws -> String? {
+    private func page(_ items: String, more: Bool, part: String = "", to chat: ChatSession) async throws -> String? {
         let older = Task { try await chat.older() }
         let (key, line) = try await asked("page", of: chat)
-        say(#"{"re":"\#(key)","ok":true,"items":[\#(items)],"more":\#(more)}"#, to: chat)
+        #expect(line["folded"] as? Bool == true)
+        say(#"{"re":"\#(key)","ok":true,"items":[\#(items)],"more":\#(more)\#(part)}"#, to: chat)
         try await older.value
         return line["before"] as? String
     }
@@ -174,6 +175,53 @@ private func line(_ json: String) -> [String: ChatValue] {
             hello.replacing("e1", with: "e3"), #"{"n":1,"set":[\#(part(961, 1000))]}"#, #"{"n":1,"ready":true}"#,
             #"{"n":2,"set":[\#(part(1, 1))]}"#, to: chat)
         #expect(chat.items.first?.id == "i1" && chat.first?.id == "i961")
+    }
+
+    @Test func aTurnToldFoldedLacksItsStepsUntilAllOfThemCame() async throws {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Test")
+        func turn(_ id: String, _ at: Int) -> String { #"{"id":"\#(id)","kind":"turn","at":\#(at),"end":"done"}"# }
+        func text(_ at: Int, _ turn: String) -> String {
+            #"{"id":"w\#(at)","kind":"text","at":\#(at),"turn":"\#(turn)","text":"Done."}"#
+        }
+        func step(_ at: Int, _ turn: String) -> String {
+            #"{"id":"s\#(at)","kind":"step","at":\#(at),"turn":"\#(turn)","verb":"run","state":"done"}"#
+        }
+        func lacks(_ id: String) throws -> Bool { chat.lacks(try #require(chat.item(id))) }
+        func answer(_ key: String, _ items: String..., more: Bool) {
+            say(#"{"re":"\#(key)","ok":true,"items":[\#(items.joined(separator: ","))],"more":\#(more)}"#, to: chat)
+        }
+        say(
+            #"{"hello":1,"epoch":"e1","part":{"from":7,"more":true,"left":{"t2":3}}}"#,
+            #"{"n":9,"set":[\#(turn("t2", 7)),\#(text(11, "t2"))]}"#, #"{"n":9,"ready":true}"#, to: chat)
+        #expect(try lacks("t2") && chat.more && chat.left == ["t2": 3] && chat.first?.id == "t2")
+        // A page brings the turn before it, folded as well.
+        let before = try await page(
+            "\(turn("t1", 1)),\(text(5, "t1"))", more: false,
+            part: #","part":{"from":1,"more":false,"left":{"t1":3}}"#, to: chat)
+        #expect(before == "t2" && chat.left == ["t1": 3, "t2": 3] && !chat.more && chat.items.count == 4)
+        // It is whole with the last of the answers, its latest part first.
+        let whole = Task { try await chat.whole(turn: "t2") }
+        let late = try await asked("page", of: chat)
+        #expect(late.line["turn"] as? String == "t2" && late.line["before"] == nil)
+        answer(late.key, step(10, "t2"), text(11, "t2"), more: true)
+        let early = try await asked("page", of: chat)
+        #expect(try lacks("t2") && early.line["before"] as? String == "s10" && chat.items.count == 4)
+        answer(early.key, turn("t2", 7), step(8, "t2"), step(9, "t2"), more: false)
+        try await whole.value
+        #expect(try !lacks("t2") && chat.items.map(\.at) == [1, 5, 7, 8, 9, 10, 11])
+        // One that runs, and began before what is told of it, stands over that; ended,
+        // its beginning is asked for.
+        say(
+            #"{"hello":1,"epoch":"e2","part":{"from":30,"more":true,"left":{}}}"#,
+            #"{"n":3,"set":[{"id":"t3","kind":"turn","at":20},\#(step(30, "t3"))]}"#, #"{"n":3,"ready":true}"#, to: chat)
+        #expect(chat.items.map(\.id) == ["t3", "s30"] && chat.first?.id == "s30")
+        #expect(try !lacks("t3"))
+        say(#"{"n":4,"set":[\#(turn("t3", 20))]}"#, to: chat)
+        #expect(try lacks("t3") && chat.left.isEmpty)
+        let rest = Task { try await chat.whole(turn: "t3") }
+        answer(try await asked("page", of: chat).key, turn("t3", 20), step(21, "t3"), step(30, "t3"), more: false)
+        try await rest.value
+        #expect(try !lacks("t3") && chat.first?.id == "t3")
     }
 
     @Test func aPageAskedForInAnEpochBeforeMovesNothing() async throws {

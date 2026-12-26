@@ -1,0 +1,99 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.runtime.*
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatLine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** The finished turns of a chat that were told folded (0.48): what is out of sight in one is not here. One that a person opens stands as it did until all of it
+ * is, which is asked for one turn after the other, the newest first; after a moment it says that it is on its way, and where it did not come, that. */
+internal class ChatTurns(private val line: ChatLine, private val scope: CoroutineScope, private val opened: MutableMap<String, Boolean>) {
+    enum class Rest { Coming, Failed }
+
+    /** Those that stand folded until all of them is here, each with the number of its steps, 0 where nobody told it. */
+    var left by mutableStateOf(emptyMap<String, Int>())
+        private set
+    /** What is said of those that were opened. */
+    var rests by mutableStateOf(emptyMap<String, Rest>())
+        private set
+    /** Opened without the older part of them, of which nobody told: they ran as the conversation came here. */
+    private val cut = HashSet<String>()
+    /** Open before they were told so: they stay it, and their rest comes into them. */
+    private val stood = HashSet<String>()
+    /** What is done with one once all of it is here. */
+    private val sights = HashMap<String, () -> Unit>()
+    /** The one that is asked for, and whether that takes long enough to say so. */
+    private var asks: String? = null
+    private var slow = false
+
+    private fun opens(turn: String) = opened[turn] == true
+    private fun lacks(turn: String) = line.item(turn)?.let(line::lacks) == true
+
+    /** A press on the line of one: it opens once all of it is here, or folds. */
+    fun press(turn: String) {
+        if (!opens(turn) && turn !in line.left && lacks(turn)) cut += turn
+        opened[turn] = !opens(turn)
+        complete()
+    }
+
+    /** Its rest is asked for again. */
+    fun again(turn: String) {
+        rests = rests - turn
+        complete()
+    }
+
+    /** Opens one and then does [sight]: at once where all of it is here. */
+    fun open(turn: String, sight: () -> Unit) {
+        if (!lacks(turn)) return sight()
+        sights[turn] = sight
+        if (opens(turn)) again(turn) else press(turn)
+    }
+
+    /** The conversation told something; [before]: what was held until then. */
+    fun told(before: List<ChatItem>) {
+        for (turn in line.left.keys) if (turn !in left && opens(turn) && before.any { it.id == turn }) stood += turn
+        complete()
+    }
+
+    /** Asks for the rest of the newest of those that are to stand open. */
+    fun complete() {
+        rests = rests.filterKeys(::opens)
+        sights.keys.retainAll(::opens)
+        cut.retainAll { opens(it) && lacks(it) }
+        stood.retainAll { opens(it) && it in line.left }
+        left = cut.associateWith { 0 } + line.left.filterKeys { it !in stood }
+        if (line.ready) for (turn in sights.keys.filterNot(::lacks)) sights.remove(turn)?.invoke()
+        asks?.let {
+            if (slow && opens(it) && it !in rests) rests = rests + (it to Rest.Coming)
+            return
+        }
+        if (!line.ready) return
+        val turn = line.items.lastOrNull { it.kind == "turn" && opens(it.id) && rests[it.id] != Rest.Failed && line.lacks(it) }?.id ?: return
+        asks = turn
+        slow = false
+        scope.launch {
+            val late = launch {
+                delay(SLOW)
+                slow = true
+                complete()
+            }
+            val came = try {
+                line.wholeTurn(turn)
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            late.cancel()
+            asks = null
+            rests = if (came) rests - turn else rests + (turn to Rest.Failed)
+            complete()
+        }
+    }
+
+    companion object { const val SLOW = 300L }
+}

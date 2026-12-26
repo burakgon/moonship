@@ -31,6 +31,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     var draft: JSONObject? = null
     /** What else it tells of itself: its options, how full the conversation is. */
     var tells = JSONObject()
+    /** Which part of the conversation its first line says it tells, to whoever folds finished turns. */
+    var part: JSONObject? = null
     val queue = ArrayList<String>()
     val items = LinkedHashMap<String, JSONObject>()
     /** Those that came too long ago to be told to whoever connects. */
@@ -81,7 +83,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 override fun close() { tell = null }
             }
         }
-        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit"))
+        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit")
+            .putOpt("part", part))
         if (missed.isNotEmpty()) say(numbered().put("gone", JSONArray(missed)))
         missed.clear()
         val told = items.filterKeys { it !in longAgo }.values.toList()

@@ -345,7 +345,34 @@ class ChatRowsTest {
 
     @Test fun aTurnThatOnlyCompactedTheConversationHasNoLineOfItsOwn() {
         assertEquals(listOf("note c"), told(turn("done"), note("c", ""","of":"compact"""")))
-        assertEquals(listOf("line of t", "note c"), told(turn("done"), work("s"), note("c", ""","of":"compact"""")))
+        // Where the turn did something else it folds with that.
+        val both = arrayOf(turn("done"), work("s"), note("c", ""","of":"compact""""))
+        assertEquals(listOf("line of t"), told(*both))
+        assertEquals(listOf("line of t", "step s", "note c"), told(*both, opened = mapOf("t" to true)))
+    }
+
+    /** Told folded (0.48) a turn has the count it was told, and stands so, whatever was pressed, until all of it is here. */
+    @Test fun aTurnToldFoldedStandsSoUntilAllOfItIsHere() {
+        val held = items(listOf(turn("done"), words("a"), work("b", "failed"), words("x")).joinToString(","))
+        fun told(opened: Boolean = false, left: Map<String, Int> = mapOf("t" to 243), rest: ChatTurns.Rest? = null, shows: String = Shows.EVERYTHING) =
+            chatRows(held, mapOf("t" to opened), working = false, shows, left = left, rests = if (rest == null) emptyMap() else mapOf("t" to rest)).map { row ->
+                when (row) {
+                    is ChatRow.Fold -> "${row.steps} steps" + (if (row.open) ", open" else "") + if (row.opens) "" else ", nothing to open"
+                    is ChatRow.Rest -> "${row.steps} " + if (row.failed) "did not come" else "on their way"
+                    is ChatRow.Foot -> "foot"
+                    else -> row.key
+                }
+            }
+        val folded = listOf("243 steps", "tx", "foot")
+        assertEquals(folded, told())
+        assertEquals(folded, told(opened = true))
+        assertEquals(listOf("243 steps", "243 on their way", "tx", "foot"), told(opened = true, rest = ChatTurns.Rest.Coming))
+        assertEquals(listOf("243 steps", "243 did not come", "tx", "foot"), told(opened = true, rest = ChatTurns.Rest.Failed))
+        assertEquals(listOf("243 steps", "sb", "tx", "foot"), told(shows = Shows.HIDE))
+        // Where only messages show it has no line until it is opened from elsewhere.
+        assertEquals(listOf("tx", "foot"), told(shows = Shows.MESSAGES))
+        assertEquals(listOf("243 steps", "243 on their way", "tx", "foot"), told(opened = true, rest = ChatTurns.Rest.Coming, shows = Shows.MESSAGES))
+        assertEquals(listOf("1 steps, open", "ta", "sb", "tx", "foot"), told(opened = true, left = emptyMap()))
     }
 
     /** Where what worked is hidden, what went wrong stays where it was among what was said. */

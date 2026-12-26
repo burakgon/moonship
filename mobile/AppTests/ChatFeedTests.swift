@@ -121,6 +121,83 @@ import Testing
         #expect(rows(["done"], .messages) == rows(["done", "done"], .messages))
     }
 
+    /// Told folded (0.48) a turn has the count it was told, and stands so, whatever was
+    /// pressed, until all of it is here.
+    @Test func aTurnToldFoldedStandsSoUntilAllOfItIsHere() {
+        func shown(
+            _ opened: Set<String> = [], _ rest: ChatFeed.Rest? = nil, left: [String: Int] = ["t1": 243],
+            shows: ChatShows = .hide
+        ) -> [String] {
+            ChatFeed.rows(
+                finished, state: nil, opened: opened, shows: shows, left: left, rests: rest.map { ["t1": $0] } ?? [:]
+            ).map { row in
+                switch row {
+                case .turn(_, let open, _, let steps, let folds):
+                    "\(steps) steps" + (open ? ", open" : "") + (folds ? "" : ", nothing to open")
+                case .rest(_, let steps, let failed): "\(steps) " + (failed ? "did not come" : "on their way")
+                default: row.id
+                }
+            }
+        }
+        let folded = ["u1", "243 steps", "b", "foot-t1"]
+        #expect(shown() == folded && shown(["t1"]) == folded && shown(shows: .everything) == folded)
+        #expect(shown(["t1"], .coming) == ["u1", "243 steps", "243 on their way", "b", "foot-t1"])
+        #expect(shown(["t1"], .failed) == ["u1", "243 steps", "243 did not come", "b", "foot-t1"])
+        // With the messages alone it has no line until it is opened from elsewhere.
+        #expect(shown(shows: .messages) == ["u1", "b", "foot-t1"])
+        #expect(shown(["t1"], .coming, shows: .messages) == ["u1", "243 steps", "243 on their way", "b", "foot-t1"])
+        #expect(shown(["t1"], left: [:]) == ["u1", "1 steps, open", "a", "steps-s", "b", "foot-t1"])
+    }
+
+    /// A press on it asks for the rest, and it opens once that is here; where it did not
+    /// come that is said, and it is asked for again.
+    @Test func aTurnToldFoldedIsAskedForAsItIsOpened() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.part = ["from": 1, "more": false, "left": ["t1": 243]]
+        talk.begin(with: [
+            ["id": "u1", "kind": "user", "text": "Skip idle frames", "state": "sent"],
+            ["id": "t1", "kind": "turn", "began": 0, "ms": 72000, "end": "done"],
+            ["id": "b", "kind": "text", "at": 9, "turn": "t1", "text": "Last"],
+        ])
+        try await talk.reach()
+        let feed = talk.feed
+        #expect(ids(feed.rows) == ["u1", "turn-t1", "b", "foot-t1"] && feed.left == ["t1": 243])
+        talk.refuses["page"] = "It could not be read."
+        feed.press("t1")
+        try await talk.until { feed.rests == ["t1": .failed] }
+        #expect(ids(feed.rows) == ["u1", "turn-t1", "rest-t1", "b", "foot-t1"])
+        talk.refuses["page"] = nil
+        let step = #"{"id":"s","kind":"step","at":4,"turn":"t1","verb":"run","state":"done"}"#
+        talk.answers["page"] = #""more":false,"items":["# + step + "]"
+        feed.again("t1")
+        try await talk.until { feed.left.isEmpty }
+        #expect(ids(feed.rows) == ["u1", "turn-t1", "steps-s", "b", "foot-t1"] && feed.rests.isEmpty)
+        #expect(talk.asked("page").allSatisfy { $0["turn"] as? String == "t1" })
+    }
+
+    /// Where the conversation was compacted folds with the turn that did it, but for one
+    /// that did nothing else.
+    @Test func aCompactionFoldsWithItsTurn() {
+        let compacted = item(["id": "c", "kind": "note", "at": 3, "turn": "t1", "of": "compact", "text": "Compacted."])
+        let work = finished + [compacted]
+        #expect(ids(ChatFeed.rows(work, state: nil, opened: [])) == ["u1", "turn-t1", "b", "foot-t1"])
+        #expect(ids(ChatFeed.rows(work, state: nil, opened: ["t1"])).contains("c"))
+        let alone = work.filter { $0.kind != "step" }
+        #expect(ids(ChatFeed.rows(alone, state: nil, opened: [])) == ["u1", "c", "b", "foot-t1"])
+    }
+
+    /// The agent's own words for a step, and what a note says in the agent's own words,
+    /// stand as they are.
+    @Test func whatTheAgentCallsAStepIsItsLine() {
+        let step: [String: Any] = ["id": "s", "kind": "step", "verb": "run", "title": "Ran", "what": "make test"]
+        #expect(item(step.merging(["about": " Run the tests\n"]) { $1 }).about == "Run the tests")
+        #expect(item(step.merging(["about": "Run the tests"]) { $1 }).copied == "make test")
+        #expect(item(step).about == nil && item(step.merging(["about": " "]) { $1 }).about == nil)
+        #expect(ChatWords.recap("No such words") == "No such words")
+        #expect(ChatWords.recap("Recap: It is not waiting any more.").hasSuffix(": It is not waiting any more."))
+    }
+
     @Test func aTurnCutByAPageWaitsForItsHead() {
         // The page began inside t0: its steps and words, without its head.
         let cut =

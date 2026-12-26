@@ -271,6 +271,14 @@ public final class ChatSession {
     /// Something lies before `floor`; taken to be so until a first part or a
     /// page says.
     public private(set) var more = true
+    /// Finished turns are asked for folded (0.48): what is said in them and what
+    /// stays in sight of one; the rest once it is opened (`whole(turn:)`).
+    public var folded = true
+    /// The program tells them so, and says of each part where it begins.
+    public private(set) var folds = false
+    /// The turns told folded, each with the number of its steps: what else is in
+    /// them is not held.
+    public private(set) var left: [String: Int] = [:]
     /// The last words a request was refused with, where the program names
     /// what helps there: "terminal", to show the agent's own Terminal, or
     /// "set-up", what the agent needs of Moonship's first.
@@ -308,6 +316,11 @@ public final class ChatSession {
     public func item(_ id: String) -> ChatItem? { items.first { $0.id == id } }
     /// Whether all that came after it is held, and so all that is in it.
     public func follows(_ item: ChatItem) -> Bool { floor.map { item.at >= $0 } ?? true }
+    /// Whether a finished turn is asked for to have all that is in it: it was told
+    /// folded, or began before the part held without a gap, which begins in it.
+    public func lacks(_ turn: ChatItem) -> Bool {
+        left[turn.id] != nil || folds && turn["end"] != nil && !follows(turn) && first?.turn == turn.id
+    }
     /// The first item held without a gap up to the end: a page is asked for from
     /// here. From the first held, all between a turn told anew and the last items
     /// would never come.
@@ -330,6 +343,7 @@ public final class ChatSession {
         // With the last items come the turns and the sub-agents' steps they are in
         // (0.41.1).
         var hello: [String: Any] = ["hello": 1, "app": app, "by": by, "last": last, "around": true]
+        if folded { hello["folded"] = true }
         if let epoch { hello["since"] = ["epoch": epoch, "n": n] }
         write(hello)
         for key in order { if let request = requests[key] { write(request.line) } }
@@ -390,6 +404,7 @@ public final class ChatSession {
     /// Older items before `first`, into place.
     public func older(count: Int = 40) async throws {
         var line: [String: Any] = ["do": "page", "count": min(200, max(1, count))]
+        if folded { line["folded"] = true }
         let from = first?.id
         if let from { line["before"] = from }
         let answer = try await request(line)
@@ -398,9 +413,48 @@ public final class ChatSession {
         guard first?.id == from else { return }
         let page = (answer["items"]?.array ?? []).compactMap(ChatItem.init)
         for item in page where index(of: item.id) == nil { insert(item) }
-        if let least = page.map(\.at).min() { floor = min(least, floor ?? least) }
+        // Told folded, the first of them may be turns that began long before it.
+        if let part = answer["part"] {
+            take(part)
+        } else if let least = page.map(\.at).min() {
+            floor = min(least, floor ?? least)
+        }
         more = answer["more"]?.bool ?? false
         onChange?()
+    }
+
+    /// All of a turn that was told folded, into place at once. The program tells the
+    /// last of it first, as much at a time as one answer has room for.
+    public func whole(turn: String) async throws {
+        var line: [String: Any] = ["do": "page", "turn": turn, "count": 200]
+        var (found, told) = ([ChatItem](), epoch)
+        while true {
+            let answer = try await request(line)
+            // The conversation began anew: it may have the same turn.
+            if epoch != told {
+                (found, told, line["before"]) = ([], epoch, nil)
+                continue
+            }
+            let page = (answer["items"]?.array ?? []).compactMap(ChatItem.init)
+            found += page
+            guard answer["more"]?.bool == true, let first = page.first else { break }
+            line["before"] = first.id
+        }
+        // Gone meanwhile, as they went back to before it.
+        guard let head = item(turn) else { return }
+        for item in found where index(of: item.id) == nil { insert(item) }
+        left[turn] = nil
+        // The part held without a gap began in it: now it begins with it.
+        if let floor, first?.turn == turn { self.floor = min(floor, head.at) }
+        onChange?()
+    }
+
+    /// What a first part or a page says of itself: from where on it is told without
+    /// a gap, and which turns are told folded.
+    private func take(_ part: ChatValue) {
+        folds = true
+        if let from = part["from"]?.number { floor = min(from, floor ?? from) }
+        for (turn, steps) in part["left"]?.object ?? [:] { left[turn] = steps.int ?? 0 }
     }
 
     // MARK: Reading
@@ -455,7 +509,12 @@ public final class ChatSession {
                 items = []
                 n = 0
                 (floor, more, beginning) = (nil, true, true)
+                (folds, left) = (false, [:])
                 passed = []
+            }
+            if let part = line["part"] {
+                take(part)
+                more = part["more"]?.bool ?? false
             }
             // Told after every hello by a program that has one.
             draft = nil
@@ -476,14 +535,14 @@ public final class ChatSession {
         if let state = line["state"]?.object { self.state = ChatState(fields: state) }
         if let number = line["n"]?.int { n = max(n, number) }
         if line["ready"]?.bool == true {
-            if beginning {
-                // It brought the last items, and those they came in or the state
-                // names, which can be far older. Fewer than were asked for are all
-                // there are.
+            // It brought the last items, and those they came in or the state
+            // names, which can be far older. Fewer than were asked for are all
+            // there are, unless its first line said which part it is.
+            if beginning, !folds {
                 floor = items.isEmpty ? nil : items[max(0, items.count - last)].at
                 more = items.count >= last
-                beginning = false
             }
+            beginning = false
             ready = true
         }
         if let key = line["re"]?.string, let request = requests.removeValue(forKey: key) {
@@ -504,9 +563,10 @@ public final class ChatSession {
 
     /// Whether an item told anew is from before the part held without a gap and
     /// nothing here asks for it: a page brings it as it is then. In front of that
-    /// part it would stand as if nothing lay between.
+    /// part it would stand as if nothing lay between. Not in the first part, which
+    /// tells the turns its items came in before them.
     private func passes(_ item: ChatItem) -> Bool {
-        more && !follows(item) && !item.unsettled && index(of: item.id) == nil
+        !beginning && more && !follows(item) && !item.unsettled && index(of: item.id) == nil
             && !items.contains { $0.turn == item.id || $0["in"]?.string == item.id }
     }
 

@@ -227,6 +227,14 @@ class ChatLine(
     val first: ChatItem? get() = order.firstOrNull(::follows)
     /** Whether all that came after [item] is held, and so all that is in it. */
     fun follows(item: ChatItem): Boolean = floor.let { it == null || item.at >= it }
+    /** The program tells finished turns folded (0.48): what is said in them and what stays in sight of one; the rest once it is opened ([wholeTurn]). */
+    var folds = false
+        private set
+    /** The turns told folded, each with the number of its steps: what else is in them is not held. */
+    val left: Map<String, Int> get() = leftOut
+    private val leftOut = HashMap<String, Int>()
+    /** Whether a finished turn is asked for to have all that is in it: it was told folded, or began before the part held without a gap, which begins in it. */
+    fun lacks(turn: ChatItem): Boolean = turn.id in leftOut || folds && turn.json.opt("end") is String && !follows(turn) && first?.turn == turn.id
 
     var onChange: (ChatChange) -> Unit = {}
     var onEnd: (LinkException) -> Unit = {}
@@ -259,7 +267,7 @@ class ChatLine(
         refused = null
         dropDrafts(LinkException(Failure.Offline))
         inbox = ByteArrayOutputStream()
-        val hello = JSONObject().put("hello", 1).put("app", app).put("by", by).put("last", last.coerceIn(1, 500)).put("around", true)
+        val hello = JSONObject().put("hello", 1).put("app", app).put("by", by).put("last", last.coerceIn(1, 500)).put("around", true).put("folded", true)
         epoch?.let { hello.put("since", JSONObject().put("epoch", it).put("n", n)) }
         val opening = ByteArrayOutputStream()
         opening.write(line(hello))
@@ -369,7 +377,7 @@ class ChatLine(
         if (pageAsked) return true
         pageAsked = true
         try {
-            val request = JSONObject().put("do", "page").put("count", count.coerceIn(1, 200))
+            val request = JSONObject().put("do", "page").put("count", count.coerceIn(1, 200)).put("folded", true)
             val from = first?.id
             if (from != null) request.put("before", from)
             val answer = ask(request)
@@ -378,13 +386,53 @@ class ChatLine(
             val got = answer.optJSONArray("items").objects().map(ChatItem::of)
             val changed = HashSet<String>()
             for (item in got) if (byId[item.id] == null) { put(item); changed.add(item.id) }
-            got.minOfOrNull { it.at }?.let { floor = minOf(it, floor ?: it) }
+            // Told folded, the first of them may be turns that began long before it.
+            val part = answer.optJSONObject("part")
+            if (part != null) take(part) else got.minOfOrNull { it.at }?.let { floor = minOf(it, floor ?: it) }
             more = answer.optBoolean("more")
             onChange(ChatChange(false, changed, emptySet(), false, false))
             return more
         } finally {
             pageAsked = false
         }
+    }
+
+    /** All of a turn that was told folded, into place at once. The program tells the last of it first, as much at a time as one answer has room for. */
+    suspend fun wholeTurn(turn: String) {
+        val found = ArrayList<ChatItem>()
+        var told = epoch
+        var before: String? = null
+        while (true) {
+            val answer = ask(JSONObject().put("do", "page").put("turn", turn).put("count", 200).apply { if (before != null) put("before", before) })
+            // The conversation began anew: it may have the same turn.
+            if (epoch != told) {
+                found.clear()
+                told = epoch
+                before = null
+                continue
+            }
+            val page = answer.optJSONArray("items").objects().map(ChatItem::of)
+            found += page
+            before = page.firstOrNull()?.id
+            if (before == null || !answer.optBoolean("more")) break
+        }
+        // Gone meanwhile, as they went back to before it.
+        val head = byId[turn] ?: return
+        val changed = HashSet<String>()
+        for (item in found) if (byId[item.id] == null) { put(item); changed.add(item.id) }
+        leftOut.remove(turn)
+        // The part held without a gap began in it: now it begins with it.
+        if (first?.turn == turn) floor = floor?.let { minOf(it, head.at) }
+        onChange(ChatChange(false, changed, emptySet(), false, false))
+    }
+
+    /** What a first part or a page says of itself: from where on it is told without a gap, and which turns are told folded. */
+    private fun take(part: JSONObject) {
+        folds = true
+        val from = part.optDouble("from")
+        if (!from.isNaN()) floor = minOf(from, floor ?: from)
+        val left = part.optJSONObject("left") ?: return
+        for (turn in left.keys()) leftOut[turn] = left.optInt(turn)
     }
 
     private fun line(json: JSONObject) = (json.toString() + "\n").encodeToByteArray()
@@ -440,6 +488,8 @@ class ChatLine(
                 floor = null
                 more = true
                 beginning = true
+                folds = false
+                leftOut.clear()
                 passed.clear()
                 change.reset = true
                 change.items.clear()
@@ -447,6 +497,10 @@ class ChatLine(
             }
             this.hello = hello
             epoch = hello.epoch
+            json.optJSONObject("part")?.let {
+                take(it)
+                more = it.optBoolean("more")
+            }
             return
         }
         if (json.has("re")) {
@@ -491,20 +545,21 @@ class ChatLine(
             change.state = true
         }
         if (json.optBoolean("ready")) {
-            if (beginning) {
-                // It brought the last items, and those they came in or the state names, which can be far older. Fewer than were asked for are all there are.
+            // It brought the last items, and those they came in or the state names, which can be far older. Fewer than were asked for are all there are,
+            // unless its first line said which part it is.
+            if (beginning && !folds) {
                 floor = order.getOrNull((order.size - last).coerceAtLeast(0))?.at
                 more = order.size >= last
-                beginning = false
             }
+            beginning = false
             ready = true
             change.ready = true
         }
     }
 
     /** Whether [item], told anew, is from before the part held without a gap and nothing here asks for it: a page brings it as it is then. In front of that
-     * part it would stand as if nothing lay between. */
-    private fun passes(item: ChatItem): Boolean = more && !follows(item) && !item.unsettled && byId[item.id] == null &&
+     * part it would stand as if nothing lay between. Not in the first part, which tells the turns its items came in before them. */
+    private fun passes(item: ChatItem): Boolean = !beginning && more && !follows(item) && !item.unsettled && byId[item.id] == null &&
         order.none { it.turn == item.id || it.within == item.id }
 
     /** Text appended where the length matches; else the item is asked for whole. */

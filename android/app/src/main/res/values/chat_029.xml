@@ -8,6 +8,11 @@
         <item quantity="one">%d step</item>
         <item quantity="other">%d steps</item>
     </plurals>
+    <string name="chat_opening">Opening</string>
+    <plurals name="chat_opening_steps">
+        <item quantity="one">Opening %d step</item>
+        <item quantity="other">Opening %d steps</item>
+    </plurals>
 
     <!-- What goes on by itself, and the plan -->
     <plurals name="strip_agents">

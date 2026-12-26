@@ -281,7 +281,7 @@ struct ChatRowView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if folds {
                         Button {
-                            toggle(item.id)
+                            feed.press(item.id)
                         } label: {
                             head
                         }
@@ -297,6 +297,15 @@ struct ChatRowView: View {
                             .padding(.top, 4).padding(.bottom, 6)
                     }
                 }
+            }
+        case .rest(let turn, let steps, let failed):
+            if failed {
+                Button("The rest didn’t come. Press again to fetch it.") { feed.again(turn.id) }
+                    .buttonStyle(.plain).chatFont(size: ChatType.line).foregroundStyle(Ink.waitingText)
+                    .multilineTextAlignment(.leading).frame(minHeight: Measure.target).contentShape(.rect)
+                    .accessibilityIdentifier("chat-rest-again")
+            } else {
+                goes(ChatTime.opening(steps)).accessibilityIdentifier("chat-rest")
             }
         case .text(let item, _) where item["plan"]?.bool == true:
             ChatPlan(item: item, terminal: terminal, feed: feed)
@@ -349,15 +358,20 @@ struct ChatRowView: View {
         case .between:
             ChatOlder().accessibilityIdentifier("chat-between")
         case .compacting:
-            HStack(spacing: ChatType.gap) {
-                ProgressView().controlSize(.small).frame(width: mark)
-                Text("Compacting the conversation").chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
-            }
-            .frame(minHeight: ChatType.row)
-            .accessibilityElement(children: .combine)
+            goes(String(localized: "Compacting the conversation"))
         case .foot(let turn, let words, let newest):
             ChatAnswerFoot(host: host, terminal: terminal, feed: feed, turn: turn, words: words, newest: newest)
         }
+    }
+
+    /// What the chat waits for, in a line of its own.
+    private func goes(_ words: String) -> some View {
+        HStack(spacing: ChatType.gap) {
+            ProgressView().controlSize(.small).frame(width: mark)
+            Text(verbatim: words).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
+        }
+        .frame(minHeight: ChatType.row)
+        .accessibilityElement(children: .combine)
     }
 
     /// A line of work: a step, or what a sub-agent thought and said in one.
@@ -492,7 +506,7 @@ extension ChatFeed.Row {
     /// and a person's words begin a turn.
     var room: EdgeInsets {
         switch self {
-        case .turn, .thought, .steps, .ask, .between, .compacting: EdgeInsets()
+        case .turn, .rest, .thought, .steps, .ask, .between, .compacting: EdgeInsets()
         // Why the agent went on by itself, where a message of the person's would stand:
         // close over the turn it is about.
         case .note(let item) where item["of"]?.string == "why": EdgeInsets(top: 18, leading: 0, bottom: 0, trailing: 0)
@@ -816,6 +830,15 @@ enum ChatTime {
     static func steps(_ head: String, _ steps: Int) -> String {
         guard steps > 0 else { return head }
         return head + " · " + (steps == 1 ? String(localized: "1 step") : String(localized: "\(steps) steps"))
+    }
+
+    /// "Opening 243 steps", where it is known how many a turn has.
+    static func opening(_ steps: Int) -> String {
+        switch steps {
+        case ...0: String(localized: "Opening")
+        case 1: String(localized: "Opening 1 step")
+        default: String(localized: "Opening \(steps) steps")
+        }
     }
 
     /// `by` "message": a message sent into the turn cut it short (0.29).
@@ -1162,6 +1185,16 @@ struct ChatNote: View {
         }
     }
 
+    /// The engine's sentences in the phone's language; what the agent named or said in
+    /// them stays as it is.
+    private var words: String {
+        switch item["of"]?.string {
+        case "why": ChatWords.local(item.text)
+        case "recap": ChatWords.recap(item.text)
+        default: ChatWords.sentences(item.text)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: ChatType.gap) {
@@ -1188,16 +1221,6 @@ struct ChatNote: View {
                 }
             }
         }
-    /// The engine's sentences in the phone's language; what the agent named or said in
-    /// them stays as it is.
-    private var words: String {
-        switch item["of"]?.string {
-        case "why": ChatWords.local(item.text)
-        case "recap": ChatWords.recap(item.text)
-        default: ChatWords.sentences(item.text)
-        }
-    }
-
     }
 
     /// At most three; a note of before names one in `action`.

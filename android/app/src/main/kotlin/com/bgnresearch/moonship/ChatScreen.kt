@@ -72,8 +72,9 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val compacting = room.state?.phase == "compacting"
     val shows = prefs.chatSteps
     val stand = room.stand
-    val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows) {
-        fun rows() = chatRows(begun(room.items, room.more, room.floor), room.opened, working, shows, room.floor.takeIf { room.more }).asReversed()
+    val turns = room.turns
+    val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows, turns.left, turns.rests) {
+        fun rows() = chatRows(begun(room.items, room.more, room.floor), room.opened, working, shows, room.floor.takeIf { room.more }, turns.left, turns.rests).asReversed()
         val rows = rows()
         // A turn folds as it ends. Where somebody reads in it, it stays open until they fold it.
         val folds = stand.place?.takeIf { rows.holding(it) < 0 }?.let { room.line.item(it.drop(1))?.turn }?.takeIf { room.line.item(it)?.json?.has("end") == true }
@@ -82,6 +83,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             rows()
         }
     }
+    // One that stays open so may lack what came before the conversation did.
+    LaunchedEffect(room, room.opened.toMap()) { turns.complete() }
     // What waits stands at the end: the next few of it, and the next alone where there is little room.
     val waiting = room.waitRows(if (keyboardUp() || shortWindow()) 1 else 3)
     val list = remember(stand) {
@@ -325,6 +328,7 @@ internal fun ChatRowView(
         is ChatRow.Said -> Said(room, row.item, spot?.plus(0)) { state.fleet.repeatAsTask(room, row.item.text) }
         is ChatRow.Words -> Words(room, state.fleet, row, spot, link)
         is ChatRow.Fold -> TurnRow(room, row)
+        is ChatRow.Rest -> RestRow(room, row)
         is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
         is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)
         is ChatRow.Run -> RunRow(room, row)

@@ -578,6 +578,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             _ = feed.items
             _ = feed.state
             _ = feed.opened
+            _ = feed.left
+            _ = feed.rests
             _ = feed.shows
             _ = feed.sought
             _ = feed.more
@@ -701,6 +703,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         var items: [ChatItem]
         var state: ChatState?
         var opened: Set<String>
+        var left: [String: Int]
+        var rests: [String: ChatFeed.Rest]
         var shows: ChatShows
     }
 
@@ -732,8 +736,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         // its cell: a page that goes into a cell would move what is read in it.
         let live = running.flatMap { turn in feed.began.flatMap { turn.at < $0 ? $0 : nil } }
         let rows = ChatFeed.rows(
-            items, state: feed.state, opened: feed.opened, shows: feed.shows, over: feed.over, floor: floor,
-            live: live)
+            items, state: feed.state, opened: feed.opened, shows: feed.shows, over: feed.over, left: feed.left,
+            rests: feed.rests, floor: floor, live: live)
         var cut = rows.count
         let head = running.map { "turn-" + $0.id }
         if let at = rows.firstIndex(where: { $0.id == head }) {
@@ -765,7 +769,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         }
         return Made(
             ids: ids, rows: byID, live: tail, running: running,
-            settled: Settled(items: settled, state: feed.state, opened: feed.opened, shows: feed.shows))
+            settled: Settled(
+                items: settled, state: feed.state, opened: feed.opened, left: feed.left, rests: feed.rests,
+                shows: feed.shows))
     }
 
     /// Measures rows for two fifths of a frame; the rest after the next. True

@@ -36,6 +36,9 @@ import Testing
     /// The conversation, what the agent asks and what waits in the queue.
     private(set) var items = [[String: Any]]()
     private(set) var asks = [String](), queue = [String]()
+    /// Which part of the conversation it says it tells, where it tells finished turns
+    /// folded.
+    var part: [String: Any]?
     /// A turn is at work: what is said waits for its end.
     var working = false
     /// What it took of files, by their ids: how many bytes of each.
@@ -83,10 +86,11 @@ import Testing
     private func open() {
         computer.chats[5] =
             [
-                line([
-                    "hello": 1, "chat": program, "epoch": program, "agent": agent.id, "name": agent.name,
-                    "folder": folder,
-                ])
+                line(
+                    [
+                        "hello": 1, "chat": program, "epoch": program, "agent": agent.id, "name": agent.name,
+                        "folder": folder,
+                    ].merging(part.map { ["part": $0] } ?? [:]) { $1 })
             ]
             + (items.isEmpty ? [] : [line(["n": 0, "set": items])])
             + (draft.map { [line(["n": 0, "draft": $0])] } ?? [])

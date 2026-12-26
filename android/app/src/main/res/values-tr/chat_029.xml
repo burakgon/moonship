@@ -7,6 +7,11 @@
         <item quantity="one">%d adım</item>
         <item quantity="other">%d adım</item>
     </plurals>
+    <string name="chat_opening">Açılıyor</string>
+    <plurals name="chat_opening_steps">
+        <item quantity="one">%d adım açılıyor</item>
+        <item quantity="other">%d adım açılıyor</item>
+    </plurals>
 
     <plurals name="strip_agents">
         <item quantity="one">%d ajan</item>

@@ -125,6 +125,10 @@ internal fun CompactRow(item: ChatItem) {
 
 /** While the agent compacts the conversation. */
 @Composable
-internal fun CompactingRow() = WorkRow(Modifier.fillMaxWidth().testTag("compacting"), { TurningRing(size = Work.mark.grown()) }) {
-    Text(t(R.string.compacting), color = ink.muted, style = Type.row)
+internal fun CompactingRow() = WaitRow(t(R.string.compacting), Modifier.testTag("compacting"))
+
+/** What the chat waits for, in a line of its own. */
+@Composable
+internal fun WaitRow(words: String, modifier: Modifier) = WorkRow(modifier.fillMaxWidth(), { TurningRing(size = Work.mark.grown()) }) {
+    Text(words, color = ink.muted, style = Type.row)
 }

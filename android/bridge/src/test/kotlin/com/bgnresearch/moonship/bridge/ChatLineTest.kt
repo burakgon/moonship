@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -381,6 +382,46 @@ class ChatGrowthTest {
         connect()
         say(hello.replace("e1", "e3"), """{"n":1,"set":[${part(961, 1000)}]}""", """{"n":1,"ready":true}""", """{"n":2,"set":[${part(1, 1)}]}""")
         assertEquals(listOf("i1", "i961"), listOf(line.items.first().id, line.first?.id))
+    }
+
+    @Test fun aTurnToldFoldedLacksItsStepsUntilAllOfThemCame() = runBlocking<Unit> {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        assertTrue("it asks for finished turns folded", loop.said.single().getBoolean("folded"))
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        fun turn(id: String, at: Int) = """{"id":"$id","kind":"turn","at":$at,"end":"done"}"""
+        fun text(at: Int, turn: String) = """{"id":"w$at","kind":"text","at":$at,"turn":"$turn","text":"Done."}"""
+        fun step(at: Int, turn: String) = """{"id":"s$at","kind":"step","at":$at,"turn":"$turn","verb":"run","state":"done"}"""
+        fun page() = loop.said.last { it.optString("do") == "page" }
+        fun answer(more: Boolean, vararg items: String, part: String = "") =
+            say("""{"re":"${page().getString("key")}","ok":true,"items":[${items.joinToString(",")}],"more":$more$part}""")
+        say("""{"hello":1,"epoch":"e1","part":{"from":7,"more":true,"left":{"t2":3}}}""", """{"n":9,"set":[${turn("t2", 7)},${text(11, "t2")}]}""", """{"n":9,"ready":true}""")
+        assertEquals(listOf(true, true, mapOf("t2" to 3), "t2"), listOf(line.more, line.lacks(line.item("t2")!!), line.left, line.first?.id))
+        // A page brings the turn before it, folded as well.
+        launch(start = CoroutineStart.UNDISPATCHED) { assertFalse(line.older(60)) }
+            .also { answer(false, turn("t1", 1), text(5, "t1"), part = ""","part":{"from":1,"more":false,"left":{"t1":3}}""") }.join()
+        assertEquals(listOf("t2", true), listOf(page().getString("before"), page().getBoolean("folded")))
+        assertEquals(listOf(mapOf("t1" to 3, "t2" to 3), false, 4), listOf(line.left, line.more, line.items.size))
+        // It is whole with the last of the answers, its latest part first.
+        val whole = launch(start = CoroutineStart.UNDISPATCHED) { line.wholeTurn("t2") }
+        assertEquals(listOf("t2", false), listOf(page().getString("turn"), page().has("before")))
+        answer(true, step(10, "t2"), text(11, "t2"))
+        yield()
+        assertEquals(listOf("s10", true, 4), listOf(page().getString("before"), line.lacks(line.item("t2")!!), line.items.size))
+        answer(false, turn("t2", 7), step(8, "t2"), step(9, "t2"))
+        whole.join()
+        assertFalse(line.lacks(line.item("t2")!!))
+        assertEquals(listOf(1, 5, 7, 8, 9, 10, 11), line.items.map { it.at.toInt() })
+        // One that runs, and began before what is told of it, stands over that; ended, its beginning is asked for.
+        say("""{"hello":1,"epoch":"e2","part":{"from":30,"more":true,"left":{}}}""", """{"n":3,"set":[{"id":"t3","kind":"turn","at":20},${step(30, "t3")}]}""", """{"n":3,"ready":true}""")
+        assertEquals(listOf("t3", "s30"), line.items.map { it.id })
+        assertEquals(listOf("s30", false), listOf(line.first?.id, line.lacks(line.item("t3")!!)))
+        say("""{"n":4,"set":[${turn("t3", 20)}]}""")
+        assertEquals(listOf(true, null), listOf(line.lacks(line.item("t3")!!), line.left["t3"]))
+        launch(start = CoroutineStart.UNDISPATCHED) { line.wholeTurn("t3") }.also { answer(false, turn("t3", 20), step(21, "t3"), step(30, "t3")) }.join()
+        assertEquals(listOf(false, "t3"), listOf(line.lacks(line.item("t3")!!), line.first?.id))
     }
 
     @Test fun aPageAskedForInAnEpochBeforeMovesNothing() = runBlocking<Unit> {

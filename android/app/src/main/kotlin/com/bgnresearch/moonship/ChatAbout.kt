@@ -253,6 +253,9 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
     val plan by remember(room) { derivedStateOf { room.items.lastOrNull { it.kind == "plan" } } }
     val steps = remember(plan) { plan?.let(::planSteps).orEmpty() }
     val files by remember(room) { derivedStateOf { filesChanged(room.items) } }
+    // What is not on this phone may have changed files, too, or more of them: what lies before its part, and in the turns that were told folded.
+    val apart by remember(room) { derivedStateOf { room.more || room.turns.left.isNotEmpty() } }
+    val changed by remember(room) { derivedStateOf { files > 0 || room.items.any { it.id in room.turns.left && it.changed.files > 0 } } }
     val waiting by remember(room) { derivedStateOf { thatAsk(room.items) } }
     val told = room.tells.servers.last
     val servers = remember(told) { told?.let { McpServer.all(it).size } ?: 0 }
@@ -312,10 +315,9 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
             FactRow(t(R.string.panel_mcp), if (servers > 0) "$servers" else "", "about-mcp") { place.inside = AboutInside.Servers }
         }
         row("shows") { ShowsRow() }
-        if (files > 0) row("changes") {
+        if (changed) row("changes") {
             val review = t(R.string.about_review)
-            // What is not on this phone yet may have changed more of them.
-            FactRow(if (room.more) review else pluralStringResource(R.plurals.about_files, files, files), if (room.more) "" else review, "about-changes") {
+            FactRow(if (apart) review else pluralStringResource(R.plurals.about_files, files, files), if (apart) "" else review, "about-changes") {
                 if (session.raw || !session.active || !fleet.beside("changes")) fleet.open(ChangesPage(session))
             }
         }

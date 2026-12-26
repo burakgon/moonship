@@ -902,6 +902,9 @@
 "Edit from Here" = "Buradan Düzenle";
 "1 step" = "1 adım";
 "%lld steps" = "%lld adım";
+"Opening" = "Açılıyor";
+"Opening 1 step" = "1 adım açılıyor";
+"Opening %lld steps" = "%lld adım açılıyor";
 "The conversation ended in its Terminal. Your message was not sent." = "Konuşma Terminal’inde sona erdi. Mesajınız gönderilmedi.";
 "The conversation ended in its Terminal. Your %lld messages were not sent." = "Konuşma Terminal’inde sona erdi. %lld mesajınız gönderilmedi.";
 "Copy It" = "Kopyala";
