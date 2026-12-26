@@ -1,5 +1,22 @@
 # Moonship release notes
 
+## 0.46.0 · 2026-12-26
+
+- Press a link on your phone and choose where it opens. On this phone, it opens as any link there does: in its app or in your own browser, where you are signed in. Via your computer, it opens on the phone in your hand too, but comes over the computer’s network, so that pages only the computer reaches open as well: a site behind its VPN, a server at the office, a router. Until now one answer showed the page where you were signed in nowhere, and the other opened it on the computer’s screen, where nobody sat.
+- A page of the computer itself, as localhost:3000, opens on the phone with one press. Nothing asks about a tunnel any more.
+- Sign in from your phone. A sign-in that ends at a program on the computer, as Codex’s and an MCP server’s do, arrives there by itself, whichever way you open its link. It ended at a page that could not be reached.
+
+### On your phone (iPhone 155, Android 55)
+
+- Under the address of a page stands which computer it goes through. What you sign in to there is kept on the phone, for each computer apart, and Clear Browser Data… on the computer’s page signs you out of all of it.
+- A page that did not load says why. One that waits for its computer comes by itself once that is back.
+- For pages of other places the computer has to have Moonship 0.46 too, unless the phone reaches it by a sign-in of its own.
+
+### Also
+
+- Such a sign-in comes back from your default browser too where you press its link in a chat or a terminal of another computer.
+- In Settings › Computers and Phones on a Mac, Open web pages through it stands where Reach its web servers stood, and is on unless you turned that off: who gets in there has a terminal, which reaches no less. Open links from the phone here is gone.
+
 ## 0.45.0 · 2026-12-26
 
 - Look closer at a picture in a chat. Large, it comes closer with two fingers on the trackpad, the mouse’s wheel, a double click or ⌘+, where the pointer is. Drag it to see another part, and press ⌘0 to see all of it again. A picture in Files does the same.
