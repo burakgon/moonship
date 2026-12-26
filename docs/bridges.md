@@ -243,6 +243,12 @@ public host keys, and gives no access by itself: you enter your password for
 this computer once, on the phone. For another port, a DNS name or a jump host,
 enter the address [on the phone](../mobile/README.md#connect-a-computer).
 
+**From anywhere** a phone reaches the computers that are in your Tailscale
+network. Press **Sign In to Tailscale** in the app, under **Find One Nearby**
+or on its page of computers, and sign in on the page that opens. From then on
+the app is in that network by itself. The phone needs neither Tailscale's app
+nor a VPN; the computer has Tailscale, as before.
+
 The iPhone, iPad and Android apps have four tabs: **Agents**,
 **Notifications**, **Tasks** and **More**, where the computers stand with
 their Moonship’s version, beside what each account has left. A wide screen,
