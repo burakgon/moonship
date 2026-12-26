@@ -275,6 +275,15 @@ struct ChatComposer<Over: View>: View {
     /// Where words in the field came from that were not written for what is
     /// shown now, and what did not go.
     @ViewBuilder private var notes: some View {
+        if let there = feed.unsentThere {
+            ChatFieldLine(
+                symbol: "apple.terminal", words: there.line, lines: 1, id: "chat-unsent-there",
+                press: there.takes ? "Move Here" : "Show Terminal", pressID: "chat-unsent-move"
+            ) {
+                feed.moveHere()
+                if there.takes { goesOnWith() }
+            }
+        }
         if !feed.taken.gone.isEmpty { ChatTakenLine(feed: feed) }
         if let note = feed.fieldNote {
             Text(ChatWriting.note(note))
@@ -345,6 +354,7 @@ struct ChatComposer<Over: View>: View {
     private var field: some View {
         let name = String(localized: "chat.field", defaultValue: "Message")
         let hints = feed.editing == nil ? feed.wanted : [name]
+        let proposed = feed.proposed
         // Typed by hand: the conversation's draft follows a moment after.
         return TextField(
             text: Binding(
@@ -354,19 +364,34 @@ struct ChatComposer<Over: View>: View {
         ) {
             Text(verbatim: feed.isForCard ? hints[0] : name)
         }
-        .accessibilityIdentifier("chat-field").asking(text.isEmpty ? hints.map { Text(verbatim: $0) } : [])
+        .accessibilityIdentifier("chat-field")
+        .asking(text.isEmpty && proposed == nil ? hints.map { Text(verbatim: $0) } : [])
         .chatFont(size: ChatType.text).lineLimit(1...5).focused(focused)
         // A command is no sentence.
         .autocorrectionDisabled(feed.isLine).textInputAutocapitalization(feed.isLine ? .never : .sentences)
         .onKeyPress(phases: [.down, .repeat], action: key)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay { if let proposed { ChatProposed(words: proposed, take: takeProposed) } }
         .onAppear {
             goesOn = terminal.chatKeyboard != nil
             if focused.wrappedValue { goOn() }
         }
         .onChange(of: feed.goesOn) { if $1 { goesOn = true } }
         .onChange(of: focused.wrappedValue) { _, active in if active { goOn() } }
+    }
+
+    /// What is proposed stands in the field, to be sent or written on.
+    private func takeProposed() {
+        guard let words = feed.proposed else { return }
+        feed.write(words)
+        goesOnWith()
+    }
+
+    /// The field has words that were not typed there: it goes on at their end.
+    private func goesOnWith() {
+        goesOn = true
+        if focused.wrappedValue { goOn() } else { focused.wrappedValue = true }
     }
 
     /// Made anew as the Duo folds, or as new work is left, or given words by
@@ -403,8 +428,11 @@ struct ChatComposer<Over: View>: View {
                 let said = feed.items.last(where: { $0.kind == "user" && $0.sender == nil && !$0.blank })
             else { return .ignored }
             feed.write(said.text)
-            goesOn = true
-            goOn()
+            goesOnWith()
+        case .tab, .rightArrow:
+            // As in the agent's own prompt.
+            guard feed.proposed != nil else { return .ignored }
+            takeProposed()
         case .escape:
             if asking != nil, shown == .suggestions {
                 shut = ShutWord(text)

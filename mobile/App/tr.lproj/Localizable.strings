@@ -2570,3 +2570,7 @@
 "Cut off" = "Yarıda kaldı";
 "Find in This Chat" = "Bu Sohbette Bul";
 "Your Messages" = "Mesajlarınız";
+/* 0.49: chat: what stands in the prompt of its Terminal */
+"Unsent in the Terminal: “%@”" = "Terminal’de gönderilmemiş: “%@”";
+"Move Here" = "Buraya Al";
+"Use This" = "Bunu Kullan";

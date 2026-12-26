@@ -236,6 +236,8 @@ final class ChatFeed {
     var lights: ChatLights?
     /// What it opened for that item, which folds again as it goes on to another.
     @ObservationIgnored var foundOpen = Set<String>()
+    /// Words that are on their way here from the prompt of its Terminal.
+    var moving: String?
 
     @ObservationIgnored private var openSteps = false
     @ObservationIgnored let session: ChatSession

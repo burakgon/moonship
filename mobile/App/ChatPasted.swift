@@ -56,8 +56,7 @@ extension ChatFeed {
     func intoWords(_ file: Attachment) {
         guard attached.contains(where: { $0.id == file.id }) else { return }
         attached.removeAll { $0.id == file.id }
-        let there = String(draft.reversed().drop(while: \.isWhitespace).reversed())
-        draft = (there.isEmpty ? "" : there + "\n") + String(decoding: file.bytes, as: UTF8.self)
+        draft = Self.under(draft, String(decoding: file.bytes, as: UTF8.self))
         typed()
         goesOn = true
     }

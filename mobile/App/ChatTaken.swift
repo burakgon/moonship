@@ -204,26 +204,9 @@ extension ChatFeed {
 /// What was just taken out of those that wait, or dismissed, with the way back.
 struct ChatTakenLine: View {
     let feed: ChatFeed
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        // At the largest sizes Undo goes under the words.
-        let large = size.isAccessibilitySize
-        let layout =
-            large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 10))
-        layout {
-            Text(verbatim: feed.taken.words).foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("chat-taken")
-            if !large { Spacer(minLength: 0) }
-            Button {
-                feed.undoTaken()
-            } label: {
-                Text("Undo").fontWeight(.semibold).frame(minHeight: 32).contentShape(.rect)
-            }
-            .buttonStyle(.plain).foregroundStyle(Brand.blue).fixedSize()
-            .accessibilityIdentifier("chat-taken-undo")
-        }
-        .font(.footnote).padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        ChatFieldLine(
+            words: feed.taken.words, id: "chat-taken", press: "Undo", pressID: "chat-taken-undo", act: feed.undoTaken)
     }
 }

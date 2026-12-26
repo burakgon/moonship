@@ -153,4 +153,29 @@ import Testing
         #expect(!talk.reads("Pull requests sent this.") && !talk.reads("You said, **The checks failed.**"))
         #expect(ChatCount.nearlyFull(used: 812_000, of: 1_000_000) != nil && ChatCount.nearlyFull(used: 79, of: 100) == nil)
     }
+
+    @Test func whatStandsInTheTerminalsPromptGoesOnInTheField() async throws {
+        let talk = try await ScriptedChat(follows: true)
+        defer { talk.end() }
+        talk.plan(["unsent": ["text": "and then\nthe tests", "take": true]])
+        try await talk.appear()
+        let feed = talk.feed
+        try await talk.until { talk.shows("chat-unsent-move") }
+        #expect(feed.unsentThere?.line == String(localized: "Unsent in the Terminal: “\("and then the tests")”"))
+        feed.write("Mend it\n")
+        try await talk.press("chat-unsent-move")
+        try await talk.until { talk.asked("take").count == 1 && !talk.shows("chat-unsent-move") }
+        #expect(feed.draft == "Mend it\nand then\nthe tests")
+        #expect(talk.asked("take").first?["text"] as? String == "and then\nthe tests")
+        // Known from its screen alone, the words are there still: it is shown.
+        #expect(ChatUnsentThere(ChatValue(["text": "and"]))?.takes == false && ChatUnsentThere(ChatValue(["text": " \n"])) == nil)
+        // What Claude Code proposes stands in the field once that is pressed, and only where it is empty.
+        talk.plan(["proposes": "run the tests"])
+        try await talk.until { feed.state?["proposes"] != nil }
+        #expect(!talk.shows("chat-proposed"))
+        feed.write("")
+        try await talk.press("chat-proposed")
+        #expect(feed.draft == "run the tests" && talk.asked("send").isEmpty)
+        try await talk.until { !talk.shows("chat-proposed") }
+    }
 }
