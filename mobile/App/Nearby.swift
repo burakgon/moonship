@@ -276,13 +276,4 @@ enum ComputerDirectory {
     @concurrent static func parse(_ data: Data) async throws -> [TailComputer] {
         try TailComputer.online(in: data)
     }
-    @concurrent static func load(_ url: URL) async throws -> [TailComputer] {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max <= 4 << 20
-        else { throw LinkFailure.overflow }
-        let input = try FileHandle(forReadingFrom: url)
-        defer { try? input.close() }
-        return try TailComputer.online(in: input.read(upToCount: (4 << 20) + 1) ?? Data())
-    }
 }

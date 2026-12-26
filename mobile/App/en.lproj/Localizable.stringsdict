@@ -212,6 +212,16 @@
 			<string>Installed on this phone</string>
 		</dict>
 	</dict>
+	<key>It is in a Tailscale network, and this phone is not.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>It is in a Tailscale network, and this iPad is not.</string>
+			<key>iphone</key>
+			<string>It is in a Tailscale network, and this phone is not.</string>
+		</dict>
+	</dict>
 	<key>It was sent to this phone. Connect only if it is yours: what you write goes there.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -230,6 +240,16 @@
 			<string>Its screens can be seen once this iPad reaches %@ directly.</string>
 			<key>iphone</key>
 			<string>Its screens can be seen once this phone reaches %@ directly.</string>
+		</dict>
+	</dict>
+	<key>Moonship joins your Tailscale network by itself: this phone needs no other app and no VPN. On your computers Tailscale has to run.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Moonship joins your Tailscale network by itself: this iPad needs no other app and no VPN. On your computers Tailscale has to run.</string>
+			<key>iphone</key>
+			<string>Moonship joins your Tailscale network by itself: this phone needs no other app and no VPN. On your computers Tailscale has to run.</string>
 		</dict>
 	</dict>
 	<key>Moonship there then knows this phone for up to 90 days. SSH stays as a backup.</key>
@@ -322,6 +342,36 @@
 			<string>Settings › Computers and Phones lists this phone</string>
 		</dict>
 	</dict>
+	<key>Sign in once, and this phone reaches the computers of your network from anywhere. No VPN is needed.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Sign in once, and this iPad reaches the computers of your network from anywhere. No VPN is needed.</string>
+			<key>iphone</key>
+			<string>Sign in once, and this phone reaches the computers of your network from anywhere. No VPN is needed.</string>
+		</dict>
+	</dict>
+	<key>Signed out on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Signed out on this iPad</string>
+			<key>iphone</key>
+			<string>Signed out on this phone</string>
+		</dict>
+	</dict>
+	<key>Somebody who runs this network has to let this phone in. It connects by itself then.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Somebody who runs this network has to let this iPad in. It connects by itself then.</string>
+			<key>iphone</key>
+			<string>Somebody who runs this network has to let this phone in. It connects by itself then.</string>
+		</dict>
+	</dict>
 	<key>The phone and the computer are on one network, or both on Tailscale</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -352,6 +402,26 @@
 			<string>The phone’s settings do not let Moonship send any.</string>
 		</dict>
 	</dict>
+	<key>This Phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>This iPad</string>
+			<key>iphone</key>
+			<string>This Phone</string>
+		</dict>
+	</dict>
+	<key>This network takes a new device only with a signature. Run this on a computer that may sign, and this phone connects by itself:</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>This network takes a new device only with a signature. Run this on a computer that may sign, and this iPad connects by itself:</string>
+			<key>iphone</key>
+			<string>This network takes a new device only with a signature. Run this on a computer that may sign, and this phone connects by itself:</string>
+		</dict>
+	</dict>
 	<key>This phone has not been connected with %@ before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -360,6 +430,16 @@
 			<string>This iPad has not been connected with %@ before. Go on if the computer is yours. The iPad knows it from then on, and stops if another one answers in its place.</string>
 			<key>iphone</key>
 			<string>This phone has not been connected with %@ before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place.</string>
+		</dict>
+	</dict>
+	<key>This phone leaves your network. Computers that it reaches only there are not reached any more.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>This iPad leaves your network. Computers that it reaches only there are not reached any more.</string>
+			<key>iphone</key>
+			<string>This phone leaves your network. Computers that it reaches only there are not reached any more.</string>
 		</dict>
 	</dict>
 	<key>This phone’s access to your computer has run out. Scan a new code there.</key>
@@ -380,6 +460,16 @@
 			<string>This signs you out of the sites you opened via %@ on this iPad and closes its pages.</string>
 			<key>iphone</key>
 			<string>This signs you out of the sites you opened via %@ on this phone and closes its pages.</string>
+		</dict>
+	</dict>
+	<key>Your network could not be told. It lists this phone until you remove it there.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Your network could not be told. It lists this iPad until you remove it there.</string>
+			<key>iphone</key>
+			<string>Your network could not be told. It lists this phone until you remove it there.</string>
 		</dict>
 	</dict>
 	<key>“%@” was sent to this phone</key>

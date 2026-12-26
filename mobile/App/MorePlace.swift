@@ -35,6 +35,7 @@ enum MoreRoute: Hashable {
     case why(UUID)
     case direct(UUID)
     case history(UUID)
+    case tailscale
     case diagnostics
     case report
     case colours
@@ -443,6 +444,7 @@ private struct MoreRoutePage: View {
         case .why(let id): OfComputer(id: id) { WhyPage(host: $0) }
         case .direct(let id): OfComputer(id: id) { DirectSettings(host: $0) }
         case .history(let id): OfComputer(id: id) { ConnectionHistory(host: $0) }
+        case .tailscale: TailnetPage()
         case .diagnostics: DiagnosticsPage()
         case .report: DiagnosticsReport()
         case .colours: ColoursPage()

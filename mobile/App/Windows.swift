@@ -62,6 +62,16 @@ final class ProfileWindows {
     func others(than fleet: Fleet) -> [Fleet] { scenes.filter { $0 !== fleet } }
     var navigable: [Fleet] { scenes.filter(\.acceptsNavigation) }
 
+    /// There is a way now to the addresses that `leads` says: whoever waits
+    /// at one is tried at once.
+    func reached(where leads: (String) -> Bool) {
+        for fleet in scenes {
+            for host in fleet.computers where host.profile.routes.contains(where: { leads($0.host) }) {
+                host.triesAnew()
+            }
+        }
+    }
+
     func publish(_ fleet: Fleet) {
         guard windows.contains(fleet), !fleet.finished else { return }
         for other in windows.allObjects where other !== fleet && other.started && !other.finished {

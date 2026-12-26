@@ -630,6 +630,10 @@ struct ConfirmStep: View {
             if let now { last = now }
             hearing = now != nil && now != .reaching
         }
+        // Signed in to Tailscale from here, it goes on by itself.
+        .onChange(of: PhoneTailnet.shared.stand.state) { _, now in
+            if now == .on, case .failed(_, again: true, silent: true) = stand { adding.again(in: fleet) }
+        }
         // They are compared on two screens: this one stays lit meanwhile.
         .task(id: asks) {
             guard asks, !UIApplication.shared.isIdleTimerDisabled else { return }
@@ -651,6 +655,7 @@ struct ConfirmStep: View {
         Text(verbatim: why).font(.title3.weight(.semibold)).accessibilityFocused($hearing)
             .accessibilityIdentifier("pair-error")
         if silent {
+            TailnetOffer(hosts: adding.found?.hosts ?? [])
             Text(
                 "The phone and the computer must be on one network, or both on Tailscale, and Moonship must be allowed the local network."
             )

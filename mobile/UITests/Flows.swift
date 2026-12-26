@@ -2035,6 +2035,60 @@ final class Flows: XCTestCase {
         try tapWrappedAddress(direct: true)
     }
 
+    /// A computer that is reached in a Tailscale network alone (Scripts/
+    /// tailnet-fixture.sh): one press where it says why it is not reached, the
+    /// sign-in on the page that opens, which closes by itself, and the
+    /// computer comes without another. Switched off, and on again, it asks
+    /// nobody; signed out, it is as if nobody had been.
+    func testSigningInToTailscaleReachesItsComputer() throws {
+        let network = ProcessInfo.processInfo.environment["MS_TEST_TAILNET"]
+        try XCTSkipIf(network == nil, "Run with Scripts/tailnet-fixture.sh.")
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipTestList", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR",
+        ]
+        app.launchEnvironment["MS_TEST_TAILNET"] = network
+        app.launch()
+        openComputers()
+        XCTAssertTrue(element("computers-tailscale").waitForExistence(timeout: 6), app.debugDescription)
+        capture("Computers before the sign-in", fold: false)
+        button("computers-tailscale").tap()
+        XCTAssertTrue(button("tailscale-sign-in").waitForExistence(timeout: 6), app.debugDescription)
+        capture("Tailscale before the sign-in", fold: false)
+        button("tailscale-sign-in").tap()
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let goesOn = system.alerts.buttons.element(boundBy: 1)
+        XCTAssertTrue(goesOn.waitForExistence(timeout: 20), system.debugDescription)
+        goesOn.tap()
+        let page = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+        let yes = page.webViews.links.firstMatch
+        XCTAssertTrue(yes.waitForExistence(timeout: 20), page.debugDescription)
+        capture("Tailscale's page", fold: false, fullDisplay: true)
+        yes.tap()
+        let use = app.switches["tailscale-use"].firstMatch
+        XCTAssertTrue(use.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.buttons["tailscale-add"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+        capture("Tailscale signed in", fold: false)
+        app.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(element("computer-Studio").waitForExistence(timeout: 6), app.debugDescription)
+        // Its row says which Moonship it has: it is connected, and nobody pressed Connect.
+        XCTAssertTrue(said("· Moonship ").waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertFalse(app.buttons["computer-act"].exists, app.debugDescription)
+        capture("Computers after the sign-in", fold: false)
+        button("computers-tailscale").tap()
+        button("tailscale-add").tap()
+        XCTAssertTrue(button("nearby-studio").waitForExistence(timeout: 8), app.debugDescription)
+        capture("The computers of the network", fold: false)
+        button("Kapat").tap()
+        XCTAssertTrue(button("tailscale-sign-out").waitForExistence(timeout: 6), app.debugDescription)
+        button("tailscale-sign-out").tap()
+        let out = app.alerts.buttons["Çıkış Yap"].firstMatch
+        XCTAssertTrue(out.waitForExistence(timeout: 6), app.debugDescription)
+        out.tap()
+        XCTAssertTrue(button("tailscale-sign-in").waitForExistence(timeout: 15), app.debugDescription)
+        capture("Tailscale signed out", fold: false)
+    }
+
     /// A link's question stands as the device opens and folds, and nothing
     /// opens before it is answered (a Duo, MS_TEST_POSTURES='Fold, link').
     func testTheQuestionOfALinkStandsThroughAFold() throws {

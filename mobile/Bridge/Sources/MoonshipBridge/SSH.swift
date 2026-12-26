@@ -592,6 +592,7 @@ public final class SSHSession: Sendable {
         }
         let connection: Channel
         let parent: SSHSession?
+        var own = false
         if case .jump(let hop) = path {
             parent = hop
             connection = try await hop.openJump(to: endpoint, attach: attach)
@@ -615,7 +616,10 @@ public final class SSHSession: Sendable {
             } else {
                 destination = endpoint
             }
-            let pending = dial.connect(host: destination.networkHost, port: destination.port)
+            guard let port = UInt16(exactly: destination.port) else { throw BridgeFailure.malformed }
+            let from = try await Departure.to(destination.networkHost, port: port)
+            own = from.own
+            let pending = dial.connect(host: from.host, port: Int(from.port))
             connection = try await withTaskCancellationHandler {
                 try await pending.get()
             } onCancel: {
@@ -647,7 +651,7 @@ public final class SSHSession: Sendable {
             // UDP must never silently bypass the configured SSH proxy or jump.
             let udp: String?
             if case .direct = path {
-                udp = connection.remoteAddress?.ipAddress ?? endpoint.networkHost
+                udp = own ? endpoint.networkHost : connection.remoteAddress?.ipAddress ?? endpoint.networkHost
             } else {
                 udp = nil
             }

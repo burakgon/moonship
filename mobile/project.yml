@@ -48,6 +48,7 @@ targets:
         type: file
         buildPhase: resources
       - path: Engine/MoonshipVT.h
+      - path: ../tailnet/ios/MoonshipTailnet.h
     dependencies:
       - package: MoonshipBridge
         product: MoonshipBridge
@@ -69,8 +70,8 @@ targets:
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: Moonship
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        SWIFT_OBJC_BRIDGING_HEADER: Engine/MoonshipVT.h
-        OTHER_LDFLAGS: "$(inherited) -lmoonship_mobile -lmoonship_draw"
+        SWIFT_OBJC_BRIDGING_HEADER: App/Libraries.h
+        OTHER_LDFLAGS: "$(inherited) -lmoonship_mobile -lmoonship_draw -lmoonship_tailnet -lresolv"
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/../target/aarch64-apple-ios/release"
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/../target/aarch64-apple-ios-sim/release"
   MoonshipTests:

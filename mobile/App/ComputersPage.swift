@@ -23,6 +23,7 @@ struct ComputersPage: View {
                 // Its long word stays whole at the largest sizes.
                 Section { why.lineLimit(2).minimumScaleFactor(0.7).accessibilityIdentifier("why-not-connected") }
             }
+            if !fleet.computers.isEmpty { Section { tailscale } }
         }
         .accessibilityIdentifier("computers-page")
         .overlay {
@@ -36,6 +37,22 @@ struct ComputersPage: View {
         }
         .navigationTitle("Computers").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { AddComputer() } }
+    }
+
+    /// The way to them from anywhere, and how it stands.
+    private var tailscale: some View {
+        let tailnet = PhoneTailnet.shared
+        return NavigationLink(value: MoreRoute.tailscale) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: "Tailscale")
+                if tailnet.signedIn || tailnet.signingIn {
+                    StandLine(dot: tailnet.stand.dot, words: tailnet.words, ink: tailnet.stand.ink).font(.subheadline)
+                } else {
+                    Text("Reach your computers from anywhere").font(.subheadline).foregroundStyle(Ink.secondary)
+                }
+            }
+        }
+        .accessibilityIdentifier("computers-tailscale")
     }
 
     /// Why one is not reached; where that is so of several, first which.

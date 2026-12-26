@@ -158,10 +158,11 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
         show: @escaping @Sendable (String) async -> Void
     ) async throws -> (LinkTicket, Data) {
         try validate()
-        guard let port = NWEndpoint.Port(rawValue: port) else { throw LinkFailure.invalid }
+        let from = try await Departure.to(host, port: port, datagrams: true)
+        guard let port = NWEndpoint.Port(rawValue: from.port) else { throw LinkFailure.invalid }
         let stream = DirectStream(
-            accepting: NWConnection(
-                host: .init(host), port: port, using: LinkSecurity.invitation(server: server)))
+            NWConnection(host: .init(from.host), port: port, using: LinkSecurity.invitation(server: server)),
+            ended: from.ended)
         defer { stream.close() }
         let code = try await stream.limited(to: .seconds(7)) {
             try await stream.start(pairing: true)

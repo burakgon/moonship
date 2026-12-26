@@ -23,6 +23,13 @@ Linux bilgisayar ya da giriş yapabildiğiniz herhangi bir bilgisayar.
   kez sorar.
 - **Kod Gir:** Orada kopyaladığınız kodu ya da bir dosyayı alır.
 - **Yakındakini Bul:** Bu ağdaki ve Tailscale’deki bilgisayarları listeler.
+  Oradaki **Tailscale’e Giriş Yap**, Tailscale’in kendi sayfasını açar. Giriş
+  yaptığınızda uygulama ağınıza kendisi katılır: oradaki bilgisayarları
+  listeler ve onlara her yerden ulaşır. Telefonda Tailscale uygulaması ya da
+  VPN gerekmez. Bilgisayarlar sayfasındaki **Tailscale** kimin giriş yaptığını
+  gösterir, bağlantıyı kapatıp açar; **Çıkış Yap** da oradadır. Tailscale’deki
+  bir bilgisayara ulaşılamadığında aynı düğme nedenin yanında durur.
+  Tailscale’in kendi uygulamasıyla da önceki gibi çalışır.
 - **Adres Gir:** Oradaki kullanıcınızı ve parolanızı ister. Parola yerine
   anahtar, port, ara bilgisayar, proxy ya da orada Moonship’ten başka bir şey
   açmak (kabuk, tmux, Zellij veya Herdr) **Ayrıntılar**’dadır. Telefon daha
@@ -419,9 +426,11 @@ katlanır bir telefonda menteşenin öbür yanına da geçer.
 
 ## Derleme ve yükleme
 
-Xcode 27.2, iOS 27.1 çalışma ortamı, rustup ve Python 3 kurulu bir Apple
-Silicon Mac kullanın. `prepare.sh` motoru ve diyagramlarla formülleri çizen
-kütüphaneyi (`draw/`; sabitlenmiş paketlerini Cargo bir kez indirir) derler,
+Xcode 27.2, iOS 27.1 çalışma ortamı, rustup, Go 1.27.5 ve Python 3 kurulu bir
+Apple Silicon Mac kullanın. `prepare.sh` motoru, diyagramlarla formülleri çizen
+kütüphaneyi (`draw/`; sabitlenmiş paketlerini Cargo bir kez indirir) ve
+Tailscale ağına katılan kütüphaneyi (`tailnet/`; sabitlenmiş modüllerini Go bir
+kez indirir) derler,
 sabitlenmiş paketleri getirir ve projeyi `project.yml`’den üretir; dosya
 ekleyip çıkardıktan sonra yeniden çalıştırın. `install.sh` derlemeyi Xcode’un
 tanıdığı bir aygıta yükler.

@@ -570,6 +570,13 @@ final class Computer: Identifiable {
         }
     }
 
+    /// What kept it from being reached is another matter now: it does not wait
+    /// for its next try. One that a person disconnected stays so.
+    func triesAnew() {
+        guard !online, !userStopped, !background, state == .dialing || state == .suspended else { return }
+        connect()
+    }
+
     /// A way to it was taken back, or there is another one.
     func waysChanged() {
         guard let crossing, !profile.ways.contains(where: { $0.over == crossing.over }) else { return wake() }

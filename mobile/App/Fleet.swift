@@ -420,6 +420,8 @@ final class Fleet {
             windows.attach(self)
             registered = true
             started = true
+            // Before a computer is tried: some are reached that way alone.
+            PhoneTailnet.shared.begin()
             // Made once, before a computer asks who this is.
             _ = try? ThisPhone.shared.known()
             settleDeparted()
@@ -443,6 +445,7 @@ final class Fleet {
                 let constrained = !available || path.isConstrained
                 Task { @MainActor in
                     guard let self, !self.finished else { return }
+                    PhoneTailnet.shared.woken()
                     for host in self.computers {
                         host.constrainedPath = constrained
                         if available && !self.locked { host.retryIfWaiting() }
@@ -777,6 +780,7 @@ final class Fleet {
             }
         case .active:
             suspended = false
+            PhoneTailnet.shared.woken()
             if let pendingClose { run(pendingClose) }
             if locked {
                 unlock()

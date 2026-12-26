@@ -182,6 +182,7 @@ struct SignIn: View {
                 }
                 .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 .accessibilityElement(children: .combine).accessibilityIdentifier("sign-in-silent")
+                TailnetOffer(hosts: computer.profile.routes.map(\.host))
             case .stopped(let why):
                 words(Text(verbatim: why), ink: Ink.failedText, id: "sign-in-stopped")
                 if why == BridgeFailure.incompatible.localizedDescription {

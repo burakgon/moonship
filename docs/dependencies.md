@@ -55,6 +55,16 @@ the models of a pointer and a trackpad, serve the live view of a computer.
 Until 0.17 the app carried all of OpenScreens for VNC and RDP. Those left,
 and with them its TLS, RFB and arithmetic packages.
 
+### Tailscale in the phone apps
+
+`tailnet/` is a Go module of its own ([ADR-0077](adr/0077-the-phone-apps-join-a-tailscale-network-by-themselves.md)).
+It uses `tailscale.com/tsnet` 1.106.8 (BSD 3-Clause) with WireGuard and
+gVisor's network stack, which run inside the app. `tailnet/tags.txt` names
+what of Tailscale is left out. [Its lock](../tailnet/go.sum) pins every module, and
+`python3 -I tailnet/notices.py` writes their [notices](../tailnet/NOTICES.txt)
+for both apps after a change of them. No other program and no server of
+Moonship's has any of it.
+
 ### Moonship Direct in the Mac app
 
 The Mac app uses Network.framework for QUIC and TLS. It shares

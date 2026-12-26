@@ -93,6 +93,15 @@ enum FoundCode: Equatable {
         }
     }
 
+    /// Where it is reached.
+    var hosts: [String] {
+        let first = switch self {
+        case .card(let card): card.endpoint.host
+        case .offer(let offer): offer.host
+        }
+        return [first] + (alternate.map { [$0] } ?? [])
+    }
+
     /// Whether it can still be used: a card always can.
     func good(at now: Date = .now) -> Bool {
         guard case .offer(let offer) = self else { return true }

@@ -8,6 +8,7 @@ import Synchronization
 /// demand. The synchronous Bridge writer has a bounded outstanding budget.
 public final class DirectStream: Sendable {
     private let wire: NWConnection
+    private let ended: @Sendable () -> Void
     private let queue = DispatchQueue(label: "Moonship Direct", qos: .userInitiated)
     private struct State {
         var closed = false
@@ -42,8 +43,9 @@ public final class DirectStream: Sendable {
         return pin.withLock { $0 }
     }
 
-    public init(accepting connection: NWConnection) { wire = connection }
-    deinit { wire.forceCancel() }
+    public convenience init(accepting connection: NWConnection) { self.init(connection) {} }
+    init(_ connection: NWConnection, ended: @escaping @Sendable () -> Void) { (wire, self.ended) = (connection, ended) }
+    deinit { close() }
 
     public static func dial(
         _ host: String, ticket: LinkTicket, channel: LinkChannel, port: UInt16? = nil,
@@ -51,16 +53,17 @@ public final class DirectStream: Sendable {
         minimumReplyTime: Duration = .zero
     ) async throws -> DirectStream {
         guard ticket.valid else { throw LinkFailure.expired }
-        guard !host.isEmpty, host.utf8.count <= 255, !host.utf8.contains(0),
-            let port = NWEndpoint.Port(rawValue: port ?? ticket.port), port != .any
-        else { throw LinkFailure.invalid }
+        guard !host.isEmpty, host.utf8.count <= 255, !host.utf8.contains(0) else { throw LinkFailure.invalid }
+        let from = try await Departure.to(host, port: port ?? ticket.port, datagrams: true)
+        guard let port = NWEndpoint.Port(rawValue: from.port), port != .any else { throw LinkFailure.invalid }
+        let timeout = from.own ? max(timeout, .seconds(4)) : timeout
         // Negotiate in the existing authenticated handshake. Older peers
         // continue speaking the original byte stream without another dial.
         let terminal = blocks || channel == .terminal || channel == .resume
         let params = try LinkSecurity.parameters(identity: ticket.identity, terminalBlocks: terminal) {
             [pin = ticket.server] in $0 == pin
         }
-        let stream = DirectStream(accepting: NWConnection(host: .init(host), port: port, using: params))
+        let stream = DirectStream(NWConnection(host: .init(from.host), port: port, using: params), ended: from.ended)
         do {
             // A silent UDP path still gets only the original deadline.
             // After mutual authentication a client may allow time for
@@ -184,6 +187,7 @@ public final class DirectStream: Sendable {
         }
         guard result.0 else { return }
         wire.forceCancel()
+        ended()
         result.1?.resume(throwing: reason)
     }
 

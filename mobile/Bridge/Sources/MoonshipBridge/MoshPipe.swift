@@ -1,4 +1,5 @@
 import Foundation
+import MoonshipLink
 import MoshBootstrap
 import MoshCore
 import Observation
@@ -61,8 +62,9 @@ public final class MoshPipe: TerminalPipe {
         guard info.port >= 60000, info.port <= 61000, info.key.count == 22,
             Data(base64Encoded: info.key + "==")?.count == 16
         else { throw BridgeFailure.malformed }
+        let from = try await Departure.to(host, port: info.port, datagrams: true)
         let client = MoshClientSession(
-            endpoint: .init(host: host, port: info.port, keyBase64_22: info.key),
+            endpoint: .init(host: from.host, port: from.port, keyBase64_22: info.key),
             config: .init(maxReceiveStates: 256, networkTimeoutMs: 45_000))
         do {
             try await client.start()

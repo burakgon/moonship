@@ -22,6 +22,9 @@ struct WhyPage: View {
             }
             Section {
                 answer
+                if profile.byItself, ComputerStand(host).unreached {
+                    TailnetOffer(hosts: profile.routes.map(\.host))
+                }
             } header: {
                 CardTitle("What answered")
             }

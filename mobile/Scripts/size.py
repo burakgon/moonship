@@ -28,6 +28,8 @@ def module(path):
         return "Rust engine"
     if "libmoonship_draw.a(" in path:
         return "Diagrams and formulas"
+    if "libmoonship_tailnet.a(" in path:
+        return "Tailscale network"
     if obj.startswith("Mosh"):
         return "swift-mosh"
     if obj in {"OpenScreensCore", "OpenScreensUI", "RDP"}:

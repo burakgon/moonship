@@ -212,6 +212,16 @@
 			<string>Bu telefonda kurulu</string>
 		</dict>
 	</dict>
+	<key>It is in a Tailscale network, and this phone is not.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu bilgisayar bir Tailscale ağında, bu iPad ise değil.</string>
+			<key>iphone</key>
+			<string>Bu bilgisayar bir Tailscale ağında, bu telefon ise değil.</string>
+		</dict>
+	</dict>
 	<key>It was sent to this phone. Connect only if it is yours: what you write goes there.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -230,6 +240,16 @@
 			<string>Ekranları görmek için bu iPad’in %@ bilgisayarına doğrudan ulaşması gerekir.</string>
 			<key>iphone</key>
 			<string>Ekranları görmek için bu telefonun %@ bilgisayarına doğrudan ulaşması gerekir.</string>
+		</dict>
+	</dict>
+	<key>Moonship joins your Tailscale network by itself: this phone needs no other app and no VPN. On your computers Tailscale has to run.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Moonship, Tailscale ağınıza kendisi katılır: bu iPad’de başka bir uygulama ya da VPN gerekmez. Bilgisayarlarınızda Tailscale’in çalışıyor olması gerekir.</string>
+			<key>iphone</key>
+			<string>Moonship, Tailscale ağınıza kendisi katılır: bu telefonda başka bir uygulama ya da VPN gerekmez. Bilgisayarlarınızda Tailscale’in çalışıyor olması gerekir.</string>
 		</dict>
 	</dict>
 	<key>Moonship there then knows this phone for up to 90 days. SSH stays as a backup.</key>
@@ -322,6 +342,36 @@
 			<string>Settings › Computers and Phones bu telefonu listeliyor</string>
 		</dict>
 	</dict>
+	<key>Sign in once, and this phone reaches the computers of your network from anywhere. No VPN is needed.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bir kez giriş yapın; bu iPad ağınızdaki bilgisayarlara her yerden ulaşsın. VPN gerekmez.</string>
+			<key>iphone</key>
+			<string>Bir kez giriş yapın; bu telefon ağınızdaki bilgisayarlara her yerden ulaşsın. VPN gerekmez.</string>
+		</dict>
+	</dict>
+	<key>Signed out on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’de çıkış yapıldı</string>
+			<key>iphone</key>
+			<string>Bu telefonda çıkış yapıldı</string>
+		</dict>
+	</dict>
+	<key>Somebody who runs this network has to let this phone in. It connects by itself then.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu ağı yöneten birinin bu iPad’e izin vermesi gerekiyor. İzin verilince iPad kendiliğinden bağlanır.</string>
+			<key>iphone</key>
+			<string>Bu ağı yöneten birinin bu telefona izin vermesi gerekiyor. İzin verilince telefon kendiliğinden bağlanır.</string>
+		</dict>
+	</dict>
 	<key>The phone and the computer are on one network, or both on Tailscale</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -352,6 +402,26 @@
 			<string>Telefonun ayarları Moonship’in bildirim göndermesine izin vermiyor.</string>
 		</dict>
 	</dict>
+	<key>This Phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad</string>
+			<key>iphone</key>
+			<string>Bu Telefon</string>
+		</dict>
+	</dict>
+	<key>This network takes a new device only with a signature. Run this on a computer that may sign, and this phone connects by itself:</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu ağ, yeni bir cihazı ancak imzayla kabul ediyor. İmzalamaya yetkili bir bilgisayarda şunu çalıştırın; iPad kendiliğinden bağlanır:</string>
+			<key>iphone</key>
+			<string>Bu ağ, yeni bir cihazı ancak imzayla kabul ediyor. İmzalamaya yetkili bir bilgisayarda şunu çalıştırın; telefon kendiliğinden bağlanır:</string>
+		</dict>
+	</dict>
 	<key>This phone has not been connected with %@ before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -360,6 +430,16 @@
 			<string>Bu iPad %@ adresine daha önce bağlanmadı. Bilgisayar sizinse devam edin. iPad onu bundan sonra tanır; yerine başka bir bilgisayar yanıt verirse durur.</string>
 			<key>iphone</key>
 			<string>Bu telefon %@ adresine daha önce bağlanmadı. Bilgisayar sizinse devam edin. Telefon onu bundan sonra tanır; yerine başka bir bilgisayar yanıt verirse durur.</string>
+		</dict>
+	</dict>
+	<key>This phone leaves your network. Computers that it reaches only there are not reached any more.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad ağınızdan ayrılır. Yalnızca o ağdan ulaştığı bilgisayarlara artık ulaşamaz.</string>
+			<key>iphone</key>
+			<string>Bu telefon ağınızdan ayrılır. Yalnızca o ağdan ulaştığı bilgisayarlara artık ulaşamaz.</string>
 		</dict>
 	</dict>
 	<key>This phone’s access to your computer has run out. Scan a new code there.</key>
@@ -380,6 +460,16 @@
 			<string>Bu iPad’de %@ üzerinden açtığınız sitelerdeki oturumlarınız ve açık sayfaları kapanır.</string>
 			<key>iphone</key>
 			<string>Bu telefonda %@ üzerinden açtığınız sitelerdeki oturumlarınız ve açık sayfaları kapanır.</string>
+		</dict>
+	</dict>
+	<key>Your network could not be told. It lists this phone until you remove it there.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Ağınıza haber verilemedi. Siz oradan kaldırana kadar bu iPad’i göstermeye devam eder.</string>
+			<key>iphone</key>
+			<string>Ağınıza haber verilemedi. Siz oradan kaldırana kadar bu telefonu göstermeye devam eder.</string>
 		</dict>
 	</dict>
 	<key>“%@” was sent to this phone</key>

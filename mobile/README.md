@@ -21,6 +21,13 @@ Moonship, or any computer you sign in to.
   A Linux computer asks once for your password there.
 - **Enter a Code** takes what was copied there, or a file.
 - **Find One Nearby** lists computers on this network and on Tailscale.
+  There, **Sign In to Tailscale** opens Tailscale's own page. Once you signed
+  in, the app is in your network by itself: it lists the computers there and
+  reaches them from anywhere. The phone needs no Tailscale app and no VPN.
+  **Tailscale** on the Computers page says who is signed in, switches it off
+  and on, and has **Sign Out**. Where a computer on Tailscale is not reached,
+  the same button stands beside the reason. With Tailscale's own app it works
+  as before, too.
 - **Enter an Address** takes your user and your password there. A key in its
   place, a port, a jump host, a proxy, or something else than Moonship to
   open there (a shell, tmux, Zellij or Herdr): all of it is under
@@ -407,9 +414,11 @@ too.
 
 ## Build and install
 
-Use an Apple Silicon Mac with Xcode 27.2, an iOS 27.1 runtime, rustup and
-Python 3. `prepare.sh` builds the engine and the library that draws diagrams
-and formulas (`draw/`, whose pinned crates Cargo fetches once), fetches the
+Use an Apple Silicon Mac with Xcode 27.2, an iOS 27.1 runtime, rustup,
+Go 1.27.5 and Python 3. `prepare.sh` builds the engine, the library that draws
+diagrams and formulas (`draw/`, whose pinned crates Cargo fetches once) and the
+one that joins a Tailscale network (`tailnet/`, whose pinned modules Go fetches
+once), fetches the
 pinned packages and generates the project from `project.yml`; run it again
 after adding or removing files. `install.sh` puts a build on a device that
 Xcode knows.

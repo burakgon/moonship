@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The computers of a Tailscale network, as one that is connected here lists
-/// them, or as a file says that was saved there.
+/// them: while the phone is not signed in there itself (PhoneTailnet).
 @MainActor @Observable
 final class Tailnet {
     /// A saved computer answered by the key it is known by.
@@ -17,7 +17,7 @@ final class Tailnet {
     private(set) var list: [TailComputer]?
     private(set) var loading = false
     private(set) var failure: String?
-    /// The computer that the list is of; none where it is a file's.
+    /// The computer that the list is of.
     private(set) var origin: UUID?
     private var answers = [UUID: Answer]()
     @ObservationIgnored private var request: Task<Void, Never>?
@@ -68,29 +68,16 @@ final class Tailnet {
         }
     }
 
-    func read(_ file: URL) {
-        begin(nil) { [weak self] in
-            let peers = try await ComputerDirectory.load(file)
-            try Task.checkCancellation()
-            // Never make network requests based on untrusted files.
-            guard let self else { return }
-            (list, origin, loading) = (peers, nil, false)
-        }
-    }
-
-    private func begin(_ next: UUID?, _ work: @escaping @MainActor () async throws -> Void) {
+    private func begin(_ next: UUID, _ work: @escaping @MainActor () async throws -> Void) {
         stop()
         // The same one's list stays in sight until it is read again.
-        if next == nil || next != origin { (list, origin, answers) = (nil, nil, [:]) }
+        if next != origin { (list, origin, answers) = (nil, nil, [:]) }
         (loading, failure) = (true, nil)
         request = Task { [weak self] in
             do { try await work() } catch {
                 guard !Task.isCancelled, let self else { return }
                 loading = false
-                failure =
-                    next == nil
-                    ? String(localized: "This file is not Tailscale’s status. Save it again on the computer.")
-                    : String(localized: "Its list could not be read. Tailscale must be running on that computer.")
+                failure = String(localized: "Its list could not be read. Tailscale must be running on that computer.")
             }
         }
     }
@@ -161,14 +148,18 @@ struct NearbyStep: View {
     @State private var nearby = Nearby()
     @State private var tailnet = Tailnet()
     @State private var verifiedOnly = false
-    @State private var importing = false
     @State private var query = ""
 
     private var adding: Adding { fleet.adding }
     /// This step is in front, and the app is.
     private var front: Bool { phase == .active && !fleet.locked && adding.path.isEmpty }
     /// More than a screen of them: only then they are worth a filter.
-    private var many: Bool { (adding.tailscale ? tailnet.list?.count ?? 0 : nearby.offers.count) > 8 }
+    private var many: Bool {
+        (!adding.tailscale ? nearby.offers.count : own.signedIn ? there.count : tailnet.list?.count ?? 0) > 8
+    }
+    /// The phone's own way into a Tailscale network, and what it finds there.
+    private var own: PhoneTailnet { .shared }
+    private var there: [PhoneTailnet.Stand.Computer] { own.stand.state == .on ? own.stand.computers ?? [] : [] }
 
     var body: some View {
         @Bindable var adding = fleet.adding
@@ -189,16 +180,13 @@ struct NearbyStep: View {
         .onChange(of: front && !adding.tailscale, initial: true) { _, looks in
             if looks { nearby.start() } else { nearby.stop() }
         }
-        .onChange(of: front && adding.tailscale, initial: true) { _, looks in
+        .onChange(of: front && adding.tailscale && !own.signedIn, initial: true) { _, looks in
             if looks { readFirst() } else { tailnet.stop() }
         }
         .onChange(of: adding.tailscale) { query = "" }
         .onDisappear {
             nearby.stop()
             tailnet.stop()
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) {
-            if case .success(let url) = $0 { tailnet.read(url) }
         }
     }
 
@@ -250,6 +238,58 @@ struct NearbyStep: View {
     }
 
     @ViewBuilder private var overTailscale: some View {
+        if own.signedIn {
+            ownNetwork
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Sign in once, and this phone reaches the computers of your network from anywhere. No VPN is needed.")
+                    .font(.subheadline).foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
+                TailnetSignIn(main: true)
+                if let failure = own.trouble {
+                    Text(verbatim: failure).font(.subheadline).foregroundStyle(Ink.failedText)
+                }
+            }
+            .nearbyRow().listRowSeparator(.hidden)
+            if !Tailnet.sources(in: fleet).isEmpty { listed }
+        }
+    }
+
+    /// The computers as the phone sees them itself: those that are online
+    /// first.
+    @ViewBuilder private var ownNetwork: some View {
+        let search = CommandSearch(query)
+        let rows = there.filter { search.score($0.name, $0.address) != nil }
+        ForEach(rows.filter(\.online) + rows.filter { !$0.online }) { item in
+            let here = fleet.computers.contains { host in
+                host.profile.routes.contains { $0.host == item.address || $0.host == item.host }
+            }
+            let says: LocalizedStringResource = here ? "Already here" : item.online ? "Online" : "Not online"
+            row(
+                item.name, Text(verbatim: item.address + " · " + String(localized: says)),
+                symbol: here ? "checkmark.circle" : "desktopcomputer"
+            ) {
+                adding.choose(.init(name: item.name, address: item.address, system: item.system ?? ""))
+            }
+            .opacity(item.online ? 1 : 0.5)
+        }
+        if own.stand.state != .on {
+            if own.used, own.stand.state == .off || own.stand.state == .starting {
+                quiet("Connecting")
+            } else {
+                VStack(alignment: .leading, spacing: 12) { TailnetAway() }
+                    .font(.subheadline).nearbyRow().listRowSeparator(.hidden)
+            }
+        } else if there.isEmpty {
+            words(
+                Text("No computer of your network runs Tailscale yet. Install it there and sign in with the same account."),
+                ink: Ink.secondary)
+        } else if rows.isEmpty {
+            words(Text("No matching computers"), ink: Ink.secondary)
+        }
+    }
+
+    /// As a computer that is connected here lists them.
+    @ViewBuilder private var listed: some View {
         let sources = Tailnet.sources(in: fleet)
         let origin = sources.first { $0.id == tailnet.origin }
         Menu {
@@ -260,7 +300,6 @@ struct NearbyStep: View {
                     Text(verbatim: fleet.computerName(host))
                 }
             }
-            Button("Status File…", systemImage: "doc") { importing = true }
         } label: {
             // As the form's own menus have it.
             HStack(spacing: 0) {
@@ -268,8 +307,6 @@ struct NearbyStep: View {
                     HStack(spacing: 5) {
                         if let origin {
                             Text(verbatim: origin.profile.name)
-                        } else if tailnet.list != nil, tailnet.origin == nil {
-                            Text("Status File")
                         } else if let first = sources.first {
                             Text(verbatim: first.profile.name)
                         } else {
@@ -285,12 +322,10 @@ struct NearbyStep: View {
         }
         .buttonStyle(.plain).nearbyRow().accessibilityIdentifier("tailnet-source")
         if let list = tailnet.list {
-            if tailnet.origin != nil {
-                Toggle("Only Those That Answer", isOn: $verifiedOnly).toggleStyle(GreenSwitch())
-                    // A word a line at the largest text, and no word on two.
-                    .lineLimit(2).minimumScaleFactor(0.6)
-                    .frame(minHeight: Measure.target).nearbyRow().accessibilityIdentifier("verified-servers")
-            }
+            Toggle("Only Those That Answer", isOn: $verifiedOnly).toggleStyle(GreenSwitch())
+                // A word a line at the largest text, and no word on two.
+                .lineLimit(2).minimumScaleFactor(0.6)
+                .frame(minHeight: Measure.target).nearbyRow().accessibilityIdentifier("verified-servers")
             found(list)
         }
         if let failure = tailnet.failure {
@@ -300,13 +335,6 @@ struct NearbyStep: View {
             quiet("Reading")
         } else if let source = origin ?? sources.first, tailnet.origin != nil || tailnet.failure != nil {
             again("Read Again", id: "tailnet-refresh") { tailnet.read(from: source, in: fleet) }
-        } else if tailnet.list == nil {
-            words(
-                Text(
-                    "A computer that is connected here and runs Tailscale can list the others. Or save what “tailscale status --json” says there as a file, and choose that."
-                ), ink: Ink.secondary)
-        } else {
-            words(Text("These were online as the file was saved."), ink: Ink.secondary)
         }
     }
 
@@ -334,7 +362,7 @@ struct NearbyStep: View {
     private func said(_ item: TailComputer, verified: Bool) -> String {
         if verified { return String(localized: "It answers") }
         if item.publishedSSH { return String(localized: "You can sign in there") }
-        return tailnet.origin == nil ? item.system : String(localized: "Online")
+        return String(localized: "Online")
     }
 
     // MARK: Rows

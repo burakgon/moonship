@@ -43,7 +43,11 @@
             let url = URL.temporaryDirectory.appending(path: "TestHost.json")
             let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
             let login = try Credential.importing(f.key)
-            let endpoint = Endpoint(host: "127.0.0.1", port: f.port, user: f.user, fingerprints: [f.fingerprint])
+            // Of tailnet-fixture.sh: it is reached in that network alone.
+            let tailnet = ProcessInfo.processInfo.environment["MS_TEST_TAILNET"] != nil
+            let endpoint = Endpoint(
+                host: tailnet ? "studio.moonship-lab.ts.net" : "127.0.0.1", port: tailnet ? 22 : f.port, user: f.user,
+                fingerprints: [f.fingerprint])
             // Use an identity specific to this server across app relaunches.
             guard let hash = Data(base64Encoded: String(f.fingerprint.dropFirst(7)) + "="), hash.count == 32 else {
                 throw BridgeFailure.malformed

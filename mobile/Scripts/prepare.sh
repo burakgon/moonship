@@ -16,6 +16,16 @@ for product in ios:aarch64-apple-ios ios-simulator:aarch64-apple-ios-sim; do
     RUSTUP_TOOLCHAIN="$toolchain" sh tools/draw.sh "target/${product#*:}/release" "${product%%:*}"
 done
 
+# The person's Tailscale network inside the app. Its modules are fetched the
+# first time, and are those that go.sum names.
+if ! command -v go >/dev/null; then
+    echo "Install Go to build the app: https://go.dev/dl" >&2
+    exit 1
+fi
+for product in ios:aarch64-apple-ios ios-simulator:aarch64-apple-ios-sim; do
+    tailnet/build-ios.sh "target/${product#*:}/release" "${product%%:*}"
+done
+
 # Use the same generator on every Mac without changing the system copy.
 generate_moonship_project() (
     local version=2.49.1
