@@ -1,0 +1,14 @@
+id: dropped-send-error
+snapshots:
+  "let _ = self.events.send(Event::Closed { id });":
+    labels:
+    - source: let _ = self.events.send(Event::Closed { id });
+      style: primary
+      start: 0
+      end: 47
+  let _ = tx.send(event);:
+    labels:
+    - source: let _ = tx.send(event);
+      style: primary
+      start: 0
+      end: 23

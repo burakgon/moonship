@@ -1,0 +1,22 @@
+id: catch-unwind-under-panic-abort
+snapshots:
+  let caught = catch_unwind(AssertUnwindSafe(|| work()));:
+    labels:
+    - source: catch_unwind(AssertUnwindSafe(|| work()))
+      style: primary
+      start: 13
+      end: 54
+    - source: catch_unwind
+      style: secondary
+      start: 13
+      end: 25
+  "let caught = std::panic::catch_unwind(|| work());":
+    labels:
+    - source: std::panic::catch_unwind(|| work())
+      style: primary
+      start: 13
+      end: 48
+    - source: std::panic::catch_unwind
+      style: secondary
+      start: 13
+      end: 37

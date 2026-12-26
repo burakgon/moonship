@@ -1,0 +1,8 @@
+id: empty-expect-message
+snapshots:
+  "let file = File::open(path).expect(\"\");":
+    labels:
+    - source: File::open(path).expect("")
+      style: primary
+      start: 11
+      end: 38

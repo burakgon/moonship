@@ -1,0 +1,20 @@
+id: blanket-lint-allow
+snapshots:
+  "#![allow(warnings)]":
+    labels:
+    - source: allow(warnings)
+      style: primary
+      start: 3
+      end: 18
+  "#[allow(clippy::pedantic)] fn loose() {}":
+    labels:
+    - source: allow(clippy::pedantic)
+      style: primary
+      start: 2
+      end: 25
+  "#[allow(dead_code, clippy::all)] fn loose() {}":
+    labels:
+    - source: allow(dead_code, clippy::all)
+      style: primary
+      start: 2
+      end: 31

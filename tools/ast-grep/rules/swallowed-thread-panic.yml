@@ -1,0 +1,9 @@
+id: swallowed-thread-panic
+language: rust
+severity: warning
+message: The thread's panic is thrown away with its join result.
+note: Handle the Err of join(), or say why the panic may be ignored.
+rule:
+  any:
+    - pattern: let _ = $H.join();
+    - pattern: $H.join().ok()

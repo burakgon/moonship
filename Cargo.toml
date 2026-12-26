@@ -14,6 +14,38 @@ publish = false
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+clone_on_ref_ptr = "warn"
+rc_mutex = "warn"
+mem_forget = "warn"
+use_self = "allow"
+missing_const_for_fn = "allow"
+redundant_pub_crate = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+doc_markdown = "allow"
+too_long_first_doc_paragraph = "allow"
+many_single_char_names = "allow"
+similar_names = "allow"
+too_many_lines = "allow"
+unreadable_literal = "allow"
+option_if_let_else = "allow"
+items_after_statements = "allow"
+single_match_else = "allow"
+struct_excessive_bools = "allow"
+suboptimal_flops = "allow"
+significant_drop_tightening = "allow"
+
 [profile.release]
 opt-level = 3
 # "fat" in one unit took 538 s where this takes 117 s, for the same speed: the
