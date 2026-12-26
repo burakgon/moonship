@@ -125,6 +125,13 @@ impl Now {
 }
 
 impl Talk {
+    /// The steps at work that began before the entry at `start`, without
+    /// those inside a sub-agent's.
+    pub(super) fn at_work_before(&self, start: usize) -> Vec<usize> {
+        let before = self.now.began.keys().filter_map(|id| self.ids.get(id).copied()).filter(|&index| index < start);
+        before.filter(|&index| self.item(&self.entries[index].id).is_some_and(|item| item.get("in").is_none())).collect()
+    }
+
     /// Looks anew at what is done now, before the state is told.
     pub(super) fn look_now(&mut self) {
         self.now.does = self.does().map(|does| does.tell(self.now.does.as_ref(), !self.helper));

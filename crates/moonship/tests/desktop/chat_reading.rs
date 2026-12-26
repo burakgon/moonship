@@ -110,6 +110,28 @@ fn the_end_of_a_chat_says_what_the_agent_does_now_and_for_how_long() {
     assert!(scene.contains("Worked for ") && scene.contains("\ntalk-line-work ") && !scene.contains("\ntalk-now "), "{scene}");
 }
 
+/// However long before what the window holds a sub-agent began, the line over
+/// the field counts it from the start, and a press on it in the list goes to
+/// its step.
+#[test]
+fn sub_agents_that_began_long_ago_are_counted_as_the_chat_opens_and_can_be_gone_to() {
+    let host = Client::new();
+    let mut set = vec![r#"{"id":"u0","kind":"user","text":"Look at all of it","files":[],"state":"sent"},{"id":"t0","kind":"turn","began":-900000,"end":"done","ms":3000}"#.to_owned()];
+    set.extend((1..=2).map(|k| format!(r#"{{"id":"a{k}","kind":"step","turn":"t0","verb":"agent","title":"Asking a sub-agent","what":"Look at part {k}","state":"doing","background":true}}"#)));
+    let turn = |n: u32| format!(r#"{{"id":"u{n}","kind":"user","text":"Ask {n}","files":[],"state":"sent"}},{{"id":"t{n}","kind":"turn","began":-9000,"end":"done","ms":2000}},{{"id":"w{n}","kind":"text","turn":"t{n}","text":"Answer {n}."}}"#);
+    set.extend((1..=150).map(turn));
+    let id = play(&host, &format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n", set.join(",")));
+    let mut app = open(&host);
+    see(&mut app, "Waiting for 2 agents");
+    see(&mut app, "Answer 150.");
+    assert!(app.scene().contains(" more true ") && !app.scene().contains("Look at part 1"), "{}", app.scene());
+    app.click(&format!("talk-line-work {id}"));
+    see(&mut app, "\ntalk-work a1 ");
+    app.click("talk-work a1");
+    see(&mut app, "\ntalk-step a1 ");
+    assert!(app.scene().contains("Look at all of it"), "{}", app.scene());
+}
+
 #[test]
 fn the_list_over_the_field_says_what_each_sub_agent_does_now_and_how_others_ended() {
     let host = Client::new();

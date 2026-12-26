@@ -78,7 +78,8 @@ pub struct Conversation {
     pub more: bool,
     /// The place of the first item of the part that is held without a gap up
     /// to the end. Before it lie those that came alone: a question still
-    /// open, the turn of items held, or the step of a sub-agent they are in.
+    /// open, a step at work, the turn of items held, or the step of a
+    /// sub-agent they are in.
     /// What is between them and this part is not held.
     floor: Option<f64>,
     /// The program tells finished turns folded, and all of one that is
@@ -315,6 +316,12 @@ impl Conversation {
         self.floor.is_none_or(|floor| item.at >= floor)
     }
 
+    /// Whether `item` is a step from before the part that is held, here for
+    /// what works to be counted: its row comes with its page.
+    pub fn alone(&self, item: &Item) -> bool {
+        item.kind == "step" && item.inside.is_none() && !self.follows(item) && !self.items.iter().any(|held| held.inside.as_deref() == Some(&item.id))
+    }
+
     /// Whether `item`, told anew, is from before the part held without a gap
     /// and nothing here asks for it: a page brings it as it is then. Where
     /// nothing is left to ask for, what is put in before the first item is
@@ -322,8 +329,9 @@ impl Conversation {
     fn passes(&self, item: &J) -> bool {
         let (Some(floor), Some(id), true) = (self.floor, item.str("id"), self.more && self.begun) else { return false };
         let waits = matches!((item.str("kind"), item.str("state")), (Some("ask"), Some("open")) | (Some("user"), Some("waiting")));
+        let works = item.str("kind") == Some("step") && item.str("state") == Some("doing") && item.get("in").is_none();
         let holds = |held: &Item| held.turn.as_deref() == Some(id) || held.inside.as_deref() == Some(id);
-        item.num("at").unwrap_or(0.0) < floor && !waits && !self.index.contains_key(id) && !self.items.iter().any(holds)
+        item.num("at").unwrap_or(0.0) < floor && !waits && !works && !self.index.contains_key(id) && !self.items.iter().any(holds)
     }
 
     /// Older items a page brought: those right before `first`.
@@ -544,9 +552,12 @@ mod tests {
         c.apply(&line(&format!(r#"{{"n":3,"set":[{{"id":"t3","kind":"turn","at":20}},{}]}}"#, step(30, "t3"))));
         c.apply(&line(r#"{"n":3,"ready":true}"#));
         assert!(c.get("t3").is_some() && c.lacking().is_empty());
-        // What is told anew of the turns before it comes with their page.
-        c.apply(&line(&format!(r#"{{"n":3,"set":[{}]}}"#, turn("t0", 2))));
-        assert!(c.get("t0").is_none());
+        // What is told anew of the turns before it comes with their page; a
+        // step of theirs at work is held, alone, until then.
+        c.apply(&line(&format!(r#"{{"n":3,"set":[{},{}]}}"#, turn("t0", 2), step(3, "t0"))));
+        assert!(c.get("t0").is_none() && c.get("s3").is_none());
+        c.apply(&line(&format!(r#"{{"n":3,"set":[{}]}}"#, step(3, "t0").replace("done", "doing"))));
+        assert!(c.alone(c.get("s3").unwrap()) && !c.alone(c.get("s30").unwrap()) && c.first().unwrap().id == "s30");
         c.apply(&line(&format!(r#"{{"n":4,"set":[{}]}}"#, turn("t3", 20))));
         assert_eq!((c.lacking(), c.steps_of("t3")), (HashSet::from(["t3"]), None));
         assert!(c.whole_turn("t3", &line(&format!(r#"{{"items":[{},{},{}],"more":false}}"#, turn("t3", 20), step(21, "t3"), step(30, "t3")))));

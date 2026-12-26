@@ -67,7 +67,7 @@ impl Find {
         }
         // The match Search found, in the last message that has it.
         let mut there = None;
-        for item in &conv.items {
+        for item in conv.items.iter().filter(|item| !conv.alone(item)) {
             let read = || Text { rev: item.rev, words: words(item), hits: None };
             let text = self.texts.entry(item.id.clone()).or_insert_with(read);
             if text.rev != item.rev {

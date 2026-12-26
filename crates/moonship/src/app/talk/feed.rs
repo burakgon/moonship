@@ -791,14 +791,15 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
         }
     }
     // Each turn's items, wherever they lie: a message that waits may come
-    // between them.
+    // between them. A step at work from before all this is only counted.
+    let items = || c.items.iter().filter(|item| !c.alone(item));
     let mut turns: HashMap<&str, Vec<&Item>> = HashMap::new();
-    for item in &c.items {
+    for item in items() {
         if item.kind == "turn" {
             turns.entry(item.id.as_str()).or_default();
         }
     }
-    for item in &c.items {
+    for item in items() {
         if let Some(turn) = item.turn.as_deref()
             && let Some(list) = turns.get_mut(turn)
         {
@@ -810,7 +811,7 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     let asked = asked_step(c);
     let newest = newest(c);
     let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked, newest };
-    for item in &c.items {
+    for item in items() {
         if item.inside.is_some() || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
             continue;
         }

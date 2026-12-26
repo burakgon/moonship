@@ -438,7 +438,9 @@ the number of its own steps, only these items are told: the turn, messages, the 
 its last words, questions, notes, plans, and of the steps those that go on (a sub-agent's with all in it), that went wrong,
 that have pictures or whose output names a pull request. All of one comes when it is asked for, as it is opened
 (`{"do":"page","turn":ID}`). A turn that runs is told item by item, and so is one of which fewer than eight items could
-be left out. A program of before says nothing of a `part` and tells the last items as ever.
+be left out. A program of before says nothing of a `part` and tells the last items as ever. A step at work that began
+before `from` is told as well, alone, without its turn: a client counts it with those that work, and draws its row once a
+page brings what is around it.
 
 ### What the program tells
 

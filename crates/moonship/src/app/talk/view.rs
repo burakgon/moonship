@@ -941,7 +941,7 @@ impl Talk {
 
     fn settle(&mut self, frame: &Frame) -> (f64, f64) {
         // What was asked to be brought into view, by the strip.
-        if let Some(id) = self.reading.bring.take() {
+        if let Some(id) = self.reading.bring.take_if(|id| !far(&self.conv, id)) {
             self.bring(frame, &id);
             if self.awaits(frame, &id) {
                 self.reading.bring = Some(id);
@@ -1006,6 +1006,8 @@ impl Talk {
     /// Scrolls by `dy` points; following again at the end.
     pub fn scroll(&mut self, frame: &Frame, dy: f64) {
         let (_, end) = self.settle(frame);
+        // Somebody who moves on by themself is taken nowhere any more.
+        self.reading.bring = None;
         self.top = (self.top - dy).clamp(-self.under_card(frame), end);
         self.follow = end - self.top <= 1.;
         if self.follow {
@@ -1049,7 +1051,8 @@ impl Talk {
             return;
         }
         let near = (1.25 * frame.height()).max(700.);
-        if !self.find.as_ref().is_some_and(super::find::Find::seeks) && !self.another_page(self.top > near) {
+        let far = self.reading.bring.as_ref().is_some_and(|id| far(&self.conv, id));
+        if !far && !self.find.as_ref().is_some_and(super::find::Find::seeks) && !self.another_page(self.top > near) {
             return;
         }
         let Some(first) = self.conv.first().map(|i| i.id.clone()) else { return };
@@ -1971,6 +1974,12 @@ fn file_of(text: &str) -> Option<(String, usize)> {
 
 fn rect_has(r: Rect, x: f64, y: f64) -> bool {
     x >= f64::from(r.x) && x < f64::from(r.x + r.width) && y >= f64::from(r.y) && y < f64::from(r.y + r.height)
+}
+
+/// Whether the step `id` is from before the part that is held: its page comes
+/// first.
+fn far(conv: &Conversation, id: &str) -> bool {
+    conv.more && conv.get(id).is_some_and(|item| conv.alone(item))
 }
 
 /// The round button that leads to the end.

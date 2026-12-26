@@ -1964,7 +1964,9 @@ impl Talk {
     /// whatever the state names, with the turns and the sub-agents' steps
     /// they came in where it asks for what is `around` them; then `ready`.
     /// One that asks for finished turns `folded` gets about as many items as
-    /// it shows of them, and the first line says which `part` that is.
+    /// it shows of them, and the first line says which `part` that is; and,
+    /// alone, each step at work that began before it: how many work is said
+    /// over the field, however long ago they began.
     /// Every line of it carries the `n` it brings the client to.
     pub fn hello(&mut self, since: Option<(&str, u64)>, last: usize, around: bool, folded: bool) -> Vec<String> {
         self.flush_growth();
@@ -2015,6 +2017,7 @@ impl Talk {
             }
             None => {
                 let last = || (self.entries.len().saturating_sub(last)..self.entries.len()).collect();
+                let at_work = part.as_ref().map(|part| self.at_work_before(part.start));
                 let mut wanted: Vec<usize> = part.map_or_else(last, |part| part.wanted);
                 for id in self.asks().into_iter().chain(self.queue()) {
                     if let Some(&index) = self.ids.get(&id) {
@@ -2024,6 +2027,7 @@ impl Talk {
                 if around {
                     wanted.extend(self.around(&wanted));
                 }
+                wanted.extend(at_work.unwrap_or_default());
                 wanted.sort_unstable();
                 wanted.dedup();
                 wanted

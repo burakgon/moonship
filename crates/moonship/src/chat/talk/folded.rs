@@ -286,7 +286,8 @@ mod tests {
         let lines: Vec<J> = t.hello(None, 6, true, true).iter().map(|line| J::parse(line).unwrap()).collect();
         assert_eq!(lines[0].get("part").unwrap().text(), r#"{"from":28,"more":true,"left":{"t2":20}}"#);
         let set: Vec<&str> = lines.iter().flat_map(|line| line.arr("set")).filter_map(|item| item.str("id")).collect();
-        assert_eq!(set, ["u2", "t2", "s2-1", "s2-5", "s2-9", "m2", "b2", "d2", "u4", "t4", "x4", "d4"]);
+        // The step at work from before that part comes alone.
+        assert_eq!(set, ["s1-1", "u2", "t2", "s2-1", "s2-5", "s2-9", "m2", "b2", "d2", "u4", "t4", "x4", "d4"]);
         // One that goes on where it was is told what changed, and no part.
         let (epoch, n) = (t.epoch.clone(), t.n());
         assert!(J::parse(&t.hello(Some((&epoch, n)), 6, true, true)[0]).unwrap().get("part").is_none());
