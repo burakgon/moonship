@@ -428,7 +428,7 @@ when it already holds a part of this chat; `by` is how its answers are signed, e
 answers with
 
     {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit",
-     "clock":1797…,"paths":true}
+     "clock":1797…,"paths":true,"find":true}
 
 (`clock` is the time by the program's computer, 0.48: a client whose own differs by more than a second counts what is told
 as "since then" by that one) and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
@@ -1152,6 +1152,16 @@ are refused: a client that lets a person change what waits takes it back with `d
          "turn":"t-1f…" (0.48)                                         all of that turn, at most 200 items at a time, the last
                                                                      of them first: with `more`, the next are asked for
                                                                      `before` the first that came
+
+    {"key","do":"find","words":"redirect","before"?:ID}              (0.49, where `hello` has "find") the items that say these
+                                                                     words, the newest first → {"re","found":[{"id",
+                                                                     "kind","at","line","turn"?,"in"?}],"more"?,"before"?}:
+                                                                     of each the line that has them, short. What a command
+                                                                     printed is not looked through. With `more` it did not
+                                                                     come to the beginning: asked again with the `before`
+                                                                     it told. "of":"user" looks through the person's
+                                                                     messages alone, and with no `words` finds every one of
+                                                                     them, each by its first line
 
     {"key","do":"item","id":"i32"}                                   → {"re","item":ITEM} whole, up to 4 MB; past that its
                                                                      longest parts cut, and `cut` says so

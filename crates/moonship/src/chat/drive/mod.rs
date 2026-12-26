@@ -99,10 +99,68 @@ fn bare(folder: &str) -> &str {
 /// `cd "/…/orbit" && python3 -m unittest` is `python3 -m unittest`. Also
 /// `cd "$(git rev-parse --show-toplevel)"`, quoted or not, before `&&` or
 /// `;`. None when it begins otherwise.
-pub fn short(command: &str, folder: &str) -> Option<String> {
+pub fn short<'a>(command: &'a str, folder: &str) -> Option<&'a str> {
     let goes = goes(command)?;
     let ours = !bare(folder).is_empty() && bare(&goes.to) == bare(folder);
-    (goes.to == "$(git rev-parse --show-toplevel)" || ours).then(|| goes.then.to_owned())
+    (goes.to == "$(git rev-parse --show-toplevel)" || ours).then_some(goes.then)
+}
+
+/// Where the command that `line` begins with ends, or with `word` its first
+/// word: what stands in quotes or in brackets is of it. None for one that is
+/// not closed.
+fn ends(line: &str, word: bool) -> Option<usize> {
+    let (mut quote, mut deep) = (None, 0);
+    let mut chars = line.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match (c, quote) {
+            ('\\', None | Some('"')) => drop(chars.next()),
+            (c, Some(open)) => quote = (c != open).then_some(open),
+            ('\'' | '"' | '`', None) => quote = Some(c),
+            ('(', None) => deep += 1,
+            (')', None) => deep -= 1,
+            (';' | '\n' | '&' | '|', None) if deep == 0 => return Some(at),
+            (' ' | '\t', None) if word && deep == 0 => return Some(at),
+            _ => {}
+        }
+    }
+    (quote.is_none() && deep == 0).then_some(line.len())
+}
+
+/// What comes after the first thing in `command` that only prepares the rest:
+/// a remark, how the shell behaves (`set -e;`), a name it is given
+/// (`export NAME=value;`, `NAME=value`). A name given what has to be run
+/// first is none.
+fn prepares(command: &str) -> Option<&str> {
+    if command.starts_with('#') {
+        return Some(command.split_once('\n')?.1.trim_start());
+    }
+    let first = &command[..ends(command, true)?];
+    let shell = matches!(first, "export" | "set" | "setopt" | "unset" | "unsetopt" | "shopt");
+    let end = if shell { ends(command, false)? } else { first.len() };
+    let runs = |words: &str| words.contains("$(") || words.contains('`');
+    if runs(&command[..end]) || !shell && !names(first) {
+        return None;
+    }
+    let then = command[end..].trim_start_matches([' ', '\t']);
+    let over = then.strip_prefix("&&").or_else(|| then.strip_prefix([';', '\n']));
+    let then = if shell { over? } else { over.or_else(|| (!then.starts_with(['&', '|'])).then_some(then))? };
+    Some(then.trim_start())
+}
+
+/// Whether a word gives a name its value.
+fn names(word: &str) -> bool {
+    let name = word.split_once('=').map(|(name, _)| name).filter(|name| !name.starts_with(|c: char| c.is_ascii_digit()));
+    name.is_some_and(|name| !name.is_empty() && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()))
+}
+
+/// A command without what it only prepares before it runs something, for the
+/// line that names it: `export LC_ALL=C; S=/tmp/out; ls "$S"` is `ls "$S"`.
+pub fn prepared(command: &str) -> &str {
+    let mut rest = command.trim_start();
+    while let Some(then) = prepares(rest).filter(|then| !then.is_empty()) {
+        rest = then;
+    }
+    rest
 }
 
 /// A command that goes into one of the project's `repositories` first, with
@@ -126,7 +184,7 @@ mod tests {
     #[test]
     fn a_command_is_named_without_going_into_the_chats_own_folder_first() {
         let folder = "/private/tmp/ml/Moonship Workspaces/orbit-05598913/write-a-function";
-        let short = |command: &str| super::short(command, folder);
+        let short = |command: &str| super::short(command, folder).map(str::to_owned);
         assert_eq!(short(&format!("cd \"{folder}\" && python3 -m unittest discover -s tests")).as_deref(), Some("python3 -m unittest discover -s tests"));
         assert_eq!(short("cd '/tmp/ml/Moonship Workspaces/orbit-05598913/write-a-function/'; ls -la").as_deref(), Some("ls -la"));
         assert_eq!(short("cd /private/tmp/ml/Moonship\\ Workspaces/orbit-05598913/write-a-function && git status").as_deref(), Some("git status"));
@@ -137,6 +195,32 @@ mod tests {
         assert_eq!(short(&format!("cd \"{folder}\"")), None);
         assert_eq!(short("cdk deploy && ls"), None);
         assert_eq!(short("python3 -m unittest"), None);
+    }
+
+    #[test]
+    fn a_command_is_named_without_what_it_only_prepares() {
+        for (command, named) in [
+            ("export LC_ALL=C; S=/tmp/out; ls \"$S\"", "ls \"$S\""),
+            ("RUST_BACKTRACE=1 NAME='a b' cargo test", "cargo test"),
+            ("set -euo pipefail\n# The tests alone.\ncargo test", "cargo test"),
+            ("setopt nullglob && ls *.rs", "ls *.rs"),
+            ("export A=\"x; y\" B=2 && make -j4", "make -j4"),
+            // What gives a name its value is run, and is said.
+            ("OUT=$(cargo test 2>&1); echo \"$OUT\"", "OUT=$(cargo test 2>&1); echo \"$OUT\""),
+            ("export V=$(git rev-parse HEAD); make", "export V=$(git rev-parse HEAD); make"),
+            // Nothing else is there to be named, and what is no name of one.
+            ("S=1", "S=1"),
+            ("export LC_ALL=C;", "export LC_ALL=C;"),
+            ("cd /tmp && ls", "cd /tmp && ls"),
+            ("[ a = b ] && ls", "[ a = b ] && ls"),
+            ("setup=1x.sh; ./run 'it", "./run 'it"),
+            ("NAME='open", "NAME='open"),
+            ("dd if=/dev/zero of=x", "dd if=/dev/zero of=x"),
+            ("A=1 | cat", "A=1 | cat"),
+            ("", ""),
+        ] {
+            assert_eq!(super::prepared(command), named, "{command}");
+        }
     }
 
     /// One that goes into another repository of the project says the way there

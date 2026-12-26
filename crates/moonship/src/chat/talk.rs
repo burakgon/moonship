@@ -14,6 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 mod back;
+mod find;
 pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, Stay, anew, begins, up_to};
 pub use ran::width;
 #[cfg(test)]
@@ -1110,13 +1111,16 @@ impl Talk {
     fn short(&mut self, command: &str) -> Option<String> {
         let folder = self.head.str("folder").unwrap_or_default();
         let known = &mut self.repositories;
-        super::drive::short(command, folder).or_else(|| {
-            super::drive::beside(command, folder, || {
-                known.take_if(|(found, _)| found.elapsed() >= FOUND);
-                let found = || several::of(std::path::Path::new(folder)).into_iter().map(|place| place.folder.display().to_string()).collect();
-                &known.get_or_insert_with(|| (Instant::now(), found())).1
-            })
-        })
+        let mut rest = super::drive::prepared(command);
+        while let Some(then) = super::drive::short(rest, folder) {
+            rest = super::drive::prepared(then);
+        }
+        let beside = super::drive::beside(rest, folder, || {
+            known.take_if(|(found, _)| found.elapsed() >= FOUND);
+            let found = || several::of(std::path::Path::new(folder)).into_iter().map(|place| place.folder.display().to_string()).collect();
+            &known.get_or_insert_with(|| (Instant::now(), found())).1
+        });
+        beside.or_else(|| (rest.len() < command.trim_start().len()).then(|| rest.to_owned()))
     }
 
     /// What follows an item: a turn that begins, or ends. A new turn lets
@@ -1993,7 +1997,8 @@ impl Talk {
             .with("name", self.head.str("name").unwrap_or_default())
             .with("folder", self.head.str("folder").unwrap_or_default())
             .with("clock", js::now_ms())
-            .with("paths", true);
+            .with("paths", true)
+            .with("find", true);
         // A copy of another chat says of which, and how (0.29).
         let mut head = head;
         if let Some(from) = self.head.get("from").filter(|from| matches!(from, J::Obj(_))) {
@@ -2138,11 +2143,11 @@ impl Talk {
             return answer.clone();
         }
         let what = request.str("do").unwrap_or_default();
-        let reads = matches!(what, "page" | "item" | "commands" | "picture" | "look");
+        let reads = matches!(what, "page" | "item" | "find" | "commands" | "picture" | "look");
         if what == "option" {
             self.asked_to_plan(who, &key, request);
         }
-        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part") {
+        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "find" | "commands" | "picture" | "file" | "part") {
             Err("Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
@@ -2190,6 +2195,7 @@ impl Talk {
                     Ok(J::obj())
                 }
                 "page" => self.page(request),
+                "find" => self.find(request),
                 "item" => match request.str("id").and_then(|id| self.item(id)) {
                     Some(item) => Ok(J::obj().with("item", bounded(item, ITEM_BYTES))),
                     None => Err("There is no such item.".into()),
