@@ -3843,8 +3843,9 @@ fn the_files_for_an_at_sign_are_read_anew_each_time_and_again_after_they_could_n
     see(&mut app, " scroll.rs\n");
 }
 
-/// Files that were still being read as Esc closed their menu do not open it
-/// again: the next Esc is not for them. What is written next opens it.
+/// While the files are still being read Return takes no name and sends no
+/// half of one. Files that come after Esc closed their menu do not open it
+/// again, nor does more of that word: the next "@" does.
 #[test]
 fn files_that_come_after_esc_do_not_open_their_menu_again() {
     let host = Client::new();
@@ -3861,12 +3862,17 @@ fn files_that_come_after_esc_do_not_open_their_menu_again() {
     app.ask("commit @");
     std::thread::sleep(std::time::Duration::from_millis(400));
     assert!(!app.scene().contains(" render.rs\n"), "{}", app.scene());
+    send_key(&mut app, 0x24, 0);
+    assert_eq!(composer(&mut app), "@");
     send_key(&mut app, 0x35, 0);
     let writes = std::fs::OpenOptions::new().read(true).write(true).open(&held).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(!app.scene().contains(" render.rs\n"), "{}", app.scene());
-    // They came: what is written next has them at once.
     app.ask("commit r");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(!app.scene().contains(" render.rs\n"), "{}", app.scene());
+    // They came: the next one has them at once.
+    app.ask("commit  @r");
     see(&mut app, " render.rs\n");
     drop(writes);
 }

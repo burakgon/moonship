@@ -23,6 +23,7 @@ mod line;
 pub(crate) mod looking;
 mod marking;
 pub mod markdown;
+pub(crate) mod mentions;
 mod model;
 pub(crate) mod named;
 mod notices;
@@ -500,7 +501,7 @@ impl Talks {
                 let before = talk.files_coming.is_some();
                 let there = talk.route.same(route).then_some((bar, talk.terminal));
                 talk.read_files(view, |folder| there.map(|(bar, id)| bar.folders_beside(id, folder)).unwrap_or_default());
-                redraw |= before && talk.files_coming.is_none() && talk.files.is_some();
+                redraw |= before && talk.files_coming.is_none();
             }
             if visible && let Some(end) = talk.guard_ends() {
                 view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));

@@ -65,6 +65,7 @@ impl Viewer {
         self.unveil();
         // It has the keys from now, and no message in the panel.
         self.shipping.let_go();
+        crate::app::talk::mentions::opened(self.connection.name(), &at.folder, &path);
         if self.return_to_file(view, &at, &path, line, within.as_ref()) {
             return;
         }

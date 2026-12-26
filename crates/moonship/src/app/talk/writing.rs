@@ -4,6 +4,7 @@
 //! puts long pastes and files along, and keeps and parks the draft.
 
 use super::chips::{self, Fill, Parked};
+use super::mentions::{self, Names};
 use super::panel::{self, Panel};
 use super::composer::{Composer, Drag, Editing, File, Kept, Press, Shown};
 use super::sending;
@@ -26,6 +27,8 @@ const CARD_LEAST: f64 = 116.;
 pub const SAY_DRAFT: Duration = Duration::from_millis(700);
 /// What ↑ brings back of a project: so many of its messages.
 const SAID_MOST: usize = 100;
+/// How many of the last items are looked through for the files they name.
+const LOOKED_THROUGH: usize = 400;
 /// Between a panel and what stands under it, in points.
 const PANEL_GAP: f64 = 8.;
 /// What Reply quotes of a message: so many of its first lines.
@@ -245,8 +248,28 @@ impl Talk {
     /// The menu for what is written now.
     fn follow_menu(&mut self) {
         let files = self.files.clone();
+        let names = files.as_deref().map(|c| c.paths.as_slice()).ok_or(if self.files_failed > 0 { Names::Failed } else { Names::Coming });
+        let lately = if matches!(self.composer.token(), Some((true, ..))) { self.lately() } else { Vec::new() };
         let facts = Facts { agent: self.conv.hello.str("agent").unwrap_or_default(), state: &self.conv.state };
-        self.composer.follow(files.as_deref().map(|c| c.paths.as_slice()), &facts);
+        self.composer.follow(names, &lately, &facts);
+    }
+
+    /// The files a person is likely to name, the likeliest first: those
+    /// opened lately in this window, and those this conversation is about,
+    /// as a message named them or the agent read or edited them.
+    fn lately(&self) -> Vec<String> {
+        let mut lately = mentions::opened_from(self.route.name(), self.conv.hello.str("folder").unwrap_or_default());
+        for item in self.conv.items.iter().rev().take(LOOKED_THROUGH) {
+            match item.kind.as_str() {
+                "user" => lately.extend(mentions::named_in(item.str("text")).rev().map(str::to_owned)),
+                "step" if matches!(item.str("verb"), "read" | "edit") => lately.push(item.str("what").to_owned()),
+                _ => {}
+            }
+            if lately.len() >= mentions::LATELY {
+                break;
+            }
+        }
+        lately
     }
 
     /// What was asked for the menu has come: the one that stands has it from
@@ -1227,9 +1250,12 @@ impl Talk {
         if !key.composing {
             match key.code {
                 // One that neither sends nor takes a row is a new line.
+                // Before the files are read it is a name taken early, and
+                // sends no half of one.
+                RETURN | ENTER if !shift && !primary && self.composer.menu.as_ref().is_some_and(|m| m.names == Names::Coming) => return true,
                 RETURN | ENTER if !shift && (sending::sends(key) || self.composer.row_lit()) => {
                     let chosen = (!primary).then(|| self.composer.menu.as_ref().and_then(|m| m.items.get(m.chosen).cloned())).flatten();
-                    if !primary && self.composer.accept() {
+                    if !primary && self.composer.accept(false) {
                         // A command that takes nothing after it runs as it
                         // is chosen.
                         let runs = chosen.is_some_and(|(_, _, insert)| insert.starts_with('/') && !insert.ends_with(' '));
@@ -1255,7 +1281,7 @@ impl Talk {
                 // the field has the keys: the field takes nothing of it.
                 RETURN | ENTER if shift && primary => return false,
                 ESCAPE => {
-                    if self.composer.menu.take().is_some() {
+                    if self.composer.shut_menu() {
                     } else if self.composer.drag.take().is_some() {
                         // The waiting message stays where it was.
                         self.dock_pressed = None;
@@ -1270,8 +1296,9 @@ impl Talk {
                     self.composer.keep();
                     return true;
                 }
+                // Into a folder, to name what is in it.
                 TAB if self.composer.menu.is_some() => {
-                    self.composer.accept();
+                    self.composer.accept(true);
                     self.follow_menu();
                     self.composer.keep();
                     return true;
@@ -1391,6 +1418,7 @@ impl Talk {
                     self.files_failed += 1;
                     (self.files_coming, self.files_due) = (None, Some(Instant::now() + wait));
                     view.waker().wake_after(wait + Duration::from_millis(2));
+                    self.fill_menu();
                 }
             }
             return;
@@ -1417,6 +1445,7 @@ impl Talk {
                 for (way, other) in told {
                     own.paths.extend(other.into_iter().flat_map(|other| other.paths).map(|path| format!("{way}/{path}")));
                 }
+                own.paths = mentions::with_folders(own.paths);
                 own
             });
             if tx.send(list).is_ok() {
@@ -2042,7 +2071,7 @@ impl Talk {
                 if let Some(menu) = &mut self.composer.menu {
                     menu.chosen = n;
                 }
-                self.composer.accept();
+                self.composer.accept(false);
                 if runs {
                     self.send(!self.return_adds() && self.working());
                 } else {

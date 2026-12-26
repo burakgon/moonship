@@ -64,6 +64,13 @@ pub fn begins(line: &str, typed: &str) -> bool {
     letters(typed).into_iter().all(|want| line.next().is_some_and(|(_, c)| meant(want, c)))
 }
 
+/// Whether the letters that were typed are in `line` one after another,
+/// whatever stands between them: "wrtq" in "writing_queue".
+pub fn in_order(line: &str, typed: &str) -> bool {
+    let mut line = Letters { line, at: 0 };
+    letters(typed).into_iter().all(|want| line.any(|(_, c)| meant(want, c)))
+}
+
 /// Where `words` are in `line`, one after another, as `same` tells a letter
 /// of them from one there and where that place `fits`: ranges of its bytes.
 pub fn places(line: &str, words: &str, same: impl Fn(char, char) -> bool, fits: impl Fn(usize, usize) -> bool) -> Vec<(usize, usize)> {

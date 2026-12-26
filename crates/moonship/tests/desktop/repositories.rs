@@ -2051,7 +2051,8 @@ fn files_beside_the_repositories_of_a_folder_stand_under_them() {
 
 /// Search and "@" in a chat find the files of every repository of the
 /// workspace: those of the one that is worked in first, the others by the
-/// name of theirs, or by the way there an agent takes.
+/// name of theirs, or by the way there an agent takes; one that was opened
+/// a moment ago before them all.
 #[test]
 fn search_and_an_at_sign_find_the_files_of_every_repository() {
     let mut both = Both::with(|host, web, _| {
@@ -2074,7 +2075,7 @@ fn search_and_an_at_sign_find_the_files_of_every_repository() {
     see(app, "\ntalk-composer ");
     app.click("talk-composer");
     app.ask("commit @draw");
-    until(|| offered(app, "talk-dock menu-") == ["draw.rs | src", "draw.rs | ../server/src"]);
+    until(|| offered(app, "talk-dock menu-") == ["draw.rs | ../server/src", "draw.rs | src"]);
 }
 
 /// Lines added to a chat name their file by the way there from where its agent
@@ -2141,7 +2142,10 @@ fn an_at_sign_on_the_page_of_new_work_names_the_files_of_every_repository_it_tak
     until(|| offered(app, "new-menu ") == ["draw.rs | src", "draw.rs | ../server/src", "draw.rs | ../code/deep/tools/src"]);
     app.ask(starting::ESCAPE);
     app.click("new-place branch");
-    app.ask("commit .");
+    for _ in "@draw".chars() {
+        press(app, 0x33, 0, ["\u{7f}"; 3]);
+    }
+    app.ask("commit @draw.");
     until(|| offered(app, "new-menu ") == ["draw.rs | src", "draw.rs | ../tools/src", "draw.rs | ../server/src"]);
     press(app, 0x7d, 0, ["\u{f701}"; 3]);
     press(app, 0x7d, 0, ["\u{f701}"; 3]);
@@ -2217,7 +2221,7 @@ fn the_files_of_the_one_repository_in_a_folder_are_read_where_it_lies() {
     let about = format!("This is about the repository web, in {}.", web.display());
     until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.contains(&about)));
     app.ask("commit  @draw");
-    until(|| offered(app, "talk-dock menu-") == ["drawing.md", "draw.rs | web/src"]);
+    until(|| offered(app, "talk-dock menu-") == ["draw.rs | web/src", "drawing.md"]);
     drop(host);
 }
 
@@ -2232,10 +2236,10 @@ fn new_work_in_a_folder_of_one_repository_has_that_and_what_lies_beside_it() {
     for half in ["folder", "branch"] {
         app.click(&format!("new-place {half}"));
         app.ask("commit @draw");
-        until(|| offered(app, "new-menu ") == ["drawing.md", "draw.rs | web/src"]);
+        until(|| offered(app, "new-menu ") == ["draw.rs | web/src", "drawing.md"]);
         app.ask(starting::RETURN);
     }
-    assert_eq!(starting::words(app), "@drawing.md @drawing.md ");
+    assert_eq!(starting::words(app), "@web/src/draw.rs @web/src/draw.rs ");
     app.ask("command 21");
     app.ask("commit Sketch the login");
     app.ask(starting::RETURN);

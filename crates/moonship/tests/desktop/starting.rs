@@ -2004,7 +2004,13 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from_or_of_the_folder(
     app.ask("commit scr");
     app.ask(RETURN);
     assert!(place(&mut app).ends_with(" from fix/scroll"), "{}", app.scene());
+    // Closed for that word, it opens again once its "@" is written anew.
     app.ask("commit o");
+    assert!(!app.scene().contains("new-menu"), "{}", app.scene());
+    for _ in "@scro".chars() {
+        app.ask("key down 33 0 7f 7f 7f");
+    }
+    app.ask("commit @scro");
     until_scene(&mut app, |scene| scene.lines().filter_map(|l| l.strip_prefix("new-menu ")).any(|l| l.ends_with(" scroll.rs | src")));
     assert_eq!(named(&mut app), ["scroll.rs"]);
     app.ask(RETURN);

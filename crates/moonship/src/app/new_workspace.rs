@@ -19,6 +19,7 @@ use super::{
     talk::{
         self,
         composer::{self, Composer, Menu},
+        mentions::{self, Names},
         pictures::Pictures,
     },
     text_field::{TextField, visible},
@@ -1257,14 +1258,14 @@ impl NewWorkspace {
     /// follows an "@", asked for of the computer the first time. A "/"
     /// opens nothing here.
     fn follow(&mut self) {
-        let Some((true, at, query)) = composer::token_in(&self.composer.editor.field) else {
+        let Some((true, at, query)) = self.composer.to_name() else {
             self.composer.menu = None;
             return;
         };
         let key = self.naming_key();
         let named = self.named.as_ref().filter(|(of, _)| Some(of) == key.as_ref()).map(|(_, files)| files);
         let items = match named {
-            Some(Ok(files)) => composer::files_named(files, &query),
+            Some(Ok(files)) => mentions::found(files, &query, &[]),
             // A computer before 0.19 names no files: no menu there.
             Some(Err(why)) if why == crate::projects::UNKNOWN => {
                 self.composer.menu = None;
@@ -1272,13 +1273,18 @@ impl NewWorkspace {
             }
             _ => vec![],
         };
+        let names = match named {
+            Some(Ok(_)) => Names::Read,
+            None if key.is_some() || matches!(self.known, Known::Reading(_)) => Names::Coming,
+            _ => Names::Failed,
+        };
         if named.is_none() && self.naming.as_ref().is_none_or(|(of, _)| Some(of) != key.as_ref())
             && let Some(key) = key
         {
             self.ask_named(key);
         }
         let chosen = self.composer.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
-        self.composer.menu = Some(Menu { files: true, at, query, items, chosen, hints: Vec::new(), shows: composer::Shows::default() });
+        self.composer.menu = Some(Menu { files: true, at, query, items, chosen, hints: Vec::new(), shows: composer::Shows::default(), names });
     }
 
     fn ask_named(&mut self, key: Naming) {
@@ -1295,7 +1301,7 @@ impl NewWorkspace {
                     Err(_) => {}
                 }
             }
-            Ok(files)
+            Ok(mentions::with_folders(files))
         };
         let asking = std::thread::Builder::new().name("files".into()).spawn(move || {
             if tx.send(read()).is_ok()
@@ -1972,11 +1978,13 @@ impl NewWorkspace {
         if !key.composing && self.focus == Part::Words && self.composer.menu.is_some() {
             match key.code {
                 0x35 => {
-                    self.composer.menu = None;
+                    self.composer.shut_menu();
                     return Outcome::Stay;
                 }
                 0x24 | 0x4c | 0x30 if held == 0 && !command => {
-                    if !self.accept() {
+                    // Not before the files are read.
+                    let early = self.composer.menu.as_ref().is_some_and(|menu| menu.names == Names::Coming);
+                    if !early && !self.accept() {
                         self.composer.menu = None;
                     }
                     return Outcome::Stay;
@@ -2440,7 +2448,7 @@ mod tests {
     #[test]
     fn the_menu_of_files_leaves_the_words_in_sight_and_cuts_no_button_in_two() {
         let (bar, mut card) = (bar(), opened());
-        card.composer.menu = Some(Menu { files: true, at: 0, query: "re".into(), items: vec![("render.rs".into(), "src".into(), "src/render.rs".into()); 4], chosen: 0, hints: Vec::new(), shows: composer::Shows::default() });
+        card.composer.menu = Some(Menu { files: true, at: 0, query: "re".into(), items: vec![("render.rs".into(), "src".into(), "src/render.rs".into()); 4], chosen: 0, hints: Vec::new(), shows: composer::Shows::default(), names: Names::Read });
         for points in [11, 14, 20] {
             let _text = crate::app::talk::TextOf::points(points);
             for lines in 1..=9 {
