@@ -382,6 +382,11 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         self.displayURL = site.url
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = home.store
+        // A call between browsers goes past every proxy: out from this phone.
+        configuration.userContentController.addUserScript(
+            WKUserScript(
+                source: "delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection",
+                injectionTime: .atDocumentStart, forMainFrameOnly: false))
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         web.navigationDelegate = self
