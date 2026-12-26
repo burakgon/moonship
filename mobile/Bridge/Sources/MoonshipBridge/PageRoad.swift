@@ -29,6 +29,8 @@ public enum PageTrouble: Error, Equatable, Sendable {
     case older
     /// This phone may open no web pages there.
     case refused
+    /// Its SSH server lets nobody go on to a place from there.
+    case closed
     /// The name leads nowhere there.
     case unknown
     /// Nothing answers there.
@@ -287,7 +289,7 @@ public final class PageRoad {
             // How a server says it is its own: 1 is that it hands nothing on,
             // and the words of the system tell a name that nobody knows.
             if error.description.contains("Reason: 1 ") {
-                .refused
+                .closed
             } else if ["known", "No address", "resol"].contains(where: error.description.contains) {
                 .unknown
             } else {

@@ -114,6 +114,7 @@ extension Computer {
         case .refused:
             return String(
                 localized: "\(own) does not let this phone open web pages. Allow it there in Settings › Computers and Phones.")
+        case .closed: return String(localized: "SSH on \(own) lets no web pages through.")
         case .unknown: return String(localized: "\(own) can’t find \(place).")
         case .silent:
             return Site.isLocal(place.split(separator: ":").first.map(String.init) ?? place)

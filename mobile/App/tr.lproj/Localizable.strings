@@ -1251,6 +1251,7 @@
 "%@ is not connected." = "%@ bağlı değil.";
 "Update Moonship on %@ to open pages through it." = "Sayfaları %@ üzerinden açmak için oradaki Moonship’i güncelleyin.";
 "%@ does not let this phone open web pages. Allow it there in Settings › Computers and Phones." = "%@ bu telefonun web sayfası açmasına izin vermiyor. Orada Settings › Computers and Phones bölümünden izin verin.";
+"SSH on %@ lets no web pages through." = "%@ üzerindeki SSH web sayfalarına izin vermiyor.";
 "%@ can’t find %@." = "%1$@, %2$@ adresini bulamıyor.";
 "%@ does not answer %@." = "%1$@, %2$@ bilgisayarına yanıt vermiyor.";
 /* What its pages keep on this phone. */

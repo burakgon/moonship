@@ -1122,7 +1122,7 @@ private func credentials() throws -> (Endpoint, Credential) {
         await #expect(throws: (any Error).self) { try await named.data(from: gone) }
         #expect(road.trouble("pages.localhost", port) == .silent)
         // A name that nobody knows, and one that this sign-in may not connect to.
-        for (host, trouble) in [("nowhere.invalid", PageTrouble.unknown), ("elsewhere.invalid", .refused)] {
+        for (host, trouble) in [("nowhere.invalid", PageTrouble.unknown), ("elsewhere.invalid", .closed)] {
             let address = try #require(URL(string: "http://\(host)/"))
             await #expect(throws: (any Error).self) { try await named.data(from: address) }
             #expect(road.trouble(host, 80) == trouble)
