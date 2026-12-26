@@ -81,7 +81,8 @@ type request struct {
 	// The command says in a sentence for a person why it does nothing.
 	Told bool
 	// The port that somebody on this device came from.
-	From int
+	From    int
+	Tailnet *tailnetAsk
 }
 
 type result struct {
@@ -96,6 +97,8 @@ type result struct {
 	Status       int     `json:"status,omitempty"`
 	Why          string  `json:"why,omitempty"`
 	Ours         bool    `json:"ours,omitempty"`
+	// How the phone stands in the person's Tailscale network.
+	Tailnet json.RawMessage `json:"tailnet,omitempty"`
 }
 
 type transport struct {
@@ -240,6 +243,9 @@ func (h *handle) execute(r request, out *result) error {
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, timeout)
 	defer cancel()
+	if r.Op == "tailnet" {
+		return askTailnet(ctx, r, out)
+	}
 	var t *transport
 	var err error = invalid
 	h.once.Do(func() {

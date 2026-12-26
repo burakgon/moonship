@@ -37,6 +37,20 @@ internal class SignInLeads(private val app: MoonshipApp, private val scope: Coro
     private var staying = 0
     /** Whether there is one, or was until the person is back. */
     val open = MutableStateFlow(false)
+    /** The person signs in to the network that the app joins itself ([PhoneTailnet]): it is the app that hears how that ends. */
+    var joining = false
+        set(value) {
+            if (field == value) return
+            field = value
+            looks()
+            if (value) serve()
+        }
+
+    private fun looks() { open.value = joining || staying > 0 || leads.isNotEmpty() }
+
+    private fun serve() = try { ContextCompat.startForegroundService(app, Intent(app, SignInService::class.java)) } catch (_: IllegalStateException) {
+        // Android lets the app go on for a moment without it too.
+    }
 
     /** Leads [place] of this phone to that of [host]. False where another app has the port. */
     suspend fun lead(host: Computer, place: FarPlace): Boolean {
@@ -52,9 +66,7 @@ internal class SignInLeads(private val app: MoonshipApp, private val scope: Coro
             stands(Lead(host, place, door))
         }
         // Also where one stands: this one has the whole of its time.
-        try { ContextCompat.startForegroundService(app, Intent(app, SignInService::class.java)) } catch (_: IllegalStateException) {
-            // Android lets the app go on for a moment without it too.
-        }
+        serve()
         return true
     }
 
@@ -82,7 +94,7 @@ internal class SignInLeads(private val app: MoonshipApp, private val scope: Coro
             withTimeoutOrNull(BACK) { snapshotFlow { lead.host.background }.first { !it } }
             staying--
             if (leads.none { it.host === lead.host }) lead.host.awaited = false
-            open.value = staying > 0 || leads.isNotEmpty()
+            looks()
         }
     }
 

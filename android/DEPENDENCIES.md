@@ -20,11 +20,14 @@ the UI, account storage, connection policy and Bridge framing.
 | golang.org/x/crypto 0.61.0 | SSH key exchange, authentication and channels | BSD 3-Clause |
 | golang.org/x/net 0.65.0, x/sys 0.51.0 | Socket and system calls pulled in by the transport | BSD 3-Clause |
 | pierrec/lz4 4.1.35 | Bounded raw block decompression for Direct v1 and v2 | BSD 3-Clause |
+| tailscale.com 1.106.8 | The phone as a device of a Tailscale network, by the module `../tailnet` it shares with the iPhone | BSD 3-Clause |
 
 See the [module versions](bridge/src/main/go/go.mod), [checksums](bridge/src/main/go/go.sum)
-and [bundled licenses](bridge/src/main/assets/Transport.txt). The first
+and the bundled licenses of [the connections](bridge/src/main/assets/Transport.txt)
+and [Tailscale](bridge/src/main/assets/Tailscale.txt). The first
 stripped Android build with NDK 30.0.16248370 measured 8,159,648 bytes
-on arm64-v8a and 8,875,840 on x86_64 per library. Both use 16 KiB ELF
+on arm64-v8a and 8,875,840 on x86_64 per library, before Tailscale was in it.
+Both use 16 KiB ELF
 alignment. Recheck package size when changing the Go toolchain or pins.
 
 ## Diagrams and formulas

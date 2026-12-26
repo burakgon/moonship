@@ -141,7 +141,20 @@ func dialDirect(ctx context.Context, host string, port uint16, server []byte, pr
 	if cert == nil {
 		cfg.MaxIdleTimeout = 125 * time.Second
 	}
-	conn, err := quic.DialAddr(ctx, net.JoinHostPort(host, strconv.Itoa(int(port))), tlsConfig, cfg)
+	near, far, err := packets(ctx, host, port)
+	if err != nil {
+		return nil, err
+	}
+	var conn *quic.Conn
+	if near != nil {
+		if conn, err = quic.Dial(ctx, near, far, tlsConfig, cfg); err != nil {
+			_ = near.Close()
+		} else {
+			context.AfterFunc(conn.Context(), func() { _ = near.Close() })
+		}
+	} else {
+		conn, err = quic.DialAddr(ctx, net.JoinHostPort(host, strconv.Itoa(int(port))), tlsConfig, cfg)
+	}
 	if err != nil {
 		if deniedPin.Load() {
 			return nil, identity

@@ -31,14 +31,14 @@ internal class Handle(private val released: (() -> Unit)? = null) : Closeable {
         }
     }
 
-    fun call(message: JSONObject): JSONObject = validated {
+    fun call(message: JSONObject, capacity: Int = 32 shl 10): JSONObject = validated {
         verify(active, Failure.Offline)
         val data = message.toString().toByteArray()
         verify(data.size <= 256 shl 10, Failure.Overflow)
         val input = ByteBuffer.allocateDirect(data.size)
         input.put(data)
         data.fill(0)
-        val output = ByteBuffer.allocateDirect(32 shl 10)
+        val output = ByteBuffer.allocateDirect(capacity)
         val length = Native.operate(id, input, input.capacity(), output, output.capacity())
         verify(length in 1..output.capacity())
         val bytes = ByteArray(length)
@@ -150,8 +150,11 @@ internal suspend inline fun <T : Any> openHandle(
 ): T {
     val handle = Handle(released)
     return try {
-        message.put("timeout", timeoutMillis)
-        val reply = handle.timed(timeoutMillis + 200) { handle.call(message) }
+        // By the app's own way into a network the first word goes over a relay.
+        val own = message.optLong("parent") == 0L && message.isNull("proxy") && Tailnet.arrives(message.optString("host", message.optJSONObject("invitation")?.optString("host").orEmpty()))
+        val millis = if (own) maxOf(timeoutMillis, 5_000) else timeoutMillis
+        message.put("timeout", millis)
+        val reply = handle.timed(millis + 200) { handle.call(message) }
         make(handle, reply)
     } catch (error: Throwable) {
         handle.close()

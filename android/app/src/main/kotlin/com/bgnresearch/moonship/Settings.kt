@@ -110,6 +110,7 @@ internal fun Terms(fleet: Fleet) {
     val notices = listOf(
         "Moonship" to "LICENSE", "Unicode" to "LICENSE-UNICODE",
         "Go · QUIC · SSH · LZ4" to "Transport.txt",
+        "Tailscale · WireGuard · gVisor" to "Tailscale.txt",
         "AndroidX · Kotlin · ZXing" to "Apache.txt",
         "Lucide · Feather" to "lucide_license",
         "merman · RaTeX · KaTeX" to "NOTICES.txt",

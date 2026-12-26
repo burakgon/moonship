@@ -123,6 +123,9 @@ func destination(ctx context.Context, r request) (net.Conn, error) {
 	if r.Proxy != nil {
 		return r.Proxy.dial(ctx, r.Host, r.Port)
 	}
+	if conn, err := dialed(ctx, r.Host, r.Port); conn != nil || err != nil {
+		return conn, err
+	}
 	dialer := net.Dialer{KeepAlive: 15 * time.Second}
 	return dialer.DialContext(ctx, "tcp", address)
 }

@@ -38,6 +38,9 @@ abstract class BuildTransport @Inject constructor(
 ) : DefaultTask() {
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val source: DirectoryProperty
+    /** The person's Tailscale network, which the iPhone app has as well. */
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val network: DirectoryProperty
     @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
     abstract val ndk: RegularFileProperty
     @get:OutputDirectory abstract val libraries: DirectoryProperty
@@ -47,6 +50,7 @@ abstract class BuildTransport @Inject constructor(
             .listFiles()?.single { it.resolve("bin/clang").isFile || it.resolve("bin/clang.exe").isFile }
             ?: error("Install the Android NDK")
         val name = "libmoonship_link.so"
+        val tags = network.file("tags.txt").get().asFile.readText().trim().removePrefix("ios,")
         for ((abi, arch, triple) in listOf(
             Triple("arm64-v8a", "arm64", "aarch64-linux-android"),
             Triple("x86_64", "amd64", "x86_64-linux-android"),
@@ -62,7 +66,7 @@ abstract class BuildTransport @Inject constructor(
                 ))
                 val link = "-Wl,-soname,$name,-z,relro,-z,now,-z,noexecstack,-z,max-page-size=16384,-z,common-page-size=16384"
                 commandLine("go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath",
-                    "-buildmode=c-shared", "-ldflags=-s -w -buildid= -extldflags=$link", "-o", output, ".")
+                    "-tags", tags, "-buildmode=c-shared", "-ldflags=-s -w -buildid= -extldflags=$link", "-o", output, ".")
             }
             output.copyTo(libraries.get().file("$abi/$name").asFile, overwrite = true)
         }
@@ -71,6 +75,7 @@ abstract class BuildTransport @Inject constructor(
 
 val transport = tasks.register<BuildTransport>("buildTransport") {
     source.set(layout.projectDirectory.dir("src/main/go"))
+    network.set(rootProject.layout.projectDirectory.dir("../tailnet"))
     ndk.set(androidComponents.sdkComponents.ndkDirectory.map { it.file("source.properties") })
     libraries.set(layout.buildDirectory.dir("generated/linkJni"))
 }

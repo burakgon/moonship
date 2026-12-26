@@ -23,6 +23,7 @@ import androidx.lifecycle.viewModelScope
 import com.bgnresearch.moonship.bridge.Credential
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.Tailnet
 import com.bgnresearch.moonship.kit.Notices
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
@@ -30,6 +31,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** A tool may retain its live session while its own local preview is
@@ -214,6 +217,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         val next = connectivity?.activeNetwork
         val changed = next != lastNetwork
         lastNetwork = next
+        app.tailnet.network(connectivity?.getLinkProperties(next)?.interfaceName.orEmpty())
         val limited = conserving
         saved.forEach { it.network(next != null, limited, changed) }
     }
@@ -238,11 +242,19 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
                 // Without a computer there is one page, whatever place its last one was removed in.
                 if (old.isNotEmpty() && values.isEmpty()) home()
                 if (!loaded) {
+                    // Some computers are reached that way alone.
+                    app.tailnet.begin()
                     loaded = true
                     restoreStarts()
                 }
                 restore()
                 automatic()
+            }
+        }
+        // Once the app is in the person's Tailscale network, nobody waits for the next try.
+        viewModelScope.launch {
+            Tailnet.state.map { it.stands == Tailnet.Stands.On }.distinctUntilChanged().collect { there ->
+                if (there) saved.forEach { it.network(connectivity?.activeNetwork != null, conserving, true) }
             }
         }
         connectivity?.registerDefaultNetworkCallback(listener)
@@ -321,6 +333,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         }
         if (!value && settings.locked) locked = true
         if (value) refreshNetwork()
+        app.tailnet.front(this, value) { saved.any { it.phase == Phase.Online } }
         saved.forEach { it.foreground(value && !locked) }
         automatic()
     }
