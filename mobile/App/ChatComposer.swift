@@ -64,16 +64,17 @@ enum ChatFirstMessage {
 }
 
 /// What the chat's own view puts on the plane above the field, by its claim:
-/// the connection first, then a card, last the step the agent is on. The
-/// field's own suggestions and its two ways to send stand between them.
-enum ChatPlaneLayer: Equatable { case net, card, step }
+/// the connection first, then a card, last the list of what the agent does
+/// and what works by itself. The field's own suggestions and its two ways to
+/// send stand between them.
+enum ChatPlaneLayer: Equatable { case net, card, work }
 
 /// The field at the foot of a chat, in one glass shape: "+" for files and
 /// the two shortcuts, the words (one line that grows to five), who answers
 /// and how, and send, or Stop while the agent works. Over it the one plane,
 /// for the highest of what claims it: the connection, the "/" and "@"
 /// suggestions, a card, the two ways to send what is typed while the agent
-/// works, the step it is on; nothing while it is idle.
+/// works, its list and what works by itself; nothing where there is none.
 struct ChatComposer<Over: View>: View {
     let host: Computer
     let terminal: Terminal
@@ -124,7 +125,7 @@ struct ChatComposer<Over: View>: View {
         self.plane = plane()
     }
 
-    private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
+    private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.phase) }
     private var empty: Bool { ChatAsk.words(text) == nil && attached.isEmpty && feed.extras.empty }
 
     /// The agent of the chat, as its marks go by: claude, codex, agy.
@@ -181,7 +182,7 @@ struct ChatComposer<Over: View>: View {
         if layer == .card { return .chat(.card) }
         // A waiting message that is changed only goes back to its place.
         if working && !empty && feed.editing == nil { return .ways }
-        if layer == .step { return .chat(.step) }
+        if layer == .work { return .chat(.work) }
         return nil
     }
 

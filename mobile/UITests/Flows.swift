@@ -6902,12 +6902,12 @@ final class Flows: XCTestCase {
         }
         try start()
         openTab("Retry tests")
-        // It answered, and its two helpers work on: one line over the field.
+        // It answered, and its two helpers work on: that alone stands over the field.
         let field = element("chat-field")
-        let line = element("chat-step")
+        let line = element("chat-by-itself")
         XCTAssertTrue(line.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(said("2 sub-agents working").exists, app.debugDescription)
-        XCTAssertLessThanOrEqual(line.frame.maxY, field.frame.minY, "The line stands over the field")
+        XCTAssertTrue(line.label.hasPrefix("2 sub-agents"), app.debugDescription)
+        XCTAssertLessThanOrEqual(line.frame.maxY, field.frame.minY, "It stands over the field")
         capture("Helpers at work", fold: false)
         // How full it is, and not what fills it.
         panel("Context")
@@ -9887,7 +9887,7 @@ final class Flows: XCTestCase {
     private func measureChat(_ what: String) {
         let top = element("workspace-tabs").exists ? element("workspace-tabs").frame.maxY : app.windows.firstMatch.frame.minY
         var bottom = element("chat-field").frame.minY - 8
-        for id in ["chat-step", "ask-allow", "ask-answer"] {
+        for id in ["chat-todos", "chat-by-itself", "ask-allow", "ask-answer"] {
             let over = element(id)
             if over.exists, over.frame.minY > top { bottom = min(bottom, over.frame.minY) }
         }
@@ -11344,13 +11344,14 @@ final class Flows: XCTestCase {
         sleep(3)
         capture("Chat at work", fold: false)
         measureChat("keyboard down, at work")
-        // The step line over the field opens About at what runs by itself.
-        let step = element("chat-step")
-        if step.waitForExistence(timeout: 4) {
-            step.tap()
+        // Over the field stands what runs by itself, which a press opens.
+        let works = element("chat-by-itself")
+        if works.waitForExistence(timeout: 4) {
+            works.tap()
             sleep(2)
-            capture("Running by itself", fold: false)
-            back()
+            capture("Working now", fold: false)
+            putAway()
+            sleep(1)
         }
         sessionMenu().tap()
         sleep(1)

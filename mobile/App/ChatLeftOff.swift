@@ -179,7 +179,7 @@ extension ChatLeftOff.Place {
         }
         return rows[from...].firstIndex {
             switch $0 {
-            case .foot: false
+            case .foot, .now: false
             case .user(let said): !said.own
             default: true
             }

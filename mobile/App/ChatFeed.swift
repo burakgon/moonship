@@ -10,6 +10,12 @@ final class ChatFeed {
     /// The messages a note over them says who sent (0.29).
     private(set) var named: Set<String> = []
     private(set) var state: ChatState?
+    /// What stands over the field: the list of what the agent does, and what works by itself.
+    private(set) var todos: ChatTodoList?
+    private(set) var byItself = ChatByItself()
+    /// How the chat stands, and since when its turn runs: told on only as that changes.
+    private(set) var phase = ""
+    private(set) var workingSince: Double?
     private(set) var hello: ChatHello?
     private(set) var ready = false
     private(set) var more = true
@@ -435,6 +441,8 @@ final class ChatFeed {
         if going != nil || session.state?["going"]?.string != nil { changed = .now }
         if let queue = state?.queue, !queue.isEmpty, queue != session.state?.queue { queueMoved = .now }
         state = session.state
+        let phase = state?.phase ?? ""
+        if phase != self.phase { self.phase = phase }
         // One that went, or that is changed in the field, is closed when it is there again.
         if !openWaiting.isEmpty { openWaiting.formIntersection(queued.map(\.id) + outbox.map(\.key)) }
         stand.heard(items, renewed: session.hello?.epoch != hello?.epoch)
@@ -467,7 +475,18 @@ final class ChatFeed {
             // With the messages alone it had no line to go to before.
             if shows == .messages { sought = turn }
         }
+        stands()
         complete()
+    }
+
+    /// What is shown apart from the conversation, each told on only where it is another.
+    private func stands() {
+        let since = items.last { $0.kind == "turn" && $0["end"] == nil }?["began"]?.number
+        if since != workingSince { workingSince = since }
+        let todos = ChatTodoList(items, state)
+        if todos != self.todos { self.todos = todos }
+        let byItself = ChatByItself(running, of: self)
+        if byItself != self.byItself { self.byItself = byItself }
     }
 
     // MARK: Where the person left off
@@ -655,8 +674,11 @@ final class ChatFeed {
         case between
         /// Where the person left off, over the row at this place.
         case new(at: Double)
-        /// The end, while it compacts.
-        case compacting
+        /// The list of what the agent did, at its place in a turn that is over: while it runs
+        /// that stands over the field.
+        case plan(ChatItem)
+        /// The end, while something goes on: what the agent does now, and since when.
+        case now(ChatGoing)
 
         /// The turn it is of.
         var turn: String? {
@@ -664,9 +686,9 @@ final class ChatFeed {
             case .turn(let item, _, _, _, _), .foot(let item, _, _), .rest(let item, _, _): item.id
             case .steps(_, let folded, let shown, _): (shown.first ?? folded.first)?.turn
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
-                .compacted(let item):
+                .compacted(let item), .plan(let item):
                 item.turn
-            case .between, .new, .compacting: nil
+            case .between, .new, .now: nil
             }
         }
 
@@ -680,12 +702,13 @@ final class ChatFeed {
         var at: Double {
             switch self {
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
-                .compacted(let item), .turn(let item, _, _, _, _), .foot(let item, _, _), .rest(let item, _, _):
+                .compacted(let item), .plan(let item), .turn(let item, _, _, _, _), .foot(let item, _, _),
+                .rest(let item, _, _):
                 item.at
             case .steps(_, let folded, let shown, _): min(folded.first?.at ?? .infinity, shown.first?.at ?? .infinity)
             case .between: -.infinity
             case .new(let at): at
-            case .compacting: .infinity
+            case .now: .infinity
             }
         }
 
@@ -701,10 +724,10 @@ final class ChatFeed {
             case .rest(let item, _, _): "rest-" + item.id
             case .steps(let id, _, _, _): Self.run + id
             case .foot(let item, _, _): "foot-" + item.id
-            case .compacted(let item): item.id
+            case .compacted(let item), .plan(let item): item.id
             case .between: Self.gap
             case .new: "new"
-            case .compacting: "compacting"
+            case .now: "now"
             }
         }
     }
@@ -835,9 +858,11 @@ final class ChatFeed {
         for item in all {
             if let step = item["in"]?.string { inside[step, default: []].append(item) } else { items.append(item) }
         }
-        // Until a thought has words the line over the field alone says that it thinks.
-        if let now = state?.now?.item, let at = items.lastIndex(where: { $0.id == now }), items[at].kind == "thought",
-            items[at].open, items[at].text.allSatisfy(\.isWhitespace)
+        // What is thought now is the line that says what the agent does. Until it has words that
+        // stands alone, and while the agent is at something else nothing says that it thinks,
+        // but where the person opened it.
+        if let now = state?.now, let at = items.lastIndex(where: { $0.kind == "thought" && $0.open }),
+            items[at].blank || items[at].id != now.item && !opened.contains(items[at].id)
         {
             items.remove(at: at)
         }
@@ -908,9 +933,10 @@ final class ChatFeed {
             // goes on: it stands under the last words.
             let seen =
                 switch item.kind {
-                case "user", "plan": false
-                case "text": item.text.contains { !$0.isWhitespace }
-                case "thought": shows == .everything || shows == .hide && item.open
+                case "user": false
+                case "plan": shows != .messages && turn["end"] != nil && !item.planned.isEmpty
+                case "text": !item.blank
+                case "thought": shows == .everything || shows == .hide && (item.open || opened.contains(item.id))
                 case "step": item.state != "doing" && (shows != .messages || asked(item))
                 case "note", "ask": true
                 default: item["title"]?.string != nil
@@ -941,6 +967,8 @@ final class ChatFeed {
             if came || words != nil { rows.append(.foot(turn, words: words)) }
         }
         var steps = [ChatItem]()
+        // While it asks, a turn waits for the person, and says so.
+        let asks = state?.phase == "asking" && shows != .messages
         // A step whose approval is still open isn't drawn as running: the card is it.
         let asking = Set(items.filter { $0.kind == "ask" && $0.state == "open" }.compactMap { $0["step"]?.string })
         func flushSteps(open: Bool) {
@@ -995,8 +1023,12 @@ final class ChatFeed {
             let finished = turn?["end"]?.string != nil
             let folded = finished && !stands(turn?.id ?? "")
             // A thought that ended went well: it is hidden with what worked, and the steps before it
-            // and after it are one run.
-            let hidden = shows == .hide && item.kind == "thought" && !item.open && turn != nil && !folded
+            // and after it are one run. One that the person opened is read, and stays.
+            let hidden =
+                shows == .hide && item.kind == "thought" && !item.open && turn != nil && !folded
+                && !opened.contains(item.id)
+            // The list of a turn that runs stands over the field, and parts nothing here.
+            if item.kind == "plan" && !finished { continue }
             if item.kind != "step" && !hidden { flushSteps(open: false) }
             switch item.kind {
             case "user": rows.append(.user(item))
@@ -1015,7 +1047,7 @@ final class ChatFeed {
                         .turn(
                             item, open: open, pictures: open || shows == .messages ? [] : pictures[item.id] ?? [],
                             steps: left[item.id] ?? (began ? counted[item.id] ?? 0 : 0),
-                            folds: (item["end"] == nil ? builds : folds).contains(item.id)))
+                            folds: item["end"] == nil ? asks || builds.contains(item.id) : folds.contains(item.id)))
                 }
                 // Of one that stands open what is missing has a place of its own (`between`).
                 if let rest = rests[item.id], rest == .failed || !open {
@@ -1041,7 +1073,9 @@ final class ChatFeed {
             case "text": rows.append(.text(item))
             case "thought":
                 // While a turn runs, a finished thought under five seconds is no line of its own.
-                if shows != .messages, !hidden, !(quick(item) && turn != nil && !finished) {
+                if shows != .messages, !hidden,
+                    !(quick(item) && turn != nil && !finished) || opened.contains(item.id)
+                {
                     rows.append(.thought(item))
                 }
             case "step" where item["by"]?.string == "you" && item.turn == nil:
@@ -1057,7 +1091,7 @@ final class ChatFeed {
                 flushSteps(open: false)
             case "step":
                 if !(item.state == "doing" && asking.contains(item.id)) { steps.append(item) }
-            case "plan": break
+            case "plan": if shows != .messages, !item.planned.isEmpty { rows.append(.plan(item)) }
             case "note":
                 rows.append(compacts(item) ? .compacted(item) : .note(item))
             case "ask": rows.append(.ask(item))
@@ -1076,7 +1110,7 @@ final class ChatFeed {
             }
         }
         flushSteps(open: state?.phase == "working")
-        if state?.phase == "compacting" { rows.append(.compacting) }
+        if let going = ChatGoing(state, of: all, after: rows) { rows.append(.now(going)) }
         for at in rows.indices.reversed() {
             guard case .foot(let turn, let words, _) = rows[at] else { continue }
             rows[at] = .foot(turn, words: words, newest: true)
@@ -1149,12 +1183,6 @@ final class ChatFeed {
         item.kind == "thought" && !item.open && (item["ms"]?.int ?? 0) < 5000
     }
 
-    /// The plan of the running turn, over the composer.
-    var plan: ChatItem? {
-        let running = Set(items.filter { $0.kind == "turn" && $0["end"] == nil }.map(\.id))
-        return items.last { $0.kind == "plan" && running.contains($0.turn ?? "") }
-    }
-
     /// Waiting messages, in the order they will go.
     var queued: [ChatItem] {
         if over { return [] }
@@ -1166,7 +1194,7 @@ final class ChatFeed {
 
     /// Nothing more is said here: a followed conversation ended, or its
     /// program did.
-    var over: Bool { gone || state?.phase == "ended" }
+    var over: Bool { gone || phase == "ended" }
 
     /// What the person wrote that waited, or was not taken, when the
     /// conversation ended: readable as not sent, never lost with it.

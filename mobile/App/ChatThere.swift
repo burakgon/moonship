@@ -14,16 +14,6 @@ extension ChatFeed {
     /// that shows the chat.
     var going: String? { state?["going"]?.string }
 
-    /// Said over the field while it goes on.
-    var goingWords: LocalizedStringKey? {
-        switch going {
-        case "back": "Going back…"
-        case "undo": "Undoing…"
-        case "new": "Beginning a new conversation…"
-        default: nil
-        }
-    }
-
     /// The same, or it was a moment ago: only then does the computer name
     /// the conversation the Terminal shows.
     var changesThere: Bool { going != nil || changed.map { ContinuousClock.now - $0 < .seconds(3) } == true }

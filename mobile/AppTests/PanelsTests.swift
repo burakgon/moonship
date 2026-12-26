@@ -217,7 +217,7 @@ import Testing
             ])
         defer { talk.end() }
         #expect(talk.feed.helpers.map(\.id) == ["a", "b"] && talk.feed.state?.phase == "quiet")
-        try await talk.until { talk.shows("chat-step") && talk.reads(words("\(2) sub-agents working")) }
+        try await talk.until { talk.shows("chat-by-itself") && talk.reads(words("\(2) sub-agents")) }
         talk.answers["look"] = #""agents":[]"#
         try await talk.show(ChatAgentsPage(host: talk.host, terminal: talk.terminal, feed: talk.feed))
         try await talk.until { talk.reads("Survey the retry tests") && talk.reads(words("Working now")) }
@@ -236,18 +236,56 @@ import Testing
         try await talk.until { talk.feed.running.isEmpty }
     }
 
-    /// The field says it, and no more once the last of them ended.
+    /// The row over the field says it while the agent works, too, and a press opens those
+    /// alone, over half of the chat; both are gone once the last of them ended.
     @Test func theFieldSaysHowManyWorkOnUntilTheLastEnded() async throws {
-        let talk = try await chat(codex, can: ["agents"], items: [helper("a", "Survey the retry tests")])
+        let server: [String: Any] = [
+            "id": "s", "kind": "step", "verb": "run", "title": "Running", "what": "npm start", "background": true,
+            "state": "doing",
+        ]
+        let talk = try await chat(codex, can: ["agents"], items: [helper("a", "Survey the retry tests"), server])
         defer { talk.end() }
-        try await talk.until { talk.reads(words("1 sub-agent working")) }
-        // While the agent works itself, the line is the turn's.
+        try await talk.until { talk.label("chat-by-itself") == words("1 sub-agent") + ", " + words("1 command") }
         talk.working = true
         talk.plan([:])
-        try await talk.until { talk.reads(words("Working")) && !talk.reads(words("1 sub-agent working")) }
-        talk.working = false
-        talk.begin(with: [helper("a", "Survey the retry tests", ["state": "done"])])
-        try await talk.until { !talk.shows("chat-step") }
+        try await talk.press("chat-by-itself")
+        try await talk.until { talk.sheet != nil && talk.reads(words("Working Now")) }
+        #expect(talk.shows("chat-running-a") && talk.shows("chat-running-s") && !talk.shows("chat-stop-all"))
+        // A command alone goes by its own name.
+        talk.begin(with: [helper("a", "Survey the retry tests", ["state": "done"]), server])
+        try await talk.until { talk.feed.byItself.name == "npm start" && !talk.shows("chat-running-a") }
+        #expect(talk.shows("chat-running-s"))
+        talk.begin(with: [
+            helper("a", "Survey the retry tests", ["state": "done"]), server.merging(["state": "stopped"]) { $1 },
+        ])
+        try await talk.until { talk.sheet == nil && talk.shows("chat-field") && !talk.shows("chat-by-itself") }
+    }
+
+    /// The list of what the agent does opens in its place over its row, which stays where it
+    /// is, and is remembered so.
+    @Test func theListOverTheFieldOpensInItsPlace() async throws {
+        ChatTodosOpen.shared.on = false
+        defer { ChatTodosOpen.shared.on = false }
+        let steps = (1...9).map { ["text": "Step \($0)", "state": $0 < 7 ? "done" : $0 == 7 ? "doing" : "next"] }
+        let talk = try await chat(
+            codex, can: [],
+            items: [
+                ["id": "t", "kind": "turn", "began": Date.now.timeIntervalSince1970 * 1000 - 5_000],
+                ["id": "p", "kind": "plan", "turn": "t", "steps": steps],
+            ])
+        defer { talk.end() }
+        talk.working = true
+        talk.plan(["todos": ["item": "p", "done": 6, "of": 9, "at": 6, "text": "Step 7"]])
+        try await talk.until { talk.label("chat-todos")?.hasSuffix("Step 7") == true }
+        let row = try #require(talk.frame("chat-todos"))
+        #expect(!talk.reads("Step 6"))
+        try await talk.press("chat-todos")
+        try await talk.until { talk.reads("Step 6") }
+        try await Task.sleep(for: .milliseconds(400))
+        let stands = try #require(talk.frame("chat-todos"))
+        #expect(abs(stands.maxY - row.maxY) < 1 && ChatTodosOpen.shared.on)
+        try await talk.press("chat-todos")
+        try await talk.until { !talk.reads("Step 6") }
     }
 
     // MARK: Their types

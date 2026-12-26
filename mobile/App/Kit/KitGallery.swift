@@ -241,16 +241,8 @@
 
         private var steps: some View {
             VStack(spacing: 12) {
-                StepLine(
-                    step: Text(verbatim: "Fold the field’s row"), count: Text(verbatim: "2/3"),
-                    detail: Text(verbatim: "1 ajan · 1 kabuk · 4 dk 49 sn"), shortDetail: Text(verbatim: "4 dk 49 sn")
-                ) { said = "adımlar" }
-                StepLine(
-                    step: Text(verbatim: "Fold the field’s row"), count: Text(verbatim: "2/3"),
-                    detail: Text(verbatim: "1 ajan · 1 kabuk · 4 dk 49 sn"), shortDetail: Text(verbatim: "4 dk 49 sn")
-                )
-                .frame(width: 280)
-                StepLine(step: Text(verbatim: "Düşünüyor"))
+                StepLine(step: Text(verbatim: "Başlıyor"), detail: Text(verbatim: "12 sn"))
+                StepLine(step: Text(verbatim: "Başlıyor")).frame(width: 280)
             }
         }
 

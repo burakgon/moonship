@@ -1,69 +1,26 @@
 import SwiftUI
 
-/// What the agent has under way, folded to one line on the plane above the
-/// field: the step it is on and how far along ("2/3") first, then what runs
-/// beside it and for how long, shortened when the line is narrow. A press
-/// opens the steps.
+/// What is under way, in one line on the plane above a field, and for how
+/// long.
 struct StepLine: View {
     let step: Text
-    /// How far along the plan is, as "2/3".
-    var count: Text?
-    /// What runs beside it and for how long: "1 agent · 1 shell · 4 min 49 s".
+    /// For how long: "4 min 49 s".
     var detail: Text?
-    /// The same, when the line has no room for it: "4 min 49 s".
-    var shortDetail: Text?
-    /// Opens the steps; without it the line only tells.
-    var open: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
-    init(
-        step: Text, count: Text? = nil, detail: Text? = nil, shortDetail: Text? = nil,
-        open: (() -> Void)? = nil
-    ) {
-        self.step = step
-        self.count = count
-        self.detail = detail
-        self.shortDetail = shortDetail
-        self.open = open
-    }
-
     var body: some View {
-        if let open {
-            Button(action: open) { line }.buttonStyle(.plain)
-        } else {
-            line
-        }
-    }
-
-    private var line: some View {
         HStack(spacing: Measure.gap) {
             // The sign grows with the words, but leaves them their room.
             ProgressView().controlSize(.small).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 20 * min(scale, 1.4))
-            // The step has its room first; what runs beside it shortens.
             step.font(.subheadline.weight(.medium)).lineLimit(size.isAccessibilitySize ? 2 : 1)
                 .layoutPriority(1)
-            if let count {
-                count.font(.footnote).foregroundStyle(Ink.secondary).monospacedDigit().fixedSize()
-            }
             Spacer(minLength: 6)
-            if let detail {
-                ViewThatFits(in: .horizontal) {
-                    detail.fixedSize()
-                    if let shortDetail { shortDetail.fixedSize() }
-                    Color.clear.frame(width: 0)
-                }
-                .font(.footnote).foregroundStyle(Ink.secondary).monospacedDigit()
-            }
-            if open != nil {
-                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
+            if let detail { detail.font(.footnote).foregroundStyle(Ink.secondary).monospacedDigit().fixedSize() }
         }
         .padding(.horizontal, Measure.inset).frame(minHeight: Measure.line)
         .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
-        .contentShape(.rect(cornerRadius: Measure.corner))
         .accessibilityElement(children: .combine)
     }
 }

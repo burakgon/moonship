@@ -31,17 +31,17 @@ struct ChatView: View {
 
     private var asked: ChatItem? { feed.asked }
 
-    private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
+    private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.phase) }
 
     /// What claims the plane over the field, the highest first: the
     /// connection, then a card (a question no longer told stays in sight a
-    /// moment, 0.31), then the step the agent is on, or the sub-agents that
-    /// work on after its answer. Idle, nothing.
+    /// moment, 0.31), then the list of what the agent does and what works by
+    /// itself. What it does now is the conversation's last line.
     private var layer: ChatPlaneLayer? {
         if !host.online { return .net }
         if asked != nil || feed.lingering != nil { return .card }
         if ChatBlocked.block(host: host, terminal: terminal, feed: feed) != nil { return .card }
-        return working || feed.goingWords != nil || !feed.helpers.isEmpty || feed.state?.now != nil ? .step : nil
+        return ChatOverField.shows(feed) ? .work : nil
     }
 
     var body: some View {
@@ -180,7 +180,7 @@ struct ChatView: View {
     /// The plane over the field. In the largest type a card may be taller
     /// than the chat: it scrolls then, with the field in sight under it.
     @ViewBuilder private var plane: some View {
-        if size.isAccessibilitySize {
+        if size.isAccessibilitySize, layer != .work {
             AtMost(height: max(160, height - 150)) {
                 ScrollView { claim }.scrollBounceBehavior(.basedOnSize)
             }
@@ -190,20 +190,15 @@ struct ChatView: View {
         }
     }
 
-    /// The chat's claim on the plane: the connection, a card, or the step.
+    /// The chat's claim on the plane: the connection, a card, or what goes on.
     @ViewBuilder private var claim: some View {
         switch layer {
         // The chat reads what it has, and what is written waits on this phone.
         case .net?: ComputerLine(host: host, id: "chat-connect")
         case .card?: card
-        case .step?:
-            if let going = feed.goingWords {
-                StepLine(step: Text(going)).accessibilityIdentifier("chat-going")
-            } else {
-                ChatStepLine(feed: feed, working: working) {
-                    feed.sheet = !feed.running.isEmpty ? .running : feed.plan != nil ? .panel(.todos) : .about
-                }
-            }
+        // A keyboard of keys takes no room of the list's.
+        case .work?:
+            ChatOverField(feed: feed, working: working, typing: composing && below > 120) { composing = false }
         case nil: EmptyView()
         }
     }
@@ -277,9 +272,12 @@ struct ChatRowView: View {
             ChatBubble(item: item, terminal: terminal, feed: feed, repeatThis: repeats(item) ? { repeatAsTask(item) } : nil)
         case .turn(let item, _, _, _, true) where item["end"] == nil:
             // Where it will say for how long it worked, over what will fold then.
-            if let began = item["began"]?.number {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    ChatFold(words: ChatTime.working(began, at: feed.clock(context.date)), open: nil)
+            if feed.phase == "asking" {
+                ChatFold(words: String(localized: "Waiting for you"), open: nil, ink: Ink.waitingText)
+                    .accessibilityIdentifier("chat-waiting-for")
+            } else if let began = item["began"]?.number {
+                TimelineView(.seconds(of: began, feed)) { tick in
+                    ChatFold(words: ChatTime.working(began, at: feed.clock(tick.date)), open: nil)
                 }
                 .accessibilityIdentifier("chat-working-for")
             }
@@ -319,14 +317,17 @@ struct ChatRowView: View {
                     .multilineTextAlignment(.leading).frame(minHeight: Measure.target).contentShape(.rect)
                     .accessibilityIdentifier("chat-rest-again")
             } else {
-                goes(ChatTime.opening(steps)).accessibilityIdentifier("chat-rest")
+                ChatGoingLine(going: ChatGoing(ChatTime.opening(steps)), height: ChatType.row, feed: feed)
+                    .accessibilityIdentifier("chat-rest")
             }
         case .text(let item, _) where item["plan"]?.bool == true:
             ChatPlan(item: item, terminal: terminal, feed: feed)
         case .text(let item, _):
             ChatAnswerWords(item: item, feed: feed)
         case .thought(let item):
-            ChatThought(item: item, open: feed.opened.contains(item.id)) { toggle(item.id) }
+            ChatThought(item: item, open: feed.opened.contains(item.id), feed: feed) { toggle(item.id) }
+        case .plan(let item):
+            ChatPlanned(item: item, open: feed.opened.contains(item.id)) { toggle(item.id) }
         case .steps(let id, let folded, let shown, let open):
             VStack(alignment: .leading, spacing: 0) {
                 if !folded.isEmpty {
@@ -371,21 +372,11 @@ struct ChatRowView: View {
             ChatOlder(comes: feed.paging).accessibilityIdentifier("chat-between")
         case .new:
             ChatNewLine()
-        case .compacting:
-            goes(String(localized: "Compacting the conversation"))
+        case .now(let going):
+            ChatGoingLine(going: going, feed: feed).accessibilityIdentifier("chat-now")
         case .foot(let turn, let words, let newest):
             ChatAnswerFoot(host: host, terminal: terminal, feed: feed, turn: turn, words: words, newest: newest)
         }
-    }
-
-    /// What the chat waits for, in a line of its own.
-    private func goes(_ words: String) -> some View {
-        HStack(spacing: ChatType.gap) {
-            ProgressView().controlSize(.small).frame(width: mark)
-            Text(verbatim: words).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
-        }
-        .frame(minHeight: ChatType.row)
-        .accessibilityElement(children: .combine)
     }
 
     /// A line of work: a step, or what a sub-agent thought and said in one.
@@ -394,7 +385,7 @@ struct ChatRowView: View {
         case "text":
             ChatMarkdownView(blocks: ChatMarkdown.blocks(item.text, open: item.open)).padding(.vertical, 6)
         case "thought":
-            ChatThought(item: item, open: feed.opened.contains(item.id)) { toggle(item.id) }
+            ChatThought(item: item, open: feed.opened.contains(item.id), feed: feed) { toggle(item.id) }
         default:
             ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal, feed: feed) {
                 toggle(item.id)
@@ -523,7 +514,10 @@ extension ChatFeed.Row {
     /// and a person's words begin a turn.
     var room: EdgeInsets {
         switch self {
-        case .turn, .rest, .thought, .steps, .ask, .between, .compacting: EdgeInsets()
+        // The line of what goes on is as high as what stands under an answer, which takes its place.
+        case .now, .foot: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
+        case .thought(let item) where item.open: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
+        case .turn, .rest, .thought, .plan, .steps, .ask, .between: EdgeInsets()
         // Why the agent went on by itself, where a message of the person's would stand:
         // close over the turn it is about.
         case .note(let item) where item["of"]?.string == "why": EdgeInsets(top: 18, leading: 0, bottom: 0, trailing: 0)
@@ -531,7 +525,6 @@ extension ChatFeed.Row {
         case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
         case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
         case .new: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
-        case .foot: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
         }
     }
 }
@@ -1226,30 +1219,75 @@ struct ChatDiff: View {
     }
 }
 
-/// A thought: a line with the brain, opening to its words.
+/// A thought: a line that opens to its words, by a press alone. While it goes on it is the
+/// line of what the agent does now; then one with the brain.
 struct ChatThought: View {
     let item: ChatItem
     let open: Bool
+    let feed: ChatFeed
     let toggle: () -> Void
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: toggle) {
-                HStack(spacing: ChatType.gap) {
-                    Image(systemName: "brain").chatFont(size: 14).frame(width: mark)
-                    Text(item.open ? "Thinking" : "Thought").chatFont(size: ChatType.line, weight: .medium)
-                    Spacer(minLength: 6)
-                    if let time = item["ms"]?.int.flatMap(ChatTime.duration) {
-                        Text(verbatim: time).chatFont(size: ChatType.small, digits: true)
+                if item.open {
+                    ChatGoingLine(
+                        going: ChatGoing(thought: item, feed.state), open: item.blank ? nil : open, feed: feed)
+                } else {
+                    HStack(spacing: ChatType.gap) {
+                        Image(systemName: "brain").chatFont(size: 14).frame(width: mark)
+                        Text("Thought").chatFont(size: ChatType.line, weight: .medium)
+                        Spacer(minLength: 6)
+                        if let time = item["ms"]?.int.flatMap(ChatTime.duration) {
+                            Text(verbatim: time).chatFont(size: ChatType.small, digits: true)
+                        }
                     }
+                    .foregroundStyle(Ink.secondary).frame(minHeight: ChatType.row).contentShape(.rect)
                 }
-                .foregroundStyle(Ink.secondary).frame(minHeight: ChatType.row).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if open || item.open {
+            .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
+            .accessibilityIdentifier("chat-thought-" + item.id)
+            if open, !item.blank {
                 Text(verbatim: item.text).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
                     .textSelection(.enabled).padding(.leading, mark + ChatType.gap).padding(.bottom, ChatType.gap)
+            }
+        }
+    }
+}
+
+/// The list of what the agent did, in a turn that is over: how much of it is done, opening to
+/// its steps in its place.
+private struct ChatPlanned: View {
+    let item: ChatItem
+    let open: Bool
+    let toggle: () -> Void
+    @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
+
+    var body: some View {
+        let steps = item.planned
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: toggle) {
+                HStack(spacing: ChatType.gap) {
+                    Image(systemName: "checklist").chatFont(size: 14).frame(width: mark)
+                    Text("To-dos").chatFont(size: ChatType.line, weight: .medium)
+                    Text(verbatim: "\(steps.count { $0.state == .done })/\(steps.count)")
+                        .chatFont(size: ChatType.small, digits: true)
+                    Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
+                        .rotationEffect(.degrees(open ? 90 : 0)).accessibilityHidden(true)
+                }
+                .foregroundStyle(Ink.secondary).frame(minHeight: ChatType.row).contentShape(.rect)
+                .accessibilityElement(children: .combine)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
+            .accessibilityIdentifier("chat-planned-" + item.id)
+            if open {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(steps.enumerated()), id: \.offset) { ChatTodoRow(step: $1, works: false) }
+                }
+                .padding(.leading, mark + ChatType.gap).padding(.bottom, ChatType.gap)
             }
         }
     }

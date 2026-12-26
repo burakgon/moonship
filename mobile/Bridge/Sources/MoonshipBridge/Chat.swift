@@ -194,6 +194,10 @@ public struct ChatState: Sendable, Equatable {
     /// What the agent does now (0.48); none where nothing goes on, where a card says what
     /// is asked, or from an older program.
     public var now: ChatNow? { ChatNow(fields["now"]) }
+    /// Since when the conversation is compacted, by its computer's clock, while it is (0.49).
+    public var compacting: Double? { fields["compacting"]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+    /// The list of what the agent does, while one stands over the field (0.49).
+    public var todos: ChatTodos? { ChatTodos(fields["todos"]) }
 }
 
 /// What the agent does now, as one line says it (0.48).
@@ -206,13 +210,37 @@ public struct ChatNow: Sendable, Equatable {
     public let item: String?
     /// How many sub-agents it waits for; 0 where it speaks of something else.
     public let agents: Int
+    /// When it is tried again, by the same clock (0.49): it counts down to that.
+    public let until: Double?
 
     init?(_ value: ChatValue?) {
         guard let text = value?["text"]?.string, !text.isEmpty else { return nil }
+        func time(_ key: String) -> Double? { value?[key]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
         self.text = text
-        since = value?["since"]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        (since, until) = (time("since"), time("until"))
         item = value?["item"]?.string
         agents = max(0, value?["agents"]?.int ?? 0)
+    }
+}
+
+/// Which list of what the agent does stands now, as its program decides for all that show the
+/// chat (0.49): it stays past its turn until the next one, and longer while something of it is
+/// left.
+public struct ChatTodos: Sendable, Equatable {
+    /// The `plan` item that has its steps.
+    public let item: String
+    public let done, of: Int
+    /// The place of the step it is at, and its words; none once all are done.
+    public let at: Int?
+    public let text: String?
+
+    init?(_ value: ChatValue?) {
+        guard let value, let item = value["item"]?.string, let of = value["of"]?.int, of > 0 else { return nil }
+        self.item = item
+        self.of = of
+        done = min(of, max(0, value["done"]?.int ?? 0))
+        at = value["at"]?.int.flatMap { (0..<of).contains($0) ? $0 : nil }
+        text = value["text"]?.string
     }
 }
 

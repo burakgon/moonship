@@ -199,14 +199,15 @@ import Testing
     }
 
     /// A turn at work says for how long over what will fold once it is over, and a
-    /// thought has its row once it has words: until then the line over the field says it.
+    /// thought has its row once it has words: until then the last line says it.
     @Test func aTurnAtWorkSaysForHowLongOverWhatWillFold() {
         let step: [String: Any] = ["id": "s", "kind": "step", "at": 3, "turn": "t", "verb": "run", "state": "doing"]
         let thought: [String: Any] = ["id": "h", "kind": "thought", "at": 4, "turn": "t", "text": "", "open": true]
         func shown(_ more: [[String: Any]], shows: ChatShows = .everything, now: String? = nil) -> [String] {
             let turn: [String: Any] = ["id": "t", "kind": "turn", "at": 1, "began": 1000]
             let words: [String: Any] = ["id": "x", "kind": "text", "at": 2, "turn": "t", "text": "I look."]
-            let state = ChatState(json: ["phase": "working", "now": ["text": "Thinking", "item": now ?? ""]])
+            let state = ChatState(
+                json: ["phase": "working"].merging(now.map { ["now": ["text": "Thinking", "item": $0]] } ?? [:]) { $1 })
             return ChatFeed.rows(([turn, words] + more).map(item), state: state, opened: [], shows: shows).map { row in
                 if case .turn(_, _, _, _, let says) = row { says ? "working" : "" } else { row.id }
             }
@@ -214,9 +215,70 @@ import Testing
         #expect(shown([]) == ["", "x"] && shown([step]) == ["working", "x", "steps-s"])
         #expect(shown([step], shows: .hide) == ["working", "x", "steps-s"])
         #expect(shown([step], shows: .messages) == ["", "x"])
-        #expect(shown([thought], now: "h") == ["", "x"] && shown([thought], now: "s") == ["", "x", "h"])
+        #expect(shown([thought], now: "h") == ["", "x", "now"] && shown([thought]) == ["", "x", "h"])
         #expect(shown([thought.merging(["text": "Hm."]) { $1 }], now: "h") == ["", "x", "h"])
+        #expect(shown([thought.merging(["text": "Hm."]) { $1 }], now: "s") == ["", "x", "now"])
         #expect(shown([thought.merging(["text": "Hm.", "open": false, "ms": 6000]) { $1 }]) == ["working", "x", "h"])
+    }
+
+    /// The conversation ends with what the agent does now, once: not where the step it
+    /// speaks of, or one that a sub-agent does in that, is the last, nor what stands over
+    /// the field.
+    @Test func aConversationEndsWithWhatGoesOnOnce() {
+        func last(_ state: [String: Any], _ items: [[String: Any]] = [], _ shows: ChatShows = .hide) -> ChatGoing? {
+            let turn: [String: Any] = ["id": "t", "kind": "turn", "at": 1, "began": 1000]
+            let all = [turn] + items.map { ["turn": "t", "at": 2].merging($0) { $1 } }
+            let rows = ChatFeed.rows(all.map(item), state: ChatState(json: state), opened: [], shows: shows)
+            guard case .now(let going)? = rows.last else { return nil }
+            return going
+        }
+        func now(_ more: [String: Any]) -> [String: Any] {
+            ["phase": "working", "now": ["text": "Mending the list", "since": 9000].merging(more) { $1 }]
+        }
+        let step: [String: Any] = ["id": "s", "kind": "step", "verb": "agent", "state": "doing"]
+        let inner: [String: Any] = ["id": "i", "kind": "step", "verb": "read", "state": "doing", "in": "s"]
+        #expect(last(now([:])) == ChatGoing("Mending the list", since: 9000))
+        #expect(last(now(["until": 24_500]))?.until == 24_500)
+        #expect(last(now(["item": "s"]), [step]) == nil && last(now(["item": "s"]), [step, inner]) == nil)
+        #expect(last(now(["item": "s"]), [step], .messages) != nil && last(now([:]), [step]) != nil)
+        // For its sub-agents it waits over the field, where they are known.
+        #expect(last(now(["agents": 1]), [step]) == nil && last(now(["agents": 1])) != nil)
+        // An older program tells neither what it does now nor since when it compacts.
+        #expect(last(["phase": "working"]) == nil && last(["phase": "compacting"])?.since == nil)
+        #expect(last(["phase": "compacting", "compacting": 5000])?.since == 5000)
+        #expect(last(["phase": "quiet", "going": "undo"])?.words == String(localized: "Undoing…"))
+        // Until it is tried again it counts down, then for how long it goes on.
+        func says(_ at: Double) -> String? {
+            ChatClock.words(since: 9000, until: 24_500, at: Date(timeIntervalSince1970: at))
+        }
+        let left = ChatTime.duration(12_000) ?? ""
+        #expect(says(13) == String(localized: "chat.until %@", defaultValue: "in \(left)"))
+        #expect(says(25) == ChatTime.duration(16_000))
+    }
+
+    /// The list over the field is the one its program names; one of before names none, and
+    /// has that of the turn that runs.
+    @Test func theListThatStandsIsTheOneTheProgramNames() {
+        func list(_ todos: [String: Any]?, ended: Bool = false) -> ChatTodoList? {
+            let steps = [
+                ["text": "Look", "does": "Looking", "state": "done"], ["text": "Mend", "does": "Mending", "state": "doing"],
+                ["text": "Test", "state": "next"],
+            ]
+            let end: [String: Any] = ended ? ["end": "done", "ms": 9000] : [:]
+            return ChatTodoList(
+                [
+                    item(["id": "t", "kind": "turn", "at": 1, "began": 0].merging(end) { $1 }),
+                    item(["id": "p", "kind": "plan", "at": 2, "turn": "t", "steps": steps]),
+                ], ChatState(json: ["phase": "working"].merging(todos.map { ["todos": $0] } ?? [:]) { $1 }))
+        }
+        let before = list(nil)
+        #expect(before?.done == 1 && before?.of == 3 && before?.at == 1 && before?.words == "Mending")
+        #expect(before?.steps.map(\.words) == ["Look", "Mending", "Test"] && before?.goesOn == true)
+        #expect(list(nil, ended: true) == nil)
+        let told = list(["item": "p", "done": 2, "of": 3, "at": 2, "text": "Test"], ended: true)
+        #expect(told?.words == "Test" && told?.goesOn == false)
+        // Its steps are not here: what is told of it stands, and nothing opens.
+        #expect(list(["item": "away", "done": 1, "of": 1])?.steps.isEmpty == true)
     }
 
     /// What the agent does now is said in the phone's words, but for what the agent says
@@ -501,8 +563,9 @@ import Testing
         #expect(folds(ran, end: "done", shows: .messages) == nil)
         // Those that were asked for can be folded away again.
         #expect(folds(ran, shows: .messages, opened: ["t", "steps-t"]) == true)
-        // Its plan stands over the field, what goes on under its words, and what is blank nowhere.
+        // What goes on stands under its words, and what is blank nowhere; its list is one of its rows.
         #expect(folds(["kind": "plan"]) == false && folds(ran.merging(["state": "doing"]) { $1 }) == false)
+        #expect(folds(["kind": "plan", "steps": [["text": "Look", "state": "done"]]]) == true)
         #expect(folds(["kind": "text", "text": " \n"]) == false && folds(["kind": "text", "text": "First"]) == true)
         // Open or not, it is the same turn.
         #expect(folds(ran, opened: ["t"]) == true && folds(opened: ["t"]) == false)
@@ -657,12 +720,13 @@ import Testing
         done[5] = item([
             "id": "ask", "kind": "ask", "at": 6, "turn": "t", "of": "allow", "code": "x", "state": "answered",
         ])
-        #expect(shown(done, .everything).contains("quick"))
+        #expect(shown(done, .everything).contains("quick") && shown(done, .everything).contains("p"))
+        #expect(!shown(done, .hide).contains("p") && !shown(done, .messages).contains("p"))
     }
 
     /// Where what worked is hidden, a thought that ended is, while the turn
     /// goes on and once it is opened, and parts no steps. One that goes on is
-    /// in sight.
+    /// in sight, and so is one that the person opened.
     @Test func aThoughtThatEndedIsHiddenWithWhatWorked() {
         func shown(_ shows: ChatShows, ended: Bool, thinks: Bool = false, opened: Set<String> = []) -> [String] {
             let end: [String: Any] = ended ? ["ms": 9000, "end": "done"] : [:]
@@ -678,6 +742,7 @@ import Testing
         }
         #expect(shown(.hide, ended: true, opened: ["t"]) == ["turn-t", "steps-a", "x", "foot-t"])
         #expect(shown(.hide, ended: false) == ["turn-t", "steps-a", "x"])
+        #expect(shown(.hide, ended: false, opened: ["h"]) == ["turn-t", "steps-a", "h", "steps-b", "x"])
         #expect(shown(.hide, ended: false, thinks: true) == ["turn-t", "steps-a", "h", "steps-b", "x"])
         #expect(shown(.everything, ended: true) == ["turn-t", "steps-a", "h", "steps-b", "x", "foot-t"])
     }

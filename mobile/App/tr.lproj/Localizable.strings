@@ -662,6 +662,7 @@
 "Show Project" = "Projeyi Aç";
 "Fold" = "Katla";
 "Show" = "Göster";
+"1 agent" = "1 ajan";
 "%lld agents" = "%lld ajan";
 "Agents" = "Ajanlar";
 "Model" = "Model";
@@ -883,9 +884,6 @@
 "%@ out" = "%@ çıktı";
 "Conversation compacted · %@ → %@ tokens" = "Konuşma özetlendi · %1$@ → %2$@ token";
 "Conversation compacted" = "Konuşma özetlendi";
-"1 agent" = "1 ajan";
-"1 shell" = "1 kabuk";
-"%lld shells" = "%lld kabuk";
 "Stop All" = "Tümünü Durdur";
 "1 file changed" = "1 dosya değişti";
 "%lld files changed" = "%lld dosya değişti";
@@ -2173,8 +2171,6 @@
 "Sub-agents: the ones at work, and the types it may start" = "Alt ajanlar: çalışanlar ve başlatabileceği türler";
 "%@ cannot show Context in this chat." = "%@ bu sohbette Bağlam’ı gösteremiyor.";
 "%@ cannot show Sub-agents in this chat." = "%@ bu sohbette Alt Ajanlar’ı gösteremiyor.";
-"1 sub-agent working" = "1 alt ajan çalışıyor";
-"%lld sub-agents working" = "%lld alt ajan çalışıyor";
 "Working now" = "Şu an çalışanlar";
 "Sub-agent" = "Alt ajan";
 "Asks you" = "Size soruyor";
@@ -2523,3 +2519,12 @@
 "Its agents have it no more there, and what it was given there, as a key, is deleted." = "Oradaki ajanlar onu artık kullanamaz ve ona orada verilenler, anahtar gibi, silinir.";
 "No other computer has it." = "Başka hiçbir bilgisayarda yok.";
 "%@ needs a newer Moonship before it can give this to others." = "Bunu başkalarına verebilmesi için %@ bilgisayarındaki Moonship’in güncellenmesi gerekiyor.";
+/* 0.49: chat: the last line, the list over the field and what works by itself */
+"chat.until %@" = "%@ sonra";
+"All done" = "Hepsi bitti";
+"To-dos: %lld of %lld done" = "Yapılacaklar: %2$lld adımın %1$lld tanesi bitti";
+"Opens the list" = "Listeyi açar";
+"Folds the list" = "Listeyi kapatır";
+"1 sub-agent" = "1 alt ajan";
+"%lld sub-agents" = "%lld alt ajan";
+"Working Now" = "Şu An Çalışanlar";

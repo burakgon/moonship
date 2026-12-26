@@ -37,13 +37,13 @@ import Testing
         #expect(talk.feed.lastEditable == "i4" && talk.shows("chat-edit-from-here"))
         // Said into a turn, it began none.
         #expect(!talk.feed.editable(try #require(ChatItem(json: ["id": "x", "kind": "user", "turn": "i5", "state": "sent"]))))
-        // While it goes back, that is what stands over the field, and no
-        // message is one to go back to.
+        // While it goes back, that is the last line, and no message is one to
+        // go back to.
         talk.plan(["going": "back"])
-        try await talk.until { talk.shows("chat-going") }
+        try await talk.until { talk.shows("chat-now") }
         #expect(talk.feed.lastEditable == nil && !talk.shows("chat-edit-from-here"))
         talk.plan([:])
-        try await talk.until { !talk.shows("chat-going") && talk.shows("chat-edit-from-here") }
+        try await talk.until { !talk.shows("chat-now") && talk.shows("chat-edit-from-here") }
         // Nor while it asks, or where its program cannot.
         talk.can = ["queue", "draft"]
         talk.plan([:])
