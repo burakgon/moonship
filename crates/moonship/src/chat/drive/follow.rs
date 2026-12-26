@@ -275,6 +275,8 @@ impl Follow {
                 // What the old conversation said last is read before the new one.
                 self.grow();
                 self.reader.finish("done");
+                // Nothing is heard here of what it had in the background.
+                self.reader.outlived(f64::INFINITY);
                 self.tell();
                 self.came = Some(Instant::now());
             }
@@ -1518,6 +1520,24 @@ mod turns {
             _ => None,
         }).collect();
         assert_eq!(ends, [None, Some("done".to_owned())]);
+    }
+
+    /// As after /clear, or once another was opened there with /resume.
+    #[test]
+    fn a_sub_agent_is_at_work_no_more_once_the_terminal_has_another_conversation() {
+        let mut follow = follower(&Arc::new(Mutex::new(Core::Tells("idle"))), Instant::now());
+        follow.told.session = "the-one-before".into();
+        for line in [
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.000Z","message":{"role":"user","content":"Go"}}"#,
+            r#"{"type":"assistant","uuid":"a1","timestamp":"2026-12-16T23:13:12.000Z","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"Look"}}],"stop_reason":"tool_use"}}"#,
+            r#"{"type":"user","uuid":"r1","timestamp":"2026-12-16T23:13:13.000Z","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"Launched."}]},"toolUseResult":{"isAsync":true,"agentId":"a1"}}"#,
+        ] {
+            follow.reader.line(line.as_bytes());
+        }
+        follow.heard(Told { session: "the-next-one".into(), ..told("idle") });
+        let step = |event: Event| if let Event::Set(item) = event { item.str("state").filter(|_| item.str("id") == Some("t1")).map(str::to_owned) } else { None };
+        assert_eq!(follow.events().into_iter().filter_map(step).next_back().as_deref(), Some("stopped"));
+        assert!(follow.reader.subagents().is_empty());
     }
 
     /// As one that was cut, or whose answer a hook held back: its Status is

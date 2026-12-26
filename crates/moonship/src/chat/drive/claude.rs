@@ -184,7 +184,8 @@ pub struct Claude {
     /// Steps that go on in the background, by their tool's id.
     behind: HashMap<String, Behind>,
     /// Background steps that ended, until Claude's notice of them: it may
-    /// say more of how.
+    /// say more of how. A sub-agent that waits for its own work stays, with
+    /// that as its `why`, until it ends once more.
     ended: HashMap<String, J>,
     /// Work Claude said ended before its step's result came.
     early: HashMap<String, Early>,
@@ -745,6 +746,9 @@ impl Claude {
                 if let (Some(how), Some(tool)) = (ended_as(frame.str("status")), tool) {
                     let said = frame.str("summary").map(|said| if frame.flag("summary_is_report") { Said::Report(said) } else { Said::Summary(said) });
                     self.finish(&tool, how, frame.str("output_file").filter(|f| !f.is_empty()), said);
+                    if frame.str("summary").is_some_and(tools::waits) {
+                        return;
+                    }
                     self.ended.remove(&tool);
                 }
                 self.tasks.remove(task);
@@ -871,9 +875,14 @@ impl Claude {
                 (item, behind.name, output.map(str::to_owned).or(behind.output), None)
             }
             None => match self.ended.remove(tool) {
-                Some(item) => {
+                Some(mut item) => {
                     let name = if item.str("verb") == Some("agent") { "Agent" } else { "Bash" }.to_owned();
                     let before = item.text();
+                    // It had waited for its own work, and that is over.
+                    if item.remove("why").is_some() {
+                        item.set("state", how);
+                        item.set("ms", item.num("began").map_or(0., |began| (js::now_ms() - began).max(0.)));
+                    }
                     (item, name, output.map(str::to_owned), Some(before))
                 }
                 None => {
@@ -996,7 +1005,12 @@ impl Claude {
             item.set("ms", behind.began.elapsed().as_millis() as f64);
             self.events.push(Event::Set(item));
         }
-        self.ended.clear();
+        // And what a sub-agent waited for there.
+        for (_, mut item) in std::mem::take(&mut self.ended) {
+            if item.remove("why").is_some() {
+                self.events.push(Event::Set(item));
+            }
+        }
         self.early.clear();
         self.tasks.clear();
         self.said_inside.clear();
@@ -3019,6 +3033,39 @@ mod review_tests {
         assert_eq!(sent(r#"{"description":"Look"}"#), None);
         assert_eq!(sent(r#"{"description":"Look","isolation":"worktree"}"#).as_deref(), Some("?toolu_1"));
         assert_eq!(sent(r#"{"description":"Look","cwd":"/w-2"}"#).as_deref(), Some("/w-2"));
+    }
+
+    /// One that ends while its own work in the background goes on is told of
+    /// twice: as it waits, and with its last report.
+    #[test]
+    fn a_sub_agent_that_waited_for_its_own_work_ends_once_more_with_its_last_report() {
+        let notice = |status: &str, summary: &str| format!(r#"{{"type":"system","subtype":"task_notification","task_id":"a1","tool_use_id":"toolu_1","status":"{status}","output_file":"","summary":{summary}}}"#);
+        let waits = notice("completed", r#""Agent \"Look\" is waiting on its own background work""#);
+        let begun = || {
+            let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", "6d9b5079-d021-4612-86e5-6ea0cd1f1b32", None, None, None);
+            claude.frame(r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"Agent","input":{"description":"Look"}}]}}"#);
+            claude.frame(r#"{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"toolu_1","is_backgrounded":true}"#);
+            claude.frame(r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"Launched."}]},"tool_use_result":{"isAsync":true,"status":"async_launched","agentId":"a1"}}"#);
+            claude
+        };
+        let step = |claude: &mut Claude, frame: &str| {
+            claude.frame(frame);
+            let step = claude.events().into_iter().filter_map(|e| match e { Event::Set(item) if item.str("id") == Some("toolu_1") => Some(item), _ => None }).next_back()?;
+            Some([step.str("state"), step.str("why"), step.str("out")].map(|word| word.unwrap_or_default().to_owned()))
+        };
+        let is = |words: [&str; 3]| Some(words.map(str::to_owned));
+        let mut claude = begun();
+        assert_eq!(step(&mut claude, &waits), is(["done", "Its own work in the background goes on.", ""]));
+        assert_eq!(step(&mut claude, &notice("completed", r#""All of it.","summary_is_report":true"#)), is(["done", "", "All of it."]));
+        assert!(claude.ended.is_empty() && claude.tasks.is_empty());
+        // Or it fails after all; and with its process it waits no longer.
+        let mut claude = begun();
+        step(&mut claude, &waits);
+        assert_eq!(step(&mut claude, &notice("failed", r#""Agent \"Look\" failed: Out of room""#)), is(["failed", "Out of room", ""]));
+        let mut claude = begun();
+        step(&mut claude, &waits);
+        claude.stop_behind();
+        assert_eq!(step(&mut claude, "{}"), is(["done", "", ""]));
     }
 
     /// Review F3: a card shows everything it allows.

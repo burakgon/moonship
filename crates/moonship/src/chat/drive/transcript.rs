@@ -922,8 +922,7 @@ impl Transcript {
 
     /// What a notice of Claude's says of which work, before it is taken in.
     fn news(&self, words: &str) -> String {
-        let task = tag(words, "task-id").unwrap_or_default();
-        let step = tag(words, "tool-use-id").and_then(|id| self.steps.get(id)).or_else(|| self.steps.values().find(|open| !task.is_empty() && open.task == task));
+        let step = self.noticed(words).and_then(|id| self.steps.get(&id));
         let name = step.map(|open| tools::called(&open.item)).filter(|name| !name.is_empty());
         let name = name.or_else(|| tag(words, "summary").and_then(quoted).and_then(tools::line));
         let Some(name) = name else { return "Work in the background ended.".into() };
@@ -967,6 +966,20 @@ impl Transcript {
         self.steps.iter().find(|(_, open)| open.behind && !task.is_empty() && open.task == task).map(|(id, _)| id.clone())
     }
 
+    /// The step a notice of Claude's names, where that is known.
+    fn step_of<'a>(&self, words: &'a str) -> Option<&'a str> {
+        tag(words, "tool-use-id").filter(|id| self.made.contains_key(*id))
+    }
+
+    /// The step a notice is of, as long as that goes on. One that names a step
+    /// which has ended says nothing of what the same sub-agent was asked since.
+    fn noticed(&self, words: &str) -> Option<String> {
+        match self.step_of(words) {
+            Some(id) => self.steps.get(id).filter(|open| open.behind).map(|_| id.to_owned()),
+            None => self.of_task(tag(words, "task-id").unwrap_or_default()),
+        }
+    }
+
     /// Claude's notice of work in the background: that it ended, or that a
     /// sub-agent works again. It is told as it comes, while Claude works too,
     /// and once more as Claude reads it.
@@ -990,13 +1003,12 @@ impl Transcript {
                 return;
             }
         };
-        let step = tag(words, "tool-use-id").filter(|id| self.steps.get(*id).is_some_and(|open| open.behind)).map(str::to_owned);
         // One that waited for its own work went on after it, seen or not. The
         // notice that it waits is heard twice.
         let waits = tag(words, "summary").is_some_and(tools::waits);
         let another = |open: &Open| !waits || !self.lean && tag(words, "result").map(str::trim) != open.item.str("out");
-        let went_on = self.rested.get(task).is_some_and(|(_, open)| open.waits.is_some() && another(open));
-        if let Some(step) = step.or_else(|| self.of_task(task)).or_else(|| if went_on { self.works_again(task, None) } else { None }) {
+        let went_on = self.rested.get(task).is_some_and(|(id, open)| open.waits.is_some() && self.step_of(words).is_none_or(|step| step == id) && another(open));
+        if let Some(step) = self.noticed(words).or_else(|| if went_on { self.works_again(task, None) } else { None }) {
             self.over(&step, how, words, when);
         }
     }
@@ -1068,13 +1080,22 @@ impl Transcript {
     }
 
     /// What went on in the background as the process that ran it ended ended
-    /// with that: all that began before `began`.
+    /// with that: all that began before `began`, and the work of its own that
+    /// a sub-agent waited for then.
     pub fn outlived(&mut self, began: f64) {
         let gone: Vec<(String, f64)> = self.steps.iter().filter(|(_, open)| open.behind && open.began < began).map(|(id, open)| (id.clone(), open.began)).collect();
         for (id, since) in gone {
             // When, nobody knows: no sooner than it began.
             self.over(&id, "stopped", "", self.last.min(began).max(since));
         }
+        let mut waited = Vec::new();
+        for (_, open) in self.rested.values_mut() {
+            if let Some(when) = open.waits.take_if(|when| *when < began) {
+                open.item.remove("why");
+                waited.push(open.item.clone().with(ENDED, when));
+            }
+        }
+        waited.into_iter().for_each(|item| self.set(item));
     }
 
     fn system(&mut self, record: &J, when: f64) {
@@ -1551,6 +1572,14 @@ mod tests {
         assert_eq!(step(&mut reader, &[]), is(["doing", "", "All of it."]));
         let limit = "failed: Agent terminated early due to an API error: You've hit your weekly limit · resets 9pm (error type rate_limit, HTTP 429)";
         assert_eq!(step(&mut reader, &[heard(50, &notice("failed", limit, "Now the"))]), is(["failed", "You've hit your weekly limit · resets 9pm", "Now the"]));
+        // Its process ended while it waited: nothing of it goes on, whatever
+        // it wrote after that notice.
+        let mut reader = Transcript::new("/tmp/orbit");
+        step(&mut reader, &[&begun[..], &[heard(20, &waits)]].concat());
+        reader.outlived(iso_ms("2026-12-16T23:13:20.000Z").unwrap());
+        assert_eq!((step(&mut reader, &[]), reader.subagents().len()), (None, 1));
+        reader.outlived(iso_ms("2026-12-16T23:13:30.000Z").unwrap());
+        assert_eq!((step(&mut reader, &[]), reader.subagents().len()), (is(["done", "", "So far."]), 0));
     }
 
     #[test]
@@ -2199,6 +2228,27 @@ mod tests {
         let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(steps(&items)[2], "t3|Asked a sub-agent|Build them|done|15");
         assert_eq!(items.iter().filter_map(|item| item.str("out")).collect::<Vec<_>>(), ["Two rooms.", "There is one.", "Mended."]);
+    }
+
+    /// Claude Code writes a notice down as it comes in and once more as Claude
+    /// reads it, which may have given the sub-agent more to do by then.
+    #[test]
+    fn a_notice_heard_again_says_nothing_of_what_the_sub_agent_was_asked_since() {
+        let notice = |when: u32, by: &str, summary: &str, report: &str| hears(when, &format!("<task-id>helper</task-id>\\n<tool-use-id>{by}</tool-use-id>\\n<status>completed</status>\\n<summary>Agent \\\"Rooms\\\" {summary}</summary>\\n<result>{report}</result>"));
+        let waits = "is waiting on its own background work";
+        let mut lines = vec![ASKS.to_owned(), calls("t1", 1, "Agent", r#"{"description":"Rooms","prompt":"Look"}"#), came("t1", 2, r#"{"isAsync":true,"status":"async_launched","agentId":"helper"}"#), notice(11, "t1", "finished", "Two rooms.")];
+        lines.extend([calls("t2", 12, "SendMessage", r#"{"to":"helper","summary":"Build them","message":"Now build."}"#), came("t2", 13, r#"{"success":true,"message":"Resuming agent helper","resumedAgentId":"helper"}"#)]);
+        lines.push(wrote("a1", 13, r#""type":"assistant","message":{"id":"m","content":[{"type":"text","text":"It builds."}],"stop_reason":"end_turn"}"#));
+        lines.push(wrote("n1", 14, r#""type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>helper</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Rooms\" finished</summary>\n<result>Two rooms.</result>\n</task-notification>"}"#));
+        assert_eq!(standing(&lines), ["t1|Asked a sub-agent|Rooms|done|10", "t2|Asking a sub-agent|Build them|doing|-"]);
+        // Nor does it end the wait of the later one.
+        lines.extend([notice(32, "t2", waits, "One is built."), notice(33, "t1", "finished", "Two rooms.")]);
+        assert_eq!(standing(&lines)[1], "t2|Asked a sub-agent|Build them|done|20");
+        lines.push(notice(52, "t2", "finished", "Both are built."));
+        let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(steps(&items), ["t1|Asked a sub-agent|Rooms|done|10", "t2|Asked a sub-agent|Build them|done|40"]);
+        assert_eq!(items.iter().filter_map(|item| item.str("out")).collect::<Vec<_>>(), ["Two rooms.", "Both are built."]);
+        assert_eq!(items.iter().filter(|item| item.str("kind") == Some("note")).filter_map(|item| item.str("text")).collect::<Vec<_>>(), ["“Rooms” ended."]);
     }
 
     #[test]
