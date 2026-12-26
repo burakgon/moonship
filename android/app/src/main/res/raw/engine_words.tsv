@@ -1624,6 +1624,56 @@ Moonship does not run on %s. Its system may be too old.	Moonship %s bilgisayarı
 It did not say what system it runs.	Hangi sistemle çalıştığını söylemedi.
 This version of Moonship has no program for that system.	Moonship’in bu sürümünde o sistem için program yok.
 The program to put there is damaged.	Oraya konacak program bozuk.
+It asked something. Update it yourself to answer.	Bir şey sordu. Yanıtlamak için kendiniz güncelleyin.
+It asked “%s”. Update it yourself to answer.	“%s” diye sordu. Yanıtlamak için kendiniz güncelleyin.
+Nothing came from it for half an hour.	Yarım saat boyunca ses gelmedi.
+Moonship did not say its version: %s	Moonship sürümünü söylemedi: %s
+%s is not signed as Moonship's updates must be, or was changed after it was.	%s, bir Moonship güncellemesinin olması gerektiği gibi imzalı değil ya da imzalandıktan sonra değiştirilmiş.
+%s tells no version.	%s bir sürüm bildirmiyor.
+%1$s is not newer than this version, %2$s: it is %3$s	%1$s bu sürümden (%2$s) yeni değil: %3$s
+%s is not an app to replace.	%s yerine yenisi konabilecek bir uygulama değil.
+Moonship changed on disk. Reopen it to check for updates.	Diskteki Moonship değişti. Güncellemelere bakmak için onu yeniden açın.
+%1$s cannot be replaced: %2$s	%1$s yerine yenisi konamıyor: %2$s
+Moonship update signature is invalid.	Moonship güncellemesinin imzası geçersiz.
+Moonship %1$s is installed, but the Terminals stay on this version until Moonship starts again: %2$s	Moonship %1$s kuruldu, ama Terminal’ler Moonship yeniden başlayana kadar bu sürümde kalıyor: %2$s
+Moonship %s is installed, but the Core answered the Handoff oddly.	Moonship %s kuruldu, ama çalışan Moonship ona geçerken beklenmedik bir yanıt verdi.
+Moonship %1$s is installed, but the Core could not be asked to take it on: %2$s	Moonship %1$s kuruldu, ama çalışan Moonship’ten ona geçmesi istenemedi: %2$s
+Moonship %1$s installed. Terminal handoff failed: %2$s	Moonship %1$s kuruldu. Terminal’ler ona geçemedi: %2$s
+Moonship runs on Macs with Apple silicon. %s has an Intel processor.	Moonship, Apple silicon işlemcili Mac’lerde çalışır. %s bilgisayarında Intel işlemci var.
+Moonship runs on Linux and macOS, on Intel, AMD and Arm processors. %1$s has %2$s.	Moonship, Linux ve macOS’ta, Intel, AMD ve Arm işlemcilerde çalışır. %1$s bilgisayarındaki sistem: %2$s.
+This build of Moonship cannot put itself on another computer.	Bu Moonship derlemesi kendini başka bir bilgisayara kuramıyor.
+%s told no version.	%s bir sürüm bildirmedi.
+%s said too much.	%s gereğinden uzun bir yanıt verdi.
+%1$s did not answer within %2$s seconds.	%1$s %2$s saniye içinde yanıt vermedi.
+%s answered with an error.	%s bir hatayla yanıt verdi.
+%s could not be reached.	%s adresine ulaşılamadı.
+%1$s --version: %2$s	%1$s --version: %2$s
+%s --version told no version.	%s --version bir sürüm bildirmedi.
+%1$s --version ended with exit %2$s.	%1$s --version %2$s çıkış koduyla sona erdi.
+%s --version was stopped.	%s --version durduruldu.
+%1$s --version did not answer within %2$s seconds.	%1$s --version %2$s saniye içinde yanıt vermedi.
+%s --version said too much.	%s --version gereğinden uzun bir yanıt verdi.
+%s --version ended without an answer.	%s --version yanıt vermeden sona erdi.
+%s is not installed.	%s kurulu değil.
+%s is updated by its app.	%s kendi uygulamasıyla güncellenir.
+%s is updated by Nix.	%s Nix ile güncellenir.
+%1$s is updated with `%2$s`, which Moonship leaves to you: run it in a Terminal.	%1$s şu komutla güncellenir: `%2$s`. Moonship bunu size bırakıyor: bir Terminal’de çalıştırın.
+%1$s could not be started: %2$s	%1$s başlatılamadı: %2$s
+There is no home folder to keep the settings in.	Ayarların saklanacağı bir ev klasörü yok.
+This Moonship does not know that of setting up agents.	Bu Moonship, ajanlara kurulmakla ilgili bu isteği bilmiyor.
+Moonship is setting up the agents of this computer just now. Try again.	Moonship şu anda bu bilgisayardaki ajanlara kuruluyor. Yeniden deneyin.
+Moonship cannot set up the agents of this computer just now. Try again.	Moonship şu anda bu bilgisayardaki ajanlara kurulamıyor. Yeniden deneyin.
+Moonship was just updated on this computer. Try again.	Bu bilgisayardaki Moonship az önce güncellendi. Yeniden deneyin.
+cannot read %1$s: %2$s	%1$s okunamıyor: %2$s
+cannot write %1$s: %2$s	%1$s yazılamıyor: %2$s
+it cannot be read	okunamıyor
+it has no folder	bir klasörü yok
+it is not UTF-8	UTF-8 değil
+it is not valid JSON	geçerli bir JSON değil
+it does not hold an object	içinde bir JSON nesnesi yok
+its hooks are not an object	kancaları bir JSON nesnesi değil
+its event hooks are not a list	kancaları bir liste değil
+its SessionStart hooks are not a list	SessionStart kancaları bir liste değil
 There is no home folder to keep the profiles in.	Profillerin saklanacağı bir ev klasörü yok.
 The homes of profiles could not be looked at.	Profillerin klasörlerine bakılamadı.
 The folder of the homes of profiles did not answer in time: is its disk there?	Profillerin klasörü zamanında yanıt vermedi: diski yerinde mi?
