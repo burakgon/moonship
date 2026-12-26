@@ -69,13 +69,13 @@ import Testing
         }
         await updates.read(host)
         #expect(updates.things(on: host, among: [host]).map(\.id) == ["moonship", "codex"])
-        #expect(updates.behind([host]) == 2 && updates.underWay([host]) == 0)
+        #expect(updates.needs([host]) == 2 && updates.underWay([host]) == 0)
         let offered = updates.offered([host])
         #expect(await updates.start(offered, among: [host]) == [])
         let kinds = asked.first?.dropFirst(2).map { $0.contains(#""kind":"moonship""#) ? "moonship" : "agent" }
         #expect(asked.count == 1 && asked[0][1] == "start" && kinds == ["moonship", "agent"])
-        // How they stand is in the answer: nothing more is offered of them.
-        #expect(updates.underWay([host]) == 2 && updates.offered([host]).isEmpty && updates.behind([host]) == 2)
+        // How they stand is in the answer: nothing more is offered of them, and nobody is needed.
+        #expect(updates.underWay([host]) == 2 && updates.offered([host]).isEmpty && updates.needs([host]) == 0)
         // One that is refused says why, in the phone's words.
         there.upkeep = { $0.first == "updates" ? nil : "" }
         let share = Updates.Share(host: host, thing: updates.things(on: host, among: [host])[1])
@@ -118,7 +118,7 @@ import Testing
         let names = offered.map { $0.host.profile.name + " " + $0.thing.id }
         #expect(names == ["Mac moonship", "Mac codex", "Luna moonship", "Atlas moonship"])
         // The newest any of them told of is what each is to get.
-        #expect(offered[2].thing.reading.newest == "99.2.0" && updates.behind(hosts) == 5)
+        #expect(offered[2].thing.reading.newest == "99.2.0" && updates.needs(hosts) == 5)
         let plan = updates.plan(offered, among: hosts)
         #expect(plan.moonships == 3 && plan.agents == 1 && plan.byHand == [atlas.id] && plan.orders.count == 1)
         let orders = try #require(plan.orders[mac.id])
@@ -175,7 +175,99 @@ import Testing
         #expect(failed()?.to == "99.0.0" && there.closed == [[100], [101]])
         try await there.until { updates.moonship(on: host)?.state == .current }
         updates.tidy([host])
-        #expect(updates.kept(moonshipOf: host, among: [host]) == nil && updates.behind([host]) == 1)
+        #expect(updates.kept(moonshipOf: host, among: [host]) == nil && updates.needs([host]) == 1)
+    }
+
+    // MARK: By itself
+
+    private func itself(_ moonship: String, _ agents: String) -> String {
+        #"{"moonship":"\#(moonship)","agents":"\#(agents)"}"#
+    }
+
+    @Test func oneSwitchHasAComputerBringAllOfItByItselfAndGoesBackWhereItIsRefused() async throws {
+        let there = try await scripted("Studio")
+        defer { there.stop() }
+        let (host, updates) = (there.host, Updates())
+        await updates.read(host)
+        // One that does nothing of itself has no switch.
+        #expect(updates.byItself(host) == nil && updates.needs([host]) == 2)
+        host.projects.byItself = ByItself(moonship: .check, agents: .off)
+        var asked = [[String]]()
+        var shown = [Bool?]()
+        var now = ["moonship": "check", "agents": "off"]
+        there.upkeep = { words in
+            asked.append(words)
+            shown.append(updates.byItself(host)?.on)
+            guard words.count == 4 else { return nil }
+            now[words[2]] = words[3]
+            return self.itself(now["moonship"] ?? "", now["agents"] ?? "")
+        }
+        #expect(await updates.bring(byItself: true, on: host) == nil)
+        #expect(asked == ["moonship", "agents"].map { ["updates", "by-itself", $0, "install"] })
+        // It moved with the press, and stays as the computer has it.
+        #expect(shown == [true, true] && updates.byItself(host)?.on == true)
+        // What comes by itself is there for who does not want to wait, and counts for nobody.
+        #expect(updates.needs([host]) == 0 && updates.offered([host]).isEmpty)
+        let things = updates.things(on: host, among: [host])
+        #expect(things.count == 2 && things.allSatisfy { updates.takes($0, on: host) })
+        #expect(updates.goByThemselves([host]))
+        // Off, it tells of new ones: both words, whatever each was before.
+        asked = []
+        #expect(await updates.bring(byItself: false, on: host) == nil)
+        #expect(asked == ["moonship", "agents"].map { ["updates", "by-itself", $0, "check"] })
+        #expect(updates.needs([host]) == 2 && !updates.goByThemselves([host]))
+        // Refused at the second word, it shows what holds there, and says why.
+        there.upkeep = { $0[2] == "moonship" ? self.itself("install", "check") : nil }
+        let why = await updates.bring(byItself: true, on: host)
+        #expect(why == ChatWords.sentences("It is over already."))
+        #expect(updates.byItself(host) == ByItself(moonship: .install, agents: .check))
+        #expect(updates.needs([host]) == 1 && updates.offered([host]).map(\.thing.id) == ["codex"])
+    }
+
+    @Test func whatCameByItselfStaysAndWhatIsDoneByAPressIsPutAway() async throws {
+        let there = try await scripted("Studio")
+        defer { there.stop() }
+        let (host, updates) = (there.host, Updates())
+        await updates.read(host)
+        var away = [[String]]()
+        there.upkeep = { words in
+            away.append(words)
+            return "[]"
+        }
+        host.layout.updates = [
+            UpdateEntry(id: 5, profiles: ["codex"], state: .done, byItself: true),
+            UpdateEntry(id: 6, kind: .moonship, profiles: ["moonship"], state: .done),
+        ]
+        updates.tidy([host])
+        try await there.until { !away.isEmpty }
+        #expect(away == [["updates", "away", "6"]])
+    }
+
+    // MARK: What Moonship gives to agents
+
+    @Test func onePressSetsMoonshipUpInTheAgentsOfAComputer() async throws {
+        let there = try await scripted("Studio")
+        defer { there.stop() }
+        let (host, updates) = (there.host, Updates())
+        await updates.read(host)
+        host.projects.agentSetup = MoonshipSetup(said: nil, rows: [.init("claude", .never), .init("codex", .never)])
+        var asked = [[String]]()
+        there.upkeep = { words in
+            asked.append(words)
+            return """
+                {"agentSetup":{"later":true,"said":"yes","profiles":[{"id":"claude","state":"set"},\
+                {"id":"codex","state":"gone"}]},"files":[]}
+                """
+        }
+        #expect(await updates.setUp(host) == nil && asked == [["setup", "yes", "later"]])
+        #expect(host.projects.agentSetup?.said == true && host.projects.agentSetup?.ids(.gone) == ["codex"])
+        // The yes was said: one that lacks it is asked for by itself.
+        asked = []
+        #expect(await updates.setUp(host) == nil && asked == [["setup", "put", "codex"]])
+        there.upkeep = { _ in nil }
+        #expect(await updates.setUp(host) == ChatWords.sentences("It is over already."))
+        // A Moonship of before that was refused once is to be updated first.
+        #expect(updates.setsUp(host))
     }
 
     // MARK: Away by it
@@ -262,6 +354,74 @@ import Testing
         }
         #expect(covers(2, 5) == ["Moonship on 2 computers, 5 agents", "2 bilgisayarda Moonship, 5 ajan"])
         #expect(covers(1, 1, alone: true) == ["Moonship, 1 agent", "Moonship, 1 ajan"])
+    }
+
+    @Test func whatAComputerDoesOfItselfIsSaidUnderItsSwitch() throws {
+        let (english, turkish) = (try words("en").1, try words("tr").1)
+        func says(_ moonship: ByItself.Mode, _ agents: ByItself.Mode) -> [String] {
+            [english, turkish].map { UpdateWords.says(ByItself(moonship: moonship, agents: agents), bundle: $0) }
+        }
+        #expect(
+            says(.install, .install) == [
+                "New versions of Moonship and your agents install by themselves.",
+                "Moonship’in ve ajanlarınızın yeni sürümleri kendiliğinden kurulur.",
+            ])
+        #expect(says(.install, .off).first == "Only new versions of Moonship install by themselves.")
+        #expect(says(.check, .install).first == "Only new versions of your agents install by themselves.")
+        for (moonship, agents) in [(ByItself.Mode.check, ByItself.Mode.check), (.off, .check), (.check, .off)] {
+            let told = says(moonship, agents)
+            #expect(told.first == "You are told of new versions, and install them yourself.")
+        }
+        #expect(says(.off, .off) == ["Nothing looks for new versions here.", "Burada yeni sürümlere bakılmaz."])
+        // One that came by itself says when, under the version that is there.
+        let at = try #require(Calendar.current.date(bySettingHour: 14, minute: 5, second: 0, of: .now))
+        func came(_ at: Date?, _ bundle: Bundle) -> [String] {
+            let entry = UpdateEntry(
+                id: 1, profiles: ["codex"], from: "1.0", to: "1.1", state: .done, kept: 2, byItself: true, at: at)
+            let codex = AgentProfile(id: "codex", agent: "codex", title: "Codex")
+            let thing = UpdateThing([codex], reading: reading("1.1", "1.1"), entry: entry)
+            return UpdateWords.lines(thing, bundle: bundle).map(\.words)
+        }
+        #expect(came(at, english) == ["1.1 · Up to date", "Updated by itself · 14:05"])
+        #expect(came(at, turkish) == ["1.1 · Güncel", "Kendiliğinden güncellendi · 14:05"])
+        let before = try #require(Calendar.current.date(byAdding: .day, value: -3, to: at))
+        let day = before.formatted(.dateTime.day().month(.abbreviated))
+        #expect(came(before, english).last == "Updated by itself · " + day)
+        #expect(came(nil, english).last == "Updated by itself")
+    }
+
+    @Test func howMoonshipStandsInTheAgentsIsSaidForEachStateOfIt() throws {
+        let host = Computer(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "test")))
+        let (table, turkish) = try words("tr")
+        let (plain, english) = try words("en")
+        func says(_ rows: [MoonshipSetup.Row], able: Bool = true) -> [String] {
+            SetupWords.lines(
+                MoonshipSetup(said: true, rows: rows), on: host, able: able, words: plain, bundle: english
+            ).map(\.words)
+        }
+        #expect(says([.init("codex", .set), .init("codex@work", .set)]) == ["Set up in Codex."])
+        #expect(says([.init("codex", .set), .init("pi", .never)]) == ["Not set up in Pi."])
+        let what = "Your agents learn to ask each other, open pages and run servers through Moonship."
+        #expect(says([.init("codex", .never), .init("pi", .gone)]) == ["Not set up yet.", what])
+        let first = "It can be set up from here once its Moonship is updated."
+        #expect(says([.init("codex", .never)], able: false) == ["Not set up yet.", what, first])
+        #expect(says([.init("codex", .set)], able: false) == ["Set up in Codex."])
+        #expect(says([.init("codex", .changed), .init("pi", .set)]) == ["Changed by you in Codex."])
+        #expect(
+            says([.init("codex", .asks)]) == [
+                "Codex asks once whether Moonship’s hook may run: say yes in its next session."
+            ])
+        let cannot = [MoonshipSetup.Row("codex", .cannot, why: "it cannot be read")]
+        #expect(says(cannot) == ["It could not be set up in Codex: it cannot be read"])
+        let told = SetupWords.lines(MoonshipSetup(said: nil, rows: cannot), on: host, words: table, bundle: turkish)
+        #expect(told.map(\.words) == ["Codex içinde kurulamadı: okunamıyor"])
+        // Two accounts of an agent that do not stand alike are told apart.
+        let list = """
+            {"version":1,"workspaces":[],"agents":[],"profiles":[{"id":"codex","agent":"codex","title":"Codex"},\
+            {"id":"codex@work","agent":"codex","title":"Codex · Work"}]}
+            """
+        host.projects.take(try ProjectCatalog(reading: Data(list.utf8)), on: host)
+        #expect(says([.init("codex", .set), .init("codex@work", .never)]) == ["Not set up in Codex · Work."])
     }
 
     @Test func aRowSaysItsVersionsAndOffersWhatHelps() throws {

@@ -407,6 +407,10 @@ names the tabs that close and the rows and settings that go; its files stay.
 an even pace would stand, and when it renews. **Updates** lists Moonship and
 the agents of each computer with their versions and updates them: one of them,
 or all with **Update All**. What is asked for goes on there with the app closed.
+With **Update by Itself** on, as it is at first, a computer installs new
+versions itself, and the row in More counts only what needs you. **Moonship in
+Your Agents** says which agents of a computer can use Moonship, with **Set Up**
+where one cannot.
 
 **Settings** holds font and size, colors (System, Light, Dark, OLED or an
 imported Ghostty or iTerm theme), the key bar, notifications, lock, and

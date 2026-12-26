@@ -401,11 +401,12 @@ import Testing
                 return reply(id, MainActor.assumeIsolated { tell?(receipt) ?? [] })
             }
             // Of versions and updates 62 asks for its profiles, 65 for the version of one, 69 which Moonship
-            // it runs, and 131 something of its updates.
-            if let first = [62: "profiles", 65: "version", 69: "moonship", 131: "updates"][all[4]] {
+            // it runs, 131 something of its updates, and 132 how Moonship is set up in its agents.
+            if let first = [62: "profiles", 65: "version", 69: "moonship", 131: "updates", 132: "setup"][all[4]] {
                 let rest = all.dropFirst(5)
-                let more = [65: 1, 131: Int(number(rest))][all[4]] ?? 0
-                let words = [first] + words(after: all[4] == 131 ? rest.dropFirst(4) : rest, more)
+                let listed = all[4] == 131 || all[4] == 132
+                let more = listed ? Int(number(rest)) : all[4] == 65 ? 1 : 0
+                let words = [first] + words(after: listed ? rest.dropFirst(4) : rest, more)
                 if let told = MainActor.assumeIsolated({ upkeep?(words) }), told.knows {
                     return reply(id, told.said ?? "It is over already.", told: told.said != nil)
                 }

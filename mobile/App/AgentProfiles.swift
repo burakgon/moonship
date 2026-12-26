@@ -330,8 +330,11 @@ extension Computer {
     }
 
     /// The words of a request answered with text; none where it failed.
-    func text(of command: Request) async -> String? {
-        guard let reply = try? await request(command), case .text(let text) = reply else { return nil }
+    func text(of command: Request) async -> String? { try? await words(of: command) }
+
+    /// The same, where why it failed is told.
+    func words(of command: Request) async throws -> String {
+        guard case .text(let text) = try await request(command) else { throw BridgeFailure.malformed }
         return text
     }
 

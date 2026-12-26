@@ -197,10 +197,15 @@ public struct ProjectCatalog: ProjectResponse {
     /// reach through it. Another number than in its last answer means that
     /// it is asked again; nil from a Moonship that does not know the question.
     public private(set) var network: UInt64?
+    /// What the computer does of itself about new versions (0.47); nil from
+    /// one that does nothing of itself.
+    public private(set) var byItself: ByItself?
+    /// How Moonship is set up in its agents (0.43).
+    public private(set) var agentSetup: MoonshipSetup?
 
     private enum Key: String, CodingKey {
         case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
-        case actions, pullRequests, ports, groups, network
+        case actions, pullRequests, ports, groups, network, byItself, agentSetup
         case arranges = "projectOrder"
         case holdsRepositories = "projectRepositories"
         case named = "sharedWorkspaces"
@@ -233,6 +238,8 @@ public struct ProjectCatalog: ProjectResponse {
         arranges = (try? list.decodeIfPresent(Bool.self, forKey: .arranges)) == true
         holdsRepositories = (try? list.decodeIfPresent(Bool.self, forKey: .holdsRepositories)) == true
         network = (try? list.decodeIfPresent(UInt64.self, forKey: .network)) ?? nil
+        byItself = (try? list.decodeIfPresent(ByItself.self, forKey: .byItself)) ?? nil
+        agentSetup = (try? list.decodeIfPresent(MoonshipSetup.self, forKey: .agentSetup)) ?? nil
         if arranges {
             let told = (try? list.decode(Lossy<ProjectGroup>.self, forKey: .groups))?.items ?? []
             groups = ProjectGroup.holding(told, of: workspaces)

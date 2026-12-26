@@ -32,10 +32,20 @@ final class Projects {
     private(set) var groups: [Group] = []
     private var labels = [Data: String]()
     private(set) var ungrouped: [TerminalID] = []
-    private(set) var catalog: ProjectCatalog? { didSet { profiles = catalog?.profiles } }
+    private(set) var catalog: ProjectCatalog? {
+        didSet {
+            profiles = catalog?.profiles
+            if let catalog { (byItself, agentSetup) = (catalog.byItself, catalog.agentSetup) }
+        }
+    }
     /// The computer's profiles (0.25), as its list has them or as it told
     /// them since; nil for a computer of before them.
     var profiles: [AgentProfile]? { didSet { if let profiles { known = profiles } } }
+    /// What the computer does of itself about new versions, and how Moonship
+    /// is set up in its agents: told in the same two ways, and known also
+    /// while it is away.
+    var byItself: ByItself?
+    var agentSetup: MoonshipSetup?
     /// Those it told last, and the projects with their work, also while it is
     /// away or reached anew: `profiles` and `groups` hold what holds now.
     private(set) var known = [AgentProfile]()
@@ -107,6 +117,7 @@ final class Projects {
     func forget() {
         (rows, groups, told, labels, ungrouped, known) = ([], [], [], [:], [], [])
         (books, pulls, several, homes) = ([:], [:], [:], [:])
+        (byItself, agentSetup) = (nil, nil)
     }
 
     func retry(on host: Computer) {

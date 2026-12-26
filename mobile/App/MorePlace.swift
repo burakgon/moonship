@@ -331,7 +331,7 @@ private struct MoreList: View {
             Section {
                 row(.computers, computers)
                 row(.usage)
-                row(.updates, behind.map { Text($0, format: .number) })
+                row(.updates, needs.map { Text($0, format: .number) }, below: goes)
             }
             Section { row(.settings) }
         }
@@ -362,21 +362,26 @@ private struct MoreList: View {
         return Text(verbatim: lone.online ? lone.profile.name : ComputerStand(lone).short)
     }
 
-    /// How many things are behind on all of them; nil where nothing is.
-    private var behind: Int? {
-        let behind = fleet.morePlace.updates.behind(fleet.moonships)
-        return behind > 0 ? behind : nil
+    /// How many things need the person on all of them; nil where none does.
+    private var needs: Int? {
+        let needs = fleet.morePlace.updates.needs(fleet.moonships)
+        return needs > 0 ? needs : nil
+    }
+
+    /// That nobody has to look there.
+    private var goes: Text? {
+        fleet.morePlace.updates.goByThemselves(fleet.moonships) ? Text("Everything updates by itself") : nil
     }
 
     private func count(_ number: Int?) -> Text? { number.map { Text($0, format: .number) } }
 
-    private func row(_ row: MoreRow, _ detail: Text? = nil) -> some View {
+    private func row(_ row: MoreRow, _ detail: Text? = nil, below: Text? = nil) -> some View {
         let place = fleet.morePlace
         let lit = fleet.expanded && place.chosen == row
         return Button {
             place.open(row)
         } label: {
-            MoreRowFace(symbol: row.symbol, title: Text(row.title), detail: detail)
+            MoreRowFace(symbol: row.symbol, title: Text(row.title), detail: detail, below: below)
                 .transformEnvironment(\.wordsGround) { if lit { $0 = .chosen } }
         }
         .buttonStyle(.plain)
@@ -394,6 +399,8 @@ struct MoreRowFace: View {
     let symbol: String
     let title: Text
     var detail: Text?
+    /// A sentence, which has no room beside the name.
+    var below: Text?
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -405,8 +412,12 @@ struct MoreRowFace: View {
                 Image(systemName: symbol).foregroundStyle(Ink.secondary).frame(width: 26).accessibilityHidden(true)
             }
             // The name is whole before what it says has its room: in a narrow column "Computers" broke within itself.
-            title.lineLimit(type.isAccessibilitySize ? 1 : nil).minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
-                .layoutPriority(1)
+            VStack(alignment: .leading, spacing: 2) {
+                title.lineLimit(type.isAccessibilitySize ? 1 : nil)
+                    .minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
+                below?.font(.subheadline).foregroundStyle(Ink.secondary)
+            }
+            .layoutPriority(1)
             if !type.isAccessibilitySize { Spacer(minLength: 0) }
             detail?.foregroundStyle(Ink.secondary).monospacedDigit()
                 .lineLimit(type.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.85)

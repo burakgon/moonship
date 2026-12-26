@@ -17,6 +17,12 @@ final class Updates {
         var read: Date?
         /// The Moonship it was heard to run as it was read.
         var ran: String?
+
+        /// More of it is on its way. Read anew, it shows what it had until
+        /// then: its rows keep their places.
+        var begins: Bool {
+            read == nil && !([VersionReading.moonship] + profiles.map(\.id)).allSatisfy { readings[$0] != nil }
+        }
     }
 
     /// An update, and the computer that keeps it: the one it is on, or one
@@ -49,6 +55,10 @@ final class Updates {
     private(set) var silent = Set<UUID>()
     /// What was pressed and is not answered yet, by the computer it is of.
     private(set) var pressed = Set<String>()
+    /// What was wished of a computer's own doing and is not answered yet.
+    private var wished = [UUID: ByItself]()
+    /// Those that did not let this phone set up their agents.
+    private var refused = Set<UUID>()
     /// Moonships of before that run their own command, in a Terminal there
     /// that nobody is taken to.
     private var byHand = [UUID: ByHand]()
@@ -137,15 +147,22 @@ final class Updates {
         return UpdateThing.inOrder([moonship].compactMap(\.self) + rest.map(UpdateThing.init(known:)) + agents)
     }
 
-    /// How many things are behind on the computers that are there.
-    func behind(_ hosts: [Computer]) -> Int { count(hosts, \.behind) }
+    /// How many things need the person on the computers that are there: what
+    /// a computer brings by itself does not.
+    func needs(_ hosts: [Computer]) -> Int { count(hosts) { $1.needs(byItself($0)) } }
 
     /// How many updates are still under way there.
-    func underWay(_ hosts: [Computer]) -> Int { count(hosts, \.underWay) }
+    func underWay(_ hosts: [Computer]) -> Int { count(hosts) { $1.underWay } }
 
-    private func count(_ hosts: [Computer], _ which: (UpdateThing) -> Bool) -> Int {
+    private func count(_ hosts: [Computer], _ which: (Computer, UpdateThing) -> Bool) -> Int {
         hosts.filter { $0.online || $0.updating }
-            .reduce(0) { $0 + things(on: $1, among: hosts).count(where: which) }
+            .reduce(0) { sum, host in sum + things(on: host, among: hosts).count { which(host, $0) } }
+    }
+
+    /// Whether nobody has to see to any of them: every computer brings all of
+    /// it by itself, and nothing is under way.
+    func goByThemselves(_ hosts: [Computer]) -> Bool {
+        !hosts.isEmpty && hosts.allSatisfy { byItself($0)?.on == true } && needs(hosts) == 0 && underWay(hosts) == 0
     }
 
     /// Whether a thing can be brought up to date from here now.
@@ -154,12 +171,13 @@ final class Updates {
             && (thing.isMoonship || told[host.id]?.can.agents == true)
     }
 
-    /// All that one press can bring up to date. What failed has its own Try
-    /// Again as long as others go on.
+    /// All that one press can bring up to date, which is not what comes by
+    /// itself. What failed has its own Try Again as long as others go on.
     func offered(_ hosts: [Computer]) -> [Share] {
         let goes = underWay(hosts) > 0
         return hosts.flatMap { host in
-            things(on: host, among: hosts).filter { takes($0, on: host) && !(goes && $0.entry != nil) }
+            things(on: host, among: hosts)
+                .filter { takes($0, on: host) && $0.needs(byItself(host)) && !(goes && $0.entry != nil) }
                 .map { Share(host: host, thing: $0) }
         }
     }
@@ -253,14 +271,78 @@ final class Updates {
         return (keeper, said.opened, said.why)
     }
 
-    /// Puts away what is done: nothing more is to be said of it.
+    /// Puts away what is done: nothing more is to be said of it. What came by
+    /// itself says when, and stands until the next.
     func tidy(_ hosts: [Computer]) {
         for host in hosts {
             if byHand[host.id]?.entry.state == .done { byHand[host.id] = nil }
             guard host.canInteract else { continue }
-            for entry in host.layout.updates where entry.state == .done {
+            for entry in host.layout.updates where entry.state == .done && !entry.stands {
                 Task { _ = await host.tellUpdates(["away", String(entry.id)]) }
             }
+        }
+    }
+
+    // MARK: By itself
+
+    /// What a computer does of itself about new versions, as it was wished
+    /// here from the moment that was pressed; nil from one that does nothing
+    /// of itself.
+    func byItself(_ host: Computer) -> ByItself? { host.projects.byItself.map { wished[host.id] ?? $0 } }
+
+    /// Has a computer install new versions by itself from now on, or only
+    /// tell of them. Why not, where it did not take that: then all of it is
+    /// as the computer told it last.
+    func bring(byItself on: Bool, on host: Computer) async -> String? {
+        let goes = wished[host.id] != nil
+        wished[host.id] = ByItself(on: on)
+        // The one on its way goes on with what was pressed last.
+        guard !goes else { return nil }
+        defer { wished[host.id] = nil }
+        while let wish = wished[host.id] {
+            do {
+                for words in wish.orders {
+                    guard let told = ByItself(json: try await host.words(of: .updates(words))) else {
+                        throw BridgeFailure.malformed
+                    }
+                    host.projects.byItself = told
+                }
+            } catch { return ChatWords.sentences(error.localizedDescription) }
+            if wished[host.id] == wish { return nil }
+        }
+        return nil
+    }
+
+    // MARK: What Moonship gives to agents
+
+    /// Whether the agents of a computer can be set up from here. A Moonship
+    /// of before 0.47 takes a phone that came to it directly for a program,
+    /// which may not ask that.
+    func setsUp(_ host: Computer) -> Bool {
+        told[host.id]?.can.moonship != false || host.directDestination == nil && !refused.contains(host.id)
+    }
+
+    /// Has Moonship set up in the agents there that lack it. Why not, where
+    /// that did not go through.
+    func setUp(_ host: Computer) async -> String? {
+        let key = Self.key("setup", on: host)
+        pressed.insert(key)
+        defer { pressed.remove(key) }
+        do {
+            for words in host.projects.agentSetup?.orders ?? [] {
+                guard let told = MoonshipSetup(answer: try await host.words(of: .setup(words))) else {
+                    throw BridgeFailure.malformed
+                }
+                host.projects.agentSetup = told
+            }
+            return nil
+        } catch {
+            // Its row says then what is to be done first.
+            if case .remote(let why) = error as? BridgeFailure, why.contains("an older Moonship") {
+                refused.insert(host.id)
+                if !setsUp(host) { return nil }
+            }
+            return ChatWords.sentences(error.localizedDescription)
         }
     }
 
@@ -427,6 +509,7 @@ final class Updates {
         (told[computer], byHand[computer], asking[computer]) = (nil, nil, nil)
         (done[computer], renewals[computer]) = (nil, nil)
         silent.remove(computer)
+        refused.remove(computer)
     }
 
     // MARK: Reading

@@ -16,10 +16,11 @@ struct UpdatesPage: View {
 
     private var hosts: [Computer] { fleet.moonships }
     private var lone: Computer? { hosts.count == 1 ? hosts.first : nil }
-    /// The updates that are done and still told of.
+    /// The updates that are done and told of for a while.
     private var done: [String] {
         hosts.flatMap { host in
-            fleet.morePlace.updates.things(on: host, among: hosts).filter { $0.entry?.state == .done }
+            fleet.morePlace.updates.things(on: host, among: hosts)
+                .filter { $0.entry?.state == .done && $0.entry?.stands == false }
                 .map { Updates.key($0.id, on: host) }
         }
     }
@@ -128,7 +129,8 @@ private struct UpdatesFoot: View {
     }
 }
 
-/// A computer's card: its Moonship and its agents, first what is behind.
+/// A computer's card: its Moonship and its agents, first what is behind; then
+/// what Moonship gives to those agents, and whether all of it comes by itself.
 private struct UpdateCard: View {
     let host: Computer
     let hosts: [Computer]
@@ -146,10 +148,11 @@ private struct UpdateCard: View {
                 ForEach(things) { thing in
                     UpdateRow(share: .init(host: host, thing: thing), kept: kept(thing), hosts: hosts)
                 }
-                // More of it is on its way.
-                if updates.told[host.id]?.read == nil, host.online, !updates.silent.contains(host.id) {
+                if updates.told[host.id]?.begins != false, host.online, !updates.silent.contains(host.id) {
                     ProgressView().frame(maxWidth: .infinity)
                 }
+                if let setup = host.projects.agentSetup, !setup.rows.isEmpty { SetupRow(host: host, setup: setup) }
+                if let itself = updates.byItself(host) { ByItselfRow(host: host, itself: itself) }
             } header: {
                 title
             } footer: {
@@ -193,9 +196,9 @@ private struct UpdateCard: View {
     }
 
     private func kept(_ thing: UpdateThing) -> Updates.Kept? {
-        thing.id == VersionReading.moonship
-            ? fleet.morePlace.updates.kept(moonshipOf: host, among: hosts)
-            : thing.entry.map { Updates.Kept(entry: $0, keeper: host) }
+        guard let entry = thing.entry else { return nil }
+        return thing.id == VersionReading.moonship
+            ? fleet.morePlace.updates.kept(moonshipOf: host, among: hosts) : .init(entry: entry, keeper: host)
     }
 
     /// A line on a ground of its own, as wide as the cards.
@@ -270,9 +273,9 @@ private struct UpdateRow: View {
             case .waits?, .queued?: Image(systemName: "clock").foregroundStyle(Ink.secondary)
             case .runs?: StatusGlyph(state: .working)
             case .asks?, .quiet?: StatusGlyph(state: .question)
-            case .done?: StatusGlyph(state: .done)
+            case .done? where thing.entry?.stands == false: StatusGlyph(state: .done)
             case .failed?, .cut?: StatusGlyph(state: .failed)
-            case nil: EmptyView()
+            case .done?, nil: EmptyView()
             }
         }
         .accessibilityHidden(true)
@@ -291,7 +294,7 @@ private struct UpdateRow: View {
         } label: {
             Text(deed.title).fixedSize()
         }
-        .buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline.weight(.medium))
+        .rowDeed()
         .disabled(!asked.online || updates.pressed.contains(Updates.key(thing.id, on: share.host)))
         .accessibilityIdentifier("update-" + deed.rawValue)
     }
@@ -390,15 +393,17 @@ enum UpdateWords {
         switch entry.state {
         // The version it goes to is in the words.
         case .runs: lines.append(Line(words: stand))
+        // How it stands as any other thing, and then how it came to that.
+        case .done where entry.byItself:
+            let newest = thing.reading.state == .current
+            let there = newest || entry.to.isEmpty ? thing.reading.installed : entry.to
+            if let there = Self.there(there, newest: newest, bundle: bundle) { lines.append(there) }
+            lines.append(Line(words: stand))
+            if entry.windowWaits { lines.append(windowWaits(bundle)) }
         case .done:
             lines.append(Line(words: [entry.to, stand].filter { !$0.isEmpty }.joined(separator: " · ")))
             if let kept = kept(entry.kept, bundle: bundle) { lines.append(Line(words: kept)) }
-            if entry.windowWaits {
-                lines.append(
-                    Line(
-                        words: String(
-                            localized: "Its window takes it on once nothing unsaved is open there.", bundle: bundle)))
-            }
+            if entry.windowWaits { lines.append(windowWaits(bundle)) }
         default:
             if let versions { lines.append(versions) }
             let ink =
@@ -412,6 +417,16 @@ enum UpdateWords {
         return lines
     }
 
+    private static func windowWaits(_ bundle: Bundle) -> Line {
+        Line(words: String(localized: "Its window takes it on once nothing unsaved is open there.", bundle: bundle))
+    }
+
+    /// The version there is, and whether that is the newest.
+    private static func there(_ version: String, newest: Bool, bundle: Bundle) -> Line? {
+        guard !version.isEmpty else { return nil }
+        return Line(words: newest ? version + " · " + String(localized: "Up to date", bundle: bundle) : version)
+    }
+
     /// `0.46.0 → 0.47.0`, or the one there is, and whether that is the newest.
     static func versions(_ thing: UpdateThing, bundle: Bundle = .main) -> Line? {
         let reading = thing.reading
@@ -419,9 +434,7 @@ enum UpdateWords {
         let from = entry.map(\.from).flatMap { $0.isEmpty ? nil : $0 } ?? reading.installed
         let to = entry.map(\.to).flatMap { $0.isEmpty ? nil : $0 } ?? reading.newest
         guard entry != nil || reading.state == .behind else {
-            guard !from.isEmpty else { return nil }
-            guard reading.state == .current else { return Line(words: from) }
-            return Line(words: from + " · " + String(localized: "Up to date", bundle: bundle))
+            return there(from, newest: reading.state == .current, bundle: bundle)
         }
         switch (from.isEmpty, to.isEmpty || from == to) {
         case (true, true): return nil
@@ -459,6 +472,9 @@ enum UpdateWords {
         case .asks(""): return String(localized: "It asks something", bundle: bundle)
         case .asks(let line): return String(localized: "It asks “\(line)”", bundle: bundle)
         case .quiet(let minutes): return silent(minutes, bundle: bundle)
+        case .done where entry.byItself:
+            guard let at = entry.at else { return String(localized: "Updated by itself", bundle: bundle) }
+            return String(localized: "Updated by itself · \(when(at))", bundle: bundle)
         case .done where new: return String(localized: "It is installed", bundle: bundle)
         case .done where entry.from == entry.to && !entry.to.isEmpty:
             return String(localized: "It was up to date", bundle: bundle)
@@ -477,6 +493,12 @@ enum UpdateWords {
         case .cut("Moonship ended"): return String(localized: "Not finished: Moonship ended", bundle: bundle)
         case .cut: return String(localized: "Not finished", bundle: bundle)
         }
+    }
+
+    /// The time of today, and the day before that.
+    static func when(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date)
+            ? Clock.time(date) : date.formatted(.dateTime.day().month(.abbreviated))
     }
 
     private static func silent(_ minutes: Int, bundle: Bundle) -> String {

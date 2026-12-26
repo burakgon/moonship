@@ -419,6 +419,10 @@ her sınırın çubuğu, eşit bir hızın nerede duracağını gösteren bir ç
 sınırın ne zaman yenileneceği. **Güncellemeler** her bilgisayardaki
 Moonship’in ve ajanların sürümünü gösterir ve günceller: birini ya da **Tümünü
 Güncelle** ile hepsini. İstedikleriniz, uygulamayı kapatsanız da orada sürer.
+**Kendiliğinden Güncelle** baştan açıktır: bilgisayar yeni sürümleri kendisi
+kurar, Diğer’deki satır da yalnızca size kalanları sayar. **Ajanlarınızda
+Moonship**, bir bilgisayardaki hangi ajanların Moonship’i kullanabildiğini
+gösterir; kullanamayan varsa yanında **Kur** durur.
 
 **Ayarlar**’da yazı tipi ve boyutu, renkler (Sistem, Açık, Koyu, OLED veya
 içe aktarılan bir Ghostty ya da iTerm teması), tuş çubuğu, bildirimler,

@@ -26,6 +26,35 @@ public struct UpdateAbility: Sendable, Equatable {
     }
 }
 
+/// What a computer does of itself about new versions (0.47): of its Moonship,
+/// and of its agents.
+public struct ByItself: Sendable, Equatable, Decodable {
+    /// They are installed, only told of, or not looked for.
+    public enum Mode: String, Sendable, Decodable { case install, check, off }
+    public let moonship, agents: Mode
+
+    public init(moonship: Mode, agents: Mode) { (self.moonship, self.agents) = (moonship, agents) }
+
+    /// As one switch says it of both.
+    public init(on: Bool) { self.init(moonship: on ? .install : .check, agents: on ? .install : .check) }
+
+    /// As it answers whoever changed it.
+    public init?(json text: String) {
+        guard let told = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)) else { return nil }
+        self = told
+    }
+
+    /// Everything new installs there by itself.
+    public var on: Bool { moonship == .install && agents == .install }
+
+    public func brings(_ thing: UpdateThing) -> Bool { (thing.isMoonship ? moonship : agents) == .install }
+
+    /// What the computer is told to do so.
+    public var orders: [[String]] {
+        [["by-itself", "moonship", moonship.rawValue], ["by-itself", "agents", agents.rawValue]]
+    }
+}
+
 /// The version of a program on a computer, an agent's or Moonship's own, and
 /// the newest there is, as that computer read them.
 public struct VersionReading: Sendable, Equatable {
@@ -131,14 +160,20 @@ public struct UpdateEntry: Sendable, Equatable, Identifiable {
     /// A window that is open there goes on in the version before, and takes the
     /// new one on by itself once nothing unsaved is open in it.
     public let windowWaits: Bool
+    /// The computer began it of itself: nobody asked for it.
+    public let byItself: Bool
+    /// When it was over, by the computer's clock.
+    public let at: Date?
 
     public init(
         id: UInt32, kind: Kind = .update, profiles: [String], title: String = "", from: String = "", to: String = "",
-        on: String = "", state: State, terminal: TerminalID? = nil, kept: Int = 0, windowWaits: Bool = false
+        on: String = "", state: State, terminal: TerminalID? = nil, kept: Int = 0, windowWaits: Bool = false,
+        byItself: Bool = false, at: Date? = nil
     ) {
         (self.id, self.kind, self.profiles, self.on, self.state) = (id, kind, profiles, on, state)
         self.title = title.isEmpty ? profiles.first ?? "" : title
         (self.from, self.to, self.terminal, self.kept, self.windowWaits) = (from, to, terminal, kept, windowWaits)
+        (self.byItself, self.at) = (byItself, at)
     }
 
     /// One a later version tells goes on, for all this one knows.
@@ -158,13 +193,18 @@ public struct UpdateEntry: Sendable, Equatable, Identifiable {
             default: .runs
             }
         let also = (told["profiles"] as? [Any] ?? []).compactMap { $0 as? String }
+        let at = (told["at"] as? NSNumber)?.doubleValue ?? 0
         self.init(
             id: id, kind: Kind(rawValue: words("kind")) ?? .update,
             profiles: also.isEmpty ? [words("profile")].filter { !$0.isEmpty } : also, title: words("title"),
             from: words("from"), to: words("to"), on: words("on"), state: stands,
             terminal: (told["terminal"] as? NSNumber)?.uint32Value, kept: count("kept"),
-            windowWaits: words("window") == "waits")
+            windowWaits: words("window") == "waits", byItself: told["by_itself"] as? Bool == true,
+            at: at > 0 ? Date(timeIntervalSince1970: at) : nil)
     }
+
+    /// It came by itself: its row says when, until the next one.
+    public var stands: Bool { byItself && state == .done }
 
     /// All that a computer keeps, in the order they are run; what does not
     /// read is left out.
@@ -226,11 +266,19 @@ public struct UpdateThing: Sendable, Equatable, Identifiable {
     public let entry: UpdateEntry?
 
     public init(moonship reading: VersionReading, entry: UpdateEntry? = nil) {
-        (id, profiles, self.reading, self.entry) = (VersionReading.moonship, [], reading, entry)
+        (id, profiles, self.reading, self.entry) = (VersionReading.moonship, [], reading, Self.told(entry, reading))
     }
 
     public init(_ profiles: [AgentProfile], reading: VersionReading, entry: UpdateEntry? = nil) {
-        (id, self.profiles, self.reading, self.entry) = (profiles.first?.id ?? "", profiles, reading, entry)
+        (id, self.profiles, self.reading) = (profiles.first?.id ?? "", profiles, reading)
+        self.entry = Self.told(entry, reading)
+    }
+
+    /// One that is done says no more once a newer version is out than the one
+    /// it brought: what was read since is no longer the version of before.
+    private static func told(_ entry: UpdateEntry?, _ reading: VersionReading) -> UpdateEntry? {
+        let anew = entry.map { !$0.from.isEmpty && $0.from != reading.installed } ?? false
+        return entry?.state == .done && reading.state == .behind && anew ? nil : entry
     }
 
     /// What is only known by its update: an agent on its way to the computer,
@@ -257,8 +305,20 @@ public struct UpdateThing: Sendable, Equatable, Identifiable {
     }
 
     /// A newer version is out that is not there yet.
-    public var behind: Bool { underWay || reading.state == .behind && entry?.state != .done }
+    public var behind: Bool { reading.state == .behind && entry?.state != .done }
     public var underWay: Bool { entry.map { !$0.state.over } ?? false }
+
+    /// Whether it needs the person: it asks something or did not go through,
+    /// or it is behind and its computer, which does so much of `itself`, does
+    /// not bring it.
+    public func needs(_ itself: ByItself?) -> Bool {
+        switch entry?.state {
+        case .asks?, .quiet?: entry?.byItself == false
+        case .failed?, .cut?: true
+        case .waits?, .queued?, .runs?: false
+        case .done?, nil: behind && !(reading.runs && itself?.brings(self) == true)
+        }
+    }
 
     /// What asks for its update.
     public var order: UpdateOrder {
@@ -289,10 +349,10 @@ public struct UpdateThing: Sendable, Equatable, Identifiable {
     }
 
     /// As a page has them: first what is behind or under way, and in each
-    /// part Moonship before the agents.
+    /// part Moonship before the agents. What came by itself is among the rest.
     public static func inOrder(_ things: [UpdateThing]) -> [UpdateThing] {
         func place(_ thing: UpdateThing) -> Int {
-            (thing.behind || thing.entry != nil ? 0 : 2) + (thing.isMoonship ? 0 : 1)
+            (thing.behind || thing.entry?.stands == false ? 0 : 2) + (thing.isMoonship ? 0 : 1)
         }
         return things.enumerated().sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }
             .map(\.element)

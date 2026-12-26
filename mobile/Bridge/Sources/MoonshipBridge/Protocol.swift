@@ -230,8 +230,13 @@ public enum Request: Sendable {
     /// talk at it.
     case versions(String, fresh: Bool)
     /// The updates the computer keeps (0.42.2): `list`, `start ORDER…`, and by
-    /// an update's number `now`, `out`, `again`, `away` and `show`.
+    /// an update's number `now`, `out`, `again`, `away` and `show`. Since 0.47
+    /// `by-itself moonship|agents install|check`: what it does of itself.
     case updates([String])
+    /// How Moonship is set up in the agents of the computer, or what the
+    /// person wants of it (0.43): `yes later` of all of them, `put PROFILE`.
+    /// Asked of a computer whose list tells it.
+    case setup([String])
     case review(GitReview)
     case workspace(WorkspaceRequest)
     case projects(ProjectRequest)
@@ -422,6 +427,9 @@ public enum Request: Sendable {
             w.flag(fresh)
         case .updates(let words):
             w.tag(131, UInt32(words.count))
+            for word in words { w.string(word) }
+        case .setup(let words):
+            w.tag(132, UInt32(words.count))
             for word in words { w.string(word) }
         }
         guard w.data.count <= 16 << 20 else { throw BridgeFailure.overflow }
