@@ -15,6 +15,10 @@ const PAGES: u8 = 4;
 /// By how many rows from its top on a view is found again.
 const IN_VIEW: usize = 24;
 
+/// Where less than this of what a press opened were in sight, in points, the
+/// view moves on: two steps of a turn.
+const SIGHT: f64 = 56.;
+
 /// What is known of the view between two layouts of its rows.
 #[derive(Debug, Default)]
 pub(super) struct Place {
@@ -22,8 +26,8 @@ pub(super) struct Place {
     /// began, from the feed's top: over it by as much as it is scrolled.
     room: f64,
     begins: f64,
-    /// The row of what was pressed, and how far under the feed's top it is.
-    pressed: Option<(String, u8, f64)>,
+    /// The row of what was pressed.
+    pressed: Option<Held>,
     /// Something was opened or folded: whether the end is followed is seen
     /// once it is known where that is.
     opened: bool,
@@ -32,6 +36,17 @@ pub(super) struct Place {
     /// Where somebody read as the chat's program began anew, until that is
     /// found in what the new one tells.
     back: Option<Back>,
+}
+
+/// A row that stays where it is as the rows are laid out next.
+#[derive(Debug)]
+struct Held {
+    id: String,
+    part: u8,
+    /// Where it is, from the feed's top on.
+    y: f64,
+    /// Where what a press on it opens begins.
+    opens: Option<f64>,
 }
 
 /// What was in a view: its rows from the top on, by their items and how far
@@ -77,6 +92,15 @@ fn line_kept(then: &Laid, now: &Laid, y: f64) -> Option<f64> {
     let n = then.lines.iter().position(|line| line.y + line.height > y)?;
     let (line, _) = place_after(now, chars_before(then, n, 0));
     Some(now.lines.get(line)?.y + y - then.lines[n].y)
+}
+
+/// How far a view `room` high moves on as a press opens something `high`
+/// that begins `at`. What was pressed stays where it is; only what would open
+/// under the view's end, as at the last line of a conversation, is brought
+/// into sight, by half the view at most.
+fn into_sight(at: f64, high: f64, room: f64) -> f64 {
+    let seen = room - at;
+    if high > 0. && seen < high.min(SIGHT) { high.min(room / 2.) - seen } else { 0. }
 }
 
 impl Talk {
@@ -132,7 +156,8 @@ impl Talk {
         let goes_on = matches!(act, Act::Whole(id) if self.opened.whole.contains(id));
         let text = at.checked_sub(1).map(|over| &built.rows[over]).filter(|text| goes_on && text.id == built.rows[at].id);
         let row = text.unwrap_or(&built.rows[at]);
-        self.place.pressed = Some((row.id.clone(), row.part, row.y + self.place.begins));
+        let opens = if text.is_some() { row.y + row.height } else { built.rows[at].y + built.rows[at].height };
+        self.place.pressed = Some(Held { id: row.id.clone(), part: row.part, y: row.y + self.place.begins, opens: Some(opens + self.place.begins) });
     }
 
     /// What stands under the box of step `id` stays where it is, as more of
@@ -141,7 +166,7 @@ impl Talk {
         let Some((_, built)) = &self.built else { return };
         let Some(at) = built.rows.iter().position(|row| row.id == id && row.part == 1) else { return };
         if let Some(next) = built.rows.get(at + 1) {
-            self.place.pressed = Some((next.id.clone(), next.part, next.y + self.place.begins));
+            self.place.pressed = Some(Held { id: next.id.clone(), part: next.part, y: next.y + self.place.begins, opens: None });
         }
     }
 
@@ -169,10 +194,13 @@ impl Talk {
     pub(super) fn keep_place(&mut self, before: &mut Built, same: bool) {
         let Some((_, built)) = &mut self.built else { return };
         let named = |rows: &[Row], id: &str, part: u8| rows.iter().position(|row| row.id == id && row.part == part);
-        if let Some((id, part, y)) = self.place.pressed.take()
-            && let Some(now) = named(&built.rows, &id, part)
+        if let Some(held) = self.place.pressed.take()
+            && let Some(now) = named(&built.rows, &held.id, held.part)
         {
-            (self.top, self.follow, self.place.opened) = (built.rows[now].y - y, false, true);
+            (self.top, self.follow, self.place.opened) = (built.rows[now].y - held.y, false, true);
+            if let Some(opens) = held.opens {
+                self.top += into_sight(opens, built.height - before.height, self.place.room);
+            }
             return;
         }
         if self.follow {
@@ -281,6 +309,17 @@ mod tests {
         assert_eq!(kept(&before[..4], &stopped, 70., 200.), Some(40.));
         assert_eq!(kept(&before, &rows(&[]), 70., 200.), None);
         assert_eq!(kept(&[], &before, 0., 200.), None);
+    }
+
+    #[test]
+    fn what_a_press_opens_under_the_end_of_the_view_comes_into_sight() {
+        // The last line of a conversation, at the view's end: all of what it
+        // opens, and of much the half of a view.
+        assert_eq!((into_sight(540., 120., 540.), into_sight(540., 900., 540.)), (120., 270.));
+        // Some of it is in sight, or all: nothing moves under the pointer.
+        assert_eq!((into_sight(440., 900., 540.), into_sight(500., 40., 540.)), (0., 0.));
+        // Nor does it where something folds.
+        assert_eq!(into_sight(540., -120., 540.), 0.);
     }
 
     /// The panel opens beside an answer that is longer than the feed is high.

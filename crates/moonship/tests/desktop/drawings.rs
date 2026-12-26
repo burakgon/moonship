@@ -171,8 +171,10 @@ fn a_number_over_a_diagram_shown_large_answers_no_question_under_it() {
     let id = play(&host, &format!("{}{question}\n", answers(&["```mermaid\nflowchart LR\n  App --> Core\n```"])));
     let mut app = open(&host);
     app.ask("focus in");
+    app.ask("resize 1280 1000");
     see(&mut app, " flowchart painted Core");
     see(&mut app, "\ntalk-ask q9 ");
+    app.still();
     app.click("talk-drawing-button x0/open-large");
     see(&mut app, "\ntalk-look x0/0 ");
     // The keys of a card that has just come wait a moment.

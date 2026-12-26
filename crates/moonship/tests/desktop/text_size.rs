@@ -196,6 +196,9 @@ fn a_table_and_a_long_diff_stand_in_a_narrow_pane_at_the_largest_size() {
     until(|| composer(&mut app) == "not yet");
     let mut seen = std::collections::BTreeMap::new();
     let feed = rect_of(&app.scene(), &format!("talk-feed {id} "));
+    // What was opened stays under the pointer: to the end from there.
+    app.ask(&format!("wheel {} {} -200", feed[0] + feed[2] / 2, feed[1] + feed[3] / 2));
+    until(|| app.scene().contains(" follow true "));
     // From the end of the conversation up to its start.
     for _ in 0..40 {
         app.still();

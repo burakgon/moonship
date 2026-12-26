@@ -223,8 +223,11 @@ fn every_way_a_turn_comes_out_is_on_its_button_and_in_what_that_opens() {
             app.click(&format!("talk-ran-open t{n}"));
             see(app, &format!("\ntalk-ran t{n} "));
         }
-        // What the last three open, together.
+        // What the last three open, together: what was opened stays under the
+        // pointer, so that the next is further down.
         for n in 10 * part + some.len() - 3..10 * part + some.len() {
+            app.ask("wheel 1200 1000 -200");
+            app.still();
             app.click(&format!("talk-ran t{n}"));
             see(app, &format!("\ntalk-what-ran t{n} "));
         }
