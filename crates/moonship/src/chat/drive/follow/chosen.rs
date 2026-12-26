@@ -170,11 +170,12 @@ fn offered(models: &[J]) -> Vec<J> {
 }
 
 impl Follow {
-    /// A client came, or the last one left. The first has Claude Code asked
-    /// for its models, away from the loop.
+    /// Whether clients are there, told with each turn of the loop. The first
+    /// that comes has Claude Code asked for its models, away from the loop;
+    /// where it told of none it is asked again only as somebody comes anew.
     pub(super) fn looked_at(&mut self, seen: bool) {
-        self.chosen.seen = seen;
-        if !seen || !self.chosen.models.is_empty() || self.chosen.asked.is_some() {
+        let comes = seen && !std::mem::replace(&mut self.chosen.seen, seen);
+        if !seen || !self.chosen.models.is_empty() || self.chosen.asked.is_some() || self.chosen.none && !comes {
             return;
         }
         let folder = crate::sys::variable(self.told.pid, "CLAUDE_CONFIG_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from);
@@ -453,6 +454,23 @@ mod tests {
         assert_eq!(names(&offered(&rows)), ["opus", "opus[1m]", "haiku"]);
         let alone = [rows[0].clone(), rows[3].clone()];
         assert_eq!((names(&offered(&alone)), listed(&alone, "claude-opus-5-5").and_then(|m| m.str("value"))), (vec!["default".to_owned(), "haiku".into()], Some("default")));
+    }
+
+    /// Each asking starts a Claude Code: with somebody there all the while,
+    /// one that told of no models is not asked at every turn of the loop.
+    #[test]
+    fn a_claude_code_that_told_of_no_models_is_not_asked_over_and_over() {
+        let (ours, _) = std::os::unix::net::UnixStream::pair().unwrap();
+        let told = Told { agent: "claude".into(), pid: i32::MAX, session: "one".into(), ..Told::default() };
+        let mut reader = Follow::new(Watch::stand_in(7, ours, Instant::now()), told);
+        let (tell, asked) = channel();
+        (reader.chosen.seen, reader.chosen.asked) = (true, Some(asked));
+        tell.send(Vec::new()).unwrap();
+        reader.beside(Instant::now());
+        for _ in 0..3 {
+            reader.looked_at(true);
+            assert!(reader.chosen.none && reader.chosen.asked.is_none());
+        }
     }
 
     /// Shift+Tab goes by way of the others: what was only passed there, by a
