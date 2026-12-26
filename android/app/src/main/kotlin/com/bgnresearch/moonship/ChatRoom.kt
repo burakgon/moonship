@@ -124,6 +124,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     val asks: ChatAsking = ChatAsking(line, keep, writing, host.scope, { host.app.getString(R.string.chat_not_sent) }) { android.os.SystemClock.elapsedRealtime() }
     /** What the program in its Terminal is had to show, where the conversation goes on there. */
     val inTerminal: ChatThere = ChatThere(line, keep, writing, host.scope)
+    /** What is done with the messages that wait and those that were not sent, and what of them can be brought back. */
+    val taken: ChatTaken = ChatTaken(line, writing, host.scope) { android.os.SystemClock.elapsedRealtime() }
     val draft: String get() = writing.draft
     val files get() = writing.files
     val outbox get() = writing.outbox
@@ -234,10 +236,6 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     private val stops = ChatStop(line, host.scope)
     fun stop() = stops.stop()
 
-    fun drop(id: String) {
-        host.scope.launch { try { line.drop(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
-    }
-
     fun go() {
         host.scope.launch { try { line.go() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
     }
@@ -286,6 +284,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     init {
         writing.resume()
+        writing.onSaid = taken::forget
         line.onChange = ::changed
         line.onEnd = { error ->
             parted()
@@ -306,6 +305,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             shelf.clear()
             ran.close()
             asks.anew()
+            taken.forget()
             offered.forget()
             named.forget()
             tells.forget()
@@ -324,6 +324,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         if (rewinding?.id in change.gone) rewinding = null
         for (id in change.items) if (line.item(id)?.state != "doing") seen.remove(id) else if (met) seen.putIfAbsent(id, clock())
         state?.now?.let { now -> if (now.item != null && now.since != null) seen[now.item!!] = now.since!! }
+        taken.told()
         asks.told(change)
         inTerminal.told()
         if (over) asks.end()
@@ -422,8 +423,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         }
     }
 
-    /** A message that may have arrived goes again only when the person says so: once, as a new message with the same files. */
-    fun sendAgain(item: ChatItem) = writing.say(item.text, now = state?.working != true, kept = item.onComputer(), once = item.id)
+    /** One that was not sent, or that may have arrived, was said once more by the person. */
     fun saidAgain(item: ChatItem) = writing.said(item.id)
 
     /** The item whole: a long output or diff. */
@@ -458,7 +458,6 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** The agent sleeps, or is on its way back from there: what waits goes once it is awake. */
     val sleeps by derivedStateOf { items.any { it.kind == "note" && it.id == ASLEEP } }
 
-    fun now(id: String) = request { line.now(id) }
     /** Takes a message to another [place] in the queue, counted from 0 without it. */
     fun move(id: String, place: Int): Deferred<Boolean> = asked { line.move(id, place) }
 

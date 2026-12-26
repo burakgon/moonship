@@ -38,14 +38,17 @@
         <item quantity="one">%d more waits · Show All</item>
         <item quantity="other">%d more wait · Show All</item>
     </plurals>
-    <plurals name="queue_clear_body">
-        <item quantity="one">The message that waits is taken away. It does not go to the agent.</item>
-        <item quantity="other">The %d messages that wait are taken away. None of them goes to the agent.</item>
+    <plurals name="taken_all">
+        <item quantity="one">%d message not sent.</item>
+        <item quantity="other">%d messages not sent.</item>
     </plurals>
+    <string name="taken_one">Not sent: “%1$s”</string>
+    <string name="taken_quote">Not sent: a quote</string>
+    <string name="dismissed_one">Dismissed: “%1$s”</string>
+    <string name="dismissed_quote">Dismissed: a quote</string>
     <string name="queue_fewer">Show Fewer</string>
     <string name="queue_send_all">Send All Now</string>
     <string name="queue_clear_all">Clear All</string>
-    <string name="queue_clear_title">Clear all that waits?</string>
     <string name="queue_resume">Resume</string>
     <string name="queue_up">Move Up</string>
     <string name="queue_down">Move Down</string>

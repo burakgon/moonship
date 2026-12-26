@@ -88,7 +88,7 @@ internal sealed interface WaitRow {
 /** The rows of what waits: the agent's [queue], of which [most] show unless [all] are asked for, with the one that is being changed
  * ([changing] is it and its place) and those on their way back from that where they belong; then what the chat has not taken yet. */
 internal fun waitRows(queue: List<ChatItem>, held: String?, changing: Pair<String, Int>?, outbox: List<Outgoing>, all: Boolean, most: Int): List<WaitRow> {
-    val back = outbox.filter { it.takes != null }
+    val back = outbox.filter { it.takes != null || it.place != null }
     val line = queue.mapIndexedTo(ArrayList<WaitRow>()) { place, item ->
         if (changing?.first == item.id) WaitRow.Changing(item.id)
         else back.firstOrNull { it.takes == item.id }?.let { WaitRow.Unsent(it) } ?: WaitRow.Waits(item, place)
@@ -102,7 +102,7 @@ internal fun waitRows(queue: List<ChatItem>, held: String?, changing: Pair<Strin
     val shown = if (all || line.size <= most) line else line.filterIndexed { at, row -> at < most || row is WaitRow.Changing || row is WaitRow.Unsent }
     rows += shown
     if (line.size > most && (all || shown.size < line.size)) rows += WaitRow.Rest(line.size - shown.size)
-    outbox.filter { it.takes == null }.mapTo(rows) { WaitRow.Unsent(it) }
+    outbox.filter { it !in back }.mapTo(rows) { WaitRow.Unsent(it) }
     return rows
 }
 
@@ -145,7 +145,6 @@ internal fun InHand(room: ChatRoom, hand: Hand, sides: Dp) = InHand(hand) { load
 private fun WaitHead(room: ChatRoom, row: WaitRow.Head) {
     // An older chat only lets the queue go on.
     val each = "move" in room.state?.can.orEmpty()
-    var clears by remember { mutableStateOf(false) }
     val waiting = room.waiting
     if (row.held == null && room.state?.goes != true) return
     Row(Modifier.fillMaxWidth().padding(top = 20.dp).testTag("chat-queue-list"), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
@@ -154,9 +153,10 @@ private fun WaitHead(room: ChatRoom, row: WaitRow.Head) {
         }
         WordsAndEnd(Type.row, Modifier.weight(1f), around = 14.dp, below = (-14).dp, hang = ACTION, end = {
             FlowRow {
-                if (row.held == null) WaitAction(t(R.string.queue_send_all), "queue-send-all") { for (item in waiting) if (item.state != "failed") room.now(item.id) }
+                if (row.held == null) WaitAction(t(R.string.queue_send_all), "queue-send-all") { room.taken.now(waiting.filter { it.state != "failed" }) }
                 else {
-                    if (each && row.count > 1) WaitAction(t(R.string.queue_clear_all), "queue-clear-all", quiet = true) { clears = true }
+                    // Undo stands over the field then.
+                    if (each && row.count > 1) WaitAction(t(R.string.queue_clear_all), "queue-clear-all", quiet = true) { room.taken.takeOut(waiting) }
                     WaitAction(t(if (each) R.string.queue_resume else R.string.chat_send_waiting), "chat-go") { room.go() }
                 }
             }
@@ -164,11 +164,6 @@ private fun WaitHead(room: ChatRoom, row: WaitRow.Head) {
             NameText(row.held?.let { said(it) } ?: pluralStringResource(R.plurals.queue_waiting, row.count, row.count), Modifier.padding(vertical = 14.dp),
                 color = if (row.held == null) ink.muted else ink.warning)
         }
-    }
-    if (clears) Confirm(t(R.string.queue_clear_title), pluralStringResource(R.plurals.queue_clear_body, waiting.size, waiting.size), t(R.string.queue_clear_all),
-        { clears = false }, danger = true) {
-        clears = false
-        for (item in waiting) room.drop(item.id)
     }
 }
 
@@ -182,6 +177,8 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry
     val held = room.state?.held != null
     val goes = room.state?.goes == true
     val count = room.waiting.size
+    // While the chat has not answered what was asked about it, nothing is asked again.
+    val asked = room.taken.asks(message)
     val names = message.objects("files").map { it.optString("name").ifEmpty { it.optString("path").substringAfterLast('/') } }
     val context = LocalContext.current
     // One the person did not write says who sent it before its words.
@@ -192,22 +189,22 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry
     val steps = if (!each) emptyList() else listOfNotNull(up.takeIf { row.place > 0 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place - 1); true } },
         down.takeIf { row.place < count - 1 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place + 1); true } })
     WaitBubble(if (who == null) message.text else "$who: ${message.text}", names, "waiting-${message.id}", more = "waiting-more-${message.id}", lifted = lifted, steps = steps,
-        hold = { close -> carry?.lift(row, close) }, menu = {
+        meant = { room.taken.meant() }, quiet = asked, hold = { close -> carry?.lift(row, close) }, menu = {
         val other = room.editing != null
         group {
-            if (!lost) item(t(R.string.queue_edit), G.Pencil, "waiting-change-${message.id}", note = if (other) t(R.string.wait_change_first) else null, enabled = !other) {
+            if (!lost) item(t(R.string.queue_edit), G.Pencil, "waiting-change-${message.id}", note = if (other) t(R.string.wait_change_first) else null, enabled = !other && !asked) {
                 room.writing.change(message)
             }
             if (message.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "waiting-copy") { context.copy(message.text) }
         }
-        group { item(t(R.string.queue_remove), G.Trash, "waiting-remove-${message.id}", danger = true) { room.drop(message.id) } }
+        group { item(t(R.string.queue_remove), G.Trash, "waiting-remove-${message.id}", danger = true, enabled = !asked) { room.taken.takeOut(listOf(message)) } }
     }) {
         WaitState(when {
             lost -> said(message.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }
             held || room.sleeps || room.state?.asksFirst == true -> t(R.string.wait_held)
             else -> t(R.string.wait_turn)
         }, if (lost) ink.danger else ink.muted, "waiting-state-${message.id}")
-        if (goes && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}") { room.now(message.id) }
+        if (goes && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}", enabled = !asked) { if (room.taken.meant()) room.taken.now(listOf(message)) }
     }
 }
 
@@ -268,11 +265,12 @@ internal fun Unsent(host: Computer, notices: Notices) {
 
 /** Words that have not been said yet, in the place of a message at the right: its outline dashed. Under them what they wait for, with what can
  * be done at once, and the rest in the [menu] at "…". Held, the words are taken up ([hold]) with their menu; TalkBack has [steps] for that. [lifted], they are as wide as they
- * need, and stand off from nothing. */
+ * need, and stand off from nothing. A touch that is not [meant] for them does nothing; [quiet], something is asked about them already. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Color = ink.text, more: String = "", lifted: Boolean = false,
-    steps: List<CustomAccessibilityAction> = emptyList(), hold: ((close: () -> Unit) -> Unit)? = null, menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
+    steps: List<CustomAccessibilityAction> = emptyList(), meant: () -> Boolean = { true }, quiet: Boolean = false, hold: ((close: () -> Unit) -> Unit)? = null,
+    menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     // The same menu, beside the words themselves: who holds them sees what is held.
     var shown by remember { mutableStateOf(false) }
@@ -283,7 +281,7 @@ private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Co
                 role = Role.Button, onLongClick = {
                     shown = true
                     hold?.invoke { shown = false }
-                }) { shown = true }.semantics { customActions = steps }).dashed(ink.text.copy(alpha = .3f)).testTag(tag).padding(horizontal = 15.dp, vertical = 10.dp),
+                }) { if (meant()) shown = true }.semantics { customActions = steps }).dashed(ink.text.copy(alpha = .3f)).testTag(tag).padding(horizontal = 15.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.End) {
                 for (name in files.take(FILES)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     AtFirstLine(Type.second, width = 16.dp) { Glyph(G.File, tint = ink.muted, size = 14.dp.grown()) }
@@ -298,7 +296,7 @@ private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Co
         FlowRow(horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
             under()
             if (menu != null) Box {
-                HeadControl(G.Ellipsis, opens, tag = more) { open = true }
+                HeadControl(G.Ellipsis, opens, tag = more, enabled = !quiet) { if (meant()) open = true }
                 MenuPopup(open, { open = false }, rows = menu)
             }
         }
@@ -314,10 +312,10 @@ private fun WaitState(words: String, tint: Color, tag: String) = Row(Modifier.he
 
 /** What can be done at once about words that wait, by its name beside or under them. */
 @Composable
-internal fun WaitAction(words: String, tag: String, quiet: Boolean = false, press: () -> Unit) =
-    Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = press).testTag(tag)
+internal fun WaitAction(words: String, tag: String, quiet: Boolean = false, enabled: Boolean = true, press: () -> Unit) =
+    Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(enabled, role = Role.Button, onClick = press).testTag(tag)
         .padding(horizontal = ACTION, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Text(words, color = if (quiet) ink.muted else Brand.word, style = Type.second.copy(fontWeight = FontWeight.SemiBold))
+        Text(words, color = if (!enabled) ink.quiet else if (quiet) ink.muted else Brand.word, style = Type.second.copy(fontWeight = FontWeight.SemiBold))
     }
 
 /** As wide as it needs, and at most that [share] of the width there is. */

@@ -164,10 +164,8 @@ internal class TourFoot : Tour() {
             shot("foot-paused", 600)
             up("queue-clear-all")
             tap("queue-clear-all")
-            shot("foot-clear-asks", 350)
-            back()
-            main { for (item in room.waiting) room.drop(item.id) }
             waitFor("nothing waits") { room.waiting.isEmpty() }
+            shot("foot-cleared", 350)
             shot("foot-idle", 500)
             type("Measure it on the cover")
             hide()

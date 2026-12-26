@@ -262,6 +262,7 @@ struct ChatComposer<Over: View>: View {
     /// Where words in the field came from that were not written for what is
     /// shown now, and what did not go.
     @ViewBuilder private var notes: some View {
+        if !feed.taken.gone.isEmpty { ChatTakenLine(feed: feed) }
         if let note = feed.fieldNote {
             Text(ChatWriting.note(note))
                 .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 4)

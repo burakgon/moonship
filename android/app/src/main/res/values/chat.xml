@@ -19,6 +19,9 @@
     <string name="chat_unsure">It may have arrived.</string>
     <string name="chat_send_again">Send Again</string>
     <string name="chat_not_sent">Not sent.</string>
+    <string name="chat_dismiss">Dismiss</string>
+    <string name="chat_unread">Waiting to be read</string>
+    <string name="chat_unread_stopped">Not read before you stopped it.</string>
     <string name="chat_allowed">Allowed</string>
     <string name="chat_denied">Not allowed</string>
     <string name="chat_ask_gone">No longer asked</string>

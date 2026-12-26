@@ -197,13 +197,22 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
             "draft" -> drafted(request.optString("text"), "Ada's phone", request.optJSONArray("quotes").list(), request.optJSONArray("files").list())
             "file" -> answer.put("file", "u${++last}")
             "send" -> {
+                val instead = request.opt("instead") as? String
+                if (instead != null) when (items[instead]?.optString("state")) {
+                    "failed", "unsure" -> Unit
+                    "sent" -> throw Refused("It arrived after all, and was not sent again.")
+                    null -> throw Refused("It was sent again already, or dismissed.")
+                    else -> throw Refused("It is on its way already.")
+                }
                 val id = "m${++last}"
-                val waits = phase == "working" && request.optString("when") == "after"
+                if (request.optBoolean("hold")) held = held ?: "Paused since you stopped it."
+                val waits = (phase == "working" || request.optBoolean("hold")) && request.optString("when") == "after"
                 val files = request.getJSONArray("files")
                 items[id] = JSONObject().put("id", id).put("kind", "user").put("at", last).put("text", request.optString("text")).put("files", files)
                     .put("state", if (waits) "waiting" else "sent")
                 if (waits) queue.add(request.optInt("place", queue.size).coerceAtMost(queue.size), id)
                 set(items.getValue(id))
+                if (instead != null) leaves(listOf(instead))
                 if (draft?.optString("text") == request.optString("text") && draft?.has("quotes") == false && draft?.has("files") == false) drafted("", "Ada's phone")
             }
             "edit" -> {
@@ -212,9 +221,11 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 set(item)
             }
             "drop" -> {
-                val id = waitingItem(request).getString("id")
+                val id = request.getString("id").takeIf { items[it]?.optString("state") in setOf("failed", "unsure") } ?: waitingItem(request).getString("id")
                 items.remove(id)
                 queue -= id
+                // Nothing is held where nothing waits.
+                if (queue.isEmpty()) held = null
                 say(numbered().put("gone", JSONArray(listOf(id))))
                 tellState()
             }

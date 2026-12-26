@@ -97,6 +97,14 @@
 "Discard your edits?" = "Düzenlemeleriniz silinsin mi?";
 "Disconnect" = "Bağlantıyı Kes";
 "Dismiss" = "Kapat";
+"chat.dismiss" = "Kaldır";
+"Waiting to be read" = "Okunmayı bekliyor";
+"Not read before you stopped it." = "Siz durdurmadan önce okunmadı.";
+"Not sent: “%@”" = "Gönderilmedi: “%@”";
+"Not sent: a quote" = "Gönderilmedi: bir alıntı";
+"Dismissed: “%@”" = "Kaldırıldı: “%@”";
+"Dismissed: a quote" = "Kaldırıldı: bir alıntı";
+"%lld messages not sent." = "%lld mesaj gönderilmedi.";
 "Done" = "Bitti";
 "Double tap to lock" = "Kilitlemek için iki kez dokunun";
 "Down" = "Aşağı";

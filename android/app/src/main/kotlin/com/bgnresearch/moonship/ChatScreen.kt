@@ -370,33 +370,47 @@ private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, repeat: () -> 
         // In a conversation that goes on in its Terminal nearly all is said there: only who else did is told.
         if (by.isNotEmpty() && by != room.by && !(room.follows && by == "Terminal") && !told) Text(if (by == "Terminal") t(R.string.chat_in_terminal) else by,
             Modifier.padding(top = 4.dp, end = 4.dp), color = ink.muted, style = Type.small, textAlign = TextAlign.End)
-        when (item.state) {
-            "unsure" -> Sent(room, item, t(R.string.chat_unsure), ink.warning)
+        val why = item.json.optString("why").takeIf { item.state == "sending" && it.isNotBlank() }
+        when {
+            item.state == "unsure" -> Sent(room, item, t(R.string.chat_unsure), ink.warning)
             // Why it was not sent, in the chat's quiet words, over "Not sent." and Send Again (0.29, the window's rule).
-            "failed" -> Sent(room, item, t(R.string.chat_not_sent), ink.danger, refusal(item.json.optString("why")))
+            item.state == "failed" -> Sent(room, item, t(R.string.chat_not_sent), ink.danger, refusal(item.json.optString("why")))
             // Refused while the agent is not in front in its Terminal (0.29): it waits with the computer's words, tried again
             // once a second, and goes once the agent is in front; the Terminal is where to bring it there.
-            "sending" -> item.json.optString("why").takeIf { it.isNotBlank() }?.let { why ->
-                Column(Modifier.padding(top = 4.dp).fillMaxWidth(.84f), horizontalAlignment = Alignment.End) {
-                    Text(said(why), Modifier.testTag("waits-${item.id}"), color = ink.warning, style = Type.second, textAlign = TextAlign.End)
-                    if (room.follows) WordButton(t(R.string.chat_show_terminal), "waits-terminal-${item.id}") { room.showTerminal() }
-                }
+            why != null -> Column(Modifier.padding(top = 4.dp).fillMaxWidth(.84f), horizontalAlignment = Alignment.End) {
+                Text(said(why), Modifier.testTag("waits-${item.id}"), color = ink.warning, style = Type.second, textAlign = TextAlign.End)
+                if (room.follows) WordButton(t(R.string.chat_show_terminal), "waits-terminal-${item.id}") { room.showTerminal() }
+            }
+            // The agent has it and has not read it (0.48). As its turn was stopped it let go of it.
+            item.json.opt("unread") == true -> {
+                val stopped = remember(room.items, item.turn) { room.items.any { it.id == item.turn && it.json.optString("end") == "stopped" } }
+                Text(t(if (stopped) R.string.chat_unread_stopped else R.string.chat_unread), Modifier.padding(top = 4.dp).fillMaxWidth(.84f).testTag("unread-${item.id}"),
+                    color = ink.muted, style = Type.second, textAlign = TextAlign.End)
             }
         }
     }
 }
 
-/** What became of a message that did not surely arrive, [why] over it where that is told, and the same once more: under the words where it has no room beside
- * them. */
+/** What became of a message that did not surely arrive, [why] over it where that is told, and what can be done with it: the same once more, its words in the field
+ * again, or away with it. The buttons stand under the words where they have no room beside them. */
 @Composable
 private fun Sent(room: ChatRoom, item: ChatItem, words: String, tint: Color, why: String? = null) {
-    Column(Modifier.fillMaxWidth(.84f), horizontalAlignment = Alignment.End) {
-        if (why != null) Text(saidSentences(why), Modifier.padding(top = 4.dp).testTag("not-sent-why-${item.id}"), color = ink.muted, style = Type.second, textAlign = TextAlign.End)
+    val taken = room.taken
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        if (why != null) Text(saidSentences(why), Modifier.padding(top = 4.dp).fillMaxWidth(.84f).testTag("not-sent-why-${item.id}"), color = ink.muted, style = Type.second,
+            textAlign = TextAlign.End)
         // Once it was said again, that one stands for it.
         if (room.saidAgain(item)) Text(words, Modifier.padding(top = 4.dp), color = tint, style = Type.second)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically) {
+            val free = !taken.asks(item)
             Text(words, color = tint, style = Type.second)
-            WordButton(t(R.string.chat_send_again), "send-again") { room.sendAgain(item) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.End)) {
+                WordButton(t(R.string.chat_send_again), "send-again", enabled = free) { taken.sendAgain(item) }
+                if (taken.again) {
+                    WordButton(t(R.string.queue_edit), "not-sent-edit", enabled = free) { taken.edit(item) }
+                    WordButton(t(R.string.chat_dismiss), "not-sent-dismiss", enabled = free) { taken.dismiss(item) }
+                }
+            }
         }
     }
 }

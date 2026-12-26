@@ -19,6 +19,9 @@
     <string name="chat_unsure">Ulaşmış olabilir.</string>
     <string name="chat_send_again">Yeniden Gönder</string>
     <string name="chat_not_sent">Gönderilmedi.</string>
+    <string name="chat_dismiss">Kaldır</string>
+    <string name="chat_unread">Okunmayı bekliyor</string>
+    <string name="chat_unread_stopped">Siz durdurmadan önce okunmadı.</string>
     <string name="chat_allowed">İzin verildi</string>
     <string name="chat_denied">İzin verilmedi</string>
     <string name="chat_ask_gone">Artık sorulmuyor</string>

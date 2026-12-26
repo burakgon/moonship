@@ -209,10 +209,10 @@ internal fun WorkNote(words: String, tint: Color, modifier: Modifier = Modifier)
 
 /** A word that is pressed in a conversation, as high as a finger. It is seen a little beyond itself and still begins and ends where the words around it do. */
 @Composable
-internal fun WordButton(words: String, tag: String, modifier: Modifier = Modifier, press: () -> Unit) =
-    Box(modifier.hangs(10.dp).heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = press).testTag(tag)
+internal fun WordButton(words: String, tag: String, modifier: Modifier = Modifier, enabled: Boolean = true, press: () -> Unit) =
+    Box(modifier.hangs(10.dp).heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(enabled, role = Role.Button, onClick = press).testTag(tag)
         .padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
-        Text(words, color = Brand.word, style = Type.second.copy(fontWeight = FontWeight.SemiBold))
+        Text(words, color = if (enabled) Brand.word else ink.quiet, style = Type.second.copy(fontWeight = FontWeight.SemiBold))
     }
 
 /** What stands for work that is folded away: in as many lines as its [words] need at their size, and with its arrow. A turn's words begin where an answer's do

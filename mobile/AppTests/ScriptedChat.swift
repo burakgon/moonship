@@ -41,6 +41,8 @@ import Testing
     var part: [String: Any]?
     /// A turn is at work: what is said waits for its end.
     var working = false
+    /// Why what waits does not go by itself.
+    private(set) var held: String?
     /// What it took of files, by their ids: how many bytes of each.
     private(set) var files = [String: Int]()
     private var taken = [String: String]()
@@ -102,7 +104,14 @@ import Testing
         [
             "phase": asks.isEmpty ? working ? "working" : "quiet" : "asking", "can": can, "form": "chat", "asks": asks,
             "queue": queue, "options": options,
-        ].merging(plan) { $1 }
+        ].merging(held.map { ["held": $0] } ?? [:]) { $1 }.merging(plan) { $1 }
+    }
+
+    /// What waits is held, or not any more.
+    func hold(_ why: String?) {
+        held = why
+        open()
+        if reached { say(line(["n": 0, "state": state])) }
     }
 
     /// How its plan stands, as its state tells it.
@@ -123,7 +132,11 @@ import Testing
         var more = answers[what].map { "," + $0 } ?? "", told = [String]()
         switch what {
         case "draft": told = [keep(line, by: UIDevice.current.name)]
-        case "send": told = [sent(line, key)]
+        case "send":
+            let instead = line["instead"] as? String
+            if let instead, !notSent(instead) { return [refusal(key, "It was sent again already, or dismissed.")] }
+            told = [sent(line, key)] + (instead.map { [gone($0)] } ?? [])
+        case "drop" where notSent(line["id"] as? String): told = [gone(line["id"] as? String ?? "")]
         case "drop", "edit":
             guard let id = line["id"] as? String, let at = queue.firstIndex(of: id) else {
                 let there = items.contains { $0["id"] as? String == line["id"] as? String }
@@ -182,7 +195,8 @@ import Testing
                 $0 as? [String: Any] ?? ["name": $0, "path": "/shop/up/\($0)"]
             },
         ]
-        if working || !asks.isEmpty {
+        if message["hold"] as? Bool == true { held = held ?? "Paused since you stopped it." }
+        if working || !asks.isEmpty || held != nil {
             item["state"] = "waiting"
             queue.insert("u\(clock)", at: min(message["place"] as? Int ?? queue.count, queue.count))
         }
@@ -193,9 +207,20 @@ import Testing
 
     private func dropped(_ id: String, _ at: Int) -> String {
         queue.remove(at: at)
+        // Nothing is held where nothing waits.
+        if queue.isEmpty { held = nil }
+        return gone(id)
+    }
+
+    private func gone(_ id: String) -> String {
         items.removeAll { $0["id"] as? String == id }
         open()
         return line(["n": 0, "gone": [id], "state": state])
+    }
+
+    /// Whether that is a message that was not sent, or that may have arrived.
+    private func notSent(_ id: String?) -> Bool {
+        items.contains { $0["id"] as? String == id && ["failed", "unsure"].contains($0["state"] as? String) }
     }
 
     private func tell(_ id: String, _ change: (inout [String: Any]) -> Void) -> String {

@@ -731,49 +731,64 @@ struct ChatBubble: View {
                     .frame(maxWidth: widest, alignment: .trailing)
             }
             if !item.text.isEmpty { said } else if backed { back }
-            switch item.state {
-            case "sending":
-                if let why = item["why"]?.string.map({ String($0.prefix(400)) }), !why.isEmpty {
-                    // It waits to be written (0.29): why, not a spinner for ever;
-                    // it goes by itself once its agent is in front again.
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Label {
-                            Text(verbatim: ChatWords.local(why)).multilineTextAlignment(.trailing)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } icon: {
-                            Image(systemName: "pause.circle")
-                        }
-                        .foregroundStyle(Ink.waitingText)
-                        .accessibilityIdentifier("chat-message-waits")
-                        if feed.state?["follows"]?.bool == true {
-                            Button("Show Terminal") { feed.showTerminal() }.fontWeight(.semibold)
-                                .accessibilityIdentifier("chat-message-waits-terminal")
-                        }
-                    }
-                    .font(.caption)
-                    .frame(maxWidth: widest, alignment: .trailing)
-                } else {
-                    Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
-                }
-            case _ where item.state == "unsure" || item.state == "failed" || item.state == "waiting" && feed.over:
-                // "It may have arrived." or "Not sent.", and the message once more while the
-                // conversation goes on; over it, as the window, why it was not sent (0.29).
+            if let waits {
+                // It waits to be written (0.29): why, not a spinner for ever;
+                // it goes by itself once its agent is in front again.
                 VStack(alignment: .trailing, spacing: 4) {
+                    Label {
+                        Text(verbatim: ChatWords.local(waits)).multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "pause.circle")
+                    }
+                    .foregroundStyle(Ink.waitingText)
+                    .accessibilityIdentifier("chat-message-waits")
+                    if feed.state?["follows"]?.bool == true {
+                        Button("Show Terminal") { feed.showTerminal() }.fontWeight(.semibold)
+                            .accessibilityIdentifier("chat-message-waits-terminal")
+                    }
+                }
+                .font(.footnote)
+                .frame(maxWidth: widest, alignment: .trailing)
+            } else if let unread {
+                Text(unread).font(.footnote).foregroundStyle(Ink.secondary).multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: widest, alignment: .trailing)
+                    .accessibilityIdentifier("chat-unread")
+            } else if item.state == "sending" {
+                Text("Sending…").font(.footnote).foregroundStyle(Ink.secondary)
+            } else if item.state == "unsure" || item.state == "failed" || item.state == "waiting" && feed.over {
+                // "It may have arrived." or "Not sent.", and what can be done with it while the
+                // conversation goes on; over it, as the window, why it was not sent (0.29).
+                VStack(alignment: .trailing, spacing: 0) {
                     if item.state == "failed", let why = ChatRefusal.why(item["why"]?.string.map { String($0.prefix(400)) }) {
                         Text(verbatim: ChatWords.sentences(why)).foregroundStyle(Ink.secondary)
                             .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: widest, alignment: .trailing)
                             .accessibilityIdentifier("chat-not-sent-why")
                     }
-                    // Large words have no room beside each other: neither
-                    // breaks in its middle.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) { became }
-                        VStack(alignment: .trailing, spacing: 6) { became }
+                    if feed.over {
+                        became
+                    } else {
+                        // What has no room beside the rest stands under it: nothing breaks in
+                        // its middle.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) {
+                                became
+                                HStack(spacing: 18) { ways }
+                            }
+                            VStack(alignment: .trailing, spacing: 0) {
+                                became
+                                HStack(spacing: 18) { ways }
+                            }
+                            VStack(alignment: .trailing, spacing: 0) {
+                                became
+                                ways
+                            }
+                        }
                     }
                 }
-                .font(.caption)
-                .frame(maxWidth: widest, alignment: .trailing)
-            default: EmptyView()
+                .font(.footnote)
             }
             // Who wrote it, where it was someone else: a followed conversation is written to in its Terminal.
             // Said once: not where a note over it says who sent it (0.29), as a computer of 0.28 puts none.
@@ -787,22 +802,50 @@ struct ChatBubble: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    /// What became of one that did not surely arrive, and the same once more.
-    @ViewBuilder private var became: some View {
+    /// Why one on its way is not written yet.
+    private var waits: String? {
+        guard item.state == "sending", let why = item["why"]?.string, !why.isEmpty else { return nil }
+        return String(why.prefix(400))
+    }
+
+    /// The agent has it and has not read it (0.48): it does once the step that runs is over,
+    /// or the turn. As its turn was stopped it let go of it.
+    private var unread: LocalizedStringKey? {
+        guard item["unread"]?.bool == true else { return nil }
+        let turn = feed.items.first { $0.kind == "turn" && $0.id == item.turn }
+        return turn?["end"]?.string == "stopped" ? "Not read before you stopped it." : "Waiting to be read"
+    }
+
+    /// What became of one that did not surely arrive.
+    private var became: some View {
         Text(
             verbatim: item.state == "unsure"
                 ? ChatWords.local(item["why"]?.string ?? "It may have arrived.") : String(localized: "Not sent.")
         )
         .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failedText)
-        if !feed.over {
-            Button("Send Again") {
-                if let chat = terminal.conversation {
-                    let files = ChatDraftExtras(files: item["files"]?.array ?? [])
-                    feed.send(item.text, extras: files, after: false, chat: chat)
-                }
-            }
-            .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
+    }
+
+    /// What can be done with it: the same once more, its words in the field again, or away
+    /// with it. An older program only sends it once more.
+    @ViewBuilder private var ways: some View {
+        way(Text("Send Again"), "chat-send-again") {
+            if let chat = terminal.conversation { feed.sendAgain(item, chat: chat) }
         }
+        if feed.takesPlace {
+            way(Text("Edit"), "chat-not-sent-edit") { feed.edit(item) }
+            way(Text(String(localized: "chat.dismiss", defaultValue: "Dismiss")), "chat-not-sent-dismiss") {
+                feed.dismiss(item)
+            }
+        }
+    }
+
+    private func way(_ name: Text, _ id: String, _ press: @escaping () -> Void) -> some View {
+        let asked = feed.asks(about: item)
+        return Button(action: press) {
+            name.fontWeight(.semibold).fixedSize().frame(minHeight: 32).contentShape(.rect)
+        }
+        .buttonStyle(.plain).foregroundStyle(asked ? Ink.tertiary : Brand.blue).disabled(asked)
+        .accessibilityIdentifier(id)
     }
 }
 

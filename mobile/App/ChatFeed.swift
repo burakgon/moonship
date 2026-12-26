@@ -106,6 +106,12 @@ final class ChatFeed {
     @ObservationIgnored var delivery: Task<Void, Never>?
     /// Why the last message wasn't taken, in the chat's words.
     var problemWithSend: String?
+    /// Messages that were just taken out of those that wait, or dismissed, and what is
+    /// asked about one now (`ChatTaken`).
+    var taken = ChatTaken()
+    /// When others waited than before, and when what stands under a message was pressed last.
+    @ObservationIgnored var queueMoved: ContinuousClock.Instant?
+    @ObservationIgnored var pressedBelow: ContinuousClock.Instant?
     /// The note that is written on a plan, kept with every change (`ChatPlans`).
     var noting: PlanNote? {
         didSet { if let noting, noting != oldValue { writing.plans.type(noting) } }
@@ -353,6 +359,7 @@ final class ChatFeed {
         if let hello, session.hello?.chat != hello.chat {
             shelf.clear()
             looked = PlansLooked()
+            taken = ChatTaken()
             (commands, commandsRead) = ([], false)
             (paths, pathsReader, pathsFailed) = (nil, nil, false)
         }
@@ -365,6 +372,7 @@ final class ChatFeed {
         let named = Self.named(items)
         if named != self.named { self.named = named }
         if going != nil || session.state?["going"]?.string != nil { changed = .now }
+        if let queue = state?.queue, !queue.isEmpty, queue != session.state?.queue { queueMoved = .now }
         state = session.state
         if session.hello?.epoch != hello?.epoch {
             began = nil

@@ -31,20 +31,25 @@ internal class Outgoing(val key: String, val text: String, val files: List<ChatF
     /** What the chat has to do before it hears this: to plan first, for words after "/plan". */
     val first: JSONObject? = null,
     /** Why it was refused, in the chat's words: then it waits for the person to say it again. */
-    val why: String? = null) {
+    val why: String? = null,
+    /** It was taken out of a queue that was held, and goes back as it was: it lets nothing go (0.48). */
+    val hold: Boolean = false,
+    /** The message that was not sent, in whose place it goes (0.48). */
+    val instead: String? = null) {
     /** What it says where it can only be told of: its words, or by their names the files it was without any. */
     val told get() = text.trim().ifEmpty { (files.map { it.name } + kept.map { it.optString("name") }).joinToString("\n") }
 
     fun with(key: String = this.key, takes: String? = this.takes, place: Int? = this.place, why: String? = null) =
-        Outgoing(key, text, files, now, kept, takes, place, once, first, why)
+        Outgoing(key, text, files, now, kept, takes, place, once, first, why, hold, instead)
 
     fun json(): JSONObject = JSONObject().put("key", key).put("text", text).put("now", now).put("files", JSONArray(files.map { it.json() }))
         .put("kept", JSONArray(kept)).putOpt("takes", takes).putOpt("place", place).putOpt("once", once).putOpt("first", first).putOpt("why", why)
+        .apply { if (hold) put("hold", true) }.putOpt("instead", instead)
 
     companion object {
         fun of(json: JSONObject) = Outgoing(json.getString("key"), json.optString("text"), json.list("files").map(ChatFile::of),
             json.optBoolean("now", true), json.list("kept"), json.opt("takes") as? String, (json.opt("place") as? Number)?.toInt(),
-            json.opt("once") as? String, json.optJSONObject("first"), json.opt("why") as? String)
+            json.opt("once") as? String, json.optJSONObject("first"), json.opt("why") as? String, json.optBoolean("hold"), json.opt("instead") as? String)
     }
 }
 

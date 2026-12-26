@@ -26,6 +26,11 @@ enum ChatOutbox {
         var plan: String?
         /// Words after "/compact": what it keeps.
         var compacts: Bool?
+        /// It was taken out of a queue that was held, and goes back as it was: it lets
+        /// nothing go (0.48).
+        var hold: Bool?
+        /// The message that was not sent, in whose place it goes (0.48).
+        var replaces: String?
         /// The computer its chat is on.
         var home: UUID?
         var id: String { key }
@@ -172,6 +177,8 @@ extension ChatFeed {
         if ready, asked != nil, entry.compacts != true { fieldNote = ChatWriting.queued }
         // What one says is seen to go, wherever in the conversation one was reading.
         stand.stands(0)
+        // What was taken out before the next message stays out.
+        if entry.place == nil, entry.edits == nil, entry.compacts != true { taken.forget() }
         writing.outbox.append(entry)
         deliver(entry)
     }
@@ -230,6 +237,8 @@ extension ChatFeed {
         }
         var line: [String: Any] = ["do": "send", "text": extras.quoted(entry.text), "files": files, "when": entry.when]
         line["place"] = entry.place
+        line["hold"] = entry.hold
+        line["instead"] = entry.replaces
         return line
     }
 
@@ -246,8 +255,11 @@ extension ChatFeed {
             guard writing.outbox.contains(where: { $0.key == entry.key }) else { return }
             problemWithSend = why
             if fieldNote == ChatWriting.queued { fieldNote = nil }
-            giveBack(ChatShared(entry.typed, entry.extras ?? ChatDraftExtras()), files: files)
-            if writing !== self.writing { fieldNote = ChatWriting.moved }
+            // The one whose place it was to take stands there still, with the same words.
+            if entry.replaces == nil {
+                giveBack(ChatShared(entry.typed, entry.extras ?? ChatDraftExtras()), files: files)
+                if writing !== self.writing { fieldNote = ChatWriting.moved }
+            }
             done(entry, writing)
         } catch {}
     }

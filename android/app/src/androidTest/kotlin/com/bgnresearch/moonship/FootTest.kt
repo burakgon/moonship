@@ -47,7 +47,7 @@ internal class FootTest : Tour() {
         main {
             files.toList().forEach(writing::remove)
             writing.write("")
-            waiting.forEach { drop(it.id) }
+            taken.takeOut(waiting)
         }
         waitFor("nothing waits") { waiting.isEmpty() }
         settle()

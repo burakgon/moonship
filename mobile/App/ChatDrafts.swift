@@ -18,6 +18,8 @@ struct ChatEditing: Codable, Equatable {
     var card: String?
     /// The chat has not said yet that it left the queue.
     var leaves: Bool
+    /// The queue was held as it left: it is again as it goes back (0.48).
+    var held: Bool?
 }
 
 /// What the conversation's draft holds beside its words: quotes and files a
@@ -142,7 +144,8 @@ extension ChatFeed {
         let moves = state?.can.contains("move") == true
         editing = ChatEditing(
             id: item.id, moves: moves, place: state?.queue.firstIndex(of: item.id) ?? 0, text: item.text,
-            files: item["files"]?.array ?? [], before: draft, card: writing.card, leaves: moves)
+            files: item["files"]?.array ?? [], before: draft, card: writing.card, leaves: moves,
+            held: state?.held != nil && takesPlace ? true : nil)
         draft = item.text
         typed()
         takeOut()
@@ -204,6 +207,7 @@ extension ChatFeed {
         if editing.moves {
             if !editing.files.isEmpty { entry.extras = ChatDraftExtras(files: editing.files) }
             entry.place = editing.place
+            entry.hold = editing.held
             if editing.leaves { entry.instead = editing.id }
         } else {
             entry.edits = editing.id
@@ -392,9 +396,8 @@ struct ChatQueue: View {
                 Text(verbatim: ChatWords.local(why)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             }
             if !type.isAccessibilitySize { Spacer(minLength: 6) }
-            Button("Clear All") {
-                for item in feed.queued { feed.ask(["do": "drop", "id": item.id]) }
-            }
+            // Undo stands over the field then.
+            Button("Clear All") { feed.takeOut(feed.queued) }
             .font(.subheadline).foregroundStyle(Ink.secondary).accessibilityIdentifier("chat-queue-clear")
             Button("Resume") { feed.ask(["do": "go"]) }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.blue)
@@ -430,11 +433,13 @@ struct ChatQueue: View {
     private func message(_ item: ChatItem, at: Int, among ids: [String], of count: Int, waits: Bool) -> some View {
         let files = (item["files"]?.array ?? []).count
         let lifted = held?.id == item.id
+        // While the chat has not answered what was asked about it, nothing is asked again.
+        let asked = feed.asks(about: item)
         return VStack(alignment: .trailing, spacing: 4) {
             outline(Self.words(Self.words(item), files: files))
                 .contentShape(.rect(cornerRadius: 18))
                 .background { QueueMenus.Mark(menus: menus) }
-                .onTapGesture { menus.open(item.id) }
+                .onTapGesture { if feed.meant, !asked { menus.open(item.id) } }
                 .gesture(
                     HoldToMove(among: Self.space, reach: { carry.reach }) { step, y in
                         let asks = carry.hold(step, y, item.id, of: feed) { taken(item.id, among: ids) }
@@ -446,11 +451,11 @@ struct ChatQueue: View {
                 Label(waits ? "Waits" : "Sent when the turn ends", systemImage: "clock").foregroundStyle(Ink.secondary)
                 HStack(spacing: 14) {
                     if goes {
-                        Button("Send Now") { feed.ask(["do": "now", "id": item.id]) }
-                            .fontWeight(.medium).foregroundStyle(Brand.blue)
+                        Button("Send Now") { if feed.meant { feed.now(item) } }
+                            .fontWeight(.medium).foregroundStyle(asked ? Ink.tertiary : Brand.blue).disabled(asked)
                             .accessibilityIdentifier("chat-queue-now-\(at)")
                     }
-                    menu(item, at: at, of: count)
+                    menu(item, at: at, of: count).disabled(asked)
                 }
             }
             .font(.footnote).buttonStyle(.plain).frame(minHeight: 32)
@@ -513,7 +518,7 @@ private struct QueueMenu: View, Equatable {
             }
             Divider()
             Button("Don’t Send", systemImage: "trash", role: .destructive) {
-                feed.ask(["do": "drop", "id": item.id])
+                feed.takeOut([item])
             }
             .accessibilityIdentifier("chat-queue-remove-\(at)")
         } label: {

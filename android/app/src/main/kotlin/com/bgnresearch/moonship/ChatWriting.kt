@@ -100,6 +100,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     var problem by mutableStateOf<String?>(null)
     /** Told once no waiting message is changed in the field any more, and what stood there before is there again. */
     var onFree: () -> Unit = {}
+    /** Told as a new message is said here. */
+    var onSaid: () -> Unit = {}
     /** Bumps where the field is to have the keyboard; each is answered once, by whatever screen shows the field then. */
     var calls by mutableIntStateOf(0)
         private set
@@ -417,11 +419,15 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     }
 
     /** Says [text] as a message of its own, beside what stands in the field; [once] for that: pressed twice it goes once. [first] is asked
-     * of the chat before it, and where that is refused the message does not go. */
-    fun say(text: String, now: Boolean, kept: List<JSONObject> = emptyList(), once: String? = null, first: JSONObject? = null) {
+     * of the chat before it, and where that is refused the message does not go. [instead] is the one that was not sent, whose place it takes. */
+    fun say(text: String, now: Boolean, kept: List<JSONObject> = emptyList(), once: String? = null, first: JSONObject? = null, instead: String? = null) {
         if (once == null || this.once.add(once))
-            put(Outgoing(UUID.randomUUID().toString(), text, emptyList(), now, kept.map(::named), once = once, first = first))
+            put(Outgoing(UUID.randomUUID().toString(), text, emptyList(), now, kept.map(::named), once = once, first = first, instead = instead))
     }
+
+    /** One that was taken out of those that wait goes back to its [place] there, [held] as it was. */
+    fun waitAgain(text: String, kept: List<JSONObject>, place: Int, held: Boolean) =
+        put(Outgoing(UUID.randomUUID().toString(), text, emptyList(), now = false, kept.map(::named), place = place, hold = held))
 
     /** Opens the conversation with what new work was begun with. The mark that comes back is its [Outgoing.once]: its key is another one once it was refused. */
     fun first(text: String, files: List<ChatFile>): String {
@@ -444,6 +450,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         outbox.add(outgoing)
         keep.outbox = outbox.toList()
         sayings++
+        if (outgoing.place == null && outgoing.takes == null) onSaid()
         if (outgoing.why != null) return
         if (asks) note = FieldNote.Queued
         deliver(outgoing)
@@ -478,7 +485,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         // An older chat leaves a changed message its files.
         if (changes == null || moves) request.put("files", JSONArray(ids + outgoing.kept))
         return if (changes != null) request.put("do", "edit").put("id", changes)
-            else request.put("do", "send").put("when", if (outgoing.now) "now" else "after").putOpt("place", outgoing.place)
+            else request.put("do", "send").put("when", if (outgoing.now) "now" else "after").putOpt("place", outgoing.place).putOpt("instead", outgoing.instead)
+                .apply { if (outgoing.hold) put("hold", true) }
     }
 
     /** It is said again only where the person says so, and then with another key: the chat answers one it refused as it did. */
@@ -486,6 +494,12 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val at = outbox.indexOfFirst { it.key == outgoing.key }
         if (at < 0) return
         unqueued()
+        // The one whose place it was to take stands there still, with the same words: only why is said.
+        if (outgoing.instead != null) {
+            outgoing.once?.let(once::remove)
+            problem = why
+            return done(outgoing)
+        }
         val waiting = outgoing.takes?.let(line::item)
         // It went as it was while it was on its way back to its place: there is nothing more to say of it.
         if (waiting != null && waiting.state != "waiting" && waiting.text == outgoing.text && outgoing.files.isEmpty() &&
@@ -677,6 +691,13 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** The words and files that came into the field from there: they leave it again where the going back is undone. */
     private var taken: Pair<String, List<JSONObject>>? = null
+
+    /** The words and files of a message that does not go are in the field, before what is being written there. */
+    fun before(text: String, files: List<JSONObject>) {
+        val here = shared
+        share(here.copy(text = joined(text, here.text), kept = files + here.kept, card = null))
+        if (editing == null) call()
+    }
 
     /** A message gone back to: it is in the field, before what is being written there. */
     fun rewound(text: String, files: List<JSONObject>) {

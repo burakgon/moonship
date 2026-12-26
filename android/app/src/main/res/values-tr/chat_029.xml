@@ -35,14 +35,17 @@
         <item quantity="one">%d tane daha bekliyor · Tümünü Göster</item>
         <item quantity="other">%d tane daha bekliyor · Tümünü Göster</item>
     </plurals>
-    <plurals name="queue_clear_body">
-        <item quantity="one">Bekleyen mesaj kaldırılır. Ajana gitmez.</item>
-        <item quantity="other">Bekleyen %d mesaj kaldırılır. Hiçbiri ajana gitmez.</item>
+    <plurals name="taken_all">
+        <item quantity="one">%d mesaj gönderilmedi.</item>
+        <item quantity="other">%d mesaj gönderilmedi.</item>
     </plurals>
+    <string name="taken_one">Gönderilmedi: “%1$s”</string>
+    <string name="taken_quote">Gönderilmedi: bir alıntı</string>
+    <string name="dismissed_one">Kaldırıldı: “%1$s”</string>
+    <string name="dismissed_quote">Kaldırıldı: bir alıntı</string>
     <string name="queue_fewer">Daha Azını Göster</string>
     <string name="queue_send_all">Hepsini Şimdi Gönder</string>
     <string name="queue_clear_all">Tümünü Temizle</string>
-    <string name="queue_clear_title">Bekleyenlerin hepsi kaldırılsın mı?</string>
     <string name="queue_resume">Sürdür</string>
     <string name="queue_up">Yukarı Taşı</string>
     <string name="queue_down">Aşağı Taşı</string>
