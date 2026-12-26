@@ -2,8 +2,6 @@
 
 ## 0.47.0 · 2026-12-26
 
-Moonship and your agents keep themselves up to date on every computer, both phones sign in to Tailscale with one press, and lists that were of one computer are now of all of them.
-
 - Updates come by themselves. Each computer looks a few times a day and brings its agents up to date first, each once nothing it could disturb is at work, and then Moonship itself. Your terminals go on. A window takes a new Moonship on once it has not been used for ten minutes.
 - One page for all of it: Settings › Updates has a group for every connected computer, with its Moonship, its agents, what Moonship gives to them and one switch, Update by itself. Update All brings everything up to date on all of them at once. Turn the switch off, and that computer only tells you. Whoever had turned updates off before keeps it so.
 - What Moonship gives to your agents, such as its skill and its tools, stays current on every computer you said yes for.

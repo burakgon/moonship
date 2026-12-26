@@ -362,13 +362,14 @@ fn a_list_with_section_four_is_read_by_a_window_from_before() {
         assert_eq!((read, known), (listed, vec![1, 2, 3]), "{case}");
         // What it does not know comes last: this part, as the file has it,
         // and one with nothing in it for each thing the Core can: to keep the
-        // updates of its agents, and to sign one in for a window elsewhere.
+        // updates of its agents, to sign one in for a window elsewhere, and to
+        // bring Moonship up to date.
         let kept = std::fs::read(file(&host)).ok().map_or_else(|| vec![0; 8], |bytes| bytes[5..].to_vec());
         let mut last = Vec::new();
         number(&mut last, 4);
         number(&mut last, kept.len());
         last.extend(&kept);
-        for can in [5, 6] {
+        for can in [5, 6, 10] {
             number(&mut last, can);
             number(&mut last, 0);
         }

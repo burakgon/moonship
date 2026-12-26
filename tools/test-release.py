@@ -119,7 +119,7 @@ class World:
         self.github = folder / "github.json"
         self.github.write_text(json.dumps({"releases": {}, "said": [], "hiccups": 0, "spoils": None, "may": True}))
         self.notes = folder / "notes.txt"
-        self.notes.write_text("Something new.\n\n- It is here.\n")
+        self.notes.write_text("- It is here.\n")
         self.conf = {"home": str(self.home), "public": str(self.public), "build": str(folder / "build"), "place": str(folder / "place"), "gh": str(self.gh), "there": "/usr/bin/false", "here": str(folder / "here.json"),
                      "range": ["/usr/bin/true"], "update-mac": ["/bin/echo", "from {old} to {new}, {how}"], "update-linux": ["/bin/echo", "well"], "computers": ["/bin/echo", "hello"], "own-mac": ["/bin/echo", "{how}: well"],
                      "tests": ["/bin/echo", "     Running a (b)\ntest result: ok. 5000 passed; 0 failed"]}

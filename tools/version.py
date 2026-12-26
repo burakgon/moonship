@@ -4,9 +4,9 @@
   tools/version.py VERSION NOTES [--iphone N] [--android N] [--day YYYY-MM-DD]
   tools/version.py --check NOTES        the notes alone, held to what the App can show
 
-NOTES is a text file: a sentence or two on what is new, then rows that begin with "- ", under
-"### " headings if there are many. A line that is too long, or marks that no phone and no window
-draws, are refused before anything is written. The phones keep their number unless one is given:
+NOTES is a text file of rows that begin with "- ", under "### " headings if there are many. A line
+that is neither, one that is too long, or marks that no phone and no window draws, are refused
+before anything is written: a window takes notes with such a line for none at all. The phones keep their number unless one is given:
 it may stand still or go up by one. The tree must be clean, and the version the next one:
 0.41.1 after 0.41.0, 0.42.0 after 0.41.7.
 
@@ -17,7 +17,7 @@ import argparse, datetime, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CRATES = ("desktop", "macos", "moonship", "moonship-mobile", "setup", "vt")
-ROWS, BYTES, LINE = 96, 32768, 768
+ROWS, BYTES, LINE, HEADING = 96, 32768, 768, 100
 
 
 class Refused(Exception):
@@ -51,8 +51,10 @@ def notes_of(path, version, day):
     rows = [line for line in text.split("\n") if line.strip()]
     wrong = [f"longer than {LINE} bytes: {row[:70]}…" for row in rows if len(row.encode()) > LINE]
     wrong += [f"a mark that is not drawn: {row[:70]}…" for row in rows if "**" in row or "`" in row]
+    wrong += [f"neither a row nor a heading: {row[:70]}…" for row in rows if not re.match(r"(?:- |### ) *\S", row)]
+    wrong += [f"a heading longer than {HEADING} bytes: {row[:70]}…" for row in rows if row.startswith("### ") and len(row[4:].encode()) > HEADING]
     whole = f"## {version} · {day}\n\n{text}"
-    if not rows:
+    if not any(row.startswith("- ") for row in rows):
         wrong.append("nothing in it")
     if len(rows) > ROWS:
         wrong.append(f"{len(rows)} rows, {ROWS} is the most")
