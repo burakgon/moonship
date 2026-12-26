@@ -5,6 +5,7 @@
 
 use super::asking::{folders_of, of_trust};
 use super::below::Below;
+use super::chips::quoted;
 use super::drawing;
 use super::under::{self, Action, Under};
 use crate::chat::diff;
@@ -25,6 +26,8 @@ pub enum Body {
     /// What the person said, and the actions beside it, shown while the
     /// pointer is over.
     Bubble { laid: Rc<Laid>, actions: Vec<Action> },
+    /// What a message quotes: where it is from, and its first line.
+    Quoted { from: String, first: String, open: bool },
     /// How far that is, where it did not just go, and what can be done.
     Below(Below),
     /// The agent's words.
@@ -485,6 +488,8 @@ pub enum Lay {
     By(f64),
     /// What let a step run without asking.
     Why(f64),
+    /// What a message quotes, whole.
+    Quotes(f64),
 }
 
 /// An item's words laid out as a row shows them, but the diagrams written
@@ -493,7 +498,11 @@ pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
     match how {
         Lay::Said(most) => {
             let mut lines = vec![];
-            let height = text::paragraph(&text::plain(item.str("text")), text::SAID, most, 0., 0., &mut lines);
+            // What it quotes has a line of its own.
+            let words = item.str("text");
+            let own = quoted(words).map_or(0, |(_, at)| at);
+            let spans: Vec<Span> = text::plain(&words[own..]).into_iter().map(|span| Span { src: span.src + own, end: span.end + own, ..span }).collect();
+            let height = text::paragraph(&spans, text::SAID, most, 0., 0., &mut lines);
             let widest = lines.iter().map(|l| l.runs.last().map_or(0., |r| r.x + r.width)).fold(0., f64::max);
             Laid { lines, height, widest, ..Laid::default() }
         }
@@ -521,6 +530,17 @@ pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
             let mut lines = vec![];
             let height = text::paragraph(&text::plain(item.str("why")), text::THOUGHT, room, 0., 0., &mut lines);
             Laid { lines, height, widest: room, ..Laid::default() }
+        }
+        Lay::Quotes(room) => {
+            let quotes = quoted(item.str("text")).unwrap_or_default().0;
+            let mut lines = vec![];
+            let mut height = 0.;
+            for (n, quote) in quotes.iter().enumerate() {
+                height += if n > 0 { 10. } else { 0. };
+                height += text::paragraph(&text::plain(&quote.text), text::THOUGHT, room, 0., height, &mut lines);
+            }
+            let widest = lines.iter().filter_map(|line| line.runs.last()).map(|run| run.x + run.width).fold(0., f64::max);
+            Laid { lines, height, widest, ..Laid::default() }
         }
         Lay::By(most) => against_right(item.str("text"), text::Look { style: Style::Entry, line: 20., ink: Ink::Label }, most),
     }
@@ -763,7 +783,7 @@ impl Cache {
 }
 
 fn laid_for(how: Lay) -> (i64, Size) {
-    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w) | Lay::Why(w)) = how;
+    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w)) = how;
     ((w * 4.).round() as i64, Size::now())
 }
 
@@ -904,7 +924,8 @@ impl<'a> Builder<'a> {
             (_, Below) => 0.,
             (_, Divider) | (Divider, _) => 10.,
             (Files, Bubble) => 6.,
-            (By, Bubble | Files) => 2.,
+            (By, Bubble | Files | By) => 2.,
+            (Files, By) => 6.,
             (Foot, By | Bubble | Files) => 8.,
             (_, By | Bubble | Files) => 22.,
             (_, Foot) => 4.,
@@ -1476,6 +1497,20 @@ impl<'a> Builder<'a> {
                 if item.str("text").trim().is_empty() && !files.is_empty() {
                     self.below(item, below);
                     return;
+                }
+                // What it quotes, in a quiet line that opens to all of it.
+                if let Some((quotes, _)) = quoted(item.str("text")) {
+                    let key = format!("{}/quotes", item.id);
+                    let open = self.opened.runs.contains(&key);
+                    let more = if quotes.len() > 1 { format!(" and {} more", quotes.len() - 1) } else { String::new() };
+                    let (from, first) = (format!("{}{more}", quotes[0].from), quotes[0].first());
+                    let wide = (22. + text::wide(Style::Entry, &from) + 8. + text::wide(Style::Entry, &first) + 20.).min(most + 28.);
+                    self.push(item, 14, Kind::By, 24., width - wide, wide, Body::Quoted { from, first, open }, Some(Act::Run(key)));
+                    if open {
+                        let laid = self.laid(item, 15, Lay::Quotes(most));
+                        self.push(item, 15, Kind::By, laid.height + 4., width - 14. - laid.widest, laid.widest, Body::Thought { laid }, None);
+                        self.laid_by(Lay::Quotes(most));
+                    }
                 }
                 let laid = self.laid(item, 0, Lay::Said(most));
                 let bubble = (laid.widest + 28.).min(width * 0.8);
@@ -2102,6 +2137,7 @@ pub fn words(row: &Row) -> String {
         Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } => of(laid),
         Body::Below(below) => below.words(),
         Body::Fold { label, .. } => label.clone(),
+        Body::Quoted { from, first, .. } => format!("{from} {first}"),
         Body::Step { verb, told, what, right, .. } => {
             let mut s = if *told { verb.clone() } else { format!("{verb} {what}") };
             for (r, _) in right {
@@ -2191,6 +2227,7 @@ mod tests {
             .iter()
             .map(|r| match &r.body {
                 Body::Bubble { .. } => "bubble".into(),
+                Body::Quoted { open, .. } => format!("quoted{}", if *open { " open" } else { "" }),
                 Body::Text { .. } => "text".into(),
                 Body::Fold { label, open, warn } => format!("fold {label}{}{}", if *open { " open" } else { "" }, if *warn { " warn" } else { "" }),
                 Body::Step { verb, what, .. } => format!("step {verb} {what}"),
@@ -2418,6 +2455,18 @@ mod tests {
         }
         // On one line with words and with signs; and on two and three.
         assert!([(1, true), (1, false), (2, true), (3, true)].iter().all(|shape| seen.contains(shape)), "{seen:?}");
+    }
+
+    /// What a message quotes is one line over it, which opens to all of it.
+    #[test]
+    fn what_a_message_quotes_is_a_line_over_its_words_until_it_is_opened() {
+        let said = r"> **Claude Code’s answer**\n>\n> One **line** of it.\n> Two.\n\nWhy?";
+        let c = conversation(&[&DONE.replacen(r#""text":"Go""#, &format!(r#""text":"{said}""#), 1)]);
+        let mut opened = Opened::default();
+        let shown = |opened: &Opened| build(&c, &mut Cache::default(), opened, 600., 0.).rows.into_iter().filter(|row| row.id == "u").map(|row| words(&row)).collect::<Vec<_>>();
+        assert_eq!(shown(&opened), ["Claude Code’s answer One line of it.", "Why?"]);
+        opened.toggle(&Act::Run("u/quotes".into()));
+        assert_eq!(shown(&opened), ["Claude Code’s answer One line of it.", "One **line** of it.\nTwo.", "Why?"]);
     }
 
     /// Beside a message Copy, Reply and Edit from Here stay in the column,

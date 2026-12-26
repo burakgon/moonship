@@ -1902,6 +1902,7 @@ impl Talk {
                 Body::Text { .. } => "text",
                 Body::Fold { open: true, .. } => "fold-open",
                 Body::Fold { .. } => "fold",
+                Body::Quoted { .. } => "quoted",
                 Body::Step { .. } => "step",
                 Body::Box { .. } => "box",
                 Body::Thought { .. } => "thought",
@@ -2616,6 +2617,18 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             if row.act.is_some() {
                 p.sized(Rect { x: x + px(width + 7.), width: px(13.), ..r }, icon, 13., c.tertiary);
             }
+        }
+        Body::Quoted { from, first, open } => {
+            let r = Rect { x, y, width: w, height: h };
+            let ink = if lit { c.label } else { c.secondary };
+            p.sized(Rect { width: px(14.), ..r }, Icon::Reply, 13., c.tertiary);
+            let room = row.width - 22. - 20.;
+            let wide = text::wide(Style::Entry, from).min(room);
+            p.text(Rect { x: x + px(22.), width: px(wide) + 2, ..r }, from, Style::Entry, Align::Start, ink);
+            if room - wide > 40. {
+                p.text(Rect { x: x + px(22. + wide + 8.), width: px(room - wide - 8.) + 2, ..r }, first, Style::Entry, Align::Start, c.tertiary);
+            }
+            p.sized(Rect { x: x + w - px(13.), width: px(13.), ..r }, if *open { Icon::Up } else { Icon::Down }, 13., c.tertiary);
         }
         Body::Step { icon, ink, verb, told, what, letters, right, depth, opens, open, spins, stop } => {
             let r = Rect { x, y, width: w, height: h };

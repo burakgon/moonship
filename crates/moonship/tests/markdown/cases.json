@@ -121,8 +121,23 @@
     {"name": "an image is a link to its source", "md": "![diagram](img/d.png) and ![](img/e.png)", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "diagram", "link": "img/d.png"}, {"text": " and "}, {"text": "img/e.png", "link": "img/e.png"}]}
     ]},
-    {"name": "raw HTML is text", "md": "<b>bold</b> <br> &amp; stays", "blocks": [
-      {"kind": "paragraph", "spans": [{"text": "<b>bold</b> <br> &amp; stays"}]}
+    {"name": "a few tags are read", "md": "<b>bold</b> and <EM>so</EM>, <kbd>⌘K</kbd>, <del>no</del> <!-- not said --> &amp; stays", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "bold", "bold": true}, {"text": " and "}, {"text": "so", "italic": true}, {"text": ", "}, {"text": "⌘K", "code": true}, {"text": ", "}, {"text": "no", "strike": true}, {"text": "  &amp; stays"}]}
+    ]},
+    {"name": "a tag that breaks the line, with the line end after it or none", "md": "one<br>two<br/>\nthree<BR />  four", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "one\ntwo\nthree\nfour"}]}
+    ]},
+    {"name": "Markdown inside a tag, and a tag inside Markdown", "md": "<b>a `b` *c*</b> **d <i>e</i>**", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "a ", "bold": true}, {"text": "b", "bold": true, "code": true}, {"text": " ", "bold": true}, {"text": "c", "bold": true, "italic": true}, {"text": " "}, {"text": "d ", "bold": true}, {"text": "e", "bold": true, "italic": true}]}
+    ]},
+    {"name": "other tags, those with more in them, one alone and those in code are text", "md": "<Modal /> <b class=x>a</b> <b>c and `<br>` <sup>2</sup> a<b", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "<Modal /> <b class=x>a</b> <b>c and "}, {"text": "<br>", "code": true}, {"text": " <sup>2</sup> a<b"}]}
+    ]},
+    {"name": "a cell of two lines", "md": "| A | B |\n|---|---|\n| one<br>two | <b>x</b> |", "blocks": [
+      {"kind": "table", "align": ["none", "none"], "head": [[{"text": "A"}], [{"text": "B"}]], "rows": [[[{"text": "one\ntwo"}], [{"text": "x", "bold": true}]]]}
+    ]},
+    {"name": "a tag that streams", "md": "so <b>far and <", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "so "}, {"text": "far and ", "bold": true}]}
     ]},
     {"name": "an HTML block is text", "md": "<details>\n<summary>More</summary>\n</details>", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "<details>\n<summary>More</summary>\n</details>"}]}

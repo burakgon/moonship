@@ -897,7 +897,22 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
     // A word of code has its own room on both sides.
     let room_of = |s: &Span| if s.style & CODE != 0 { 2. * CODE_PAD } else { 0. };
     let natural: Vec<f64> = (0..columns)
-        .map(|c| cells(c).map(|(cell, h)| cell.iter().map(|s| wide_of(s, &s.text, style(s, h)) + room_of(s)).sum::<f64>()).fold(24., f64::max))
+        .map(|c| {
+            // The longest of a cell's lines.
+            let wide = |(cell, h): (&Vec<Span>, bool)| {
+                let (mut most, mut line) = (0f64, 0.);
+                for s in cell {
+                    for (k, part) in s.text.split('\n').enumerate() {
+                        if k > 0 {
+                            (most, line) = (most.max(line), 0.);
+                        }
+                        line += if part.is_empty() && s.drawn.is_none() { 0. } else { wide_of(s, part, style(s, h)) + room_of(s) };
+                    }
+                }
+                most.max(line)
+            };
+            cells(c).map(wide).fold(24., f64::max)
+        })
         .collect();
     let words: Vec<f64> = (0..columns)
         .map(|c| {
@@ -1008,7 +1023,7 @@ fn table_copies(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>]) -
     let mut csv = String::new();
     let mut tsv = String::new();
     for (k, row) in all.iter().enumerate() {
-        let cells: Vec<String> = row.iter().map(|w| w.replace('|', "\\|").replace('\n', " ")).collect();
+        let cells: Vec<String> = row.iter().map(|w| w.replace('|', "\\|").replace('\n', "<br>")).collect();
         md.push_str(&format!("| {} |\n", cells.join(" | ")));
         if k == 0 {
             let marks: Vec<&str> = (0..columns)

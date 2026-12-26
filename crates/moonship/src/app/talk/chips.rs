@@ -20,6 +20,43 @@ pub struct Quote {
     pub code: Option<String>,
 }
 
+/// The quotes a message begins with, as the field sends them (`markdown`),
+/// and where its own words begin. None where it has no such quotes, or
+/// nothing beside them.
+pub fn quoted(message: &str) -> Option<(Vec<Quote>, usize)> {
+    let (mut quotes, mut at, mut quoting): (Vec<Quote>, _, _) = (vec![], 0, false);
+    for line in message.split_inclusive('\n') {
+        if let Some(said) = line.trim_end_matches('\n').strip_prefix('>') {
+            let said = said.strip_prefix(' ').unwrap_or(said);
+            if quoting {
+                let text = &mut quotes.last_mut()?.text;
+                text.push_str(said);
+                text.push('\n');
+            } else {
+                let from = said.strip_prefix("**")?.strip_suffix("**")?.to_owned();
+                quotes.push(Quote { from, text: String::new(), code: None });
+                quoting = true;
+            }
+        } else if line.trim().is_empty() {
+            quoting = false;
+        } else {
+            break;
+        }
+        at += line.len();
+    }
+    for quote in &mut quotes {
+        let mut lines: Vec<&str> = quote.text.trim_matches('\n').lines().collect();
+        if let [first, .., last] = lines.as_slice()
+            && let Some(kind) = first.strip_prefix("```").filter(|_| last.starts_with("```"))
+        {
+            quote.code = Some(kind.trim_start_matches('`').to_owned());
+            lines = lines[1..lines.len() - 1].to_vec();
+        }
+        quote.text = lines.join("\n");
+    }
+    (!quotes.is_empty() && at < message.len()).then_some((quotes, at))
+}
+
 impl Quote {
     pub fn j(&self) -> J {
         let mut j = J::obj().with("from", self.from.as_str()).with("text", self.text.as_str());
@@ -39,7 +76,6 @@ impl Quote {
         self.text.trim_end_matches('\n').lines().count().max(1)
     }
 
-    /// Its first line that says something, for its chip.
     /// Its first line with words, as it reads: an answer's without the
     /// marks of its Markdown.
     pub fn first(&self) -> String {
@@ -556,6 +592,7 @@ mod tests {
         assert_eq!(code.markdown(), "> **src/render.rs:12-13**\n> ````rust\n> let a = 1;\n> ```\n> let b = 2;\n> ````\n");
         // A paragraph separator is a line break too.
         let words = Quote { from: "Claude Code's answer".into(), text: "One.\n\nTwo\u{2029}Three".into(), code: None };
+        let read = Quote { text: "One.\n\nTwo\nThree".into(), ..words.clone() };
         assert_eq!(words.markdown(), "> **Claude Code's answer**\n>\n> One.\n>\n> Two\n> Three\n");
         assert_eq!(message(std::slice::from_ref(&words), "Why?"), format!("{}\nWhy?", words.markdown()));
         assert_eq!(message(std::slice::from_ref(&words), ""), words.markdown().trim_end());
@@ -563,6 +600,13 @@ mod tests {
         // quotes go before it.
         let both = message(&[code.clone(), words.clone()], "Why?\nAnd how?");
         assert_eq!(super::super::queue::unquoted(&both), ("Why?\nAnd how?".to_owned(), 2));
+        let (apart, at) = quoted(&both).unwrap();
+        assert_eq!((apart.len(), &both[at..]), (2, "Why?\nAnd how?"));
+        for (apart, whole) in apart.iter().zip([&code, &read]) {
+            assert_eq!((&apart.from, apart.text.trim_end(), &apart.code), (&whole.from, whole.text.trim_end(), &whole.code));
+        }
+        // Without words of its own, or with another's quote.
+        assert_eq!((quoted(&message(std::slice::from_ref(&words), "")), quoted("> so\nyes")), (None, None));
         assert_eq!(super::super::queue::unquoted(&message(std::slice::from_ref(&words), "")), (String::new(), 1));
         assert_eq!(super::super::queue::unquoted("> not a quote of ours\nbut said"), ("but said".to_owned(), 1));
         assert_eq!(Quote::of(&code.j()), Some(code));

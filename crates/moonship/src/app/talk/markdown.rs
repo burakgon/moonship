@@ -657,7 +657,7 @@ fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];
     let code = Code::of(&c);
-    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c, &code), formulas: formulas(&c, &text.at, &code), code, ends: None, out: &mut out };
+    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c, &code), formulas: formulas(&c, &text.at, &code), code, ends: None, unpaired: [usize::MAX; TAGS.len()], uncommented: usize::MAX, out: &mut out };
     reader.spans(0, c.len(), 0, None, open, depth);
     out
 }
@@ -666,7 +666,7 @@ fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
 fn bare(text: &Mapped) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];
-    Reader { c: &c, at: &text.at, brackets: vec![], formulas: vec![], code: Code::default(), ends: None, out: &mut out }.push_all(0, c.len(), 0, None);
+    Reader { c: &c, at: &text.at, brackets: vec![], formulas: vec![], code: Code::default(), ends: None, unpaired: [0; TAGS.len()], uncommented: 0, out: &mut out }.push_all(0, c.len(), 0, None);
     out
 }
 
@@ -825,8 +825,31 @@ fn can_close(c: &[char], j: usize, n: usize) -> bool {
     !c[j - 1].is_whitespace() && (c[j] != '_' || c.get(j + n).is_none_or(|x| !x.is_alphanumeric()))
 }
 
+/// What HTML is read (0.49): a line break, a comment, and these in pairs,
+/// with nothing in them but their name. All else is text.
+const TAGS: [(&str, u8); 9] =
+    [("b", BOLD), ("strong", BOLD), ("i", ITALIC), ("em", ITALIC), ("s", STRIKE), ("del", STRIKE), ("code", CODE), ("kbd", CODE), ("samp", CODE)];
+
+/// A piece of HTML in a line, and where it ends.
+enum Tag {
+    Break(usize),
+    Comment(usize),
+    /// What is between `<b>` and `</b>`, for one, how it looks, and the end
+    /// of the last.
+    Pair(usize, usize, u8, usize),
+}
+
+/// Whether `name` stands at `at`, in any case, and `>` right behind it.
+fn named_at(c: &[char], at: usize, to: usize, name: &str) -> bool {
+    let end = at + name.len();
+    end < to && c[end] == '>' && c[at..end].iter().zip(name.chars()).all(|(a, b)| a.eq_ignore_ascii_case(&b))
+}
+
 struct Reader<'a> {
     c: &'a [char],
+    /// From where on none of the pairs ends any more.
+    unpaired: [usize; TAGS.len()],
+    uncommented: usize,
     at: &'a [usize],
     brackets: Vec<usize>,
     formulas: Vec<usize>,
@@ -1093,6 +1116,43 @@ impl Reader<'_> {
     }
 
     /// `<scheme:…>`, and where it ends.
+    /// The HTML at a `<`. In a text that streams (`open`) one that has not
+    /// ended yet goes to its end.
+    fn tag(&mut self, at: usize, to: usize, open: bool) -> Option<Tag> {
+        let c = self.c;
+        if ["br", "br/", "br /"].iter().any(|name| named_at(c, at + 1, to, name)) {
+            let end = (at..to).find(|k| c[*k] == '>')? + 1;
+            // The line it ends in the source, too, is the same end.
+            let after = (end..to).find(|k| c[*k] != ' ').unwrap_or(to);
+            return Some(Tag::Break(after + usize::from(after < to && c[after] == '\n')));
+        }
+        if c[at..to].starts_with(&['<', '!', '-', '-']) {
+            let found = (at + 4 < self.uncommented).then(|| c[at + 4..to].windows(3).position(|w| w == ['-', '-', '>'])).flatten();
+            if found.is_none() {
+                self.uncommented = self.uncommented.min(at);
+            }
+            return found.map(|k| Tag::Comment(at + 4 + k + 3)).or(open.then_some(Tag::Comment(to)));
+        }
+        let kind = TAGS.iter().position(|(name, _)| named_at(c, at + 1, to, name))?;
+        let (name, style) = TAGS[kind];
+        let from = at + 1 + name.len() + 1;
+        let close = (from..to.min(self.unpaired[kind])).find(|k| c[*k] == '<' && c.get(k + 1) == Some(&'/') && named_at(c, k + 2, to, name));
+        match close {
+            Some(close) => Some(Tag::Pair(from, close, style, close + 2 + name.len() + 1)),
+            None => {
+                self.unpaired[kind] = self.unpaired[kind].min(at);
+                open.then_some(Tag::Pair(from, to, style, to))
+            }
+        }
+    }
+
+    /// Whether what a text that streams ends with is a tag half written.
+    fn half_a_tag(&self, at: usize, to: usize) -> bool {
+        let written: String = self.c[at + 1..to].iter().take(9).collect::<String>().to_ascii_lowercase();
+        let written = written.strip_prefix('/').unwrap_or(&written);
+        TAGS.iter().map(|(name, _)| *name).chain(["br/", "br /", "!--"]).any(|name| name.starts_with(written))
+    }
+
     fn autolink(&self, at: usize, to: usize) -> Option<usize> {
         let c = self.c;
         let mut j = at + 1;
@@ -1213,6 +1273,22 @@ impl Reader<'_> {
                     self.push_all(i + 1, end - 1, style, Some(&target));
                     i = end;
                 }
+                '<' if !deep && open && self.half_a_tag(i, to) => i = to,
+                '<' if !deep => match self.tag(i, to, open) {
+                    Some(Tag::Break(end)) => {
+                        self.out.push(Span { text: "\n".into(), style, link: link.map(str::to_owned), src: self.at[i], end: self.at[end - 1] + 1, drawn: None });
+                        i = end;
+                    }
+                    Some(Tag::Comment(end)) => i = end,
+                    Some(Tag::Pair(a, b, look, end)) => {
+                        self.spans(a, b, style | look, link, open && b == to, depth + 1);
+                        i = end;
+                    }
+                    None => {
+                        self.push(i, style, link);
+                        i += 1;
+                    }
+                },
                 '/' | '~' if !deep && link.is_none() && self.path(i, to).is_some() => {
                     let end = self.path(i, to).unwrap();
                     let target: String = c[i..end].iter().collect();
@@ -1502,6 +1578,10 @@ mod tests {
             "`` `` ` ``` ```` `".repeat(10_000),
             format!("https://x{}", ")".repeat(100_000)),
             "<a".repeat(50_000),
+            "<b>".repeat(40_000),
+            "<b>x</b".repeat(20_000) + ">",
+            "<!-- ".repeat(30_000),
+            "<b>".repeat(20_000) + &"</b>".repeat(20_000),
             "1. ".repeat(30_000),
             "| a ".repeat(20_000) + "\n" + &"|---".repeat(20_000),
             "  - x\n".repeat(20_000),
