@@ -142,6 +142,20 @@ fn a_dangerous_removal_runs_unasked_where_claude_codes_own_terminal_runs_it_and_
 }
 
 #[test]
+fn a_card_says_which_sub_agent_asks_and_for_which_place() {
+    let mut claude = chat();
+    claude.frame(r#"{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"toolu_2","name":"Agent","input":{"description":"Check the tests","prompt":"Look"}}]}}"#);
+    claude.frame(r#"{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"toolu_2"}"#);
+    let request = r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"touch /etc/x"},"permission_suggestions":[],"blocked_path":"/etc/x","agent_id":"a1","tool_use_id":"toolu_3"}"#;
+    asks(&mut claude, request);
+    let card = became(&mut claude).0.unwrap();
+    assert_eq!(card.str("why"), Some("The sub-agent “Check the tests” asks.\nNeeds access to /etc/x."));
+    // One not known by name, and a place the card shows as what it changes.
+    asks(&mut claude, r#"{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/etc/x","content":"x"},"permission_suggestions":[],"blocked_path":"/etc/x","agent_id":"a9","tool_use_id":"toolu_4"}"#);
+    assert_eq!(became(&mut claude).0.unwrap().str("why"), None);
+}
+
+#[test]
 fn what_wants_a_person_for_another_reason_stays_a_card_at_once() {
     for (what, request) in OTHERS {
         let mut claude = chat();

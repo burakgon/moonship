@@ -1267,7 +1267,7 @@ impl Claude {
                 item.set("plan", plan);
             }
             item = allow_card(item, &tool, &input, request.str("display_name"), request.str("description"), &self.folder);
-            let why: Vec<String> = item.str("why").map(str::to_owned).into_iter().chain(self.reasons(request)).collect();
+            let why: Vec<String> = item.str("why").map(str::to_owned).into_iter().chain(self.reasons(request, item.str("what"))).collect();
             if !why.is_empty() {
                 item.set("why", why.join("\n"));
             }

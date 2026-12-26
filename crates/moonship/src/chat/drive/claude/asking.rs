@@ -198,8 +198,16 @@ impl Claude {
 
     /// Why it asks for `request`, a line for each reason: its own words, and
     /// what took a variable its effect that would have let it run.
-    pub(super) fn reasons(&self, request: &J) -> Vec<String> {
+    pub(super) fn reasons(&self, request: &J, shown: Option<&str>) -> Vec<String> {
         let mut said = reasons(request);
+        // Whose it is: with several at work it may be any of them.
+        if let Some(name) = request.str("agent_id").and_then(|id| self.helper(id)) {
+            said.insert(0, format!("The sub-agent “{name}” asks."));
+        }
+        // The place that made it ask, where the card does not name it.
+        if let Some(place) = request.str("blocked_path").map(|place| super::shown_path(&short(place), &self.folder)).filter(|place| !place.is_empty() && shown != Some(place)) {
+            said.push(format!("Needs access to {place}."));
+        }
         if self.is_let()
             && removal(request)
             && let Some(why) = self.hindered()
@@ -207,6 +215,13 @@ impl Claude {
             said.push(why);
         }
         said
+    }
+
+    /// What the sub-agent of task `id` was asked for, in a few words.
+    fn helper(&self, id: &str) -> Option<String> {
+        let tool = &self.tasks.get(id)?.tool;
+        let item = self.behind.get(tool).map(|behind| &behind.item).or_else(|| self.tools.get(tool).map(|tool| &tool.item))?;
+        item.str("what").map(short).filter(|name| !name.is_empty())
     }
 }
 
