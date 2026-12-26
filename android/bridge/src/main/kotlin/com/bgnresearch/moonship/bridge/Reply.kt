@@ -154,6 +154,7 @@ private fun Reader.sidebar(): Sidebar {
         int()
         try { listMarks(ids) } catch (_: LinkException) { null } catch (_: java.nio.BufferUnderflowException) { null }
     } else null
+    val updates = if (list == null) emptyList() else try { updates() } catch (_: LinkException) { emptyList() } catch (_: java.nio.BufferUnderflowException) { emptyList() }
     val sidebar = Sidebar(
         rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
         inboxRevision = inbox,
@@ -165,6 +166,7 @@ private fun Reader.sidebar(): Sidebar {
         clock = clock,
         profiles = profiles,
         list = list,
+        updates = updates,
     )
     verify(sidebar.ordered.size == ids.size)
     return sidebar
@@ -201,9 +203,23 @@ private fun Reader.listMarks(terminals: Set<Int>): ListMarks? {
     }
     val notices = if (remaining >= 12) long() else 0
     val unread = if (remaining >= 4) int().coerceIn(0, 1_000_000) else 0
-    // What does not read leaves the rest of the list as it is.
-    val plans = try { plans(terminals) } catch (_: LinkException) { emptyMap() } catch (_: java.nio.BufferUnderflowException) { emptyMap() }
+    // What does not read leaves the rest of the list as it is; what comes behind it cannot be found then.
+    val plans = try { plans(terminals) } catch (_: LinkException) { leave(); emptyMap() } catch (_: java.nio.BufferUnderflowException) { leave(); emptyMap() }
     return ListMarks(workspaces, marks, muted, touched, notices, unread, plans)
+}
+
+/** The updates that the computer keeps (0.42.2), which stand at the very end. Before them come the Helpers that a chat shows
+ * and the agents asleep, both told in other ways too. Each part is there only where it or one behind it holds something, and
+ * the awake flag closes it. */
+private fun Reader.updates(): List<UpdateEntry> {
+    if (remaining < 8) return emptyList()
+    int()
+    repeat(count(stride = 8)) { int(); blob() }
+    int()
+    if (remaining < 4) return emptyList()
+    repeat(count(stride = 12)) { int(); long() }
+    int()
+    return if (remaining < 4) emptyList() else UpdateEntry.book(string(MIB))
 }
 
 /** Each Terminal whose conversation waits for its plan (`layout.rs`, `PlanStop::write`): its number, its way's word, the
