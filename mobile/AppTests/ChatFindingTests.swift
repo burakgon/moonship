@@ -74,6 +74,18 @@ import Testing
         try await talk.until { talk.feed.landed?.id == "u2" && talk.reads("Question 2") }
     }
 
+    /// Not the first time alone: SwiftUI takes what an answer's block is written by for unchanged
+    /// wherever only the block tells it.
+    @Test func wordsLightUpInARowThatIsInSightAlreadyEachTime() async throws {
+        let talk = try await chat()
+        defer { talk.end() }
+        try await talk.appear()
+        for words in ["ring", "", "now", "", "ring"] {
+            talk.feed.lights = words.isEmpty ? nil : ChatLights(id: "w12", words: words)
+            try await talk.until { talk.isLit == !words.isEmpty }
+        }
+    }
+
     @Test func wordsLightUpInCapitalsOrNotAndWithTheirMarksOrWithout() {
         #expect(AttributedString("Résumé, a resume").lit("RESUME").runs.count { $0.backgroundColor != nil } == 2)
         #expect("Çözüm".has("cozum") && !"Çözüm".has(""))

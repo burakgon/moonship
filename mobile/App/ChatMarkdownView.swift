@@ -145,19 +145,9 @@ struct ChatBlockView: View, Equatable {
     var place: MarkdownPlace?
     /// Where it stands among the blocks of its answer (`ChatPiece`).
     let path: [Int]
-    @Environment(\.theme) private var theme
-    @Environment(\.chatWidth) private var width
     @Environment(\.chatInset) private var inset
-    @Environment(\.chatInk) private var ink
-    @Environment(\.chatLights) private var lights
-    @Environment(\.codeFiles) private var files
-    @Environment(\.displayScale) private var scale
-    @Environment(\.drawingShare) private var share
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
     @ScaledMetric(relativeTo: .body) private var text = ChatType.text
-    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
-
-    private var room: CGFloat { ChatType.room(width, measure: measure, inset: inset) }
 
     nonisolated static func == (one: Self, other: Self) -> Bool {
         one.block == other.block && one.said == other.said && one.place == other.place && one.path == other.path
@@ -166,28 +156,20 @@ struct ChatBlockView: View, Equatable {
     var body: some View {
         switch block {
         case .paragraph(let spans):
-            ChatFormulas(spans: spans) { formulas in
-                let words = ChatSpans.words(
-                    spans, theme: theme, size: text, files: files, ink: ink, formulas: formulas, room: room,
-                    share: share, scale: scale, lights: lights)
+            ChatWritten(spans: spans) { words, drawn in
                 words.text.chatFont(size: ChatType.text)
                     .lineSpacing(ChatType.leading)
                     .modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn))
                     .fixedSize(horizontal: false, vertical: true)
-                    .modifier(SaidBy(name: said, words: words.said, links: words.links, drawn: !formulas.isEmpty))
+                    .modifier(SaidBy(name: said, words: words.said, links: words.links, drawn: drawn))
                     .background { if words.isLit { ChatStepMark(step: ChatStepMark.words) } }
             }
         case .heading(let level, let spans):
-            ChatFormulas(spans: spans) { formulas in
-                // The runs carry the font, so the heading's size and weight go into them.
-                let words = ChatSpans.words(
-                    spans, theme: theme,
-                    size: ChatType.heading(level) * text / ChatType.text,
-                    weight: .semibold, files: files, ink: ink, formulas: formulas, room: room,
-                    share: share, scale: scale, lights: lights)
+            // The runs carry the font, so the heading's size and weight go into them.
+            ChatWritten(spans: spans, size: ChatType.heading(level), weight: .semibold) { words, drawn in
                 words.text.modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn))
                     .fixedSize(horizontal: false, vertical: true)
-                    .modifier(SaidBy(name: said, words: words.said, drawn: !formulas.isEmpty))
+                    .modifier(SaidBy(name: said, words: words.said, drawn: drawn))
                     .accessibilityAddTraits(.isHeader)
                     .background { if words.isLit { ChatStepMark(step: ChatStepMark.words) } }
             }
@@ -248,6 +230,37 @@ struct ChatBlockView: View, Equatable {
                 .foregroundStyle(Ink.secondary)
         } else {
             Text(verbatim: "•").chatFont(size: ChatType.text).foregroundStyle(Ink.secondary)
+        }
+    }
+}
+
+/// The words of a paragraph or a heading. They ask themselves for all that they are written by: what
+/// holds them is equal by what was said alone (`ChatBlockView`), and SwiftUI takes a closure that
+/// holds such a view for the one it had, whatever the text size or the words looked for are since.
+private struct ChatWritten<Shown: View>: View {
+    let spans: [MarkdownSpan]
+    var size = ChatType.text
+    var weight = Font.Weight.regular
+    @ViewBuilder let shown: (_ words: ChatSpans.Words, _ drawn: Bool) -> Shown
+    @Environment(\.theme) private var theme
+    @Environment(\.chatWidth) private var width
+    @Environment(\.chatInset) private var inset
+    @Environment(\.chatInk) private var ink
+    @Environment(\.chatLights) private var lights
+    @Environment(\.codeFiles) private var files
+    @Environment(\.displayScale) private var scale
+    @Environment(\.drawingShare) private var share
+    @ScaledMetric(relativeTo: .body) private var text = ChatType.text
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
+
+    var body: some View {
+        ChatFormulas(spans: spans) { formulas in
+            shown(
+                ChatSpans.words(
+                    spans, theme: theme, size: size * text / ChatType.text, weight: weight, files: files, ink: ink,
+                    formulas: formulas, room: ChatType.room(width, measure: measure, inset: inset), share: share,
+                    scale: scale, lights: lights),
+                !formulas.isEmpty)
         }
     }
 }

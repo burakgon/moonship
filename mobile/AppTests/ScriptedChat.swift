@@ -487,6 +487,14 @@ import Testing
         return Self.element(in: sight, says)?.accessibilityFrame
     }
 
+    /// Whether words that are looked for light up in what is in sight.
+    var isLit: Bool {
+        func lit(_ view: UIView) -> Bool {
+            (view as? ChatStepMark.Mark)?.step == ChatStepMark.words || view.subviews.contains(where: lit)
+        }
+        return sight.map(lit) ?? false
+    }
+
     /// Whether the window says these words to VoiceOver, by themselves or
     /// among others.
     func reads(_ words: String) -> Bool {
