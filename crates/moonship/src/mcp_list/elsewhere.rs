@@ -274,6 +274,19 @@ impl Along {
         }
     }
 
+    /// The same for a phone, which says it in its own words: names and places,
+    /// and no value.
+    pub fn json(&self, revision: u32) -> String {
+        let all = |names: &[String]| J::Arr(names.iter().map(J::from).collect());
+        let told = J::obj().with("version", 1u64).with("name", &self.server).with("revision", u64::from(revision)).with("address", self.address);
+        let mut told = told.with("sure", self.sure).with("keys", all(&self.keys)).with("places", all(&self.places)).with("own", all(&self.own)).with("leads", all(&self.names_it));
+        if let Some((place, name)) = &self.program {
+            told.set("program", place);
+            told.set("starts", name);
+        }
+        told.text()
+    }
+
     /// Whether a person has something to say to it.
     pub fn asks(&self) -> bool {
         !self.keys.is_empty() || self.program.is_some() || !self.places.is_empty() || !self.own.is_empty() || !self.names_it.is_empty()

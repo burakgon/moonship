@@ -4,6 +4,7 @@
 //! Core, on a thread, since agents' own lists are read for it and a try takes
 //! seconds: by the App for its own computer, at a Bridge's end for another.
 
+use super::elsewhere::{self, Along};
 use super::own::{self, Listed, Theirs};
 use super::told::{self, Told};
 use super::written::{self, Place};
@@ -30,7 +31,7 @@ pub fn wait(words: &[&str]) -> Duration {
         ["try", ..] => 100,
         ["signed", _] => 100,
         ["signin" | "signed", ..] => 55,
-        ["list" | "entry" | "value", ..] => 20,
+        ["list" | "entry" | "value" | "carry", ..] => 20,
         _ => 45,
     })
 }
@@ -158,6 +159,26 @@ pub fn answer(path: &Path, words: &[&str], here: &Here) -> Result<String, String
             let server = list.of(name).ok_or_else(|| super::gone(name))?;
             let (name, value) = server.values.iter().find(|(known, _)| server.same_value(known, value)).ok_or_else(|| format!("{} has no {value}.", server.name))?;
             return Ok(J::obj().with("version", 1u64).with("name", name).with("value", value).text());
+        }
+        // A phone puts it on another computer: first what a person is told of
+        // it, by names and places alone; then, on their yes, what that one is
+        // told with `add`, and the agents it is switched off for.
+        ["carry", name] => {
+            let list = super::read_at(path)?;
+            let server = list.of(name).ok_or_else(|| super::gone(name))?;
+            return Ok(Along::of(server, None, &elsewhere::called("local")).json(server.revision));
+        }
+        ["carry", name, revision, keys @ ("keys" | "none")] => {
+            let list = super::read_at(path)?;
+            let server = list.of(name).ok_or_else(|| super::gone(name))?;
+            // The yes was for what it was then.
+            if revision.parse() != Ok(server.revision) {
+                return Err(super::changed_elsewhere(&server.name));
+            }
+            let told = tell(path, here);
+            let off = told.server(&server.name).map(|shown| elsewhere::off(&told, shown)).unwrap_or_default();
+            let add = elsewhere::said(server, *keys == "keys").text();
+            return Ok(J::obj().with("version", 1u64).with("name", &server.name).with("add", add).with("off", J::Arr(off.iter().map(J::from).collect())).text());
         }
         ["add", text] => {
             let said = J::parse(text).ok_or(UNKNOWN)?;
@@ -446,6 +467,37 @@ mod tests {
         // another reason.
         let more = [("files", "~/a.json", WRITE), ("search", "~/a.json", WRITE), ("files", "~/b.toml", WRITE), ("search", "~/b.toml", WRITE), ("search", "~/c.toml", "Codex did not answer")];
         assert_eq!(left(&more), "files and search are out of your list, but still in ~/a.json and ~/b.toml: Moonship may not write to them. search is out of your list, but still in ~/c.toml: Codex did not answer.");
+    }
+
+    /// What a phone is told of a server before it goes to another computer
+    /// has no value in it, and what goes has a key only on a yes to that.
+    #[test]
+    fn a_server_goes_by_way_of_a_phone_with_its_key_only_on_a_yes() {
+        let folder = std::env::temp_dir().join(format!("moonship-mcp-carry-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("mcp-servers");
+        let ask = |words: &[&str]| answer(&path, words, &Here::default());
+        let github = r#"{"name":"github","command":["/opt/bin/uvx","github-mcp","--root","/Users/ada/notes"],"variables":{"GITHUB_TOKEN":"ghp_0123456789abcdef","MODE":"read"}}"#;
+        ask(&["add", github]).unwrap();
+        let told = ask(&["carry", "github"]).unwrap();
+        assert!(!told.contains("ghp_") && !told.contains("MODE"), "{told}");
+        let told = J::parse(&told).unwrap();
+        let names = |of: &J, key: &str| of.arr(key).iter().filter_map(J::as_str).map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!((names(&told, "keys"), names(&told, "places")), (vec!["GITHUB_TOKEN".to_owned()], vec!["/Users/ada/notes".to_owned()]));
+        assert_eq!((told.str("program"), told.str("starts"), told.flag("sure")), (Some("/opt/bin/uvx"), Some("uvx"), true));
+        let revision = told.num("revision").unwrap().to_string();
+        let add = |keys: &str| J::parse(&ask(&["carry", "github", &revision, keys]).unwrap()).and_then(|goes| goes.str("add").map(str::to_owned)).unwrap();
+        let (with, without) = (add("keys"), add("none"));
+        assert!(with.contains("ghp_0123456789abcdef") && !without.contains("ghp_"), "{without}");
+        assert!([&with, &without].iter().all(|goes| goes.contains("\"uvx\"") && !goes.contains("/opt/bin") && goes.contains("\"read\"")), "{without}");
+        // Another computer takes it as it is.
+        let there = folder.join("there");
+        assert!(answer(&there, &["add", &without], &Here::default()).unwrap().contains("github"));
+        // Changed since: the yes was for another.
+        ask(&["set", "github", &revision, r#"{"variables":{"OTHER_TOKEN":"ghp_fedcba9876543210"}}"#]).unwrap();
+        assert!(ask(&["carry", "github", &revision, "keys"]).is_err());
+        assert!(ask(&["carry", "linear"]).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
