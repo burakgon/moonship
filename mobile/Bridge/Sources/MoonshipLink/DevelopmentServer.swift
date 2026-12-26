@@ -123,25 +123,30 @@ extension DirectStream {
     }
 
     /// Hands bytes on both ways as they are, for a page that another computer
-    /// carries: the end of either side is the end of the page.
+    /// carries. Each side hears at once that the other has said its last: not
+    /// every answer tells how long it is.
     public func forward(_ client: NWConnection) async throws {
         stayActive()
         try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: Bool.self) { group in
                 group.addTask { [self] in
-                    while !Task.isCancelled {
+                    var more = true
+                    while more {
                         let (data, end) = try await Self.readLocal(client)
                         if let data, !data.isEmpty { try await send(data) }
-                        if end { return false }
+                        more = !end
                     }
+                    try await finish()
                     return false
                 }
                 group.addTask { [self] in
-                    while !Task.isCancelled {
-                        guard let bytes = try? await receive(maximum: 65536) else { break }
-                        try await Self.writeLocal(bytes, to: client)
+                    // What still comes once the place takes no more is for
+                    // nobody, but its end says that the phone has the answer.
+                    var takes = true
+                    while let bytes = try? await receive(maximum: 65536) {
+                        if takes { takes = (try? await Self.writeLocal(bytes, to: client)) != nil }
                     }
-                    try await Self.writeLocal(nil, to: client)
+                    if takes { try? await Self.writeLocal(nil, to: client) }
                     return true
                 }
                 defer {
@@ -149,11 +154,16 @@ extension DirectStream {
                     client.cancel()
                     close()
                 }
-                // One that has said all it had may still wait for the answer.
-                guard try await group.next() == false else { return }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(8))
-                    throw LinkFailure.timeout
+                // Who has asked for all it wants still waits for the answer,
+                // and the end of a long one is still on its way to a phone.
+                let asked = try await group.next() == true
+                group.addTask { [self] in
+                    var left = 60
+                    while active, asked || left > 0 {
+                        try await Task.sleep(for: .seconds(1))
+                        left -= 1
+                    }
+                    return true
                 }
                 _ = try await group.next()
             }

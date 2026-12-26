@@ -10,7 +10,8 @@ import Testing
 /// here, by the whole way that a phone has, to a small server of the test's.
 @MainActor @Suite(.serialized)
 struct PagesTests {
-    /// Answers every request with its own first line, once.
+    /// Answers every request with its own first line, once. Of "/unsaid" it
+    /// does not tell how long the answer is: that ends with the connection.
     private final class Site: Sendable {
         let listener: NWListener
         init() throws {
@@ -23,7 +24,8 @@ struct PagesTests {
                 wire.start(queue: .global())
                 wire.receive(minimumIncompleteLength: 1, maximumLength: 65536) { bytes, _, _, _ in
                     let line = String(decoding: bytes ?? Data(), as: UTF8.self).prefix { $0 != "\r\n" }
-                    let head = "HTTP/1.1 200 OK\r\nContent-Length: \(line.utf8.count)\r\nConnection: close\r\n\r\n"
+                    let length = line.contains("/unsaid") ? "" : "Content-Length: \(line.utf8.count)\r\n"
+                    let head = "HTTP/1.1 200 OK\r\n\(length)Connection: close\r\n\r\n"
                     wire.send(
                         content: Data((head + line).utf8), contentContext: .finalMessage, isComplete: true,
                         completion: .contentProcessed { _ in })
@@ -83,6 +85,10 @@ struct PagesTests {
         let (bytes, _) = try await URLSession.shared.data(from: #require(URL(string: "http://127.0.0.1:\(near)/plan")))
         #expect(String(decoding: bytes, as: UTF8.self) == "GET /plan HTTP/1.1")
         await #expect(throws: (any Error).self) { try await road.port(OwnPort(port), exactly: true) }
+        // One that ends with its connection is not waited for any longer.
+        let begun = ContinuousClock.now
+        #expect(try await read("http://pages.localhost:\(port)/unsaid", by: road) == "GET /unsaid HTTP/1.1")
+        #expect(begun.duration(to: .now) < .seconds(4))
         // Many at once: none is lost behind another.
         try await withThrowingTaskGroup(of: Bool.self) { group in
             for number in 0..<80 {
