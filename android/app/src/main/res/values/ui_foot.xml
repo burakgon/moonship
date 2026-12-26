@@ -2,11 +2,29 @@
 <resources>
     <!-- A chat's field, and what can be done with the words in it. -->
     <string name="foot_message">Message</string>
+    <!-- What an empty field takes, the most telling first: it is cut at a dot, from the end, until it has room. The last is there only where a line can be run. -->
+    <string name="foot_ask">Ask anything · @ files · / commands · ! run a line</string>
     <string name="foot_instead">Or what should it do?</string>
     <string name="foot_queue">Queue</string>
     <string name="foot_send_now">Send Now</string>
     <string name="foot_cancel_edit">Cancel Edit</string>
     <string name="foot_file_waits">Reading a file</string>
+    <!-- Stop, once the agent went on after one: it ends the agent itself. -->
+    <string name="foot_end_agent">End %1$s</string>
+    <!-- A line that begins with "!" is run, and not said. -->
+    <string name="foot_run">Run</string>
+    <string name="foot_run_empty">Write the command after the !.</string>
+    <string name="foot_run_away">The computer is not reachable. Nothing was run.</string>
+    <string name="foot_run_lost">The connection was lost: look whether it ran before you run it again.</string>
+    <string name="foot_run_not">“%1$s” did not run: %2$s</string>
+    <!-- A long text that was pasted goes with the words as a file. -->
+    <string name="foot_pasted">Pasted text</string>
+    <string name="foot_pasted_open">Opens it to be read</string>
+    <string name="foot_pasted_words">Turn Into Words</string>
+    <plurals name="foot_lines">
+        <item quantity="one">1 line</item>
+        <item quantity="other">%d lines</item>
+    </plurals>
     <string name="foot_waits_turn">It waits its turn: it goes once the question above is answered.</string>
     <string name="foot_from_before">This Terminal shows another conversation now: what you wrote for the one before stands here.</string>
     <string name="foot_a_file">A file</string>

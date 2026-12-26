@@ -30,10 +30,12 @@ internal data class ChatPiece(
         private const val LINE = "\n"
         private const val CELL = "\t"
 
-        /** Those of a row of the chat: what was said in it. Its steps, notes and buttons are none. */
-        fun of(row: ChatRow): List<ChatPiece> = when (row) {
-            is ChatRow.Said -> row.item.ownWords.let { if (it.isEmpty()) emptyList() else listOf(ChatPiece(listOf(0), it)) }
+        /** Those of a row of the chat: what was said or thought in it, and what the chat has to say of itself, in the phone's [words]. Its steps and buttons are none. */
+        fun of(row: ChatRow, words: EngineWords? = null): List<ChatPiece> = when (row) {
+            is ChatRow.Said -> if (partOf(row.item) != null) of(readCached(row.item.text, open = false)) else row.item.ownWords.let { if (it.isEmpty()) emptyList() else listOf(ChatPiece(listOf(0), it)) }
             is ChatRow.Words -> of(readCached(row.item.text, row.item.open))
+            is ChatRow.Thought -> of(readCached(row.item.text, row.item.open))
+            is ChatRow.Note -> noteWords(row.item, words).mapIndexed { at, said -> ChatPiece(listOf(at), said) }
             else -> emptyList()
         }
 

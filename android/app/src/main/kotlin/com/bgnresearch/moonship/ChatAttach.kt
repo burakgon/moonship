@@ -34,8 +34,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -203,14 +205,20 @@ internal fun ChatEnclosed(room: ChatRoom) {
     val writing = room.writing
     val here = writing.editing?.key
     val reading = writing.reading.filter { it.of == here }
+    var read by remember(room) { mutableStateOf<ChatFile?>(null) }
+    read?.let { file -> PastedSheet(file, { writing.words(file) }) { read = null } }
     if (writing.files.isEmpty() && reading.isEmpty() && writing.quotes.isEmpty() && writing.kept.isEmpty()) return
     val app = LocalContext.current
     EnclosedRow("chat-files") {
         for (quote in writing.quotes) SaidQuote(quote.optString("from"), quote.optString("text"), quote.opt("code") as? String).let { said ->
             Enclosed(quotedFrom(said.from).ifEmpty { t(R.string.foot_quote) }, said.first, { Glyph(G.Reply, tint = ink.muted, size = 18.dp) }) { writing.removeKept(quote) }
         }
-        for (file in writing.kept) Enclosed(named(file), size(app, file), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }) { writing.removeKept(file) }
-        EnclosedFiles(writing.files, reading, writing::remove)
+        // One that a window calls a paste has its lines here, too; its words are on the computer.
+        for (file in writing.kept) file.optInt("pasted").let { lines ->
+            Enclosed(if (lines > 0) t(R.string.foot_pasted) else named(file), if (lines > 0) linesSaid(lines) else size(app, file),
+                { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }) { writing.removeKept(file) }
+        }
+        EnclosedFiles(writing.files, reading, writing::remove) { read = it }
     }
 }
 
@@ -225,24 +233,29 @@ internal fun EnclosedRow(tag: String, content: @Composable () -> Unit) {
     }
 }
 
-/** The files of this phone among them, and those that are still being read. */
+/** The files of this phone among them, and those that are still being read. A long text that was pasted can be [read] first. */
 @Composable
-internal fun EnclosedFiles(files: List<ChatFile>, reading: List<ChatReadingFile>, remove: (ChatFile) -> Unit) {
+internal fun EnclosedFiles(files: List<ChatFile>, reading: List<ChatReadingFile>, remove: (ChatFile) -> Unit, read: (ChatFile) -> Unit = {}) {
     val app = LocalContext.current
-    for (file in files) Enclosed(file.name, Formatter.formatShortFileSize(app, file.size), { Thumb(file) }) { remove(file) }
-    for (one in reading) Enclosed(one.name ?: t(R.string.foot_a_file), null, { TurningRing(size = 18.dp) }, null)
+    for (file in files)
+        if (file.pasted == null) Enclosed(file.name, Formatter.formatShortFileSize(app, file.size), { Thumb(file) }) { remove(file) }
+        else Enclosed(t(R.string.foot_pasted), linesSaid(file.pasted), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }, Modifier.testTag("pasted-chip"), { read(file) }) { remove(file) }
+    for (one in reading) Enclosed(one.name ?: t(R.string.foot_a_file), null, { TurningRing(size = 18.dp) }, remove = null)
 }
 
 private fun named(file: JSONObject) = file.optString("name").ifEmpty { file.optString("path").substringAfterLast('/') }
 private fun size(app: Context, file: JSONObject) = file.optLong("bytes").takeIf { it > 0 }?.let { Formatter.formatShortFileSize(app, it) }
 
 @Composable
-private fun Enclosed(name: String, note: String?, sign: @Composable () -> Unit, remove: (() -> Unit)?) {
-    Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(CORNER)).background(ink.text.copy(alpha = .08f)), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { sign() }
-        Column(Modifier.padding(start = 2.dp, end = if (remove == null) 12.dp else 0.dp).widthIn(max = 150.dp)) {
-            Text(name, color = ink.text, style = Type.second, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            if (!note.isNullOrEmpty()) Text(note, color = ink.muted, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun Enclosed(name: String, note: String?, sign: @Composable () -> Unit, modifier: Modifier = Modifier, open: (() -> Unit)? = null, remove: (() -> Unit)?) {
+    val opens = t(R.string.foot_pasted_open)
+    Row(modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(CORNER)).background(ink.text.copy(alpha = .08f)), verticalAlignment = Alignment.CenterVertically) {
+        Row(if (open == null) Modifier else Modifier.heightIn(min = Measure.target).clickable(onClickLabel = opens, role = Role.Button, onClick = open), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { sign() }
+            Column(Modifier.padding(start = 2.dp, end = if (remove == null) 12.dp else 0.dp).widthIn(max = 150.dp)) {
+                Text(name, color = ink.text, style = Type.second, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                if (!note.isNullOrEmpty()) Text(note, color = ink.muted, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         if (remove != null) {
             val label = t(R.string.foot_remove, name)

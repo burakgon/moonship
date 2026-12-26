@@ -73,6 +73,11 @@ internal enum class Way(val code: Int, val x: Int, val y: Int, val arrow: G, val
     companion object {
         /** A finger this near (dp) to where it began rests, and nothing moves. */
         const val REST = 7f
+        /** A tap slips so far (dp), and is one still. */
+        const val SLIP = 12f
+        /** Sideways it goes once the finger stayed as long (ms). One that swipes over the keys beside this one, or a tap that slipped, means no arrow: with a left one on an
+         * empty line Claude Code leaves its conversation. */
+        const val SURE = 120L
 
         /** Which way a pull (dp) goes. It keeps the way it has until another is clearly meant,
          * so that a slanted finger does not waver. */
@@ -104,8 +109,8 @@ internal enum class Way(val code: Int, val x: Int, val y: Int, val arrow: G, val
     }
 }
 
-/** The arrows in one key that is always in sight. A drag goes that way at once and goes on after the set delay, faster the further the
- * finger is; back at the middle it rests. A tap on an edge is one step, and goes on while it is held. A tap on the middle opens the four
+/** The arrows in one key that is always in sight. A drag goes that way at once, sideways once it is sure that it was meant, and goes on after the set delay, faster
+ * the further the finger is; back at the middle it rests. A tap on an edge is one step, and goes on while it is held. A tap on the middle opens the four
  * arrows in the keys' place ([toggle]); while they are [open] a tap anywhere on it closes them. */
 @Composable
 internal fun DirectionKey(target: PressTarget, open: Boolean, resting: Boolean, toggle: () -> Unit) {
@@ -121,6 +126,8 @@ internal fun DirectionKey(target: PressTarget, open: Boolean, resting: Boolean, 
     var origin by remember(target) { mutableStateOf(Offset.Zero) }
     var touched by remember(target) { mutableStateOf(false) }
     var moved by remember(target) { mutableStateOf(false) }
+    /** It was pulled sideways, and nobody knows yet whether that was meant. */
+    var doubts by remember(target) { mutableStateOf(false) }
     var going by remember(target) { mutableStateOf<Job?>(null) }
     fun stop() {
         going?.cancel()
@@ -130,6 +137,7 @@ internal fun DirectionKey(target: PressTarget, open: Boolean, resting: Boolean, 
         origin = Offset.Zero
         touched = false
         moved = false
+        doubts = false
         pull = Offset.Zero
     }
     DisposableEffect(target) { onDispose { going?.cancel() } }
@@ -140,6 +148,7 @@ internal fun DirectionKey(target: PressTarget, open: Boolean, resting: Boolean, 
         way = next
         edge = null
         moved = true
+        doubts = false
         if (!target.arrow(next.code)) return
         val layout = target.layout
         val chosen = if (next.vertical) layout.vertical else layout.horizontal
@@ -169,10 +178,22 @@ internal fun DirectionKey(target: PressTarget, open: Boolean, resting: Boolean, 
             if (moved) {
                 going?.cancel()
                 way = null
+                doubts = false
             }
             return
         }
-        if (next != way) go(next, after = target.layout.delay.toLong())
+        if (next == way) return
+        // Up and down at once, and from one side to the other.
+        if (next.vertical || way?.vertical == false) return go(next, after = target.layout.delay.toLong())
+        if (doubts || abs(pull.x) < Way.SLIP) return
+        going?.cancel()
+        edge = null
+        doubts = true
+        going = scope.launch {
+            delay(Way.SURE)
+            doubts = false
+            if (target.enabled) Way.of(pull.x, pull.y, way)?.let { go(it, after = target.layout.delay.toLong()) }
+        }
     }
     val names = Way.entries.associateWith { t(it.label) }
     val label = t(R.string.arrow_keys)
@@ -196,16 +217,18 @@ internal fun DirectionKey(target: PressTarget, open: Boolean, resting: Boolean, 
             val at = if (opened) null else Way.at(place.x * 56 / size.width.toDp().value, place.y * 44 / size.height.toDp().value)
             land(place, at)
             var lifted = false
+            var far = 0f
             while (true) {
                 val event = awaitPointerEvent()
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if (!change.pressed) { lifted = true; break }
                 val d = (change.position - down.position) / density.density
+                far = max(abs(d.x), abs(d.y))
                 dragged(d.x, d.y)
                 change.consume()
             }
             // Let go of before it went: an edge is one step, the middle opens the arrows or puts them away.
-            val tapped = lifted && touched && !moved && target.enabled
+            val tapped = lifted && touched && !moved && far < Way.SLIP && target.enabled
             val side = edge
             stop()
             if (tapped) { if (side != null) target.arrow(side.code) else toggle() }

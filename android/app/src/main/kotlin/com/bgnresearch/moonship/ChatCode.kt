@@ -114,7 +114,7 @@ internal class TableCopies(table: MdBlock.Table) {
     }
     private val marks = rows.first().indices.map { when (table.align.getOrNull(it)) { "left" -> ":---"; "center" -> ":---:"; "right" -> "---:"; else -> "---" } }
 
-    val markdown: String get() = rows.map { cells -> cells.map { it.replace("|", "\\|").replace('\n', ' ') } }
+    val markdown: String get() = rows.map { cells -> cells.map { it.replace("|", "\\|").replace("\n", "<br>") } }
         .let { listOf(it.first(), marks) + it.drop(1) }.joinToString("") { cells -> cells.joinToString(" | ", "| ", " |\n") }
     val csv: String get() = rows.joinToString("") { cells ->
         cells.joinToString(",", postfix = "\r\n") { cell -> if (cell.any { it in ",\"\n\r" }) "\"" + cell.replace("\"", "\"\"") + "\"" else cell }

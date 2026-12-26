@@ -159,6 +159,8 @@ internal class LiveTest {
         tap("earlier-lines-g")
         ui.waitUntil("the page is there", 5_000) { there("ran-output") }
         shot("printed", whole = true)
+        // It opens at its end: the command stands over all of it.
+        ui.onNodeWithTag("ran-output").performScrollToNode(hasTestTag("ran-copy"))
         for (copy in listOf("ran-copy", "ran-copy-output")) tap(copy)
         ui.waitUntil("all of it was copied", 5_000) { ui.activity.pasted() == printed }
         tap("ran-close")

@@ -25,4 +25,7 @@
     <string name="card_fold">Soruyu tek satıra katla</string>
     <string name="card_open">Soruyu aç</string>
     <string name="card_recommended">Önerilen</string>
+    <string name="card_look">Nasıl görüneceği</string>
+    <string name="card_choose_this">Bunu Seç</string>
+    <string name="card_chosen">Seçildi</string>
 </resources>

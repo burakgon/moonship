@@ -30,7 +30,7 @@ class ChatTakenTest {
         assertTrue(phone.taken.asks(phone.item(second)) && phone.taken.last.isEmpty())
         soon()
         assertEquals(1, program.did("drop").size)
-        assertEquals("Then tag it", nameOf(phone.taken.last.single().message))
+        assertEquals("Then tag it", phone.taken.last.single().name)
         assertEquals("just after it went, a touch is not meant for the one in its place", false, phone.taken.meant())
         phone.taken.undo()
         settled()
@@ -78,7 +78,7 @@ class ChatTakenTest {
         repeat(2) { phone.taken.undo() }
         settled()
         assertEquals("Three", phone.words)
-        assertEquals(listOf("Two"), phone.taken.last.map { it.message.text })
+        assertEquals(listOf("Two"), phone.taken.last.map { it.name })
         assertTrue(program.did("send").isEmpty() && program.held != null)
     }
 

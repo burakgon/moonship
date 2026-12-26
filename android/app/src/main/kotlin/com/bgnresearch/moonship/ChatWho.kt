@@ -142,12 +142,15 @@ private val MARK = 20.dp
 /** What the mark's menu holds: what it may do unasked, then the model, how hard it thinks and what else the agent has to choose. What cannot
  * be chosen now says why. */
 private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, full: Int?, locale: Locale, said: (String) -> String, give: (String) -> Unit, opens: (FootPage) -> Unit) {
-    group {
-        if (gone) item(t(R.string.plan_used), tag = "who-plan", mark = { AccessDot("edits") }) { opens(FootPage.Starts) }
-        if (full != null) {
-            val (held, most, part) = fullness(chat.used ?: 0, chat.of ?: 1, locale)
-            item(t(R.string.who_little_left), tag = "who-context", note = t(R.string.chat_fullness, held, most, part), enabled = tellsRoom(chat.can),
-                mark = { AccessDot("edits") }) { opens(FootPage.Context) }
+    if (gone) group { item(t(R.string.plan_used), tag = "who-plan", mark = { AccessDot("edits") }) { opens(FootPage.Starts) } }
+    if (full != null) {
+        val (held, most, part) = fullness(chat.used ?: 0, chat.of ?: 1, locale)
+        val holds = t(R.string.chat_fullness, held, most, part)
+        // What helps is offered at once; where the agent has nothing for that, what fills it is seen.
+        if ("compact" in chat.can) group(t(R.string.who_little_left)) {
+            item(t(R.string.panel_compact), G.Shrink, "who-compact", holds, enabled = room.there && !room.compacting) { room.compact() }
+        } else group {
+            item(t(R.string.who_little_left), tag = "who-context", note = holds, enabled = tellsRoom(chat.can), mark = { AccessDot("edits") }) { opens(FootPage.Context) }
         }
     }
     val access = Access.of(chat)

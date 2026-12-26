@@ -142,6 +142,15 @@ private val SIGNS = listOf("$$" to "$$", "\\[" to "\\]")
 private val DASHES = Regex(":?-+:?")
 private val ADDRESS = Regex("[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]+")
 
+/** What is read of HTML (0.49): a line break, a comment, and these in pairs, with nothing in them but their name. All else of it is text. */
+private val TAGS = listOf("b", "strong", "i", "em", "s", "del", "code", "kbd", "samp")
+private val BREAKS = listOf("<br>", "<br/>", "<br />")
+private const val COMMENT = "<!--"
+private const val COMMENTED = "-->"
+/** What any of them begins with: at the end of a text that streams it is no words yet. */
+private val HALVES = TAGS + BREAKS.map { it.substring(1) } + COMMENT.substring(1)
+private val LONGEST_HALF = HALVES.maxOf { it.length }
+
 /** The cells that rows shorter than their table's head are given, all together: rows past that are text. */
 private const val MOST_GIVEN = 10_000
 
@@ -607,6 +616,13 @@ private class Ends(private val src: String, private val from: Int, private val t
 
     private inline fun nextOf(wanted: (Char) -> Boolean) = places { at -> if (wanted(src[at])) at else this[at + 1] }
 
+    /** Where the next `</name>` begins, at or after each letter, and the next end of a comment. */
+    private val closings = HashMap<String, Places>()
+    fun closing(tag: String) = closings.getOrPut(tag) { nextOf("</$tag>") }
+    val commented by lazy(NONE) { nextOf(COMMENTED) }
+
+    private fun nextOf(words: String) = places { at -> if (at + words.length <= to && src.startsWith(words, at, ignoreCase = true)) at else this[at + 1] }
+
     private val closers = HashMap<Pair<Char, Int>, Places>()
 
     /** In an emphasis of [run] marks [c]: the first later run of exactly as many after no space, else the start of the
@@ -658,6 +674,20 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
         val code: Boolean = false,
         val link: String? = null,
     )
+
+    private fun Style.tagged(tag: String) = when (tag) {
+        "b", "strong" -> copy(bold = true)
+        "i", "em" -> copy(italic = true)
+        "s", "del" -> copy(strike = true)
+        else -> copy(code = true)
+    }
+
+    /** Whether what a text that streams ends with, from the `<` at [at] on, is a tag half written. */
+    private fun halfTag(at: Int, end: Int): Boolean {
+        if (end - at > LONGEST_HALF + 2) return false
+        val written = src.substring(at + 1, end).lowercase().removePrefix("/")
+        return HALVES.any { it.startsWith(written) }
+    }
 
     private fun emit(text: CharSequence, style: Style) {
         if (text.isEmpty()) return
@@ -738,6 +768,37 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
                         emit(text, style); text.clear()
                         emit(inside, style.copy(link = inside))
                         i = close + 1
+                        continue
+                    }
+                }
+            }
+            if (nests && c == '<') {
+                if (openEnd && halfTag(i, end)) break
+                fun stands(words: String) = i + words.length <= end && src.startsWith(words, i, ignoreCase = true)
+                val broken = BREAKS.firstOrNull(::stands)
+                if (broken != null) {
+                    // The line it ends in the source, too, is the same end.
+                    i += broken.length
+                    while (i < end && src[i] == ' ') i++
+                    if (i < end && src[i] == '\n') i++
+                    text.append('\n')
+                    continue
+                }
+                if (stands(COMMENT)) {
+                    val close = ends.commented[i + COMMENT.length]
+                    if (close < end || openEnd) {
+                        i = if (close < end) close + COMMENTED.length else end
+                        continue
+                    }
+                }
+                val tag = TAGS.firstOrNull { stands("<$it>") }
+                if (tag != null) {
+                    val from = i + tag.length + 2
+                    val close = ends.closing(tag)[from]
+                    if (close < end || openEnd) {
+                        emit(text, style); text.clear()
+                        parse(from, close, style.tagged(tag), links, depth + 1)
+                        i = if (close < end) close + tag.length + 3 else end
                         continue
                     }
                 }

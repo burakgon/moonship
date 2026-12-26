@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AnswerPair
 import com.bgnresearch.moonship.kit.AskPlane
 import com.bgnresearch.moonship.kit.AtFirstLine
@@ -44,6 +45,7 @@ import com.bgnresearch.moonship.kit.Status
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.scrolls
+import org.json.JSONObject
 
 /** A question of the agent's over the field, one at a time: its choices as rows, Skip and Answer, and the way back to the one before. What is written in
  * the field under it is the answer of one's own; Answer takes it, and so does the field's Send. Its arrow folds it to a line, and the field is for a
@@ -75,7 +77,8 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
     Keyed(keys, CardKeys.Does(enter = { if (can) finish(skip = false) }.takeIf { !folded }, back = asks::back.takeIf { !folded && at > 0 }, forth = asks::forth.takeIf { !folded },
         fold = { if (folded) unfold() else asks.fold(true) }))
     AskPlane(Status.Question, head, modifier, if (folded) "card-folded" else "question-${card.id}",
-        trailing = place(card, at)?.let { (number, count) -> t(R.string.chat_plan_of, number, count) }, folded = folded, unfold = unfold,
+        trailing = place(card, at)?.let { (number, count) -> listOfNotNull(headerOf(front), t(R.string.chat_plan_of, number, count)).joinToString(" · ") } ?: cardOf(room, card),
+        folded = folded, unfold = unfold,
         spoken = if (folded || asked.title != null) t(R.string.card_asks_what, agent, head) else null, scrolls = false, fold = { asks.fold(true) },
         named = asked.title?.let { title -> { MdText(spans(title, link), link, style = Type.heading) } }, answers = {
             Refused(asks.notTaken[card.id], card.id)
@@ -86,18 +89,21 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
                 onBack = asks::back.takeIf { at > 0 }, backTag = "question-back")
             ToTerminal(room, card, main = false)
         }) {
-        // With more to read over them the choices have somewhat more room.
-        Column(Modifier.fillMaxWidth().heightIn(max = if (asked.rest.isEmpty()) most(200.dp) else most(320.dp, .45f)).scrolls(scroll)
+        val choices = choicesOf(front)
+        val looks = remember(front) { choices.map(ChatPreview::of) }
+        // With more to read over them, or to see under them, the choices have somewhat more room.
+        Column(Modifier.fillMaxWidth().heightIn(max = if (asked.rest.isEmpty() && looks.all { it == null }) most(200.dp) else most(320.dp, .45f)).scrolls(scroll)
             .then(if (many) Modifier else Modifier.selectableGroup()).onSizeChanged { wide = it.width }) {
             if (asked.rest.isNotEmpty()) ChatMarkdownView(asked.rest, link, Modifier.padding(bottom = 8.dp))
-            val choices = front.optJSONArray("choices")?.let { all -> (0 until all.length()).mapNotNull(all::optJSONObject) }.orEmpty()
             // A press on a file that is named there is a press on its choice.
             CompositionLocalProvider(LocalCodeFiles provides null) {
                 for ((index, choice) in choices.withIndex()) {
                     val id = choice.optString("id")
                     // The agent's own words: no table knows them.
                     val words = remember(choice) { ChoiceWords.of(choice.optString("name"), choice.optString("about")) }
-                    ChoiceRow(words, id in chosen, many, ready, "choice-$id", line = index > 0) { choose(id) }
+                    ChoiceRow(words, id in chosen, many, ready, "choice-$id", line = index > 0, look = looks[index]?.let { look ->
+                        { PreviewPicture(look, "choice-look-$id") { asks.looks = ChatPreview.Look(card.id, question, id) } }
+                    }) { choose(id) }
                 }
             }
             // While something else is written in the field: they are given with the rest, or go there. No marks are read in them.
@@ -122,9 +128,23 @@ private fun leastTable(): (MdBlock.Table) -> Int {
     }
 }
 
-/** One choice: what it is called, what the agent says about it, and whether it is chosen. A line leads from one to the next. */
+/** The word or two that name one of several questions; as many of them as stand beside a count. */
+private fun headerOf(question: JSONObject): String? = visible((question.opt("header") as? String).orEmpty().trim(), breaks = false).ifEmpty { null }
+    ?.let { if (it.length > HEADER) it.take(HEADER - 1).trimEnd() + "…" else it }
+
+private const val HEADER = 20
+
+/** Which of the cards that wait for an answer this is, where there are several: "1 of 3". */
 @Composable
-private fun ChoiceRow(choice: ChoiceWords, on: Boolean, many: Boolean, enabled: Boolean, tag: String, line: Boolean, press: () -> Unit) {
+internal fun cardOf(room: ChatRoom, card: ChatItem): String? {
+    val all = openAsks(room.state?.asks.orEmpty(), room.items)
+    val at = all.indexOfFirst { it.id == card.id }
+    return if (all.size > 1 && at >= 0) t(R.string.chat_plan_of, at + 1, all.size) else null
+}
+
+/** One choice: what it is called, what the agent says about it, what it would [look] like, and whether it is chosen. A line leads from one to the next. */
+@Composable
+private fun ChoiceRow(choice: ChoiceWords, on: Boolean, many: Boolean, enabled: Boolean, tag: String, line: Boolean, look: (@Composable () -> Unit)? = null, press: () -> Unit) {
     val mark = 20.dp
     if (line) Box(Modifier.padding(start = mark.grown() + BESIDE).fillMaxWidth().height(1.dp).background(Plane.line))
     // TalkBack says a box as ticked or not, a round one as chosen or not.
@@ -140,6 +160,7 @@ private fun ChoiceRow(choice: ChoiceWords, on: Boolean, many: Boolean, enabled: 
                         color = ink.muted, style = Type.small, maxLines = 1, softWrap = false)
                 }
                 if (choice.about.isNotEmpty()) MdText(spans(choice.about, {}), {}, Modifier.padding(top = 2.dp), style = Type.second, color = ink.muted)
+                look?.invoke()
             }
         }
     }

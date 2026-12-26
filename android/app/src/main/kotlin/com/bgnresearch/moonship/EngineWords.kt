@@ -265,10 +265,6 @@ internal fun said(text: String): String {
     return EngineWords.of(LocalContext.current, language)?.say(text) ?: text
 }
 
-/** What the agent says a conversation stands at, behind the phone's word for that. */
-@Composable
-internal fun saidRecap(text: String): String = saidThere()?.recap(text) ?: text
-
 /** What the agent does now, in the phone's language: [step] is the one it speaks of. */
 @Composable
 internal fun saidNow(now: ChatNow, step: ChatItem?): String = saidNow(now.text, step)

@@ -237,20 +237,22 @@ private fun UnsentMessage(room: ChatRoom, row: WaitRow.Unsent, carry: QueueCarry
     }
     val names = outgoing.files.map { it.name } + outgoing.kept.map { it.optString("name") }
     var whole by remember { mutableStateOf(false) }
+    // One that waits for the connection is still the person's own. By the press it may be on its way.
+    val waits = !there && writing.waitsHere(outgoing)
     WaitBubble(outgoing.text, names, "outgoing-${outgoing.key}", more = "unsent-more", lifted = lifted, hold = { close -> carry?.lift(row, close) }, whole = whole, turn = { whole = it },
-        menu = if (why == null) null else ({
+        menu = if (why == null && !waits) null else ({
         group {
-            item(t(R.string.queue_edit), G.Pencil, "unsent-edit") { writing.recall(outgoing) }
+            item(t(R.string.queue_edit), G.Pencil, "unsent-edit") { if (why != null || writing.waitsHere(outgoing)) writing.recall(outgoing) }
             if (outgoing.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "unsent-copy") { context.copy(outgoing.text) }
         }
-        group { item(t(R.string.queue_remove), G.Trash, "unsent-drop", danger = true) { writing.forget(outgoing) } }
+        group { item(t(R.string.queue_remove), G.Trash, "unsent-drop", danger = true) { if (why != null) writing.forget(outgoing) else room.taken.takeBack(outgoing) } }
     })) {
         when {
             why != null -> {
                 WaitState(said(why), ink.danger, "unsent-why")
                 WaitAction(t(R.string.chat_try_again), "unsent-again") { writing.retry(outgoing) }
             }
-            !there -> WaitState(t(R.string.chat_waits), ink.muted, "waits-${outgoing.key}")
+            !there -> WaitState(if (room.host.online) t(R.string.chat_waits) else t(R.string.chat_goes_when, visibleText(room.host.profile.name)), ink.muted, "waits-${outgoing.key}")
             slow -> WaitState(t(R.string.chat_sending), ink.muted, "sending-${outgoing.key}")
         }
     }

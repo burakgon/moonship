@@ -50,14 +50,17 @@ internal fun ChatRoom.copied(item: ChatItem): Boolean {
     return items.any { it.kind == "note" && it.id.startsWith("from-") && it.at > item.at }
 }
 
-/** Whether a person's message can be gone back to. */
+/** Whether a person's message can be gone back to: at once ([rests]), or once the agent is done. */
 internal fun ChatRoom.editable(item: ChatItem): Boolean = state?.let { goesBackTo(item, items, it, follows) } == true && !copied(item)
 
-/** Whether [chat] goes back to before [item], one of [items]: it began a turn that went to the agent, nothing runs, nothing is asked. To its own program one
- * that the agent's record brought has no key, and is no place it goes back to; in the agent's own Terminal one that was typed there is as good. What was said
- * before another conversation began is not in the one the agent has. */
+/** Nothing runs, and nothing is asked. */
+internal val ChatState.rests get() = !working && asks.isEmpty()
+
+/** Whether [chat] goes back to before [item], one of [items], while it [rests]: it began a turn that went to the agent. To its own program one that the agent's
+ * record brought has no key, and is no place it goes back to; in the agent's own Terminal one that was typed there is as good. What was said before another
+ * conversation began is not in the one the agent has. */
 internal fun goesBackTo(item: ChatItem, items: List<ChatItem>, chat: ChatState, follows: Boolean): Boolean {
-    if (item.kind != "user" || item.turn != null || item.state !in setOf("sent", "unsure") || chat.working || chat.asks.isNotEmpty()) return false
+    if (item.kind != "user" || item.turn != null || item.state !in setOf("sent", "unsure")) return false
     if (items.any { it.at > item.at && it.begins }) return false
     return if ("back" in chat.can) chat.going == null else "rewind" in chat.can && !follows && item.json.optString("key").isNotEmpty()
 }
@@ -219,10 +222,16 @@ internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss:
     val context = LocalContext.current
     // When it was said, quiet, over all of it.
     val said = remember(open, room.items) { if (open) saidAt(room.items, message) else null }?.let { saidWhen(room, it) }
+    val agent = room.agentName()
     MenuPopup(open, dismiss) {
         group(said, quiet = true) {
             item(t(R.string.copy), G.Copy, "said-copy") { context.copy(message.text) }
-            if (room.editable(message)) item(t(R.string.rewind_edit), G.Pencil, "said-edit", enabled = room.ready) { room.askToGoBack(message) }
+            if (room.editable(message)) {
+                val rests = room.state?.rests == true
+                item(t(R.string.rewind_edit), G.Pencil, "said-edit", note = if (rests) null else t(R.string.rewind_when_done, agent), enabled = rests && room.ready) {
+                    room.askToGoBack(message)
+                }
+            }
         }
         if (repeat != null && room.repeats(message)) group { item(t(R.string.task_repeat), G.RotateCcwClock, "said-repeat") { repeat() } }
     }

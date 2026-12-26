@@ -127,7 +127,17 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             room.leftOff.leaves(room.items, sleeps = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
         }
     }
-    val marks = remember(room) { ChatMarks(live = { if (it is ChatRow.Words && it.item.grows) it.copy(item = room.live(it.item)) else it }) }
+    val told = saidThere()
+    val marks = remember(room, told) {
+        ChatMarks(live = { row ->
+            when {
+                row is ChatRow.Words && row.item.grows -> row.copy(item = room.live(row.item))
+                row is ChatRow.Thought && row.item.grows -> row.copy(item = room.live(row.item))
+                else -> row
+            }
+        // Of a thought that is folded nobody sees that it is marked.
+        }) { row -> if (row is ChatRow.Thought && room.opened[row.item.id] != true) emptyList() else ChatPiece.of(row, told) }
+    }
     SideEffect { marks.has(rows) }
     val agent = room.agentName()
     val marking = rememberMarking(marks, list, quotes = if (!room.writes || room.over) null else ({
@@ -397,7 +407,8 @@ internal fun ChatRowView(
 ) {
     val spot = marks?.let { ChatSpot(it, row.key) }
     when (row) {
-        is ChatRow.Said -> Said(room, row.item, spot?.plus(0), link) { state.fleet.repeatAsTask(room, row.item.text) }
+        is ChatRow.Said -> partOf(row.item)?.let { part -> Given(room, row.item, part, spot, link) }
+            ?: Said(room, row.item, spot?.plus(0), link) { state.fleet.repeatAsTask(room, row.item.text) }
         is ChatRow.Words -> Words(room, state.fleet, row, spot, link)
         is ChatRow.Fold -> TurnRow(room, row)
         is ChatRow.Working -> WorkingRow(room, row)
@@ -405,11 +416,11 @@ internal fun ChatRowView(
         is ChatRow.Rest -> RestRow(room, row)
         is ChatRow.Step -> StepRow(room, session, state, row)
         is ChatRow.Crew -> CrewRow(room, row)
-        is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)
+        is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth, spot, link)
         is ChatRow.Run -> RunRow(room, row)
         is ChatRow.Foot -> AnswerFoot(room, session, state, row)
         is ChatRow.Answered -> AnsweredRow(room, row.item)
-        is ChatRow.Note -> NoteRow(room, row.item)
+        is ChatRow.Note -> NoteRow(room, row.item, spot)
         is ChatRow.Lost -> LostRow(room, row.turn)
         is ChatRow.Other -> Text(said(row.item.title), Modifier.padding(vertical = 8.dp), color = ink.muted, style = Type.row)
         ChatRow.Between -> Older(Modifier.testTag("chat-between"))
@@ -645,22 +656,40 @@ private fun FilesButton(turn: ChatItem, change: ChatTurnChange, files: String, f
     }
 }
 
-/** What the chat has to say of itself, in the ink of how much it matters, with what can be done about it. */
+/** What a note says in the phone's [words]: itself, and what more there is to it. One made of several sentences, as that of a going back is, has each said on its own; what the agent
+ * named or said in one stays as it is. Of a break in the conversation it is nothing. */
+internal fun noteWords(item: ChatItem, words: EngineWords?): List<String> {
+    if (compacted(item)) return emptyList()
+    val said = if (words == null) item.text else when (item.json.optString("of")) {
+        "why" -> words.say(item.text)
+        "recap" -> words.recap(item.text)
+        else -> words.sentences(item.text)
+    }
+    val more = item.json.optString("more")
+    return if (more.isEmpty()) listOf(said) else listOf(said, words?.sentences(more) ?: more)
+}
+
+/** What the chat has to say of itself, in the ink of how much it matters, with what can be done about it. Its words can be marked as those of an answer. */
 @Composable
-private fun NoteRow(room: ChatRoom, item: ChatItem) {
+private fun NoteRow(room: ChatRoom, item: ChatItem, spot: ChatSpot?) {
     if (compacted(item)) return CompactRow(item)
     val tint = when (item.json.optString("tone")) { "bad" -> ink.danger; "warn" -> ink.warning; else -> ink.muted }
     val of = item.json.optString("of")
     // Why the agent went on by itself, where a message of the person's would stand: close over the turn it is about.
     val apart = if (of == "why") PaddingValues(top = 18.dp) else PaddingValues(vertical = 8.dp)
+    val told = saidThere()
+    val words = remember(item, told) { noteWords(item, told) }
     Column(Modifier.fillMaxWidth().padding(apart).testTag("note-${item.id}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val sleep = sleepOf(item)
         Row(horizontalArrangement = Arrangement.spacedBy(Work.gap)) {
             if (sleep != null) AtFirstLine(Type.row, width = Work.sign) { StatusGlyph(sleep, size = Work.mark.grown(), silent = true) }
-            // A note of taking back is made of several sentences: each is said on its own. What the agent named or said in one stays as it is.
-            Text(when (of) { "why" -> said(item.text); "recap" -> saidRecap(item.text); else -> saidSentences(item.text) }, color = tint, style = Type.row)
+            val lines = remember { TextLines() }
+            Text(words.first(), Modifier.markable(spot?.plus(0), lines), color = tint, style = Type.row, onTextLayout = lines)
         }
-        item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(saidSentences(it), color = ink.muted, style = Type.row) }
+        words.getOrNull(1)?.let { more ->
+            val lines = remember { TextLines() }
+            Text(more, Modifier.markable(spot?.plus(1), lines), color = ink.muted, style = Type.row, onTextLayout = lines)
+        }
         // What can be done about it stands there while it still applies: "Go On at 18:00" only while the limit holds.
         val actions = offers(item).filter { it.optString("id") != "continue-at-reset" || (room.state?.limitUntil ?: 0) > System.currentTimeMillis() }
         if (actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(Measure.gap), verticalArrangement = Arrangement.spacedBy(Measure.gap)) {

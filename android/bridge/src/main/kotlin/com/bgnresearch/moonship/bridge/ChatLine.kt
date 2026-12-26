@@ -227,7 +227,8 @@ class ChatRefusal(val words: String, val offer: String? = null) : Exception(word
  * program then tells only what changed. A request keeps its key until it is
  * answered and goes again with the same key on the next connection, so the
  * program does it once; but for what stands in the field, which is told as it
- * is by then, and for what nobody waits for any more. */
+ * is by then, for a line that is run, which nobody expects hours later, and for
+ * what nobody waits for any more. */
 class ChatLine(
     val terminal: Int,
     private val app: String,
@@ -304,10 +305,16 @@ class ChatLine(
     /** Items made whole by an answer within a batch, told with it. */
     private val later = HashSet<String>()
 
-    private class Pending(val json: JSONObject, val answer: CompletableDeferred<JSONObject>, val then: ((JSONObject) -> Unit)? = null)
+    /** [again]: it goes again on the next connection. */
+    private class Pending(val json: JSONObject, val answer: CompletableDeferred<JSONObject>, val again: Boolean = true, val then: ((JSONObject) -> Unit)? = null) {
+        /** It was written into a connection: the chat may have heard it. */
+        var gone = false
+    }
 
     /** Requests said and not yet answered, oldest first: [send]s among them wait for a connection. */
     val pending: List<JSONObject> get() = waiting.values.map { it.json }
+    /** Whether the request with this [key] was written into a connection and has no answer yet: the chat may have done what it asks, or do it still. */
+    fun went(key: String): Boolean = waiting[key]?.gone == true
 
     /** Opens the chat over [open], which a Bridge's [Bridge.chat] is: hello
      * first, with what this already holds; then every request still owed. */
@@ -317,7 +324,7 @@ class ChatLine(
         ready = false
         problem = null
         refused = null
-        dropDrafts(LinkException(Failure.Offline))
+        dropOnce(LinkException(Failure.Offline))
         inbox = ByteArrayOutputStream()
         val hello = JSONObject().put("hello", 1).put("app", app).put("by", by).put("last", last.coerceIn(1, 500)).put("around", true).put("folded", true)
         epoch?.let { hello.put("since", JSONObject().put("epoch", it).put("n", n)) }
@@ -332,6 +339,7 @@ class ChatLine(
             throw error
         }
         pipe = current
+        for (request in waiting.values) request.gone = true
     }
 
     /** Ends this connection; what is owed stays owed. */
@@ -340,12 +348,12 @@ class ChatLine(
         pipe = null
         ready = false
         was.close()
-        dropDrafts(LinkException(Failure.Offline))
+        dropOnce(LinkException(Failure.Offline))
     }
 
-    /** What was said of the field into a connection that is no more is not said again: somebody else may have written there since. */
-    private fun dropDrafts(why: LinkException) {
-        for ((key, asked) in waiting.entries.map { it.key to it.value }) if (asked.json.optString("do") == "draft") {
+    /** What was asked over a connection that is no more and is not said again: what stands in the field, for somebody else may have written there since, and a line that was to run. */
+    private fun dropOnce(why: LinkException) {
+        for ((key, asked) in waiting.entries.map { it.key to it.value }) if (!asked.again) {
             waiting.remove(key)
             asked.answer.completeExceptionally(why)
         }
@@ -353,14 +361,14 @@ class ChatLine(
 
     /** Says [request] with a key of its own unless it has one, and waits for
      * its answer: the members besides `re` and `ok`. Kept until answered, it
-     * goes again on the next connection, unless whoever asked waits no more. */
-    suspend fun ask(request: JSONObject): JSONObject {
+     * goes [again] on the next connection, unless whoever asked waits no more. */
+    suspend fun ask(request: JSONObject, again: Boolean = true): JSONObject {
         val key = request.optString("key").ifEmpty { UUID.randomUUID().toString() }
         request.put("key", key)
         meant?.let { request.put("for", it) }
         val existing = waiting[key]
-        val pending = existing ?: Pending(request, CompletableDeferred()).also { waiting[key] = it }
-        if (existing == null) pipe?.write(line(request))
+        val pending = existing ?: Pending(request, CompletableDeferred(), again = again).also { waiting[key] = it }
+        if (existing == null) pipe?.let { pending.gone = it.write(line(request)) }
         try {
             return pending.answer.await()
         } catch (cancelled: CancellationException) {
@@ -397,7 +405,7 @@ class ChatLine(
         ask(JSONObject().put("do", "draft").put("text", text).apply {
             if (quotes.isNotEmpty()) put("quotes", JSONArray(quotes))
             if (files.isNotEmpty()) put("files", JSONArray(files))
-        })
+        }, again = false)
     /** Back to before a message that began a turn (0.29): its words and files come back, for the field; asked again with the same [key], once more.
      * [all]: the files go back in every repository that the turns after it tell of, or in none. */
     suspend fun rewind(id: String, files: Boolean, key: String? = null, all: Boolean = false) = ask(JSONObject().put("do", "rewind").put("id", id).apply {
@@ -686,7 +694,7 @@ class ChatLine(
         pipe = null
         ready = false
         problem = refused?.let { LinkException(Failure.Remote, it) } ?: error
-        dropDrafts(error)
+        dropOnce(error)
         onEnd(problem!!)
     }
 

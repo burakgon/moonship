@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.os.Build
 import android.provider.Settings
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -181,6 +182,13 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** Says the draft and the chosen files: now (read at the agent's next step) or after, in the queue. */
     fun send(now: Boolean) = asks.send(now)
 
+    /** Runs the line in the field, in the chat's folder. */
+    fun runLine() {
+        writing.runLine(LineSays(app(R.string.foot_run_empty), app(R.string.foot_run_away), app(R.string.foot_run_lost)) { line, why ->
+            app(R.string.foot_run_not, line, EngineWords.of(host.app, host.app.resources.configuration.locales[0].language)?.sentences(why) ?: why)
+        })
+    }
+
     /** What the chat said to words that went with a card's no, or with a request of their own: refused, they are in the field again. */
     private fun answered(away: ChatAway, why: String?) {
         val card = away.card
@@ -190,6 +198,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** What the agent said to an action of one of its notes, by the note's id. */
     val actProblem = mutableStateMapOf<String, String>()
 
+    /** Whether a step that runs is a line of the person's that has no turn to stop with: Claude Code's. */
+    fun stopsLine(item: ChatItem) = item.json.opt("by") == "you" && item.json.opt("verb") == "run" && hello?.agent == "claude"
+
     fun act(item: ChatItem, action: String) {
         // Signing in is done in the agent's own program, in the Terminal.
         if (action == "signin" || action == TERMINAL) return showTerminal()
@@ -197,7 +208,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         // The Undo of a going back is the chat's own request (0.29), as the window asks it: why it was not done stands where a going back says so.
         if (action == "undo") return request { inTerminal.undo() }
         host.scope.launch {
-            try { line.act(item.id, action) }
+            try { if (action == "stop" && stopsLine(item)) line.ask(JSONObject().put("do", "shell").put("stop", true)) else line.act(item.id, action) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (refused: ChatRefusal) { actProblem[item.id] = refused.words }
             catch (_: Exception) {}
@@ -257,7 +268,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** The oldest card that waits for an answer. */
     val asking: ChatItem? get() = openAsks(state?.asks.orEmpty(), items).firstOrNull()
 
-    private val stops = ChatStop(line, host.scope)
+    val stops = ChatStop(line, host.scope)
     fun stop() = stops.stop()
 
     fun go() {
@@ -584,28 +595,68 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 }
 
 /** Stops the turn that runs, and no other: said into a connection that was lost it is said again once the chat is there, if that turn still
- * runs then. */
+ * runs then and nobody stops it. From the press until the turn had its time to end no second one goes: in a Terminal it would be another Esc, which means
+ * something else there. */
+@Stable
 internal class ChatStop(private val line: ChatLine, private val scope: CoroutineScope) {
+    /** It was asked for, and the chat has not said yet what came of that. */
+    private var asked by mutableStateOf(false)
+    /** The time is over in which a turn ends after a stop. */
+    private var late by mutableStateOf(false)
     /** When the turn that is to end began, until the chat has heard so. */
     private var turn: Long? = null
-    private var asked: Job? = null
+    private var asking: Job? = null
+
+    /** Whether the next stop ends the agent itself, and what it runs in the background with it: its program offers that once the turn went on after one. */
+    fun ends(chat: ChatState?) = chat != null && "hard" in chat.can
+    /** Whether one is on its way: no other is to go meanwhile. */
+    fun turns(chat: ChatState?) = asked || chat?.phase == "stopping" && !ends(chat) && !(chat.follows && late)
 
     fun stop() {
         val chat = line.state ?: return
+        if (!turns(chat)) say(chat)
+    }
+
+    private fun say(chat: ChatState) {
+        asked = true
         turn = chat.began
+        asking?.cancel()
         if (!line.ready) return
-        asked?.cancel()
-        asked = scope.launch {
-            try { line.stop("hard" in chat.can) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+        asking = scope.launch {
+            try { line.stop(ends(chat)) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
             turn = null
+            // The chat tells by then what came of it, or there was nothing to stop.
+            delay(Turned.WHILE)
+            asked = false
         }
     }
 
-    fun lost() { asked?.cancel() }
+    /** Follows a stop that was heard, by the computer's [clock]: once the turn had its time to end the next press is another one. Its program says so in words then (0.49). */
+    suspend fun follows(clock: () -> Long) {
+        late = false
+        val chat = line.state?.takeIf { it.phase == "stopping" } ?: return
+        val now = chat.now
+        if (now == null || now.text == STOPPING) delay((TIME - (now?.since?.let { clock() - it } ?: 0L)).coerceIn(0L, TIME))
+        late = true
+    }
+
+    fun lost() {
+        asking?.cancel()
+        if (turn == null) asked = false
+    }
 
     fun ready() {
         val began = turn ?: return
-        if (line.state?.working == true && line.state?.began == began) stop() else turn = null
+        val chat = line.state
+        if (chat?.working == true && chat.began == began && chat.phase != "stopping") return say(chat)
+        turn = null
+        asked = false
+    }
+
+    private companion object {
+        /** So long a turn has to end, as its program counts it, too. */
+        const val TIME = 10_000L
+        const val STOPPING = "Stopping…"
     }
 }
 
@@ -708,6 +759,13 @@ internal fun sender(item: ChatItem): String? {
     item.json.optJSONObject("task")?.let { task -> (task.opt("name") as? String)?.let { return "Scheduled task “$it”" } }
     return (item.json.opt("by") as? String)?.trim()?.takeIf { it.isNotEmpty() && it != "Terminal" }
 }
+
+/** The part of Moonship that gave the agent the words of [item], where one did (`chat::part_of`): they are Moonship's, and no message of the person's. One that was not sent is
+ * the person's to do something about, as any other. */
+internal fun partOf(item: ChatItem): String? = if (item.kind != "user" || item.json.has("task") || item.state in setOf("failed", "unsure")) null
+    else (item.json.opt("by") as? String)?.takeIf { it in PARTS }
+
+private val PARTS = setOf("Pull requests")
 
 /** Whether the computer put its note of who sent [item] over it (0.29, `<id>-task`): then the bubble says it no more. */
 internal fun noted(items: List<ChatItem>, item: ChatItem) = items.any { it.kind == "note" && it.id == item.id + "-task" }
@@ -840,8 +898,11 @@ internal class RowMaker(private val rows: ArrayList<ChatRow>, gap: Boolean, priv
         // The step an open approval is for stays out of the feed until it is answered.
         val asked = all.mapNotNullTo(HashSet()) { item -> if (item.kind == "ask" && item.state == "open") item.json.optString("step").ifEmpty { null } else null }
         // A thought while it goes on is the line that says what the agent does now. Where that says something else it is none, but for who reads it.
-        val items = if (asked.isEmpty() && now == null) all else all.filterNot {
-            it.kind == "step" && it.id in asked || it.kind == "thought" && it.open && now != null && it.id != now && !(opened[it.id] == true && it.text.isNotBlank())
+        // Of what a part of Moonship sent its own line says so, and no note over it.
+        val given = all.mapNotNullTo(HashSet()) { item -> if (partOf(item) == null) null else item.id + "-task" }
+        val items = if (asked.isEmpty() && now == null && given.isEmpty()) all else all.filterNot {
+            it.kind == "step" && it.id in asked || it.kind == "thought" && it.open && now != null && it.id != now && !(opened[it.id] == true && it.text.isNotBlank()) ||
+                it.kind == "note" && it.id in given
         }
         val turns = items.filter { it.kind == "turn" }.associateBy { it.id }
         val inside = inside(items)

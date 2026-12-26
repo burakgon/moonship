@@ -87,8 +87,10 @@ internal class TerminalRowTest : ShellTour() {
             assertEquals("it stays where it was let go of", now, count(letter))
             return now
         }
-        // Pulled to the right: once at once, and on after the pause.
+        // Pulled to the right: once as soon as the finger stayed there, for one that only swipes over the keys means no arrow, and on after the pause.
         press("arrow-pad", 20, pull = Offset(dp(30f), 0f))
+        assertEquals(0, rests('C'))
+        press("arrow-pad", 250, pull = Offset(dp(30f), 0f))
         waitFor("one to the right") { count('C') == 1 }
         assertEquals(1, rests('C'))
         press("arrow-pad", 1_100, pull = Offset(dp(30f), 0f))

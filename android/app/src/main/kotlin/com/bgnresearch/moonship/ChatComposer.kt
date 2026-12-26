@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +51,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.kit.Brand
@@ -74,28 +77,37 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     // whoever hears it.
     val none by remember(writing) { derivedStateOf { writing.field.text.isEmpty() } }
     val card = room.asks.taking?.takeUnless { it.away }?.takeIf { if (none) writing.clear else says.instead }
+    val runs = "shell" in room.state?.can.orEmpty()
+    val asks = t(R.string.foot_ask)
+    val message = t(R.string.foot_message)
     val hints = when (card?.no) {
         true -> listOf(t(R.string.foot_instead))
         false -> listOf(t(R.string.card_own), t(R.string.card_own_short))
-        null -> listOf(t(R.string.foot_message))
+        null -> if (writing.editing != null) listOf(message) else remember(asks, runs) { hintsOf(asks, runs) }
     }
     KeyboardOnCall(writing.calls, focus, called = writing::called)
     FootRow(state, session) { fills ->
-        ChatPill(writing.field, hints, typing, fills,
+        ChatPill(writing.field, hints, typing, fills, brief = card == null,
             files = { ChatEnclosed(room) },
             add = { AddMenu(room, pickers) },
             who = { WhoAnswers(room, opens = opens) },
-            act = { RoundAct(says.act(over), !says.empty && room.writes && !room.ended, writing.waits) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } }) {
-            ChatField(room, hints, focus, does, says, focused)
+            act = { RoundAct(room, says, over, !says.empty && room.writes && !room.ended, writing.waits) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } }) {
+            ChatField(room, hints, if (card == null) message else hints.first(), focus, does, says, focused)
         }
     }
+}
+
+/** What an empty field takes, by [all] it says of that: all of it, and less and less from its end. The last is a line for the shell, where the chat [runs] one. */
+internal fun hintsOf(all: String, runs: Boolean): List<String> {
+    val parts = all.split(" · ").let { if (runs) it else it.dropLast(1) }
+    return parts.indices.reversed().map { parts.subList(0, it + 1).joinToString(" · ") }
 }
 
 /** The foot of a conversation that takes no words here: the way to its Terminal, and Stop while it works. */
 @Composable
 internal fun StopRow(state: WorkspaceState, session: Session, room: ChatRoom, says: Saying, over: Over) = FootRow(state, session) { fills ->
     Spacer(fills)
-    if (says.act(over) == Act.Stop) RoundAct(Act.Stop, enabled = true, busy = false) { room.stop() }
+    if (says.act(over).let { it == Act.Stop || it == Act.Stopping }) RoundAct(room, says, over, enabled = true, busy = false) { room.stop() }
 }
 
 /** The round switch, and beside it what the foot is for. The two stand in line at the last of the words, however many there are. */
@@ -121,6 +133,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     /** Says what is written: [now], or after the turn. Where it names one of Moonship's own commands that is run. */
     fun send(now: Boolean) {
         if (writing.empty || writing.waits || !room.writes || room.ended) return
+        if (writing.runs) return room.runLine()
         val command = if (writing.alone) room.ours(writing.draft) else null
         // The words stay: they may be meant as they are, with more to them.
         val none = if (writing.alone) Slash.none(writing.draft, room.hello?.agent.orEmpty(), room.state, room.commands) else null
@@ -212,18 +225,23 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     }
 }
 
+/** The words of the field, over its [hints]; it is [named] the same whatever those say. A line for the shell has letters of one width, and the keyboard changes nothing in it. */
 @Composable
-private fun ChatField(room: ChatRoom, hints: List<String>, focus: FocusRequester, does: ChatDoes, says: Saying, focused: (Boolean) -> Unit) {
+private fun ChatField(room: ChatRoom, hints: List<String>, named: String, focus: FocusRequester, does: ChatDoes, says: Saying, focused: (Boolean) -> Unit) {
     val writing = room.writing
     val field = writing.field
+    val line = says.line
     // What the keyboard writes is told as it is written; what is taken back with Ctrl-Z comes by no keyboard, and is seen here.
     LaunchedEffect(writing) { snapshotFlow { field.text.toString() }.collect { writing.typed(it) } }
     val keys by rememberUpdatedState(does)
     BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus, told = focused).onPreviewKeyEvent { keys.key(it) }
-        .semantics { contentDescription = hints.first() }.testTag("chat-field"),
-        inputTransformation = remember(writing) { InputTransformation { writing.typed(asCharSequence().toString()) } },
-        textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        .semantics { contentDescription = named }.testTag("chat-field"),
+        inputTransformation = remember(writing) { InputTransformation { if (!writing.pasted(this)) writing.typed(asCharSequence().toString()) } },
+        textStyle = Type.body.copy(color = ink.text, fontFamily = if (line) FontFamily.Monospace else null), cursorBrush = SolidColor(Brand.blue),
+        lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
+        keyboardOptions = if (line) KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Go) else KeyboardOptions(KeyboardCapitalization.Sentences),
+        // Of a line Return is its end, as in a shell.
+        onKeyboardAction = if (line) KeyboardActionHandler { keys.send(now = true) } else null,
         decorator = { words ->
             Box(Modifier.padding(vertical = AROUND)) {
                 if (field.text.isEmpty()) PillHint(hints)
@@ -274,23 +292,31 @@ internal fun MenuRows.chosenBy(pickers: ChatPickers, files: Boolean, pictures: B
 @Composable
 internal fun hasCamera(): Boolean = LocalContext.current.let { app -> remember(app) { app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) } }
 
-/** The one round button: it sends, puts in the queue, or stops. Where it becomes the other while a finger is on its way to it, or by the first
- * of two taps, that press is for what it was, and does nothing. */
+/** The one round button: it sends, puts in the queue, runs a line, or stops, and once a stop is on its way it is a ring until the turn ends. Where it becomes another while a
+ * finger is on its way to it, or by the first of two taps, that press is for what it was, and does nothing. */
 @Composable
-private fun RoundAct(act: Act, enabled: Boolean, busy: Boolean, press: (Act) -> Unit) {
+private fun RoundAct(room: ChatRoom, says: Saying, over: Over, enabled: Boolean, busy: Boolean, press: (Act) -> Unit) {
+    val act = says.act(over)
     val turned = remember { Turned() }
-    turned.to(act)
-    if (act == Act.None) return
-    val stop = act == Act.Stop
-    val able = stop || enabled && !busy
-    RoundButton(t(when (act) { Act.Stop -> R.string.chat_stop; Act.Queue -> R.string.foot_queue; else -> R.string.chat_send }),
-        when (act) { Act.Stop -> "chat-stop"; Act.Queue -> "chat-queue-button"; else -> "chat-send" }, able, busy && !stop, stop) { if (!turned.justNow) press(act) }
+    turned.to(act, says.ends)
+    val name = when (act) {
+        Act.None -> return
+        Act.Stop, Act.Stopping -> if (says.ends) t(R.string.foot_end_agent, room.agentName()) else t(R.string.chat_stop)
+        Act.Queue -> t(R.string.foot_queue)
+        Act.Run -> t(R.string.foot_run)
+        Act.Send -> t(R.string.chat_send)
+    }
+    val stop = act == Act.Stop || act == Act.Stopping
+    RoundButton(name, when (act) { Act.Queue -> "chat-queue-button"; Act.Run -> "chat-run"; Act.Stop -> "chat-stop"; Act.Stopping -> "chat-stopping"; else -> "chat-send" },
+        able = if (stop) act == Act.Stop else enabled && !busy, waits = if (stop) act == Act.Stopping else busy, stop, if (act == Act.Run) G.Play else G.ArrowUp) {
+        if (!turned.justNow) press(act)
+    }
 }
 
-/** The round button at the end of a field: it sends what is written, or [stop]s. It [waits] for a file that is being read. */
+/** The round button at the end of a field: it sends what is written, or [stop]s. It [waits] for a file that is being read, or for the turn to end. */
 @Composable
-internal fun RoundButton(name: String, tag: String, able: Boolean, waits: Boolean, stop: Boolean = false, press: () -> Unit) {
-    val reads = t(R.string.foot_file_waits)
+internal fun RoundButton(name: String, tag: String, able: Boolean, waits: Boolean, stop: Boolean = false, sign: G = G.ArrowUp, press: () -> Unit) {
+    val reads = t(if (stop) R.string.agent_stopping else R.string.foot_file_waits)
     val source = remember { MutableInteractionSource() }
     val ground = when { stop -> ink.text; able || waits -> Brand.blue; else -> ink.text.copy(alpha = .07f) }
     Box(Modifier.size(Measure.target).clickable(source, null, able, role = Role.Button, onClick = press).semantics {
@@ -298,23 +324,30 @@ internal fun RoundButton(name: String, tag: String, able: Boolean, waits: Boolea
         if (waits) stateDescription = reads
     }.testTag(tag), contentAlignment = Alignment.Center) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(ground).indication(source, LocalIndication.current), contentAlignment = Alignment.Center) {
-            if (waits) TurningRing(size = 18.dp, tint = Brand.onBlue, track = Brand.onBlue.copy(alpha = .3f))
-            else if (stop) Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(ink.base))
-            else Glyph(G.ArrowUp, tint = if (able) Brand.onBlue else ink.text.copy(alpha = .35f), size = 20.dp)
+            val tint = if (stop) ink.base else Brand.onBlue
+            if (waits) TurningRing(size = 18.dp, tint = tint, track = tint.copy(alpha = .3f))
+            else if (stop) Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(tint))
+            else Glyph(sign, tint = if (able) tint else ink.text.copy(alpha = .35f), size = if (sign == G.Play) 16.dp else 20.dp)
         }
     }
 }
 
-/** When the button turned from one that stops into one that sends, or back. */
-private class Turned {
-    private var stops: Boolean? = null
-    private var at = 0L
-    val justNow get() = SystemClock.elapsedRealtime() - at < 350
+/** When the button became another one: one that stops for one that sends, one that ends the agent, a ring, or the other way round. Whether it sends or puts in the queue is one to the
+ * finger. */
+internal class Turned(private val clock: () -> Long = SystemClock::elapsedRealtime) {
+    private var was: Any? = null
+    private var at: Long? = null
+    /** A press now was meant for what stood there before. */
+    val justNow get() = at?.let { clock() - it < WHILE } == true
 
-    fun to(act: Act) {
-        val now = act == Act.Stop
-        if (stops != null && stops != now) at = SystemClock.elapsedRealtime()
-        stops = now
+    fun to(act: Act, ends: Boolean) {
+        val now: Any = when (act) { Act.Send, Act.Queue, Act.Run -> Act.Send; Act.Stop -> act to ends; else -> act }
+        if (was != null && was != now) at = clock()
+        was = now
+    }
+
+    companion object {
+        const val WHILE = 700L
     }
 }
 

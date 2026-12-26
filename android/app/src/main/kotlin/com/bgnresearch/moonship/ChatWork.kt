@@ -401,7 +401,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
     val opens = json.has("diff") || item.out.isNotEmpty() || row.holds != null || verb == "run" && item.copied.isNotEmpty() || cut || why.isNotEmpty()
     val open = room.opened[item.id] == true
     val doing = item.state == "doing"
-    val stop = doing && stops(item)
+    val stop = doing && (stops(item) || room.stopsLine(item))
     // The agent's own words for it stand alone: opened, it says what ran.
     val about = item.about
     val title = about ?: stepTitle(item)
@@ -572,7 +572,7 @@ private fun ThoughtSign(tint: Color, size: Dp) {
 /** What the agent thought: a quiet line with the brain and for how long, opening to its words. While it thinks it is the line that says what the agent does now: what the
  * thought is about. Its words are there for who opens it, and only then; they stay open as it ends. */
 @Composable
-internal fun ThoughtRow(room: ChatRoom, thought: ChatItem, depth: Int) {
+internal fun ThoughtRow(room: ChatRoom, thought: ChatItem, depth: Int, spot: ChatSpot? = null, link: (String) -> Unit = {}) {
     val item = room.live(thought)
     val more = item.text.isNotBlank()
     val open = more && room.opened[item.id] == true
@@ -586,7 +586,9 @@ internal fun ThoughtRow(room: ChatRoom, thought: ChatItem, depth: Int) {
             val ms = item.json.optLong("ms", -1)
             WorkWords(t(R.string.chat_thought), "", Modifier.weight(1f), tint = ink.muted) { if (ms >= 1_000) Count(duration(ms), ink.muted) }
         }
-        if (open) SelectionContainer { Text(item.text, Modifier.padding(start = Work.words, bottom = 10.dp), color = ink.muted, style = Type.row) }
+        // As it was written, in quieter letters than an answer.
+        if (open) ChatMarkdownView(readCached(item.text, item.open), link, Modifier.fillMaxWidth().padding(start = Work.words, bottom = 10.dp).testTag("thought-words-${item.id}"),
+            color = ink.muted, spot = spot)
     }
 }
 

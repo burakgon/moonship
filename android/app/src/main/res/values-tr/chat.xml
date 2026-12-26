@@ -79,6 +79,7 @@
     <string name="chat_send_waiting">Gönder</string>
     <string name="chat_try_again">Tekrar Dene</string>
     <string name="chat_waits">Bağlantıyı bekliyor</string>
+    <string name="chat_goes_when">%1$s geri gelince gider</string>
     <string name="chat_sending">Gönderiliyor…</string>
     <string name="chat_allow_title">İzin verilsin mi?</string>
     <string name="chat_skipped">Atlandı</string>

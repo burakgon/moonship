@@ -104,12 +104,25 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     var onFree: () -> Unit = {}
     /** Told as a new message is said here. */
     var onSaid: () -> Unit = {}
+    /** The "!" of a line for the shell was typed into the empty field, and nothing but that line since. What was pasted, kept, quoted or brought back stays words, whatever it
+     * begins with. */
+    private var marked by mutableStateOf(false)
+    /** What stands in the field is run in the chat's folder, as the agent's own program runs such a line, and is not said. */
+    val runs get() = marked && alone && line.state?.can?.contains("shell") == true
+    /** Bumps once what was said from the field has arrived and nothing was typed there since: what comes of it may have the room of the keyboard. Not with what waits in the
+     * queue, which the next may follow. */
+    var went by mutableIntStateOf(0)
+        private set
+    /** What was said last from the field, by its key, and when. */
+    private var sent: Pair<String, Long>? = null
     /** Bumps where the field is to have the keyboard; each is answered once, by whatever screen shows the field then. */
     var calls by mutableIntStateOf(0)
         private set
     private var heeded = 0
     private val away = ArrayList<ChatAway>()
     private val once = mutableStateSetOf<String>()
+    /** Those said since the app began, by their keys: of one from before nobody knows whether it had gone. */
+    private val fresh = HashSet<String>()
     private val delivering = HashMap<String, Job>()
     private val order = Mutex()
 
@@ -157,11 +170,47 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     }
 
     /** The person puts [words] in where the caret is: what was copied. */
-    override fun insert(words: String) = edit {
-        val at = selection.min
-        replace(at, selection.max, words)
-        selection = TextRange(at + words.length)
+    override fun insert(words: String) {
+        if (!keeps(words)) edit {
+            val at = selection.min
+            replace(at, selection.max, words)
+            selection = TextRange(at + words.length)
+        }
     }
+
+    /** Whether what came into the field by this [change] is long and was pasted: then it goes beside the words, as a file, and of the change only what it took the place of is gone. */
+    fun pasted(change: TextFieldBuffer): Boolean {
+        if (change.length <= ChatPasted.LINES) return false
+        val new = ChatPasted.new(change.originalText, change.asCharSequence())
+        if (!keeps(new.text)) return false
+        change.revertAllChanges()
+        change.replace(new.at, new.at + new.over, "")
+        change.selection = TextRange(new.at)
+        typed(change.asCharSequence().toString())
+        return true
+    }
+
+    /** Keeps a long text that was pasted as a file for the message; not where the field's words are for a card, or a waiting message: those take words alone. */
+    private fun keeps(text: String): Boolean {
+        if (!ChatPasted.long(text) || editing != null || wordsFor(card, known, text, taking()?.takeUnless { it.away }?.key) != null) return false
+        // Where it cannot be kept it is words after all.
+        take(null, { under(text) }) { ChatPasted.kept(folder, ChatPasted.NAME, text, ChatPasted.lines(text)) }
+        return true
+    }
+
+    /** A long paste is words again, under those that are written. */
+    fun words(file: ChatFile) {
+        if (file !in files) return
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { try { file.file.readText() } catch (_: java.io.IOException) { null } } ?: return@launch
+            if (file !in files) return@launch
+            remove(file)
+            under(text)
+            call()
+        }
+    }
+
+    private fun under(text: String) = draft.trimEnd().let { if (it.isEmpty()) text else it + "\n" + text }.let { fill(it, it.length) }
 
     /** The field holds [text] from here on, with the caret at [caret]: a command or a file was chosen for what stood there. */
     fun fill(text: String, caret: Int) = edit {
@@ -202,7 +251,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         typedAt = clock()
         problem = null
         unqueued()
-        changed(now, of)
+        changed(now, of, if (known.isEmpty()) now == "!" && of == null && alone else marked && commandIn(now) != null)
         onTyped()
     }
 
@@ -225,8 +274,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         if (draft != text) field.setTextAndPlaceCursorAtEnd(text)
     }
 
-    private fun changed(now: String, of: String?) {
+    private fun changed(now: String, of: String?, runs: Boolean = false) {
         known = now
+        marked = runs
         shut = shut?.moved(now)
         keep.draft = now
         if (card != of) {
@@ -394,12 +444,17 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         file.file.delete()
     }
 
-    /** Something that was said goes along as a quote, told [from] where it is, and the field waits for what there is to say to it. */
+    /** Something that was said goes along as a quote, told [from] where it is, and the field waits for what there is to say to it. One that is too much for a message with those that
+     * stand there goes as a file. */
     fun quote(from: String, text: String) {
         if (text.isBlank()) return
-        quotes = quotes + JSONObject().put("from", from).put("text", text)
-        keep.beside = written()
-        tell()
+        fun beside() {
+            quotes = quotes + JSONObject().put("from", from).put("text", text)
+            keep.beside = written()
+            tell()
+        }
+        if (quotes.sumOf { ChatPasted.bytes(it.optString("text")) } + ChatPasted.bytes(text) <= ChatPasted.MOST) beside()
+        else take(null, ::beside) { ChatPasted.kept(folder, ChatPasted.quoteName(from), text, null) }
         call()
     }
 
@@ -429,9 +484,49 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val changing = editing
         if (changing != null) return back(changing, text, all.files, all.kept)
         note = null
-        put(Outgoing(UUID.randomUUID().toString(), text, all.files, now, all.kept.map(::named)))
+        val outgoing = Outgoing(UUID.randomUUID().toString(), text, all.files, now, all.kept.map(::named))
+        put(outgoing)
         taken = null
         put(ChatWritten(""))
+        if (now) sends(outgoing.key)
+        // Without the chat nothing comes of it yet, and nobody waits for that with the keyboard.
+        if (!line.ready) arrived(outgoing.key)
+    }
+
+    /** What stood in the field was said, as [key]: once that [arrived] the keyboard may go. */
+    fun sends(key: String) { sent = key to clock() }
+
+    fun arrived(key: String) {
+        val (last, at) = sent ?: return
+        if (last != key) return
+        sent = null
+        if (typedAt <= at && clock() - at < LATELY) went++
+    }
+
+    /** Runs the line in the field. What did not run stands there again, as a line still, with why; where something else is written by then, why names it. [says] has that in the
+     * phone's words. */
+    fun runLine(says: LineSays) {
+        val typed = draft
+        val command = commandIn(typed).orEmpty()
+        problem = if (command.isEmpty()) says.empty else if (!line.ready) says.away else null
+        if (problem != null) return
+        val key = UUID.randomUUID().toString()
+        put(ChatWritten(""))
+        sends(key)
+        sayings++
+        scope.launch {
+            val why = try {
+                // Over this connection alone: hours later nobody expects it to run.
+                line.ask(JSONObject().put("key", key).put("do", "shell").put("command", command), again = false)
+                return@launch arrived(key)
+            } catch (cancelled: CancellationException) { throw cancelled }
+                catch (refusal: ChatRefusal) { refusal.words }
+                catch (_: Exception) { says.lost }
+            if (!clear) return@launch run { problem = says.not(typed, why) }
+            show(typed)
+            changed(typed, null, runs = true)
+            problem = why
+        }
     }
 
     /** Says [text] as a message of its own, beside what stands in the field; [once] for that: pressed twice it goes once. [first] is asked
@@ -464,6 +559,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     private fun put(outgoing: Outgoing) {
         outbox.add(outgoing)
+        fresh += outgoing.key
         keep.outbox = outbox.toList()
         sayings++
         if (outgoing.place == null && outgoing.takes == null) onSaid()
@@ -557,7 +653,25 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         outbox.removeAll { it.key == outgoing.key }
         keep.outbox = outbox.toList()
         for (file in outgoing.files) file.file.delete()
+        arrived(outgoing.key)
     }
+
+    /** Whether one that waits here for the connection can be changed or taken back: it is a message of its own, neither one that waits changed nor in the place of another. */
+    fun waitsHere(outgoing: Outgoing) = outgoing.why == null && !line.ready && outgoing.takes == null && outgoing.place == null && outgoing.instead == null &&
+        outbox.any { it.key == outgoing.key }
+
+    /** Takes one that waits here back, its files with it, to be brought back as it was ([again]); whether it may have gone all the same, over a connection that was lost before the chat
+     * answered. */
+    fun takeBack(outgoing: Outgoing): Boolean {
+        val went = line.went(outgoing.key) || outgoing.key !in fresh
+        gone(outgoing)
+        return went
+    }
+
+    /** One that was taken back waits again, with the key it had: should it have gone, the chat takes it once. */
+    fun again(outgoing: Outgoing) = put(outgoing)
+    /** One that was taken back is not wanted any more. */
+    fun let(outgoing: Outgoing) { for (file in outgoing.files) file.file.delete() }
 
     /** A refused message is said again by the person, or let go. */
     fun retry(outgoing: Outgoing) {
@@ -576,7 +690,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** A message that did not go is in the field again, before what is being written there. */
     fun recall(outgoing: Outgoing) {
         val here = shared
-        share(here.copy(text = joined(outgoing.text, here.text), files = outgoing.files + here.files, kept = outgoing.kept + here.kept, card = null))
+        // Words after "/plan" are to be planned again.
+        val words = if (outgoing.first == null) outgoing.text else "/plan " + outgoing.text
+        share(here.copy(text = joined(words, here.text), files = outgoing.files + here.files, kept = outgoing.kept + here.kept, card = null))
         gone(outgoing)
         if (editing == null) call()
     }
@@ -594,6 +710,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         away.add(one)
         keep.away = away
         put(ChatWritten(""))
+        sends(one.key)
         say(one)
     }
 
@@ -611,6 +728,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
             away.remove(one)
             keep.away = away
             answered(one, why)
+            if (why == null) arrived(one.key)
         }
     }
 
@@ -751,8 +869,16 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     private companion object {
         const val GONE = "It is not waiting any more."
+        /** What was said arrives by then, or whoever said it does something else in the meantime. */
+        const val LATELY = 5_000L
     }
 }
+
+/** What the phone says of a line that did not run. */
+internal class LineSays(val empty: String, val away: String, val lost: String, val not: (line: String, why: String) -> String)
+
+/** What stands behind the "!" of a line for the shell; none where [words] are no such line, or more than one. */
+internal fun commandIn(words: String): String? = if (words.startsWith('!') && words.none { it in "\n\r\u2028\u2029" }) words.drop(1).trim() else null
 
 /** A file that is being read for a message; [of] is the waiting message being changed as it was chosen, by its key. */
 internal class ChatReadingFile(val name: String?, var of: String?)

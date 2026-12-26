@@ -1,11 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="foot_message">Mesaj</string>
+    <string name="foot_ask">İstediğinizi yazın · @ dosya · / komut · ! satır çalıştır</string>
     <string name="foot_instead">Ya da ne yapsın?</string>
     <string name="foot_queue">Sıraya Al</string>
     <string name="foot_send_now">Şimdi Gönder</string>
     <string name="foot_cancel_edit">Düzenlemekten Vazgeç</string>
     <string name="foot_file_waits">Dosya okunuyor</string>
+    <string name="foot_end_agent">%1$s: Sonlandır</string>
+    <string name="foot_run">Çalıştır</string>
+    <string name="foot_run_empty">! işaretinden sonra komutu yazın.</string>
+    <string name="foot_run_away">Bilgisayara ulaşılamıyor. Hiçbir şey çalıştırılmadı.</string>
+    <string name="foot_run_lost">Bağlantı koptu: yeniden çalıştırmadan önce çalışıp çalışmadığına bakın.</string>
+    <string name="foot_run_not">“%1$s” çalışmadı: %2$s</string>
+    <string name="foot_pasted">Yapıştırılan metin</string>
+    <string name="foot_pasted_open">Okumak için açar</string>
+    <string name="foot_pasted_words">Metne Çevir</string>
+    <plurals name="foot_lines">
+        <item quantity="one">1 satır</item>
+        <item quantity="other">%d satır</item>
+    </plurals>
     <string name="foot_waits_turn">Sırasını bekliyor: yukarıdaki soru yanıtlanınca gider.</string>
     <string name="foot_from_before">Bu Terminal artık başka bir konuşmayı gösteriyor: öncekine yazdıklarınız burada.</string>
     <string name="foot_a_file">Bir dosya</string>

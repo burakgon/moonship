@@ -31,9 +31,13 @@ import kotlinx.coroutines.launch
 @Stable
 internal class ChatTaken(private val line: ChatLine, private val writing: ChatWriting, private val scope: CoroutineScope, private val clock: () -> Long) {
     /** One that went; what one [press] took goes back by one Undo. */
-    class One(val message: ChatItem, val press: Int, val place: Int, val held: Boolean,
+    class One(val message: ChatItem?, val press: Int, val place: Int, val held: Boolean,
         /** It comes back into the field, where it cannot wait as it did. */
-        val field: Boolean, val dismissed: Boolean)
+        val field: Boolean, val dismissed: Boolean,
+        /** It waited here for the connection, and does so again as it was. */
+        val outgoing: Outgoing? = null) {
+        val name get() = message?.let(::nameOf) ?: outgoing?.let { one -> nameOf(one.text, one.files.map { it.name } + one.kept.map { it.optString("name") }) }
+    }
 
     private val gone = mutableStateListOf<One>()
     /** What Undo brings back now: all that the last press took. */
@@ -66,7 +70,10 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
     }
 
     /** The next message goes, or the conversation is another one: nothing is brought back any more. */
-    fun forget() = gone.clear()
+    fun forget() {
+        for (one in gone) one.outgoing?.let(writing::let)
+        gone.clear()
+    }
 
     /** Whether the chat takes one that was not sent out again, and puts another in its place. */
     val again get() = line.state?.can?.contains("instead") == true
@@ -85,13 +92,20 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
         for (message in messages) if (asked[message.id] != true) {
             val place = state.queue.indexOf(message.id).takeIf { it >= 0 } ?: state.queue.size
             // Another's words are never sent again as if they were the person's.
-            leaves(One(message, press, place, held, field = !waits || sender(message) != null, dismissed = false))
+            leaves(message, One(message, press, place, held, field = !waits || sender(message) != null, dismissed = false))
         }
     }
 
     /** One that was not sent goes from the chat. */
     fun dismiss(message: ChatItem) {
-        if (once() && !asks(message)) leaves(One(message, ++presses, 0, held = false, field = true, dismissed = true))
+        if (once() && !asks(message)) leaves(message, One(message, ++presses, 0, held = false, field = true, dismissed = true))
+    }
+
+    /** One that waits here for the connection is taken back. Where the chat may have it all the same it is not said that it was not sent. */
+    fun takeBack(outgoing: Outgoing) {
+        if (!once() || !writing.waitsHere(outgoing)) return
+        writing.problem = null
+        went(One(null, ++presses, 0, held = false, field = false, dismissed = writing.takeBack(outgoing), outgoing))
     }
 
     /** The words and the files of one that was not sent go into the field, before what is written there: at once, for the chat may let go of it over a line that
@@ -108,11 +122,13 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
         if (once() && !asks(message)) writing.say(message.text, now = true, kept = message.onComputer(), once = message.id, instead = message.id)
     }
 
-    private fun leaves(one: One) = ask(one.message, true, { line.drop(one.message.id) }) {
+    private fun leaves(message: ChatItem, one: One) = ask(message, true, { line.drop(message.id) }) { went(one) }
+
+    private fun went(one: One) {
         gone += one
         scope.launch {
             delay(MINUTE)
-            gone -= one
+            if (gone.remove(one)) one.outgoing?.let(writing::let)
         }
     }
 
@@ -142,8 +158,9 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
         val field = line.state?.held != null && !again
         val back = last.sortedBy { it.place }
         gone -= back.toSet()
-        for (one in back) if (!one.field && !field) writing.waitAgain(one.message.text, one.message.onComputer(), one.place, one.held)
-        for (one in back.asReversed()) if (one.field || field) writing.before(one.message.text, one.message.onComputer())
+        for (one in back) if (one.outgoing != null) writing.again(one.outgoing)
+            else if (one.message != null && !one.field && !field) writing.waitAgain(one.message.text, one.message.onComputer(), one.place, one.held)
+        for (one in back.asReversed()) if (one.message != null && (one.field || field)) writing.before(one.message.text, one.message.onComputer())
     }
 
     private companion object {
@@ -152,9 +169,10 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
 }
 
 /** Which message it was, by its first words, without a quote it begins with; where it has none by its first file. None for a quote alone. */
-internal fun nameOf(message: ChatItem): String? {
-    val words = message.text.lineSequence().map { it.trim() }.dropWhile { it.isEmpty() || it.startsWith('>') }.firstOrNull()
-        ?: message.objects("files").firstNotNullOfOrNull { file -> file.optString("name").ifEmpty { null } } ?: return null
+internal fun nameOf(message: ChatItem): String? = nameOf(message.text, message.objects("files").map { it.optString("name") })
+
+internal fun nameOf(text: String, files: List<String>): String? {
+    val words = text.lineSequence().map { it.trim() }.dropWhile { it.isEmpty() || it.startsWith('>') }.firstOrNull() ?: files.firstOrNull { it.isNotEmpty() } ?: return null
     return if (words.codePointCount(0, words.length) <= LETTERS) words else words.substring(0, words.offsetByCodePoints(0, LETTERS)).trimEnd() + "…"
 }
 
@@ -165,7 +183,7 @@ private const val LETTERS = 40
 internal fun TakenLine(room: ChatRoom, modifier: Modifier) {
     val last = room.taken.last
     val one = last.firstOrNull() ?: return
-    val name = remember(one) { nameOf(one.message) }
+    val name = remember(one) { one.name }
     val words = when {
         last.size > 1 -> pluralStringResource(R.plurals.taken_all, last.size, last.size)
         name == null -> t(if (one.dismissed) R.string.dismissed_quote else R.string.taken_quote)

@@ -62,10 +62,10 @@ internal fun PillHint(hints: List<String>) {
 
 /** A chat's field: "+", the words, who answers and the one round button in one row, which grows to five lines of words, with the files
  * that go with them over it. Where each of them stands is found while measuring, so whatever comes and goes round the field, it stays
- * the same and keeps its keyboard. [hints] say what it is for while it is empty, the longest first; [typing] while the keyboard is up
- * for it; [share] is what of the window over the keyboard its words may take. */
+ * the same and keeps its keyboard. [hints] say what it is for while it is empty, the longest first; [brief], the shortest of them is enough where the word beside
+ * who answers needs the room; [typing] while the keyboard is up for it; [share] is what of the window over the keyboard its words may take. */
 @Composable
-internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolean, modifier: Modifier, files: @Composable () -> Unit, add: @Composable () -> Unit,
+internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolean, modifier: Modifier, brief: Boolean = false, files: @Composable () -> Unit, add: @Composable () -> Unit,
     who: @Composable () -> Unit = {}, act: @Composable () -> Unit, share: Float = SHARE, words: @Composable () -> Unit) {
     val measurer = rememberTextMeasurer()
     val window = LocalWindowInfo.current.containerSize.height
@@ -103,7 +103,7 @@ internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolea
             low = (top?.height ?: 0) + line + around - LIFT.toPx() + controls > constraints.maxHeight)
         // Its mode's word stands beside the mark where it takes nothing from the words: over an empty field, or in a row of its own.
         val spare = if (shape.under) width - start - end else if (text.isEmpty() && !typing) {
-            val said = widths(measurer, hints, least = false)[hintIn(hinted, between - mark)]
+            val said = widths(measurer, hints, least = false)[if (brief) hints.lastIndex else hintIn(hinted, between - mark)]
             maxOf(mark, between - said - Measure.gap.roundToPx())
         } else mark
         val sign = if (shape.who) whos.firstOrNull()?.measure(Constraints(maxWidth = spare)) else null

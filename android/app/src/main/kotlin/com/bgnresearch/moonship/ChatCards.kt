@@ -189,11 +189,11 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
     val stacked = plan && !lowWindow
     fun other(choice: JSONObject) = if (choice.optBoolean("no")) refuse(choice.optString("id")) else allow(choice.optString("id"))
     AskPlane(Status.Question, head, modifier, if (folded) "card-folded" else "allow-${card.id}",
-        trailing = when {
+        trailing = listOfNotNull(when {
             steps > 0 -> pluralStringResource(R.plurals.card_steps, steps, steps)
             asked.change -> lineWords(asked.added, asked.removed)
             else -> null
-        }, folded = folded, unfold = unfold, spoken = if (head == title && asked.folder == null) t(R.string.card_asks_what, agent, title) else null, scrolls = false, answers = {
+        }, cardOf(room, card)).joinToString(" · ").ifEmpty { null }, folded = folded, unfold = unfold, spoken = if (head == title && asked.folder == null) t(R.string.card_asks_what, agent, title) else null, scrolls = false, answers = {
             Refused(asks.notTaken[card.id], card.id)
             if (asks.missed) CardNote(t(R.string.card_not_fetched), Modifier.testTag("allow-missed-${card.id}"))
             else if (json.optBoolean("cut") && !asks.cut) CardNote(t(R.string.chat_cut_whole))

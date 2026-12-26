@@ -27,4 +27,8 @@
     <string name="card_fold">Fold the question to a line</string>
     <string name="card_open">Open the question</string>
     <string name="card_recommended">Recommended</string>
+    <!-- A picture of what a choice would look like, and all of it once that is pressed. -->
+    <string name="card_look">What it would look like</string>
+    <string name="card_choose_this">Choose This</string>
+    <string name="card_chosen">Chosen</string>
 </resources>

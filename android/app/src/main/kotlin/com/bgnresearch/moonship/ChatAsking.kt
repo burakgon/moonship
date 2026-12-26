@@ -106,6 +106,9 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     /** The notes on the lines of its plans: they go with the answer to the card that asks about one. */
     val plans = ChatPlans(line, keep, writing, scope, { it in answering }, clock)
 
+    /** What a choice would look like, while that is looked at. */
+    var looks by mutableStateOf<ChatPreview.Look?>(null)
+
     // Several questions, and one that is out of the way.
 
     /** The question the person folded to a line by its arrow: the field is for a message meanwhile. Of this phone alone, and of no other question. */
@@ -325,7 +328,8 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         else {
             leaves(draft.own[question])
             keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice)), own = draft.own - question))
-            if (!card.last(card.at(draft))) goesOn()
+            // Where one can see what they would look like, each is looked at first.
+            if (!card.last(card.at(draft)) && choicesOf(front).all { ChatPreview.of(it) == null }) goesOn()
         }
     }
 
@@ -404,11 +408,15 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         notTaken.remove(id)
         onAnswer()
         keeper.sent(id)
+        writing.sends(id)
         giving[id] = scope.launch {
             val why = ask { line.answer(id, answers) }
             giving.remove(id)
             answering.remove(id)
-            if (why == null) return@launch keeper.accepted(id)
+            if (why == null) {
+                writing.arrived(id)
+                return@launch keeper.accepted(id)
+            }
             keeper.unsent(id, draft, field)
             refuse(id, why)
             showOwn()

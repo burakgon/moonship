@@ -304,7 +304,7 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, spot: Ch
             }
         }
         MdBlock.Rule -> HorizontalDivider(Modifier.padding(vertical = 6.dp), color = ink.hairline)
-        is MdBlock.Table -> ChatTable(block, link, spot)
+        is MdBlock.Table -> ChatTable(block, link, color, spot)
     }
 }
 
@@ -345,7 +345,7 @@ internal fun tableLeast(table: MdBlock.Table, gap: Int, word: Int, measure: (Str
 /** No column narrower than its longest word; what is left over goes to the columns by the length of their text.
  * A table that then needs more than the column has moves sideways alone, its edge fading where more follows. */
 @Composable
-private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit, spot: ChatSpot?) {
+private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit, color: Color, spot: ChatSpot?) {
     val columns = table.head.size
     val all = listOf(table.head) + table.rows
     val plain = TABLE_TEXT
@@ -373,7 +373,7 @@ private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit, spot: ChatSp
                         Row(Modifier.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(TABLE_GAP)) {
                             for (c in 0 until columns) MdText(
                                 cells[c], link, Modifier.alignByBaseline().width(widths[c]).padding(vertical = 8.dp),
-                                style = if (index == 0) bold else plain, color = ink.text,
+                                style = if (index == 0) bold else plain, color = color,
                                 textAlign = when (table.align.getOrNull(c)) { "right" -> TextAlign.End; "center" -> TextAlign.Center; else -> TextAlign.Start },
                                 formulas = formulas?.takeIf { cells[c].hasStringAnnotations(FORMULA, 0, cells[c].length) }, spot = spot?.plus(index)?.plus(c), sideways = scroll,
                             )

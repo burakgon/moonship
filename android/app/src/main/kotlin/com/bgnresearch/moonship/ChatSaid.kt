@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,12 +15,17 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.HorizontalAlignmentLine
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -37,8 +44,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.fades
 import com.bgnresearch.moonship.kit.grown
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -220,6 +229,50 @@ private const val LONG = 12
 internal const val FOLDED = 8
 /** No row has more letters. */
 private const val WIDEST = 200
+
+/** What a [part] of Moonship gave the agent, as the one that watches pull requests does: at the left, with whose it is over it, for it is no message of the person's. Of a long
+ * one the first rows stand. A press on its line offers what a message does. */
+@Composable
+internal fun Given(room: ChatRoom, item: ChatItem, part: String, spot: ChatSpot?, link: (String) -> Unit) {
+    var menu by remember(item.id) { mutableStateOf(false) }
+    val whole = room.opened["said-${item.id}"] == true
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("given-${item.id}")) {
+        Box {
+            WorkRow(Modifier, { Glyph(G.GitPullRequest, tint = Brand.blue, size = Work.mark.grown()) }, { menu = true }) {
+                Text("Moonship · " + saidSender(part), color = ink.text, style = Work.name)
+            }
+            SaidMenu(room, item, menu, { menu = false })
+        }
+        val row = with(LocalDensity.current) { SAID.lineHeight.toDp() }
+        FoldedRows(row * 4 + 12.dp, row * 3 + 6.dp, whole, Modifier.padding(start = Work.words), { ShowAll("said-all-${item.id}", whole, Modifier.offset(x = (-10).dp)) { room.opens("said-${item.id}", !whole) } }) {
+            ChatMarkdownView(readCached(item.text, open = false), link, Modifier.fillMaxWidth(), spot = spot)
+        }
+    }
+}
+
+/** Something that is higher than [long] stands with its first rows, [first] high, and goes out at their foot, until it is [whole]; under it [more], which opens it. */
+@Composable
+private fun FoldedRows(long: Dp, first: Dp, whole: Boolean, modifier: Modifier, more: @Composable () -> Unit, content: @Composable () -> Unit) {
+    var folds by remember { mutableStateOf(false) }
+    Layout(listOf({
+        Layout(content, Modifier.clipToBounds().fades(24.dp, vertical = true, { 1f }, { if (folds) 0f else 1f })) { rows, constraints ->
+            val all = rows.first().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+            folds = all.height > long.roundToPx() && !whole
+            layout(all.width, if (folds) first.roundToPx() else all.height, mapOf(ALL_ROWS to all.height)) { all.placeRelative(0, 0) }
+        }
+    }, more), modifier) { (rows, under), constraints ->
+        val own = Constraints(maxWidth = constraints.maxWidth)
+        val shown = rows.first().measure(own)
+        val button = if (shown[ALL_ROWS] > long.roundToPx()) under.first().measure(own) else null
+        layout(constraints.maxWidth, shown.height + (button?.height ?: 0)) {
+            shown.placeRelative(0, 0)
+            button?.placeRelative(0, shown.height)
+        }
+    }
+}
+
+/** How high something is that stands folded. */
+private val ALL_ROWS = HorizontalAlignmentLine { one, other -> maxOf(one, other) }
 
 /** Under words that fold: all of them, or as many as before. */
 @Composable

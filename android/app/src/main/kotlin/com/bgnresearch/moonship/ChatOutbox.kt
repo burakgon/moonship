@@ -7,14 +7,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** A file chosen for a message, kept in the app until the message has gone. [said] is what there is to say of it as it comes. */
+/** A file chosen for a message, kept in the app until the message has gone. [said] is what there is to say of it as it comes; one that is a long text somebody [pasted] has so many
+ * lines. */
 internal class ChatFile(
-    val name: String, val type: String, val size: Long, val file: File, val image: Bitmap? = null, val said: String? = null) {
-    fun json(): JSONObject = JSONObject().put("name", name).put("type", type).put("size", size).put("path", file.path)
+    val name: String, val type: String, val size: Long, val file: File, val image: Bitmap? = null, val said: String? = null, val pasted: Int? = null) {
+    fun json(): JSONObject = JSONObject().put("name", name).put("type", type).put("size", size).put("path", file.path).putOpt("pasted", pasted)
 
     companion object {
         fun of(json: JSONObject) = ChatFile(json.getString("name"), json.optString("type", "application/octet-stream"),
-            json.getLong("size"), File(json.getString("path")))
+            json.getLong("size"), File(json.getString("path")), pasted = json.optInt("pasted").takeIf { it > 0 })
     }
 }
 

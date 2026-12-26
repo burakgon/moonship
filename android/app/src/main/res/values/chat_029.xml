@@ -101,6 +101,8 @@
 
     <!-- Taking a turn back -->
     <string name="rewind_edit">Edit from Here</string>
+    <!-- Under "Edit from Here", which is grey until then. -->
+    <string name="rewind_when_done">when %1$s is done</string>
     <string name="rewind_title">Edit from Here?</string>
     <string name="rewind_the_message">The message</string>
     <string name="rewind_line">%1$s returns to the field to be edited and sent again, and the conversation goes back to before it. Undo brings it all back.</string>

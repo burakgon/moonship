@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.content.res.Configuration
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,6 +25,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -39,6 +41,7 @@ import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Net
 import com.bgnresearch.moonship.kit.NetLine
+import com.bgnresearch.moonship.kit.Softly
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.tells
 import com.bgnresearch.moonship.kit.yields
@@ -67,8 +70,8 @@ internal enum class Over {
     }
 }
 
-/** What the round button in the field does. */
-internal enum class Act { Send, Queue, Stop, None }
+/** What the round button in the field does; [Stopping], it waits for the turn to end, and does nothing. */
+internal enum class Act { Send, Queue, Run, Stop, Stopping, None }
 
 /** What becomes of the words in a chat's field, by what the chat does now. */
 internal data class Saying(
@@ -82,26 +85,34 @@ internal data class Saying(
     val queues: Boolean = true,
     /** The turn can be stopped from here, now. */
     val stops: Boolean = false,
+    /** A stop is on its way: no other goes meanwhile. */
+    val stopping: Boolean = false,
+    /** The next stop ends the agent itself. */
+    val ends: Boolean = false,
     val empty: Boolean = true,
     /** The words are the no to the card that stands. */
     val instead: Boolean = false,
     /** They are a command of Moonship's, which runs at once. */
     val runs: Boolean = false,
+    /** They are a line for the shell, which is run at once and said to nobody. */
+    val line: Boolean = false,
     /** They are one of the agent's own commands: never read into the turn that runs, but a turn of its own after it. */
     val command: Boolean = false,
     /** A waiting message is being changed in the field. */
     val changing: Boolean = false,
 ) {
     /** Whether what is said with Return or the round button goes now, and does not wait in the queue. */
-    val now: Boolean get() = instead || runs || !asks && (!working || steers && !command)
+    val now: Boolean get() = instead || runs || line || !asks && (!working || steers && !command)
     /** Whether the words have their ways on over the field, each by its name, and leave the round button to Stop. */
-    val ways: Boolean get() = changing || working && !empty && !instead
+    val ways: Boolean get() = !line && (changing || working && !empty && !instead)
     /** Whether they have two while the agent works: into its turn, or after it. To an agent that reads nothing meanwhile, as for a command of
      * its own, there is but the queue. */
     val both: Boolean get() = working && steers && queues && !asks && !runs && !command
 
     /** Stop is there only while a turn runs, and only where the words have their ways to go elsewhere. */
     fun act(over: Over): Act = when {
+        line -> Act.Run
+        stopping && (empty || over == Over.Ways) -> Act.Stopping
         working && stops && (empty || over == Over.Ways) -> Act.Stop
         over == Over.Ways -> Act.None
         changing || working && !now -> Act.Queue
@@ -133,8 +144,8 @@ private fun saying(room: ChatRoom): Saying {
     return Saying(
         // The agent asks also after its turn, and before its first (trust in a folder): then nothing runs that could be stopped or waited for.
         working = chat?.working == true && (!asks || chat.began != null), asks = asks, steers = "steer" in can, queues = can.isEmpty() || "queue" in can,
-        stops = room.host.online && room.connected && "stop" in can, empty = writing.empty, instead = room.instead != null,
-        runs = writing.alone && room.ours(writing.draft) != null, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null)
+        stops = room.host.online && room.connected && "stop" in can, stopping = room.stops.turns(chat), ends = room.stops.ends(chat), empty = writing.empty,
+        instead = room.instead != null, runs = writing.alone && room.ours(writing.draft) != null, line = writing.runs, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null)
 }
 
 /** What stands under a conversation: what the agent does as a list and what works by itself, where there is any of it; or in its place what is more pressing, one thing at a
@@ -152,7 +163,8 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     // Neither a letter that is typed nor a step that is told makes the foot anew, but what becomes of the words by it.
     val card by remember(room) { derivedStateOf { room.card } }
     val saying by remember(room) { derivedStateOf { saying(room) } }
-    val found = if (focused) suggestions(room, session) else null
+    // A line for the shell names its files as that does.
+    val found = if (focused && !saying.line) suggestions(room, session) else null
     val ended = stood(room.ended)
     val tight = crowded()
     val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight)
@@ -171,6 +183,16 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val does = remember(state, room, saying, keys, offers, opens) { ChatDoes(state, room, saying, keys, offers, opens) }
     // A card that comes while nothing is written has the room of the keyboard. Words being written keep it, and the card waits under its title.
     LaunchedEffect(card?.key) { if (card is FootCard.Asks && typing && writing.empty) focuses.clearFocus() }
+    // So has what comes of a message that arrived. With a keyboard of keys the field stays where they go.
+    val keyed = LocalConfiguration.current.let { it.keyboard == Configuration.KEYBOARD_QWERTY && it.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO }
+    val went = remember(writing) { intArrayOf(writing.went) }
+    LaunchedEffect(writing, writing.went) {
+        if (went[0] == writing.went) return@LaunchedEffect
+        went[0] = writing.went
+        if (focused && !keyed) focuses.clearFocus()
+    }
+    // Whether a stop is not heard shows in time.
+    LaunchedEffect(room, room.state?.phase, room.state?.now?.text) { room.stops.follows(room::clock) }
     Column(Modifier.fillMaxWidth().layout { measurable, constraints ->
         high.intValue = constraints.maxHeight
         val placed = measurable.measure(constraints)
@@ -180,21 +202,24 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         // The field and what is said at it have their room first, and what stands over them has what that leaves: nothing pushes the field
         // out of the window or under the system's bar.
         val slot = Modifier.weight(1f, fill = false)
-        val line = slot.orAway().then(margins)
-        if (live) LiveRow(room, room.todos, room.going, up, high::intValue, slot.orAway(scrolls = true).then(margins).yields())
-        when (over) {
-            Over.Net -> FootNet(state, session, room, ended, line)
-            Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
-            Over.Card -> card?.let { card ->
-                // For the room of the field, or a question by its arrow.
-                val folds = typing || card is FootCard.Asks && room.asks.folds(card.ask)
-                CardSlot(room, card, folds, keys, if (folds) line else slot.then(margins)) {
-                    if (typing) focuses.clearFocus()
-                    room.asks.fold(false)
+        val line = Modifier.orAway().then(margins)
+        val list = Modifier.orAway(scrolls = true).then(margins)
+        Softly(if (live) Unit else null, slot) { LiveRow(room, room.todos, room.going, up, high::intValue, list.yields()) }
+        Softly(when (over) { Over.Nothing -> null; Over.Card -> card?.key; else -> over }, slot) {
+            when (over) {
+                Over.Net -> FootNet(state, session, room, ended, line)
+                Over.Suggestions -> if (found != null) SuggestionList(found, list) { does.choose(found, it) }
+                Over.Card -> card?.let { card ->
+                    // For the room of the field, or a question by its arrow.
+                    val folds = typing || card is FootCard.Asks && room.asks.folds(card.ask)
+                    CardSlot(room, card, folds, keys, if (folds) line else margins) {
+                        if (typing) focuses.clearFocus()
+                        room.asks.fold(false)
+                    }
                 }
+                Over.Ways -> WaysOn(room, saying, does, line)
+                Over.Nothing -> Unit
             }
-            Over.Ways -> WaysOn(room, saying, does, line)
-            Over.Nothing -> Unit
         }
         FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
         // What is written stays in sight also where the conversation takes no words any more.
@@ -210,6 +235,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         }
         else -> Unit
     }
+    room.asks.looks?.let { PreviewSheet(room, it) }
     WorkingNow(room, state.fleet.settings.chatSteps)
 }
 
