@@ -139,6 +139,8 @@ What you write is a draft on the phone, encrypted there, until you choose **Save
 
 Each computer has a browser of its own on the phone. All that its pages load goes out from that computer, so its `localhost`, its network and VPN and the names that only it knows open too; its name stands under the address. While the computer is away a page says so, and loads by itself once it is back: nothing takes the phone's own network instead. The sites you sign in to stay signed in, apart from those of every other computer and of your own browser, until you remove the computer or choose **Clear Browser Data…** on its page. The empty page is the address field, ready for an address or a port, with the computer's development servers under it. **…** has Refresh, New Tab, Tabs, Find in Page, Share, Desktop Site, Mark Up and Send, and Full Screen.
 
+When an agent waits on the computer for you to sign in somewhere, the service sends your browser back to `localhost`. That works on the phone too, whichever browser you choose. For your own one, that port of the phone leads to the computer, for ten minutes at most.
+
 **Screens** lists what a Mac that you connected by its code can show: its displays, app and browser windows, and simulators. Tap one to watch it; where the computer allows, take control with touch and keys.
 
 ## Wide screens
@@ -172,7 +174,7 @@ The version name comes from the workspace's `../Cargo.toml`; raise `versionCode`
 
 - Unit tests of the app, the bridge and the terminal: the list's order, where a row that is moved lands, its colours and where each press leads, names of new workspaces, branches, what waits to be started, the ship answer, chosen files, drafts of files, key layouts and diffs. Set `MOONSHIP_TEST_BIN` to a freshly built `moonship` to also run the bridge against a real Core.
 - UI tests on emulators against a private test host with a sample of workspaces, agents, a stand-in GitHub CLI and a local remote: the list, a project's page and the start of new work, a session with its tabs, menus, Terminal and chat, a new tab and one that closes, Notifications, Tasks, Changes with commit, push, pull request, conflicts and branches, a project with several repositories from its ticks to its deletion, a project taken out of Moonship, the browser and Settings; on a phone, the cover and the inner screen of a foldable, and a tablet, in light and OLED, in English and Turkish.
-- The browser in the phone's own web view, with computers that are made up: names that only they know, their `localhost`, sign-ins that stay apart, and other apps that are kept out. By hand, over SSH to a Linux computer: a page that loads by itself once its computer is back, and Clear Browser Data.
+- The browser in the phone's own web view, with computers that are made up: names that only they know, their `localhost`, sign-ins that stay apart, and other apps that are kept out. By hand, over SSH to a Linux computer: a sign-in in Chrome that comes back to the computer while the app is out of sight, a page that loads by itself once its computer is back, and Clear Browser Data.
 - Not tested here: a physical phone, camera scanning, approving on a real Mac and GitHub itself.
 
 Read [the transport and engine notes](DEPENDENCIES.md) before changing the Go networking library or the Rust terminal. [The cross-platform checklist](../docs/cross-platform.md) lists what every client does.

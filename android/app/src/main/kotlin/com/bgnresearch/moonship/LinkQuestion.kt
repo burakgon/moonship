@@ -6,9 +6,13 @@ import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
+import com.bgnresearch.moonship.bridge.FarPlace
 import com.bgnresearch.moonship.kit.Answer
 import com.bgnresearch.moonship.kit.AskBeside
+import com.bgnresearch.moonship.kit.Notice
 import java.net.URI
+import java.net.URLDecoder
+import kotlinx.coroutines.launch
 
 internal fun webLink(text: String): Boolean {
     if (text.length !in 1..8192 || text.any { it.isISOControl() || it == '\\' }) return false
@@ -43,6 +47,20 @@ internal fun Context.opens(link: String): Boolean = try {
 internal class PressedLink(val host: Computer, text: String) {
     val site = WebAddress.parse(text, typed = false)
     val url = site?.url ?: text
+    /** Where a program of the computer waits for the answer of the sign-in that the link begins. */
+    val signIn = site?.let { comesBack(url) }
+}
+
+private val ownPort = Regex("http://(?:[^/?#]*@)?(localhost|127\\.0\\.0\\.1|\\[::1]):([0-9]{4,5})(?:[/?#].*)?", RegexOption.IGNORE_CASE)
+
+/** The port of the computer itself that a browser is sent to once a person has signed in at [link]: the address that the agent gave the service. None where there is more
+ * than one: the page may bring one of its own. */
+internal fun comesBack(link: String): FarPlace? {
+    fun plain(text: String) = try { URLDecoder.decode(text, "UTF-8") } catch (_: IllegalArgumentException) { null }
+    val named = link.substringBefore('#').substringAfter('?', "").split('&').filter { plain(it.substringBefore('=')) == "redirect_uri" }
+    val back = plain(named.singleOrNull()?.substringAfter('=', "") ?: return null) ?: return null
+    val (name, port) = ownPort.matchEntire(back)?.destructured ?: return null
+    return FarPlace(name.lowercase().trim('[', ']'), port.toInt()).takeIf { it.port in 1024..65535 }
 }
 
 /** Where a link can be opened, in the order in which it is asked. */
@@ -95,11 +113,23 @@ internal fun LinkQuestion(link: PressedLink, close: () -> Unit) {
     val fleet = LocalFleet.current
     val host = link.host
     val name = visibleText(host.profile.name)
+    val taken = link.signIn?.let { t(here(R.string.link_port, R.string.link_port_tablet), it.port.toString(), name) }
+    fun openHere() {
+        val place = link.signIn
+        if (place == null) {
+            if (!context.opens(link.url)) host.notice = R.string.terminal_link_unavailable
+        } else host.scope.launch {
+            // That port is the computer's before the browser can come back to it.
+            if (!fleet.app.signIns.lead(host, place)) fleet.notices.say(Notice(taken.orEmpty(), failed = true, tag = "link-told"))
+            else if (!context.opens(link.url)) {
+                fleet.app.signIns.end(host, place)
+                host.notice = R.string.terminal_link_unavailable
+            }
+        }
+    }
     val answers = LinkWay.of(link.url, link.site).map { way ->
         when (way) {
-            LinkWay.Here -> Answer(t(here(R.string.link_here, R.string.link_here_tablet)), "link-here", danger = false) {
-                if (!context.opens(link.url)) host.notice = R.string.terminal_link_unavailable
-            }
+            LinkWay.Here -> Answer(t(here(R.string.link_here, R.string.link_here_tablet)), "link-here", danger = false) { openHere() }
             LinkWay.Via -> Answer(t(R.string.link_via, name), "link-via", danger = false) { fleet.browse(host, link.url) }
             LinkWay.Copy -> Answer(t(R.string.link_copy), "link-copy", danger = false) { context.copy(link.url) }
         }
@@ -107,6 +137,6 @@ internal fun LinkQuestion(link: PressedLink, close: () -> Unit) {
     val shown = shownLink(link.url)
     // One that is too long for a title stands whole under the place it leads to.
     val place = link.site?.authority?.takeIf { shown.length > 90 }
-    val about = if (link.site == null) null else t(R.string.link_via_about, name)
+    val about = if (link.site == null) null else if (link.signIn != null) t(R.string.link_sign_in, name) else t(R.string.link_via_about, name)
     AskBeside(place ?: shown, answers, close, tag = "link", lines = listOfNotNull(about, shown.takeIf { place != null }))
 }

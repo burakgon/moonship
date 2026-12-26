@@ -16,5 +16,11 @@
     <string name="link_here_tablet">Bu Tablette Aç</string>
     <string name="link_via">%1$s Üzerinden Aç</string>
     <string name="link_via_about">%1$s üzerinden açılan sayfa onun ağından gelir; yalnızca onun ulaşabildiği sayfalar da açılır.</string>
+    <string name="link_sign_in">Giriş her iki yolda da %1$s bilgisayarına kendiliğinden ulaşır.</string>
+    <string name="link_port">%1$s numaralı bağlantı noktası bu telefonda kullanılıyor. Bağlantıyı %2$s üzerinden açın.</string>
+    <string name="link_port_tablet">%1$s numaralı bağlantı noktası bu tablette kullanılıyor. Bağlantıyı %2$s üzerinden açın.</string>
     <string name="link_copy">Bağlantıyı Kopyala</string>
+    <string name="sign_in_channel">Girişler</string>
+    <string name="sign_in_waits">Girişiniz bekleniyor</string>
+    <string name="sign_in_waits_about">Giriş yaptığınızda bilgisayarınıza kendiliğinden ulaşır.</string>
 </resources>

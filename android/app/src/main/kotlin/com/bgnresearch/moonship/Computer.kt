@@ -109,6 +109,9 @@ internal class Computer(
         private set
     var background by mutableStateOf(true)
         private set
+    /** A sign-in comes back to it by way of this phone, in whose browser the person is meanwhile: it stays connected, and is reached again, also out of sight. */
+    var awaited = false
+    private val rests get() = background && !awaited
     var wantsConnection by mutableStateOf(false)
         private set
     val sessions = mutableStateMapOf<Int, Session>()
@@ -366,7 +369,7 @@ internal class Computer(
     /** A computer in between is here again, or reaches this one now: it goes on without a press on Connect. Not where a person disconnected it, nor where they have
      * to say first that they know it was started anew. */
     fun wake() {
-        if (retired || background || link != null || ways().isEmpty()) return
+        if (retired || rests || link != null || ways().isEmpty()) return
         when {
             phase == Phase.Stopped -> if (failure != Failure.Keeper) start()
             wantsConnection -> {
@@ -460,7 +463,7 @@ internal class Computer(
 
     private fun reconnect(wait: Long) {
         connection?.cancel()
-        if (!wantsConnection || retired || background) return
+        if (!wantsConnection || retired || rests) return
         if (!pathReady) {
             misses = 0
             phase = Phase.Waiting
@@ -485,7 +488,7 @@ internal class Computer(
                 val ways = ways()
                 tried = ways.mapTo(HashSet()) { it.via }
                 val value = dialer(ways = ways).connect(currentRoute)
-                if (retired || token != connectionId || background || !wantsConnection) value.close()
+                if (retired || token != connectionId || rests || !wantsConnection) value.close()
                 else install(value)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -530,7 +533,7 @@ internal class Computer(
         }
         failure = reason
         phase = Phase.Recovering
-        if (background) return
+        if (rests) return
         val outage = lostAt?.takeIf { visible }?.let { now() - it }
         // The one in between says at once when it reaches this one: until then it is asked again only now and then.
         val wait = retry.next(prior, outage, constrained).let { if (reason == Failure.Refused) maxOf(it, REFUSED) else it }
@@ -1073,7 +1076,7 @@ internal class Computer(
         if (!value) {
             upgrade?.cancel()
             browser.pause()
-            if (link == null) connection?.cancel()
+            if (link == null && rests) connection?.cancel()
             selectedSession?.cancelInput()
             sessions.values.toList().forEach(Session::leave)
             reconcile()
@@ -1138,7 +1141,7 @@ internal class Computer(
             upgrade?.cancel()
         }
         if (ready && (!wasReady || changed)) directRetry.pathChanged(now())
-        if (!wantsConnection || background) {
+        if (!wantsConnection || rests) {
             if (!background && ready && changed && phase == Phase.Stopped && failure == Failure.Forgotten) start()
             return
         }
@@ -1522,9 +1525,10 @@ internal class Computer(
         health = Health()
     }
 
-    /** A person wants nothing of it now: what its pages show goes as well. */
+    /** A person wants nothing of it now: what its pages show goes as well, and no sign-in reaches it. */
     fun disconnect() {
         browser.close()
+        app.signIns.end(this)
         hangUp()
     }
 

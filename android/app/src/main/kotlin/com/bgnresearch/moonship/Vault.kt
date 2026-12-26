@@ -115,6 +115,8 @@ class MoonshipApp : Application() {
     internal val drafts by lazy { DraftCenter(this, scope) }
     /** The new work that is written on this phone and has not started, the same for all windows. */
     internal val starts by lazy { StartDrafts(StartPreferences(this), java.io.File(filesDir, "new-work"), scope).also { it.follow() } }
+    /** The sign-ins that a person goes through in this phone's own browser for an agent on a computer. */
+    internal val signIns by lazy { SignInLeads(this, scope) }
     private val fileDrafts by lazy { FileArchive(vault) }
     private val shelves = HashMap<String, FileShelf>()
     /** Who this phone is, as every computer is told. */

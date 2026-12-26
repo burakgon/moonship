@@ -38,6 +38,7 @@ import com.bgnresearch.moonship.bridge.PageWay
 import com.bgnresearch.moonship.kit.Plane
 import java.io.File
 import java.io.IOException
+import java.net.ConnectException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -48,10 +49,12 @@ import java.util.concurrent.CopyOnWriteArraySet
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -250,12 +253,24 @@ internal class ComputerBrowserTest {
         }
     }
 
-    @Test fun aLinkAsksWhereItOpens() {
+    @Test fun aLinkAsksWhereItOpensAndTheAnswerOfASignInFindsItsPort() {
         val studio = far("studio")
-        main { shown = { LinkQuestion(PressedLink(studio.host, "https://example.com/guide?page=2")) {} } }
+        val link = "https://accounts.example.com/authorize?client_id=moonship&redirect_uri=http%3A%2F%2Flocalhost%3A18085%2Fcallback"
+        main { shown = { LinkQuestion(PressedLink(studio.host, link)) {} } }
         for (tag in listOf("link-here", "link-via", "link-copy")) ui.onNodeWithTag(tag).assertIsDisplayed()
-        says(words(R.string.link_via_about, "studio"))
+        says(words(R.string.link_sign_in, "studio"))
         picture("link")
+        val place = FarPlace("localhost", 18085)
+        assertTrue(runBlocking(Dispatchers.Main) { app.signIns.lead(studio.host, place) })
+        // This computer is not connected, and the browser that comes back shows that in words.
+        for (address in listOf("127.0.0.1", "::1")) Socket(address, place.port).use { browser ->
+            browser.soTimeout = 10_000
+            browser.getOutputStream().write("GET /callback?code=1 HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+            val page = browser.getInputStream().readBytes().decodeToString()
+            assertTrue(page, words(R.string.kit_offline, "studio") in page)
+        }
+        main { app.signIns.end(studio.host, place) }
+        assertThrows(ConnectException::class.java) { Socket("127.0.0.1", place.port) }
     }
 
     private companion object {

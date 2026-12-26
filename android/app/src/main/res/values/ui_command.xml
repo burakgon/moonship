@@ -16,5 +16,11 @@
     <string name="link_here_tablet">Open on This Tablet</string>
     <string name="link_via">Open via %1$s</string>
     <string name="link_via_about">Via %1$s the page comes over its network, so pages that only it reaches open too.</string>
+    <string name="link_sign_in">The sign-in reaches %1$s by itself either way.</string>
+    <string name="link_port">Port %1$s is in use on this phone. Open the link via %2$s instead.</string>
+    <string name="link_port_tablet">Port %1$s is in use on this tablet. Open the link via %2$s instead.</string>
     <string name="link_copy">Copy Link</string>
+    <string name="sign_in_channel">Sign-ins</string>
+    <string name="sign_in_waits">Waiting for your sign-in</string>
+    <string name="sign_in_waits_about">Once you have signed in, it reaches your computer by itself.</string>
 </resources>
