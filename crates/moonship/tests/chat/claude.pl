@@ -1049,15 +1049,17 @@ sub ask {
     my $id = 'req-' . ++$asked;
     state('requires_action');
     out({ type => 'control_request', request_id => $id, request => { subtype => 'can_use_tool', %request } });
+    my @kept;
     while (defined(my $in = take())) {
         if (($in->{type} // '') eq 'control_response' && ($in->{response}{request_id} // '') eq $id) {
+            unshift @later, @kept;
             logged('answer', $json->encode($in->{response}{response}));
             state('running');
             return $in->{response}{response};
         }
         next if of_itself($in);
         logged('meanwhile', $json->encode($in));
-        push @later, $in unless ($in->{type} // '') eq 'control_request' && ($in->{request}{subtype} // '') =~ /^(set_permission_mode|set_model|apply_flag_settings)$/;
+        push @kept, $in unless ($in->{type} // '') eq 'control_request' && ($in->{request}{subtype} // '') =~ /^(set_permission_mode|set_model|apply_flag_settings)$/;
     }
     exit 0;
 }

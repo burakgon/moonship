@@ -63,9 +63,14 @@ fn own(item: &Item) -> bool {
     theirs(item) && says(item)
 }
 
-/// Those that wait to go or to be read.
+/// One that waits to go or to be read: it moves on, to after what is said
+/// meanwhile.
+fn waits(item: &Item) -> bool {
+    theirs(item) && (item.str("state") == "waiting" || item.j.flag("unread"))
+}
+
 fn waiting(items: &[Item]) -> impl Iterator<Item = String> {
-    items.iter().filter(|item| theirs(item) && (item.str("state") == "waiting" || item.j.flag("unread"))).map(|item| item.id.clone())
+    items.iter().filter(|item| waits(item)).map(|item| item.id.clone())
 }
 
 /// The messages and answers among `items`, by where each is and what it says.
@@ -87,7 +92,7 @@ impl Place {
 
     /// Where the last words of a chat are.
     fn last(items: &[Item]) -> Option<Place> {
-        Some(Place::at(items, items.iter().rposition(says)?))
+        Some(Place::at(items, items.iter().rposition(|item| says(item) && !waits(item))?))
     }
 
     /// Where it is among `items` now; nowhere where it is older than those.
@@ -268,7 +273,7 @@ mod tests {
         let mut conv = Conversation::default();
         told(&mut conv, FIRST);
         let waits = |id: &str, at: u32| format!(r#"{{"id":"{id}","kind":"user","at":{at},"text":"Then this","state":"waiting"}}"#);
-        told(&mut conv, &format!("{},{}", waits("w1", 5), waits("w2", 6)));
+        told(&mut conv, &format!("{},{}", waits("w1", 5), waits("w2", 6).replace(r#""waiting""#, r#""sending","unread":true"#)));
         let left = Place::last(&conv.items).unwrap();
         assert_eq!((left.id.as_str(), left.waited.len()), ("a", 2));
         told(&mut conv, r#"{"id":"t","kind":"turn","at":2,"began":0,"ms":60000,"end":"done"},{"id":"b","kind":"text","turn":"t","at":7,"text":"Mended."},{"id":"w1","kind":"user","at":8,"text":"Then this","state":"sent"}"#);

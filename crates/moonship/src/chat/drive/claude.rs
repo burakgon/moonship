@@ -1704,8 +1704,10 @@ impl Driver for Claude {
             .with("session_id", self.session.as_str());
         if message.steer {
             // Read at its next step; while it compacts, after, as `now`
-            // would start the compaction over (orca.md, trap 6).
-            line.set("priority", if self.compacting { "next" } else { "now" });
+            // would start the compaction over (orca.md, trap 6); and while
+            // it asks something, once that is answered: `now` stops what it
+            // waits for.
+            line.set("priority", if self.compacting || !self.asks.is_empty() { "next" } else { "now" });
             self.ours.push(uuid.clone());
         } else {
             self.ours = vec![uuid.clone()];

@@ -323,6 +323,21 @@ fn a_message_sent_into_a_turn_is_read_at_its_next_step_and_a_stop_ends_the_turn_
     assert!(log(&ms).contains("request interrupt"));
 }
 
+/// A message sent into a turn that asks something is read once that is
+/// answered, and takes the question from nobody.
+#[test]
+fn a_message_sent_into_a_turn_that_asks_something_leaves_that_open() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "approve the bench");
+    let ask = card_id(&client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap());
+    send(&mut client, "also this");
+    let meanwhile = logged(&ms, "meanwhile ");
+    assert!(meanwhile.contains(r#""priority":"next""#) && !meanwhile.contains(r#""priority":"now""#), "{meanwhile}");
+    assert!(client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#)).contains(r#""ok":true"#));
+    let turn = quiet(&mut client);
+    assert!(turn.contains("bench ok"), "{turn}");
+}
+
 /// A command that is stopped while it runs did run: Claude Code says of it,
 /// as of one the person said no to, that they did not want it.
 #[test]
