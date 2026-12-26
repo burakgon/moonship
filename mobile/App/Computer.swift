@@ -204,6 +204,12 @@ final class Computer: Identifiable {
     private(set) var turnedAway = false
     /// It no longer knows this phone: a person decides whether it is to.
     var forgot: Bool { online ? crossing == nil && neighbours.forgot : turnedAway }
+    /// Its Moonship is being updated, or was a moment ago (`Updates`).
+    var renews = false
+    /// It is away for some seconds by that, and comes back by itself.
+    var updating: Bool { renews && ComputerStand.away(state) }
+    /// It is on its way: nobody has to connect it.
+    var returns: Bool { state == .dialing || updating }
     /// How often it was tried in vain since it was there, or since a person
     /// or the system had it tried anew.
     private(set) var misses = 0
@@ -1103,10 +1109,11 @@ final class Computer: Identifiable {
                 case .changedDevice:
                     state = .stopped(another)
                     return
-                case .incompatible, .malformed, .remote:
+                // While it is updated it may not answer rightly for a moment.
+                case .incompatible where !renews, .malformed where !renews, .remote where !renews:
                     state = .stopped(error.localizedDescription)
                     return
-                case .ended where !wasLive && retry.failures >= 3 && across == nil:
+                case .ended where !wasLive && retry.failures >= 3 && across == nil && !renews:
                     state = .stopped(error.localizedDescription)
                     return
                 default: break

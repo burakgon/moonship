@@ -61,7 +61,12 @@ struct ComputerPage: View {
                 LabeledContent("Round Trip") { Text(verbatim: TimingSamples.shown(latency)).monospacedDigit() }
                     .accessibilityIdentifier("connection-details")
             }
-            if let runs = moonship { LabeledContent("Moonship") { Text(verbatim: runs) } }
+            if let runs = moonship {
+                NavigationLink(value: MoreRoute.updates(host.id)) {
+                    LabeledContent("Moonship") { Text(verbatim: runs) }
+                }
+                .accessibilityIdentifier("computer-moonship")
+            }
         }
         if stand.need == .again, !stand.waits {
             Text("\(name) no longer knows this phone").font(.subheadline).foregroundStyle(Ink.waitingText)
@@ -81,6 +86,7 @@ struct ComputerPage: View {
         if host.online, host.neighbours.older {
             quiet(Text("Update Moonship on \(name) to have its other computers here."))
                 .accessibilityIdentifier("computer-older")
+            NavigationLink("Update…", value: MoreRoute.updates(host.id)).accessibilityIdentifier("open-updates")
         }
     }
 
@@ -102,9 +108,10 @@ struct ComputerPage: View {
         guard let version = fleet.morePlace.versions[host.id] else {
             return host.projects.catalog != nil && !host.doesWork ? String(localized: "should be updated") : nil
         }
-        return version + " · "
-            + (ComputerVersion.older(version, than: ComputerStand.phone)
-                ? String(localized: "should be updated") : String(localized: "up to date"))
+        // The newest is what that computer calls so, where it tells it.
+        let newest = fleet.morePlace.updates.moonship(on: host).map(\.newest) ?? ""
+        let behind = ComputerVersion.older(version, than: newest.isEmpty ? ComputerStand.phone : newest)
+        return version + " · " + (behind ? String(localized: "should be updated") : String(localized: "up to date"))
     }
 
     /// What it needs before it can be connected.

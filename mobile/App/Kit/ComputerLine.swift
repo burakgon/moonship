@@ -31,6 +31,7 @@ extension NetLine {
         let (named, asks) = (named || between != nil, between ?? name)
         let (state, text): (State, Text) =
             switch stand.need {
+            case .nothing where host.updating: (.dialing, Text("Updating Moonship on \(name)…"))
             case .nothing: (.dialing, Text("Connecting to \(name)"))
             case .connect: (.offline, Text("\(name) is not connected"))
             case .signIn: (.needsYou, named ? Text("\(asks) needs a sign-in") : Text("Sign-in needed"))

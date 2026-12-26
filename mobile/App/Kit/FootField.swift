@@ -165,6 +165,8 @@ struct FootChip: View {
 struct FootLine: View {
     let text: Text
     var id: String?
+    /// What can be done about it: to take it back, unless it is named.
+    var title: LocalizedStringKey = "Undo"
     var undoID: String?
     var undo: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
@@ -179,7 +181,7 @@ struct FootLine: View {
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .identified(id)
             if let undo {
-                Button("Undo", action: undo).buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Brand.blue)
+                Button(title, action: undo).buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Brand.blue)
                     .fixedSize().identified(undoID)
             }
         }

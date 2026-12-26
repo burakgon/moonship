@@ -329,6 +329,7 @@ struct WindowRoot: View {
                 }
                 .ignoresSafeArea(.keyboard)
             NavigationEvents(fleet: fleet)
+            FollowsUpdates(fleet: fleet)
             FilePickers(picker: fleet.picker)
         }
     }

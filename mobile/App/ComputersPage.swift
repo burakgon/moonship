@@ -222,17 +222,19 @@ struct ComputerStand: Equatable {
             host.state, mode: host.profile.mode, version: version, phone: Self.phone,
             // Its catalog is here and says nothing of work: it is an older one.
             older: host.projects.catalog != nil && !host.doesWork || host.projects.older,
-            forgot: host.forgot, joins: host.neighbours.joining, otherAt: host.otherAt,
+            forgot: host.forgot, joins: host.neighbours.joining, renews: host.renews, otherAt: host.otherAt,
             between: host.waitsFor.map { ComputerStand($0) })
     }
 
     /// `forgot`: it no longer knows this phone; `joins`: it is told that it is
-    /// to again. `otherAt`: where another computer answers in its place.
+    /// to again. `renews`: its Moonship is being updated. `otherAt`: where
+    /// another computer answers in its place.
     /// `between`: how the computer stands that this one is reached through and
     /// that is not connected.
     init(
         _ state: ConnectionState, mode: ConnectionMode, version: String?, phone: String, older: Bool,
-        forgot: Bool = false, joins: Bool = false, otherAt: String? = nil, between: ComputerStand? = nil
+        forgot: Bool = false, joins: Bool = false, renews: Bool = false, otherAt: String? = nil,
+        between: ComputerStand? = nil
     ) {
         on = state == .online && !forgot
         if let between, state == .suspended || state == .dialing {
@@ -246,6 +248,12 @@ struct ComputerStand: Equatable {
             comes = joins
             (need, unreached, stopped, runs) = (joins ? .nothing : .again, false, nil, nil)
             words = joins ? String(localized: "Connecting") : String(localized: "No longer knows this phone")
+            return
+        }
+        if renews, otherAt == nil, Self.away(state) {
+            comes = true
+            (need, unreached, stopped, runs) = (.nothing, false, nil, nil)
+            words = String(localized: "Updating…")
             return
         }
         comes = state == .dialing
@@ -277,6 +285,14 @@ struct ComputerStand: Equatable {
         case .replaced:
             need = .review
             words = String(localized: "Moonship restarted")
+        }
+    }
+
+    /// It was there and is not now, however far it is with coming back.
+    static func away(_ state: ConnectionState) -> Bool {
+        switch state {
+        case .suspended, .dialing, .stopped: true
+        default: false
         }
     }
 

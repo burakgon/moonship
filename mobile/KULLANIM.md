@@ -83,7 +83,7 @@ projelerinin altında gösterir. Birden çok bilgisayarınız varsa her birinin
 başlığında yeşil bir nokta ya da **Çevrimdışı** ve **Bağlan** durur.
 Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla **Bildirimler**,
 zamanlanmış işlerle **Görevler** ve pull request’ler, projeler, bilgisayarlar,
-kullanım ve ayarlarla **Diğer**.
+kullanım, güncellemeler ve ayarlarla **Diğer**.
 
 Bir projenin adına dokununca sayfası açılır; orada yeni iş başlatır ya da
 kaldığınız yerden sürdürürsünüz. Dokunmak hiçbir şey başlatmaz. Sağındaki ok
@@ -416,7 +416,9 @@ klasörü proje olarak açar; satırı kaydırınca adı değişir ya da Moonshi
 kalkar. Tek bir soru hangi sekmelerin kapanacağını, hangi satır ve ayarların
 gideceğini söyler; dosyaları kalır. **Kullanım** her planda kalanı gösterir:
 her sınırın çubuğu, eşit bir hızın nerede duracağını gösteren bir çizgi ve
-sınırın ne zaman yenileneceği.
+sınırın ne zaman yenileneceği. **Güncellemeler** her bilgisayardaki
+Moonship’in ve ajanların sürümünü gösterir ve günceller: birini ya da **Tümünü
+Güncelle** ile hepsini. İstedikleriniz, uygulamayı kapatsanız da orada sürer.
 
 **Ayarlar**’da yazı tipi ve boyutu, renkler (Sistem, Açık, Koyu, OLED veya
 içe aktarılan bir Ghostty ya da iTerm teması), tuş çubuğu, bildirimler,

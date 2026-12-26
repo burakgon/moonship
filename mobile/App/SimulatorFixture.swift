@@ -242,7 +242,7 @@
         ///   by its path from the Terminal's folder; `search:WORDS`: what is
         ///   looked for there.
         /// - `more:ROW[/PAGE…]`: a row of More, and pages over its first one.
-        ///   ROW: `pulls`, `projects`, `computers`, `usage`, `settings`; PAGE:
+        ///   ROW: `pulls`, `projects`, `computers`, `usage`, `updates`, `settings`; PAGE:
         ///   `computer`, `address`, `sign-in`, `why`, `direct` and `history`,
         ///   each with `@NAME` for another computer than the one in front;
         ///   `diagnostics`, `report`, `colours`, `keys`, `news`, `notes`,

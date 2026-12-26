@@ -80,7 +80,7 @@ agents leads back to it.
 projects. With several computers each has a heading with a green dot, or
 **Offline** and **Connect**. Beside it are **Notifications**, with who waits
 for you and what happened; **Tasks**, the scheduled ones; and **More**, with
-pull requests, projects, computers, Usage and Settings.
+pull requests, projects, computers, Usage, Updates and Settings.
 
 Tap a project's name for its page, to start or go on there; nothing starts
 by the tap. The arrow at its right folds the project. The sign of a folded
@@ -404,7 +404,9 @@ Return begins a new line.
 folder as one; a swipe renames it or takes it out of Moonship. One question
 names the tabs that close and the rows and settings that go; its files stay.
 **Usage** shows what each plan has left: every limit with a bar, a mark where
-an even pace would stand, and when it renews.
+an even pace would stand, and when it renews. **Updates** lists Moonship and
+the agents of each computer with their versions and updates them: one of them,
+or all with **Update All**. What is asked for goes on there with the app closed.
 
 **Settings** holds font and size, colors (System, Light, Dark, OLED or an
 imported Ghostty or iTerm theme), the key bar, notifications, lock, and

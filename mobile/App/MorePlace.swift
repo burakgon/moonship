@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The rows of More: what the window's other places do not hold.
 enum MoreRow: String, CaseIterable, Identifiable {
-    case pulls, projects, computers, usage, settings
+    case pulls, projects, computers, usage, updates, settings
     var id: Self { self }
 
     var title: LocalizedStringKey {
@@ -12,6 +12,7 @@ enum MoreRow: String, CaseIterable, Identifiable {
         case .projects: "Projects"
         case .computers: "Computers"
         case .usage: "Usage"
+        case .updates: "Updates"
         case .settings: "Settings"
         }
     }
@@ -22,6 +23,7 @@ enum MoreRow: String, CaseIterable, Identifiable {
         case .projects: "folder"
         case .computers: "desktopcomputer"
         case .usage: "gauge.with.dots.needle.33percent"
+        case .updates: "arrow.down.circle"
         case .settings: "gearshape"
         }
     }
@@ -36,6 +38,8 @@ enum MoreRoute: Hashable {
     case direct(UUID)
     case history(UUID)
     case tailscale
+    /// The updates on every computer, with this one's in sight.
+    case updates(UUID)
     case diagnostics
     case report
     case colours
@@ -48,7 +52,9 @@ enum MoreRoute: Hashable {
     /// The computer it is about.
     var computer: UUID? {
         switch self {
-        case .computer(let id), .address(let id), .signIn(let id), .why(let id), .direct(let id), .history(let id): id
+        case .computer(let id), .address(let id), .signIn(let id), .why(let id), .direct(let id), .history(let id),
+            .updates(let id):
+            id
         default: nil
         }
     }
@@ -118,6 +124,16 @@ final class MorePlace {
     private(set) var pulls = [UUID: [String: PullNote]]()
     private(set) var refused = [UUID: Refusal]()
     private(set) var versions = [UUID: String]()
+    /// What of the computers is behind, and the updates on them.
+    let updates = Updates()
+    /// The computer that Updates was opened for, until its card is in sight.
+    var sought: UUID?
+
+    init() {
+        updates.heard = { [weak self] host, version in
+            if self?.versions[host] != version { self?.versions[host] = version }
+        }
+    }
 
     /// Opens a row on its first page, or on one of the pages under it: over
     /// the list, or beside it.
@@ -136,6 +152,7 @@ final class MorePlace {
         pages.leave(computer)
         if pull.pages.contains(where: { $0.computer == computer }) { pull.pages = [] }
         (pulls[computer], refused[computer], versions[computer]) = (nil, nil, nil)
+        updates.leave(computer)
     }
 
     /// The Terminal that a pull request's pages stand on is closed: they go on
@@ -163,7 +180,10 @@ final class MorePlace {
                 if host.canInteract { refused[host.id] = why }
             }
         }
-        if let version = await host.coreVersion() { versions[host.id] = version }
+        if let version = await host.coreVersion() {
+            versions[host.id] = version
+            updates.runs(version, on: host)
+        }
     }
 
     /// The open pull requests of a computer's workspaces, the newest first;
@@ -183,6 +203,12 @@ extension Fleet {
         morePlace.open(row, routes)
         panel = nil
         homeTab = .more
+    }
+
+    /// Opens Updates from a sentence that says a computer is to be updated.
+    func openUpdates(of host: Computer?) {
+        morePlace.sought = host?.id
+        openMore(.updates)
     }
 
     /// The computers that run Moonship, whose work More lists.
@@ -305,6 +331,7 @@ private struct MoreList: View {
             Section {
                 row(.computers, computers)
                 row(.usage)
+                row(.updates, behind.map { Text($0, format: .number) })
             }
             Section { row(.settings) }
         }
@@ -333,6 +360,12 @@ private struct MoreList: View {
             return Text(fleet.computers.count, format: .number)
         }
         return Text(verbatim: lone.online ? lone.profile.name : ComputerStand(lone).short)
+    }
+
+    /// How many things are behind on all of them; nil where nothing is.
+    private var behind: Int? {
+        let behind = fleet.morePlace.updates.behind(fleet.moonships)
+        return behind > 0 ? behind : nil
     }
 
     private func count(_ number: Int?) -> Text? { number.map { Text($0, format: .number) } }
@@ -422,6 +455,7 @@ struct MoreFirstPage: View {
         case .projects: ProjectsPage()
         case .computers: ComputersPage()
         case .usage: UsagePage()
+        case .updates: UpdatesPage()
         case .settings: SettingsPage()
         }
     }
@@ -445,6 +479,7 @@ private struct MoreRoutePage: View {
         case .direct(let id): OfComputer(id: id) { DirectSettings(host: $0) }
         case .history(let id): OfComputer(id: id) { ConnectionHistory(host: $0) }
         case .tailscale: TailnetPage()
+        case .updates(let id): UpdatesPage(sought: id)
         case .diagnostics: DiagnosticsPage()
         case .report: DiagnosticsReport()
         case .colours: ColoursPage()

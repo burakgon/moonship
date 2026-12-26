@@ -63,6 +63,10 @@ import Testing
     /// to have, and why it moves none: nil, it does.
     private(set) var moved = [[UInt32]]()
     var movesNone: String?
+    /// What it says of versions and updates, asked in words: `profiles`,
+    /// `moonship`, `version NAME`, `updates WORD…`; nil: that is over already.
+    /// Without it, it knows nothing of them.
+    var upkeep: (([String]) -> String?)?
     /// A line not whole yet, by its stream.
     private var begun = [UInt32: String]()
     /// The streams the app has opened to each chat, the last one last.
@@ -128,6 +132,7 @@ import Testing
             self?.closed.append(terminals)
             return self?.keepsStill == false
         }
+        pipe.upkeep = { [weak self] words in self?.upkeep.map { (true, $0(words)) } ?? (false, nil) }
         pipe.moves = { [weak self] id, place in
             self?.moved.append([id, place])
             return self?.movesNone
@@ -275,6 +280,8 @@ import Testing
         var moves: (@MainActor (TerminalID, UInt32) -> String?)?
         /// Whether it is answered.
         var closes: (@MainActor ([TerminalID]) -> Bool)?
+        /// Whether it knows of versions and updates, and what it says.
+        var upkeep: (@MainActor ([String]) -> (knows: Bool, said: String?))?
         private var bytes = Data()
         private var questions = [UInt32: Data]()
 
@@ -392,6 +399,16 @@ import Testing
                 let receipt =
                     of.count > 4 ? String(decoding: of.dropFirst(4).prefix(Int(number(of))), as: UTF8.self) : nil
                 return reply(id, MainActor.assumeIsolated { tell?(receipt) ?? [] })
+            }
+            // Of versions and updates 62 asks for its profiles, 65 for the version of one, 69 which Moonship
+            // it runs, and 131 something of its updates.
+            if let first = [62: "profiles", 65: "version", 69: "moonship", 131: "updates"][all[4]] {
+                let rest = all.dropFirst(5)
+                let more = [65: 1, 131: Int(number(rest))][all[4]] ?? 0
+                let words = [first] + words(after: all[4] == 131 ? rest.dropFirst(4) : rest, more)
+                if let told = MainActor.assumeIsolated({ upkeep?(words) }), told.knows {
+                    return reply(id, told.said ?? "It is over already.", told: told.said != nil)
+                }
             }
             // 56 is a Projects question, and 130 one of the list's marks and the bell: its words, each with
             // its length.

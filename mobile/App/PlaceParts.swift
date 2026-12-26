@@ -120,7 +120,7 @@ struct PlaceFoot: View {
         VStack(spacing: 0) {
             SaidLine(said: $said)
             if let host = lone, !host.online {
-                MainAction("Connect", busy: host.state == .dialing) { fleet.reconnect(host) }
+                MainAction("Connect", busy: host.returns) { fleet.reconnect(host) }
                     .accessibilityIdentifier("place-connect")
             }
         }
@@ -129,6 +129,7 @@ struct PlaceFoot: View {
     /// Under the place's title, while its one computer is not reached.
     static func subtitle(_ lone: Computer?) -> String? {
         guard let lone, !lone.online else { return nil }
+        if lone.updating { return String(localized: "Updating…") }
         return lone.state == .dialing ? String(localized: "Connecting") : String(localized: "Not connected")
     }
 }

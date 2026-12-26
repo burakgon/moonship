@@ -674,7 +674,7 @@ struct WorkspaceList: View {
                         .padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
                         .accessibilityIdentifier("list-forgotten")
                 }
-                MainAction(host.forgot ? "Connect Again" : "Connect", busy: host.state == .dialing) {
+                MainAction(host.forgot ? "Connect Again" : "Connect", busy: host.returns) {
                     fleet.connect(host)
                 }
                 .accessibilityIdentifier("list-connect")
@@ -878,7 +878,7 @@ struct WorkspaceList: View {
                         if stand.waits, let way = host.throughName {
                             Text(verbatim: way).lineLimit(1).truncationMode(.middle)
                         } else {
-                            Text(stand.comes ? "Connecting" : "Not connected")
+                            Text(host.updating ? "Updating…" : stand.comes ? "Connecting" : "Not connected")
                         }
                     }
                     .fontWeight(.regular)
