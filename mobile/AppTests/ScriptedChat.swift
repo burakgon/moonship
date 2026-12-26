@@ -30,7 +30,7 @@ import Testing
     var holds = Set<String>()
     /// What more its program says hello with.
     var hello = [String: Any]()
-    /// What more an answer says, by what is asked.
+    /// What more an answer says, by what is asked: "find", and "find u5" for what is before that one.
     var answers = [String: String]()
     /// The draft it keeps, as its program tells it: at each hello, and to
     /// all that show it as one of them writes it.
@@ -132,7 +132,8 @@ import Testing
         if let why = refuses[what] { return [refusal(key, why, offers[what])] }
         // The same key again gives the same answer, and does nothing twice.
         if let answer = taken[key] { return [answer] }
-        var more = answers[what].map { "," + $0 } ?? "", told = [String]()
+        let earlier = (line["before"] as? String).flatMap { answers[what + " " + $0] }
+        var more = (earlier ?? answers[what]).map { "," + $0 } ?? "", told = [String]()
         switch what {
         case "draft": told = [keep(line, by: UIDevice.current.name)]
         case "send":

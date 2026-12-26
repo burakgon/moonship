@@ -149,6 +149,7 @@ struct ChatBlockView: View, Equatable {
     @Environment(\.chatWidth) private var width
     @Environment(\.chatInset) private var inset
     @Environment(\.chatInk) private var ink
+    @Environment(\.chatLights) private var lights
     @Environment(\.codeFiles) private var files
     @Environment(\.displayScale) private var scale
     @Environment(\.drawingShare) private var share
@@ -168,12 +169,13 @@ struct ChatBlockView: View, Equatable {
             ChatFormulas(spans: spans) { formulas in
                 let words = ChatSpans.words(
                     spans, theme: theme, size: text, files: files, ink: ink, formulas: formulas, room: room,
-                    share: share, scale: scale)
+                    share: share, scale: scale, lights: lights)
                 words.text.chatFont(size: ChatType.text)
                     .lineSpacing(ChatType.leading)
                     .modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn))
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(SaidBy(name: said, words: words.said, links: words.links, drawn: !formulas.isEmpty))
+                    .background { if words.isLit { ChatStepMark(step: ChatStepMark.words) } }
             }
         case .heading(let level, let spans):
             ChatFormulas(spans: spans) { formulas in
@@ -182,11 +184,12 @@ struct ChatBlockView: View, Equatable {
                     spans, theme: theme,
                     size: ChatType.heading(level) * text / ChatType.text,
                     weight: .semibold, files: files, ink: ink, formulas: formulas, room: room,
-                    share: share, scale: scale)
+                    share: share, scale: scale, lights: lights)
                 words.text.modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn))
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(SaidBy(name: said, words: words.said, drawn: !formulas.isEmpty))
                     .accessibilityAddTraits(.isHeader)
+                    .background { if words.isLit { ChatStepMark(step: ChatStepMark.words) } }
             }
         case .code(let lang, let text, let open, let file):
             // Drawn once its fence is closed.
@@ -256,6 +259,8 @@ extension EnvironmentValues {
     @Entry var drawingShare: CGFloat = 1
     /// The colour of its words, a quote's quieter.
     @Entry var chatInk: Color = .primary
+    /// What is looked for in them, which lights up.
+    @Entry var chatLights = ""
 }
 
 enum ChatSpans {
@@ -299,6 +304,8 @@ enum ChatSpans {
         /// is drawn there as one was written as.
         var shown = ""
         var drawn = [String]()
+        /// Some of them light up.
+        var isLit = false
     }
 
     /// Stands for a formula that is drawn, where the words are counted.
@@ -306,16 +313,17 @@ enum ChatSpans {
 
     /// The same with the formulas that are drawn among them, in the words'
     /// own colour and on their line, none wider than `room`, and all by
-    /// `share` smaller.
+    /// `share` smaller. `lights`: what is looked for in them.
     @MainActor static func words(
         _ spans: [MarkdownSpan], theme: Theme, size: CGFloat, weight: Font.Weight = .regular,
         files: CodeFiles? = nil, ink: Color = .primary,
-        formulas: [String: ChatDrawing], room: CGFloat, share: CGFloat = 1, scale: CGFloat
+        formulas: [String: ChatDrawing], room: CGFloat, share: CGFloat = 1, scale: CGFloat, lights: String = ""
     ) -> Words {
         guard !formulas.isEmpty else {
             let words = attributed(spans, theme: theme, size: size, weight: weight, files: files, ink: ink)
             let said = String(words.characters)
-            return Words(text: Text(words), said: said, links: links(words), shown: said)
+            return Words(
+                text: Text(words.lit(lights)), said: said, links: links(words), shown: said, isLit: said.has(lights))
         }
         var parts = [Text]()
         var said = ""
@@ -333,13 +341,14 @@ enum ChatSpans {
                 drawings.append(span.text)
             } else {
                 let words = attributed([span], theme: theme, size: size, weight: weight, files: files, ink: ink)
-                parts.append(Text(words))
+                parts.append(Text(words.lit(lights)))
                 said += String(words.characters)
                 shown += String(words.characters)
                 links += self.links(words)
             }
         }
-        return Words(text: joined(parts), said: said, links: links, shown: shown, drawn: drawings)
+        return Words(
+            text: joined(parts), said: said, links: links, shown: shown, drawn: drawings, isLit: said.has(lights))
     }
 
     /// Texts one after another, as one. One made of very many at once shows
@@ -387,6 +396,7 @@ struct ChatTable: View {
     @Environment(\.chatMarks) private var marks
     @Environment(\.theme) private var theme
     @Environment(\.chatInk) private var ink
+    @Environment(\.chatLights) private var lights
     @Environment(\.codeFiles) private var files
     @Environment(\.displayScale) private var scale
     @Environment(\.drawingShare) private var share
@@ -426,7 +436,7 @@ struct ChatTable: View {
     ) -> ChatSpans.Words {
         ChatSpans.words(
             spans, theme: theme, size: cell, weight: weight, files: files, ink: ink, formulas: formulas,
-            room: ChatSpans.widestFormula, share: share, scale: scale)
+            room: ChatSpans.widestFormula, share: share, scale: scale, lights: lights)
     }
 
     var body: some View {
@@ -466,6 +476,7 @@ struct ChatTable: View {
                                     ChatMarkable(path: path + [row + 1, column], words: words.shown, drawn: words.drawn))
                                 .modifier(SaidBy(name: nil, words: words.said, drawn: !formulas.isEmpty))
                                 .frame(minWidth: widths[column], alignment: alignment(column))
+                                .background { if words.isLit { ChatStepMark(step: ChatStepMark.words) } }
                         }
                     }
                 }

@@ -74,7 +74,7 @@ struct TerminalMenu: View {
         }
         Button("Find", systemImage: "magnifyingglass") {
             fleet.select(host, id)
-            host.terminals[id]?.isFinding = true
+            host.terminals[id]?.startFind()
         }
         if places || host.profile.mode != .moonship {
             Button("Files", systemImage: "folder") { fleet.openFiles(of: id, on: host) }

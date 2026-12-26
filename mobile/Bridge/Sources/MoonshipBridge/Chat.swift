@@ -148,6 +148,8 @@ public struct ChatHello: Sendable, Equatable {
     public var ahead: Double = 0
     /// Whether its program tells which files an answer names in plain words (0.48).
     public var paths = false
+    /// Whether it finds words in all of the conversation (0.49).
+    public var find = false
 
     static func ahead(_ clock: Double?, at now: Date = .now) -> Double {
         guard let clock, clock.isFinite, clock > 0 else { return 0 }
@@ -610,7 +612,8 @@ public final class ChatSession {
                 agent: line["agent"]?.string ?? "",
                 name: line["name"]?.string ?? "", folder: line["folder"]?.string ?? "",
                 version: line["version"]?.string ?? "", from: ChatFrom(line["from"]), git: line["git"]?.bool,
-                ahead: ChatHello.ahead(line["clock"]?.number), paths: line["paths"]?.bool ?? false)
+                ahead: ChatHello.ahead(line["clock"]?.number), paths: line["paths"]?.bool ?? false,
+                find: line["find"]?.bool ?? false)
             // Another epoch: another numbering; what was held goes.
             if hello.epoch != epoch {
                 items = []

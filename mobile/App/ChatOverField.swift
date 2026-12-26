@@ -239,13 +239,15 @@ struct ChatTodoSign: View {
 struct ChatTodoRow: View {
     let step: ChatTodoList.Step
     let works: Bool
+    @Environment(\.chatLights) private var lights
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Measure.gap) {
             Text(verbatim: "X").font(.subheadline).hidden().frame(width: 20 * min(scale, 1.4))
                 .overlay { ChatTodoSign(state: step.state, works: works) }
-            Text(verbatim: step.words).font(.subheadline.weight(step.state == .doing ? .semibold : .regular))
+            Text(AttributedString(step.words).lit(lights))
+                .font(.subheadline.weight(step.state == .doing ? .semibold : .regular))
                 .strikethrough(step.state == .done, color: Ink.tertiary)
                 .foregroundStyle(step.state == .done ? Ink.secondary : .primary)
                 .lineLimit(2).multilineTextAlignment(.leading)

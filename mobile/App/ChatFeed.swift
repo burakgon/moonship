@@ -220,8 +220,22 @@ final class ChatFeed {
     /// The run whose output is open in What Ran: where a Duo folds or opens,
     /// another view of that sheet shows it on.
     var ranPath: [ChatRan.Run] = []
-    /// A turn opened from there, until the list has brought it into sight.
-    var sought: String?
+    /// Where the chat goes, until the list has brought it there: a turn from its head on, or an
+    /// item. `middle`: one that was looked for, which is to stand in the middle of the view.
+    struct Sought: Equatable {
+        let id: String
+        var middle = false
+    }
+    var sought: Sought?
+    /// The item it went to last, which says where in its row it is, and the ring about it.
+    var aim: String?
+    var landed: ChatLanded?
+    /// What is looked for in the conversation, while Find is open, and the words of that which
+    /// light up in the item it is at.
+    var finding: ChatFinding?
+    var lights: ChatLights?
+    /// What it opened for that item, which folds again as it goes on to another.
+    @ObservationIgnored var foundOpen = Set<String>()
 
     @ObservationIgnored private var openSteps = false
     @ObservationIgnored let session: ChatSession
@@ -297,29 +311,34 @@ final class ChatFeed {
         return true
     }
 
-    /// Whether a step that is held has no place in the chat yet: it is from before the part
-    /// that is here, and only counted until its page comes.
-    func far(_ step: String) -> Bool {
-        more && items.contains { $0.id == step }
-            && !Self.whole(items, more: more, floor: floor).contains { $0.id == step }
+    /// Whether an item has no place in the chat yet: it is from before the part that is here,
+    /// and at most a step that is counted until its page comes.
+    func far(_ id: String) -> Bool {
+        more && !Self.whole(items, more: more, floor: floor).contains { $0.id == id }
     }
 
     @ObservationIgnored private var reaching: Task<Void, Never>?
 
-    /// Asks for older items until a step that is `far` has its place, and goes there then.
-    func reach(_ step: String) {
+    /// Asks for older items until one that is `far`, or the `turn` it is in, has its place, and
+    /// goes there then.
+    func reach(_ id: String, in turn: String? = nil, _ goes: @escaping @MainActor (ChatItem) -> Void) {
         stays()
         paging = true
         reaching = Task {
-            while !Task.isCancelled, far(step), (try? await session.older(count: 200)) != nil { sync() }
+            while !Task.isCancelled, far(turn ?? id), (try? await session.older(count: 200)) != nil { sync() }
             guard !Task.isCancelled else { return }
-            // It ended meanwhile, in a turn that is told folded: all of that comes first.
-            if let turn = items.first(where: { $0.id == step && $0.state != "doing" })?.turn, lacks(turn) {
+            // It ended, in a turn that is told folded: all of that comes first.
+            if let turn = turn ?? items.first(where: { $0.id == id && $0.state != "doing" })?.turn, lacks(turn) {
                 try? await session.whole(turn: turn)
             }
             guard !Task.isCancelled else { return }
             stays()
-            if !far(step), let step = items.first(where: { $0.id == step }) { show(step) }
+            if !far(id), let item = items.first(where: { $0.id == id }) {
+                goes(item)
+            } else if let turn, !far(turn) {
+                // It is not told by itself: where it was is.
+                sought = .init(id: turn)
+            }
         }
     }
 
@@ -417,6 +436,7 @@ final class ChatFeed {
         let writing = writing
         let plan = card["plan"]?.string
         guard !answering.contains(card.id) else { return }
+        Tick.light()
         hasRead()
         guard let told = PlanNote.message(plan.map { writing.plans.waiting(on: $0) } ?? [], with: words ?? "") else {
             refused[card.id] = Self.tooMuch
@@ -436,7 +456,6 @@ final class ChatFeed {
             // The emptied field is told at once, or the computer's copy of
             // the draft brings the words back.
             let field = String(draft.drop(while: \.isWhitespace))
-        Tick.light()
             if let words, field.hasPrefix(words) {
                 draft = String(field.dropFirst(words.count).drop(while: \.isWhitespace))
                 typed()
@@ -527,7 +546,7 @@ final class ChatFeed {
             sights[turn] = nil
             open(turn, at: at)
             // With the messages alone it had no line to go to before.
-            if shows == .messages { sought = turn }
+            if shows == .messages { sought = .init(id: turn) }
         }
         stands()
         complete()
@@ -780,6 +799,9 @@ final class ChatFeed {
             }
         }
 
+        /// Whether an item stands in it, as its own row or on a line of it.
+        func has(_ item: String) -> Bool { id == item || shows(item) }
+
         /// Whether a step is in it, shown or folded.
         func holds(_ step: String) -> Bool {
             switch self {
@@ -889,7 +911,7 @@ final class ChatFeed {
     /// What Ran has no row for are there.
     func openCommands(of turn: String) {
         open(turn) { $0["verb"]?.string == "run" }
-        sought = turn
+        sought = .init(id: turn)
         if case .ran = sheet { sheet = nil }
     }
 

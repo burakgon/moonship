@@ -187,6 +187,7 @@ struct ChatGiven: View {
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
         }
+        .overlay { ChatRing(id: item.id, feed: feed) }
         .accessibilityElement(children: .contain).accessibilityIdentifier("chat-given")
     }
 }
@@ -218,6 +219,7 @@ struct ChatOwnWords: View {
     let room: CGFloat
     let open: Bool
     let turn: () -> Void
+    @Environment(\.chatLights) private var lights
     @ScaledMetric(relativeTo: .body) private var size = ChatType.text
 
     static let most = 12
@@ -226,7 +228,13 @@ struct ChatOwnWords: View {
     var body: some View {
         let isLong = Self.isLong(words, in: room, size: size)
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: words).chatFont(size: ChatType.text).lineSpacing(ChatType.leading)
+            Text(AttributedString(words).lit(lights)).chatFont(size: ChatType.text).lineSpacing(ChatType.leading)
+                .background(alignment: .topLeading) {
+                    if words.has(lights) {
+                        ChatStepMark(step: ChatStepMark.words).frame(height: size)
+                            .padding(.top, Self.high(words, to: lights, in: room, size: size))
+                    }
+                }
                 .modifier(ChatMarkable(path: [0], words: words, begins: false))
                 .lineLimit(isLong && !open ? Self.first : nil)
                 .accessibilityLabel(Text("You said, \(words)"))
@@ -248,13 +256,25 @@ struct ChatOwnWords: View {
         if letters > 4000 { return true }
         let key = "\(most) \(Int(room)) \(size) \(words)" as NSString
         if let known = known.object(forKey: key) { return known.boolValue }
-        let font = UIFont.systemFont(ofSize: size)
-        let high = (words as NSString).boundingRect(
-            with: CGSize(width: room, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font], context: nil
-        ).height
-        let isLong = high / font.lineHeight > CGFloat(most) + 0.5
+        let isLong = high(words, in: room, size: size) / UIFont.systemFont(ofSize: size).lineHeight > CGFloat(most) + 0.5
         known.setObject(NSNumber(value: isLong), forKey: key)
         return isLong
+    }
+
+    /// How high they stand, without what is between their lines.
+    private static func high(_ words: String, in room: CGFloat, size: CGFloat) -> CGFloat {
+        (words as NSString).boundingRect(
+            with: CGSize(width: room, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: UIFont.systemFont(ofSize: size)], context: nil
+        ).height
+    }
+
+    /// How far under their top the first line is that has what is looked for.
+    private static func high(_ words: String, to lights: String, in room: CGFloat, size: CGFloat) -> CGFloat {
+        guard let found = words.range(of: lights, options: String.finds), found.lowerBound > words.startIndex else { return 0 }
+        let line = UIFont.systemFont(ofSize: size).lineHeight
+        // Up to and with the line that it begins in.
+        let rows = (high(String(words[..<found.upperBound]), in: room, size: size) / line).rounded() - 1
+        return max(0, rows) * (line + ChatType.leading)
     }
 }

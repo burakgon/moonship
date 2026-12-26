@@ -203,6 +203,7 @@ struct ChatPrinted: View {
     let item: ChatItem
     let feed: ChatFeed
     @Environment(\.chatWidth) private var width
+    @Environment(\.chatLights) private var lights
     @ScaledMetric(relativeTo: .body) private var letter = ChatType.output * 0.6
 
     private static let inset: CGFloat = 12
@@ -224,7 +225,7 @@ struct ChatPrinted: View {
         VStack(alignment: .leading, spacing: 9) {
             if !ran.isEmpty {
                 HStack(alignment: .top, spacing: 0) {
-                    Text(verbatim: ran).chatFont(size: ChatType.small, design: .monospaced).lineLimit(12)
+                    Text(AttributedString(ran).lit(lights)).chatFont(size: ChatType.small, design: .monospaced).lineLimit(12)
                         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     ChatCopyButton(name: "Copy Command", words: ran)
                         .padding(.vertical, -14).padding(.trailing, -14)

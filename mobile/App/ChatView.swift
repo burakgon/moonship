@@ -127,7 +127,11 @@ struct ChatView: View {
         .onChange(of: feed.goesOn) {
             guard $1 else { return }
             feed.goesOn = false
-            if inFront && !fleet.covered { composing = true }
+            guard inFront && !fleet.covered else { return }
+            if feed.finding == nil { return composing = true }
+            // The field comes back in the place of Find's bar first.
+            feed.endFind()
+            Task { composing = true }
         }
         // A card that comes while nothing is written opens whole: the
         // keyboard goes down. Words being written keep it up, the card folded.
@@ -165,7 +169,11 @@ struct ChatView: View {
                 NoticeLine(Text(verbatim: notice.text), undoID: "session-undo", undo: notice.undo)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if terminal.chatID == nil && feed.over && !feed.unsent.isEmpty {
+            if let finding = feed.finding {
+                // Nothing but what stops the chat, or asks, stands over it: a list is no matter now.
+                if layer != .work { plane }
+                ChatFindBar(finding: finding, terminal: terminal, feed: feed)
+            } else if terminal.chatID == nil && feed.over && !feed.unsent.isEmpty {
                 plane
                 ChatEndedUnsent(feed: feed) { host.endTalk(terminal.id) }
                     .modifier(FormBeside(host: host, terminal: terminal))
@@ -217,13 +225,17 @@ struct ChatView: View {
     /// and a question by its arrow.
     @ViewBuilder private var card: some View {
         let ask = asked ?? feed.lingering
-        let unfold = { composing = false }
+        let folded = composing || feed.finding != nil
+        let unfold = {
+            composing = false
+            feed.endFind()
+        }
         if let ask, ask["of"]?.string == "choose" {
-            ChatQuestionCard(item: ask, feed: feed, typing: typing, folded: composing, unfold: unfold).id(ask.id)
+            ChatQuestionCard(item: ask, feed: feed, typing: typing, folded: folded, unfold: unfold).id(ask.id)
         } else if let ask {
-            ChatApprovalCard(item: ask, feed: feed, typing: typing, folded: composing, unfold: unfold).id(ask.id)
+            ChatApprovalCard(item: ask, feed: feed, typing: typing, folded: folded, unfold: unfold).id(ask.id)
         } else {
-            ChatBlocked(host: host, terminal: terminal, feed: feed, folded: composing, unfold: unfold)
+            ChatBlocked(host: host, terminal: terminal, feed: feed, folded: folded, unfold: unfold)
         }
     }
 }
@@ -293,11 +305,16 @@ struct ChatRowView: View {
     let terminal: Terminal
     let feed: ChatFeed
     let row: ChatFeed.Row
+    /// It is of the turn at work.
+    var works = false
     @Environment(Fleet.self) private var fleet
     /// The width of a step's mark, as large as the type.
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 
-    var body: some View { content.padding(row.room).environment(\.chatRow, row.id) }
+    var body: some View {
+        content.modifier(ChatLanding(id: row.whole ?? "", feed: feed, rings: !row.isOwn))
+            .padding(row.room).environment(\.chatRow, row.id)
+    }
 
     @ViewBuilder private var content: some View {
         switch row {
@@ -305,8 +322,6 @@ struct ChatRowView: View {
             ChatGiven(item: item, feed: feed, open: feed.opened.contains("whole-" + item.id)) {
                 toggle("whole-" + item.id)
             }
-    /// It is of the turn at work.
-    var works = false
         case .user(let item):
             ChatBubble(
                 item: item, terminal: terminal, feed: feed, open: feed.opened.contains("whole-" + item.id),
@@ -449,7 +464,11 @@ struct ChatRowView: View {
     }
 
     /// A line of work: a step, or what a sub-agent thought and said in one.
-    @ViewBuilder private func step(_ item: ChatItem) -> some View {
+    private func step(_ item: ChatItem) -> some View {
+        line(item).modifier(ChatLanding(id: item.id, feed: feed, marked: item.byItself))
+    }
+
+    @ViewBuilder private func line(_ item: ChatItem) -> some View {
         switch item.kind {
         case "text":
             ChatMarkdownView(blocks: ChatMarkdown.blocks(item.text, open: item.open)).padding(.vertical, 6)
@@ -459,7 +478,6 @@ struct ChatRowView: View {
             ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal, feed: feed) {
                 toggle(item.id)
             }
-            .background { if item.byItself { ChatStepMark(step: item.id) } }
         }
     }
 
@@ -589,24 +607,6 @@ private struct ChatFold: View {
     }
 }
 
-extension ChatFeed.Row {
-    /// The room a row keeps over and under itself. Lines of work bring their
-    /// own height, one like the other; words and cards stand a little apart,
-    /// and a person's words begin a turn.
-    var room: EdgeInsets {
-        switch self {
-        // The line of what goes on is as high as what stands under an answer, which takes its place.
-        case .now, .foot: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
-        case .thought(let item) where item.open: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
-        case .turn, .rest, .thought, .plan, .steps, .agents, .ask, .between: EdgeInsets()
-        // Why the agent went on by itself, where a message of the person's would stand:
-        // close over the turn it is about.
-        case .note(let item) where item["of"]?.string == "why": EdgeInsets(top: 18, leading: 0, bottom: 0, trailing: 0)
-        case .user: EdgeInsets(top: 18, leading: 0, bottom: 8, trailing: 0)
-        case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
-        case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
-        case .new: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
-        }
 /// The same line of the steps of a turn at work: however quickly they end, its words change no
 /// quicker than they are read, and say the newest then.
 private struct ChatFoldCalm: View {
@@ -633,6 +633,24 @@ private struct ChatFoldCalm: View {
     }
 }
 
+extension ChatFeed.Row {
+    /// The room a row keeps over and under itself. Lines of work bring their
+    /// own height, one like the other; words and cards stand a little apart,
+    /// and a person's words begin a turn.
+    var room: EdgeInsets {
+        switch self {
+        // The line of what goes on is as high as what stands under an answer, which takes its place.
+        case .now, .foot: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
+        case .thought(let item) where item.open: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
+        case .turn, .rest, .thought, .plan, .steps, .agents, .ask, .between: EdgeInsets()
+        // Why the agent went on by itself, where a message of the person's would stand:
+        // close over the turn it is about.
+        case .note(let item) where item["of"]?.string == "why": EdgeInsets(top: 18, leading: 0, bottom: 0, trailing: 0)
+        case .user: EdgeInsets(top: 18, leading: 0, bottom: 8, trailing: 0)
+        case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
+        case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
+        case .new: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
+        }
     }
 }
 
@@ -839,6 +857,7 @@ struct ChatBubble: View {
         return ChatOwnWords(words: words, room: room, open: open) { toggle("whole-") }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(Plane.field, in: .rect(cornerRadius: 18))
+            .overlay { ChatRing(id: item.id, feed: feed, corner: 18) }
             .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
             .contextMenu {
                 ChatSaidOver(said: ChatTime.said(feed.said(item), ahead: feed.hello?.ahead ?? 0)) {
@@ -1087,11 +1106,13 @@ enum ChatTime {
     }
 }
 
-/// Under a step that the list of what goes on leads to: by this the chat finds its
-/// place in a row of several.
+/// Under a step that the list of what goes on leads to, or an item that was looked for: by this
+/// the chat finds its place in a row of several.
 struct ChatStepMark: UIViewRepresentable {
     final class Mark: UIView { var step = "" }
     let step: String
+    /// Under the first words that light up in it.
+    static let words = "words"
 
     func makeUIView(context: Context) -> Mark {
         let mark = Mark()
@@ -1100,11 +1121,11 @@ struct ChatStepMark: UIViewRepresentable {
     }
     func updateUIView(_ mark: Mark, context: Context) { mark.step = step }
 
-    /// How far under a row's top one of its steps begins; none where it has no such step.
-    static func place(of step: String, in row: UIView) -> CGFloat? {
-        if let mark = row as? Mark { return mark.step == step ? 0 : nil }
+    /// Where in a row one of its steps is; none where it has no such step.
+    static func place(of step: String, in row: UIView) -> CGRect? {
+        if let mark = row as? Mark { return mark.step == step ? mark.bounds : nil }
         for view in row.subviews {
-            if let at = place(of: step, in: view) { return at + view.convert(CGPoint.zero, to: row).y }
+            if let at = place(of: step, in: view) { return view.convert(at, to: row) }
         }
         return nil
     }
@@ -1121,6 +1142,7 @@ struct ChatStep: View {
     let feed: ChatFeed
     let toggle: () -> Void
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.chatLights) private var lights
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 
     private var icon: String {
@@ -1205,7 +1227,7 @@ struct ChatStep: View {
     private var acted: some View {
         let verb = item["verb"]?.string
         let words = item.worded
-        return Text(verbatim: what)
+        return Text(AttributedString(what).lit(lights))
             .chatFont(size: words ? ChatType.line : ChatType.small, design: words ? .default : .monospaced)
             .foregroundStyle(Ink.secondary).truncationMode(verb == "read" || verb == "edit" ? .head : .tail)
     }
@@ -1269,7 +1291,7 @@ struct ChatStep: View {
     }
 
     private var title: some View {
-        Text(verbatim: item.about ?? ChatWords.local(item["title"]?.string ?? ""))
+        Text(AttributedString(item.about ?? ChatWords.local(item["title"]?.string ?? "")).lit(lights))
             .chatFont(size: ChatType.line, weight: running ? .semibold : .medium)
             .multilineTextAlignment(.leading)
     }
@@ -1444,6 +1466,7 @@ private struct ChatPlanned: View {
 struct ChatNote: View {
     let item: ChatItem
     let feed: ChatFeed
+    @Environment(\.chatLights) private var lights
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 
     /// The note at the conversation's end that its agent was put to sleep,
@@ -1484,7 +1507,7 @@ struct ChatNote: View {
                     StatusGlyph(state: sign, size: mark).accessibilityHidden(true)
                         .alignmentGuide(.firstTextBaseline) { [mark] in $0[VerticalAlignment.center] + mark * 0.32 }
                 }
-                Text(verbatim: words).chatFont(size: ChatType.line)
+                Text(AttributedString(words).lit(lights)).chatFont(size: ChatType.line)
                     .foregroundStyle(
                         // A plain one is quiet, as the window has it.
                         item["tone"]?.string == "bad"

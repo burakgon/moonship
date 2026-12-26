@@ -74,9 +74,7 @@ extension Fleet {
         }
         bind("New Tab", "t") { self.newTerminal(on: host) }
         bind("Close Tab", "w") { self.closeTab(host, id: terminal.id) }
-        bind("Find", "f") {
-            if terminal.isFinding { terminal.endFind(staying: true) } else { terminal.isFinding = true }
-        }
+        bind("Find", "f") { terminal.turnFind() }
         bind("Changes", "g", [.command, .alternate]) {
             self.open(.changes, of: terminal.id, on: host)
         }
@@ -230,7 +228,7 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
     private func keysInUse(_ fleet: Fleet) -> Bool {
         if fleet.newWorkInSight { return fleet.startDraft.typing }
         guard let active = fleet.currentTerminal else { return false }
-        return fleet.current?.activeDocument != nil || active.showingChat || active.isFinding
+        return fleet.current?.activeDocument != nil || active.showingChat || active.isFinding || active.findsInChat
             || active.chatKeyboard != nil || (active.keyboard && active.keepsControls)
     }
 

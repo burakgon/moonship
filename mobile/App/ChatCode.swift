@@ -13,6 +13,7 @@ struct ChatCode: View {
     var drawing: ChatDrawing?
     var path = [Int]()
     @Environment(\.codeFiles) private var files
+    @Environment(\.chatLights) private var lights
     @Environment(\.openURL) private var open
     @ScaledMetric(relativeTo: .body) private var size = ChatType.code
 
@@ -62,12 +63,13 @@ struct ChatCode: View {
                 }
                 .padding(.vertical, -14).layoutPriority(1)
             }
-            Text(CodeInk.words(text, lang: Self.kind(lang, file: file)))
+            Text(CodeInk.words(text, lang: Self.kind(lang, file: file)).lit(lights))
                 .chatFont(size: ChatType.code, design: .monospaced).lineSpacing(4)
                 .textRenderer(GoesOnFurther(by: further))
                 .modifier(ChatMarkable(path: path, words: text, further: further))
                 .fixedSize(horizontal: false, vertical: true)
                 .modifier(SaidBy(name: lang.isEmpty && file.isEmpty ? said : nil, words: text))
+                .background { if text.has(lights) { ChatStepMark(step: ChatStepMark.words) } }
                 .padding(.trailing, further)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let why = drawing?.why { ChatNotDrawn(why: why) }

@@ -376,7 +376,7 @@ struct SessionMenu: View, Equatable {
         Section {
             Button("Find", systemImage: "magnifyingglass") {
                 fleet.select(host, terminal.id)
-                terminal.isFinding = true
+                terminal.startFind()
             }
             if terminal.showsChatView {
                 let feed = terminal.chatFeed()
@@ -776,35 +776,60 @@ struct PaneEdge: Shape {
     }
 }
 
-/// Find in the terminal, at its foot where the keys were: the words and
-/// which match of how many, Previous and Next, and Done. The matches light
-/// up in the terminal; a chat shows its terminal while it is searched.
+/// Find in the terminal, at its foot where the keys were. The matches light
+/// up in the terminal; a chat whose program finds nothing itself shows its
+/// terminal while it is searched.
 struct FindBar: View {
     @Bindable var terminal: Terminal
+
+    var body: some View {
+        FindRow(
+            terminal: terminal, prompt: "Find", words: $terminal.query,
+            count: terminal.match.map { "\($0.index)/\($0.total)" } ?? "0/0", find: { terminal.find(backwards: $0) },
+            done: { terminal.endFind(staying: true) }
+        )
+        .onChange(of: terminal.query) { _, _ in terminal.find(fresh: true) }
+    }
+}
+
+/// The words that are looked for and which match of how many, Previous and
+/// Next, and Done.
+struct FindRow: View {
+    let terminal: Terminal
+    let prompt: LocalizedStringKey
+    @Binding var words: String
+    /// Nothing while it is not known.
+    let count: String?
+    /// The one before it, or after it.
+    let find: (_ backwards: Bool) -> Void
+    let done: () -> Void
     @FocusState private var focused: Bool
+
     var body: some View {
         HStack(spacing: Measure.gap) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Find", text: $terminal.query)
-                    .literalInput().focused($focused).onSubmit { terminal.find() }
+                TextField(prompt, text: $words)
+                    .literalInput().focused($focused).onSubmit { find(true) }
                     .accessibilityIdentifier("find-field")
-                if !terminal.query.isEmpty {
-                    Text(verbatim: terminal.match.map { "\($0.index)/\($0.total)" } ?? "0/0")
+                if !words.isEmpty, let count {
+                    Text(verbatim: count)
                         .monospacedDigit().font(.subheadline).foregroundStyle(Ink.secondary)
+                        .accessibilityLabel(count == "0/0" ? Text("No matches") : Text(verbatim: count))
+                        .accessibilityIdentifier("find-count")
                 }
             }
             .padding(.horizontal, Measure.inset).frame(height: Measure.target)
             .glassEffect(.regular, in: .capsule)
             HStack(spacing: 0) {
                 Button {
-                    terminal.find()
+                    find(true)
                 } label: {
                     Image(systemName: "chevron.up").frame(width: 40, height: Measure.target).contentShape(.rect)
                 }
                 .accessibilityLabel("Previous")
                 Button {
-                    terminal.find(backwards: false)
+                    find(false)
                 } label: {
                     Image(systemName: "chevron.down").frame(width: 40, height: Measure.target).contentShape(.rect)
                 }
@@ -812,12 +837,11 @@ struct FindBar: View {
             }
             .buttonStyle(.plain).font(.body.weight(.medium)).padding(.horizontal, 4)
             .glassEffect(.regular.interactive(), in: .capsule)
-            GlassCircle("Done", systemImage: "xmark") { terminal.endFind(staying: true) }
+            GlassCircle("Done", systemImage: "xmark", action: done)
                 .accessibilityIdentifier("find-done")
         }
         // One row of glass of one height, as the keys' own.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .onChange(of: terminal.query) { _, _ in terminal.find(fresh: true) }
         .onAppear { focused = true }
         // The Keyboard key of a Duo's cover: Find's field takes the keyboard.
         .onReceive(NotificationCenter.default.publisher(for: .raiseChatField)) { note in

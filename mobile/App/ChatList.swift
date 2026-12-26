@@ -1069,32 +1069,51 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     // MARK: Scrolling
 
     /// A turn that was opened from elsewhere comes into sight, its first row
-    /// at the top, and is read from there; so does a step.
+    /// at the top, and is read from there; so does a step. What was looked for stands in the
+    /// middle.
     private func seek() {
         guard let sought = feed.sought else { return }
         feed.sought = nil
-        let own = shown.first { store.rows[$0]?.turn == sought } ?? shown.first { store.rows[$0]?.shows(sought) == true }
-        let live = store.live.contains { $0.shows(sought) }
-        guard let row = own ?? (live ? shown.first { $0.hasPrefix(ChatRowStore.running) } : nil),
-            let y = layout.minY(of: row)
-        else { return }
-        func goes(to y: CGFloat) {
-            let place = min(y - collection.adjustedContentInset.top, end)
+        let own = shown.first { store.rows[$0]?.turn == sought.id } ?? shown.first { store.rows[$0]?.has(sought.id) == true }
+        let live = store.live.contains { $0.has(sought.id) }
+        guard let row = own ?? (live ? shown.first { $0.hasPrefix(ChatRowStore.running) } : nil) else { return }
+        let inset = collection.adjustedContentInset
+        let room = collection.bounds.height - inset.top - inset.bottom
+        /// `minY`, `height`: of what is gone to, in its row.
+        func goes(to minY: CGFloat, _ height: CGFloat) {
+            guard let top = layout.minY(of: row) else { return }
+            let over = sought.middle ? max(0, (room - height) / 2) : 0
+            let place = max(-inset.top, min(top + minY - over - inset.top, end))
             feed.stand.stands(end - place)
             byItself {
                 collection.contentOffset.y = place
                 collection.layoutIfNeeded()
             }
         }
-        goes(to: y)
-        // The step itself, among the others of its row.
-        if let item = shown.firstIndex(of: row), let cell = collection.cellForItem(at: IndexPath(item: item, section: 0)),
-            let at = ChatStepMark.place(of: sought, in: cell), let y = layout.minY(of: row)
-        {
-            goes(to: y + at)
+        /// To the step itself, among the others of its row, and in long words to those looked for.
+        func closer() {
+            guard let item = shown.firstIndex(of: row),
+                let cell = collection.cellForItem(at: IndexPath(item: item, section: 0)),
+                let place = (sought.middle ? ChatStepMark.place(of: ChatStepMark.words, in: cell) : nil)
+                    ?? ChatStepMark.place(of: sought.id, in: cell)
+            else { return }
+            goes(to: place.minY, place.height)
         }
+        goes(to: 0, (layout.maxY(of: row) ?? 0) - (layout.minY(of: row) ?? 0))
+        closer()
         keepPlace()
         report()
+        feed.lands(sought.id)
+        guard sought.middle else { return }
+        // A row that was in sight says a moment later where in it what was found is.
+        let at = collection.contentOffset.y
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let self, !stopped, feed.sought == nil, collection.contentOffset.y == at else { return }
+            closer()
+            keepPlace()
+            report()
+        }
     }
 
     private var end: CGFloat { collection.end }

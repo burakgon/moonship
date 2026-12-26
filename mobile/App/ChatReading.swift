@@ -187,12 +187,31 @@ extension ChatFeed {
     /// comes first.
     func show(_ step: ChatItem) {
         stays()
-        guard !far(step.id) else { return reach(step.id) }
-        opened.insert(step.id)
-        let rows = Self.rows(
-            items, state: state, opened: opened, shows: shows, over: over, left: left, rests: rests)
-        if !rows.contains(where: { $0.shows(step.id) }), let turn = step.turn { open(turn) { $0.id == step.id } }
-        sought = step.id
+        guard !far(step.id) else { return reach(step.id) { [weak self] in self?.show($0) } }
+        opens(step, in: step.turn)
+        sought = .init(id: step.id)
+    }
+
+    /// An item is in sight in the chat: it is open `itself`, and so is what it is in and what
+    /// folds that. False where nothing in the chat shows it.
+    @discardableResult func opens(_ item: ChatItem, in turn: String?, itself: Bool = true) -> Bool {
+        // The steps of sub-agents it was done in, the innermost first: the last is one of the turn.
+        var within = [String]()
+        var outer = item["in"]?.string
+        while let id = outer, !within.contains(id) {
+            within.append(id)
+            outer = items.first { $0.id == id }?["in"]?.string
+        }
+        opened.formUnion(within + (itself ? [item.id] : []))
+        var isShown: Bool {
+            Self.rows(items, state: state, opened: opened, shows: shows, over: over, left: left, rests: rests)
+                .contains { $0.has(item.id) }
+        }
+        if isShown { return true }
+        guard let turn else { return false }
+        let own = within.last ?? item.id
+        open(turn) { $0.id == own }
+        return isShown
     }
 
     /// The agent tells what fills the conversation's room.
@@ -434,6 +453,10 @@ struct ChatAboutPage: View {
                     if can.contains("agents") {
                         NavigationLink(value: WorkRoute(.agents, terminal, on: host)) { Text("Sub-agents") }
                             .accessibilityIdentifier("chat-about-agents")
+                    }
+                    if feed.hello?.find == true {
+                        NavigationLink("Your Messages") { ChatMessagesPage(feed: feed) }
+                            .accessibilityIdentifier("chat-about-messages")
                     }
                     if feed.tellsServers {
                         NavigationLink {
