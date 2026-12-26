@@ -8,6 +8,8 @@ mod manifest;
 mod run;
 mod store;
 
+pub use run::program_of;
+
 use crate::json::quoted;
 use data::Place;
 use install::{Offer, Plugins};

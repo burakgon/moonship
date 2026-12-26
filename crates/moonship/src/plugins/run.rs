@@ -100,42 +100,125 @@ pub struct Opened {
     pub warning: Option<String>,
 }
 
-/// Opens a Terminal, as a Tab, in this folder that runs command `command`
-/// of Plugin `id`: its skill with `agent`, or the one chosen, or its script.
-pub fn open(plugins: &Plugins, id: &str, command: &str, agent: Option<&str>, input: &[&str]) -> Result<Opened, String> {
+/// What begins every word of a Plugin's command.
+pub const WORD: &str = "plugin:";
+
+/// What the word of a command comes to.
+#[derive(Debug, PartialEq)]
+pub enum Resolved {
+    /// The skill told to `agent`, a program or a profile, in `text`.
+    Skill { agent: String, text: String },
+    /// Moonship running the script, which checks the Plugin again.
+    Script(Vec<String>),
+}
+
+/// The word of command `command` of Plugin `id`, the agent it is to run
+/// with where one is named, and its input.
+pub fn word(id: &str, command: &str, agent: Option<&str>, input: &[&str]) -> Vec<String> {
+    let mut argv = vec![format!("{WORD}{id}:{command}")];
+    if let Some(agent) = agent {
+        argv.extend(["--agent".to_owned(), agent.to_owned()]);
+    }
+    if !input.is_empty() {
+        argv.push("--".into());
+        argv.extend(input.iter().map(|word| word.to_string()));
+    }
+    argv
+}
+
+/// What `argv` comes to where it is the word of a Plugin's command, with
+/// `there` the agents and profiles here and `exe` this Moonship; none for
+/// any other.
+pub fn resolve(plugins: &Plugins, there: &[&str], exe: &str, argv: &[String]) -> Option<Result<Resolved, String>> {
+    let (first, rest) = argv.split_first()?;
+    let named = first.strip_prefix(WORD)?;
+    Some(resolved(plugins, there, exe, first, named, rest))
+}
+
+fn resolved(plugins: &Plugins, there: &[&str], exe: &str, first: &str, named: &str, rest: &[String]) -> Result<Resolved, String> {
+    let (id, command) = named.split_once(':').ok_or_else(|| format!("{first} names no command."))?;
+    let (flags, input) = match rest.iter().position(|word| word == "--") {
+        Some(at) => (&rest[..at], &rest[at + 1..]),
+        None => (rest, &[][..]),
+    };
+    let agent = match flags {
+        [] => None,
+        [flag, agent] if flag == "--agent" => Some(agent.as_str()),
+        _ => return Err(format!("{first} takes --agent and, after --, input.")),
+    };
+    let input: Vec<&str> = input.iter().map(String::as_str).collect();
     allowed(plugins, id)?;
     let manifest = plugins.manifest(id)?;
     let named = found(manifest.command(command), id, command)?;
-    needs(named, input)?;
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?.display().to_string();
-    let (argv, env, chosen, warning) = match &named.run {
+    needs(named, &input)?;
+    match &named.run {
         Run::Script { .. } => {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
-            let mut argv = vec![exe, "plugin".into(), "exec".into(), id.into(), command.into(), "--".into()];
+            let mut argv: Vec<String> = [exe, "plugin", "exec", id, command, "--"].into_iter().map(str::to_owned).collect();
             argv.extend(input.iter().map(|word| word.to_string()));
-            (argv, environment(), None, None)
+            Ok(Resolved::Script(argv))
         }
         Run::Skill { skill, words } => {
-            let there = there();
-            let there: Vec<&str> = there.iter().map(String::as_str).collect();
-            let agent = choose(&manifest.agents, agent, plugins.last(id, command).as_deref(), &there)?;
-            let warning = (!plugins.skill_linked(&manifest, skill, &agent)).then(|| format!("The skill {skill} is not where {agent} reads skills; it may not find it."));
-            let text = told(&agent, skill, words, input);
+            let agent = choose(&manifest.agents, agent, plugins.last(id, command).as_deref(), there)?;
+            let text = told(&agent, skill, words, &input);
+            Ok(Resolved::Skill { agent, text })
+        }
+    }
+}
+
+/// The program the Core opens a Terminal with for the word in `argv`: as
+/// [`resolve`] says, with the agents of this computer; none for any other
+/// word. The agent chosen is the one offered next.
+pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, String>> {
+    if !argv.first()?.starts_with(WORD) {
+        return None;
+    }
+    let plugins = match Plugins::here() {
+        Ok(plugins) => plugins,
+        Err(why) => return Some(Err(why)),
+    };
+    let there = there();
+    let there: Vec<&str> = there.iter().map(String::as_str).collect();
+    let (id, command) = argv[0].strip_prefix(WORD)?.split_once(':').unwrap_or_default();
+    Some(resolve(&plugins, &there, exe, argv)?.and_then(|resolved| match resolved {
+        Resolved::Script(argv) => Ok(argv),
+        Resolved::Skill { agent, text } => {
             let word = if agent.contains('@') { format!("agent:{agent}") } else { agent.clone() };
-            let (argv, env) = crate::review::workspaces::program(&word, Some(&text), &crate::models::Choice::default()).map_err(|_| format!("{agent} cannot be started here."))?;
-            (argv, env, Some(agent), warning)
+            let (program, _) = crate::review::workspaces::program(&word, Some(&text), &crate::models::Choice::default()).map_err(|_| format!("{agent} cannot be started here."))?;
+            plugins.chose(id, command, &agent)?;
+            Ok(program)
+        }
+    }))
+}
+
+/// Opens a Terminal, as a Tab, in this folder that runs command `command`
+/// of Plugin `id`, by its word: its skill with `agent`, or the one last
+/// chosen, or its script.
+pub fn open(plugins: &Plugins, id: &str, command: &str, agent: Option<&str>, input: &[&str]) -> Result<Opened, String> {
+    let argv = word(id, command, agent, input);
+    let there = there();
+    let there: Vec<&str> = there.iter().map(String::as_str).collect();
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
+    let resolved = resolve(plugins, &there, &exe, &argv).expect("a word of a plugin")?;
+    let (agent, warning) = match &resolved {
+        Resolved::Script(_) => (None, None),
+        Resolved::Skill { agent, .. } => {
+            let manifest = plugins.manifest(id)?;
+            let skill = manifest.command(command).and_then(|command| match &command.run {
+                Run::Skill { skill, .. } => Some(skill.clone()),
+                Run::Script { .. } => None,
+            });
+            let warning = skill.filter(|skill| !plugins.skill_linked(&manifest, skill, agent)).map(|skill| format!("The skill {skill} is not where {agent} reads skills; it may not find it."));
+            (Some(agent.clone()), warning)
         }
     };
-    let terminal = match crate::cli::ask(&Request::Open { argv, cwd, env }) {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?.display().to_string();
+    let terminal = match crate::cli::ask(&Request::Open { argv, cwd, env: environment() }) {
         Ok(Reply::Opened { id }) => id,
         Ok(Reply::Failed { reason }) => return Err(reason),
         Ok(other) => return Err(format!("unexpected reply: {other:?}")),
         Err(e) => return Err(e.to_string()),
     };
-    if let Some(agent) = &chosen {
-        plugins.chose(id, command, agent)?;
-    }
-    Ok(Opened { terminal, agent: chosen, warning })
+    Ok(Opened { terminal, agent, warning })
 }
 
 fn environment() -> Vec<String> {
@@ -169,6 +252,68 @@ mod tests {
         assert_eq!(choose(&["codex".into()], Some("claude"), None, &there).unwrap_err(), "This plugin is for codex, not claude.");
         // One chosen before and gone since is passed over.
         assert_eq!(choose(&[], None, Some("pi"), &there).unwrap(), "claude");
+    }
+
+    fn sweeper(lab: &Lab) -> Plugins {
+        let plugins = Plugins { folder: lab.at("state/plugins"), data: lab.at("state/plugin-data"), homes: Homes { claude: vec![lab.at(".claude")], shared: lab.at(".agents/skills") } };
+        lab.write("source/moonship-plugin.json", r#"{"api": 1, "moonship": ">=0.48", "id": "sweeper", "name": "Sweeper", "version": "1",
+            "skills": ["sweeper"], "commands": [
+                {"id": "sweep", "name": "Sweep", "skill": "sweeper", "words": "sweep"},
+                {"id": "check", "name": "Check", "skill": "sweeper", "input": "What"},
+                {"id": "detect", "name": "Detect", "script": "sweeper/detect.sh"}]}"#);
+        lab.write("source/sweeper/SKILL.md", "---\nname: sweeper\n---\n");
+        lab.write("source/sweeper/detect.sh", "echo found");
+        plugins.add(&lab.at("source"), "/x", "", |_| true).unwrap();
+        plugins
+    }
+
+    fn words(argv: &[&str]) -> Vec<String> {
+        argv.iter().map(|word| word.to_string()).collect()
+    }
+
+    #[test]
+    fn a_word_of_no_plugin_is_left_to_others() {
+        let lab = Lab::new("word-other");
+        let plugins = sweeper(&lab);
+        assert!(resolve(&plugins, &["claude"], "/moonship", &words(&["action:test"])).is_none());
+        assert!(resolve(&plugins, &["claude"], "/moonship", &words(&["claude", "--", "plugin:sweeper:sweep"])).is_none());
+    }
+
+    #[test]
+    fn a_skill_command_is_the_chosen_agent_told_its_skill() {
+        let lab = Lab::new("word-skill");
+        let plugins = sweeper(&lab);
+        let there = ["claude", "codex", "claude@work"];
+        let resolved = resolve(&plugins, &there, "/moonship", &words(&["plugin:sweeper:sweep"])).unwrap().unwrap();
+        assert_eq!(resolved, Resolved::Skill { agent: "claude".into(), text: "/sweeper sweep".into() });
+        let resolved = resolve(&plugins, &there, "/moonship", &words(&["plugin:sweeper:check", "--agent", "claude@work", "--", "nginx", "age"])).unwrap().unwrap();
+        assert_eq!(resolved, Resolved::Skill { agent: "claude@work".into(), text: "/sweeper nginx age".into() });
+        // The one chosen last, once its Terminal is there.
+        plugins.chose("sweeper", "sweep", "codex").unwrap();
+        let resolved = resolve(&plugins, &there, "/moonship", &words(&["plugin:sweeper:sweep"])).unwrap().unwrap();
+        assert_eq!(resolved, Resolved::Skill { agent: "codex".into(), text: "$sweeper sweep".into() });
+    }
+
+    #[test]
+    fn a_script_command_is_moonship_running_it_where_it_is_checked_again() {
+        let lab = Lab::new("word-script");
+        let plugins = sweeper(&lab);
+        let resolved = resolve(&plugins, &["claude"], "/moonship", &words(&["plugin:sweeper:detect"])).unwrap().unwrap();
+        assert_eq!(resolved, Resolved::Script(words(&["/moonship", "plugin", "exec", "sweeper", "detect", "--"])));
+    }
+
+    #[test]
+    fn a_word_is_refused_for_a_plugin_off_changed_or_asked_wrongly() {
+        let lab = Lab::new("word-refused");
+        let plugins = sweeper(&lab);
+        let refused = |argv: &[&str]| resolve(&plugins, &["claude"], "/moonship", &words(argv)).unwrap().unwrap_err();
+        assert_eq!(refused(&["plugin:sweeper:check"]), "Check needs: What.");
+        assert_eq!(refused(&["plugin:sweeper:sweep", "--", "more"]), "Sweep takes no input.");
+        assert_eq!(refused(&["plugin:sweeper:gone"]), "sweeper has no command gone.");
+        assert_eq!(refused(&["plugin:sweeper"]), "plugin:sweeper names no command.");
+        assert_eq!(refused(&["plugin:sweeper:sweep", "--model", "x"]), "plugin:sweeper:sweep takes --agent and, after --, input.");
+        lab.write("state/plugins/sweeper/sweeper/detect.sh", "echo changed");
+        assert_eq!(refused(&["plugin:sweeper:detect"]), "sweeper is no longer as it was allowed: a file of it changed. Run moonship plugin update sweeper.");
     }
 
     #[test]
