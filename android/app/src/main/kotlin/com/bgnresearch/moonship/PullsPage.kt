@@ -51,7 +51,10 @@ internal fun PullsScreen(fleet: Fleet, page: PullsPage) {
         Top(t(R.string.more_pulls), null, { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } })
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp)) {
             when {
-                hosts.isEmpty() -> item("older") { Quiet(t(R.string.pulls_older)) }
+                hosts.isEmpty() -> item("older") {
+                    val old = fleet.saved.firstOrNull { it.interactive && it.profile.isBridge }
+                    if (old == null) Quiet(t(R.string.pulls_older)) else UpdateSentence(t(R.string.pulls_older), Modifier.padding(horizontal = 8.dp, vertical = 16.dp)) { fleet.openUpdates(old) }
+                }
                 rows.isEmpty() -> item("none") { Quiet(t(R.string.pulls_none)) }
             }
             for (one in rows) item(one.host.id + "/" + one.of) { PullRow(fleet, one, hosts.size > 1) }

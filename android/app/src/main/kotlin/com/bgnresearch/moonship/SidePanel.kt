@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ProjectDocuments
 import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.RemoteFile
+import com.bgnresearch.moonship.kit.Type
 import kotlinx.coroutines.launch
 
 /** The panel of a wide screen: Changes | Files of the workspace in front,
@@ -67,7 +68,8 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
                 "files" -> {
                     val folder = session.workspaceFolder
                     if (folder.startsWith('/') && host.canUseFiles) PanelFiles(fleet, session, host.projects.inspector(row?.folder ?: folder))
-                    else CopyText(t(R.string.file_sftp_missing), Modifier.padding(14.dp))
+                    else if (host.canUseFiles || !host.profile.isBridge) CopyText(t(R.string.file_sftp_missing), Modifier.padding(14.dp))
+                    else UpdateSentence(t(R.string.file_sftp_missing), Modifier.padding(start = 14.dp, top = 14.dp), style = Type.second) { fleet.openUpdates(host) }
                 }
                 "pull" -> if (ws != null) {
                     val page = remember(of, number) { fleet.take(PullPage(host, ws, number, of)) }

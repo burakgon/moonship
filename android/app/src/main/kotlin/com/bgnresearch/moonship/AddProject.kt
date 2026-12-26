@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Directory
 import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.kit.Type
 
 internal class AddProject(val host: Computer) : TaskPanel() {
     private val origin = host.bridge
@@ -47,7 +48,7 @@ internal fun AddProjectScreen(fleet: Fleet, page: AddProject) {
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
                 projects.legacy -> {
-                    item { CopyText(t(R.string.project_old)) }
+                    item { UpdateSentence(t(R.string.project_old), style = Type.second) { fleet.openUpdates(host) } }
                     return@LazyColumn
                 }
                 !page.current -> {

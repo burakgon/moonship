@@ -136,6 +136,7 @@ internal fun LiveScreens(fleet: Fleet, page: LivePage) {
                 catalog.state == SharingState.Off -> item {
                     // An older Mac has the switch where nobody can be sent to.
                     Status(G.EyeOff, R.string.live_off, if (host.neighbours.older) t(R.string.live_off_older, visibleText(host.profile.name)) else t(R.string.live_off_body))
+                    if (host.neighbours.older) Action(t(R.string.updates_way), Modifier.testTag(UPDATE_TAG), G.Download) { fleet.openUpdates(host) }
                 }
                 catalog.state == SharingState.Permission -> item {
                     Status(G.ShieldOff, R.string.live_permission, t(R.string.live_permission_body))

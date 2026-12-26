@@ -281,11 +281,13 @@ internal class StartNow(
             else say(R.string.new_work_computer_gone, arrayOf(visibleText(source.project)))
         if (draft.files.isNotEmpty()) {
             if (agent.isEmpty()) return say(R.string.new_work_files_agent, emptyArray())
-            if (!tasks) return say(R.string.new_work_files_older, arrayOf(there.name))
+            if (older) return say(R.string.new_work_files_older, arrayOf(there.name))
         }
         if (draft.long && asks && !chat) return say(if (canChat) R.string.new_work_long_chat else R.string.new_work_long, emptyArray())
         return null
     }
+    /** Its files are what it cannot take there, for want of a newer Moonship. */
+    private val older get() = !gone && draft.files.isNotEmpty() && agent.isNotEmpty() && !tasks
     private val holds get() = gone || draft.files.isNotEmpty() && (agent.isEmpty() || !tasks) || draft.long && asks && !chat
 
     /** It can be sent. A chat begins with words; a Terminal needs none. */
@@ -344,7 +346,7 @@ internal class StartNow(
         away -> StartClaim.Net
         sent -> StartClaim.Sent
         !known -> unread?.let(StartClaim::Unread) ?: StartClaim.Waits.takeIf { slow }
-        else -> draft.problem?.let(StartClaim::Failed) ?: (stays(say) ?: missed(say) ?: out(say))?.let(StartClaim::Stays) ?: spent(say, clock)?.let(StartClaim::Spent)
+        else -> draft.problem?.let(StartClaim::Failed) ?: (stays(say) ?: missed(say) ?: out(say))?.let { StartClaim.Stays(it, older) } ?: spent(say, clock)?.let(StartClaim::Spent)
             ?: StartClaim.Withheld.takeIf { withheld }
     }
 
@@ -383,8 +385,8 @@ internal sealed interface StartClaim {
     data class Unread(val why: String) : StartClaim
     /** The last try did not start. */
     data class Failed(val why: String) : StartClaim
-    /** Something is for the person to do before it can go, or to know of. */
-    data class Stays(val why: String) : StartClaim
+    /** Something is for the person to do before it can go, or to know of. [update]: that is to bring the computer's Moonship up to date. */
+    data class Stays(val why: String, val update: Boolean = false) : StartClaim
     /** The agent's plan is used up. */
     data class Spent(val why: String) : StartClaim
     /** The agent's commands go without the project's variables. */

@@ -113,7 +113,7 @@ internal fun TaskScreen(fleet: Fleet, page: TaskPage) {
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().testTag("task-page")) {
         PageHead(if (task != null) visibleText(task.text("name", 200)) else t(R.string.tab_tasks),
-            subtitle = if (away) t(if (host.connecting) R.string.home_connecting else R.string.not_connected) else null, back = { fleet.back() }) {
+            subtitle = if (away) t(host.awayWord) else null, back = { fleet.back() }) {
             if (task != null) TaskMenu(fleet, page, task, ways.asks, away) { deleting = true }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -174,7 +174,7 @@ private fun NoTask(host: Computer, place: PlaceState, ways: TaskWays) {
     val told = place == PlaceState.Full || place == PlaceState.Empty
     PlaceState(if (told || place == PlaceState.Offline) PlaceState.Empty else place, name, tag = "task-place", retry = { book.tryAgain() },
         failed = book.refused?.let(ways.sentences) ?: t(R.string.inbox_no_answer, name),
-        old = PlaceWords(t(R.string.tasks_empty), t(R.string.task_update), icon = G.Clock3),
+        old = PlaceWords(t(R.string.tasks_empty), t(R.string.task_update), t(R.string.updates_way), G.Clock3) { ways.update(host) },
         empty = when {
             place == PlaceState.Offline -> awayWords(host, ways.back)
             book.unreadable -> PlaceWords(t(R.string.tasks_unread), book.warning?.let(ways.sentences), icon = G.Clock3)

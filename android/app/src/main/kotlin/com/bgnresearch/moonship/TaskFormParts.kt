@@ -119,7 +119,8 @@ private fun First(fleet: Fleet, form: TaskForm) {
     }
     if (trouble != null) Refused(trouble, form.missing)
     if (away) Box(Modifier.inPage().padding(top = 4.dp)) { ComputerNet(host, away = true, "task-form", back) {} }
-    else if (host.schedule.older) FirstNote(t(R.string.task_update), ink.warning, "task-form-old")
+    else if (host.schedule.older) UpdateSentence(t(R.string.task_update), Modifier.inPage().padding(start = Measure.margin + Measure.inset, top = 8.dp).testTag("task-form-old"),
+        ink.warning, Type.second) { fleet.openUpdates(host) }
     if (form.back) FirstNote(t(R.string.task_form_back), ink.muted, "task-form-back-note")
 }
 

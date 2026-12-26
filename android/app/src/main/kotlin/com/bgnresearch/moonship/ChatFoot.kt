@@ -179,7 +179,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
             Over.Step -> if (changing != null) StepLine(t(changing), line.yields(), "chat-changing") else WorkLine(room, saying.working, going, line.yields(), opens)
             Over.Nothing -> Unit
         }
-        FootNotes(room, margins)
+        FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
         // What is written stays in sight also where the conversation takes no words any more.
         if (room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens) { focused = it }
         else StopRow(state, session, room, saying, over)
@@ -373,13 +373,13 @@ private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, mo
 
 /** What the field has to say: where its words came from, that a message waits for an answer, and why something was not done. */
 @Composable
-private fun FootNotes(room: ChatRoom, modifier: Modifier) {
+private fun FootNotes(room: ChatRoom, modifier: Modifier, update: () -> Unit) {
     val writing = room.writing
     writing.note?.let { FootNote(t(it.words, *listOfNotNull(it.who?.let(::visibleText)).toTypedArray()), ink.warning, "chat-field-note", modifier) { writing.note = null } }
     writing.problem?.let { why ->
         FootNote(saidSentences(why), ink.danger, "chat-problem", modifier) { writing.problem = null }
         // Its word stands where theirs begin.
-        room.offer?.let { offer -> WordButton(t(offer.title), "chat-offer", modifier.padding(start = 4.dp)) { room.take(offer) } }
+        room.offer?.let { offer -> WordButton(t(offer.title), "chat-offer", modifier.padding(start = 4.dp)) { room.take(offer, update) } }
     }
 }
 

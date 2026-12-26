@@ -258,7 +258,7 @@ private fun StartRoom(page: NewWork, now: StartNow, host: Computer?, modifier: M
                 val talks = remember(rows, listing, source.root) { if (rows == null || listing == null) emptyList() else resting(rows, listing, source) }
                 if (open.isNotEmpty() || talks.isNotEmpty()) StartRows(page, host, open, talks, rest)
                 // While the conversations are on their way nothing stands in their place, to go again as they come.
-                else if (now.known && book?.awaited != true) StartBeginning(now)
+                else if (now.known && book?.awaited != true) StartBeginning(now) { page.fleet.openUpdates(host) }
             }
         }
     }
@@ -324,14 +324,16 @@ private fun StartSaid(order: StartOrder, modifier: Modifier) = BoxWithConstraint
 
 /** Before the first conversation of a project: who will answer, in the middle of the room, as a chat nothing was said in shows it; as much of it as fits. */
 @Composable
-private fun StartBeginning(now: StartNow) = Layout(listOf({ AgentTile(now.program, 52.dp) }, {
+private fun StartBeginning(now: StartNow, update: () -> Unit) = Layout(listOf({ AgentTile(now.program, 52.dp) }, {
     val name = now.there?.name.orEmpty()
     Column(Modifier.widthIn(max = 420.dp).semantics(mergeDescendants = true) {}.testTag("new-workspace-beginning"), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
         NameText(if (now.agent.isEmpty()) t(R.string.terminal) else now.title, style = Type.title.copy(fontWeight = FontWeight.SemiBold), align = TextAlign.Center, maxLines = 2)
         now.model?.let { NameText(it, color = ink.muted, style = Type.second, align = TextAlign.Center, maxLines = 1) }
         // One of before the first message: what is written names the work.
-        val lacks = if (now.there?.agents == false) t(R.string.new_work_no_agent, name) else if (!now.tasks) t(R.string.new_work_older, name) else null
+        val none = now.there?.agents == false
+        val lacks = if (none) t(R.string.new_work_no_agent, name) else if (!now.tasks) t(R.string.new_work_older, name) else null
         if (lacks != null) NameText(lacks, color = ink.muted, style = Type.second, align = TextAlign.Center)
+        if (!none && !now.tasks) Word(t(R.string.updates_way), UPDATE_TAG, run = update)
     }
 }), Modifier.fillMaxSize()) { (tiles, words), space ->
     val said = words.first().measure(Constraints(maxWidth = (space.maxWidth - 64.dp.roundToPx()).coerceAtLeast(0)))
@@ -406,11 +408,14 @@ private fun StartLine(page: NewWork, host: Computer?, claim: StartClaim) {
         StartClaim.Net -> if (host != null) ConnectionLine(page.fleet, host, tag = "new-workspace-connect")
         StartClaim.Sent -> page.sent?.let { Going(it) }
         StartClaim.Waits -> NetLine(Net.Dialing, t(R.string.new_work_waits), tag = "new-workspace-waits")
-        is StartClaim.Unread -> NetLine(Net.Failed, claim.why, tag = "new-workspace-read", action = t(R.string.kit_try_again)) {
-            host?.scope?.launch { host.projects.refresh(explicit = true) }
+        is StartClaim.Unread -> {
+            val old = host?.projects?.legacy == true
+            NetLine(Net.Failed, claim.why, tag = "new-workspace-read", action = t(if (old) R.string.updates_way else R.string.kit_try_again)) {
+                if (old) page.fleet.openUpdates(host) else host?.scope?.launch { host.projects.refresh(explicit = true) }
+            }
         }
         is StartClaim.Failed -> NetLine(Net.Failed, saidSentences(claim.why), tag = "new-workspace-problem")
-        is StartClaim.Stays -> NetLine(Net.NeedsYou, claim.why, tag = "new-workspace-note")
+        is StartClaim.Stays -> NetLine(Net.NeedsYou, claim.why, tag = "new-workspace-note", action = if (claim.update) t(R.string.updates_way) else null) { page.fleet.openUpdates(host) }
         is StartClaim.Spent -> NetLine(Net.Limited, claim.why, tag = "new-workspace-spent")
         StartClaim.Withheld -> NetLine(Net.Terminal, t(R.string.new_work_withheld), tag = "new-workspace-withheld")
     }

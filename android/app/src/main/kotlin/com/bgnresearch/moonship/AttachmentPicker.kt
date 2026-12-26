@@ -29,7 +29,7 @@ internal enum class AttachStart { Photo, File }
 
 @Composable
 internal fun AttachmentPicker(
-    pin: DraftDestination, close: () -> Unit, extra: @Composable () -> Unit = {}, start: AttachStart? = null,
+    pin: DraftDestination, close: () -> Unit, update: () -> Unit, extra: @Composable () -> Unit = {}, start: AttachStart? = null,
 ) {
     val activity = LocalActivity.current
     val context = LocalContext.current
@@ -171,7 +171,10 @@ internal fun AttachmentPicker(
                 }
                 when {
                     !pin.valid -> ErrorNote(t(R.string.target_changed))
-                    !pin.host.canUseFiles -> ErrorNote(t(R.string.file_sftp_missing))
+                    !pin.host.canUseFiles -> {
+                        ErrorNote(t(R.string.file_sftp_missing))
+                        if (pin.host.profile.isBridge) Detail(t(R.string.updates_way), Modifier.testTag(UPDATE_TAG), icon = G.Download, onClick = update)
+                    }
                     else -> CopyText(t(if (hovering) R.string.file_drop else R.string.attach_drop),
                         color = if (hovering) ink.tint else ink.quiet)
                 }

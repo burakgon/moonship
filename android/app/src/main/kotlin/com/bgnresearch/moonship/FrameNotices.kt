@@ -39,12 +39,13 @@ internal fun FrameNews(fleet: Fleet) {
     val note = ListFoot.note
     val told = note?.let { said(it.words) }
     val undo = t(R.string.frame_undo)
+    val way = t(R.string.updates_way)
     LaunchedEffect(note) {
         if (note == null || told == null) return@LaunchedEffect
         if (ListFoot.note === note) ListFoot.note = null
-        val back = note.undo
-        notices.say(Notice(told, if (back == null) null else undo, failed = note.failed, tag = "list-foot", actionTag = "list-undo", ofList = note.ofList, still = note.still,
-            lasts = note.lasts, next = note.next) { back?.invoke() })
+        val act = note.undo ?: note.update
+        notices.say(Notice(told, if (act == null) null else if (note.undo != null) undo else way, failed = note.failed, tag = "list-foot",
+            actionTag = if (note.undo != null) "list-undo" else UPDATE_TAG, ofList = note.ofList, still = note.still, lasts = note.lasts, next = note.next) { act?.invoke() })
     }
 }
 

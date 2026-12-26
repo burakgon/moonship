@@ -82,7 +82,7 @@ private fun Talks(fleet: Fleet, sheet: ResumeSheet) {
         Rows(fleet, sheet, shelf, said, belongs, typed)
         return
     }
-    if (place == PlaceState.Empty && !rows.isNullOrEmpty() && said.question?.asks == true) return NothingSaid(said, visibleText(host.profile.name))
+    if (place == PlaceState.Empty && !rows.isNullOrEmpty() && said.question?.asks == true) return NothingSaid(said, visibleText(host.profile.name)) { fleet.openUpdates(host) }
     val connect = connecting(fleet)
     PlaceState(place, visibleText(host.profile.name), tag = when (place) {
         PlaceState.Reading -> "resume-reading"
@@ -123,7 +123,7 @@ private fun Rows(fleet: Fleet, sheet: ResumeSheet, shelf: Shelf, said: SaidSearc
         for (one in said.found) itemsIndexed(one.lines, key = { at, _ -> "said/" + one.conversation.agent + "/" + one.conversation.id + "/" + at }) { at, line ->
             SaidLine(page, sheet.host, one.conversation, line, at) { sheet.refused(fleet, it) }
         }
-        item("foot") { SaidFoot(said, visibleText(sheet.host.profile.name)) }
+        item("foot") { SaidFoot(said, visibleText(sheet.host.profile.name)) { fleet.openUpdates(sheet.host) } }
     }
 }
 

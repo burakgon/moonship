@@ -131,5 +131,6 @@ internal fun RemoveSheet(fleet: Fleet, page: RemoveProject) {
     }
     val problem = page.error?.let { saidSentences(it) } ?: page.problem?.let { t(it) } ?: if (plan != null && !page.current) t(R.string.space_updated) else null
     LossQuestion(t(R.string.remove_project_title, visibleText(page.name)), t(R.string.remove_looking), plan, lines, problem,
-        if (plan?.waits == true) null else t(R.string.remove), ready = page.current && !page.busy, goes = plan != null && page.busy, fleet::back) { page.confirm(fleet, it) }
+        if (plan?.waits == true) null else t(R.string.remove), ready = page.current && !page.busy, goes = plan != null && page.busy, fleet::back,
+        update = if (plan?.waits == true) ({ fleet.openUpdates(page.host) }) else null) { page.confirm(fleet, it) }
 }

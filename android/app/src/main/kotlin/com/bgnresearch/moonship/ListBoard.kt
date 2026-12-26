@@ -123,9 +123,9 @@ internal class ListActs(private val book: ListBook, private val scope: () -> Cor
  * over the foot takes the words from here and shows them. */
 internal object ListFoot {
     /** [ofList]: it is about the list's rows, and stands over that where the list is beside something else. [lasts]: it says what goes on; [next]: what a person
-     * does next. */
+     * does next; [update]: a newer Moonship would do it, and this leads to where it is brought up to date. */
     class Note(val words: String, val undo: (() -> Unit)?, val failed: Boolean = false, val ofList: Boolean = true, val still: () -> Boolean = { true },
-        val lasts: Boolean = false, val next: Boolean = false)
+        val lasts: Boolean = false, val next: Boolean = false, val update: (() -> Unit)? = null)
 
     var note by mutableStateOf<Note?>(null)
     /** A row whose time to sleep is being chosen on a clock. */
@@ -144,6 +144,11 @@ internal object ListFoot {
     /** [still]: whether what it says is still so. */
     fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false, ofList: Boolean = true, still: () -> Boolean = { true }) {
         if (words.isNotEmpty()) note = Note(words, undo, failed, ofList, still)
+    }
+
+    /** That the Moonship of a computer is too old for what was asked. */
+    fun older(words: String, update: () -> Unit) {
+        note = Note(words, null, failed = true, update = update)
     }
 
     /** What goes on, for as long as [still] says so. */

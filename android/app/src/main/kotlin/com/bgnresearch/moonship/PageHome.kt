@@ -157,13 +157,15 @@ internal object PageStore {
     }
 }
 
+/** The one whose Moonship the pages of this computer come by: itself, or the computer in between that leads there. */
+internal val Computer.leads get() = (if (link?.through != null) hop else null) ?: this
+
 /** What is told where a page, or the answer of a sign-in, did not come from [host]: what is wrong, and what helps. */
 internal fun PageTrouble.words(context: Context, host: Computer, place: WebAddress): String {
     val name = visibleText(host.profile.name)
     return when (why) {
         PageTrouble.Why.Away -> context.getString(R.string.kit_offline, name)
-        // Where another computer leads there it is that one's Moonship.
-        PageTrouble.Why.Older -> context.getString(R.string.web_older, visibleText((if (host.link?.through != null) host.hop else null)?.profile?.name ?: name))
+        PageTrouble.Why.Older -> context.getString(R.string.web_older, visibleText(host.leads.profile.name))
         PageTrouble.Why.Denied -> context.getString(if (host.app.phone.kind == DeviceKind.Tablet) R.string.web_denied_tablet else R.string.web_denied, name)
         PageTrouble.Why.Closed -> context.getString(R.string.web_closed, name)
         PageTrouble.Why.Unknown -> context.getString(R.string.web_unknown, name, place.host)

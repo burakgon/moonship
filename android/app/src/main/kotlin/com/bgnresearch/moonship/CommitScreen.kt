@@ -40,9 +40,12 @@ internal fun CommitScreen(fleet: Fleet, page: CommitPage) {
     Column(Modifier.fillMaxSize()) {
         PageHead(t(if (approval == null) R.string.changes_commit_staged else R.string.changes_commit_review), back = back, tag = "commit")
         if (snapshot == null || issue != null) {
-            // What stands in the way is seen in Changes, which reads the folder again.
+            val words = issue?.let { t(it) }.orEmpty()
+            val changes = t(R.string.changes)
+            // What stands in the way is seen in Changes, which reads the folder again; but for an older Moonship.
             PlaceState(if (issue == null) PlaceState.Reading else PlaceState.Empty, visibleText(page.host.profile.name), Modifier.weight(1f), "commit-issue", failed = "",
-                empty = PlaceWords(issue?.let { t(it) }.orEmpty(), action = t(R.string.changes), icon = G.GitCommitHorizontal, run = back))
+                empty = if (issue != R.string.commit_update) PlaceWords(words, action = changes, icon = G.GitCommitHorizontal, run = back)
+                    else PlaceWords(words, action = t(R.string.updates_way), icon = G.GitCommitHorizontal, second = changes, onSecond = back) { fleet.openUpdates(page.host) })
             return@Column
         }
         key(approval != null) {

@@ -87,10 +87,11 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
 }
 
 /** A question before something goes: a line for each thing the person should know of. It comes once that is known ([seen]), so that nothing in it moves
- * under the finger; where the computer takes its time it says so by what [looks] says. [act] does it, where it can be done now. */
+ * under the finger; where the computer takes its time it says so by what [looks] says. [act] does it, where it can be done now; where another Moonship is needed for that,
+ * [update] leads to it. */
 @Composable
 internal fun <T : Any> LossQuestion(title: String, looks: String, seen: T?, lines: List<Pair<String, Color>>, problem: String?, act: String?, ready: Boolean, goes: Boolean,
-    leave: () -> Unit, confirm: (T) -> Unit) {
+    leave: () -> Unit, update: (() -> Unit)? = null, confirm: (T) -> Unit) {
     var looking by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(QUIET)
@@ -112,7 +113,7 @@ internal fun <T : Any> LossQuestion(title: String, looks: String, seen: T?, line
                 TurningRing(tint = ink.danger)
             } else if (act != null) DialogAnswer(act, "delete-confirm", ink.danger, enabled = seen != null && ready) {
                 if (seen != null && SystemClock.uptimeMillis() - since >= 350) confirm(seen)
-            }
+            } else if (update != null) DialogAnswer(t(R.string.updates_way), UPDATE_TAG, onClick = update)
         },
         dismissButton = { DialogAnswer(t(R.string.cancel), "delete-cancel", enabled = !goes, onClick = leave) })
 }

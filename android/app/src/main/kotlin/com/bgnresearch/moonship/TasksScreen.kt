@@ -73,7 +73,7 @@ internal fun TasksScreen(fleet: Fleet, page: TasksPage) {
     val make = first?.let { host -> { fleet.newTask(host) } }
     Column(Modifier.fillMaxSize().testTag("tasks-page")) {
         val gone = lone?.takeIf { it.id in away }
-        PageHead(t(R.string.tasks_title), subtitle = gone?.let { t(if (it.connecting) R.string.home_connecting else R.string.not_connected) },
+        PageHead(t(R.string.tasks_title), subtitle = gone?.let { t(it.awayWord) },
             back = if (LocalAsTab.current) null else ({ fleet.back() })) {
             HeadControl(G.Plus, t(R.string.task_new), tag = "tasks-new", enabled = make != null) { make?.invoke() }
         }
@@ -141,7 +141,7 @@ internal fun TaskReads(hosts: List<Computer>) {
 }
 
 /** What the rows and the page of a task say and do. */
-internal class TaskWays(val told: TaskTold, val asks: TaskAsks, val sentences: (String) -> String, val back: (Computer) -> Unit)
+internal class TaskWays(val told: TaskTold, val asks: TaskAsks, val sentences: (String) -> String, val back: (Computer) -> Unit, val update: (Computer?) -> Unit)
 
 /** What is asked of a task. It goes on also once its page is left, and what became of it is said in the app's one line: over the list for its rows ([ofList]), over a task's
  * page for that. */
@@ -171,7 +171,7 @@ internal class TaskAsks(private val own: Words, private val sentences: (String) 
 @Composable
 internal fun taskWays(fleet: Fleet, ofList: Boolean): TaskWays {
     val inSentences = inThisLanguage { sentences(it) }
-    return TaskWays(taskTold(), TaskAsks(appWords(), inSentences, ofList), inSentences, waysBack(fleet))
+    return TaskWays(taskTold(), TaskAsks(appWords(), inSentences, ofList), inSentences, waysBack(fleet), fleet::openUpdates)
 }
 
 /** What the list has of one computer. [several]: it is one of more; [listed]: some task is in the list, else one sentence in the middle says for all of them that there
@@ -201,7 +201,9 @@ private fun LazyListScope.tasksOf(part: TaskPart, list: ListPage, ways: TaskWays
     if (part.named) item("name/${host.id}", "name") { SectionTitle(visibleText(host.profile.name)) }
     if (part.net) item("net/${host.id}", "net") { ComputerNet(host, part.away, "tasks", ways.back) { book.tryAgain() } }
     if (part.word != null) item("word/${host.id}", "line") { ListNote(ways.sentences(part.word), if (book.refused != null) ink.danger else ink.warning) }
-    if (part.line != null) item("line/${host.id}", "line") { ListNote(t(part.line), ink.muted) }
+    if (part.line != null) item("line/${host.id}", "line") {
+        if (part.place == PlaceState.Old) UpdateSentence(t(part.line), Modifier.padding(start = Measure.margin)) { ways.update(host) } else ListNote(t(part.line), ink.muted)
+    }
     items(part.tasks, key = { "task/${host.id}/${it.text("id")}" }, contentType = { "task" }) { task ->
         Box(if (prefs.reduceMotion) Modifier else Modifier.animateItem()) { ScheduleLine(list, ways, host, task, part.away) }
     }
@@ -227,7 +229,7 @@ private fun NoTasks(parts: List<TaskPart>, held: Boolean, ways: TaskWays, make: 
     }
     val here = place == PlaceState.Empty || place == PlaceState.Full
     PlaceState(if (place == PlaceState.Offline || here) PlaceState.Empty else place, name, tag = "tasks-place", retry = { lone?.book?.tryAgain() },
-        failed = lone?.book?.refused?.let(ways.sentences) ?: t(R.string.inbox_no_answer, name), old = PlaceWords(none, t(R.string.task_update), icon = G.Clock3),
+        failed = lone?.book?.refused?.let(ways.sentences) ?: t(R.string.inbox_no_answer, name), old = PlaceWords(none, t(R.string.task_update), t(R.string.updates_way), G.Clock3) { ways.update(lone?.host) },
         empty = when {
             place == PlaceState.Offline && lone != null -> awayWords(lone.host, ways.back)
             parts.isEmpty() -> PlaceWords(none, t(R.string.tasks_from), icon = G.Clock3)

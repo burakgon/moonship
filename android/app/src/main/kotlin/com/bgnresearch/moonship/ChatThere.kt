@@ -109,6 +109,8 @@ internal sealed interface ChatOffer {
     data object Terminal : ChatOffer { override val title get() = R.string.chat_show_terminal }
     /** Has what the agent needs of Moonship's put into this [file]. */
     data class SetUp(val file: String) : ChatOffer { override val title get() = R.string.there_set_up }
+    /** Leads to where the Moonship of its computer is brought up to date. */
+    data object Update : ChatOffer { override val title get() = R.string.updates_way }
 }
 
 /** What helps where [why] stands over the field, as the chat's program named it with those very words, in its state or with what it [refused] last. */
@@ -122,14 +124,15 @@ internal fun offerOf(why: String?, back: Unable?, refused: ChatRefusal?): ChatOf
     }
 }
 
-internal val ChatRoom.offer: ChatOffer? get() = offerOf(problem, state?.back, line.refusal)
+internal val ChatRoom.offer: ChatOffer? get() = if (problem != null && problem == app(R.string.takeback_older)) ChatOffer.Update else offerOf(problem, state?.back, line.refusal)
 
-/** A press on it. */
-internal fun ChatRoom.take(offer: ChatOffer) {
+/** A press on it. The page that Update… opens is the app's, not the chat's. */
+internal fun ChatRoom.take(offer: ChatOffer, update: () -> Unit) {
     problem = null
     when (offer) {
         ChatOffer.Terminal -> showTerminal()
         is ChatOffer.SetUp -> settingUp = offer.file
+        ChatOffer.Update -> update()
     }
 }
 

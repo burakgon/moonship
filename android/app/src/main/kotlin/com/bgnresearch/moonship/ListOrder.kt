@@ -214,7 +214,8 @@ internal class Arranger(private val fleet: Fleet, private val host: Computer) {
         host.scope.launch { host.projects.arrange(words)?.let(::say) }
     }
 
-    fun say(why: Unarranged) = ListFoot.say(why.words(host), null, failed = true)
+    fun say(why: Unarranged) =
+        if (why == Unarranged.Older) ListFoot.older(why.words(host)) { fleet.openUpdates(host) } else ListFoot.say(why.words(host), null, failed = true)
 }
 
 /** This computer's list as it is now; none while that shows less than all there is, as what lies between two rows is not seen then. */

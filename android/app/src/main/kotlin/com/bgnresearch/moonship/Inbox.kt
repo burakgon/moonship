@@ -90,7 +90,7 @@ internal fun InboxPage(fleet: Fleet) {
         // No row here sleeps until a time.
         val page = ListPage(fleet, LocalFrame.current.panes, minutes(), open, searching = false, at = { "" }, connect = back)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            val place: @Composable () -> Unit = { NoNews(shown, lone, away, awaited, back) }
+            val place: @Composable () -> Unit = { NoNews(shown, lone, away, awaited, back, fleet::openUpdates) }
             if (rows.isEmpty() && lines.isEmpty()) place()
             else LazyColumn(Modifier.fillMaxSize().then(if (foot == null) Modifier.toEnd() else Modifier).testTag("inbox-list"), state,
                 contentPadding = PaddingValues(bottom = if (foot != null) FOOT_FADE else 12.dp + LocalEnd.current)) {
@@ -112,7 +112,7 @@ internal fun InboxPage(fleet: Fleet) {
 @Composable
 private fun Head(hosts: List<Computer>, shown: List<Computer>, chosen: Computer?, gone: Computer?, choose: (String?) -> Unit) {
     val name = chosen?.takeIf { hosts.size > 1 }?.let { visibleText(it.profile.name) }
-    val state = gone?.let { t(if (it.connecting) R.string.home_connecting else R.string.not_connected) }
+    val state = gone?.let { t(it.awayWord) }
     PageHead(t(R.string.tab_inbox), subtitle = if (name != null && state != null) t(R.string.home_filtered, name, state) else name ?: state, tag = "inbox") {
         PageMenu("inbox-more") {
             group {
@@ -123,7 +123,7 @@ private fun Head(hosts: List<Computer>, shown: List<Computer>, chosen: Computer?
             if (hosts.size > 1) group {
                 item(t(R.string.list_all_computers), tag = "inbox-computer-all", chosen = chosen == null) { choose(null) }
                 for (host in hosts) item(visibleText(host.profile.name), tag = "inbox-computer-${host.id}", chosen = host === chosen,
-                    note = if (host.interactive) null else t(if (host.connecting) R.string.home_connecting else R.string.not_connected)) { choose(host.id) }
+                    note = if (host.interactive) null else t(host.awayWord)) { choose(host.id) }
             }
         }
     }
@@ -165,7 +165,7 @@ private fun isAwaited(host: Computer): Boolean {
 
 /** The page where no computer has a row to show: each reason in its own words. */
 @Composable
-private fun NoNews(shown: List<Computer>, lone: Computer?, away: Set<String>, awaited: Set<String>, back: (Computer) -> Unit) {
+private fun NoNews(shown: List<Computer>, lone: Computer?, away: Set<String>, awaited: Set<String>, back: (Computer) -> Unit, update: (Computer) -> Unit) {
     fun stands(host: Computer): PlaceState {
         val notices = host.board.noticeBook
         val tells = host.board.marks != null
@@ -182,7 +182,7 @@ private fun NoNews(shown: List<Computer>, lone: Computer?, away: Set<String>, aw
     val old = here.firstOrNull()?.let { t(R.string.inbox_update, visibleText(it.profile.name)) }
     PlaceState(if (place == PlaceState.Offline) PlaceState.Empty else place, visibleText(lone?.profile?.name.orEmpty()), tag = "inbox-place",
         retry = { lone?.board?.noticeBook?.tryAgain() }, failed = t(R.string.inbox_no_answer, visibleText(lone?.profile?.name.orEmpty())),
-        old = PlaceWords(none, old, icon = G.Bell),
+        old = PlaceWords(none, old, t(R.string.updates_way), G.Bell) { update(here.first()) },
         empty = if (place == PlaceState.Offline && lone != null) awayWords(lone, back) else PlaceWords(none, t(R.string.inbox_about), icon = G.Bell))
 }
 
@@ -194,7 +194,7 @@ internal fun ComputerNet(host: Computer, away: Boolean, place: String, back: (Co
     val at = Modifier.padding(horizontal = Measure.margin, vertical = 4.dp)
     val way = host.wayBack
     if (!away) NetLine(Net.Failed, t(R.string.inbox_no_answer, name), at, "$place-failed-" + host.id, t(R.string.kit_try_again), onAction = again)
-    else if (host.connecting) NetLine(Net.Dialing, t(R.string.kit_dialing, name), at, "$place-away-" + host.id)
+    else if (host.connecting) NetLine(Net.Dialing, t(if (host.renews) R.string.updates_on else R.string.kit_dialing, name), at, "$place-away-" + host.id)
     else NetLine(if (way == WayBack.Connect) Net.Offline else Net.NeedsYou, t(R.string.kit_offline, name), at, "$place-away-" + host.id, t(way.words)) { back(host) }
 }
 

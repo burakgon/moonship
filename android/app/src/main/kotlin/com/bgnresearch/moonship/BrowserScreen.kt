@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
+import com.bgnresearch.moonship.bridge.PageTrouble
 import com.bgnresearch.moonship.kit.PlaceState
 import com.bgnresearch.moonship.kit.PlaceWords
 import kotlin.math.roundToInt
@@ -78,7 +79,7 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
             if (tab != null) {
                 if (page.search) FindOnPage(page, tab)
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    key(tab) { PageSurface(tab, !host.background, back) }
+                    key(tab) { PageSurface(tab, !host.background, back, fleet::openUpdates) }
                 }
             } else BrowserStart(fleet, page)
         }
@@ -134,7 +135,7 @@ private fun FindOnPage(page: BrowserPage, tab: WebTab) {
 }
 
 @Composable
-private fun PageSurface(tab: WebTab, foreground: Boolean, back: (Computer) -> Unit) {
+private fun PageSurface(tab: WebTab, foreground: Boolean, back: (Computer) -> Unit, update: (Computer) -> Unit) {
     val context = LocalContext.current
     val host = tab.browser.host
     val ready = tab.ready && foreground
@@ -154,7 +155,7 @@ private fun PageSurface(tab: WebTab, foreground: Boolean, back: (Computer) -> Un
     }
     Box(Modifier.fillMaxSize().clipToBounds().background(ink.base), contentAlignment = Alignment.Center) {
         when {
-            issue != null -> PageWords(tab, issue, back)
+            issue != null -> PageWords(tab, issue, back, update)
             web == null -> CircularProgressIndicator()
             else -> key(web) {
                 val viewport = tab.viewport
@@ -196,17 +197,20 @@ private fun PageSurface(tab: WebTab, foreground: Boolean, back: (Computer) -> Un
 
 /** What is said in the place of a page that did not come, and what can be done about it. */
 @Composable
-private fun PageWords(tab: WebTab, issue: PageProblem, back: (Computer) -> Unit) {
+private fun PageWords(tab: WebTab, issue: PageProblem, back: (Computer) -> Unit, update: (Computer) -> Unit) {
     val host = tab.browser.host
     if (tab.waits) return PlaceState(PlaceState.Empty, "", tag = "web-place", failed = "", empty = awayWords(host) {
         back(it)
         // From here on it says that the computer is being reached.
         if (it.connecting) tab.refresh()
     })
-    PlaceState(PlaceState.Failed, "", tag = "web-place", retry = tab::refresh, empty = PlaceWords(""), failed = when (issue) {
+    val words = when (issue) {
         is PageProblem.Told -> t(issue.words)
         is PageProblem.Lost -> issue.trouble.words(LocalContext.current, host, issue.place)
-    })
+    }
+    if (issue is PageProblem.Lost && issue.trouble.why == PageTrouble.Why.Older) return PlaceState(PlaceState.Empty, "", tag = "web-place", failed = "",
+        empty = PlaceWords(words, action = t(R.string.updates_way), icon = G.Download, second = t(R.string.kit_try_again), onSecond = tab::refresh) { update(host.leads) })
+    PlaceState(PlaceState.Failed, "", tag = "web-place", retry = tab::refresh, empty = PlaceWords(""), failed = words)
 }
 
 @Composable

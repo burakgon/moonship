@@ -19,8 +19,10 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     FormQuestions(state)
     TerminalQuestions(state)
     state.attaching?.let { attach ->
-        AttachmentPicker(remember(attach) { DraftDestination.terminal(attach.target) }, { state.attaching = null },
-            start = if (attach.photo) AttachStart.Photo else AttachStart.File)
+        AttachmentPicker(remember(attach) { DraftDestination.terminal(attach.target) }, { state.attaching = null }, {
+            state.attaching = null
+            state.fleet.openUpdates(attach.target.host)
+        }, start = if (attach.photo) AttachStart.Photo else AttachStart.File)
     }
 }
 

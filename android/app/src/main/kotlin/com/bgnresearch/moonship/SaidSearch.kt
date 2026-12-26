@@ -196,9 +196,12 @@ private fun SaidSearch.Refusal.words(on: String) = when (this) {
     is SaidSearch.Refusal.Told -> why.words()
 }
 
-/** Under what was found: that the computer still looks, or that it did not look through all, and why. */
+/** Another Moonship on the computer would search more. */
+private val SaidSearch.older get() = if (refusal != null) refusal == SaidSearch.Refusal.Older else question?.asks == true && agents?.needs == null
+
+/** Under what was found: that the computer still looks, or that it did not look through all, and why. [update] leads to where its Moonship is brought up to date. */
 @Composable
-internal fun SaidFoot(said: SaidSearch, on: String) {
+internal fun SaidFoot(said: SaidSearch, on: String, update: () -> Unit = {}) {
     val place = Modifier.fillMaxWidth().padding(horizontal = Measure.margin, vertical = 14.dp)
     if (said.looking) {
         if (said.slow) SaidProgress(said, place)
@@ -206,9 +209,12 @@ internal fun SaidFoot(said: SaidSearch, on: String) {
     }
     val unread = said.refusal?.let { listOf(it.words(on)) } ?: if (said.question?.asks == true) SaidWords.leftOut(said.agents, said.short, on, sayings()) else emptyList()
     if (unread.isEmpty()) return
-    Column(place.semantics(mergeDescendants = true) {}.tagged("said-unread"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        NameText(t(R.string.said_not_all), color = ink.muted, style = Type.second.copy(fontWeight = FontWeight.Medium))
-        for (line in unread) NameText(line, color = ink.muted, style = Type.second)
+    Column(place) {
+        Column(Modifier.semantics(mergeDescendants = true) {}.tagged("said-unread"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            NameText(t(R.string.said_not_all), color = ink.muted, style = Type.second.copy(fontWeight = FontWeight.Medium))
+            for (line in unread) NameText(line, color = ink.muted, style = Type.second)
+        }
+        if (said.older) WordButton(t(R.string.updates_way), UPDATE_TAG, press = update)
     }
 }
 
@@ -223,7 +229,7 @@ private fun SaidProgress(said: SaidSearch, modifier: Modifier = Modifier) =
 
 /** In place of a list with no rows: nothing was found, and where that was looked for, or how far the computer came. */
 @Composable
-internal fun NothingSaid(said: SaidSearch, on: String) {
+internal fun NothingSaid(said: SaidSearch, on: String, update: () -> Unit = {}) {
     if (said.looking) {
         if (said.slow) Box(Modifier.fillMaxSize(), Alignment.Center) { SaidProgress(said) }
         return
@@ -231,5 +237,6 @@ internal fun NothingSaid(said: SaidSearch, on: String) {
     val lines = said.refusal?.let { listOf(it.words(on)) } ?: SaidWords.searched(said.agents, said.short, on, sayings())
     // What was not read may have it.
     PlaceState(PlaceState.Empty, on, tag = "said-nothing", failed = "",
-        empty = PlaceWords(t(if (said.short == null) R.string.said_nothing else R.string.said_not_all), lines.firstOrNull(), icon = G.Search, more = lines.drop(1)))
+        empty = PlaceWords(t(if (said.short == null) R.string.said_nothing else R.string.said_not_all), lines.firstOrNull(), if (said.older) t(R.string.updates_way) else null, G.Search,
+            more = lines.drop(1), run = update))
 }

@@ -221,8 +221,9 @@ private fun ProjectPicker(fleet: Fleet, page: ProjectFilesPage, expanded: Boolea
         if (page.searching || open == null && page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (open == null) {
             ErrorNote(page.message?.let { t(it) }, if (page.canRequest) page::refresh else null)
-            if (page.message == R.string.doc_update && page.host.canUseFiles && page.online) {
-                Detail(t(R.string.doc_sftp), Modifier.testTag("project-sftp"), icon = G.Folders) {
+            if (page.message == R.string.doc_update && page.online) {
+                Detail(t(R.string.updates_way), Modifier.testTag(UPDATE_TAG), icon = G.Download) { fleet.openUpdates(page.host) }
+                if (page.host.canUseFiles) Detail(t(R.string.doc_sftp), Modifier.testTag("project-sftp"), icon = G.Folders) {
                     fleet.open(FileBrowser(page.host, page.terminal))
                 }
             }
