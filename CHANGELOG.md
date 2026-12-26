@@ -1,5 +1,33 @@
 # Moonship release notes
 
+## 0.48.0 · 2026-12-26
+
+- A long conversation reads back turn by turn. Each finished turn of the agent is one line, with your question over it and the answer under it, however many hundred steps it took. Press the line and all of its steps are there. Scrolling back no longer jumps, and Find looks through all of it at once, back to the very first message.
+- Steps say what they are for. Where Claude Code gives a command a description, that stands in the chat in place of a line of shell. Open the step and the command is there with what it printed. What had no words of its own, such as Monitor, Skill or a message to another agent, is called by plain ones.
+- One line at the end of a chat always says what the agent does now and since when: the command it runs, in its own words, Thinking, Waiting for Claude until the first word, or why and how often it tries again. While it works a turn counts for how long.
+- The line over the field counts every sub-agent at work from the moment the chat opens, however long ago it began, and its list says of each what it does now and since when. The ones that ended stand under those at work, the failed ones first, each with why it failed or how its report begins.
+- The chat says why Claude Code went on by itself: which work in the background ended, which sub-agent wrote to it, that a limit was over or a hook asked for it. What sub-agents write to it stands as a line you can open and read.
+- A message you send while the agent works says that it waits to be read until it is. One that did not go through can be edited, dismissed or sent again in its place. What you took out of the messages that wait can be brought back for a minute, and a long one opens where it stands.
+- Several questions at once have a way back: Back and the arrow keys go to the one before with your answer as you left it, and nothing is sent before you press Answer on the last. Esc folds a question to a line, so that you can read what stands over it or write something else meanwhile; the agent hears nothing of it.
+- Questions are drawn as answers are, with bold words, code and links. Where Claude Code gives a drawing or some code with a choice, that stands under the one you are at.
+- Look at another Terminal for a while and the chat is as you left it when you come back: at the place you were reading, with what you had opened. A line, New, stands over the first thing that was said meanwhile.
+- Files that an answer names in plain words, such as src/feed.rs:120, are links that open at that line. After @ the list has folders too, and what you used lately comes first.
+- Work in the background and sub-agents end in the chat when they end. Some stood as running for hours, and the line over the field counted them.
+- Tests that failed and passed later no longer leave a turn marked as failed: once every test that fell has passed since, the chat says so.
+- A HEIC, TIFF, AVIF or BMP picture goes as a JPEG from a Mac, an iPhone and an Android phone, in a chat and with the first words of new work. Such a picture made the agent’s provider refuse the whole message.
+
+### On your phone (iPhone 158, Android 57)
+
+- Both phones have this as well: turns that open with a touch, what the agent and each of its sub-agents do now, messages that wait to be read, a way back between questions, files that open where an answer names them, and the chat as you left it with New over what came meanwhile.
+
+### Also
+
+- Two messages sent right after each other keep their order, and one that was sent again stands in the chat once.
+- A message that ends in a backslash goes. In a terminal it stayed in Claude Code’s and Pi’s prompt.
+- After Esc in the terminal, what waits in the chat is held until you resume it or write something else.
+- A message you send while Claude Code asks you something leaves the question open: it is read once you have answered.
+- Pictures and files you dropped on Claude Code in its terminal stand in the chat by their names, not as long paths.
+
 ## 0.47.0 · 2026-12-26
 
 - Updates come by themselves. Each computer looks a few times a day and brings its agents up to date first, each once nothing it could disturb is at work, and then Moonship itself. Your terminals go on. A window takes a new Moonship on once it has not been used for ten minutes.
