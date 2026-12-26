@@ -116,6 +116,8 @@ pub struct Work {
     pub agent: bool,
     pub title: String,
     pub what: String,
+    /// The letters `what` is in.
+    pub letters: Style,
     pub since: Option<f64>,
     pub stop: bool,
     /// It asks the person something now.
@@ -268,6 +270,7 @@ pub fn works(conv: &Conversation) -> Vec<Work> {
             agent: item.str("verb") == "agent",
             title: if told { called.clone() } else { item.str("title").to_owned() },
             what: if told { String::new() } else { called },
+            letters: super::feed::letters(item.str("verb")),
             since: item.j.num("began").filter(|b| *b > 1e12).or_else(|| conv.doing_since.get(&item.id).copied()),
             stop: item.j.flag("stop"),
             asks: open.contains(item.id.as_str()),
@@ -319,7 +322,7 @@ enum Line {
     Pair(&'static str, String),
     Fill(f64),
     Section(String),
-    Running { id: String, what: String, told: bool, address: Option<String>, stop: bool },
+    Running { id: String, what: String, letters: Style, address: Option<String>, stop: bool },
     Pull(String, String),
     File(String, f64, f64),
     More(String),
@@ -509,7 +512,8 @@ impl Talk {
             lines.push(Line::Section("Running".into()));
             for item in running {
                 let (what, told) = super::feed::called(item);
-                lines.push(Line::Running { id: item.id.clone(), what, told, address: address(item.str("out")), stop: item.j.flag("stop") });
+                let letters = if told { Style::Entry } else { super::feed::letters(item.str("verb")) };
+                lines.push(Line::Running { id: item.id.clone(), what, letters, address: address(item.str("out")), stop: item.j.flag("stop") });
             }
         }
         if let Some((number, url)) = pull(&self.conv) {
@@ -1026,7 +1030,7 @@ impl Talk {
                 let title_wide = p.px(Style::Tab.wide(&work.title) + 8.).min(right - time_wide - x);
                 p.text(Rect { x, width: title_wide, ..*row }, &work.title, Style::Tab, Align::Start, c.label);
                 let what = Rect { x: x + title_wide, width: (right - time_wide - x - title_wide).max(0), ..*row };
-                p.text(what, &work.what, Style::Mono, Align::Start, c.secondary);
+                p.text(what, &work.what, work.letters, Align::Start, c.secondary);
                 if work.asks {
                     p.text(Rect { x: right - time_wide - p.px(70.), width: p.px(66.), ..*row }, "Asks you", Style::Note, Align::End, c.status[2]);
                 }
@@ -1129,7 +1133,7 @@ impl Talk {
             Line::Section(words) => {
                 p.text(Rect { y: r.y + p.px(4.), ..r }, words, Style::Note, Align::Start, c.tertiary);
             }
-            Line::Running { id, what, told, address, stop } => {
+            Line::Running { id, what, letters, address, stop } => {
                 let mark = Rect { x: r.x, y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
                 p.sized(mark, Icon::Spinner(spin), 14., t.accent());
                 let mut end = r.x + r.width;
@@ -1147,11 +1151,7 @@ impl Talk {
                 }
                 let x = mark.x + p.px(24.);
                 let said = address.as_deref().map_or_else(|| what.clone(), |url| url.trim_start_matches("http://").trim_start_matches("https://").to_owned());
-                let style = match (address, told) {
-                    (Some(_), _) => Style::Note,
-                    (None, true) => Style::Entry,
-                    (None, false) => Style::Mono,
-                };
+                let style = if address.is_some() { Style::Note } else { *letters };
                 p.text(Rect { x, width: end - x - p.px(4.), ..r }, &said, style, Align::Start, if address.is_some() { t.accent() } else { c.label });
             }
             Line::Pull(number, _) => {
