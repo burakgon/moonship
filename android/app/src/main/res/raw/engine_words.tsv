@@ -8,6 +8,8 @@ Search the web?	Web’de aransın mı?
 Start on this plan?	Bu plana başlansın mı?
 Allow %s?	%s kullanılsın mı?
 A question	Bir soru
+The sub-agent “%s” asks.	“%s” alt ajanı soruyor.
+Needs access to %s.	%s için erişim istiyor.
 Do you trust this folder?	Bu klasöre güveniyor musunuz?
 Do you trust these folders?	Bu klasörlere güveniyor musunuz?
 Trust and Go On	Güven ve Sürdür
@@ -65,6 +67,8 @@ The turn failed.	Bu tur başarısız oldu.
 The turn failed	Tur başarısız oldu
 It may have arrived.	Ulaşmış olabilir.
 It was not sent.	Gönderilmedi.
+%s characters nobody sees were left out of the message.	Mesajdan kimsenin göremediği %s karakter çıkarıldı.
+A character nobody sees was left out of the message.	Mesajdan kimsenin göremediği bir karakter çıkarıldı.
 Could not keep it on disk.	Diske yazılamadı.
 It works now: stop it first.	Şu an çalışıyor: önce durdurun.
 It goes on in the Terminal now: bring the chat back first.	Şu an Terminal’de sürüyor: önce sohbeti geri getirin.
@@ -100,6 +104,11 @@ It took as many steps as it may.	Atabileceği kadar adım attı.
 It reads messages between turns.	Mesajları turlar arasında okur.
 Choose one of the choices.	Seçeneklerden birini seçin.
 Compact once it is quiet.	İşi bitince özetleyin.
+This conversation holds %sK tokens and was quiet for over an hour.	Bu konuşma %s bin token tutuyor ve bir saatten uzun süredir sessiz.
+Compacted first, what comes next reads its summary, not all of it.	Önce sıkıştırılırsa bundan sonrası hepsini değil, özetini okur.
+Compact First	Önce Sıkıştır
+Compact	Özetle
+Continue	Sürdür
 Moonship was restarted.	Moonship yeniden başlatıldı.
 Moonship could not read this request.	Moonship bu isteği okuyamadı.
 This conversation is open in another Terminal already.	Bu konuşma zaten başka bir Terminal’de açık.
@@ -199,6 +208,9 @@ Do it in the Terminal.	Bunu Terminal’de yapın.
 Write to this conversation in its Terminal.	Bu konuşmaya Terminal’inde yazın.
 Claude Code is not working in the Terminal.	Claude Code Terminal’de çalışmıyor.
 Claude Code in a Terminal is stopped with Esc only.	Terminal’deki Claude Code yalnızca Esc ile durdurulur.
+%s has not stopped yet.	%s henüz durmadı.
+Stop again ends it, and what it runs in the background.	Bir daha Durdur’a basmak onu ve arka planda çalıştırdıklarını sonlandırır.
+Stop again presses Esc once more.	Bir daha Durdur’a basmak Esc’e yeniden basar.
 It goes on in its Terminal already.	Zaten Terminal’inde sürüyor.
 There is unsent text in the Terminal's own prompt.	Terminal’in kendi satırında gönderilmemiş yazı var.
 Your own command %s runs in place of Claude Code's.	Kendi %s komutunuz Claude Code’unkinin yerine çalışıyor.
@@ -662,6 +674,8 @@ Claude Code says: %s	Claude Code diyor ki: %s
 Codex says: %s	Codex diyor ki: %s
 Claude Code could not put it in the background.	Claude Code bunu arka plana alamadı.
 Claude Code stopped before it answered.	Claude Code yanıt vermeden durdu.
+The turn was cut off before it ended.	Tur bitmeden yarıda kaldı.
+It went on already.	Zaten devam etti.
 Name the server.	Sunucunun adını yazın.
 Paste the whole address the browser ended on.	Tarayıcının en son açtığı adresin tamamını yapıştırın.
 Claude Code cannot do that with a server.	Claude Code bunu bir sunucuyla yapamaz.
