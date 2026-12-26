@@ -8,7 +8,7 @@ mod asking;
 pub mod cut;
 mod parity;
 mod servers;
-pub(super) mod tools;
+pub(in crate::chat) mod tools;
 
 pub(super) use parity::context;
 

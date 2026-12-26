@@ -826,6 +826,8 @@ pub fn claude_line() {
 /// client. Two started at once: the first serves both.
 fn follow(terminal: &str) -> Result<(), String> {
     let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
+    // A window's Chromium leaves its own open to every program on Linux.
+    crate::sys::close_inherited(&[]).map_err(|e| e.to_string())?;
     let path = host::socket_path(&terminal.to_string());
     if UnixStream::connect(&path).is_ok() {
         return Ok(());

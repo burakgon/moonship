@@ -616,11 +616,17 @@ has no `turn`; a message sent into a running turn has it.
             `cd "/…/server" && npm test` is `cd ../server && npm test`. A step that is opened or copied gives `what`, or
             `short` where `what` ends with it. `diff` is unified, at most 64 KB; `out` at most 4 KB of the end here,
             `cut` how much is missing; {"do":"item"} gives up to 1 MB.
+            `about` (0.48) is what the agent runs a command for, in its own words and on one line, at most 200
+            characters: "Run the tests of the parser", from what it says beside the command or in a comment over it. A
+            client shows it as the step's line in the place of title and command, whatever language it is in, and the
+            command itself once the step is opened or copied.
             `"background":true,"began"` for a step that goes on by itself (a sub-agent or a command started in the
             background, or moved there later): it stays `doing`, its turn ended or not, until the agent says how it
             ended; `ms` counts from `began`. A command's `out` and `exit` are then the end of what it printed. A
             sub-agent's `out` is its report alone, and none when the report is an item inside its step already. When
-            the process goes, they end `stopped`. What such a step does and says may come after later turns, `at`
+            the process goes, they end `stopped`. In Claude Code's Terminal they end as Claude hears of it, also in the
+            middle of a turn, and a sub-agent of its that is told more works again: the step that told it is
+            "Asking a sub-agent" then (0.48). What such a step does and says may come after later turns, `at`
             and all: it belongs under its step (`in`), in the turn that started it.
             One rule finds a sub-agent at work, for every agent: "verb":"agent", `doing`, `background`, and no `in`.
             Codex and Antigravity end the step that began one at once and the sub-agent goes on in a conversation of
@@ -642,6 +648,8 @@ has no `turn`; a message sent into a running turn has it.
             sub-agent of Codex's, and one over ACP that its agent lets be cancelled). One of Codex's that had ended
             unheard is told then as it ended, and `stopped` where its server does not know it. Claude Code's command in
             the background tells its `out` as it grows, once a second, from the file it writes to.
+            What another agent wrote to it is a `tool` step, "Message from a sub-agent" with what that one was begun for,
+            or "Message from another agent" with the name of its session, and the words are a `text` in it (0.48).
             `why` (0.42.1) is what let a step run that is asked about otherwise: "Allowed without asking, by
             CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS." Claude Code itself leaves that variable out of account in a
             chat, so the chat says yes to a dangerous removal by it, with no card, where Claude Code's own terminal would
@@ -710,13 +718,18 @@ has no `turn`; a message sent into a running turn has it.
             A Helper asks one thing at a time, in words of its own: a `choose` card with one question `q1`, `own` and no
             choices, and `"skip":"stop"`: an answer with nothing in it ends the turn that asked. Its opener may answer
             it first; the card's `by` is that Terminal then.
-    plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
+    plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes; Claude Code's list
+            of tasks is told as one (0.48), with what was done before the turn left out
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
             More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for
             clients that know only that.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it
             held where the agent tells them (Claude Code). While it compacts, the state's `phase`
             is `compacting`.
+            `"of":"why"` (0.48), with no `turn`, before a turn the agent began by itself: what it went on for ("“Run the
+            tests” ended.", "“Look at the parser” sent a message."). `"of":"recap"` (0.48): what the agent said the
+            conversation stands at, as the person came back to it, in its own words behind "Recap: ". Claude Code's own
+            words to the person, on a limit for one, are plain or warning notes in the turn they came in (0.48).
             `"of":"asleep|waking|asks"`, id `asleep`: how an agent stands that was put to sleep (above).
             `"of":"again"` (0.29), id `again-ITEM`: Codex left the answer it was giving for a message read into
             its turn and gave it anew; the words it left (ITEM the first of them) are `gone`, as they are not in
@@ -836,7 +849,8 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
 
 `runs` are at most 12, `more` those left out; the first is the one the line speaks of. Of the same command the last run
 stands, `times` how often it ran, and one that failed until a run at least as wide after it came to an end that is
-known, or until later commands named each test as passed that it named as failed (0.48). One that began nothing, as its program, its folder or its script was not there, is no run. A script or a target
+known, or until later commands named each test as passed that it named as failed (0.48). One that began nothing, as its
+program, its folder or its script was not there, is no run. A script or a target
 called `check` is a run of tests where what it printed tells of some, else a command like others. `exit` is there only
 where it is the run's own, `ms` where the step ran nothing else. Where it is not, the last words of its tool say how it
 ended, as far as they are in sight and can be nobody else's: behind `tail`, behind a search that leaves every line of

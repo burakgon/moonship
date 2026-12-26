@@ -7,7 +7,7 @@ use super::Event;
 use super::claude::{answered_card, filler, iso_ms, output_of, step_end, told_mode, tools};
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
-use crate::chat::ran::{ENDED, HERE, PART};
+use crate::chat::ran::{ENDED, HERE, PART, TAME};
 use crate::chat::talk::{ACCESS, width};
 use std::collections::HashMap;
 
@@ -76,6 +76,9 @@ pub struct Transcript {
     /// Sub-agents that ended, by Claude's name for them: a message sets one
     /// to work again. And what each is called.
     rested: HashMap<String, (String, Open)>,
+    /// What each sub-agent was begun for, by the same name: what it writes to
+    /// Claude is told as from that.
+    begun: HashMap<String, String>,
     /// The tasks Claude keeps a list of, and the calls about them that wait
     /// for their result.
     tasked: tools::Tasks,
@@ -227,6 +230,20 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let at = text.find(&open)? + open.len();
     let end = text[at..].find(&format!("</{name}>"))?;
     Some(&text[at..at + end])
+}
+
+/// Whether words are Claude Code's own to Claude, in a tag of theirs, and
+/// nobody's who typed them: a page's `<div>` may be what was typed.
+fn tagged(words: &str) -> bool {
+    let Some(rest) = words.strip_prefix('<') else { return false };
+    let name = rest.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))).next().unwrap_or_default();
+    name.contains(['-', '_']) || matches!(name, "tick" | "channel")
+}
+
+/// What Claude Code calls the work in a notice of its own, in quotes.
+fn quoted(summary: &str) -> Option<&str> {
+    let (_, rest) = summary.split_once('"')?;
+    Some(rest.rsplit_once('"')?.0).filter(|name| !name.trim().is_empty())
 }
 
 /// A command as typed, `/name` and what came with it, where Claude answers
@@ -474,6 +491,18 @@ impl Transcript {
         let mut user = J::obj().with("id", id).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
         if pictures::send(&mut user, content, paths, self.place(key)) {
             user.set("text", unmarked(words));
+            return user;
+        }
+        // One dropped on it is typed as its long path.
+        let (left, files) = crate::uploads::named(words);
+        if !files.is_empty() {
+            let file = |path: &std::path::PathBuf| {
+                let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                let bytes = std::fs::metadata(path).map_or(0, |meta| meta.len());
+                J::obj().with("name", name).with("type", "application/octet-stream").with("bytes", bytes).with("path", path.display().to_string())
+            };
+            user.set("files", J::Arr(files.iter().map(file).collect()));
+            user.set("text", left);
         }
         user
     }
@@ -598,13 +627,24 @@ impl Transcript {
             return;
         }
         let uuid = record.str("uuid").unwrap_or_default().to_owned();
-        if record.get("origin").and_then(|o| o.str("kind")) == Some("task-notification") || words.starts_with("<task-notification>") {
+        let origin = record.get("origin").cloned().unwrap_or_default();
+        if origin.str("kind") == Some("task-notification") || words.starts_with("<task-notification>") {
             self.next(record);
+            let why = self.news(&words);
             self.notice(&words, when);
-            // Claude goes on by itself with what came back.
-            if self.turn.is_none() {
-                self.begin(format!("t-{uuid}"), when);
-            }
+            self.goes_on(&uuid, &why, when);
+            return;
+        }
+        if origin.str("kind") == Some("peer") {
+            self.next(record);
+            let who = self.writer(&origin);
+            self.goes_on(&uuid, &format!("“{who}” sent a message."), when);
+            self.wrote(&uuid, &origin, who, when);
+            return;
+        }
+        if origin.str("kind") == Some("auto-continuation") {
+            self.next(record);
+            self.goes_on(&uuid, "The usage limit was over, so it went on by itself.", when);
             return;
         }
         if words.starts_with("<bash-") {
@@ -612,7 +652,9 @@ impl Transcript {
             self.bash(&words, &uuid, when);
             return;
         }
-        if record.flag("isMeta") || record.flag("isCompactSummary") || words.trim().is_empty() || words.starts_with('<') {
+        let typed = origin.str("kind") == Some("human") || matches!(record.str("promptSource"), Some("typed" | "queued"));
+        let own = if typed { tagged(&words) } else { words.starts_with('<') };
+        if record.flag("isMeta") || record.flag("isCompactSummary") || words.trim().is_empty() || own {
             return;
         }
         // Typed at a prompt at rest, where nothing waits: what still does
@@ -766,6 +808,9 @@ impl Transcript {
             self.set(item.clone());
             let output = result.str("backgroundOutputPath").map(str::to_owned);
             let until = result.num("timeoutMs").filter(|_| open.name == "Monitor" && !result.flag("persistent")).map(|ms| when + ms);
+            if item.str("verb") == Some("agent") && !task.is_empty() {
+                self.begun.entry(task.clone()).or_insert_with(|| tools::called(&item));
+            }
             // One that works again had ended, heard or not.
             if let Some(before) = self.of_task(&task) {
                 self.over(&before, "done", "", when);
@@ -786,6 +831,11 @@ impl Transcript {
             Some("stopped_during_run") => Some("stopped"),
             _ => (record.str("toolDenialKind").is_some() || told.as_str() == Some("User rejected tool use")).then_some("refused"),
         };
+        if matches!(open.name.as_str(), "Agent" | "Task")
+            && let Some(task) = result.str("agentId")
+        {
+            self.begun.entry(task.to_owned()).or_insert_with(|| tools::called(&open.item));
+        }
         let item = open.item.with("ms", (when - open.began).max(0.0));
         let mut item = step_end(item, &open.name, &open.input, block, &result, how, &self.folder, None);
         pictures::give(&mut item, block.get("content"), self.place(&id));
@@ -797,6 +847,53 @@ impl Transcript {
         }
         self.set(item.with(ENDED, when));
         self.events.extend(words.map(Event::Set));
+    }
+
+    /// Claude goes on by itself where no turn runs, for `why`: that is said
+    /// where a message of the person would stand.
+    fn goes_on(&mut self, uuid: &str, why: &str, when: f64) {
+        if self.turn.is_none() {
+            self.set(J::obj().with("id", format!("w-{uuid}")).with("kind", "note").with("tone", "plain").with("text", why).with("of", "why"));
+            self.begin(format!("t-{uuid}"), when);
+        }
+    }
+
+    /// What a notice of Claude's says of which work, before it is taken in.
+    fn news(&self, words: &str) -> String {
+        let task = tag(words, "task-id").unwrap_or_default();
+        let step = tag(words, "tool-use-id").and_then(|id| self.steps.get(id)).or_else(|| self.steps.values().find(|open| !task.is_empty() && open.task == task));
+        let name = step.map(|open| tools::called(&open.item)).filter(|name| !name.is_empty());
+        let name = name.or_else(|| tag(words, "summary").and_then(quoted).and_then(tools::line));
+        let Some(name) = name else { return "Work in the background ended.".into() };
+        match (tag(words, "status"), tag(words, "event")) {
+            (Some("failed"), _) => format!("“{name}” failed."),
+            (Some("killed" | "stopped"), _) => format!("“{name}” was stopped."),
+            (None, Some(event)) if !event.trim_start().starts_with("[Monitor expired") => format!("News of “{name}”."),
+            _ => format!("“{name}” ended."),
+        }
+    }
+
+    /// Who wrote to Claude: a sub-agent of its own goes by its work, another
+    /// session by its name.
+    fn writer(&self, origin: &J) -> String {
+        let work = origin.str("senderTaskId").and_then(|task| self.begun.get(task)).cloned();
+        work.or_else(|| origin.str("name").and_then(tools::line)).unwrap_or_else(|| "Another agent".into())
+    }
+
+    /// What another agent wrote to Claude: a step, and the words in it.
+    fn wrote(&mut self, uuid: &str, origin: &J, who: String, when: f64) {
+        let title = if origin.str("senderTaskId").is_some() { "Message from a sub-agent" } else { "Message from another agent" };
+        let id = format!("p-{uuid}");
+        let mut item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", "tool").with("title", title).with("what", who).with("state", "done").with(TAME, true);
+        let mut words = J::obj().with("id", format!("{id}.0")).with("kind", "text").with("in", id.as_str());
+        if let Some(turn) = self.turn_id() {
+            item.set("turn", turn.as_str());
+            words.set("turn", turn);
+        }
+        self.set(item.with(ENDED, when));
+        if let Some(body) = origin.str("body").map(str::trim).filter(|body| !body.is_empty() && !self.lean) {
+            self.set(words.with("text", body));
+        }
     }
 
     /// The step whose work in the background Claude calls `task`.
@@ -911,6 +1008,31 @@ impl Transcript {
                 }
                 self.set(note);
             }
+            // What it said the conversation stood at, as the person came back.
+            Some("away_summary") => {
+                let words = record.str("content").unwrap_or_default();
+                let words = words.trim_end().trim_end_matches("(turn off recaps in /config)").trim();
+                if !words.is_empty() {
+                    let uuid = record.str("uuid").unwrap_or_default();
+                    self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "plain").with("text", format!("Recap: {words}")).with("of", "recap"));
+                }
+            }
+            // Claude Code's own words to the person, such as on a limit.
+            Some("informational") => {
+                let words = record.str("content").unwrap_or_default().trim();
+                if !words.is_empty() {
+                    let tone = match record.str("level") {
+                        Some("warning") => "warn",
+                        Some("error") => "bad",
+                        _ => "plain",
+                    };
+                    let mut note = J::obj().with("id", format!("r-{}", record.str("uuid").unwrap_or_default())).with("kind", "note").with("tone", tone).with("text", words);
+                    if let Some(turn) = self.turn_id() {
+                        note.set("turn", turn);
+                    }
+                    self.set(note);
+                }
+            }
             _ => {}
         }
     }
@@ -944,7 +1066,7 @@ impl Transcript {
         let words = unpaste(record.str("content").unwrap_or_default());
         match record.str("operation") {
             Some("enqueue") if words.starts_with("<task-notification>") => self.notice(&words, when),
-            Some("enqueue") if !words.starts_with('<') && !words.trim().is_empty() => {
+            Some("enqueue") if !tagged(&words) && !words.trim().is_empty() => {
                 let name = format!("q-{}-{}", when as u64, self.queued.len());
                 if let Some(item) = self.claim(&words, &name, true) {
                     self.queued.push(Queued { words, item, ours: true, when });
@@ -1023,11 +1145,21 @@ impl Transcript {
         if words.starts_with("<task-notification>") && tag(&words, "status").is_some() {
             return self.notice(&words, self.last);
         }
-        if attachment.str("type") != Some("queued_command") || attachment.get("origin").and_then(|o| o.str("kind")).is_some_and(|k| k != "human") {
+        if attachment.str("type") != Some("queued_command") {
             return;
         }
         let words = unpaste(&words);
         let uuid = attachment.str("source_uuid").or_else(|| record.str("uuid")).unwrap_or_default();
+        let origin = attachment.get("origin").cloned().unwrap_or_default();
+        match origin.str("kind") {
+            Some("peer") => {
+                let who = self.writer(&origin);
+                return self.wrote(uuid, &origin, who, self.last);
+            }
+            Some(kind) if kind != "human" => return,
+            _ if tagged(&words) => return,
+            _ => {}
+        }
         let (prompt, paths) = (attachment.get("prompt"), attachment.arr("inlinedImagePaths"));
         if let Some(at) = self.absorbed.iter().position(|absorbed| absorbed.words == words) {
             let Queued { mut item, ours, .. } = self.absorbed.remove(at);
@@ -1470,7 +1602,7 @@ mod tests {
         // Back before the second, on with another; what ended since counts
         // only where it began in what is left.
         let more = [says(16, Some(7), "Else"), answers(17, 16, "Other."), rests(18, 17), notice(19, 18, 3), notice(20, 19, 1), answers(21, 20, "It ran.")];
-        assert_eq!(told(&[&lines[..], &more].concat()), ["One", "make 1", "make 2", "First.", "Else", "Other.", "It ran.", "3 turns"]);
+        assert_eq!(told(&[&lines[..], &more].concat()), ["One", "make 1", "make 2", "First.", "Else", "Other.", "Work in the background ended.", "It ran.", "3 turns"]);
         // A compaction begins no other conversation.
         let parent = "00000000-0000-4000-8000-000000000015";
         let compacted = [
@@ -1483,7 +1615,7 @@ mod tests {
         // with by itself, is gone with it.
         let fuor = |next: &[String]| told(&[&lines[..], &[says(30, Some(15), "Fuor")], next].concat())[9..].to_vec();
         assert_eq!(fuor(&compacted), ["The conversation was compacted.", "Four", "Fourth.", "4 turns"]);
-        assert_eq!(fuor(&[notice(31, 15, 1), answers(32, 31, "It ran.")]), ["It ran.", "4 turns"]);
+        assert_eq!(fuor(&[notice(31, 15, 1), answers(32, 31, "It ran.")]), ["“make 1” ended.", "It ran.", "4 turns"]);
         // Gone back over it, too.
         assert_eq!(told(&[&lines[..], &compacted, &[says(20, Some(7), "Else")]].concat()), ["One", "make 1", "make 2", "First.", "Else", "2 turns"]);
     }
@@ -1750,6 +1882,80 @@ mod tests {
         ended.take(reader.take());
         assert_eq!(steps(&ended.items()), ["t1|Ran|Build the whole thing|stopped|2"]);
         assert_eq!(steps(&read(&begun.iter().map(String::as_str).collect::<Vec<_>>())), ["t1|Ran|Build the whole thing|stopped|3", "t2|Ran|make watch|stopped|1"]);
+    }
+
+    /// A record of `what` is at its beginning, `at` so many seconds.
+    fn wrote(uuid: &str, when: u32, rest: &str) -> String {
+        format!(r#"{{"uuid":"{uuid}","timestamp":"{}",{rest}}}"#, at(when))
+    }
+
+    #[test]
+    fn a_turn_claude_begins_by_itself_says_why_and_what_other_agents_write_to_it_is_told() {
+        let says = |uuid: &str, when: u32| wrote(uuid, when, r#""type":"assistant","message":{"id":"m","content":[{"type":"text","text":"So it is."}],"stop_reason":"end_turn"}"#);
+        let peer = |name: &str, more: &str, body: &str| format!(r#""origin":{{"kind":"peer","from":"x","name":"{name}","body":"{body}"{more}}}"#);
+        let lines = [
+            ASKS.to_owned(),
+            calls("t1", 1, "Agent", r#"{"description":"Look at the parser","prompt":"look"}"#),
+            came("t1", 2, r#"{"isAsync":true,"status":"async_launched","agentId":"x"}"#),
+            wrote("p1", 3, &format!(r#""type":"attachment","attachment":{{"type":"queued_command","prompt":"<agent-message from=\"x\">\nHalf **done**.\n</agent-message>",{}}}"#, peer("general-purpose", r#","senderTaskId":"x""#, "Half **done**."))),
+            says("a1", 4),
+            wrote("p2", 5, &format!(r#""type":"user","isMeta":true,"promptSource":"system",{},"message":{{"role":"user","content":"Another Claude session sent a message:\nThe disk is full."}}"#, peer("Tidy  up", "", "The disk is full."))),
+            says("a2", 6),
+            hears(7, "<task-id>x</task-id>\\n<status>completed</status>"),
+            wrote("n1", 7, r#""type":"user","promptSource":"system","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>x</task-id>\n<status>completed</status>\n<summary>Agent \"Look at the parser\" finished</summary>\n</task-notification>"}"#),
+            says("a3", 8),
+            wrote("n2", 9, r#""type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>w</task-id>\n<summary>Monitor event: \"the \"live\" log\"</summary>\n<event>signed in</event>\n</task-notification>"}"#),
+            says("a4", 10),
+            wrote("n3", 11, r#""type":"user","isMeta":true,"origin":{"kind":"auto-continuation"},"message":{"role":"user","content":"Your usage limit has reset. Continue."}"#),
+            wrote("i1", 12, r#""type":"system","subtype":"informational","level":"warning","content":"Usage limit reached"}"#.trim_end_matches('}')),
+            says("a5", 13),
+            wrote("i2", 14, r#""type":"system","subtype":"away_summary","content":"All of it is done. (turn off recaps in /config)""#),
+        ];
+        let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let shown = |item: &J| [item.str("kind"), item.str("title").or_else(|| item.str("text")), item.str("what"), item.str("turn").or_else(|| item.str("in"))].iter().flatten().copied().collect::<Vec<_>>().join("|");
+        let told: Vec<String> = items.iter().filter(|item| item.str("text") != Some("So it is.")).map(shown).collect();
+        assert_eq!(
+            told,
+            [
+                "user|Go",
+                "turn",
+                "step|Asked a sub-agent|Look at the parser|t-u1",
+                "step|Message from a sub-agent|Look at the parser|t-u1",
+                "text|Half **done**.|t-u1",
+                "note|“Tidy up” sent a message.",
+                "turn",
+                "step|Message from another agent|Tidy up|t-p2",
+                "text|The disk is full.|t-p2",
+                "note|“Look at the parser” ended.",
+                "turn",
+                "note|News of “the \"live\" log”.",
+                "turn",
+                "note|The usage limit was over, so it went on by itself.",
+                "turn",
+                "note|Usage limit reached|t-n3",
+                "note|Recap: All of it is done.",
+            ]
+        );
+        assert!(items.iter().any(|item| item.str("in") == Some("p-p1")) && items.iter().any(|item| item.str("tone") == Some("warn")));
+    }
+
+    #[test]
+    fn what_begins_with_a_tag_is_told_where_the_person_typed_it() {
+        let typed = |uuid: &str, words: &str, more: &str| wrote(uuid, 1, &format!(r#""type":"user",{more}"message":{{"role":"user","content":"{words}"}}"#));
+        let human = r#""promptSource":"typed","origin":{"kind":"human"},"#;
+        let taken = |uuid: &str, words: &str| wrote(uuid, 2, &format!(r#""type":"attachment","attachment":{{"type":"queued_command","prompt":"{words}"}}"#));
+        let lines = [
+            typed("u1", "<div> is not closed here", human),
+            typed("u2", "<local-command-stdout>Set model</local-command-stdout>", human),
+            typed("u3", "<ide_opened_file>a.rs</ide_opened_file>", ""),
+            typed("u4", "<b> of before", ""),
+            typed("u5", r#"<pasted_content id=\"1\">\n<?xml version=\"1.0\"?>\n</pasted_content id=\"1\"> what is this"#, human),
+            taken("q1", r"<task-notification>\n<task-id>x</task-id>\n</task-notification>"),
+            taken("q2", "<p> goes on, too"),
+        ];
+        let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let said: Vec<&str> = items.iter().filter(|item| item.str("kind") == Some("user")).filter_map(|item| item.str("text")).collect();
+        assert_eq!(said, ["<div> is not closed here", "<?xml version=\"1.0\"?> what is this", "<p> goes on, too"]);
     }
 
     #[test]

@@ -38,6 +38,48 @@ fn folder() -> Result<PathBuf, String> {
     crate::restore::path().and_then(|path| Some(path.parent()?.join("files"))).ok_or_else(|| "This computer has no state folder.".into())
 }
 
+/// The files kept here that `words` name by their whole paths, as they are
+/// typed into a Terminal they are dropped on, and the words without these.
+pub fn named(words: &str) -> (String, Vec<PathBuf>) {
+    folder().map_or_else(|_| (words.to_owned(), Vec::new()), |all| named_in(&all, words))
+}
+
+fn named_in(all: &Path, words: &str) -> (String, Vec<PathBuf>) {
+    let all = format!("{}/", all.display());
+    let (mut left, mut files, mut rest) = (String::new(), Vec::new(), words);
+    while let Some(at) = rest.find(&all) {
+        let (before, path) = rest.split_at(at);
+        let quote = before.chars().next_back().filter(|c| matches!(c, '\'' | '"'));
+        let before = quote.map_or(before, |quote| &before[..before.len() - quote.len_utf8()]);
+        // Up to the quote that ends it, else to a space no backslash is before.
+        let mut slash = false;
+        let ends = |c: char| match quote {
+            Some(quote) => c == quote,
+            None => {
+                let plain = !slash;
+                slash = plain && c == '\\';
+                plain && c.is_whitespace()
+            }
+        };
+        let end = path.find(ends).unwrap_or(path.len());
+        let own = if quote.is_some() { path[..end].to_owned() } else { path[..end].replace('\\', "") };
+        let id = own[all.len()..].split_once('/').filter(|(id, name)| id.len() > 32 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') && !name.is_empty() && !name.contains('/'));
+        let begins = before.chars().next_back().is_none_or(char::is_whitespace);
+        if id.is_some() && begins {
+            left.push_str(before);
+            files.push(PathBuf::from(&own));
+            rest = path[end..].strip_prefix(|c| Some(c) == quote).unwrap_or(&path[end..]);
+            // One space of the two that stood beside it.
+            rest = rest.strip_prefix(' ').unwrap_or(rest);
+        } else {
+            left.push_str(&rest[..at + all.len()]);
+            rest = &rest[at + all.len()..];
+        }
+    }
+    left.push_str(rest);
+    if files.is_empty() { (left, files) } else { (left.trim().to_owned(), files) }
+}
+
 fn io(e: std::io::Error) -> String {
     format!("The file could not be kept: {e}.")
 }
@@ -153,6 +195,22 @@ fn sweep(all: &Path, now: SystemTime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_dropped_on_a_terminal_are_found_in_the_words_typed_with_them() {
+        let all = Path::new("/home/ada/.local/state/moonship/files");
+        let id = "611313877ec979feab0d294ea44bdccd-486";
+        let named = |words: &str| {
+            let (left, files) = named_in(all, &words.replace("@", &format!("{}/{id}", all.display())));
+            (left, files.iter().map(|file| file.file_name().unwrap().to_str().unwrap().to_owned()).collect::<Vec<_>>())
+        };
+        let files = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        assert_eq!(named("@/a.json @/b keep both"), ("keep both".into(), files(&["a.json", "b"])));
+        assert_eq!(named("see '@/a plan.pdf', then @/my\\ notes.txt"), ("see , then".into(), files(&["a plan.pdf", "my notes.txt"])));
+        for as_is in ["cat @", "x@/a.json", "@/a/b.json is inside", "nothing"] {
+            assert!(named(as_is).1.is_empty() && !named(as_is).0.is_empty(), "{as_is}");
+        }
+    }
     use std::os::unix::fs::PermissionsExt;
 
     #[test]

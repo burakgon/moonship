@@ -1044,6 +1044,13 @@ impl Talk {
             (Some("ask"), _, Some("Run this command?")) => Some("code"),
             _ => None,
         };
+        // What its agent wrote over a command says what it is for.
+        if field == Some("what")
+            && item.get("about").is_none()
+            && let Some(over) = item.str("what").and_then(super::drive::claude::tools::written_over)
+        {
+            item.set("about", over);
+        }
         if let Some(field) = field {
             match item.str(field).and_then(|command| self.short(command)) {
                 Some(short) => item.set("short", short),
@@ -3993,6 +4000,20 @@ mod tests {
         assert_eq!(step.str("out").map(str::len), Some(OUT_KEPT));
         assert!(step.str("out").unwrap().ends_with("end"));
         assert_eq!(step.num("cut"), Some(3.0));
+    }
+
+    #[test]
+    fn a_command_says_what_its_own_comment_says_it_is_for() {
+        let mut t = talk("over");
+        let mut about = |more: &str| {
+            t.put(request(&format!(r#"{{"id":"s1","kind":"step","verb":"run","title":"Ran",{more}}}"#)));
+            t.item("s1").unwrap().str("about").map(str::to_owned)
+        };
+        assert_eq!(about(r###""what":"## Build  it all\nmake""###).as_deref(), Some("Build it all"));
+        assert_eq!(about(r#""about":"Make it","what":"\u0023 Build it all\nmake""#).as_deref(), Some("Make it"));
+        for none in ["#!/bin/sh\\nmake", "# only this", "make\\n# then", "#\\nmake"] {
+            assert_eq!(about(&format!(r#""what":"{none}""#)), None, "{none}");
+        }
     }
 
     #[test]

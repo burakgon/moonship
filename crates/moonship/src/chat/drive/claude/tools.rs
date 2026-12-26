@@ -55,13 +55,21 @@ pub(in crate::chat::drive) fn begun(id: &str, name: &str, input: &J, folder: &st
 }
 
 /// Words on one line, not too long; none of nothing.
-fn line(words: &str) -> Option<String> {
+pub(in crate::chat::drive) fn line(words: &str) -> Option<String> {
     let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
     let long = line.char_indices().nth(ABOUT).map(|(at, _)| at);
     match long {
         Some(at) => Some(format!("{}…", line[..at].trim_end())),
         None => Some(line).filter(|line| !line.is_empty()),
     }
+}
+
+/// What an agent wrote over a command it runs, in a comment of the shell's:
+/// none where the command is that comment, or the line that names its shell.
+pub(in crate::chat) fn written_over(command: &str) -> Option<String> {
+    let (first, rest) = command.trim_start().split_once('\n')?;
+    let words = first.strip_prefix('#').filter(|words| !words.starts_with('!') && !rest.trim().is_empty())?;
+    line(words.trim_start_matches('#'))
 }
 
 /// What a step is called where another one speaks of it: Claude's words on
