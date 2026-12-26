@@ -14,14 +14,14 @@ import org.junit.Test
 
 /** Finished turns that were told folded (0.48): what is missing of one is asked for as it is opened. */
 class ChatTurnsTest {
-    private class Case(scope: CoroutineScope) {
+    private class Case(scope: CoroutineScope, more: Boolean) {
         val program = ChatProgram(scope).apply {
             phase = "quiet"
             for ((at, turn) in listOf("one", "two").withIndex()) {
                 item(turn, "turn", at * 10, "end", "done")
                 item("$turn-words", "text", at * 10 + 9, "turn", turn)
             }
-            part = JSONObject("""{"from":0,"more":false,"left":{"one":20,"two":30}}""")
+            part = JSONObject("""{"from":0,"more":$more,"left":{"one":20,"two":30}}""")
             steps("one", "two")
         }
         val line = ChatLine(1, "test", "Ada's phone")
@@ -50,9 +50,9 @@ class ChatTurnsTest {
         fun has(step: String) = line.item(step) != null
     }
 
-    private fun played(block: suspend Case.() -> Unit) = runBlocking<Unit> {
+    private fun played(more: Boolean = false, block: suspend Case.() -> Unit) = runBlocking<Unit> {
         val job = Job(coroutineContext[Job])
-        Case(CoroutineScope(coroutineContext + job)).apply { program.connect(line); soon() }.block()
+        Case(CoroutineScope(coroutineContext + job), more).apply { program.connect(line); soon() }.block()
         job.cancelChildren()
         job.complete()
     }
@@ -101,6 +101,25 @@ class ChatTurnsTest {
         soon()
         assertEquals(listOf("two", "one"), asked)
         assertEquals(emptyMap<String, Int>(), turns.left)
+    }
+
+    /** A sub-agent that began long before is counted at once; who goes to it has its page first, unless they scroll on by themself. */
+    @Test fun aStepFromBeforeThePartIsCountedAndItsPageComesAsOneGoesToIt() = played(more = true) {
+        program.set(JSONObject("""{"id":"far","kind":"step","at":-5,"verb":"agent","state":"doing","turn":"old"}"""))
+        soon()
+        val far = line.item("far")!!
+        assertEquals(listOf(true, 1), listOf(turns.far(far), line.items.goingOn().size))
+        program.knows["page"] = JSONObject("""{"more":false,"items":[{"id":"old","kind":"turn","at":-6,"end":"done"}]}""")
+        var seen = 0
+        program.slow = true
+        turns.reach(far) { seen++ }
+        turns.stays()
+        program.slow = false
+        soon()
+        assertEquals(listOf(0, true), listOf(seen, turns.far(far)))
+        turns.reach(far) { seen++ }
+        soon()
+        assertEquals(listOf(1, false, 200), listOf(seen, turns.far(far), program.did("page").last().getInt("count")))
     }
 
     private companion object { const val SOON = 30L }

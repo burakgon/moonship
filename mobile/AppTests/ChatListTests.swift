@@ -125,6 +125,24 @@ import UIKit
         #expect(abs((talk.frame(saying: "What is said at 965.")?.minY ?? 0) - read.minY) < 1)
     }
 
+    /// A sub-agent that began long before is counted at once, and has no row; a press on it
+    /// brings its page, and the list to it.
+    @Test func aSubAgentFromBeforeThePartIsCountedAndAPressBringsItsPage() async throws {
+        let agent: [String: Any] = [
+            "id": "a", "kind": "step", "at": 100, "turn": "t0", "verb": "agent", "what": "Look", "state": "doing",
+        ]
+        let now = began.merging(["at": 960]) { $1 }
+        let (talk, list) = try await chat([agent, now] + words(961, 1000))
+        defer { talk.end() }
+        #expect(talk.feed.helpers.map(\.id) == ["a"] && list.shown == ["more", "running-t"])
+        let old: [String: Any] = ["id": "t0", "kind": "turn", "at": 99, "began": 1, "ms": 60_000, "end": "done"]
+        talk.answers["page"] = #""items":\#(json([old])),"more":false"#
+        talk.feed.show(try #require(talk.feed.helpers.first))
+        try await talk.until { !talk.feed.stand.follows }
+        #expect(talk.asked("page").map { $0["count"] as? Int } == [200])
+        #expect(list.shown.first == "turn-t0" && list.collection.contentOffset.y < 200)
+    }
+
     @Test func aTurnThatEndsWhereSomebodyReadsStaysOpenAndElseItFolds() async throws {
         // One that only answered would have no head to fold.
         let step: [String: Any] = [

@@ -320,13 +320,17 @@ import Testing
         ])
         let ask = item(["id": "q", "kind": "ask", "at": 3, "turn": "t0", "of": "choose", "state": "open"])
         let turn = item(["id": "t2", "kind": "turn", "at": 30, "began": 0])
-        // The end of the turn before is not shown until its beginning came. What was
-        // started long before and goes on is, with the turn it lies in.
+        // The end of the turn before is not shown until its beginning came, and of what was
+        // started long before and goes on nothing until its page did: it is only counted.
+        // What asks something is, with the turn it lies in.
         #expect(
             parted(
                 11, [far, server, ask] + steps(11, 20, of: "t1") + [turn] + steps(31, 31, of: "t2"), working: true)
-                == ["t0, 0 steps", "[b]", "between", "t2, 1 steps", "[s31]"])
+                == ["t0, 0 steps", "between", "t2, 1 steps", "[s31]"])
         #expect(ChatFeed.whole([ask] + steps(11, 11, of: "t1"), more: true, floor: 11).map(\.id) == ["q", "s11"])
+        let now = [turn] + steps(31, 31, of: "t2")
+        #expect(ChatFeed.whole([server] + now, more: true, floor: 30).map(\.id) == ["t2", "s31"])
+        #expect(parted(1, [far, server] + now, working: true) == ["t0, 1 steps", "[b]", "t2, 1 steps", "[s31]"])
     }
 
     /// The turn at work is one cell of the list. Of one that ran before the

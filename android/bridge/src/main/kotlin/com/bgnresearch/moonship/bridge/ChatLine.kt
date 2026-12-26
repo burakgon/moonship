@@ -2,6 +2,8 @@ package com.bgnresearch.moonship.bridge
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -263,7 +265,7 @@ class ChatLine(
     private var pipe: ChatPipe? = null
     private var inbox = ByteArrayOutputStream()
     private val waiting = LinkedHashMap<String, Pending>()
-    private var pageAsked = false
+    private val pages = Mutex()
     /** Items that grew and are not held: each was asked for whole once. */
     private val passed = HashSet<String>()
     /** The first part of this epoch is still coming: the next `ready` ends it. */
@@ -391,17 +393,14 @@ class ChatLine(
         return item
     }
 
-    /** Up to [count] items before [first]; false when none are left. */
+    /** Up to [count] items before [first]; false when none are left. Of one page at a time: who asks meanwhile waits for what that brings. */
     suspend fun older(count: Int = 40): Boolean {
-        if (pageAsked) return true
-        pageAsked = true
-        try {
+        if (pages.isLocked) return pages.withLock { more }
+        return pages.withLock {
             // Asked again on the next connection it may be of an epoch before, and a turn may have been opened meanwhile: what it brings does not reach to where
             // this part begins now. From there it is asked for once more, for nobody else will.
             if (!page(count) && more) page(count)
-            return more
-        } finally {
-            pageAsked = false
+            more
         }
     }
 

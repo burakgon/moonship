@@ -5,6 +5,7 @@ import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -59,6 +60,32 @@ internal class ChatTurns(private val line: ChatLine, private val scope: Coroutin
         if (!lacks(turn)) return sight()
         sights[turn] = sight
         if (opens(turn)) again(turn) else press(turn)
+    }
+
+    /** Whether [step], which is held, has no place in the chat yet: it is from before the part that is here, and only counted until its page comes. */
+    fun far(step: ChatItem) = line.more && line.item(step.id) != null && begun(line.items, line.more, line.floor).none { it.id == step.id }
+
+    private var reaches: Job? = null
+
+    /** Asks for older items until [step], which is [far], has its place, and then does [sight]. */
+    fun reach(step: ChatItem, sight: () -> Unit) {
+        stays()
+        reaches = scope.launch {
+            try {
+                while (far(step)) line.older(200)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@launch
+            }
+            sight()
+        }
+    }
+
+    /** Whoever goes on by themself meanwhile is taken nowhere any more. */
+    fun stays() {
+        reaches?.cancel()
+        reaches = null
     }
 
     /** The conversation told something; [before]: what was held until then. */

@@ -171,8 +171,11 @@ extension ChatFeed {
     }
 
     /// The chat goes to a step, and has it open: a press on one of those that go on by
-    /// themselves, or that ended beside them.
+    /// themselves, or that ended beside them. The page of one that is only counted so far
+    /// comes first.
     func show(_ step: ChatItem) {
+        stays()
+        guard !far(step.id) else { return reach(step.id) }
         opened.insert(step.id)
         let rows = Self.rows(
             items, state: state, opened: opened, shows: shows, over: over, left: left, rests: rests)

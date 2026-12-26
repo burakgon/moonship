@@ -714,7 +714,7 @@ private fun inSight(note: ChatItem, failed: Boolean, after: Boolean, more: Boole
 
 /** What is shown of [items] while [more] of them may come before the part held without a gap, which begins at [floor]: of a turn whose beginning is not
  * here yet nothing, for its rows would fold as that came, under what is being read. All of it where no other turn is here. Of what is held from before that
- * part only what its rows lie in, and what is not over. */
+ * part only what its rows lie in, and what waits for somebody: a step at work from there is counted, and has its row once a page brought what is around it. */
 internal fun begun(items: List<ChatItem>, more: Boolean, floor: Double? = null): List<ChatItem> {
     if (!more) return items
     val at = if (floor == null) 0 else items.indexOfFirst { it.at >= floor }.let { if (it < 0) items.size else it }
@@ -726,9 +726,10 @@ internal fun begun(items: List<ChatItem>, more: Boolean, floor: Double? = null):
     if (before.isEmpty()) return shown
     val holds = HashSet<String>()
     fun lies(item: ChatItem) = listOfNotNull(item.turn, item.within).forEach(holds::add)
+    fun stays(item: ChatItem) = item.id in holds || item.unsettled && item.kind != "step"
     shown.forEach(::lies)
-    before.asReversed().forEach { if (it.id in holds || it.unsettled) lies(it) }
-    return before.filter { it.id in holds || it.unsettled } + shown
+    before.asReversed().forEach { if (stays(it)) lies(it) }
+    return before.filter(::stays) + shown
 }
 
 /** A step that failed, was stopped or refused, or whose command ended with another code than 0 (feed.rs `went_wrong`). */

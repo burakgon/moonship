@@ -205,6 +205,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // Rows that do not fill the list do not move under a finger that asks for more of them.
     LaunchedEffect(list) {
         list.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) turns.stays()
             if (it is DragInteraction.Start && stand.pages > 0) {
                 stand.pages = 0
                 if (nearTop) room.older()

@@ -117,9 +117,12 @@ class ChatRowsTest {
         val server = """{"id":"b","kind":"step","at":2,"verb":"run","title":"Run","what":"serve","state":"doing","background":true,"turn":"t0"}"""
         val turn = """{"id":"t2","kind":"turn","at":30}"""
         val ask = """{"id":"q","kind":"ask","at":3,"of":"choose","state":"open","turn":"t0"}"""
-        // The end of the turn before is not shown until its beginning came. What was started long before and goes on is, with the turn it lies in.
-        assertEquals(listOf("line of t0, 0 steps", "sb", "between", "ss31"), parted(11.0, far, server, ask, *steps(11, 20, "t1"), turn, *steps(31, 31, "t2"), working = true))
+        // The end of the turn before is not shown until its beginning came, and of what was started long before and goes on nothing until its page did: it is
+        // only counted. What asks something is, with the turn it lies in.
+        assertEquals(listOf("line of t0, 0 steps", "between", "ss31"), parted(11.0, far, server, ask, *steps(11, 20, "t1"), turn, *steps(31, 31, "t2"), working = true))
         assertEquals(listOf("q", "s11"), begun(items(listOf(ask, *steps(11, 11, "t1")).joinToString(",")), more = true, 11.0).map { it.id })
+        assertEquals(listOf("t2", "s31"), begun(items(listOf(server, turn, *steps(31, 31, "t2")).joinToString(",")), more = true, 30.0).map { it.id })
+        assertEquals(listOf("line of t0, 1 steps", "sb", "ss31"), parted(1.0, far, server, turn, *steps(31, 31, "t2"), working = true))
     }
 
     @Test fun aFoldedTurnKeepsThePicturesOfItsStepsAndOfItsAgents() {

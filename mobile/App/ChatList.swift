@@ -1201,7 +1201,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         loadIfNearTop()
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { marking.scrolls() }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        marking.scrolls()
+        feed.stays()
+    }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate goesOn: Bool) {
         if !goesOn { marking.rests() }

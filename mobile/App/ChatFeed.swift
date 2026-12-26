@@ -276,6 +276,40 @@ final class ChatFeed {
         return true
     }
 
+    /// Whether a step that is held has no place in the chat yet: it is from before the part
+    /// that is here, and only counted until its page comes.
+    func far(_ step: String) -> Bool {
+        more && items.contains { $0.id == step }
+            && !Self.whole(items, more: more, floor: floor).contains { $0.id == step }
+    }
+
+    @ObservationIgnored private var reaching: Task<Void, Never>?
+
+    /// Asks for older items until a step that is `far` has its place, and goes there then.
+    func reach(_ step: String) {
+        stays()
+        paging = true
+        reaching = Task {
+            while !Task.isCancelled, far(step), (try? await session.older(count: 200)) != nil { sync() }
+            guard !Task.isCancelled else { return }
+            // It ended meanwhile, in a turn that is told folded: all of that comes first.
+            if let turn = items.first(where: { $0.id == step && $0.state != "doing" })?.turn, lacks(turn) {
+                try? await session.whole(turn: turn)
+            }
+            guard !Task.isCancelled else { return }
+            stays()
+            if !far(step), let step = items.first(where: { $0.id == step }) { show(step) }
+        }
+    }
+
+    /// Whoever goes on by themself meanwhile is taken nowhere any more.
+    func stays() {
+        guard let reaching else { return }
+        reaching.cancel()
+        self.reaching = nil
+        paging = false
+    }
+
     /// An answer did not count: a card that still stands says why, one
     /// answered meanwhile says by whom.
     func refuse(_ id: String, _ words: String) {
@@ -693,7 +727,8 @@ final class ChatFeed {
     /// waits for its head. Shown, its rows would fold as the head came, under
     /// what is being read. All of it when nothing else is held: a turn longer
     /// than the pages held. Of what is held from before that part only what its
-    /// rows lie in, and what is not over.
+    /// rows lie in, and what waits for somebody: a step at work from there is
+    /// counted, and has its row once a page brought what is around it.
     static func whole(_ items: [ChatItem], more: Bool, floor: Double? = nil) -> [ChatItem] {
         guard more else { return items }
         let at = floor.map { floor in items.firstIndex { $0.at >= floor } ?? items.endIndex } ?? 0
@@ -709,9 +744,10 @@ final class ChatFeed {
         guard !before.isEmpty else { return Array(shown) }
         var holds = Set<String>()
         func lies(_ item: ChatItem) { holds.formUnion([item.turn, item["in"]?.string].compactMap(\.self)) }
+        func stays(_ item: ChatItem) -> Bool { holds.contains(item.id) || item.unsettled && item.kind != "step" }
         shown.forEach(lies)
-        for item in before.reversed() where holds.contains(item.id) || item.unsettled { lies(item) }
-        return before.filter { holds.contains($0.id) || $0.unsettled } + shown
+        for item in before.reversed() where stays(item) { lies(item) }
+        return before.filter(stays) + shown
     }
 
     /// A press on the pictures folded away with a finished turn.

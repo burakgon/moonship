@@ -231,6 +231,9 @@ internal val ChatRoom.compacting get() = state?.phase == "compacting"
 private fun ChatRoom.stopAll(items: List<ChatItem>) { for (item in items) act(item, "stop") }
 /** The conversation goes to the step that [item] is, open, with what holds it folded away: of the work a chat [shows] so much. */
 internal fun ChatRoom.show(item: ChatItem, shows: String) {
+    turns.stays()
+    // The page of one that is only counted so far comes first.
+    if (turns.far(item)) return turns.reach(item) { show(item, shows) }
     fun goes() {
         for (key in toSee(item, items, opened, shows, turns.left)) opened[key] = true
         goTo = "s" + item.id
