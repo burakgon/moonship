@@ -15,7 +15,7 @@
     <string name="chat_failed">başarısız</string>
     <string name="chat_stopped">durduruldu</string>
     <string name="chat_refused">reddedildi</string>
-    <string name="chat_earlier">%1$s önce</string>
+    <string name="chat_earlier">önceki %1$s</string>
     <string name="chat_plan_of">%1$d / %2$d</string>
     <string name="chat_unsure">Ulaşmış olabilir.</string>
     <string name="chat_send_again">Yeniden Gönder</string>
@@ -100,6 +100,13 @@
     <string name="chat_fullness">%1$s / %2$s token · %%%3$d</string>
     <string name="chat_copy_command">Komutu Kopyala</string>
     <string name="chat_copy_output">Çıktıyı Kopyala</string>
+    <string name="chat_copy_table">Tabloyu Kopyala</string>
+    <string name="chat_copy_markdown">Markdown Olarak Kopyala</string>
+    <string name="chat_copy_csv">CSV Olarak Kopyala</string>
+    <string name="chat_copy_sheet">Elektronik Tablo İçin Kopyala</string>
+    <string name="chat_quote">Alıntıla</string>
+    <string name="chat_reply">Yanıtla</string>
+    <string name="chat_yesterday">Dün %1$s</string>
     <string name="chat_picture_place">%1$d / %2$d</string>
     <string name="chat_picture_broken">Bu resim gösterilemiyor.</string>
     <string name="chat_file_elsewhere">Bu dosya projede değil.</string>

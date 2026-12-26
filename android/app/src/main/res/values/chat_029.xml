@@ -108,7 +108,6 @@
     <string name="rewind_no_checkpoint">The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository.</string>
     <string name="rewind_keep">Keep the Files</string>
     <string name="rewind_files">Take the Files Back Too</string>
-    <string name="takeback_more">Go On from Here</string>
     <string name="fork_here">Fork from Here</string>
     <string name="fork_conversation">Fork from the Last Answer</string>
     <string name="continue_with">Continue with Another Agent…</string>

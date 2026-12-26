@@ -206,8 +206,9 @@ internal fun ChatEnclosed(room: ChatRoom) {
     if (writing.files.isEmpty() && reading.isEmpty() && writing.quotes.isEmpty() && writing.kept.isEmpty()) return
     val app = LocalContext.current
     EnclosedRow("chat-files") {
-        for (quote in writing.quotes) Enclosed(quote.optString("from").ifEmpty { t(R.string.foot_quote) }, quote.optString("text").trim().lineSequence().firstOrNull(),
-            { Glyph(G.MessagesSquare, tint = ink.muted, size = 18.dp) }) { writing.removeKept(quote) }
+        for (quote in writing.quotes) SaidQuote(quote.optString("from"), quote.optString("text"), quote.opt("code") as? String).let { said ->
+            Enclosed(quotedFrom(said.from).ifEmpty { t(R.string.foot_quote) }, said.first, { Glyph(G.Reply, tint = ink.muted, size = 18.dp) }) { writing.removeKept(quote) }
+        }
         for (file in writing.kept) Enclosed(named(file), size(app, file), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }) { writing.removeKept(file) }
         EnclosedFiles(writing.files, reading, writing::remove)
     }

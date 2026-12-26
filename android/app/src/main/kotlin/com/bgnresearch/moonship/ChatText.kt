@@ -18,6 +18,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -41,9 +42,11 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -261,7 +264,7 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, spot: Ch
         is MdBlock.Paragraph -> SpansText(block.spans, link, TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line), color, spot)
         is MdBlock.Heading -> SpansText(block.spans, link, TextStyle(fontSize = ChatSizes.heading(block.level), lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
             color, spot, Modifier.padding(top = 4.dp).semantics { heading() })
-        is MdBlock.Code -> DrawnCode(block, spot)
+        is MdBlock.Code -> DrawnCode(block, spot, link)
         is MdBlock.Formula -> DrawnFormula(block, spot) {
             val lines = remember { TextLines() }
             Text(block.written, Modifier.markable(spot, lines), color = color, style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line), onTextLayout = lines)
@@ -305,26 +308,27 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, spot: Ch
     }
 }
 
-/** Code in its card. Of what is or was to be drawn ([one]) it is the text: with the way back to its picture, or with why there is none. */
+/** Code in its card, in the colours of its language: a line that is too long goes on under itself, two letters in. Of what is or was to be drawn ([one]) it is the text: with the way
+ * back to its picture, or with why there is none. */
 @Composable
-internal fun CodeBlock(block: MdBlock.Code, spot: ChatSpot?, one: ChatDrawing? = null, drawings: ChatDrawings? = null) {
-    // On a phone the block moves sideways like a table and never wraps.
-    val codeScroll = rememberScrollState()
+internal fun CodeBlock(block: MdBlock.Code, spot: ChatSpot?, link: (String) -> Unit, one: ChatDrawing? = null, drawings: ChatDrawings? = null) {
     val lines = remember { TextLines() }
+    val palette = ink
+    val code = remember(block, palette) { colored(block, palette) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.text.copy(alpha = CARD))) {
-        CardHead(languageName(block.lang).ifEmpty { " " }) {
+        CardHead({ CodeTitle(block, link) }) {
             if (one?.drawn != null) AnswerButton(G.Image, t(R.string.drawing_show), t(R.string.drawing_show), Modifier.testTag("chat-diagram-show")) { one.asText = false }
             ChatCopyButton(block.text, label = t(R.string.agent_copy_code))
         }
-        Text(
-            block.text,
-            Modifier.fillMaxWidth().fadingEdges(codeScroll).horizontalScroll(codeScroll).padding(start = 14.dp, end = 14.dp, bottom = 13.dp).markable(spot, lines, codeScroll),
-            fontFamily = FontFamily.Monospace, fontSize = ChatSizes.code, lineHeight = ChatSizes.codeLine, softWrap = false, color = ink.text, onTextLayout = lines,
-        )
+        Text(code, Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 13.dp).markable(spot, lines), color = ink.text, style = CODE_TEXT, onTextLayout = lines)
         val why = one?.why
         if (why != null && drawings != null) WhyNotDrawn(why, drawings, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 13.dp))
     }
 }
+
+/** Code as it is set. A letter of its is as wide as every other. */
+private val CODE_TEXT = TextStyle(fontFamily = FontFamily.Monospace, fontSize = ChatSizes.code, lineHeight = ChatSizes.codeLine, letterSpacing = 0.sp,
+    textIndent = TextIndent(restLine = ChatSizes.code * 1.2f), lineBreak = LineBreak.Simple)
 
 /** Between the columns of a table. */
 internal val TABLE_GAP = 20.dp
@@ -362,20 +366,23 @@ private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit, spot: ChatSp
         }
         val total = widths.fold(0.dp) { sum, w -> sum + w } + TABLE_GAP * (columns - 1)
         val scroll = rememberScrollState()
-        Box(Modifier.fadingEdges(scroll).horizontalScroll(scroll)) {
-            Column(Modifier.width(total)) {
-                texts.forEachIndexed { index, cells ->
-                    Row(Modifier.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(TABLE_GAP)) {
-                        for (c in 0 until columns) MdText(
-                            cells[c], link, Modifier.alignByBaseline().width(widths[c]).padding(vertical = 8.dp),
-                            style = if (index == 0) bold else plain, color = ink.text,
-                            textAlign = when (table.align.getOrNull(c)) { "right" -> TextAlign.End; "center" -> TextAlign.Center; else -> TextAlign.Start },
-                            formulas = formulas?.takeIf { cells[c].hasStringAnnotations(FORMULA, 0, cells[c].length) }, spot = spot?.plus(index)?.plus(c), sideways = scroll,
-                        )
+        Column(Modifier.width(minOf(total, maxWidth)), horizontalAlignment = Alignment.End) {
+            Box(Modifier.fadingEdges(scroll).horizontalScroll(scroll)) {
+                Column(Modifier.width(total)) {
+                    texts.forEachIndexed { index, cells ->
+                        Row(Modifier.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(TABLE_GAP)) {
+                            for (c in 0 until columns) MdText(
+                                cells[c], link, Modifier.alignByBaseline().width(widths[c]).padding(vertical = 8.dp),
+                                style = if (index == 0) bold else plain, color = ink.text,
+                                textAlign = when (table.align.getOrNull(c)) { "right" -> TextAlign.End; "center" -> TextAlign.Center; else -> TextAlign.Start },
+                                formulas = formulas?.takeIf { cells[c].hasStringAnnotations(FORMULA, 0, cells[c].length) }, spot = spot?.plus(index)?.plus(c), sideways = scroll,
+                            )
+                        }
+                        if (index < all.lastIndex) HorizontalDivider(Modifier.width(total), color = ink.hairline)
                     }
-                    if (index < all.lastIndex) HorizontalDivider(Modifier.width(total), color = ink.hairline)
                 }
             }
+            TableCopy(table)
         }
     }
 }

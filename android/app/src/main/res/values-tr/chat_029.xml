@@ -99,7 +99,6 @@
     <string name="rewind_no_checkpoint">Dosyalar geri alınamaz: gönderildiğinde dosyaların kontrol noktası tutulmadı. Kontrol noktası için klasörün bir Git deposunda olması gerekir.</string>
     <string name="rewind_keep">Dosyaları Koru</string>
     <string name="rewind_files">Dosyaları da Geri Al</string>
-    <string name="takeback_more">Buradan Devam Et</string>
     <string name="fork_here">Buradan Çatalla</string>
     <string name="fork_conversation">Son Yanıttan Çatalla</string>
     <string name="continue_with">Başka Bir Ajanla Sürdür…</string>

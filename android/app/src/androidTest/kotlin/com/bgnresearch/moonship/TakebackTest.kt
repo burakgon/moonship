@@ -127,29 +127,33 @@ internal class TakebackTest {
     @Test fun anAgentThatForksNothingHasOneWayOn() {
         draw { talked() }
         tap("answer-more-x1")
-        seen("continue-list")
         assertFalse(there("fork-here"))
+        tap("continue-with")
+        seen("continue-list")
     }
 
     @Test fun nothingGoesOnFromASideQuestion() {
         draw("fork", from = JSONObject().put("chat", "7a").put("as", "side")) { talked() }
-        seen("copy-x1")
-        assertFalse(there("answer-more-x1"))
+        tap("answer-more-x1")
+        seen("answer-reply")
+        assertFalse(there("fork-here") || there("continue-with"))
     }
 
     /** The computer keeps no chat of it that a new one could go on from. */
     @Test fun nothingGoesOnFromAnAgentInItsOwnProgramThatCannotBeCopied() {
         draw("queue", follows = true) { talked() }
-        seen("copy-x1")
-        assertFalse(there("answer-more-x1"))
+        tap("answer-more-x1")
+        seen("answer-reply")
+        assertFalse(there("fork-here") || there("continue-with"))
     }
 
     /** What was said there tells the program that reads it, where that is one that can: to an agent that forks nothing too. */
     @Test fun anAgentInItsOwnProgramGoesOnWithAnotherWhereItsComputerCanTellWhatWasSaid() {
         draw("queue", "room", "agents", follows = true) { talked() }
         tap("answer-more-x1")
-        seen("continue-list")
         assertFalse(there("fork-here"))
+        tap("continue-with")
+        seen("continue-list")
     }
 
     // Going back

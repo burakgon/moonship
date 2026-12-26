@@ -77,14 +77,14 @@ internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label:
     }
 }
 
-/** A quiet button under an answer: its [sign] and the [word] beside it, which is there whole or, where the row has no room for it, not at all. [name]
- * is what it is called either way. */
+/** A quiet button under an answer: its [sign] and the [word] beside it, which is there whole or, where the row has no room for it, not at all; one without a word
+ * is its sign alone. [name] is what it is called either way. */
 @Composable
 internal fun AnswerButton(sign: G, word: String, name: String, modifier: Modifier = Modifier, tint: Color = ink.muted, enabled: Boolean = true, press: () -> Unit) {
     Row(modifier.sizeIn(minWidth = Measure.target, minHeight = Measure.target).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = press)
         .semantics { contentDescription = name }.padding(horizontal = ANSWER_SIDE), Arrangement.Center, Alignment.CenterVertically) {
         Glyph(sign, tint = tint, size = ANSWER_SIGN.grown())
-        Text(word, Modifier.layout { measurable, constraints ->
+        if (word.isNotEmpty()) Text(word, Modifier.layout { measurable, constraints ->
             val placed = measurable.measure(Constraints())
             val wide = 6.dp.roundToPx() + placed.width
             if (wide > constraints.maxWidth) layout(0, 0) {} else layout(wide, placed.height) { placed.placeRelative(wide - placed.width, 0) }

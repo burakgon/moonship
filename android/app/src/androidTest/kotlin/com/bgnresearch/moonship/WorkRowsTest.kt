@@ -257,7 +257,7 @@ internal class WorkRowsTest {
     private fun hold(at: String, wrong: MutableList<String>) {
         val window = ui.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot
         // Under an answer a button without room for its word is its sign alone.
-        val buttons = listOf(R.string.copy, R.string.chat_fork_word, R.string.card_continue_with).map { own().getString(it) }
+        val buttons = listOf(R.string.copy).map { own().getString(it) }
         val acted = chat!!.room.items.flatMap { item -> listOf("what", "short", "code").map { item.json.optString(it) } + item.out.lines() }
         for (words in ui.cutIn("window")) if (words !in buttons && acted.none { words.trim() in it }) wrong += "$at: “${words.take(40)}” is cut"
         // No line of a phone holds the name of a setting such as this one.

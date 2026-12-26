@@ -18,7 +18,13 @@ internal data class ChatPiece(
     val lead: String = "",
     /** What parts it from the one before it where both are copied. */
     val gap: String = PARAGRAPH,
+    /** It is code with tabs in it, which is seen with spaces in their place: this is what was written. */
+    val tabs: String? = null,
 ) {
+    /** The part of it from one place to another, as it is copied. */
+    fun part(from: Int, to: Int): String =
+        if (tabs == null) words.substring(minOf(from, words.length), minOf(to, words.length)) else tabs.substring(untabbed(tabs, from), untabbed(tabs, to))
+
     companion object {
         const val PARAGRAPH = "\n\n"
         private const val LINE = "\n"
@@ -26,7 +32,7 @@ internal data class ChatPiece(
 
         /** Those of a row of the chat: what was said in it. Its steps, notes and buttons are none. */
         fun of(row: ChatRow): List<ChatPiece> = when (row) {
-            is ChatRow.Said -> if (row.item.text.isEmpty()) emptyList() else listOf(ChatPiece(listOf(0), row.item.text))
+            is ChatRow.Said -> row.item.ownWords.let { if (it.isEmpty()) emptyList() else listOf(ChatPiece(listOf(0), it)) }
             is ChatRow.Words -> of(readCached(row.item.text, row.item.open))
             else -> emptyList()
         }
@@ -37,7 +43,7 @@ internal data class ChatPiece(
             when (block) {
                 is MdBlock.Paragraph -> listOf(ChatPiece(here, block.spans.words, inset))
                 is MdBlock.Heading -> listOf(ChatPiece(here, block.spans.words, inset))
-                is MdBlock.Code -> listOf(ChatPiece(here, block.text))
+                is MdBlock.Code -> listOf(ChatPiece(here, tabbed(block.text), tabs = block.text.takeIf { '\t' in it }))
                 is MdBlock.Formula -> listOf(ChatPiece(here, block.written))
                 is MdBlock.Quote -> of(block.blocks, here, inset)
                 is MdBlock.Listing -> block.items.flatMapIndexed { number, item ->
@@ -110,6 +116,9 @@ internal class ChatMarks(private val read: (ChatRow) -> List<ChatPiece> = { Chat
 
     fun clear() = mark(null, null)
 
+    /** The row that all of it is in; none where it is in several. */
+    val row: ChatRow? get() = span?.let { (first, last) -> if (first.text.row == last.text.row) number(first.text.row)?.let(rows::get) else null }
+
     /** All of the messages that it is in, and once that is marked, all of the chat. */
     fun markAll() {
         val span = span ?: return
@@ -161,7 +170,7 @@ internal class ChatMarks(private val read: (ChatRow) -> List<ChatPiece> = { Chat
             parts.forEachIndexed { at, (row, piece, range) ->
                 if (at > 0) append(if (parts[at - 1].first == row) piece.gap else ChatPiece.PARAGRAPH)
                 if (range.min == 0 && parts.size > 1) append(piece.lead)
-                append(piece.words, minOf(range.min, piece.words.length), minOf(range.max, piece.words.length))
+                append(piece.part(range.min, range.max))
             }
         }
     }

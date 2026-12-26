@@ -94,7 +94,7 @@ What went well of the work folds into lines such as **Read 3 files, ran 2 comman
 
 Tap a file that an answer names, `src/draw.rs:12`, to open it at that line. In a project with several repositories it opens in the one it is in, also where the agent names it from its own: `../server/src/draw.rs`.
 
-Touch and hold a word in a chat to mark it, and go on without lifting to mark more: over lists, code and tables, and over the messages before and after it. Near the upper or the lower edge the chat goes on by itself, and each end has a handle to move it by afterwards. **Copy** and **Share** take all that is marked as it reads, also what is not on the screen. **Select All** marks the whole message, and pressed again the whole chat.
+Touch and hold a word in a chat to mark it, and go on without lifting to mark more: over lists, code and tables, and over the messages before and after it. Near the upper or the lower edge the chat goes on by itself, and each end has a handle to move it by afterwards. **Quote** puts what is marked into the field, to say something to it; **Copy** and **Share** take all of it as it reads, also what is not on the screen. **Select All** marks the whole message, and pressed again the whole chat.
 
 **About**, in the **…** of a chat, says what the conversation is: its agent, how full it is and what it used, what runs in it and can be stopped, what is still to do, its sub-agents, and its MCP servers, in the chat of every agent: one of the list you keep on that computer says “Your list”, and where the agent allows it each is turned on and off there. **/status**, **/context**, **/todos**, **/agents** and **/mcp** open it where they are. How full it is stands there for every agent that tells it, and what fills it where the agent says that too. **Sub-agents** lists those at work now, each with its stop, then the types the agent may hand work to here: **Open** shows the file a type is in, **Use** puts its name in the field, and **New Sub-agent** makes one in the project. A model or a mode that cannot be chosen now stands dim and says why.
 
@@ -104,7 +104,9 @@ When an agent asks whether to start on its plan, tap a line of the plan and writ
 
 Tap a message of yours for **Edit from Here**: the conversation goes back to before it, and its words stand in the field. **Undo** in the chat brings everything back until you send something. An agent in its own Terminal does this too, and its Terminal shows it. Where it cannot, a line over the field says why, with a button to its Terminal.
 
-Under an answer, **Fork** goes on from there in a new chat, with the same agent or with another one that is told what was said.
+Under an answer, **…** says when it was, and has **Reply**, which quotes how it begins, **Fork from Here**, which goes on from there in a new chat, and **Continue with Another Agent**, which is told what was said. Of a message that quotes something the quote is one line over it, which opens; a long one of yours shows its first rows and **Show All**.
+
+Code in an answer has the name of its file and the colours of its language, and a line that is too long goes on under itself. The sign under a table copies it as Markdown, as CSV or for a spreadsheet.
 
 A diagram an agent writes in Mermaid and a formula it writes in TeX stand in its answer as pictures, drawn on the phone, also without a connection. Tap a diagram, or **Open Large**, to see it over the whole screen, closer with two fingers and with **Share**; **Show Text** brings its text. What cannot be drawn stays text and says why.
 

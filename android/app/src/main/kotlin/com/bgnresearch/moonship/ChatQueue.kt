@@ -191,9 +191,9 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry
     // For TalkBack: a finger takes it there.
     val steps = if (!each) emptyList() else listOfNotNull(up.takeIf { row.place > 0 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place - 1); true } },
         down.takeIf { row.place < count - 1 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place + 1); true } })
-    WaitBubble(if (who == null) message.text else "$who: ${message.text}", names, "waiting-${message.id}", more = "waiting-more-${message.id}", lifted = lifted, steps = steps,
+    WaitBubble(message.text, names, "waiting-${message.id}", more = "waiting-more-${message.id}", lifted = lifted, steps = steps,
         meant = { room.taken.meant() }, quiet = asked, hold = { close -> carry?.lift(row, close) }, whole = room.taken.opened(message.id),
-        turn = { room.taken.open(message.id, it) }, menu = {
+        turn = { room.taken.open(message.id, it) }, who = who, menu = {
         val other = room.editing != null
         group {
             if (!lost) item(t(R.string.queue_edit), G.Pencil, "waiting-change-${message.id}", note = if (other) t(R.string.wait_change_first) else null, enabled = !other && !asked) {
@@ -273,12 +273,12 @@ internal fun Unsent(host: Computer, notices: Notices) {
 /** Words that have not been said yet, in the place of a message at the right: its outline dashed. Under them what they wait for, with what can
  * be done at once, and the rest in the [menu] at "…". Held, the words are taken up ([hold]) with their menu; TalkBack has [steps] for that. [lifted], they are as wide as they
  * need, and stand off from nothing. A touch that is not [meant] for them does nothing; [quiet], something is asked about them already. Of a long one the first rows stand, and an
- * arrow at their end opens it where it stands ([turn]), to about as much as the screen has ([whole]). */
+ * arrow at their end opens it where it stands ([turn]), to about as much as the screen has ([whole]). [who] sent it, where that is not the person. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Color = ink.text, more: String = "", lifted: Boolean = false,
     steps: List<CustomAccessibilityAction> = emptyList(), meant: () -> Boolean = { true }, quiet: Boolean = false, hold: ((close: () -> Unit) -> Unit)? = null,
-    whole: Boolean = false, turn: (whole: Boolean) -> Unit = {}, menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
+    whole: Boolean = false, turn: (whole: Boolean) -> Unit = {}, who: String? = null, menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     // The same menu, beside the words themselves: who holds them sees what is held.
     var shown by remember { mutableStateOf(false) }
@@ -296,9 +296,12 @@ private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Co
                     Text(name, color = ink.muted, style = Type.second, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
                 if (files.size > FILES) Text("+${files.size - FILES}", color = ink.muted, style = Type.second)
-                if (words.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                val quotes = remember(words) { quotesOf(words) }
+                if (quotes != null) QuotedWords(quotes.all, Modifier.padding(bottom = 6.dp))
+                val own = quotes?.own ?: words
+                if (own.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
                     var goesOn by remember { mutableStateOf(false) }
-                    Text(words.trim(), Modifier.weight(1f, fill = false), color = tint, style = Type.body, maxLines = if (whole) 24 else if (largeText) 6 else 3,
+                    Text(if (who == null) own.trim() else "$who: ${own.trim()}", Modifier.weight(1f, fill = false), color = tint, style = Type.body, maxLines = if (whole) 24 else if (largeText) 6 else 3,
                         overflow = TextOverflow.Ellipsis, onTextLayout = { goesOn = it.hasVisualOverflow })
                     if (whole || goesOn) {
                         val turns = t(if (whole) R.string.queue_less else R.string.home_show_all)

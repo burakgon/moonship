@@ -75,20 +75,20 @@ internal class RowPiecesTest {
         }
     }
 
-    /** The row under an answer is never cut. Its buttons have their words where all of it has room for them; on a narrow phone they are their signs
-     * alone, and are called what they were. */
+    /** The row under an answer is never cut. Its copy has its word where all of it has room for that; on a narrow phone it is its sign alone, and is called what it
+     * was. */
     @Test fun theRowUnderAnAnswerIsWholeOnEveryPhone() {
         rows(turn("t1").put("files", 12).put("add", 1240).put("del", 386), words("x1", "t1", "A pane nothing changed in is not drawn."))
         for ((window, worded) in listOf(Seen(411.dp, 1f, "en") to true, Seen(360.dp, 1f, "tr") to false, Seen(360.dp, 2f, "tr") to false, Seen(360.dp, 2f, "en") to false,
             Seen(700.dp, 2f, "tr") to true)) {
             look(window.width, window.text, window.language)
-            val (files, copy, fork) = listOf("files-t1", "copy-x1", "answer-more-x1").map { ui.whole(it) }
-            assertTrue("$window: $files $copy $fork", files.right <= copy.left && copy.right <= fork.left + 1 && fork.right <= window.width.value * dp() + 1)
+            val (files, copy, more) = listOf("files-t1", "copy-x1", "answer-more-x1").map { ui.whole(it) }
+            assertTrue("$window: $files $copy $more", files.right <= copy.left && copy.right <= more.left + 1 && more.right <= window.width.value * dp() + 1)
             assertEquals("$window", emptyList<String>(), ui.cutIn("files-t1"))
-            for (button in listOf(copy, fork)) assertEquals("$window: $button", worded, button.width > 60 * dp())
+            assertEquals("$window: $copy", worded, copy.width > 60 * dp())
             val own = ui.activity.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(window.language)) })
             ui.onNodeWithTag("copy-x1").assertContentDescriptionEquals(own.getString(R.string.copy))
-            ui.onNodeWithTag("answer-more-x1").assertContentDescriptionEquals(own.getString(R.string.takeback_more))
+            ui.onNodeWithTag("answer-more-x1").assertContentDescriptionEquals(own.getString(R.string.more))
         }
     }
 

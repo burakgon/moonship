@@ -25,7 +25,6 @@
     </plurals>
     <!-- The chat's field (0.31). -->
     <string name="queue_edit">Edit</string>
-    <string name="chat_fork_word">Fork</string>
     <!-- A workspace's head and its tabs' sheet (0.31). -->
     <string name="tabs_pull_number">Pull Request #%1$d</string>
     <!-- The keys over the keyboard (0.31). -->

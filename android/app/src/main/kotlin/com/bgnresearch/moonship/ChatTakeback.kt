@@ -187,7 +187,7 @@ internal class ChatBack(private val line: ChatLine, private val scope: Coroutine
 /** A message as a question names it: its first words, in one line. */
 @Composable
 private fun messageName(item: ChatItem): String {
-    val words = item.text.take(400).split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+    val words = item.ownWords.take(400).split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
     if (words.isEmpty()) return t(R.string.rewind_the_message)
     return "“" + visibleText(if (words.length > 60) words.take(60).trimEnd { it.isWhitespace() || it.isHighSurrogate() } + "…" else words) + "”"
 }
@@ -217,8 +217,10 @@ internal fun RewindQuestion(room: ChatRoom) {
 @Composable
 internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss: () -> Unit, repeat: (() -> Unit)? = null) {
     val context = LocalContext.current
+    // When it was said, quiet, over all of it.
+    val said = remember(open, room.items) { if (open) saidAt(room.items, message) else null }?.let { saidWhen(room, it) }
     MenuPopup(open, dismiss) {
-        group {
+        group(said, quiet = true) {
             item(t(R.string.copy), G.Copy, "said-copy") { context.copy(message.text) }
             if (room.editable(message)) item(t(R.string.rewind_edit), G.Pencil, "said-edit", enabled = room.ready) { room.askToGoBack(message) }
         }
@@ -226,23 +228,24 @@ internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss:
     }
 }
 
-/** Under an answer that ended a turn: Fork from Here and Continue with Another Agent, in a menu of their own. An agent that forks nothing leaves one way
- * on, and the button is that. */
+/** Under an answer, all that can be done with it besides its copy: Reply, which quotes how it begins in the field, and where it ended a turn Fork from Here and Continue
+ * with Another Agent, each by its name; over them when it was said, [at]. */
 @Composable
-internal fun AnswerTakeback(state: WorkspaceState, room: ChatRoom, answer: ChatItem, tint: Color) {
-    val ways = room.ways
-    if (ways.isEmpty() || !room.endsTurn(answer)) return
+internal fun AnswerMore(state: WorkspaceState, room: ChatRoom, answer: ChatItem, tint: Color, at: Long?) {
+    val ways = if (room.endsTurn(answer)) room.ways else emptyList()
+    val replies = room.writes && !room.over
+    if (ways.isEmpty() && !replies) return
     var open by remember(answer.id) { mutableStateOf(false) }
     var picking by remember(answer.id) { mutableStateOf(false) }
-    val tag = Modifier.testTag("answer-more-${answer.id}")
+    val agent = room.agentName()
     Box {
-        // "Fork" in words (0.31): the branch's sign stands for this alone now.
-        if (GoOn.Fork in ways) AnswerButton(G.GitBranch, t(R.string.chat_fork_word), t(R.string.takeback_more), tag, tint) { open = true }
-        else AnswerButton(G.Bot, t(R.string.card_continue_with), t(R.string.continue_with), tag, tint) { picking = true }
+        AnswerButton(G.Ellipsis, "", t(R.string.more), Modifier.testTag("answer-more-${answer.id}"), tint) { open = true }
+        val said = if (open && at != null) saidWhen(room, at) else null
         MenuPopup(open, { open = false }) {
-            group {
-                item(t(R.string.fork_here), G.GitBranch, "fork-here") { state.host.goOnFrom(room, answer.turn, GoOn.Fork) }
-                item(t(R.string.continue_with), G.Bot, "continue-with") { picking = true }
+            if (replies) group(said, quiet = true) { item(t(R.string.chat_reply), G.Reply, "answer-reply") { room.writing.quote(agent, replyTo(answer.text)) } }
+            group(said.takeIf { !replies }, quiet = true) {
+                if (GoOn.Fork in ways) item(t(R.string.fork_here), G.GitBranch, "fork-here") { state.host.goOnFrom(room, answer.turn, GoOn.Fork) }
+                if (GoOn.Continue in ways) item(t(R.string.continue_with), G.Bot, "continue-with") { picking = true }
             }
         }
         if (picking) ContinuePicker(room, answer.turn) { picking = false }

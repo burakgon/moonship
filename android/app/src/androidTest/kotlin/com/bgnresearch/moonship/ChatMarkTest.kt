@@ -105,6 +105,13 @@ internal class ChatMarkTest {
         finger.down(place("two", "two of 14").center)
         finger.up()
         assertTrue("it is still marked", !isMarked())
+
+        // What is marked goes into the field as a quote, and is marked no more.
+        finger.hold(place("two", "two of 14"))
+        finger.up()
+        press("Quote")
+        ui.waitUntil(5_000) { !isMarked() }
+        assertEquals(listOf("Claude Code" to "two"), ui.runOnUiThread { chat.room.writing.quotes.map { it.getString("from") to it.getString("text") } })
     }
 
     /** Where [word] stands on the screen, in the text that has [within] in it. */

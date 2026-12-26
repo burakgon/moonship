@@ -1,0 +1,232 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.grown
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlinx.coroutines.delay
+
+// What there is to know of something that was said besides its words: what it quotes, when it was said, and that of a long one the first rows are enough.
+
+/** One text that a message quotes: [from] where, and its language where it is [code]. */
+internal class SaidQuote(val from: String, val text: String, val code: String?) {
+    /** Its first line with words, as it reads: without the marks of its Markdown. */
+    val first: String get() {
+        val line = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        return if (code != null) line else line.trimStart('#', '>').trimStart().replace("**", "").replace("__", "").replace("`", "")
+    }
+}
+
+/** What a message quotes before its [own] words. */
+internal class SaidQuotes(val all: List<SaidQuote>, val own: String)
+
+/** The quotes a message begins with, as a field sends them ([withQuotes]): blocks of lines begun with ">", where each is from in bold on its first. None where it
+ * begins with no such one, or has nothing to say beside them. */
+internal fun quotesOf(message: String): SaidQuotes? {
+    if (!message.startsWith('>')) return null
+    val from = ArrayList<String>()
+    val texts = ArrayList<ArrayList<String>>()
+    var at = 0
+    var quoting = false
+    while (at < message.length) {
+        val end = message.indexOf('\n', at).let { if (it < 0) message.length else it }
+        val line = message.substring(at, end)
+        if (line.startsWith('>')) {
+            val said = line.substring(1).removePrefix(" ")
+            if (quoting) texts.last() += said
+            else {
+                if (said.length < 5 || !said.startsWith("**") || !said.endsWith("**")) return null
+                from += said.substring(2, said.length - 2)
+                texts += ArrayList<String>()
+                quoting = true
+            }
+        } else if (line.isBlank()) quoting = false
+        else break
+        at = minOf(end + 1, message.length)
+    }
+    if (from.isEmpty() || at >= message.length) return null
+    return SaidQuotes(from.mapIndexed { n, name ->
+        val lines = texts[n].dropWhile { it.isEmpty() }.dropLastWhile { it.isEmpty() }
+        val code = lines.firstOrNull()?.takeIf { lines.size > 1 && it.startsWith("```") && lines.last().startsWith("```") }?.trimStart('`')
+        SaidQuote(name, (if (code == null) lines else lines.subList(1, lines.size - 1)).joinToString("\n"), code)
+    }, message.substring(at))
+}
+
+/** The words of a message as its bubble has them: what it quotes stands over that. */
+internal val ChatItem.ownWords: String get() = quotesOf(text)?.own ?: text
+
+/** What is quoted to reply to something that was said: its first lines with words. */
+internal fun replyTo(text: String): String {
+    val lines = text.lineSequence().filter { it.isNotBlank() }.take(REPLY + 1).toList()
+    return lines.take(REPLY).joinToString("\n") + if (lines.size > REPLY) "\n…" else ""
+}
+
+private const val REPLY = 4
+
+/** Where one's own words are from, as a quote of them tells the agent. */
+internal const val YOU = "You"
+
+/** When something was said, in ms by its computer's clock, as its turn tells it: what began a turn as that did, what it came to as it ended. Of what was said in its middle
+ * no time is known (an item's `at` is an order). */
+internal fun saidAt(items: List<ChatItem>, item: ChatItem): Long? {
+    val at = items.indexOfLast { it.id == item.id }
+    if (at < 0) return null
+    return when (item.kind) {
+        "user" -> if (item.turn != null) null else items.listIterator(at + 1).asSequence().firstOrNull { it.kind != "user" }?.takeIf { it.kind == "turn" }?.began
+        "text" -> items.lastOrNull { it.id == item.turn }?.let(::endedAt)
+        else -> null
+    }
+}
+
+/** When a turn ended. */
+internal fun endedAt(turn: ChatItem): Long? = if (turn.json.has("end") && turn.json.has("ms")) turn.began?.plus(turn.json.optLong("ms")) else null
+
+private val ChatItem.began: Long? get() = json.optLong("began").takeIf { it > 1_000_000_000_000 }
+
+/** A moment, as short as it can be said: "14:05", [yesterday]'s "Yesterday 14:05", "20 Dec 14:05", and of another year its date alone. */
+internal fun momentSaid(at: Long, now: Long, zone: TimeZone, locale: Locale, yesterday: String): String {
+    fun of(millis: Long) = Calendar.getInstance(zone, Locale.ROOT).apply { timeInMillis = millis }
+    fun day(of: Calendar) = Math.floorDiv(of.timeInMillis + of.get(Calendar.ZONE_OFFSET) + of.get(Calendar.DST_OFFSET), 86_400_000L)
+    fun date(pattern: String) = SimpleDateFormat(pattern, locale).apply { timeZone = zone }.format(Date(at))
+    val (then, today) = of(at) to of(now)
+    val time = timeOfDay(at, zone)
+    return when {
+        day(today) - day(then) <= 0 -> time
+        day(today) - day(then) == 1L -> yesterday.format(time)
+        then.get(Calendar.YEAR) == today.get(Calendar.YEAR) -> date("d MMM") + " " + time
+        else -> date("d MMM yyyy")
+    }
+}
+
+/** [at] by the clock of [room]'s computer, in words. A day that ends while it stands there makes yesterday of it. */
+@Composable
+internal fun saidWhen(room: ChatRoom, at: Long): String {
+    val now by produceState(room.clock(), room) { while (true) { delay(60_000 - Math.floorMod(room.clock(), 60_000L)); value = room.clock() } }
+    val yesterday = t(R.string.chat_yesterday)
+    val locale = LocalConfiguration.current.locales[0]
+    return momentSaid(at, now, TimeZone.getDefault(), locale, yesterday)
+}
+
+/** What a message quotes, in one quiet row: the sign of a reply, where the first is from, and its first line, cut where the row ends. */
+@Composable
+internal fun QuotedWords(quotes: List<SaidQuote>, modifier: Modifier = Modifier, end: @Composable () -> Unit = {}) {
+    val first = quotes.first()
+    val from = quotedFrom(first.from)
+    val names = if (quotes.size > 1) t(R.string.remove_and_more, from, quotes.size - 1) else from
+    val tint = ink.muted
+    Row(modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        Glyph(G.Reply, tint = ink.quiet, size = 14.dp.grown())
+        Text(buildAnnotatedString {
+            withStyle(SpanStyle(tint, fontWeight = FontWeight.Medium)) { append(visibleText(names)) }
+            first.first.takeIf { it.isNotEmpty() }?.let { append(" · " + visibleText(it.take(400))) }
+        }, Modifier.weight(1f, fill = false), color = ink.quiet, style = Type.second, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        end()
+    }
+}
+
+/** Where a quote is from. That it is one's own the agent is told in English. */
+@Composable
+internal fun quotedFrom(from: String): String = if (from == YOU) t(R.string.said_you) else from
+
+/** The same over a message that was sent, at its right: a press opens all that it quotes, quiet, under that line. */
+@Composable
+internal fun QuotedLine(quotes: List<SaidQuote>, id: String, open: Boolean, most: Dp, link: (String) -> Unit, press: () -> Unit) {
+    val state = folded(open)
+    QuotedWords(quotes, Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = press)
+        .semantics(mergeDescendants = true) { stateDescription = state }.testTag("quoted-$id").padding(horizontal = 10.dp)) {
+        Glyph(G.ChevronRight, Modifier.rotate(if (open) 90f else 0f), tint = ink.quiet, size = 14.dp.grown())
+    }
+    if (open) Column(Modifier.widthIn(max = most).padding(start = 10.dp, end = 10.dp, bottom = 10.dp).testTag("quotes-$id"), Arrangement.spacedBy(10.dp)) {
+        for (quote in quotes) ChatMarkdownView(remember(quote) {
+            if (quote.code != null) listOf(MdBlock.Code(quote.code, quote.text)) else readCached(quote.text, false)
+        }, link, color = ink.muted)
+    }
+}
+
+/** How the words of a message are set: as the answers are, for Material spaces letters wider by itself. */
+internal val SAID = TextStyle(fontSize = ChatSizes.text, lineHeight = 22.sp, letterSpacing = 0.sp)
+
+/** As much of [words] as folds: of a long message its first rows stand, and Show All. None where all of it does. It is known from the words and the room they have,
+ * before they are laid out: a row that comes into view has the height it keeps. */
+@Composable
+internal fun foldedSaid(words: String, wide: Int): String? {
+    // Whatever the letters are, so few of them have fewer rows.
+    if (words.length < LONG * 8 && remember(words) { words.count { it == '\n' } } < LONG) return null
+    val style = LocalTextStyle.current.merge(SAID)
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    return remember(words, wide, density, style) {
+        val first = firstRows(words)
+        val long = first.length < words.length || measurer.measure(first, style, constraints = Constraints(maxWidth = wide.coerceAtLeast(1)), maxLines = LONG + 1).lineCount > LONG
+        if (long) first else null
+    }
+}
+
+/** Of a message the beginning in which as many rows are as it takes to be a long one, and never more letters than those can have. */
+private fun firstRows(words: String): String {
+    var end = 0
+    repeat(LONG + 1) {
+        val next = words.indexOf('\n', end)
+        if (next < 0) return words.take((LONG + 1) * WIDEST)
+        end = next + 1
+    }
+    return words.take(minOf(end - 1, (LONG + 1) * WIDEST))
+}
+
+/** A message of more rows than this folds, */
+private const val LONG = 12
+/** to so many. */
+internal const val FOLDED = 8
+/** No row has more letters. */
+private const val WIDEST = 200
+
+/** Under words that fold: all of them, or as many as before. */
+@Composable
+internal fun ShowAll(tag: String, whole: Boolean, modifier: Modifier = Modifier, press: () -> Unit) {
+    val words = t(if (whole) R.string.queue_less else R.string.home_show_all)
+    Box(modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = press).testTag(tag)
+        .padding(horizontal = 10.dp), Alignment.Center) {
+        Text(words, color = ink.muted, style = Type.second.copy(fontWeight = FontWeight.Medium))
+    }
+}

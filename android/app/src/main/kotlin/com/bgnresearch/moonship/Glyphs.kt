@@ -865,6 +865,10 @@ internal enum class G(vararg val paths: String) {
         "m12.67 10.5 8.66-5",
         "M9 17a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2z",
     ),
+    Reply(
+        "M20 18v-2a4 4 0 0 0-4-4H4",
+        "m9 17-5-5 5-5",
+    ),
     RotateCcw(
         "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
         "M3 3v5h5",

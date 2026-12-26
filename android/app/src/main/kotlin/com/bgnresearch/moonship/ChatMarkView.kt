@@ -246,6 +246,8 @@ internal class ChatMarking(
     /** What it says to the person, and what the finger feels. */
     var says: (Int) -> Unit = {}
     var feels: (HapticFeedbackType) -> Unit = {}
+    /** Quotes what is marked in the field. None where there is none to write in. */
+    var quotes: (() -> Unit)? = null
     /** Where the list stands, and all of the chat. What is told of places here is told as the list has them. */
     private var box: LayoutCoordinates? = null
     private var all: LayoutCoordinates? = null
@@ -499,15 +501,17 @@ internal class ChatMarking(
     }
 
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-        menu.add(0, android.R.id.copy, 0, R.string.copy)
-        menu.add(0, android.R.id.shareText, 1, R.string.share)
-        menu.add(0, android.R.id.selectAll, 2, R.string.live_select_all)
+        if (quotes != null) menu.add(0, R.id.chat_quote, 0, R.string.chat_quote)
+        menu.add(0, android.R.id.copy, 1, R.string.copy)
+        menu.add(0, android.R.id.shareText, 2, R.string.share)
+        menu.add(0, android.R.id.selectAll, 3, R.string.live_select_all)
         return true
     }
     override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
     override fun onDestroyActionMode(mode: ActionMode) { if (tools === mode) tools = null }
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
         when (item.itemId) {
+            R.id.chat_quote -> quotes?.invoke()
             android.R.id.copy -> copy()
             android.R.id.shareText -> if (!view.context.share(marks.copied)) says(R.string.failure_overflow)
             android.R.id.selectAll -> marks.markAll()
@@ -544,9 +548,9 @@ internal class ChatMarking(
     }
 }
 
-/** Marks the words of what [list] shows. It [says] when they are copied, or are too many for that. */
+/** Marks the words of what [list] shows, to be copied, shared or quoted ([quotes]). It [says] when they are copied, or are too many for that. */
 @Composable
-internal fun rememberMarking(marks: ChatMarks, list: LazyListState, says: (Int) -> Unit): ChatMarking {
+internal fun rememberMarking(marks: ChatMarks, list: LazyListState, quotes: (() -> Unit)? = null, says: (Int) -> Unit): ChatMarking {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val view = LocalView.current
@@ -557,6 +561,7 @@ internal fun rememberMarking(marks: ChatMarks, list: LazyListState, says: (Int) 
     SideEffect {
         marks.ground = ground
         marking.says = says
+        marking.quotes = quotes
         marking.feels = { if (feels) haptic.performHapticFeedback(it) }
     }
     return marking

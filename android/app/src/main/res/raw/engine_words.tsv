@@ -10,6 +10,7 @@ Allow %s?	%s kullanılsın mı?
 A question	Bir soru
 The sub-agent “%s” asks.	“%s” alt ajanı soruyor.
 Needs access to %s.	%s için erişim istiyor.
+Claude Code asks this although it may do everything: a rule in its own settings, or a check of its own.	Claude Code her şeyi yapabildiği hâlde bunu soruyor: kendi ayarlarındaki bir kural ya da kendi bir denetimi yüzünden.
 Do you trust this folder?	Bu klasöre güveniyor musunuz?
 Do you trust these folders?	Bu klasörlere güveniyor musunuz?
 Trust and Go On	Güven ve Sürdür
@@ -105,8 +106,8 @@ It reads messages between turns.	Mesajları turlar arasında okur.
 Choose one of the choices.	Seçeneklerden birini seçin.
 Compact once it is quiet.	İşi bitince özetleyin.
 This conversation holds %sK tokens and was quiet for over an hour.	Bu konuşma %s bin token tutuyor ve bir saatten uzun süredir sessiz.
-Compacted first, what comes next reads its summary, not all of it.	Önce sıkıştırılırsa bundan sonrası hepsini değil, özetini okur.
-Compact First	Önce Sıkıştır
+Compacted first, what comes next reads its summary, not all of it.	Önce özetlenirse bundan sonrası hepsini değil, özetini okur.
+Compact First	Önce Özetle
 Compact	Özetle
 Continue	Sürdür
 Moonship was restarted.	Moonship yeniden başlatıldı.

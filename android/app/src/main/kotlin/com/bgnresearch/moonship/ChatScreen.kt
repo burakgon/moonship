@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -128,7 +129,12 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     val marks = remember(room) { ChatMarks() }
     SideEffect { marks.has(rows) }
-    val marking = rememberMarking(marks, list) { host.notice = it }
+    val agent = room.agentName()
+    val marking = rememberMarking(marks, list, quotes = if (!room.writes || room.over) null else ({
+        val said = marks.row as? ChatRow.Said
+        room.writing.quote(if (said == null) agent else (said.item.json.opt("by") as? String)?.takeIf { it.isNotEmpty() && it != "Terminal" } ?: YOU, marks.copied)
+        marks.clear()
+    })) { host.notice = it }
     val names by rememberUpdatedState(remember(rows) { rows.mapTo(HashSet()) { it.key } })
     LaunchedEffect(list) {
         // Folded or turned meanwhile, the screen has the row in other lines: as much of it as before lies under the edge.
@@ -386,7 +392,7 @@ internal fun ChatRowView(
 ) {
     val spot = marks?.let { ChatSpot(it, row.key) }
     when (row) {
-        is ChatRow.Said -> Said(room, row.item, spot?.plus(0)) { state.fleet.repeatAsTask(room, row.item.text) }
+        is ChatRow.Said -> Said(room, row.item, spot?.plus(0), link) { state.fleet.repeatAsTask(room, row.item.text) }
         is ChatRow.Words -> Words(room, state.fleet, row, spot, link)
         is ChatRow.Fold -> TurnRow(room, row)
         is ChatRow.Working -> WorkingRow(room, row)
@@ -408,7 +414,7 @@ internal fun ChatRowView(
 
 /** What a person said: at the right, with what went along over it and what became of it under it. */
 @Composable
-private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, repeat: () -> Unit) {
+private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, link: (String) -> Unit, repeat: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), horizontalAlignment = Alignment.End) {
         val pictures = remember(item) { ChatPicture.of(item) }
         val others = remember(item) { ChatPicture.others(item) }
@@ -417,14 +423,29 @@ private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, repeat: () -> 
         var menu by remember(item.id) { mutableStateOf(false) }
         if (item.text.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             val sending = item.state == "sending"
-            val spoken = t(R.string.said_by_you, item.text)
+            val quotes = remember(item.text) { quotesOf(item.text) }
+            val words = quotes?.own ?: item.text
+            val spoken = t(R.string.said_by_you, words)
             val lines = remember { TextLines() }
-            // A press offers Copy and Edit from Here (0.29); a long press marks words, as in all that was said.
-            Text(item.text, Modifier.widthIn(max = maxWidth * .84f).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { menu = true }.background(Plane.field)
-                .semantics { contentDescription = spoken }.padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}").markable(spot, lines),
-                // Set as the answers are: Material spaces letters wider by itself.
-                color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp, letterSpacing = 0.sp, onTextLayout = lines)
-            Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu, { menu = false }, repeat) }
+            val most = maxWidth * .84f
+            // Of a long one the first rows stand between the question before and its answer.
+            val first = foldedSaid(words, with(LocalDensity.current) { (most - 30.dp).roundToPx() })
+            val whole = room.opened["said-${item.id}"] == true
+            Column(horizontalAlignment = Alignment.End) {
+                if (quotes != null) {
+                    val open = room.opened["quotes-${item.id}"] == true
+                    QuotedLine(quotes.all, item.id, open, most, link) { room.opens("quotes-${item.id}", !open) }
+                }
+                Box {
+                    // A press offers Copy and Edit from Here (0.29); a long press marks words, as in all that was said.
+                    Text(if (whole) words else first ?: words, Modifier.widthIn(max = most).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { menu = true }.background(Plane.field)
+                        .semantics { contentDescription = spoken }.padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}").markable(spot, lines),
+                        color = ink.text.copy(alpha = if (sending) .6f else 1f), style = SAID, onTextLayout = lines, overflow = TextOverflow.Ellipsis,
+                        maxLines = if (whole || first == null) Int.MAX_VALUE else FOLDED)
+                    Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu, { menu = false }, repeat) }
+                }
+                if (first != null) ShowAll("said-all-${item.id}", whole) { room.opens("said-${item.id}", !whole) }
+            }
         }
         // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.
         val by = (item.json.opt("by") as? String).orEmpty()
@@ -500,9 +521,10 @@ private val read = object : android.util.LruCache<Pair<String, Boolean>, List<Md
 internal fun readCached(text: String, open: Boolean): List<MdBlock> =
     read.get(text to open) ?: ChatMarkdown.read(text, open).also { read.put(text to open, it) }
 
-/** Under an answer: what its turn changed and what ran in it, and the buttons that copy it and go on from it. The newest one's have their words where the whole row
- * has room for them; those of the answers before it are their signs alone. What ran says it in fewer words before any of these goes; where it has no room beside
- * them, and where something is wrong with it, it has a line of its own over them. Nothing in it is cut, however large the words are. */
+/** Under an answer: what its turn changed and what ran in it, its copy and what else can be done with it, and under the newest when it was said, last and quiet. The
+ * newest one's copy has its word where the whole row has room for that; those of the answers before it are their signs alone. What ran says it in fewer words before any of
+ * these goes; where it has no room beside them, and where something is wrong with it, it has a line of its own over them. Nothing in it is cut, however large the
+ * words are: when it was said is in the menu, too, and is left out here first. */
 @Composable
 private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Foot) = OneRow {
     val change = row.turn.changed
@@ -510,6 +532,7 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
     val alone = ran?.line?.alone == true
     val tint = if (row.newest) ink.muted else ink.quiet
     val sign = ANSWER_SIGN.grown()
+    val ended = if (row.words == null) null else endedAt(row.turn)
     Layout(listOf({
         if (change.files > 0) {
             val words = said(RepositoryWords.files(change, file = row.file))
@@ -524,10 +547,11 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
     }, {
         row.words?.let {
             ChatCopyButton(it.copied, Modifier.testTag("copy-${it.id}"), named = true, tint = tint)
-            // Fork from Here and Continue with Another Agent (0.29), beside Copy.
-            AnswerTakeback(state, room, it, tint)
+            AnswerMore(state, room, it, tint, ended)
         }
-    })) { (changes, runs, buttons), constraints ->
+    }, {
+        if (row.newest && ended != null) Text(saidWhen(room, ended), Modifier.testTag("said-when"), color = ink.quiet, style = Type.second.merge(FIGURES), maxLines = 1, softWrap = false)
+    })) { (changes, runs, buttons, times), constraints ->
         val changed = changes.firstOrNull()
         val told = runs.firstOrNull()
         val target = Measure.target.roundToPx()
@@ -543,12 +567,14 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
         val planes = own + if (beside == 0) 0 else beside + if (changed == null) 0 else gap
         val worded = row.newest && planes + near + buttons.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= wide
         val others = buttons.map { it.measure(if (worded) Constraints() else Constraints(maxWidth = target)) }
+        val time = times.firstOrNull()?.measure(Constraints())
         // Alone, their signs stand as far in as the words they copy.
         val from = if (planes > 0) near else if (worded) -ANSWER_SIDE.roundToPx() else (sign.roundToPx() - target) / 2
         val over = told?.takeIf { beside == 0 }?.measure(Constraints(maxWidth = wide))
         val second = told?.takeIf { beside > 0 }?.measure(Constraints(maxWidth = beside))
         val rest = from + others.sumOf { it.width } + if (second == null) 0 else second.width + gap
         val first = changed?.measure(Constraints(maxWidth = (wide - rest).coerceAtLeast(0)))
+        val said = time?.takeIf { (first?.width ?: 0) + rest + near + it.width <= wide }
         val top = over?.height ?: 0
         val high = maxOf(first?.height ?: 0, second?.height ?: 0, others.maxOfOrNull { it.height } ?: 0)
         layout(wide, top + high) {
@@ -560,6 +586,7 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
                 one.placeRelative(x, top + (high - one.height) / 2)
                 x += one.width
             }
+            said?.placeRelative(x + near, top + (high - said.height) / 2)
         }
     }
 }

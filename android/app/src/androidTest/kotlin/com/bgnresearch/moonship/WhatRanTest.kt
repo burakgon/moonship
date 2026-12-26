@@ -151,7 +151,7 @@ internal class WhatRanTest {
     }
 
     /** The words of the buttons under an answer, which are there whole or not at all. */
-    private fun buttons() = listOf(R.string.copy, R.string.chat_fork_word).map { own().getString(it) }
+    private fun buttons() = listOf(R.string.copy).map { own().getString(it) }
 
     /** What is wrong with where the foot of the turn t[id] has its parts. */
     private fun faults(places: Map<String, Rect>, id: String, files: Boolean, alone: Boolean): List<String> = buildList {

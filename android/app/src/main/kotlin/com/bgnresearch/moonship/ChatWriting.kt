@@ -394,7 +394,16 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         file.file.delete()
     }
 
-    /** What a window put beside the words can be taken out here too, a quote or a file. */
+    /** Something that was said goes along as a quote, told [from] where it is, and the field waits for what there is to say to it. */
+    fun quote(from: String, text: String) {
+        if (text.isBlank()) return
+        quotes = quotes + JSONObject().put("from", from).put("text", text)
+        keep.beside = written()
+        tell()
+        call()
+    }
+
+    /** What was put beside the words, here or in a window, can be taken out again, a quote or a file. */
     fun removeKept(one: JSONObject) {
         quotes = quotes.filter { it !== one }
         kept = kept.filter { it !== one }

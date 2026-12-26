@@ -163,14 +163,7 @@ internal class ProjectTextView(context: Context) : EditText(context) {
                 colors.clear()
                 if (syntax != null && syntax.text == model.body) {
                     for (token in syntax.ranges) {
-                        val color = when (token.tone) {
-                            CodeTone.Word -> palette.tint
-                            CodeTone.Comment -> palette.quiet
-                            CodeTone.String -> palette.good
-                            CodeTone.Number -> palette.warning
-                            CodeTone.Type -> palette.end
-                        }
-                        val mark = ForegroundColorSpan(color.toArgb())
+                        val mark = ForegroundColorSpan(token.tone.tint(palette).toArgb())
                         content.setSpan(mark, token.start, token.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                         colors += mark
                     }

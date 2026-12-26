@@ -268,14 +268,14 @@ private val List<MdSpan>.places get() = mapNotNull { span -> span.formula?.let {
 
 /** A block of code that stands for something drawn, or as its text: a diagram, a formula. */
 @Composable
-internal fun DrawnCode(block: MdBlock.Code, spot: ChatSpot?) {
+internal fun DrawnCode(block: MdBlock.Code, spot: ChatSpot?, link: (String) -> Unit) {
     val answer = LocalAnswer.current
     val place = block.places.firstOrNull()
     val one = place?.let { answer?.one(it.what, it.text) }
     when {
-        answer == null || one == null -> CodeBlock(block, spot)
+        answer == null || one == null -> CodeBlock(block, spot, link)
         one.what == ChatDrawing.What.Diagram -> ChatDiagram(answer, one, spot)
-        else -> ChatFormula(answer, one, spot) { CodeBlock(MdBlock.Code("math", block.text), spot, one, answer.draws.drawings) }
+        else -> ChatFormula(answer, one, spot) { CodeBlock(MdBlock.Code("math", block.text), spot, link, one, answer.draws.drawings) }
     }
 }
 
@@ -296,7 +296,7 @@ internal fun DrawnFormula(block: MdBlock.Formula, spot: ChatSpot?, words: @Compo
 @Composable
 private fun ChatDiagram(answer: AnswerDrawings, one: ChatDrawing, spot: ChatSpot?) = Box(Modifier.heldBy(answer.draws.hold)) {
     val drawn = one.drawn
-    if (drawn == null || one.asText) return@Box CodeBlock(MdBlock.Code("mermaid", one.text), spot, one, answer.draws.drawings)
+    if (drawn == null || one.asText) return@Box CodeBlock(MdBlock.Code("mermaid", one.text), spot, {}, one, answer.draws.drawings)
     val name = drawingName(drawn.kind)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.text.copy(alpha = CARD)).markable(spot, null)) {
         DiagramHead(name, one) { answer.draws.look(one) }
@@ -324,17 +324,21 @@ private fun ChatDiagram(answer: AnswerDrawings, one: ChatDrawing, spot: ChatSpot
 @Composable
 private fun DiagramHead(name: String, one: ChatDrawing, look: () -> Unit) {
     // What it is, its picture says as well.
-    CardHead(name, Modifier.semantics { hideFromAccessibility() }) {
+    CardHead({ CardTitle(name, Modifier.semantics { hideFromAccessibility() }) }) {
         AnswerButton(G.FileText, t(R.string.drawing_text), t(R.string.drawing_text), Modifier.testTag("chat-diagram-text")) { one.asText = true }
         AnswerButton(G.Expand, t(R.string.drawing_large), t(R.string.drawing_large), Modifier.testTag("chat-diagram-large"), press = look)
         ChatCopyButton(one.text, Modifier.testTag("chat-diagram-copy"))
     }
 }
 
-/** What a card in an answer has, and what can be done with it: in words where all of them have room beside its [name], else by their signs. */
+/** What a card in an answer has, in the words of its head. */
 @Composable
-internal fun CardHead(name: String, modifier: Modifier = Modifier, buttons: @Composable () -> Unit) =
-    Layout(listOf({ Text(name, modifier, color = ink.muted, fontSize = 12.5.sp, lineHeight = 16.sp) }, buttons), Modifier.fillMaxWidth().padding(start = 14.dp)) { (names, buttons), constraints ->
+internal fun CardTitle(name: String, modifier: Modifier = Modifier) = Text(name, modifier, color = ink.muted, fontSize = 12.5.sp, lineHeight = 16.sp)
+
+/** What a card in an answer has, and what can be done with it: in words where all of them have room beside its [title], else by their signs. */
+@Composable
+internal fun CardHead(title: @Composable () -> Unit, buttons: @Composable () -> Unit) =
+    Layout(listOf(title, buttons), Modifier.fillMaxWidth().padding(start = 14.dp)) { (names, buttons), constraints ->
         val wide = constraints.maxWidth
         val title = names.first()
         val worded = title.maxIntrinsicWidth(Constraints.Infinity) + buttons.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= wide

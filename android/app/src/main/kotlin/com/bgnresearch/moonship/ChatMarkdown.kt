@@ -24,8 +24,8 @@ internal data class MdSpan(
 internal sealed interface MdBlock {
     data class Paragraph(val spans: List<MdSpan>) : MdBlock
     data class Heading(val level: Int, val spans: List<MdSpan>) : MdBlock
-    /** [open]: its fence is still to close, in a text that streams. */
-    data class Code(val lang: String, val text: String, val open: Boolean = false) : MdBlock
+    /** [open]: its fence is still to close, in a text that streams. [name]: the file that its fence names. */
+    data class Code(val lang: String, val text: String, val open: Boolean = false, val name: String = "") : MdBlock
     /** A formula on lines of its own, between `$$` and `$$` or `\[` and `\]`: what stands between the signs, and all of it as written. */
     data class Formula(val text: String, val written: String) : MdBlock
     data class Quote(val blocks: List<MdBlock>) : MdBlock
@@ -57,6 +57,28 @@ internal object ChatMarkdown {
 
     /** The lines of a text, as they are counted and quoted. */
     fun lines(markdown: String): List<String> = markdown.split('\n').map { it.removeSuffix("\r") }
+
+    /** The file that the words of a fence name, as agents write it: `rust:src/a.rs`, `src/a.rs`, `rust title="src/a.rs"`. Empty where they name none. */
+    fun named(info: String): String {
+        for (key in listOf("title=", "file=", "filename=", "path=")) {
+            val at = info.indexOf(key)
+            if (at < 0 || at > 0 && !info[at - 1].isWhitespace()) continue
+            val rest = info.substring(at + key.length)
+            val value = if (rest.startsWith('"') || rest.startsWith('\'')) rest.drop(1).substringBefore(rest[0]) else rest.trimStart().split(' ', '\t').first()
+            if (value.isNotBlank()) return value.trim()
+        }
+        val first = info.split(' ', '\t').first()
+        val lang = first.substringBefore(':', "")
+        val name = first.substringAfter(':', "")
+        return if (lang.isNotEmpty() && '/' !in lang && '.' !in lang && isFile(name)) name else if (isFile(first)) first else ""
+    }
+
+    private fun isFile(word: String): Boolean {
+        if (word.any { it in "=\"'`" }) return false
+        val name = word.substringAfterLast('/')
+        val ending = name.substringAfterLast('.', "")
+        return '/' in word || ending.length in 1..8 && name.length > ending.length + 1 && ending.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+    }
 
     /** Its blocks, and for each of them its place in the text. */
     fun placed(markdown: String, open: Boolean = false): Pair<List<MdBlock>, List<MdPlace>> {
@@ -190,7 +212,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
 
     // Fences.
 
-    private class Fence(val char: Char, val length: Int, val lang: String)
+    private class Fence(val char: Char, val length: Int, val lang: String, val name: String)
 
     private fun fence(text: String): Fence? {
         val char = text.firstOrNull()?.takeIf { it == '`' || it == '~' } ?: return null
@@ -198,7 +220,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         if (length < 3) return null
         val info = text.substring(length).trim()
         if (char == '`' && '`' in info) return null
-        return Fence(char, length, info.split(' ', '\t').firstOrNull().orEmpty())
+        return Fence(char, length, info.split(' ', '\t').firstOrNull().orEmpty(), ChatMarkdown.named(info))
     }
 
     private fun closes(line: String, fence: Fence): Boolean {
@@ -213,7 +235,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
             body.add(ChatMarkdown.dedent(lines[j], indent))
             j++
         }
-        out.add(MdBlock.Code(fence.lang, body.joinToString("\n"), open && j == n))
+        out.add(MdBlock.Code(fence.lang, body.joinToString("\n"), open && j == n, fence.name))
         return if (j < n) j + 1 else j
     }
 

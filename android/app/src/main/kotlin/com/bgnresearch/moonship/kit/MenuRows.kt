@@ -22,8 +22,11 @@ internal class MenuRows(private val say: (Int, Array<out Any>) -> String) {
     fun trio(rows: MenuGroup.() -> Unit) { said += MenuGroup(null, beside = true).apply(rows) }
 
     /** Rows that belong together. [heading] is what the menu asks, where it is a question ("Snooze until"), or what its rows are about.
-     * [apart]: they are about something else than the rest, and come after all of it. */
-    fun group(heading: String? = null, apart: Boolean = false, rows: MenuGroup.() -> Unit) { said += MenuGroup(heading, beside = false, apart).apply(rows) }
+     * [apart]: they are about something else than the rest, and come after all of it. [quiet]: the heading asks nothing and names nothing, it only tells something of what
+     * the menu is about, as when it was said. */
+    fun group(heading: String? = null, apart: Boolean = false, quiet: Boolean = false, rows: MenuGroup.() -> Unit) {
+        said += MenuGroup(heading, beside = false, apart, quiet).apply(rows)
+    }
 
     /** The groups as they are drawn: the trio on top, none that has nothing to offer now, and what destroys last, in its group and
      * in the menu, wherever the page said it. */
@@ -46,7 +49,7 @@ internal class MenuRows(private val say: (Int, Array<out Any>) -> String) {
     }
 }
 
-internal class MenuGroup(val heading: String?, val beside: Boolean, val apart: Boolean = false) {
+internal class MenuGroup(val heading: String?, val beside: Boolean, val apart: Boolean = false, val quiet: Boolean = false) {
     private val said = mutableListOf<MenuRow>()
     val rows: List<MenuRow> get() = said.sortedBy(MenuRow::danger)
 
