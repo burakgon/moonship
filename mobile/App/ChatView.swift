@@ -270,14 +270,21 @@ extension EnvironmentValues {
     }
 }
 
-/// The words of an answer, those that name a file of the project a link to it.
+/// The words of an answer, those that name a file of the project a link to it; or of a thought,
+/// which agents write as they write one, in a quieter ink.
 private struct ChatAnswerWords: View {
     let item: ChatItem
     let feed: ChatFeed
+    var quiet = false
     @Environment(\.codeFiles) private var files
 
     var body: some View {
-        ChatMarkdownView(blocks: feed.linked.linked(feed.read.blocks(item), of: item.id, in: files), said: feed.agentName)
+        let blocks = feed.linked.linked(feed.read.blocks(item), of: item.id, in: files)
+        if quiet {
+            ChatMarkdownView(blocks: blocks).foregroundStyle(Ink.secondary).environment(\.chatInk, Ink.secondary)
+        } else {
+            ChatMarkdownView(blocks: blocks, said: feed.agentName)
+        }
     }
 }
 
@@ -1361,8 +1368,9 @@ struct ChatThought: View {
             .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
             .accessibilityIdentifier("chat-thought-" + item.id)
             if open, !item.blank {
-                Text(verbatim: item.text).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
-                    .textSelection(.enabled).padding(.leading, mark + ChatType.gap).padding(.bottom, ChatType.gap)
+                ChatAnswerWords(item: item, feed: feed, quiet: true)
+                    .environment(\.chatInset, mark + ChatType.gap)
+                    .padding(.leading, mark + ChatType.gap).padding(.bottom, ChatType.gap)
             }
         }
     }

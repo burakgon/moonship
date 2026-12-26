@@ -57,16 +57,18 @@ struct ChatPiece: Equatable {
     private static func words(_ spans: [MarkdownSpan]) -> String { spans.map(\.text).joined() }
 
     /// Those of a row of the chat: what was said in it, and what went wrong. Its steps and
-    /// buttons are none.
-    @MainActor static func of(_ row: ChatFeed.Row) -> [ChatPiece] {
+    /// buttons are none, and of its thoughts those that are `opened`.
+    @MainActor static func of(_ row: ChatFeed.Row, opened: Set<String> = []) -> [ChatPiece] {
         switch row {
         case .user(let item) where item.part != nil: of(ChatMarkdown.blocks(item.text))
         case .user(let item): item.ownWords.isEmpty ? [] : [ChatPiece(path: [0], words: item.ownWords)]
         case .text(let item, _): of(ChatMarkdown.blocks(item.text, open: item.open))
+        case .thought(let item) where opened.contains(item.id): of(ChatMarkdown.blocks(item.text, open: item.open))
         case .steps(_, _, let shown, _), .agents(_, _, let shown, _):
             // What a sub-agent said stands among them.
             shown.enumerated().flatMap { at, item in
-                item.kind == "text" ? of(ChatMarkdown.blocks(item.text, open: item.open), path: [at]) : []
+                item.kind == "text" || item.kind == "thought" && opened.contains(item.id)
+                    ? of(ChatMarkdown.blocks(item.text, open: item.open), path: [at]) : []
             }
         case .note(let item):
             [ChatPiece(path: [0], words: ChatNote.words(item))]
@@ -102,6 +104,7 @@ struct ChatPiece: Equatable {
     @ObservationIgnored private var rows = [String]()
     @ObservationIgnored private var index = [String: Int]()
     @ObservationIgnored var row: (String) -> ChatFeed.Row? = { _ in nil }
+    @ObservationIgnored var opened: () -> Set<String> = { [] }
     /// The texts of the rows that were asked for, until those change.
     @ObservationIgnored private var pieces = [String: [ChatPiece]]()
     /// The words of the texts that were on the screen since something is
@@ -173,7 +176,7 @@ struct ChatPiece: Equatable {
 
     private func pieces(of row: String) -> [ChatPiece] {
         if let known = pieces[row] { return known }
-        let made = self.row(row).map(ChatPiece.of) ?? []
+        let made = self.row(row).map { ChatPiece.of($0, opened: opened()) } ?? []
         pieces[row] = made
         return made
     }

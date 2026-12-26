@@ -582,6 +582,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         collection.addGestureRecognizer(tap)
         collection.laidOut = { [weak self] in self?.laidOut() }
         marks.row = { [store] id in store.rows[id] ?? store.live.first { $0.id == id } }
+        marks.opened = { [weak self] in self?.feed.opened ?? [] }
         marking = ChatMarkView(marks, over: collection)
         marking.turned = { [weak self] in self?.marked($0) }
         marking.quotes = { [weak self] in
