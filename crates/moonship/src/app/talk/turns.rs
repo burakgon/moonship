@@ -50,7 +50,7 @@ impl Talk {
             self.turn_is_slow();
             return;
         }
-        let seeks = self.find.as_ref().is_some_and(|find| !find.query.is_empty());
+        let seeks = self.find.as_ref().is_some_and(super::find::Find::reads_all);
         // The card of the conversation says which files the last turn changed.
         let tells = self.reading.about.is_some();
         if self.line.is_none() || self.lost.is_some() || !seeks && !tells && self.opened.turns.is_empty() && self.missing.wanted.is_empty() {
@@ -118,6 +118,16 @@ impl Talk {
         let outer = item.inside.as_deref().and_then(|step| self.conv.get(step)).unwrap_or(item);
         let comes = |turn: &str| self.opened.turns.contains(turn) && !self.missing.refused.contains(turn) && self.conv.get(turn).is_some_and(|turn| self.conv.lacks(turn));
         outer.turn.as_deref().is_some_and(comes) && !self.rows(frame.width()).rows.iter().any(|row| row.id == id)
+    }
+
+    /// Has what is missing of `turn` come; whether there is any, and somebody
+    /// to ask for it.
+    pub(super) fn misses(&mut self, turn: &str) -> bool {
+        let comes = self.line.is_some() && !self.missing.refused.contains(turn) && self.conv.lacking().contains(turn);
+        if comes {
+            self.missing.wanted.insert(turn.to_owned());
+        }
+        comes
     }
 
     /// Goes to `step` once its turn is here; whether that has to come first.

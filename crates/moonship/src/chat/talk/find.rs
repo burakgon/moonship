@@ -26,11 +26,19 @@ fn says(item: &J) -> Vec<&str> {
     }
 }
 
-/// The line of `item` that has the words, with not much before them; its
-/// first one where none are looked for.
-fn line(item: &J, words: &str) -> Option<String> {
-    let lines = says(item).into_iter().flat_map(str::lines).map(str::trim).filter(|line| !line.is_empty());
-    let line = lines.into_iter().find(|line| letters::has(line, words))?;
+/// The line of `item` that has the words, with not much before them, and how
+/// many times all of it has them; its first one where none are looked for.
+fn line(item: &J, words: &str) -> Option<(String, usize)> {
+    let mut lines = says(item).into_iter().flat_map(str::lines).map(str::trim).filter(|line| !line.is_empty()).peekable();
+    if words.is_empty() {
+        return lines.next().map(|line| (cut(line, words), 1));
+    }
+    let times = |line: &str| letters::places(line, words, letters::meant, |_, _| true).len();
+    let first = lines.find(|line| letters::has(line, words))?;
+    Some((cut(first, words), times(first) + lines.map(times).sum::<usize>()))
+}
+
+fn cut(line: &str, words: &str) -> String {
     let at = letters::places(line, words, letters::meant, |_, _| true).first().map_or(0, |place| place.0);
     let before = line[..at].chars().count();
     let from = if before > BEFORE { line.char_indices().nth(before - BEFORE).map_or(0, |(at, _)| at) } else { 0 };
@@ -38,7 +46,7 @@ fn line(item: &J, words: &str) -> Option<String> {
     let from = if from == 0 { 0 } else { line[from..at].find(' ').map_or(from, |blank| from + blank + 1) };
     let told: String = line[from..].chars().take(LINE).collect();
     let (left, right) = (if from > 0 { "…" } else { "" }, if told.len() < line.len() - from { "…" } else { "" });
-    Some(format!("{left}{told}{right}"))
+    format!("{left}{told}{right}")
 }
 
 impl Talk {
@@ -62,13 +70,26 @@ impl Talk {
             }
             let kept = if entry.item.is_none() { entry.place.and_then(|place| self.journal.read(place)) } else { None };
             let Some(item) = entry.item.as_ref().or(kept.as_ref()) else { continue };
-            let Some(line) = line(item, words) else { continue };
-            let mut told = J::obj().with("id", entry.id.as_str()).with("kind", entry.kind.as_str()).with("at", entry.at).with("line", line);
-            if let Some(turn) = &entry.turn {
-                told.set("turn", turn.as_str());
+            // One that waits stands in no place of the conversation yet.
+            if of == Some("user") && (item.str("state") == Some("waiting") || item.str("in").is_some()) {
+                continue;
             }
-            if let Some(inside) = item.str("in") {
+            let Some((line, times)) = line(item, words) else { continue };
+            let mut told = J::obj().with("id", entry.id.as_str()).with("kind", entry.kind.as_str()).with("at", entry.at).with("line", line);
+            if times > 1 {
+                told.set("times", times as u64);
+            }
+            // What a sub-agent did is in the turn its step is in.
+            let inside = item.str("in");
+            let outer = inside.and_then(|step| self.ids.get(step)).and_then(|at| self.entries[*at].turn.as_deref());
+            if let Some(turn) = entry.turn.as_deref().or(outer) {
+                told.set("turn", turn);
+            }
+            if let Some(inside) = inside {
                 told.set("in", inside);
+            }
+            if let Some(began) = self.said_at(at) {
+                told.set("said", began);
             }
             found.push(told);
         }
@@ -78,6 +99,16 @@ impl Talk {
             told.set("before", self.entries[at].id.as_str());
         }
         Ok(told)
+    }
+
+    /// When the message at `at` was said, in ms since 1970: as the turn began
+    /// that it began. Of any other item, and of a message sent into a turn,
+    /// no time is known.
+    fn said_at(&self, at: usize) -> Option<f64> {
+        let message = Some(&self.entries[at]).filter(|entry| entry.kind == "user" && entry.turn.is_none())?;
+        let next = self.entries[at + 1..].iter().find(|entry| entry.kind != message.kind).filter(|entry| entry.kind == "turn")?;
+        let kept = if next.item.is_none() { next.place.and_then(|place| self.journal.read(place)) } else { None };
+        next.item.as_ref().or(kept.as_ref())?.num("began").filter(|began| *began > 1e12)
     }
 }
 
@@ -89,8 +120,8 @@ mod tests {
     #[test]
     fn the_program_finds_what_was_said_the_newest_first_and_says_where_to_look_on() {
         let mut t = talk("find");
-        t.put(request(r#"{"id":"t1","kind":"turn"}"#));
-        t.put(request(r#"{"id":"u1","kind":"user","turn":"t1","text":"Mend the redirect\nof the login"}"#));
+        t.put(request(r#"{"id":"u1","kind":"user","text":"Mend the redirect\nof the login: the redirect alone"}"#));
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1766700000000}"#));
         t.put(request(r#"{"id":"s1","kind":"step","turn":"t1","verb":"run","title":"Ran","what":"cargo test redirect","out":"redirect in what it printed","state":"done"}"#));
         t.put(request(r#"{"id":"s2","kind":"step","in":"s1","verb":"run","title":"Ran","what":"ls","out":"redirect","state":"done"}"#));
         t.put(request(r#"{"id":"x1","kind":"text","text":"It keeps the query string now, whatever comes first in it, and Redirects as before."}"#));
@@ -101,6 +132,13 @@ mod tests {
         };
         assert_eq!(found(&t, r#"{"words":"redirect"}"#).0, ["x1 …now, whatever comes first in it, and Redirects as before.", "s1 cargo test redirect", "u1 Mend the redirect"]);
         assert_eq!(found(&t, r#"{"words":"redirect","before":"x1"}"#).0.len(), 2);
+        // How often, in which turn, that of a sub-agent's step too, and when a
+        // message was said.
+        let told = |t: &Talk, words: &str| t.find(&J::obj().with("words", words)).unwrap().arr("found").last().unwrap().clone();
+        let mended = told(&t, "redirect");
+        assert_eq!((mended.num("times"), mended.str("turn"), mended.num("said")), (Some(2.), None, Some(1766700000000.)));
+        let listed = told(&t, "ls");
+        assert_eq!((listed.str("id"), listed.str("in"), listed.str("turn"), listed.num("said")), (Some("s2"), Some("s1"), Some("t1"), None));
         // The person's messages, each by its first line.
         assert_eq!(found(&t, r#"{"of":"user"}"#), (vec!["u1 Mend the redirect".into()], None));
         assert!(t.find(&request(r#"{"words":" "}"#)).is_err());

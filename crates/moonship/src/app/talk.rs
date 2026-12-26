@@ -24,6 +24,7 @@ pub(crate) mod pictures;
 mod line;
 pub(crate) mod looking;
 mod marking;
+mod messages;
 pub mod markdown;
 pub(crate) mod mentions;
 mod model;
@@ -761,6 +762,7 @@ impl Talks {
                         _ => None,
                     };
                     if talk.reading.hover != read {
+                        talk.messages.hovers(read.as_ref());
                         talk.reading.hover = read;
                         view.request_frame();
                     }
@@ -768,7 +770,7 @@ impl Talks {
                         _ if card.is_some() => Pointer::Link,
                         (Some(composer::Press::Field), _) => Pointer::Text,
                         (Some(_), _) => Pointer::Link,
-                        (None, Some(Hit::Read(reading::Spot::Card))) => Pointer::Arrow,
+                        (None, Some(Hit::Read(reading::Spot::Card | reading::Spot::Messages))) => Pointer::Arrow,
                         (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
                         (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
                         (None, Some(Hit::Text(_))) => Pointer::Text,
@@ -788,7 +790,6 @@ impl Talks {
                             (Some(composer::Press::Model), _) => talk.model_tip().or_else(|| talk.held_by.as_ref().filter(|held| composer::low(held.left) && !held.said.is_empty()).map(|held| crate::app::new_tab::capital_first(&held.said))),
                             (Some(composer::Press::Access | composer::Press::Mode), _) => talk.not_now("mode").or_else(|| talk.sleeps().map(str::to_owned)),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
-                            (_, Some(Hit::Read(reading::Spot::Mark(_)))) => Some("Go to this message (View, Previous Message and Next Message)".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::More))) => Some("More: find, fork, continue elsewhere, the steps shown and the agent's panels".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::Title))) => Some("What this conversation holds; a double click renames it".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::Rename))) => Some("Rename".to_owned()),
@@ -906,7 +907,7 @@ impl Talks {
                     if !moved {
                         return Some(None);
                     }
-                } else if let Some(moved) = talk.scroll_list(&frame, s.x, s.y, s.dy * step) {
+                } else if let Some(moved) = talk.roll_messages(&frame, s.x, s.y, s.dy * step).or_else(|| talk.scroll_list(&frame, s.x, s.y, s.dy * step)) {
                     if !moved {
                         return Some(None);
                     }
@@ -1134,6 +1135,7 @@ impl Talks {
         if let Some(older) = older {
             find.step(older);
         }
+        talk.ask_find();
         let _size = size::held();
         let frame = Self::frame(talk, &shown, scale);
         talk.show_found(&frame);
@@ -1164,6 +1166,7 @@ impl Talks {
                 talk.find = None;
             } else if let Some(find) = &mut talk.find {
                 find.refresh(&talk.conv);
+                talk.ask_find();
                 out.push((talk.terminal, talk.found()));
             }
         }

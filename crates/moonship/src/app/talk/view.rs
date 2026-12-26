@@ -397,6 +397,7 @@ pub struct Talk {
     pub(super) waker: desktop::window::Waker,
     /// The head, the rail, the strip and the card about the conversation.
     pub(super) reading: super::reading::Reading,
+    pub(super) messages: super::messages::Messages,
     /// The panel a command opened over the field (0.29), and where the
     /// pointer is, for it to light what it is over.
     pub panel: Option<super::panel::Open>,
@@ -591,6 +592,7 @@ impl Talk {
             look_lens: Default::default(),
             look_asked: None,
             reading: Default::default(),
+            messages: Default::default(),
             takeback: Default::default(),
             there: Default::default(),
             planning: None,
@@ -752,6 +754,7 @@ impl Talk {
 
     /// Takes what the line heard; whether anything changed.
     pub fn poll(&mut self) -> bool {
+        self.ask_find();
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
         let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes() | self.turn_is_slow();
@@ -858,7 +861,9 @@ impl Talk {
             self.missing = Default::default();
             self.place = Default::default();
             self.paths = Default::default();
-            self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths")));
+            self.messages = Default::default();
+            self.find.iter_mut().for_each(super::find::Find::renew);
+            self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths" | "find")));
             self.pictures.renew();
             super::takeback::opened(self);
         }
@@ -903,7 +908,8 @@ impl Talk {
             let chip = !self.line_dropped.get() && super::reading::works(&self.conv).iter().any(|work| work.agent);
             super::now::say(&self.conv, &mut built, width, now, chip);
             self.mark_new(&mut built, width);
-            self.reading.marks = super::reading::marks(&self.conv, &built);
+            let held = super::messages::held(&self.conv, &built);
+            self.messages.renew(&self.conv, held);
             if let Some((was, mut before)) = self.built.replace((key, built)) {
                 self.keep_place(&mut before, (was.2, was.3) == (key.2, key.3));
                 // One drawn may lie over what is read, in the same row.
@@ -957,9 +963,14 @@ impl Talk {
     }
 
     fn settle(&mut self, frame: &Frame) -> (f64, f64) {
-        // What was asked to be brought into view, by the strip.
+        // What was asked to be brought into view, by the strip or the rail:
+        // a message of the person to the top, as one that was held.
         if let Some(id) = self.reading.bring.take_if(|id| !far(&self.conv, id)) {
-            self.bring(frame, &id);
+            let said = |row: &&Row| row.id == id && matches!(row.body, Body::Bubble { .. });
+            match self.rows(frame.width()).rows.iter().find(said).map(|row| row.y) {
+                Some(y) => self.show_at(y),
+                None => self.bring(frame, &id),
+            }
             if self.awaits(frame, &id) {
                 self.reading.bring = Some(id);
             } else {
@@ -1064,17 +1075,36 @@ impl Talk {
     /// what its find bar says is not in them.
     pub fn older(&mut self, frame: &Frame) {
         self.complete();
+        self.ask_messages();
         if self.page.is_some() || !self.has_older() {
             return;
         }
         let near = (1.25 * frame.height()).max(700.);
-        let far = self.reading.bring.as_ref().is_some_and(|id| far(&self.conv, id));
+        let far = self.reading.bring.as_ref().is_some_and(|id| far(&self.conv, id)) || self.find_page().is_some_and(|(page, _)| page);
         if !far && !self.find.as_ref().is_some_and(super::find::Find::seeks) && !self.another_page(self.top > near) {
             return;
         }
         let Some(first) = self.conv.first().map(|i| i.id.clone()) else { return };
-        let key = self.ask(J::obj().with("do", "page").with("before", first).with("count", 60u64).with("folded", true));
+        let count = if far { crate::chat::PAGE_MAX as u64 } else { 60 };
+        let key = self.ask(J::obj().with("do", "page").with("before", first).with("count", count).with("folded", true));
         self.page = Some(key);
+    }
+
+    /// Where the match shown is in nothing that is held: whether that is on
+    /// a page to come, and its turn.
+    fn find_page(&self) -> Option<(bool, Option<String>)> {
+        let (at, turn) = self.find.as_ref()?.awaited(&self.conv)?;
+        Some((self.has_older() && self.conv.first().is_none_or(|first| at < first.at), turn.map(str::to_owned)))
+    }
+
+    /// Whether the match shown still comes: its page does by itself, and what
+    /// is missing of its turn is asked for here.
+    fn find_comes(&mut self) -> bool {
+        match self.find_page() {
+            Some((true, _)) => true,
+            Some((false, Some(turn))) if self.misses(&turn) => true,
+            _ => false,
+        }
     }
 
     /// Which match of its find is shown of how many, and whether there is
@@ -1083,7 +1113,7 @@ impl Talk {
     pub fn found(&self) -> super::Found {
         let Some(find) = &self.find else { return (None, false) };
         let (count, missing) = find.count();
-        (count, missing && !self.has_older() && !self.turns_come())
+        (count, missing && !find.looks() && !(find.reads_all() && (self.has_older() || self.turns_come())))
     }
 
     /// Opens what folds the match shown, its turn, its run of steps or its
@@ -1091,10 +1121,11 @@ impl Talk {
     /// is in, as a message can be longer than the feed is high. A table wider
     /// than its room moves as far as it must. Once for each that comes.
     pub fn show_found(&mut self, frame: &Frame) {
-        if !self.find.as_mut().is_some_and(|find| std::mem::take(&mut find.comes)) {
+        if self.find_comes() || !self.find.as_mut().is_some_and(|find| std::mem::take(&mut find.comes)) {
             return;
         }
         let Some((id, _)) = self.find.as_ref().and_then(|f| f.current()).cloned() else { return };
+        self.open_found(&id);
         self.bring(frame, &id);
         if self.awaits(frame, &id) {
             self.find.iter_mut().for_each(|find| find.comes = true);
@@ -1789,6 +1820,11 @@ impl Talk {
                 p.marks.push(Mark::Clip(Some(frame.feed)));
             }
             turns |= super::ran::turns(&row.body) || matches!(row.body, Body::Now { .. } | Body::Divider { running: true, .. });
+            // A step has the match shown in its line, or in the box under it.
+            if matches!((&row.body, found), (Body::Step { .. }, Some((_, Some(_))))) {
+                p.fill(Rect { x: words.x - px(8.), width: words.width + px(16.), ..words }, 7., tint(t.chrome.status[2], if t.is_dark() { 0x38 } else { 0x4c }));
+                drawn += 1;
+            }
             drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
             if let Some((sheet, false)) = &sheet {
                 self.plans.paint_cards(p, t, sheet, on, self.focused);
@@ -2043,7 +2079,7 @@ fn rect_has(r: Rect, x: f64, y: f64) -> bool {
 /// Whether the step `id` is from before the part that is held: its page comes
 /// first.
 fn far(conv: &Conversation, id: &str) -> bool {
-    conv.more && conv.get(id).is_some_and(|item| conv.alone(item))
+    conv.more && conv.get(id).is_none_or(|item| conv.alone(item))
 }
 
 /// The round button that leads to the end.

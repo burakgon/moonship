@@ -1,13 +1,23 @@
 //! Find in a chat (⌘F): the words looked for in the whole conversation,
 //! folded turns and closed thoughts too, as they read and not as they were
 //! written. The match shown is opened where it folds and brought into view.
+//! Of what is not held here its program says where the words are (0.49);
+//! that comes once it is gone to.
 
 use super::markdown::{self, Block};
 use super::model::{Conversation, Item};
 use super::text::Laid;
+use super::view::Talk;
+use crate::chat::js::J;
 use crate::letters;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::time::{Duration, Instant};
+
+/// How long after the last letter the program is asked, and how many times:
+/// it tells a hundred items at once.
+const RESTS: Duration = Duration::from_millis(150);
+const ASKS: u8 = 30;
 
 #[derive(Debug, Default)]
 pub struct Find {
@@ -27,6 +37,32 @@ pub struct Find {
     /// from it on: until that is shown, or another was gone to.
     sought: Option<(String, String)>,
     version: u64,
+    /// What the program told, where it can find.
+    far: Option<Far>,
+    /// The step it opened for the match shown.
+    opened: Option<String>,
+}
+
+/// What the program found: in the order of the conversation, with what is
+/// held here meanwhile.
+#[derive(Debug, Default)]
+struct Far {
+    /// When it is asked, or asked on from an item; none while an answer is
+    /// awaited, or all of it came.
+    due: Option<(Instant, Option<String>)>,
+    asks: u8,
+    all: bool,
+    found: Vec<Told>,
+}
+
+/// An item it found: its place, how many times it has the words, and the
+/// turn it is in.
+#[derive(Debug)]
+struct Told {
+    id: String,
+    at: f64,
+    times: usize,
+    turn: Option<String>,
 }
 
 /// An item's words, the change they are of, how many matches they have and
@@ -52,11 +88,15 @@ impl Find {
     pub fn look(&mut self, conv: &Conversation, typed: &str) -> bool {
         let query = if typed.trim().is_empty() { String::new() } else { letters::typed(typed) };
         let new = query != self.query;
-        if !new && conv.version() == self.version && typed == self.typed {
+        let far = conv.hello.flag("find");
+        if !new && conv.version() == self.version && typed == self.typed && far == self.far.is_some() {
             return false;
         }
         let kept = if new { None } else { self.at.and_then(|k| self.hits.get(k).cloned()) };
         (self.typed, self.query, self.version) = (typed.to_owned(), query, conv.version());
+        if new || far != self.far.is_some() {
+            self.far = far.then(|| Far { due: Some((Instant::now() + RESTS, None)), ..Far::default() });
+        }
         self.hits.clear();
         if self.query.is_empty() {
             self.at = None;
@@ -67,7 +107,12 @@ impl Find {
         }
         // The match Search found, in the last message that has it.
         let mut there = None;
-        for item in conv.items.iter().filter(|item| !conv.alone(item)) {
+        // What the program found and is not held stands in its place.
+        let mut told = self.far.iter().flat_map(|far| &far.found).filter(|told| conv.get(&told.id).is_none()).peekable();
+        for item in conv.items.iter().filter(|item| self.far.is_some() || !conv.alone(item)) {
+            while let Some(told) = told.next_if(|told| told.at < item.at) {
+                self.hits.extend((0..told.times).map(|k| (told.id.clone(), k)));
+            }
             let read = || Text { rev: item.rev, words: words(item), hits: None };
             let text = self.texts.entry(item.id.clone()).or_insert_with(read);
             if text.rev != item.rev {
@@ -82,8 +127,13 @@ impl Find {
             there = sought.map(|k| self.hits.len() + k).or(there);
             self.hits.extend((0..n).map(|k| (item.id.clone(), k)));
         }
+        for told in told {
+            self.hits.extend((0..told.times).map(|k| (told.id.clone(), k)));
+        }
         let had = self.at.take().filter(|_| !new);
-        self.at = kept.and_then(|hit| self.hits.iter().position(|h| *h == hit)).or_else(|| self.hits.len().checked_sub(1));
+        // It may have fewer as it reads than as it was written.
+        let still = |(id, k): (String, usize)| self.hits.iter().rposition(|hit| hit.0 == id && hit.1 <= k);
+        self.at = kept.and_then(still).or_else(|| self.hits.len().checked_sub(1));
         self.comes |= had.is_none() && self.at.is_some();
         if self.sought.is_some() && there.is_some() {
             self.sought = None;
@@ -92,10 +142,58 @@ impl Find {
         new
     }
 
-    /// Whether older messages may have what is looked for: none held has, or
-    /// not the match Search found.
+    /// Whether older messages may have what is looked for: none held has, and
+    /// no program says which have; or not the match Search found.
     pub fn seeks(&self) -> bool {
-        !self.query.is_empty() && (self.hits.is_empty() || self.sought.is_some())
+        !self.query.is_empty() && (self.hits.is_empty() && self.far.is_none() || self.sought.is_some())
+    }
+
+    /// Whether every turn has to be here for its words to be found.
+    pub fn reads_all(&self) -> bool {
+        !self.query.is_empty() && (self.far.is_none() || self.sought.is_some())
+    }
+
+    /// The conversation is told anew: its program is asked again.
+    pub fn renew(&mut self) {
+        self.far = None;
+    }
+
+    /// Whether the program may still find more.
+    pub fn looks(&self) -> bool {
+        self.far.as_ref().is_some_and(|far| !far.all)
+    }
+
+    /// The match shown, where its item is not held: its place in the
+    /// conversation and its turn.
+    pub fn awaited(&self, conv: &Conversation) -> Option<(f64, Option<&str>)> {
+        let (id, _) = self.current().filter(|_| self.comes)?;
+        let told = self.far.as_ref()?.found.iter().find(|told| told.id == *id && conv.get(id).is_none())?;
+        Some((told.at, told.turn.as_deref()))
+    }
+
+    /// What it asks its program, once the typing rests.
+    fn asks(&mut self) -> Option<J> {
+        let far = self.far.as_mut().filter(|_| !self.query.is_empty())?;
+        let (_, before) = far.due.take_if(|(at, _)| *at <= Instant::now())?;
+        far.asks += 1;
+        let request = J::obj().with("do", "find").with("words", self.typed.trim());
+        Some(match before {
+            Some(id) => request.with("before", id),
+            None => request,
+        })
+    }
+
+    /// What the program found, the newest first.
+    fn told(&mut self, asked: &J, answer: &J) {
+        let Some(far) = self.far.as_mut().filter(|_| asked.str("words") == Some(self.typed.trim())) else { return };
+        let told = |found: &J| Some(Told { id: found.str("id")?.to_owned(), at: found.num("at")?, times: found.num("times").unwrap_or(1.) as usize, turn: found.str("turn").map(str::to_owned) });
+        let found: Vec<Told> = answer.arr("found").iter().rev().filter_map(told).collect();
+        far.found.splice(0..0, found);
+        let on = answer.str("before").filter(|_| far.asks < ASKS);
+        far.due = on.map(|id| (Instant::now(), Some(id.to_owned())));
+        far.all = on.is_none();
+        // It is looked through again with these.
+        self.version = 0;
     }
 
     /// Moves to the match before the one shown, or after it, round at the
@@ -131,6 +229,41 @@ impl Find {
         let n = self.hits.len();
         let count = self.at.map(|k| ((n - k) as u32, n as u32));
         (count, !self.query.is_empty() && self.hits.is_empty())
+    }
+}
+
+impl Talk {
+    /// A step opens whose line does not say what is looked for: what it ran
+    /// does. The one that was opened for the match before folds again.
+    pub(super) fn open_found(&mut self, id: &str) {
+        let Some(find) = &mut self.find else { return };
+        if let Some(was) = find.opened.take_if(|was| was != id) {
+            self.opened.rev += u64::from(self.opened.steps.remove(&was));
+        }
+        let says = |item: &Item| item.kind != "step" || item.str("about").is_empty() || letters::has(item.str("about"), &find.query);
+        if self.conv.get(id).is_some_and(|item| !says(item)) && self.opened.steps.insert(id.to_owned()) {
+            self.opened.rev += 1;
+            find.opened = Some(id.to_owned());
+        }
+    }
+
+    /// Has the program look for what the find bar says, once the typing
+    /// rests, and on where it did not come to the beginning.
+    pub(super) fn ask_find(&mut self) {
+        let Some(find) = self.find.as_mut().filter(|_| self.line.is_some() && self.lost.is_none()) else { return };
+        if let Some(request) = find.asks() {
+            self.ask(request);
+        } else if let Some((due, _)) = find.far.as_ref().and_then(|far| far.due.as_ref()) {
+            self.waker.wake_after(due.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+        }
+    }
+
+    pub(super) fn find_told(&mut self, asked: &J, answer: &J) {
+        if let Some(find) = &mut self.find {
+            find.told(asked, answer);
+            find.refresh(&self.conv);
+        }
+        self.ask_find();
     }
 }
 
@@ -348,6 +481,43 @@ mod tests {
         // Lines that were written apart are never one.
         let laid = super::super::text::markdown("idle\n\nframes", false, 300., super::super::text::Ink::Label);
         assert!(on_lines(&laid, "idle frames").is_empty() && on_lines(&laid, "idleframes").is_empty());
+    }
+
+    /// The program says where the words are in what is not held: those stand
+    /// in their place, and are counted as they read once they are here.
+    #[test]
+    fn what_the_program_found_is_counted_in_its_place_and_comes_as_it_is_gone_to() {
+        let mut c = Conversation::default();
+        c.apply(&J::parse(r#"{"hello":1,"epoch":"e","find":true,"part":{"from":50,"more":true,"left":{"t5":2}}}"#).unwrap());
+        c.apply(&J::parse(r#"{"n":1,"set":[{"id":"t5","kind":"turn","at":51,"end":"done"},{"id":"x5","kind":"text","at":60,"text":"the jitter"}]}"#).unwrap());
+        let mut find = Find::default();
+        find.look(&c, "jitter");
+        // Nothing is asked while somebody types, and one that is not held is
+        // no reason to read all of it.
+        assert!(find.asks().is_none() && find.looks() && !find.seeks() && !find.reads_all());
+        find.far.as_mut().unwrap().due = Some((Instant::now(), None));
+        let asked = find.asks().unwrap();
+        assert_eq!((asked.str("do"), asked.str("words"), find.asks().is_none()), (Some("find"), Some("jitter"), true));
+        // What came for other words is let go.
+        find.told(&J::obj().with("words", "jit"), &J::parse(r#"{"found":[{"id":"u0","at":1}]}"#).unwrap());
+        find.told(&asked, &J::parse(r#"{"found":[{"id":"x5","at":60},{"id":"s5","at":55,"turn":"t5"},{"id":"u2","at":20,"times":2}],"more":true,"before":"u2"}"#).unwrap());
+        find.refresh(&c);
+        assert_eq!((find.count(), find.looks()), ((Some((1, 4)), false), true));
+        assert_eq!(find.asks().unwrap().str("before"), Some("u2"));
+        find.told(&asked, &J::parse(r#"{"found":[]}"#).unwrap());
+        find.refresh(&c);
+        assert!(!find.looks() && find.asks().is_none());
+        // The step is in a turn that was told folded, the message on a page.
+        find.comes = false;
+        assert_eq!(find.awaited(&c), None);
+        find.step(true);
+        assert_eq!(find.awaited(&c), Some((55., Some("t5"))));
+        find.step(true);
+        assert_eq!((find.current(), find.awaited(&c)), (Some(&("u2".to_owned(), 1)), Some((20., None))));
+        // As it reads it has them once.
+        c.older(&J::parse(r#"{"items":[{"id":"u2","kind":"user","at":20,"text":"Which jitter?"}],"more":false}"#).unwrap());
+        find.refresh(&c);
+        assert_eq!((find.current(), find.awaited(&c), find.count().0), (Some(&("u2".to_owned(), 0)), None, Some((3, 3))));
     }
 
     /// Pressed in Search, a message is shown at the words found in it, by

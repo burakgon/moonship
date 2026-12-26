@@ -1178,8 +1178,13 @@ are refused: a client that lets a person change what waits takes it back with `d
 
     {"key","do":"find","words":"redirect","before"?:ID}              (0.49, where `hello` has "find") the items that say these
                                                                      words, the newest first → {"re","found":[{"id",
-                                                                     "kind","at","line","turn"?,"in"?}],"more"?,"before"?}:
-                                                                     of each the line that has them, short. What a command
+                                                                     "kind","at","line","turn"?,"in"?,"times"?,"said"?}],
+                                                                     "more"?,"before"?}: of each the line that has them,
+                                                                     short, and how many `times` it has them where that is
+                                                                     more than once; the `turn` it is in, also what a
+                                                                     sub-agent did; and when a message was `said`, in ms
+                                                                     since 1970, where that is known (`at` is an order).
+                                                                     What a command
                                                                      printed is not looked through. With `more` it did not
                                                                      come to the beginning: asked again with the `before`
                                                                      it told. "of":"user" looks through the person's

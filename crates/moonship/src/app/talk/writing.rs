@@ -662,6 +662,14 @@ impl Talk {
                 self.paths_told(answer);
                 true
             }
+            "find" => {
+                if request.str("of").is_some() {
+                    self.messages_told(answer);
+                } else {
+                    self.find_told(request, answer);
+                }
+                true
+            }
             "commands" => {
                 let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned(), c.str("hint").unwrap_or_default().to_owned()))).collect();
                 self.composer.commands = Some(list);

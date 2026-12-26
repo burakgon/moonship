@@ -53,6 +53,34 @@ fn a_ring_stands_for_a_moment_around_the_message_a_jump_led_to() {
     assert!(app.scene().contains("\ntalk-said u3 "), "{}", app.scene());
 }
 
+/// A chat holds its last part, and the rail and the find know all of it: what
+/// is far back is gone to with one press.
+#[test]
+fn a_message_and_a_word_from_far_before_the_part_that_is_held_are_gone_to() {
+    let host = Client::new();
+    let mut set = vec![];
+    for k in 0..400 {
+        set.push(format!(r#"{{"id":"u{k}","kind":"user","text":"Question {k}","files":[],"state":"sent"}}"#));
+        set.push(format!(r#"{{"id":"t{k}","kind":"turn","began":-60000,"ms":4000,"end":"done"}}"#));
+        set.push(format!(r#"{{"id":"s{k}","kind":"step","turn":"t{k}","verb":"run","title":"Ran","about":"Look at it","what":"cat src/part{k}.rs","state":"done"}}"#));
+        set.push(format!(r#"{{"id":"x{k}","kind":"text","turn":"t{k}","text":"Answer {k}."}}"#));
+    }
+    play(&host, &format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n", set.join(",")));
+    let mut app = open(&host);
+    see(&mut app, " 400 messages 12 marks ");
+    assert!(app.scene().contains("\ntalk-mark u0/0 "), "{}", app.scene());
+    app.click("talk-mark u0/0");
+    see(&mut app, "\ntalk-landed u0 ");
+    assert!(app.scene().contains("\ntalk-said u0 "), "{}", app.scene());
+    // A step of a turn that is folded, far from both ends; its line does not
+    // say the words: it opens, and what it ran has them.
+    app.ask("command 8");
+    app.ask("commit part200.rs");
+    see(&mut app, "\ntalk-step s200 ");
+    see(&mut app, "\ntalk-box s200 ");
+    see(&mut app, " drawn 1");
+}
+
 #[test]
 fn what_was_said_while_another_program_was_in_front_stands_under_a_line() {
     let host = Client::new();

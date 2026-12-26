@@ -1,10 +1,9 @@
 //! Reading a conversation: the line at its head (its name, which opens the
-//! card about it, and how much of the agent's work shows), the rail of the
-//! person's messages at the feed's right edge, the strip of work that goes
-//! on by itself above the field, "Jump to Latest", and the card about the
-//! conversation.
+//! card about it, and how much of the agent's work shows), the strip of work
+//! that goes on by itself above the field, "Jump to Latest", and the card
+//! about the conversation. The rail at the feed's right edge is in
+//! `messages.rs`.
 
-use super::feed::{Body, Built};
 use super::panels::line::Part;
 use super::model::{Conversation, Item};
 use super::view::{Frame, Talk, Want};
@@ -19,7 +18,7 @@ use crate::app::text_field::TextField;
 use crate::app::theme::Theme;
 use crate::chat::diff;
 use crate::chat::js::J;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 /// How high the line at the head is, in points.
@@ -29,12 +28,6 @@ pub const HEAD: f64 = 40.;
 const LINE_MARK: f64 = 14.;
 const LINE_CROSS: f64 = 20.;
 const LINE_PAST: f64 = 2.;
-/// The rail's marks: how far apart at most and at least, how wide.
-const MARK_GAP: f64 = 14.;
-const MARK_LEAST: f64 = 5.;
-const MARK_WIDE: f64 = 18.;
-/// How far from the rail a press still reaches it.
-const MARK_REACH: f64 = 10.;
 /// The card about the conversation.
 const ABOUT_WIDE: f64 = 360.;
 const PAD: f64 = 14.;
@@ -64,8 +57,11 @@ pub enum Spot {
     Title,
     /// The head's "…".
     More,
-    /// The rail, at the person's message of a number.
+    /// The rail, at the person's message of a number; the row of one in its
+    /// card, and the rest of that.
     Mark(usize),
+    Message(usize),
+    Messages,
     /// A chip of the line above the field: what goes on.
     Line(super::panels::line::Part),
     /// A row of the list: its step, brought into view.
@@ -101,15 +97,6 @@ pub enum Anchor {
     Ring,
 }
 
-/// A message of the person on the rail: where its row is in the feed, and
-/// whether the agent asked something in the turn it began.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Said {
-    pub id: String,
-    pub y: f64,
-    pub asked: bool,
-}
-
 #[derive(Default)]
 pub struct Reading {
     /// The conversation's name: its Terminal's, as the window last drew it.
@@ -124,7 +111,6 @@ pub struct Reading {
     /// newest were as it left there, and how long.
     pub unseen: bool,
     seen: (f64, usize),
-    pub marks: Vec<Said>,
     pub works: Vec<Work>,
     /// The sub-agents that ended beside those that work, and how far the
     /// list of all is scrolled, in points.
@@ -198,65 +184,6 @@ pub(super) fn says(item: &Item) -> bool {
 /// Where the newest words in the feed stand, and how long they are.
 fn newest_words(conv: &Conversation) -> (f64, usize) {
     conv.items.iter().rfind(|item| says(item)).map_or((0., 0), |item| (item.at, item.str("text").len()))
-}
-
-/// The person's messages in the feed, where their rows are.
-pub fn marks(conv: &Conversation, built: &Built) -> Vec<Said> {
-    // A turn with a question in it: the message that began it is marked.
-    let mut asked = HashSet::new();
-    let mut last: Option<&str> = None;
-    for item in &conv.items {
-        match item.kind.as_str() {
-            "user" => last = Some(item.id.as_str()),
-            "ask" => {
-                if let Some(id) = last {
-                    asked.insert(id);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut seen = HashSet::new();
-    built
-        .rows
-        .iter()
-        .filter(|row| matches!(row.body, Body::Bubble { .. }) && seen.insert(row.id.as_str()))
-        .map(|row| Said { id: row.id.clone(), y: row.y, asked: asked.contains(row.id.as_str()) })
-        .collect()
-}
-
-/// Where the rail's marks are: the rail, and each mark's place down it, in
-/// pixels, with the messages it stands for. None where there is no room
-/// for one, or fewer than two messages.
-struct Rail {
-    rect: Rect,
-    /// Each mark: its y, the first message it stands for and how many.
-    marks: Vec<(i32, usize, usize)>,
-}
-
-fn rail(frame: &Frame, count: usize) -> Option<Rail> {
-    let right = frame.area.x + frame.area.width;
-    let gutter = right - (frame.column.x + frame.column.width);
-    if count < 2 || gutter < frame.px(18.) || frame.feed.height < frame.px(160.) {
-        return None;
-    }
-    let room = f64::from(frame.feed.height) / frame.scale - 120.;
-    let height = ((count.min(12) - 1) as f64 * MARK_GAP).min(room).max(8.);
-    // At most twelve marks (0.30), so that it never reads as a scrollbar.
-    let shown = ((height / MARK_LEAST).floor() as usize + 1).clamp(2, count).min(12);
-    let top = frame.feed.y + (frame.feed.height - frame.px(height)) / 2;
-    let x = frame.column.x + frame.column.width + (gutter - frame.px(MARK_WIDE)) / 2;
-    let rect = Rect { x, y: top, width: frame.px(MARK_WIDE), height: frame.px(height) };
-    let mut marks: Vec<(i32, usize, usize)> = Vec::with_capacity(shown);
-    for n in 0..count {
-        let k = if shown >= count { n } else { ((n as f64 / (count - 1) as f64) * (shown - 1) as f64).round() as usize };
-        let y = top + frame.px(height * k as f64 / (shown - 1) as f64);
-        match marks.last_mut() {
-            Some(last) if last.0 == y => last.2 += 1,
-            _ => marks.push((y, n, 1)),
-        }
-    }
-    Some(Rail { rect, marks })
 }
 
 /// One line of the card about the conversation.
@@ -605,16 +532,7 @@ impl Talk {
                 return Some(Spot::More);
             }
         }
-        if let Some(rail) = rail(frame, self.reading.marks.len()) {
-            let reach = frame.px(MARK_REACH);
-            let wide = Rect { x: rail.rect.x - reach, y: rail.rect.y - reach, width: rail.rect.width + 2 * reach, height: rail.rect.height + 2 * reach };
-            if has(wide) {
-                // The nearest mark, and the first message it stands for.
-                let near = rail.marks.iter().min_by_key(|(my, ..)| (f64::from(*my) - y).abs() as i64)?;
-                return Some(Spot::Mark(near.1));
-            }
-        }
-        None
+        self.messages_at(frame, x, y)
     }
 
     /// Opens the card about the conversation, or closes it. Its files lead to
@@ -635,12 +553,7 @@ impl Talk {
                     self.wants.push(Want::Reading(Read::More(self.terminal, r)));
                 }
             }
-            Spot::Mark(n) => {
-                if let Some(Said { id, y, .. }) = self.reading.marks.get(*n).cloned() {
-                    self.show_at(y);
-                    self.land(id);
-                }
-            }
+            Spot::Mark(_) | Spot::Message(_) | Spot::Messages => self.message_press(spot),
             Spot::Line(Part::Work) => {
                 self.reading.about = None;
                 self.reading.listed = !self.reading.listed;
@@ -754,26 +667,6 @@ impl Talk {
         }
     }
 
-    /// The message before the one at the top of the view, or after it.
-    pub(super) fn step_message(&mut self, later: bool) -> bool {
-        let top = self.top + 13.;
-        let marks = &self.reading.marks;
-        let target = if later { marks.iter().find(|m| m.y > top) } else { marks.iter().rev().find(|m| m.y < top - 2.) };
-        match target.cloned() {
-            Some(Said { id, y, .. }) => {
-                self.show_at(y);
-                self.land(id);
-                true
-            }
-            // Past the last message, the end.
-            None if later => {
-                self.follow_end();
-                true
-            }
-            None => false,
-        }
-    }
-
     /// The round button to the end, or "Jump to Latest" when new words
     /// came meanwhile.
     pub(super) fn jump(&self, frame: &Frame) -> Rect {
@@ -842,68 +735,18 @@ impl Talk {
             p.sized(more, Icon::More, 14., c.secondary);
             self.reading.more_at = Some(more);
         }
-        if let Some(rail) = rail(frame, self.reading.marks.len()) {
-            self.paint_rail(frame, p, t, &rail);
-        }
+        self.paint_rail(frame, p, t);
     }
 
-    fn paint_rail(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, rail: &Rail) {
-        let c = &t.chrome;
-        let hovered = match &self.reading.hover {
-            Some(Spot::Mark(n)) => rail.marks.iter().position(|(_, first, count)| (*first..first + count).contains(n)),
-            _ => None,
-        };
-        let (from, to) = (self.top, self.top + f64::from(frame.feed.height) / frame.scale);
-        for (k, (y, first, count)) in rail.marks.iter().enumerate() {
-            let said = &self.reading.marks[*first..first + count];
-            let near = hovered.map(|h| h.abs_diff(k));
-            let wide = MARK_WIDE * match near {
-                Some(0) => 1.,
-                Some(1) => 0.8,
-                _ => 0.6,
-            };
-            let in_view = said.iter().any(|s| s.y >= from - 4. && s.y <= to);
-            let asked = said.iter().any(|s| s.asked);
-            let color = match (asked, near, in_view) {
-                (true, ..) => tint(c.status[2], if near == Some(0) || in_view { 0xff } else { 0xb0 }),
-                (_, Some(0), _) => tint(c.label, 0xe0),
-                (_, _, true) => tint(c.label, 0x90),
-                _ => tint(c.label, 0x66),
-            };
-            let height = if asked { p.px(3.5) } else { p.px(2.5) };
-            let width = p.px(wide);
-            p.fill(Rect { x: rail.rect.x + rail.rect.width - width, y: y - height / 2, width, height }, 1., color);
-        }
-    }
-
-    /// What lies over everything else of the chat: the rail's preview, the
+    /// What lies over everything else of the chat: the rail's card, the
     /// strip's list, the card about the conversation. Where the caret of the
     /// name written anew is.
     pub(super) fn paint_over(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) -> Option<Rect> {
-        let c = &t.chrome;
-        let scale = frame.scale;
-        if let (Some(Spot::Mark(n)), Some(rail)) = (&self.reading.hover, rail(frame, self.reading.marks.len()))
-            && let Some(said) = self.reading.marks.get(*n)
-            && let Some(item) = self.conv.get(&said.id)
-        {
-            let y = rail.marks.iter().find(|(_, first, count)| (*first..first + count).contains(n)).map_or(rail.rect.y, |m| m.0);
-            let width = p.px(320.).min(frame.column.width - p.px(20.));
-            let reply = self.reply_to(&said.id);
-            let height = p.px(if reply.is_some() { 64. } else { 40. });
-            let card = Rect { x: rail.rect.x - width - p.px(10.), y: (y - height / 2).clamp(frame.feed.y + p.px(4.), frame.feed.y + frame.feed.height - height - p.px(4.)), width, height };
-            card::small(card, 12., scale, t, p.marks);
-            let (x, y, w, h) = (card.x + p.px(12.), card.y + p.px(8.), card.width - p.px(24.), p.px(22.));
-            let line = |k: i32| Rect { x, y: y + h * k, width: w, height: h };
-            let first = item.str("text").lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("A picture");
-            p.text(line(0), first, Style::Body, Align::Start, c.label);
-            if let Some(reply) = reply {
-                p.text(line(1), &reply, Style::Note, Align::Start, if said.asked { c.status[2] } else { c.secondary });
-            }
-        }
+        self.paint_messages(frame, p, t);
         self.paint_list(frame, p, t, spin);
         let lines = if self.reading.about.is_some() { self.about_lines() } else { Vec::new() };
         if let Some((card, places)) = self.about_place(frame, &lines) {
-            card::small(card, 14., scale, t, p.marks);
+            card::small(card, 14., frame.scale, t, p.marks);
             p.marks.push(Mark::Clip(Some(card)));
             for (line, r) in lines.iter().zip(&places) {
                 self.paint_line(line, *r, p, t, spin);
@@ -911,26 +754,6 @@ impl Talk {
             p.marks.push(Mark::Clip(None));
         }
         self.reading.caret.filter(|_| self.reading.renaming.is_some())
-    }
-
-    /// The first line of the answer to message `id`: what came after it
-    /// first, in its turn.
-    fn reply_to(&self, id: &str) -> Option<String> {
-        let at = self.conv.items.iter().position(|i| i.id == id)?;
-        let mut steps = 0;
-        for item in self.conv.items.iter().skip(at + 1) {
-            match item.kind.as_str() {
-                "user" => break,
-                "ask" => return Some(format!("Asked: {}", item.str("title"))),
-                "text" if item.inside.is_none() => {
-                    let line = item.str("text").lines().map(|l| l.trim().trim_start_matches(['#', '>', '-', '*', ' '])).find(|l| !l.is_empty())?;
-                    return Some(if steps > 0 { format!("{} · {line}", super::feed::of_steps(steps)) } else { line.to_owned() });
-                }
-                "step" if item.inside.is_none() => steps += 1,
-                _ => {}
-            }
-        }
-        (steps > 0).then(|| super::feed::of_steps(steps))
     }
 
     fn paint_line(&self, line: &Line, r: Rect, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
@@ -1049,17 +872,7 @@ impl Talk {
             let renaming = self.reading.renaming.as_ref().map_or(String::new(), |f| format!(" renaming {}", f.value));
             let _ = writeln!(out, "talk-head {id} {} {} {} {} {}{renaming}", title.x, title.y, title.width, title.height, self.reading.title);
         }
-        if let Some(rail) = rail(frame, self.reading.marks.len()) {
-            let top = self.top + 13.;
-            let current = self.reading.marks.iter().rposition(|m| m.y <= top).map_or("none".to_owned(), |k| k.to_string());
-            let _ = writeln!(out, "talk-rail {id} {} {} {} {} {} messages {} marks current {current}", rail.rect.x, rail.rect.y, rail.rect.width, rail.rect.height, self.reading.marks.len(), rail.marks.len());
-            for (y, first, count) in &rail.marks {
-                let said = &self.reading.marks[*first];
-                let words: String = self.conv.get(&said.id).map_or("", |i| i.str("text")).chars().take(60).collect::<String>().replace('\n', " ");
-                let asked = if self.reading.marks[*first..first + count].iter().any(|s| s.asked) { " asked" } else { "" };
-                let _ = writeln!(out, "talk-mark {}/{first} {} {} {} {} {words}{asked}", said.id, rail.rect.x, y - frame.px(3.), rail.rect.width, frame.px(6.));
-            }
-        }
+        self.describe_messages(frame, out);
         self.describe_line(frame, out);
         self.describe_todos(frame, out);
         self.describe_list(frame, out);
