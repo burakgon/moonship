@@ -66,6 +66,9 @@ pub struct View<'a> {
     /// the screen that kept them and a row above its top.
     pub pictures: (&'a vt::Screen, i64),
     pub(super) grid: Grid,
+    /// Whether all of it lies under something drawn over it: nothing of it
+    /// is laid out.
+    pub covered: bool,
     /// Whether to draw its cursor.
     pub cursor: bool,
     /// An inactive split keeps its place without showing a second insertion cursor.
@@ -494,9 +497,13 @@ impl Renderer {
             }
             under_views = quads.len();
             for view in views {
-                let (offset, start) = (colors.len(), quads.len());
-                layout(view, theme, glyphs, &mut colors, &mut quads);
-                grids.push((offset, view.grid, start..quads.len()));
+                let (offset, start, mut grid) = (colors.len(), quads.len(), view.grid);
+                if view.covered {
+                    grid.cols = 0;
+                } else {
+                    layout(view, theme, glyphs, &mut colors, &mut quads);
+                }
+                grids.push((offset, grid, start..quads.len()));
             }
             under_over = quads.len();
             clips.clear();
@@ -515,7 +522,7 @@ impl Renderer {
         let mut pictures: Vec<Picture> = Vec::new();
         let mut layers: Vec<[Vec<Run>; 2]> = Vec::new();
         for view in views {
-            layers.push(self.pictures(view, glyphs.cell, &mut pictures));
+            layers.push(if view.covered { Default::default() } else { self.pictures(view, glyphs.cell, &mut pictures) });
         }
         // The window's own pictures, after the views', each in its place.
         for (_, between) in &mut clips {

@@ -53,6 +53,8 @@ mod heard_by;
 mod keeper_ended;
 #[path = "keys.rs"]
 mod keys;
+#[path = "light.rs"]
+mod light;
 #[path = "links.rs"]
 mod links;
 #[path = "wanted.rs"]

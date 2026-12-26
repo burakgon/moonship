@@ -313,6 +313,11 @@ impl Talks {
         self.shows(route, bar, id) == Some(true) && self.turning.is_none_or(|(turning, _)| turning != id)
     }
 
+    /// Whether the next frame draws a chat over the whole of Pane `id`.
+    pub fn over(&self, route: &Connection, bar: &Bar, id: u32) -> bool {
+        self.shown(route, bar).any(|shown| shown.id == id) && self.covers(route, bar, id) && self.made(route, id)
+    }
+
     /// Whether the conversation in Terminal `id` shows as a chat or in its
     /// Terminal; none if it has only one form.
     pub fn shows(&self, route: &Connection, bar: &Bar, id: u32) -> Option<bool> {

@@ -573,6 +573,9 @@ pub struct Pane {
     /// Its chat is shown in place of its Terminal: its find bar looks in
     /// the chat, and the Core is not asked.
     pub talk: bool,
+    /// That chat was drawn over it last: nothing its program draws is seen,
+    /// asks for a frame, or is waited for.
+    pub covered: bool,
     /// Its agent sleeps: its last screen is there to be read and chosen
     /// from, and nothing goes to a program.
     pub asleep: bool,
@@ -865,6 +868,7 @@ impl Pane {
             low: Cell::new(false),
             rows: Cell::new(None),
             talk: false,
+            covered: false,
             asleep: false,
             copy: None,
             seen: 0,
@@ -902,7 +906,7 @@ impl Pane {
         self.resume_reading_if_ready();
         let (changed, done, viewport, top, size, connections, found, reflowed, version, whole) = {
             let mut live = lock(&self.live);
-            let changed = live.changed && live.owed == 0;
+            let changed = live.changed && live.owed == 0 && !self.covered;
             let version = if live.owed == 0 { live.version } else { self.seen };
             (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections, live.found.take(), live.reflowed, version, live.owed == 0)
         };
@@ -1301,8 +1305,13 @@ impl Pane {
 
     /// Whether the Pane can be drawn now: its screen has come whole, and
     /// the program is not in the middle of a synchronized frame. Asks for
-    /// another frame while it waits for one.
+    /// another frame while it waits for one. A chat over it waits for none
+    /// of this: it is drawn while the program is halfway through its own.
     pub fn ready(&mut self, live: &Live, view: View) -> bool {
+        if self.covered {
+            self.synchronized = None;
+            return true;
+        }
         if live.owed > 0 {
             // The reader wakes the window once the rest has come.
             return live.keeps();
@@ -1346,6 +1355,7 @@ impl Pane {
             screen: shown,
             pictures,
             grid,
+            covered: self.covered,
             cursor: !self.copying() && self.back.is_none(),
             focused: true,
             copy_cursor,

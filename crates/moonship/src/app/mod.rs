@@ -123,6 +123,7 @@ pub fn render_png(screen: &vt::Screen, theme: &Theme, font: Font, path: &Path) -
         screen,
         pictures: (screen, 0),
         grid,
+        covered: false,
         cursor: true,
         focused: true,
         copy_cursor: None,

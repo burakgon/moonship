@@ -4332,6 +4332,7 @@ impl Viewer {
         let lives: Vec<_> = shared.iter().map(lock).collect();
         let mut ready = true;
         for (pane, live) in self.panes.iter_mut().zip(&lives) {
+            pane.covered = self.bar.as_ref().is_some_and(|bar| self.talks.over(&self.connection, bar, pane.id));
             ready &= pane.ready(live, view);
         }
         let signing = self.signing_in.as_ref().map(elsewhere::SignIn::live);
@@ -5123,6 +5124,7 @@ impl Viewer {
                 reply_text(&format!("{first} {} {} {reads} {}", micros(&self.stats.drawing), micros(&self.stats.echoes), self.renderer.uploaded()));
             }
             ["tended"] => reply_text(&self.stats.tended.to_string()),
+            ["measured"] => reply_text(&super::glyphs::measured().to_string()),
             ["layout", layout] => {
                 view.pretend_layout(layout);
                 reply(Ok(()));
