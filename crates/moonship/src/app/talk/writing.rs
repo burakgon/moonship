@@ -2392,12 +2392,11 @@ mod tests {
         };
         talk.attach(&["photo.bmp", "shut.tiff", "notes.txt"].map(place));
         assert_eq!(told(&talk), [("notes.txt".to_owned(), "text/plain".to_owned())]);
-        let until = std::time::Instant::now() + Duration::from_secs(20);
-        while talk.composer.files.iter().any(File::jpeg_comes) {
+        let made = || {
             talk.jpegs_came();
-            assert!(std::time::Instant::now() < until, "no JPEG came");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+            !talk.composer.files.iter().any(File::jpeg_comes)
+        };
+        assert!(crate::patience::comes(made), "no JPEG came");
         let mut told = told(&talk);
         told.sort();
         assert_eq!(told, [("notes.txt", "text/plain"), ("photo.jpg", "image/jpeg"), ("shut.tiff", "application/octet-stream")].map(|(name, kind)| (name.to_owned(), kind.to_owned())));

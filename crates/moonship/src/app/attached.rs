@@ -384,11 +384,7 @@ mod tests {
         assert!(file.picture() && file.kind == "application/octet-stream");
         assert!(file.begins_jpeg(None) && !file.begins_jpeg(None));
         assert_eq!((file.says().as_str(), file.ready()), ("Getting it ready…", false));
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while file.takes_jpeg().is_none() {
-            assert!(std::time::Instant::now() < until, "no JPEG came");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        assert!(crate::patience::comes(|| file.takes_jpeg().is_some()), "no JPEG came");
         assert_eq!((file.name.as_str(), file.kind.as_str(), file.own()), ("My photo.v2.jpg", "image/jpeg", own.as_path()));
         assert!(file.path != own && file.bytes == std::fs::metadata(&file.path).unwrap().len());
         assert_eq!(file.j().str("local"), own.to_str());
