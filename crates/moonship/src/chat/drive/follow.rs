@@ -28,6 +28,7 @@ mod asked;
 mod chosen;
 pub mod line;
 mod measured;
+mod rests;
 mod shows;
 pub use shows::untouched;
 mod typed;
@@ -111,8 +112,10 @@ pub struct Follow {
     reader: Transcript,
     events: Vec<Event>,
     over: bool,
-    /// The turn one Esc was pressed in: never a second.
+    /// The turn one Esc was pressed in: never a second; and the last sign of
+    /// work in the one that runs.
     stopped: Option<String>,
+    worked: Option<rests::Worked>,
     /// The card of what the Terminal asks, while it asks.
     card: Option<J>,
     asked: u32,
@@ -195,6 +198,7 @@ impl Follow {
             events: Vec::new(),
             over: false,
             stopped: None,
+            worked: None,
             card: None,
             asked: 0,
             state: J::obj(),
@@ -277,10 +281,9 @@ impl Follow {
         } else {
             self.told = told;
         }
-        if !matches!(self.told.status.as_str(), "working" | "blocked") {
-            self.stopped = None;
-        }
+        self.no_more_to_stop();
         self.grow();
+        self.ends_at_rest(Instant::now());
         self.opening_is_no_work();
         if anew {
             self.asking = Some(self.told.reports);
@@ -1477,6 +1480,45 @@ mod turns {
             _ => None,
         }).collect();
         assert_eq!(ends, [None, Some("done".to_owned())]);
+    }
+
+    /// As one that was cut, or whose answer a hook held back: its Status is
+    /// at rest and nothing more is written.
+    #[test]
+    fn a_turn_that_the_transcript_leaves_open_ends_once_claude_code_rested_for_a_moment() {
+        let core = Arc::new(Mutex::new(Core::Tells("idle")));
+        let start = Instant::now();
+        let mut follow = follower(&core, start);
+        let after = |ms: u64| start + Duration::from_millis(ms);
+        let begins = |follow: &mut Follow, uuid: &str| follow.reader.line(format!(r#"{{"type":"user","uuid":"{uuid}","timestamp":"2026-12-16T23:13:13.000Z","message":{{"role":"user","content":"Draw"}}}}"#).as_bytes());
+        begins(&mut follow, "u1");
+        // It works, then rests; what is written meanwhile counts as work.
+        for (ms, status, read) in [(0, "working", 1), (8_900, "working", 1), (9_000, "idle", 1), (9_500, "idle", 2), (11_000, "idle", 2)] {
+            (follow.told.status, follow.read) = (status.into(), read);
+            follow.ends_at_rest(after(ms));
+            assert!(follow.reader.running(), "{ms}");
+        }
+        follow.ends_at_rest(after(11_600));
+        assert!(!follow.reader.running());
+        // One stopped from here says so, and one whose agent tells no Status
+        // is let be.
+        begins(&mut follow, "u2");
+        follow.told.status = "working".into();
+        follow.ends_at_rest(after(20_000));
+        (follow.stopped, follow.told.status) = (Some("t-u2".into()), "idle".into());
+        follow.no_more_to_stop();
+        follow.ends_at_rest(after(22_100));
+        begins(&mut follow, "u3");
+        follow.told.reports = 0;
+        for ms in [30_000, 90_000] {
+            follow.ends_at_rest(after(ms));
+        }
+        assert!(follow.reader.running());
+        let ends: Vec<String> = follow.events().iter().filter_map(|event| match event {
+            Event::Set(item) if item.str("kind") == Some("turn") => item.str("end").map(str::to_owned),
+            _ => None,
+        }).collect();
+        assert_eq!(ends, ["done", "stopped"]);
     }
 
     #[test]
