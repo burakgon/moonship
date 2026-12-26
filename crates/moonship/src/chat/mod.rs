@@ -19,6 +19,8 @@ pub(crate) use drive::open;
 pub(crate) use drive::claude::filler;
 /// The words of a message as Pi writes it down.
 pub(crate) use drive::pi::file::words;
+/// What stands in the field of Claude Code's prompt, as its screen shows it.
+pub(crate) use drive::prompt;
 pub(crate) use drive::socket::Socket;
 mod holds;
 mod host;

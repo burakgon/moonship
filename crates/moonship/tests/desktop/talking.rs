@@ -2911,8 +2911,9 @@ fn a_conversation_in_a_terminal_shows_as_a_chat_and_back_while_its_agent_works_o
 }
 
 /// Claude Code leaves a conversation to the background, where it goes on in
-/// another session, and shows a list of those, then one of them: the chat is
-/// never of another than its Terminal shows.
+/// another session, and shows a list of those: its chat stays, as it goes on.
+/// Then it shows one of them: the chat is never of another than its Terminal
+/// shows.
 #[test]
 fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
     let host = Client::new();
@@ -2922,9 +2923,14 @@ fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
     let mut app = open(&host);
     app.ask("focus in");
     show_chat(&mut app, "Terminal answer to: begun in a terminal");
-    // Its list has nothing to talk with: the Terminal, where one is chosen.
     host.ok(&["write", &id, "park Landing\r"]);
-    until(|| !app.scene().contains("\ntalk-") && !app.scene().contains("\nbutton show-"));
+    until(|| host.ok(&["read", &id]).contains("describe a task for a new session"));
+    see(&mut app, "Terminal answer to: begun in a terminal");
+    app.ask("commit from the chat");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "Terminal answer to: from the chat");
+    host.ok(&["write", &id, "park\r"]);
+    until(|| host.ok(&["read", &id]).contains("describe a task for a new session"));
     host.ok(&["write", &id, "1"]);
     show_chat(&mut app, "Background answer to: early burns");
     assert!(!app.scene().contains("begun in a terminal"), "{}", app.scene());
@@ -2936,9 +2942,9 @@ fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
     // slept, has the chat of that one, and nothing of the one before.
     app.hold(true);
     host.ok(&["write", &id, "park\r"]);
-    until(|| !host.ok(&["layout"]).contains("talks "));
+    until(|| host.ok(&["read", &id]).contains("describe a task for a new session"));
     host.ok(&["write", &id, "2"]);
-    until(|| host.ok(&["layout"]).contains("talks "));
+    until(|| !host.ok(&["read", &id]).contains("describe a task for a new session"));
     app.hold(false);
     // Or it hears of the list first, and shows the Terminal till asked.
     show_chat(&mut app, "Terminal answer to: begun in a terminal");

@@ -49,12 +49,18 @@ impl Side {
 }
 
 /// Claude Code in a Terminal no longer shows the conversation its process
-/// told of.
+/// told of, or not in that process.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Away {
     /// That process.
     from: i32,
     shows: Option<Untold>,
+    /// Its list of sessions stands there, or what comes after it is not known
+    /// yet: `shows` is the one it goes back to.
+    listed: bool,
+    /// `shows` is the one its process told of, which goes on in the
+    /// background: it goes by the name it was told by.
+    own: bool,
 }
 
 /// A conversation a Terminal shows that nothing in it told of, as one that
@@ -804,7 +810,7 @@ impl Layout {
     /// background, the one shown from there: none while it isn't known
     /// which.
     pub fn conversation(&self, id: u32) -> Option<Conversation> {
-        let shows = |agent, shown: &Untold| Conversation { agent, pid: shown.pid, session: shown.session.clone(), folder: Some(shown.folder.clone()) };
+        let shows = |agent, shown: &Untold| Conversation { agent, pid: shown.pid, session: shown.session.clone(), folder: Some(shown.folder.clone()).filter(|folder| !folder.is_empty()) };
         let Some(told) = self.told(id) else {
             let codex = self.untold.get(&id).map(|shown| shows("codex", shown));
             return codex.or_else(|| self.unsaid.get(&id).map(|shown| shows("pi", shown)));
@@ -813,6 +819,19 @@ impl Layout {
             Some(away) => away.shows.as_ref().map(|shown| shows(told.agent, shown)),
             None => Some(told),
         }
+    }
+
+    /// What the conversation Terminal `id` shows goes by, wherever it is
+    /// known by a name: its session, but for one that its Claude Code left to
+    /// the background, which has another there and is the same for whoever
+    /// has it open (0.49).
+    fn known_as(&self, id: u32) -> Option<String> {
+        let own = || {
+            let told = self.told(id)?;
+            self.away.get(&id).filter(|away| away.from == told.pid && away.own && away.shows.is_some())?;
+            Some(told.session)
+        };
+        own().or_else(|| self.conversation(id).map(|shown| shown.session))
     }
 
     /// The conversation the programs in Terminal `id` told of, the nearest to
@@ -913,16 +932,48 @@ impl Layout {
     }
 
     /// The process of the conversation from the background that Terminal `id`
-    /// shows.
+    /// shows, or goes back to from the list.
     pub fn shown_from_background(&self, id: u32) -> Option<i32> {
-        self.away.get(&id)?.shows.as_ref().map(|shown| shown.pid)
+        let away = self.away.get(&id)?;
+        away.shows.as_ref().map(|shown| shown.pid).filter(|pid| *pid != away.from)
+    }
+
+    /// Whether Claude Code's list of sessions stands in Terminal `id`, or
+    /// what it shows after it is not known yet: it is not there to be typed
+    /// to.
+    pub fn listed(&self, id: u32) -> bool {
+        self.away.get(&id).is_some_and(|away| away.listed)
     }
 
     /// Claude Code in Terminal `id` shows its own conversation no longer, but
-    /// `shows`, or it isn't known what.
-    pub fn leave(&mut self, id: u32, shows: Option<Untold>) {
+    /// `shows`, or it isn't known what. `own`: that is its own, which goes on
+    /// in the background.
+    pub fn leave(&mut self, id: u32, shows: Option<Untold>, own: bool) {
         if let Some((from, _)) = self.teller(id) {
-            self.away.insert(id, Away { from, shows });
+            self.away.insert(id, Away { from, shows, listed: false, own });
+        }
+    }
+
+    /// The same with its list of sessions in front, from which it goes back
+    /// to `shows`.
+    pub fn list(&mut self, id: u32, shows: Option<Untold>, own: bool) {
+        self.leave(id, shows, own);
+        if let Some(away) = self.away.get_mut(&id) {
+            away.listed = true;
+        }
+    }
+
+    /// Claude Code in Terminal `id` took back its Status: it ends, is
+    /// suspended, or shows its list. What it showed is what it goes back to,
+    /// until that is known.
+    pub fn listing(&mut self, id: u32) {
+        let Some(told) = self.told(id).filter(|told| told.agent == "claude") else { return };
+        match self.away.get_mut(&id).filter(|away| away.from == told.pid) {
+            Some(away) => away.listed = true,
+            None => {
+                let own = Untold { pid: told.pid, session: told.session, folder: told.folder.unwrap_or_default() };
+                self.away.insert(id, Away { from: told.pid, shows: Some(own), listed: true, own: true });
+            }
         }
     }
 
@@ -939,7 +990,7 @@ impl Layout {
         let chats = self.chats();
         let ids: BTreeSet<u32> = self.resumes.keys().chain(self.untold.keys()).copied().collect();
         let free = ids.into_iter().filter(|id| self.consultations.latest(*id).is_none() && !chats.iter().any(|(chat, _)| chat == id));
-        free.filter_map(|id| self.conversation(id).map(|shown| (id, shown.session))).collect()
+        free.filter_map(|id| Some((id, self.known_as(id)?))).collect()
     }
 
     /// Each Terminal's conversation in an agent's own program, with its
@@ -2516,6 +2567,48 @@ mod tests {
         assert_eq!((layout.joinable().len(), layout.talks()), (2, vec![(1, other.to_owned())]));
         layout.serves(14, true);
         assert_eq!(layout.conversation(1).map(|shown| (shown.agent, shown.pid, shown.session)), Some(("antigravity", 14, session.to_owned())));
+    }
+
+    /// What Claude Code leaves to the background goes on there under another
+    /// name: for whoever has it open it is the one it was, also while the list
+    /// of its sessions stands in the Terminal.
+    #[test]
+    fn a_conversation_left_to_the_background_keeps_its_name_until_another_is_opened_there() {
+        let own = "8f0c1d2e-0000-4000-8000-000000000001";
+        let told = Resume { started: 1, depth: 1, uid: crate::sys::uid(), time: 1, argv: ["claude", "--resume", own].map(str::to_owned).to_vec(), cwd: "/w".into(), folder: String::new() };
+        let shows = |pid, session: &str| Some(Untold { pid, session: session.into(), folder: "/w".into() });
+        let is = |layout: &Layout| (layout.conversation(1).map(|shown| (shown.pid, shown.session)), layout.talks(), layout.listed(1));
+        let named = |name: &str| vec![(1, name.to_owned())];
+        let mut layout = Layout::default();
+        layout.add(1);
+        layout.listing(1);
+        assert_eq!(is(&layout), (None, vec![], false), "nothing told of one there");
+        layout.set_resume(1, 10, told);
+        assert_eq!(is(&layout), (Some((10, own.into())), named(own), false));
+        // The list stands there, and it is not known yet where it goes on.
+        layout.listing(1);
+        assert_eq!((is(&layout), layout.shown_from_background(1)), ((Some((10, own.into())), named(own), true), None));
+        layout.list(1, shows(20, "there"), true);
+        assert_eq!((is(&layout), layout.shown_from_background(1)), ((Some((20, "there".into())), named(own), true), Some(20)));
+        // Opened again, and left again.
+        layout.leave(1, shows(20, "there"), true);
+        assert_eq!(is(&layout), (Some((20, "there".into())), named(own), false));
+        layout.listing(1);
+        assert_eq!(is(&layout), (Some((20, "there".into())), named(own), true));
+        // Another from the list goes by its own.
+        layout.leave(1, shows(30, "other"), false);
+        assert_eq!(is(&layout), (Some((30, "other".into())), named("other"), false));
+        layout.listing(1);
+        assert_eq!(is(&layout), (Some((30, "other".into())), named("other"), true));
+        // None while it cannot be told which.
+        layout.leave(1, None, false);
+        assert_eq!(is(&layout), (None, vec![], false));
+        layout.come_back(1);
+        assert_eq!(is(&layout), (Some((10, own.into())), named(own), false));
+        // With its process all of it is gone.
+        layout.listing(1);
+        layout.forget_resumes(10, |_| true);
+        assert_eq!(is(&layout).1, vec![]);
     }
 
     /// The chat of a Pi stays its chat as a new conversation begins there: the

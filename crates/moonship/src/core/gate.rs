@@ -195,7 +195,7 @@ impl Core {
             }
             return Reply::Done;
         }
-        if let Err(reason) = self.agent_there(id, pid) {
+        if let Err(reason) = self.reaches(id, pid) {
             return Reply::Failed { reason };
         }
         // The next Core knows of no gate: none is shut on the way to it.
@@ -241,7 +241,7 @@ impl Core {
 
     /// Input goes to the program in Terminal `id`, however much it is, in
     /// messages the link carries.
-    fn pass_on(&mut self, id: u32, bytes: &[u8]) {
+    pub(super) fn pass_on(&mut self, id: u32, bytes: &[u8]) {
         if self.terminals.get(&id).is_some_and(|t| unasked(bytes, t.screen.modes())) {
             return;
         }
@@ -346,10 +346,14 @@ impl Core {
         let t = self.terminals.get(&id).filter(|t| t.exit_status.is_none()).ok_or_else(|| format!("no terminal {id}"))?;
         let conversation = self.layout.conversation(id).filter(|conversation| conversation.pid == pid).ok_or(wire::ELSEWHERE)?;
         let title = crate::conversations::title(conversation.agent);
-        if agent_in_front(t.pid, pid, title, self.layout.shown_from_background(id) == Some(pid)) {
-            return Ok(());
+        if !agent_in_front(t.pid, pid, title, self.layout.shown_from_background(id) == Some(pid)) {
+            return Err(wire::behind(if title.is_empty() { "The agent" } else { title }, id));
         }
-        Err(wire::behind(if title.is_empty() { "The agent" } else { title }, id))
+        // Its list of sessions has a field, too, which begins another one.
+        if self.layout.listed(id) {
+            return Err(wire::TAKEN.into());
+        }
+        Ok(())
     }
 }
 

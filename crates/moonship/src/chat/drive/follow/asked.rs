@@ -175,7 +175,7 @@ impl Follow {
     /// keys, those a person types there would be sent with the words, or
     /// choose something else. They wait, and go on after. A Core of before
     /// has no gate, and the answer goes in as it did.
-    fn alone(&mut self) -> Result<(), String> {
+    pub(super) fn alone(&mut self) -> Result<(), String> {
         let (pid, until) = (self.told.pid, Instant::now() + TRIES);
         loop {
             match self.watch.shut(|told| told.pid == pid) {

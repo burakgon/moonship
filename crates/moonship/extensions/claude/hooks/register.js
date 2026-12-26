@@ -5,9 +5,11 @@
 // do without a key: open a copy of the conversation or the one it was, begin a
 // new one, compact it, and say what fills the context. A message typed here
 // waits until Moonship has kept the files as they are, so that they can be
-// taken back. They speak through a program of Moonship's that this holds open
-// and that lets in Moonship's own reader of this Terminal alone. Outside
-// Moonship it does nothing.
+// taken back; the chat shows it at once. What Claude writes is shown there as
+// it comes, which its own record has only once a part of it is whole. They
+// speak through a program of Moonship's that this holds open and that lets in
+// Moonship's own reader of this Terminal alone. Outside Moonship it does
+// nothing.
 let line;
 
 export function register(on) {
@@ -27,9 +29,77 @@ export function register(on) {
     // changes no more than that one does. Without an answer it goes all the
     // same.
     on("prompt.submit", async ($, e, next) => {
-        if (e.origin?.kind === "composer" && !e.turnId) await keep($).catch(() => {});
-        return next(e);
+        if (e.origin?.kind !== "composer" || e.turnId) return next(e);
+        const shown = !e.command && !e.attachments?.length;
+        if (shown) say($, { typed: e.text });
+        await keep($).catch(() => {});
+        const entered = await next(e);
+        if (shown && entered?.drop !== undefined) say($, { untyped: e.text });
+        return entered;
     });
+    // Each request to the model, its answer in pieces. What a sub-agent
+    // writes is told as it is in that one's own record.
+    on("turn.step", async function* ($, e, next) {
+        if (!line || e.agentId !== undefined) return yield* next(e);
+        const tell = tells($, `${e.turnId}.${e.index}`);
+        try {
+            for await (const chunk of next(e)) {
+                tell(chunk);
+                yield chunk;
+            }
+        } finally {
+            tell();
+        }
+    });
+}
+
+// Tells the pieces of one answer: `[block, words]`, of a thought `[block,
+// words, "thought"]`, of a tool `[block, { id, name, input }]`, as soon as what
+// it is done to is known. One line is under way at a time, and what comes
+// meanwhile goes with the next.
+function tells($, at) {
+    let pieces = [];
+    let going = false;
+    const tools = new Map();
+    const go = async () => {
+        going = true;
+        while (pieces.length) await put($, { flow: at, pieces: pieces.splice(0) }).catch(() => {});
+        going = false;
+    };
+    const add = (...piece) => {
+        const last = pieces.at(-1);
+        if (typeof piece[1] === "string" && last?.[0] === piece[0] && typeof last[1] === "string") last[1] += piece[1];
+        else pieces.push(piece);
+        if (!going) void go();
+    };
+    return (chunk) => {
+        switch (chunk?.kind) {
+            case undefined: pieces.push([]); if (!going) void go(); break;
+            case "text": add(chunk.index, chunk.text); break;
+            case "thinking": add(chunk.index, chunk.text, "thought"); break;
+            case "tool": tools.set(chunk.index, { id: chunk.id, name: chunk.name, json: "", known: 0 }); add(chunk.index, { id: chunk.id, name: chunk.name, input: {} }); break;
+            case "input": {
+                const tool = tools.get(chunk.index);
+                if (!tool || tool.json.length > 8000) break;
+                tool.json += chunk.json;
+                const input = known(tool.json);
+                if (Object.keys(input).length === tool.known) break;
+                tool.known = Object.keys(input).length;
+                add(chunk.index, { id: tool.id, name: tool.name, input });
+                break;
+            }
+        }
+    };
+}
+
+// What of a tool's arguments is there whole already, of those that say what
+// it is done to.
+function known(json) {
+    const input = {};
+    for (const [, name, value] of json.matchAll(/[{,]\s*"(file_path|notebook_path|path|command|description|pattern|query|url|skill|subagent_type)"\s*:\s*("(?:[^"\\]|\\.)*")/g)) {
+        if (!(name in input)) input[name] = JSON.parse(value);
+    }
+    return input;
 }
 
 async function keep($) {
@@ -54,7 +124,11 @@ async function talk($) {
 
 // One line of JSON to whoever reads this conversation in Moonship.
 function say($, what) {
-    if (line) void $.process.send({ token: line, text: `${JSON.stringify(what)}\n` }).catch(() => {});
+    void put($, what).catch(() => {});
+}
+
+async function put($, what) {
+    if (line) await $.process.send({ token: line, text: `${JSON.stringify(what)}\n` });
 }
 
 async function answer($, heard) {

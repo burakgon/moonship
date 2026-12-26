@@ -317,6 +317,21 @@ fn under(screen: &Screen, below: usize) -> String {
     joined(rows.iter().map(String::as_str), screen.size().0 as usize)
 }
 
+/// The key by which Claude Code goes from its list of sessions, which
+/// `screen` shows, back to the one its Terminal showed: Esc to its `own`,
+/// Return to another, while the foot of the list says so (2.1.358). None
+/// while something is typed in the field of the list, which Esc takes away
+/// and Return begins a session with.
+pub fn way_back(screen: &Screen, own: bool) -> Option<&'static [u8]> {
+    if prompt(screen).is_some_and(|field| !field.draft.is_empty()) {
+        return None;
+    }
+    if own {
+        return Some(b"\x1b");
+    }
+    under(screen, rules(screen)?.1).contains("enter to return").then_some(b"\r")
+}
+
 /// What a command of Moonship's finds there. A paste is a paste only where
 /// the program asked for its marks.
 pub fn stands(screen: &Screen) -> Stands {
@@ -616,6 +631,21 @@ mod tests {
         // A picker has none.
         let picker = screen(&["  Select model", "    1.  Default (recommended)", "  ❯ 5.  Haiku 5.5 ✔", "  ↑/↓ to navigate · enter to save · esc to cancel"]);
         assert_eq!(prompt(&picker), None);
+    }
+
+    #[test]
+    fn from_its_list_claude_code_goes_back_by_esc_or_return_and_not_over_words_in_its_field() {
+        let rule = format!("\x1b[37m{RULE}");
+        let list = |field: &str, foot: &str| screen(&["  ✻ Alpha", "  ✻ Burns", &rule, field, &rule, &format!("  \x1b[2m{foot}")]);
+        let (empty, back) = ("❯ \x1b[2mdescribe a task for a new session", "enter to return · space to reply · ctrl+x to remove · ? for shortcuts");
+        assert_eq!(way_back(&list(empty, back), true), Some(&b"\x1b"[..]));
+        assert_eq!(way_back(&list(empty, back), false), Some(&b"\r"[..]));
+        // Another row is chosen: Return would open that one.
+        assert_eq!(way_back(&list(empty, &back.replace("return", "open")), false), None);
+        assert_eq!(way_back(&list(empty, &back.replace("return", "open")), true), Some(&b"\x1b"[..]));
+        for own in [true, false] {
+            assert_eq!(way_back(&list("❯ half a task", back), own), None);
+        }
     }
 
     /// Its suggestion and that messages wait, as it draws them with the focus

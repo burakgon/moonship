@@ -164,6 +164,11 @@ impl Asleep {
             match event {
                 Event::State(change) => merge(&mut self.state, change),
                 Event::Session(session) => self.session.clone_from(session),
+                Event::Head(change) => {
+                    if let Some(session) = change.str("session") {
+                        session.clone_into(&mut self.session);
+                    }
+                }
                 _ => {}
             }
         }

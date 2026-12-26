@@ -40,11 +40,19 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   takes its Status back. Claude Code does as it leaves a session to the background (`←`), where the session goes on in a
   process of its own, under another id, with a transcript that begins with a copy as soon as something is said there
   (2.1.357): until then its job (`jobs/JOB/state.json`) names the one it was left from, `movedFromSessionId`, and that
-  one's transcript is read. Once it is left, `talks` has the Terminal only when the one it shows is found: the session
+  one's transcript is read. Once it is left, `talks` has the Terminal when the one it shows is found: the session
   in the background whose name, in what Claude Code writes down of those that run (`sessions/PID.json`), is the
-  Terminal's title, and no other has that name. A list of sessions has no Status, and no chat. A follower is of one
+  Terminal's title, and no other has that name. A follower is of one
   process: it ends when the Terminal shows another's conversation, and before it types anything there it asks whether
   the Terminal shows its own still.
+  A conversation that is left goes on in its chat (0.49, ADR-0080). While Claude Code's list of sessions stands in the
+  Terminal, that shows still the one it was left from: `talks` keeps it under the id its chats know it by, and the
+  follower goes along into the process it runs in now and reads its new transcript from its first message on, where the
+  copied rows are the items they were. `Talk` says `kind` "listed" of it, with the status that one's own process
+  writes down. What is typed for it goes back to it first, by the key a person has for that (`Esc`; `Return` where
+  another row of the list is meant): the Core presses it only while the list is in front and nobody typed there for a
+  moment, answers `Failed` as while the gate is shut elsewhere until the conversation stands there, and says "The
+  Terminal shows something else now." where there is no way back. A list opened with nothing left behind has no chat.
   It types with `WriteFor { id, pid, bytes }`, tag 67 (0.29), the followers' own request: the Core writes the bytes
   only while the conversation's process `pid` has Terminal `id` in front, or the program there that shows it where it
   runs in the background (in a terminal of its own, 2.1.357), and answers `Failed` with "Claude Code in Terminal 4 is
@@ -87,7 +95,13 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   what they have there themselves, in `CLAUDE_CODE_PLUGIN_DIRS` to the programs of its Terminals. It holds `moonship hook
   claude-line` open, which listens at `<runtime>/claude/PID.sock` for the follower of that Terminal and nobody else, a JSON
   object a line. The mod says `{"can":["show","compact","context"]}` first and `{"context":{"tokens","window"}}` after each
-  turn; it is asked `{"n":1,"until":MS,"do":"show","id"?}` (a new conversation without `id`), `"do":"compact"` with `words`,
+  turn. Since 0.49 it also says what the transcript has only later (ADR-0080): `{"typed":WORDS}` as the person sends a
+  message that begins a turn, and `{"untyped":WORDS}` where it began none after all; and the main agent's answer as it is
+  written, `{"flow":REQUEST,"pieces":[…]}`, each piece `[PART,WORDS]`, of a thought `[PART,WORDS,"thought"]`, of a tool
+  `[PART,{"id","name","input"}]` with those arguments that are whole by then, and `[]` at the answer's end. Pieces that
+  come while a line is on its way go together in the next. The follower tells the words as an item that is `open` and
+  grows, and gives it the transcript's words, under the same id, once that has them; a step under way from its first
+  arguments on. What the transcript never has of an answer is `gone`, but for one the person cut off. It is asked `{"n":1,"until":MS,"do":"show","id"?}` (a new conversation without `id`), `"do":"compact"` with `words`,
   or `"do":"context"` with `"whole":true` for what fills it, and answers `{"n":1,"ok":…}` or `{"n":1,"error":WHY}`. What it
   hears of after `until` it does not do.
   A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. Started with options

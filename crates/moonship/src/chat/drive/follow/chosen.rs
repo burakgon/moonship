@@ -117,6 +117,13 @@ impl Chosen {
         self.beside = None;
     }
 
+    /// The same conversation goes on in another process: what there is to
+    /// choose stays, and who looks.
+    pub(super) fn elsewhere(&mut self) {
+        let before = std::mem::take(self);
+        *self = Chosen { seen: before.seen, models: before.models, asked: before.asked, none: before.none, ..Chosen::default() };
+    }
+
     /// It is in `mode` now, `since` then.
     fn enters(&mut self, mode: &str, since: Option<Instant>) {
         if self.within.as_ref().is_some_and(|(is, _)| is == mode) {
@@ -186,7 +193,7 @@ impl Follow {
         if let Some(models) = told.filter(|told| !matches!(told, Err(TryRecvError::Empty))).map(Result::unwrap_or_default) {
             (self.chosen.none, self.chosen.models, self.chosen.asked) = (models.is_empty(), models, None);
         }
-        if !self.chosen.seen || self.told.status == "blocked" || self.chosen.beside.is_some_and(|at| now < at) {
+        if !self.chosen.seen || self.told.status == "blocked" || self.listed() || self.chosen.beside.is_some_and(|at| now < at) {
             return;
         }
         self.chosen.beside = Some(now + BESIDE);

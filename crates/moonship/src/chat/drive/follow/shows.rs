@@ -286,7 +286,7 @@ impl Follow {
 
     /// The conversation Claude Code has open, as it writes it down.
     fn shown_now(&self) -> Option<String> {
-        crate::claude::session(self.told.pid).filter(|session| !session.left).map(|session| session.id)
+        crate::claude::session(self.told.pid).filter(|session| !session.left()).map(|session| session.id)
     }
 
     /// Claude Code shows it: read whole and in silence, so that what a client

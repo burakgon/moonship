@@ -32,6 +32,23 @@ impl Follow {
             match said {
                 Said::Here => self.measured_anew(),
                 Said::Context(context) => self.filled(&context),
+                Said::Flow(at, pieces) => {
+                    // The message it answers may not have been read yet, nor
+                    // what came of the request before.
+                    if !self.reader.running() || !self.reader.flows_at(&at) {
+                        self.grow();
+                    }
+                    self.reader.flows(&at, &pieces);
+                    self.tell();
+                }
+                Said::Typed(words) => {
+                    self.reader.typed_now(&words);
+                    self.tell();
+                }
+                Said::Untyped(words) => {
+                    self.reader.untyped(&words);
+                    self.tell();
+                }
                 Said::Answer(n, said) => {
                     if self.measured.asked.take_if(|asked| *asked == n).is_some() {
                         self.filled(&said.unwrap_or_default());

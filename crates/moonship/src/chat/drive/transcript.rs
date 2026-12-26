@@ -74,10 +74,42 @@ struct Ours {
     doubted: bool,
 }
 
+/// A part of the answer that is written now, as Claude Code's mod tells it:
+/// the transcript has it only once it is whole.
+#[derive(Debug)]
+struct Part {
+    index: usize,
+    /// The item it is told as.
+    id: String,
+    thought: bool,
+    text: String,
+    /// How much of it was told.
+    told: usize,
+    /// The transcript has it.
+    written: bool,
+}
+
+/// The answer that is written now.
+#[derive(Debug, Default)]
+struct Flow {
+    /// The request it is the answer to, by the mod's name for it.
+    at: String,
+    parts: Vec<Part>,
+    /// The tools it asks for that the transcript has not yet.
+    tools: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct Transcript {
     folder: String,
     events: Vec<Event>,
+    flow: Flow,
+    /// What the transcript told in the turn that runs, and the mod had not:
+    /// it may come behind.
+    ahead: Vec<String>,
+    /// The parts of answers that go by the item they were written as, by the
+    /// transcript's own name for them.
+    flowed: HashMap<String, String>,
     /// A line the person ran with `!`, until its output is written down:
     /// its step's id, the line, and when (0.29).
     bash: Option<(String, String, f64)>,
@@ -154,6 +186,9 @@ pub struct Transcript {
     /// Where several processes have the conversation open, when the oldest of
     /// them began: what was typed since may wait in any of them.
     pub shared: Option<f64>,
+    /// What is read now begins with a copy of what was read before, record
+    /// for record: those are passed.
+    pub copied: bool,
 }
 
 /// A message typed while Claude worked: its words as Claude keeps them, its
@@ -165,6 +200,10 @@ struct Queued {
     ours: bool,
     when: f64,
 }
+
+/// What the name of an item begins with that was typed at the prompt a
+/// moment ago.
+const TYPED: &str = "typed-";
 
 /// Why a message that Claude Code had taken was never read: what waits in it
 /// goes with its process, and one that goes on with the conversation knows
@@ -297,6 +336,7 @@ impl Transcript {
             version: self.version.take(),
             ours: std::mem::take(&mut self.ours),
             names: std::mem::take(&mut self.names),
+            flowed: std::mem::take(&mut self.flowed),
             ..Transcript::default()
         }
     }
@@ -344,6 +384,9 @@ impl Transcript {
             return self.passed(line);
         }
         let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
+        if self.copied && record.str("uuid").is_some_and(|uuid| self.after.contains_key(&mark(uuid.as_bytes()))) {
+            return;
+        }
         let when = record.str("timestamp").and_then(iso_ms).unwrap_or(self.last);
         self.last = self.last.max(when);
         if let Some(version) = record.str("version") {
@@ -394,7 +437,10 @@ impl Transcript {
         };
         // Its own comes behind what it holds.
         if let Some(uuid) = line.windows(OWN.len()).rposition(|w| w == OWN).and_then(|at| line.get(at + OWN.len()..)?.get(..LONG)) {
-            self.after.insert(mark(uuid), after);
+            let known = self.after.entry(mark(uuid)).or_insert(after);
+            if !self.copied {
+                *known = after;
+            }
         }
     }
 
@@ -445,6 +491,160 @@ impl Transcript {
     /// item.
     pub fn expect(&mut self, words: &str, files: Vec<String>, item: J) {
         self.ours.push(Ours { words: spaced(&same(&without(words, &files))), files, item: item.with("state", "sent"), sent: false, doubted: false });
+    }
+
+    /// The person typed `words` at the prompt to begin a turn: shown at once,
+    /// while the transcript has it only as the turn begins.
+    pub fn typed_now(&mut self, words: &str) {
+        let words = unpaste(words);
+        let known = spaced(&same(&words));
+        if self.turn.is_some() || known.is_empty() || known.starts_with(['/', '!']) || self.ours.iter().any(|ours| ours.words == known) {
+            return;
+        }
+        let id = format!("{TYPED}{}", crate::chat::js::now_ms());
+        let item = J::obj().with("id", id).with("kind", "user").with("text", words.as_str()).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
+        self.events.push(Event::Set(item.clone()));
+        self.ours.push(Ours { words: known, files: Vec::new(), item, sent: true, doubted: false });
+    }
+
+    /// It began none after all: something of the person's kept it back.
+    pub fn untyped(&mut self, words: &str) {
+        let known = spaced(&same(&unpaste(words)));
+        self.typed_away(|ours| ours.words == known);
+    }
+
+    /// Those typed and not in the transcript that are meant go.
+    fn typed_away(&mut self, meant: impl Fn(&Ours) -> bool) {
+        let mut gone = Vec::new();
+        self.ours.retain(|ours| match ours.item.str("id").filter(|id| id.starts_with(TYPED) && meant(ours)) {
+            Some(id) => {
+                gone.push(id.to_owned());
+                false
+            }
+            None => true,
+        });
+        if !gone.is_empty() {
+            self.events.push(Event::Gone(gone));
+        }
+    }
+
+    /// Whether what is written now is the answer to request `at`.
+    pub fn flows_at(&self, at: &str) -> bool {
+        self.flow.at == at
+    }
+
+    /// The next pieces of the answer to request `at`: `[part, words]`, of a
+    /// thought `[part, words, "thought"]`, of a tool `[part, {"id", "name",
+    /// "input"}]` with as much of its input as is there, `[]` at the end.
+    pub fn flows(&mut self, at: &str, pieces: &[J]) {
+        if self.flow.at != at {
+            if !self.flow.at.is_empty() {
+                self.ahead.clear();
+            }
+            self.flow_over(false);
+            self.flow.at = at.to_owned();
+        }
+        for piece in pieces {
+            let J::Arr(piece) = piece else { continue };
+            match piece.as_slice() {
+                [index, J::Str(more), kind @ ..] => {
+                    let index = index.as_num().unwrap_or_default() as usize;
+                    // It was cut off on its way and is written anew.
+                    if self.flow.parts.last().is_some_and(|last| last.index > index) {
+                        self.flow_over(false);
+                    }
+                    match self.flow.parts.iter_mut().find(|part| part.index == index) {
+                        Some(part) => part.text.push_str(more),
+                        None => {
+                            let id = format!("w-{at}.{index}");
+                            self.flow.parts.push(Part { index, id, thought: !kind.is_empty(), text: more.clone(), told: 0, written: false });
+                        }
+                    }
+                }
+                [_, tool] => {
+                    self.tell_flow();
+                    self.tool_comes(tool);
+                }
+                _ => {}
+            }
+        }
+        self.tell_flow();
+    }
+
+    /// What is written and was not told yet, once the turn it is of is there.
+    fn tell_flow(&mut self) {
+        let Some(turn) = self.turn_id() else { return };
+        for part in self.flow.parts.iter_mut().filter(|part| !part.written && part.told < part.text.len()) {
+            if part.told > 0 {
+                self.events.push(Event::Grow { id: part.id.clone(), field: "text", text: part.text[part.told..].to_owned() });
+            } else {
+                // Of what the transcript had first nothing is told twice.
+                if part.text.trim().is_empty() || self.ahead.iter().any(|words| words.starts_with(part.text.trim_end())) {
+                    continue;
+                }
+                let kind = if part.thought { "thought" } else { "text" };
+                let item = J::obj().with("id", part.id.as_str()).with("kind", kind).with("text", part.text.as_str()).with("turn", turn.as_str()).with("open", true);
+                self.events.push(Event::Set(item));
+            }
+            part.told = part.text.len();
+        }
+    }
+
+    /// Claude writes what it asks tool `tool` for.
+    fn tool_comes(&mut self, tool: &J) {
+        let (Some(id), Some(name), Some(turn)) = (tool.str("id"), tool.str("name"), self.turn_id()) else { return };
+        let card = matches!(name, "AskUserQuestion" | "ExitPlanMode") || tools::Tasks::keeps(name);
+        if card || self.made.contains_key(id) {
+            return;
+        }
+        let input = tool.get("input").cloned().unwrap_or_default();
+        self.events.push(Event::Set(tools::begun(id, name, &input, &self.folder).with("turn", turn)));
+        if !self.flow.tools.iter().any(|known| known == id) {
+            self.flow.tools.push(id.to_owned());
+        }
+    }
+
+    /// The item that part `row` of the transcript, which says `words`, was
+    /// written as.
+    fn written_as(&mut self, row: &str, thought: bool, words: &str) -> Option<(String, String)> {
+        if let Some(id) = self.flowed.get(row) {
+            return Some((id.clone(), words.to_owned()));
+        }
+        let is = |part: &&mut Part| !part.written && part.thought == thought && (words.starts_with(part.text.trim_end()) || thought && words.trim().is_empty());
+        let Some(part) = self.flow.parts.iter_mut().find(is) else {
+            if !words.trim().is_empty() {
+                self.ahead.push(words.to_owned());
+            }
+            return None;
+        };
+        part.written = true;
+        // A thought may be written down without its words.
+        let words = if words.trim().is_empty() { part.text.clone() } else { words.to_owned() };
+        let told = (part.told > 0).then(|| (part.id.clone(), words))?;
+        self.flowed.insert(row.to_owned(), told.0.clone());
+        Some(told)
+    }
+
+    /// Nothing more comes of the answer that was written: what the transcript
+    /// never had of it goes. Where the person cut it off, its words stay as
+    /// they stand in the Terminal.
+    fn flow_over(&mut self, cut: bool) {
+        let flow = std::mem::take(&mut self.flow);
+        let mut gone: Vec<String> = flow.tools.into_iter().filter(|id| !self.made.contains_key(id)).collect();
+        let turn = self.turn_id();
+        for part in flow.parts.into_iter().filter(|part| part.told > 0 && !part.written) {
+            match turn.as_deref().filter(|_| cut) {
+                Some(turn) => {
+                    let kind = if part.thought { "thought" } else { "text" };
+                    self.events.push(Event::Set(J::obj().with("id", part.id).with("kind", kind).with("text", part.text).with("turn", turn)));
+                }
+                None => gone.push(part.id),
+            }
+        }
+        if !gone.is_empty() {
+            self.events.push(Event::Gone(gone));
+        }
+        self.flow.at = flow.at;
     }
 
     /// Whether the client's message `id` went is not known.
@@ -626,6 +826,10 @@ impl Transcript {
     /// The turn ends: what is open in it ends with it in the chat, but for
     /// work in the background.
     fn end(&mut self, how: &'static str, when: f64, ms: Option<f64>) {
+        if self.turn.is_some() {
+            self.flow_over(how == "stopped");
+            self.ahead.clear();
+        }
         let Some(turn) = self.turn.take() else { return };
         let ms = ms.unwrap_or(when - turn.began).max(0.0);
         self.set(turn.item().with("end", how).with("ms", ms));
@@ -714,6 +918,7 @@ impl Transcript {
         // A client's: its item is the client's own, or was as it was read
         // before.
         let ours = self.claim(&words, &uuid, false);
+        self.typed_away(|_| true);
         let again = ours.is_none();
         match ours.or_else(|| self.named(&uuid, false)) {
             Some(item) => {
@@ -783,9 +988,10 @@ impl Transcript {
             match block.str("type") {
                 Some(kind @ ("text" | "thinking")) => {
                     let words = block.str("text").or_else(|| block.str("thinking")).unwrap_or_default();
+                    let (row, thought) = (format!("r-{uuid}.{k}"), kind == "thinking");
+                    let (id, words) = self.written_as(&row, thought, words).unwrap_or_else(|| (row, words.to_owned()));
                     if !words.trim().is_empty() {
-                        let kind = if kind == "text" { "text" } else { "thought" };
-                        self.set(J::obj().with("id", format!("r-{uuid}.{k}")).with("kind", kind).with("text", words).with("turn", turn.as_str()));
+                        self.set(J::obj().with("id", id).with("kind", if thought { "thought" } else { "text" }).with("text", words).with("turn", turn.as_str()));
                     }
                 }
                 Some("tool_use") => self.tool_use(block, &turn, when),
@@ -1398,6 +1604,156 @@ mod tests {
         assert_eq!(card.get("answer").unwrap().text(), r#"{"answers":{"q1":["choice-2"],"q2":["choice-1","choice-3","and lint, too"],"q3":["GitHub, my own"],"q4":[]}}"#);
         let at = |kind: &str| items.iter().position(|i| i.str("kind") == Some(kind)).unwrap();
         assert!(at("ask") < at("text"));
+    }
+
+    /// What the reader told since, one line each: an item with its words, `~`
+    /// before those that are open still, `+` before words added.
+    fn came_of(reader: &mut Transcript) -> Vec<String> {
+        let line = |event| match event {
+            Event::Set(item) if item.str("kind") == Some("turn") => format!("turn {}", item.str("end").unwrap_or("begins")),
+            Event::Set(item) => {
+                let words = item.str("text").or_else(|| item.str("what")).unwrap_or_default();
+                format!("{}{} {} {words}", if item.flag("open") { "~" } else { "" }, item.str("kind").unwrap_or_default(), item.str("id").unwrap_or_default())
+            }
+            Event::Grow { id, text, .. } => format!("+{id} {text}"),
+            Event::Gone(ids) => format!("gone {}", ids.join(" ")),
+            Event::Begins { id, .. } => format!("begins {id}"),
+            other => format!("{other:?}"),
+        };
+        reader.take().into_iter().map(line).collect()
+    }
+
+    fn person(uuid: &str, words: &str) -> String {
+        format!(r#"{{"type":"user","uuid":"{uuid}","timestamp":"2026-12-26T19:00:00.000Z","promptSource":"typed","message":{{"role":"user","content":"{words}"}}}}"#)
+    }
+
+    fn claude(uuid: &str, block: &str, stop: &str) -> String {
+        format!(r#"{{"type":"assistant","uuid":"{uuid}","timestamp":"2026-12-26T19:00:05.000Z","message":{{"id":"m","content":[{block}],"stop_reason":{stop}}}}}"#)
+    }
+
+    const LOOKS: &str = r#"{"type":"text","text":"I look at it."}"#;
+
+    fn flows(reader: &mut Transcript, at: &str, pieces: &str) {
+        reader.flows(at, J::parse(pieces).unwrap().as_arr());
+    }
+
+    /// Its words come as they are written, and are the same item once the
+    /// transcript has them.
+    #[test]
+    fn what_claude_writes_is_told_as_it_comes_and_once() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        reader.line(person("u1", "Go").as_bytes());
+        assert_eq!(came_of(&mut reader), ["user u-u1 Go", "turn begins"]);
+        flows(&mut reader, "t.0", r#"[[0,"Hm.","thought"],[1,"I look"]]"#);
+        flows(&mut reader, "t.0", r#"[[1," at it."]]"#);
+        flows(&mut reader, "t.0", r#"[[2,{"id":"toolu_1","name":"Edit","input":{}}]]"#);
+        flows(&mut reader, "t.0", r#"[[2,{"id":"toolu_1","name":"Edit","input":{"file_path":"/tmp/orbit/a.rs"}}],[]]"#);
+        assert_eq!(came_of(&mut reader), ["~thought w-t.0.0 Hm.", "~text w-t.0.1 I look", "+w-t.0.1  at it.", "step toolu_1 ", "step toolu_1 a.rs"]);
+        // The thought is written down without its words.
+        for row in [claude("a1", r#"{"type":"thinking","thinking":""}"#, "null"), claude("a2", LOOKS, "null"), claude("a3", r#"{"type":"tool_use","id":"toolu_1","name":"Edit","input":{"file_path":"/tmp/orbit/a.rs"}}"#, "\"tool_use\"")] {
+            reader.line(row.as_bytes());
+        }
+        assert_eq!(came_of(&mut reader), ["thought w-t.0.0 Hm.", "text w-t.0.1 I look at it.", "step toolu_1 a.rs"]);
+        // Of the next request nothing of this one goes; what never came does.
+        flows(&mut reader, "t.1", r#"[[0,"Now "],[1,{"id":"toolu_2","name":"Bash","input":{"command":"ls"}}]]"#);
+        assert_eq!(came_of(&mut reader), ["~text w-t.1.0 Now ", "step toolu_2 ls"]);
+        reader.line(claude("a4", r#"{"type":"text","text":"Done."}"#, "\"end_turn\"").as_bytes());
+        assert_eq!(came_of(&mut reader), ["text r-a4.0 Done.", "gone toolu_2 w-t.1.0", "turn done"]);
+        // Read anew, the same rows are the same items.
+        let mut again = reader.anew("/tmp/orbit");
+        for row in [person("u1", "Go"), claude("a2", LOOKS, "null")] {
+            again.line(row.as_bytes());
+        }
+        assert_eq!(came_of(&mut again), ["user u-u1 Go", "turn begins", "text w-t.0.1 I look at it."]);
+    }
+
+    /// The line may come behind the transcript, or begin in the middle.
+    #[test]
+    fn what_the_transcript_had_first_is_not_told_once_more() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        // Its message was not read yet: it waits for that.
+        flows(&mut reader, "t.0", r#"[[0,"I look"]]"#);
+        assert_eq!(came_of(&mut reader), [""; 0]);
+        reader.line(person("u1", "Go").as_bytes());
+        reader.line(claude("a1", LOOKS, "null").as_bytes());
+        reader.line(claude("a2", r#"{"type":"text","text":"Then I write."}"#, "null").as_bytes());
+        flows(&mut reader, "t.0", r#"[[0," at it."],[1,"Then"]]"#);
+        flows(&mut reader, "t.0", r#"[[1," I write."],[2,"Then"]]"#);
+        assert_eq!(came_of(&mut reader), ["user u-u1 Go", "turn begins", "text r-a1.0 I look at it.", "text r-a2.0 Then I write."]);
+        // As far as it goes on otherwise, it is another.
+        flows(&mut reader, "t.0", r#"[[2," I rest."]]"#);
+        assert_eq!(came_of(&mut reader), ["~text w-t.0.2 Then I rest."]);
+    }
+
+    /// What the person cut off stays as it stands in the Terminal; what is
+    /// written anew, as the answer was lost on its way, takes its place.
+    #[test]
+    fn an_answer_cut_off_keeps_its_words_and_one_written_anew_does_not() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        reader.line(person("u1", "Go").as_bytes());
+        flows(&mut reader, "t.0", r#"[[0,"One "],[1,"two"]]"#);
+        flows(&mut reader, "t.0", r#"[[0,"One and"]]"#);
+        reader.line(br#"{"type":"user","uuid":"u2","timestamp":"2026-12-26T19:00:09.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#);
+        let all = came_of(&mut reader);
+        assert_eq!(all[2..], ["~text w-t.0.0 One ", "~text w-t.0.1 two", "gone w-t.0.0 w-t.0.1", "~text w-t.0.0 One and", "text w-t.0.0 One and", "turn stopped"]);
+    }
+
+    #[test]
+    fn what_is_typed_is_told_before_the_transcript_has_it() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        reader.typed_now("Go on");
+        reader.typed_now("/compact");
+        let first = came_of(&mut reader);
+        let id = first[0].strip_prefix("user ").and_then(|rest| rest.strip_suffix(" Go on")).unwrap().to_owned();
+        assert_eq!(first.len(), 1);
+        reader.line(person("u1", "Go on").as_bytes());
+        assert_eq!(came_of(&mut reader), [format!("begins {id}"), "turn begins".into()]);
+        reader.line(claude("a1", r#"{"type":"text","text":"Done."}"#, "\"end_turn\"").as_bytes());
+        // Kept back; and one that was written down in other words.
+        reader.typed_now("Not this");
+        reader.untyped("Not this");
+        reader.typed_now("Or this");
+        reader.line(person("u2", "Or that").as_bytes());
+        let last = came_of(&mut reader);
+        assert!(last[2].ends_with(" Not this") && last[3].starts_with("gone typed-"), "{last:#?}");
+        assert!(last[4].ends_with(" Or this") && last[5].starts_with("gone typed-") && last[6..] == ["user u-u2 Or that", "turn begins"], "{last:#?}");
+        // A client's own is told by the client.
+        reader.expect("From the chat", Vec::new(), J::obj().with("id", "i1").with("kind", "user"));
+        reader.typed_now("From the chat");
+        assert!(came_of(&mut reader).is_empty());
+    }
+
+    /// A conversation that was left to the background goes on in another
+    /// transcript, which begins with a copy of what was said since it was
+    /// compacted last: read after the one it is of, it tells what is new.
+    #[test]
+    fn what_a_transcript_repeats_of_the_one_before_is_told_once_and_can_be_gone_back_over() {
+        let person = |n: u32, parent: &str, words: &str| format!(r#"{{"parentUuid":{parent},"isSidechain":false,"type":"user","uuid":"00000000-0000-4000-8000-{n:012}","timestamp":"2026-12-26T19:00:{n:02}.000Z","message":{{"role":"user","content":"{words}"}}}}"#);
+        let claude = |n: u32, parent: &str, words: &str| format!(r#"{{"parentUuid":{parent},"isSidechain":false,"type":"assistant","uuid":"00000000-0000-4000-8000-{n:012}","timestamp":"2026-12-26T19:00:{n:02}.000Z","message":{{"id":"m{n}","content":[{{"type":"text","text":"{words}"}}],"stop_reason":"end_turn"}}}}"#);
+        let id = |n: u32| format!("\"00000000-0000-4000-8000-{n:012}\"");
+        let mut reader = Transcript::new("/tmp/orbit");
+        let mut reads = |copied: bool, rows: &[String]| {
+            reader.copied = copied;
+            rows.iter().for_each(|row| reader.line(row.as_bytes()));
+            let (mut texts, mut gone) = (Vec::new(), 0);
+            for event in reader.take() {
+                match event {
+                    Event::Set(item) => texts.extend(item.str("text").map(str::to_owned)),
+                    Event::Gone(ids) => gone += ids.len(),
+                    _ => {}
+                }
+            }
+            (texts, gone)
+        };
+        let first = [person(1, "null", "one"), claude(2, &id(1), "to one"), person(3, &id(2), "two"), claude(4, &id(3), "to two")];
+        assert_eq!(reads(false, &first), (["one", "to one", "two", "to two"].map(str::to_owned).to_vec(), 0));
+        // The copy begins with the second message, which came after nothing.
+        let copy = [person(3, "null", "two"), claude(4, &id(3), "to two"), person(5, &id(4), "three"), claude(6, &id(5), "to three")];
+        assert_eq!(reads(true, &copy), (["three", "to three"].map(str::to_owned).to_vec(), 0));
+        // There it goes back to before the second one.
+        let (texts, gone) = reads(true, &[person(7, &id(2), "two, said better")]);
+        assert_eq!(texts, ["two, said better"]);
+        assert!(gone >= 4, "{gone}");
     }
 
     /// What it changed is theirs, whatever the agent did right before.

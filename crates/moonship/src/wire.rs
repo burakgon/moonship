@@ -80,6 +80,13 @@ pub const BEHIND: &str = " is stopped or behind another program: bring it to the
 /// A `WriteFor` whose conversation is not the one the Terminal tells of.
 pub const ELSEWHERE: &str = "The Terminal shows something else now.";
 
+/// The `kind` of a Terminal's Status in `Reply::Talk` while its Claude Code
+/// shows its list of sessions, or what comes after it is not known yet: the
+/// conversation told is the one it goes back to, and its Status what that one
+/// does in the background (0.49). What is typed for it brings it to the front
+/// first.
+pub const LISTED: &str = "listed";
+
 /// A write of the connection that had a Terminal's gate shut, which the Core
 /// opened by itself since (`Request::Gate`): it would land among what others
 /// type.

@@ -23,6 +23,9 @@ const MOST: usize = 8 << 20;
 const AGAIN: Duration = Duration::from_secs(1);
 /// How long the program waits for a reader to take a line in.
 const TAKES: Duration = Duration::from_secs(1);
+/// The most kept of an answer that is written for a reader that comes in the
+/// middle of it: a longer one is read from the transcript.
+const KEPT: usize = 256 << 10;
 
 /// Where the programs of the mods listen, each by the number of its process.
 fn folder() -> PathBuf {
@@ -79,9 +82,9 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
     let listener = host::listen(path, false).ok()?;
     let (mut said, mut asked) = (Lines::default(), Lines::default());
     let mut reader: Option<UnixStream> = None;
-    // What the mod said it can do, and of the context last, for a reader
-    // that comes later.
-    let (mut can, mut context) = (Vec::new(), Vec::new());
+    // What the mod said it can do, and of the context last, and what is
+    // written now, for a reader that comes later.
+    let (mut can, mut context, mut flow) = (Vec::new(), Vec::new(), Flowed::default());
     loop {
         let input = |fd: RawFd| sys::PollFd { fd, events: sys::POLLIN, revents: 0 };
         let mut fds = vec![input(mods.as_raw_fd()), input(listener.as_raw_fd())];
@@ -94,6 +97,8 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
                     can.clone_from(&line);
                 } else if what.get("context").is_some() {
                     context.clone_from(&line);
+                } else if let Some(at) = what.str("flow") {
+                    flow.takes(at, &line);
                 }
                 reader = reader.filter(|mut reader| reader.write_all(&line).is_ok());
             }
@@ -112,10 +117,33 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
             && sys::peer_pid(stream.as_raw_fd()).is_some_and(|pid| reads(pid as sys::Pid, terminal))
             && stream.set_nonblocking(false).is_ok()
             && stream.set_write_timeout(Some(TAKES)).is_ok()
-            && stream.write_all(&[&can[..], &context[..]].concat()).is_ok()
+            && stream.write_all(&[&can[..], &context[..], &flow.lines[..]].concat()).is_ok()
         {
             // The one of before gave way.
             (reader, asked) = (Some(stream), Lines::default());
+        }
+    }
+}
+
+/// The lines of the answer that is written now.
+#[derive(Default)]
+struct Flowed {
+    at: String,
+    lines: Vec<u8>,
+    /// More than is kept was written: what is left of it says nothing.
+    long: bool,
+}
+
+impl Flowed {
+    fn takes(&mut self, at: &str, line: &[u8]) {
+        if self.at != at {
+            *self = Flowed { at: at.to_owned(), ..Flowed::default() };
+        }
+        self.long |= self.lines.len() + line.len() > KEPT;
+        if self.long {
+            self.lines = Vec::new();
+        } else {
+            self.lines.extend_from_slice(line);
         }
     }
 }
@@ -133,6 +161,12 @@ pub(super) enum Said {
     Here,
     /// How full the context is, as Claude Code measured it.
     Context(J),
+    /// The next pieces of the answer to a request, by which it is known: as
+    /// the mod tells them (`register.js`).
+    Flow(String, Vec<J>),
+    /// The person typed this to begin a turn; or it began none.
+    Typed(String),
+    Untyped(String),
     /// What was asked with this number is done, or why not.
     Answer(u64, Result<J, String>),
     /// The line is gone, and what was asked over it is not answered.
@@ -202,6 +236,12 @@ impl Line {
                 all.push(Said::Answer(n as u64, answer));
             } else if let Some(context) = said.get("context") {
                 all.push(Said::Context(context.clone()));
+            } else if let Some(at) = said.str("flow") {
+                all.push(Said::Flow(at.to_owned(), said.arr("pieces").to_vec()));
+            } else if let Some(words) = said.str("typed") {
+                all.push(Said::Typed(words.to_owned()));
+            } else if let Some(words) = said.str("untyped") {
+                all.push(Said::Untyped(words.to_owned()));
             }
         }
         all
@@ -407,19 +447,60 @@ mod tests {
     }
 
     #[test]
-    fn a_message_typed_to_begin_a_turn_waits_until_its_files_are_kept_and_goes_all_the_same() {
+    fn a_message_typed_to_begin_a_turn_is_told_and_waits_until_its_files_are_kept_and_goes_all_the_same() {
         let Some(mut code) = Code::with_line() else { return };
         const KEEPS: &str = r#"{"runs":["/opt/moonship","chat","keep","claude","one"],"most":6000}"#;
         code.does(r#"{"does":"send","text":"typed","origin":{"kind":"composer"}}"#);
+        assert_eq!(code.said().text(), r#"{"typed":"typed"}"#);
         assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"typed"}"#]);
-        code.is(r#""keeps":120"#);
+        // One that something of the person's keeps back is not said after all.
+        code.is(r#""keeps":120,"drops":true"#);
         code.does(r#"{"does":"send","text":"it never ends","origin":{"kind":"composer"}}"#);
+        assert_eq!(code.said().text(), r#"{"typed":"it never ends"}"#);
         assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"it never ends"}"#]);
+        assert_eq!(code.said().text(), r#"{"untyped":"it never ends"}"#);
+        // Neither a command nor pictures are words alone.
+        code.is(r#""keeps":0,"drops":false"#);
+        for more in [r#""command":{"name":"compact","args":""}"#, r#""attachments":[{"type":"image"}]"#] {
+            code.does(&format!(r#"{{"does":"send","text":"/compact","origin":{{"kind":"composer"}},{more}}}"#));
+            assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"/compact"}"#]);
+        }
         // Into a turn that runs, or not a person's: nothing is kept for it.
         code.does(r#"{"does":"send","text":"meanwhile","origin":{"kind":"composer"},"turnId":"t1"}"#);
         assert_eq!(code.next().text(), r#"{"sent":"meanwhile"}"#);
         code.does(r#"{"does":"send","text":"a notice","origin":{"kind":"task"}}"#);
         assert_eq!(code.next().text(), r#"{"sent":"a notice"}"#);
+    }
+
+    /// Every piece goes on as it came, and what a chat shows of them is told.
+    #[test]
+    fn the_mod_tells_what_claude_writes_as_it_comes() {
+        let Some(mut code) = Code::with_line() else { return };
+        const PIECES: &str = r#"{"kind":"engine","ref":1},{"kind":"thinking","index":0,"text":"Hm."},{"kind":"text","index":1,"text":"I "},{"kind":"text","index":1,"text":"look."},{"kind":"tool","index":2,"id":"toolu_1","name":"Edit"},{"kind":"input","index":2,"json":"{\"file_path\":\"/a/\\\"b.rs"},{"kind":"input","index":2,"json":"\",\"old_string\":\"x\"}"},{"kind":"stop","stopReason":"tool_use","usage":null}"#;
+        // Its lines until one holds the end; each piece by itself.
+        let told = |code: &mut Code| {
+            let mut pieces: Vec<J> = Vec::new();
+            while pieces.last().is_none_or(|piece| !matches!(piece, J::Arr(piece) if piece.is_empty())) {
+                let said = code.said();
+                assert_eq!(said.str("flow"), Some("t1.0"));
+                pieces.extend(said.arr("pieces").iter().cloned());
+            }
+            J::Arr(pieces).text()
+        };
+        code.does(&format!(r#"{{"does":"step","turnId":"t1","index":0,"chunks":[{PIECES}]}}"#));
+        let whole = r#"[[0,"Hm.","thought"],[1,"I "],[1,"look."],[2,{"id":"toolu_1","name":"Edit","input":{}}],[2,{"id":"toolu_1","name":"Edit","input":{"file_path":"/a/\"b.rs"}}],[]]"#;
+        // Words that came while a line was under way go with the next as one.
+        let one = |told: String| told.replace(r#"[1,"I "],[1,"look."]"#, r#"[1,"I look."]"#);
+        assert_eq!(one(told(&mut code)), one(whole.to_owned()));
+        let came = code.next();
+        assert_eq!((came.arr("stepped").len(), came.get("came").map(J::text)), (8, Some("null".into())));
+        // Cut off, that is its end.
+        code.does(&format!(r#"{{"does":"step","turnId":"t1","index":0,"breaks":3,"chunks":[{PIECES}]}}"#));
+        assert_eq!(one(told(&mut code)), r#"[[0,"Hm.","thought"],[1,"I "],[]]"#);
+        assert_eq!(code.next().arr("stepped").len(), 3);
+        // A sub-agent's is told by its own record.
+        code.does(&format!(r#"{{"does":"step","turnId":"t2","index":0,"agentId":"a1","chunks":[{PIECES}]}}"#));
+        assert_eq!(code.next().text(), format!(r#"{{"stepped":[{PIECES}],"came":{{"answer":"all"}}}}"#));
     }
 
     #[test]

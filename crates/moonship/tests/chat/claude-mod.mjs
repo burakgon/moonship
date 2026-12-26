@@ -100,7 +100,19 @@ for await (const line of createInterface({ input: process.stdin })) {
         case "is": Object.assign(now, what, "turn" in what ? { turn: Date.now() + what.turn } : {}); print({ did: does }); break;
         case "start": await hooks.get("session.start")($, { cwd: "/", surface: null, isInteractive: true, ...what }, async () => print({ started: true })); break;
         case "measure": await hooks.get("session.measure")($, { context: context(), changed: ["context"] }, async (e) => ({ changed: e.changed })); print({ did: does }); break;
-        case "send": void hooks.get("prompt.submit")($, what, async (e) => print({ sent: e.text })); break;
+        case "send": void hooks.get("prompt.submit")($, what, async (e) => (print({ sent: e.text }), now.drops ? { drop: "not now" } : { text: e.text })); break;
+        case "step": {
+            const { chunks, breaks, ...e } = what;
+            const got = [];
+            const beneath = async function* () { for (const chunk of chunks) { await sleep(0); yield chunk; } return { answer: "all" }; };
+            const step = hooks.get("turn.step")($, e, beneath);
+            for (let of = 0; ; of++) {
+                const { done, value } = of === breaks ? await step.return() : await step.next();
+                if (done) { print({ stepped: got, came: value ?? null }); break; }
+                got.push(value);
+            }
+            break;
+        }
         case "line": says({ stream: "stdout", text: what.text }); break;
         case "complains": says({ stream: "stderr", text: what.text }); break;
         case "ends": says({ exit: { code: 0, signal: null } }); break;

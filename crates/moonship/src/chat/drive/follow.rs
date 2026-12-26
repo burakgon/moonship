@@ -108,8 +108,11 @@ pub struct Follow {
     file: Option<u64>,
     read: u64,
     partial: Vec<u8>,
-    /// The conversation this one was left from, while that one's is read.
-    from: Option<String>,
+    /// Where it runs in the background, whether something was said there:
+    /// until then it is read in the transcript of the one it was left from.
+    /// And those that are read after this one, up to its own.
+    begun: bool,
+    then: VecDeque<PathBuf>,
     reader: Transcript,
     events: Vec<Event>,
     over: bool,
@@ -198,7 +201,8 @@ impl Follow {
             file: None,
             read: 0,
             partial: Vec::new(),
-            from: None,
+            begun: false,
+            then: VecDeque::new(),
             events: Vec::new(),
             over: false,
             stopped: None,
@@ -318,7 +322,47 @@ impl Follow {
         }
         self.reader = self.reader.anew(&self.told.folder);
         (self.path, self.file, self.read, self.stopped) = (None, None, 0, None);
+        (self.begun, self.then) = (false, VecDeque::new());
         self.partial.clear();
+    }
+
+    /// Whether Claude Code's list of sessions stands in the Terminal, from
+    /// which it goes back to this conversation (0.49): its screen tells
+    /// nothing of it.
+    fn listed(&self) -> bool {
+        self.told.kind == crate::wire::LISTED
+    }
+
+    /// Whether what the Core `told` is this conversation, which goes on in
+    /// another process: left to the background there, under another name, or
+    /// begun again by Claude Code's service.
+    fn goes_on_as(&self, told: &Told) -> bool {
+        let ours = &self.told.session;
+        if told.agent != self.told.agent || ours.is_empty() {
+            return false;
+        }
+        let left = || crate::claude::left_from(told.pid, &told.session).as_ref() == Some(ours);
+        let says = || self.path.as_deref().and_then(crate::claude::goes_on_in).as_ref() == Some(&told.session);
+        told.session == *ours || left() || says()
+    }
+
+    /// It does, and is the same for whoever has it open: what it said last
+    /// where it was is read first, and nothing is read anew.
+    fn moved(&mut self, told: &Told) {
+        self.grow();
+        self.none_changed(ELSEWHERE);
+        self.none_shown(ELSEWHERE);
+        self.none_measured();
+        let mut chosen = std::mem::take(&mut self.chosen);
+        chosen.elsewhere();
+        self.runs_as(told.pid);
+        self.chosen = chosen;
+        if told.session != self.told.session {
+            self.told.session.clone_from(&told.session);
+            self.served.push(told.session.clone());
+            self.begun = false;
+            self.events.push(Event::Head(J::obj().with("session", told.session.as_str())));
+        }
     }
 
     /// The open card ends: answered in the Terminal, or gone with the turn
@@ -446,7 +490,7 @@ impl Follow {
     /// shows, plain yes and no, and the answers that allow more, whole. One
     /// the screen does not show whole is answered in the Terminal.
     fn look(&mut self) {
-        if self.asking.is_none() {
+        if self.asking.is_none() || self.listed() {
             return;
         }
         let screen = self.screen().ok().filter(|screen| !screen.modes().synchronized);
@@ -578,8 +622,11 @@ impl Follow {
     fn hear(&mut self, now: Instant) {
         let began = Instant::now();
         match self.watch.hear(now) {
-            Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE, now),
+            Some(Ok(told)) if told.pid != self.told.pid && !self.goes_on_as(&told) => self.end(ELSEWHERE, now),
             Some(Ok(told)) => {
+                if told.pid != self.told.pid {
+                    self.moved(&told);
+                }
                 self.comes(now);
                 self.beside(now);
                 self.heard(told);
@@ -596,6 +643,15 @@ impl Follow {
         if self.held.is_some() {
             self.watch.again(worked(now, began) + STEP);
         }
+    }
+
+    /// The Core has another process there than the one this chat is of:
+    /// whether the same conversation goes on in it, as it does in one of the
+    /// background once it is left. What waits is tried again then.
+    fn went_along(&mut self, now: Instant) -> bool {
+        let pid = self.told.pid;
+        self.hear(now);
+        self.told.pid != pid && !self.over
     }
 
     /// The Terminal, its conversation or its program is gone, or it shows
@@ -686,7 +742,14 @@ impl Follow {
                     (out.step, out.until, out.at) = (Step::Looks, now + SHOWS, worked(now, began) + SEEN);
                 }
                 Wrote::Behind(_) => self.behind(crate::wire::held("Claude Code", self.watch.terminal), worked(now, began)),
-                Wrote::Elsewhere => self.fail(ELSEWHERE, now),
+                Wrote::Elsewhere => {
+                    let along = self.went_along(now);
+                    match self.out.front_mut() {
+                        Some(out) if along => out.at = now + STEP,
+                        Some(_) => self.fail(ELSEWHERE, now),
+                        None => {}
+                    }
+                }
                 // The Core is out of reach for a moment, or something else
                 // is typed there now: asked again.
                 Wrote::Not => self.out[0].at = self.watch.soon(worked(now, began)),
@@ -790,7 +853,7 @@ impl Follow {
             return;
         }
         self.drawn = None;
-        if matches!(self.told.status.as_str(), "working" | "blocked") {
+        if self.listed() || matches!(self.told.status.as_str(), "working" | "blocked") {
             return;
         }
         if self.screen().is_ok_and(|screen| prompt::prompt(&screen).is_none()) {
@@ -844,21 +907,59 @@ impl Follow {
         }
     }
 
-    /// Reads what the transcript has that was not read: anew if another
-    /// file took its place or it is shorter.
+    /// Finds the transcript the conversation is read in. One that was left to
+    /// the background has its own there only once something is said: until
+    /// then it is read in that of the one it was left from. Its own begins
+    /// with a copy of what was said since the last compaction, so what was
+    /// said before is read first.
+    fn find(&mut self) {
+        use super::claude::transcript_of;
+        let own = transcript_of(self.told.pid, &self.told.session);
+        if !self.behind {
+            self.path = own;
+            return;
+        }
+        let begun = own.as_deref().is_some_and(crate::claude::begun);
+        if self.path.is_some() {
+            if begun && self.path != own {
+                self.then.extend(own);
+            }
+        } else if self.file.is_some() {
+            // It was gone for a moment.
+            self.path = own;
+        } else {
+            let from = || crate::claude::left_from(self.told.pid, &self.told.session).and_then(|from| transcript_of(self.told.pid, &from));
+            if let Some(last) = own.filter(|_| begun).or_else(from) {
+                self.then = crate::claude::before(&last).into();
+                self.then.push_back(last);
+                self.path = self.then.pop_front();
+            }
+        }
+        self.begun = begun;
+    }
+
+    /// Reads what was said that was not read.
     fn grow(&mut self) {
-        use std::os::unix::fs::MetadataExt;
         // A Terminal that tells no conversation has no transcript.
         if self.told.session.is_empty() {
             return;
         }
-        // One left to the background goes on in what it was left from until
-        // something is said there.
-        let from = if self.behind { crate::claude::left_from(self.told.pid, &self.told.session) } else { None };
-        if self.path.is_none() || from != self.from {
-            self.path = super::claude::transcript_of(self.told.pid, from.as_ref().unwrap_or(&self.told.session));
-            self.from = from;
+        if self.path.is_none() || self.behind && !self.begun {
+            self.find();
         }
+        self.read_on();
+        while let Some(next) = self.then.pop_front() {
+            (self.path, self.file, self.read) = (Some(next), None, 0);
+            self.partial.clear();
+            self.reader.copied = true;
+            self.read_on();
+        }
+    }
+
+    /// Reads what the transcript has that was not read: anew if another
+    /// file took its place or it is shorter.
+    fn read_on(&mut self) {
+        use std::os::unix::fs::MetadataExt;
         let Some(path) = self.path.clone() else { return };
         let Ok(mut file) = std::fs::File::open(&path) else {
             self.path = None;
@@ -876,7 +977,7 @@ impl Follow {
             return;
         }
         // One left to the background goes on in another process itself.
-        let (whole, left) = (self.read == 0, self.from.is_some() || self.behind);
+        let (whole, left) = (self.read == 0, self.behind);
         if !left && (whole || self.reader.waits()) {
             let other = crate::claude::open_beside(self.told.pid, &self.told.session);
             self.reader.shared = other.map(|other| other.min(self.began) as f64 / 1000.0);
@@ -980,6 +1081,10 @@ impl Driver for Follow {
         let served = |this: &Self| this.served.iter().any(|s| s == session);
         if !served(self) {
             self.hear(Instant::now());
+        }
+        // One left to the background goes by the name it had before.
+        if !served(self) && self.behind && self.watch.known_as().as_deref() == Some(session) {
+            self.served.push(session.to_owned());
         }
         served(self) && !self.over
     }
@@ -1148,6 +1253,13 @@ impl Driver for Follow {
         let turn = self.reader.turn().unwrap_or_default();
         if self.stopped.as_deref() == Some(turn.as_str()) {
             return Ok(());
+        }
+        // From Claude Code's list Esc goes back to it, and stops nothing.
+        if self.listed() {
+            let there = self.alone();
+            self.alone = false;
+            self.watch.let_go();
+            there?;
         }
         self.write(b"\x1b")?;
         self.stopped = Some(turn);

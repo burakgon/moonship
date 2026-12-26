@@ -133,7 +133,7 @@ fn agent() -> Option<sys::Pid> {
 
 /// A session that runs, as Claude Code writes it down under the number of
 /// its process.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Session {
     pub id: String,
     /// What Claude Code calls it, which titles the Terminal that shows it.
@@ -141,9 +141,24 @@ pub struct Session {
     pub folder: String,
     /// It runs in the background: its process is in no Terminal.
     pub background: bool,
-    /// Its process left it to one in the background, and shows that one,
-    /// another of them, or the list of them all.
-    pub left: bool,
+    /// The job it runs as there, by which `jobs` tells of it; empty for none.
+    pub job: String,
+    /// The job its process left it to in the background, and shows that one
+    /// since, another of them, or the list of them all; empty for none.
+    pub parked: String,
+    /// Kept ready there for the next one: no conversation yet (2.1.358).
+    pub spare: bool,
+    /// Nobody has it open in a Terminal (2.1.358).
+    pub unwatched: bool,
+    /// What it does, in Claude Code's words: `busy`, `idle` or `waiting`.
+    pub does: String,
+}
+
+impl Session {
+    /// Its process left it to one in the background.
+    pub fn left(&self) -> bool {
+        !self.parked.is_empty()
+    }
 }
 
 /// What is written down of a session takes about 1 KB: no file is read that
@@ -182,13 +197,56 @@ fn version_in(program: &str) -> Option<crate::update::Version> {
     rest.split('/').take(2).find_map(crate::versions::scan).and_then(crate::update::Version::parse)
 }
 
-/// The sessions called `name` that run in the background of the Claude
-/// Code in process `beside`, each by its process: none without a name.
-pub fn in_background(beside: sys::Pid, name: &str) -> Vec<(sys::Pid, Session)> {
-    if name.is_empty() {
-        return Vec::new();
+/// The session in the background that a Terminal shows whose title is
+/// `title` and whose Claude Code is process `beside`: none where that cannot
+/// be told, as a wrong one misleads. Since 2.1.358 Claude Code writes down
+/// which of them nobody has open: it is the one that somebody has, but for
+/// `others`, those that other Terminals show, or of several the one the title
+/// names. The title alone tells before that; since then one that was started
+/// from the list is titled by its words, and named by its job.
+pub fn shown(beside: sys::Pid, title: &str, others: &[sys::Pid]) -> Option<(sys::Pid, Session)> {
+    which(running(beside, |session| session.background), title.trim(), others)
+}
+
+fn which(sessions: Vec<(sys::Pid, Session)>, title: &str, others: &[sys::Pid]) -> Option<(sys::Pid, Session)> {
+    let tells = sessions.iter().any(|(_, session)| session.unwatched);
+    let (named, mut unnamed): (Vec<_>, Vec<_>) = sessions.into_iter().filter(|(_, session)| !session.spare).partition(|(_, session)| !title.is_empty() && session.name.trim() == title);
+    let one = |mut found: Vec<_>| found.pop().filter(|_| found.is_empty());
+    if !tells {
+        return one(named);
     }
-    running(beside, |session| session.background && session.name.trim() == name)
+    let open = |(pid, session): &(sys::Pid, Session)| !session.unwatched && !others.contains(pid);
+    if !named.is_empty() {
+        return one(named.into_iter().filter(open).collect());
+    }
+    unnamed.retain(open);
+    one(unnamed)
+}
+
+/// The session in the background that runs as `job`, beside the Claude Code
+/// in process `beside`.
+pub fn runs(beside: sys::Pid, job: &str) -> Option<(sys::Pid, Session)> {
+    if job.is_empty() {
+        return None;
+    }
+    running(beside, |session| session.background && session.job == job).pop()
+}
+
+/// Whether a Terminal titled `title` shows Claude Code's list of its
+/// sessions: "claude agents", behind how many wait or work.
+pub fn lists(title: &str) -> bool {
+    title.trim().ends_with("claude agents")
+}
+
+/// What the session in process `pid` does, as the Status of a Terminal that
+/// showed it would say, and what it asks where that is known.
+pub fn doing(pid: sys::Pid) -> (&'static str, String) {
+    let Some(session) = session(pid).filter(|_| sys::process(pid).is_some()) else { return ("idle", String::new()) };
+    match session.does.as_str() {
+        "busy" => ("working", String::new()),
+        "waiting" => ("blocked", job(pid, &session.job).and_then(|job| Some(job.get("needs")?.as_str()?.to_owned())).unwrap_or_default()),
+        _ => ("idle", String::new()),
+    }
 }
 
 /// When the oldest Claude Code began, in microseconds since 1970, that has
@@ -212,28 +270,116 @@ fn running(beside: sys::Pid, takes: impl Fn(&Session) -> bool) -> Vec<(sys::Pid,
 }
 
 /// The conversation that `session`, which process `pid` has in the
-/// background, was left from, while nothing was said there since: its own
-/// transcript begins with a copy of that one's only with the first message
-/// (2.1.357). Claude Code writes this down with the job, and takes it back
-/// with that message and with `/clear`.
+/// background, was left from: its own transcript begins with a copy of that
+/// one's only with the first message there ([`begun`]). Claude Code writes
+/// this down with the job, and takes it back with that message (2.1.357) or
+/// only with the answer to it (2.1.358), and with `/clear`.
 pub fn left_from(pid: sys::Pid, session: &str) -> Option<String> {
-    let home = home_of(pid)?;
-    let read = |file: PathBuf| json::parse(&sys::small_text(&file, SESSION_MAX)?);
-    let runs = read(home.join("sessions").join(format!("{pid}.json")))?;
-    let job = runs.get("jobId")?.as_str().filter(|job| job.bytes().all(|b| b.is_ascii_alphanumeric()))?;
-    let state = read(home.join("jobs").join(job).join("state.json"))?;
+    let state = job(pid, &self::session(pid)?.job)?;
     let word = |key: &str| state.get(key).and_then(json::Value::as_str);
     word("movedFromSessionId").filter(|from| word("sessionId") == Some(session) && resume::uuid(from)).map(str::to_owned)
+}
+
+/// What Claude Code writes down of the `job` that process `pid` runs, or
+/// left something to.
+fn job(pid: sys::Pid, job: &str) -> Option<json::Value> {
+    if job.is_empty() || !job.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    json::parse(&sys::small_text(&home_of(pid)?.join("jobs").join(job).join("state.json"), SESSION_MAX)?)
+}
+
+/// The most that is read of a transcript for what stands in it before the
+/// first message: names and settings.
+const OPENING: u64 = 8 << 20;
+
+/// The whole lines a transcript begins with.
+fn lines_of(transcript: &Path) -> impl Iterator<Item = Vec<u8>> {
+    use std::io::{BufRead, BufReader, Read};
+    let mut lines = std::fs::File::open(transcript).ok().map(|file| BufReader::new(file.take(OPENING)));
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        lines.as_mut()?.read_until(b'\n', &mut line).ok()?;
+        line.ends_with(b"\n").then_some(line)
+    })
+}
+
+/// Whether something was said in the conversation that `transcript` is of:
+/// one left to the background has no more than its names there before.
+pub fn begun(transcript: &Path) -> bool {
+    lines_of(transcript).any(|line| says(&line)) || std::fs::metadata(transcript).is_ok_and(|file| file.len() >= OPENING)
+}
+
+/// The transcripts with what was said before the one at `transcript` begins,
+/// the oldest first. One that was left to the background has a copy of what
+/// was said since Claude Code compacted it last, and names the one it is of
+/// (2.1.358).
+pub fn before(transcript: &Path) -> Vec<PathBuf> {
+    const MOST: usize = 16;
+    let (mut all, mut at) = (Vec::new(), transcript.to_owned());
+    while let Some(from) = cut_from(&at).filter(|from| all.len() < MOST && !all.contains(from) && from != transcript) {
+        all.insert(0, from.clone());
+        at = from;
+    }
+    all
+}
+
+fn cut_from(transcript: &Path) -> Option<PathBuf> {
+    let own = transcript.file_stem()?.to_str()?;
+    let rows = lines_of(transcript).take_while(|line| !says(line));
+    let named = rows.filter(|line| line.starts_with(b"{\"type\":\"derived-from\"")).find_map(|line| {
+        let row = json::parse_lenient(std::str::from_utf8(&line).ok()?)?;
+        let json::Kind::Array(sessions) = &row.get("sessions")?.kind else { return None };
+        let of = |session: &json::Value, key: &str| session.get(key).and_then(json::Value::as_str).map(str::to_owned);
+        sessions.iter().filter(|session| of(session, "via").as_deref() == Some("compact")).find_map(|session| of(session, "id").filter(|id| id != own && resume::uuid(id)))
+    })?;
+    // A copy that somebody goes on in beside it is another conversation.
+    Some(transcript.with_file_name(format!("{named}.jsonl"))).filter(|from| goes_on_in(from).as_deref() == Some(own))
+}
+
+/// Whether a line of a transcript is a message, of the person's or Claude's.
+fn says(line: &[u8]) -> bool {
+    let Ok(line) = std::str::from_utf8(line) else { return false };
+    let is = |record: &json::Value, key: &str, wanted: &str| record.get(key).is_some_and(|value| line.get(value.start..value.end) == Some(wanted));
+    let may = [r#""user""#, r#""assistant""#].iter().any(|who| line.contains(who));
+    may && json::parse_lenient(line).is_some_and(|record| [r#""user""#, r#""assistant""#].iter().any(|who| is(&record, "type", who)) && !is(&record, "isSidechain", "true"))
+}
+
+/// The conversation that the one in `transcript` goes on in since it was
+/// left to the background, as its last lines say (2.1.358).
+pub fn goes_on_in(transcript: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const END: u64 = 64 << 10;
+    let mut file = std::fs::File::open(transcript).ok()?;
+    let size = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(END))).ok()?;
+    let mut end = Vec::new();
+    file.take(END).read_to_end(&mut end).ok()?;
+    let named = end.split(|byte| *byte == b'\n').rev().find(|line| line.starts_with(b"{\"type\":\"continued-in\""))?;
+    let session = json::parse(std::str::from_utf8(named).ok()?)?.get("continuedInSessionId")?.as_str()?.to_owned();
+    resume::uuid(&session).then_some(session)
 }
 
 pub(crate) fn written(file: &Path) -> Option<Session> {
     if !std::fs::metadata(file).is_ok_and(|file| file.is_file() && file.len() <= SESSION_MAX) {
         return None;
     }
-    let written = json::parse(&std::fs::read_to_string(file).ok()?)?;
+    let text = std::fs::read_to_string(file).ok()?;
+    let written = json::parse(&text)?;
     let word = |key: &str| written.get(key).and_then(json::Value::as_str).unwrap_or_default().to_owned();
+    let is = |key: &str| written.get(key).is_some_and(|value| text.get(value.start..value.end) == Some("true"));
     let (id, name, folder) = (word("sessionId"), word("name"), word("cwd"));
-    resume::uuid(&id).then(|| Session { id, name, folder, background: word("kind") == "bg", left: !word("parkedJobId").is_empty() })
+    resume::uuid(&id).then(|| Session {
+        id,
+        name,
+        folder,
+        background: word("kind") == "bg",
+        job: word("jobId"),
+        parked: word("parkedJobId"),
+        spare: is("spare"),
+        unwatched: is("unwatched"),
+        does: word("status"),
+    })
 }
 
 /// Whether a Claude Code that reports work with the words `said` has ended
@@ -308,8 +454,73 @@ pub fn hooks(install: Option<bool>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{left, left_running, version_in};
+    use super::{Session, before, begun, goes_on_in, left, left_running, lists, version_in, which};
     use crate::update::Version;
+
+    /// What Claude Code writes down of its sessions in the background: which
+    /// of them nobody has open, since 2.1.358; their names alone before.
+    #[test]
+    fn the_session_a_terminal_shows_is_the_open_one_and_none_where_that_cannot_be_told() {
+        let is = |pid, name: &str, unwatched| (pid, Session { name: name.into(), background: true, unwatched, ..Session::default() });
+        let spare = || (9, Session { spare: true, ..is(9, "Alpha", true).1 });
+        let shown = |sessions: Vec<_>, title: &str, others: &[i32]| which(sessions, title, others).map(|(pid, _)| pid);
+        // Before: by its name, where one alone has it.
+        assert_eq!(shown(vec![is(1, "Alpha", false), is(2, "Burns", false)], "Burns", &[]), Some(2));
+        assert_eq!(shown(vec![is(1, "Alpha", false), is(2, "Alpha", false)], "Alpha", &[]), None);
+        assert_eq!(shown(vec![is(1, "Alpha", false)], "", &[]), None);
+        // Since then the open one, whatever its Terminal is called: one that
+        // was begun in the list is named by its job.
+        assert_eq!(shown(vec![is(1, "Alpha", true), is(2, "Alpha", false), spare()], "Alpha", &[]), Some(2));
+        assert_eq!(shown(vec![is(1, "Alpha", true), is(2, "5440900d", false), spare()], "claude", &[]), Some(2));
+        // Several are open: in other Terminals, or it is the named one.
+        assert_eq!(shown(vec![is(1, "Alpha", false), is(2, "5440900d", false), spare()], "claude", &[1]), Some(2));
+        assert_eq!(shown(vec![is(1, "Alpha", false), is(2, "5440900d", false), spare()], "Alpha", &[]), Some(1));
+        assert_eq!(shown(vec![is(1, "Alpha", false), is(2, "5440900d", false), spare()], "claude", &[]), None);
+        // The named one is not open yet: no other is meant.
+        assert_eq!(shown(vec![is(1, "Alpha", true), is(2, "Burns", false), spare()], "Alpha", &[]), None);
+    }
+
+    #[test]
+    fn the_list_of_sessions_is_told_by_the_terminals_title() {
+        for (title, is) in [("claude agents", true), ("1 awaiting input · claude agents", true), ("2 working · claude agents ", true), ("claude", false), ("claude agents page", false), ("", false)] {
+            assert_eq!(lists(title), is, "{title:?}");
+        }
+    }
+
+    /// One that was left to the background ends with where it goes on; that
+    /// one's own transcript has names alone until something is said there, and
+    /// then a copy of what was said since the last compaction.
+    #[test]
+    fn a_conversation_left_to_the_background_is_found_there_with_what_was_said_before() {
+        let folder = std::env::temp_dir().join(format!("ms-left-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let ids = [1, 2, 3].map(|n| format!("0b9a6c1e-3f4d-4a5b-8c7d-00000000000{n}"));
+        let file = |n: usize| folder.join(format!("{}.jsonl", ids[n]));
+        let write = |n: usize, rows: &[String]| std::fs::write(file(n), rows.concat()).unwrap();
+        let said = |who: &str| format!("{{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"{who}\",\"uuid\":\"u\"}}\n");
+        let goes_on = |n: usize| format!("{{\"type\":\"continued-in\",\"sessionId\":\"s\",\"continuedInSessionId\":\"{}\"}}\n", ids[n]);
+        let from = |n: usize| format!("{{\"type\":\"derived-from\",\"sessions\":[{{\"id\":\"{0}\",\"via\":\"compact\"}},{{\"id\":\"{0}\",\"via\":\"fork\"}}]}}\n", ids[n]);
+        let title = || "{\"type\":\"ai-title\",\"aiTitle\":\"The user\"}\n".to_owned();
+        write(0, &[said("user"), said("assistant"), goes_on(1)]);
+        write(1, &[title()]);
+        assert_eq!((goes_on_in(&file(0)), goes_on_in(&file(1))), (Some(ids[1].clone()), None));
+        assert!(begun(&file(0)) && !begun(&file(1)) && !begun(&file(2)));
+        assert!(before(&file(1)).is_empty());
+        // What a sub-agent says is none of it, nor half a line.
+        write(1, &[title(), said("user").replace("\"isSidechain\":false", "\"isSidechain\":true"), said("user").trim_end().to_owned()]);
+        assert!(!begun(&file(1)));
+        write(1, &[title(), from(0), said("user"), said("assistant")]);
+        assert!(begun(&file(1)));
+        assert_eq!(before(&file(1)), [file(0)]);
+        // Left once more, it is found through both.
+        write(1, &[title(), from(0), said("user"), said("assistant"), goes_on(2)]);
+        write(2, &[title(), from(1), said("user")]);
+        assert_eq!(before(&file(2)), [file(0), file(1)]);
+        // A copy of one that goes on by itself, or in another, is its own.
+        write(0, &[said("user"), said("assistant")]);
+        assert_eq!(before(&file(2)), [file(1)]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn a_claude_code_that_only_left_commands_running_is_told_by_its_words() {

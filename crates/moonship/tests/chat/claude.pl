@@ -136,13 +136,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $ends = sub { my $leaf; if (open my $rows, '<', $file) { while (<$rows>) { $leaf = $1 if /"uuid":"([^"]+)"/ && !/"isSidechain":true/ } } $leaf };
     $last = $ends->();
     my ($rows, $cols) = (24, 80);
-    # Sessions in the background, as `←` on an empty prompt moves one there:
-    # each has a process with a terminal of its own, and a file in `sessions`
-    # that tells of it. The transcript of one that was left begins with a copy
-    # once something is said there; until then its job's state names the
-    # conversation it was left from. $list: they are listed; $shown: the one
-    # that is shown, with its name, which stands in the rule over the prompt.
-    my ($list, $shown, $parked, $name, @jobs) = (0, undef, undef, '');
+    # Sessions in the background, as `←` on an empty prompt moves one there
+    # (2.1.358): each has a process with a terminal of its own, and a file in
+    # `sessions` that tells of it, and whether nobody has it open. The
+    # transcript of one that was left ends with where it goes on, and its own
+    # begins with a copy once something is said there; until that is answered
+    # its job's state names the conversation it was left from. $list: they
+    # are listed; $shown: the one that is shown, with its name, which stands in
+    # the rule over the prompt; $was: the one shown last, as they are listed.
+    my ($list, $shown, $parked, $was, $name, @jobs) = (0, undef, undef, undef, '');
     my $title = sub { my ($words) = @_; utf8::encode($words); print "\e]0;$words\a" };
     my $entry = sub {
         my ($pid, %told) = @_;
@@ -163,6 +165,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $record = sub { $entry->($$, kind => 'interactive', sessionId => $session, startedAt => $began, @version, @_) if $recorded };
     my $unrecord = sub { unlink "$home/sessions/$$.json" if $recorded };
     $record->();
+    my $written = sub {
+        my ($job, %more) = @_;
+        $entry->($job->{pid}, kind => 'bg', sessionId => $job->{session}, jobId => $job->{id}, name => $job->{name}, %more);
+    };
     my $keeps = sub {
         my ($job, %more) = @_;
         mkdir "$home/$_" for 'jobs', "jobs/$job->{id}";
@@ -214,7 +220,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         close $to;
         $job->{from} = $from;
         $keeps->($job, defined $from ? (movedFromSessionId => $from =~ m{([^/]+)\.jsonl$}) : ());
-        $entry->($pid, kind => 'bg', sessionId => $job->{session}, jobId => $job->{id}, name => $called);
+        if (defined $from) { open my $left, '>>', $from; print $left $json->encode({ type => 'continued-in', sessionId => $session, continuedInSessionId => $job->{session} }), "\n" }
+        $written->($job, unwatched => $JSON::PP::true);
         push @jobs, $job;
         $#jobs
     };
@@ -224,9 +231,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
         open my $t, '>>', $file;
         my $job = defined $shown ? $jobs[$shown] : {};
         if (defined(my $from = delete $job->{from})) {
-            $keeps->($job);
-            open my $copy, '<', $from; print {$t} <$copy>;
-        }
+            open my $copy, '<', $from; print {$t} grep { !/^\{[^{]*"continued-in"/ } <$copy>;
+            $job->{moved} = 1;
+        } elsif (delete $job->{moved}) { $keeps->($job) }
         print $t @_; close $t
     };
     # A row longer than the screen goes on in the next, indented.
@@ -338,7 +345,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         my $more = $menu eq 'file' ? 'Yes, allow all edits during this session' : "Yes, and don't ask again for printf $menu";
         my @answers = (" \e[34m❯\e[0m \e[2m1. \e[0mYes", $fold->("   2. $more", $cols - 1, ' ' x 6), "   \e[2m3. \e[0mNo", '', " \e[2mesc to cancel\e[0m");
         my @rows = $list
-            ? (map({ "  ✻ $_->{name}" } @jobs), $rule, '❯ ' . ($typed eq '' ? "\e[2mdescribe a task for a new session\e[0m" : $shown_words), $rule, "  \e[2menter to open · ? for shortcuts\e[0m")
+            ? (map({ "  ✻ $_->{name}" } @jobs), $rule, '❯ ' . ($typed eq '' ? "\e[2mdescribe a task for a new session\e[0m" : $shown_words), $rule, "  \e[2menter to return · space to reply · ctrl+x to remove · ? for shortcuts\e[0m")
             : $ask
             ? ($asks->(), $name eq '' ? () : $upper)
             : $sure
@@ -383,11 +390,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
         ($shown, $list, $typed) = ($_[0], 0, '');
         my $job = $jobs[$shown];
         ($session, $name, $file) = ($job->{session}, $job->{name}, "$place/$job->{session}.jsonl");
+        $written->($job);
         my $words = $name; utf8::encode($words);
         print "\e]7501;state=clear\e\\\e]0;$words\a\e]7501;state=clear\e\\\e]7501;state=idle:app=claude-code\e\\\e]0;$words\a";
         $draw->();
     };
     my $lists = sub {
+        $was = $shown // $parked;
+        $written->($jobs[$shown], unwatched => $JSON::PP::true) if defined $shown;
         ($shown, $list, $name, $typed) = (undef, 1, '', '');
         print "\e]7501;state=clear\e\\"; $title->('claude agents'); $draw->();
     };
@@ -666,7 +676,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 $mode = $round[(($at // -1) + 1) % @round];
                 logged("mode $mode"); $draw->(); next
             }
-            if ($list) { $opens->($parked) if $more eq ''; next }
+            if ($list) { if ($more ne '') { } elsif ($typed ne '') { $typed = ''; $draw->() } else { logged('back'); $opens->($parked) } next }
             if ($ask) { $asked->({ '' => 'esc', '[A' => 'up', '[B' => 'down', '[C' => 'right' }->{$more} // ''); next }
             logged('esc');
             # As Claude Code's own: what ran is cut off, in its transcript.
@@ -692,10 +702,11 @@ unless (grep { $_ eq '-p' } @ARGV) {
             if ($told_to{warm} && $picker->{at} != $model) { $sure = 1; $draw->() } else { $takes->() }
             next;
         }
-        # A number opens the session in that place of the list; what is
-        # written there begins one.
+        # A number opens the session in that place of the list, and Return the
+        # one that was shown; what is written there begins one.
         if ($list) {
             if ($key =~ /^[1-9]$/ && $typed eq '' && $jobs[$key - 1]) { logged("opened $key"); $opens->($key - 1) }
+            elsif ($key =~ /[\r\n]/ && $typed eq '') { logged('returned'); $opens->($was) }
             elsif ($key =~ /[\r\n]/) { logged('task', $typed); $typed = ''; $draw->() }
             else { $typed .= $key; $draw->() }
             next;
@@ -740,9 +751,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
             my $job = $jobs[$shown];
             $job->{session} = $session = sprintf('%08x-4444-4444-8444-%012x', $job->{pid}, time);
             $file = "$home/projects/stand-in/$session.jsonl";
-            delete $job->{from}; $keeps->($job);
+            delete @$job{qw(from moved)}; $keeps->($job);
             print "\e]7501;state=working:app=claude-code\e\\";
-            $entry->($job->{pid}, kind => 'bg', sessionId => $session, jobId => $job->{id}, name => $name);
+            $written->($job);
             $title->('Claude Code'); print "\e]7501;state=idle:app=claude-code\e\\"; $title->($name);
             $say->('cleared'); next;
         }
@@ -782,7 +793,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # The session shown is called something else from now on.
         if ($line =~ /^name (\S+)$/ && defined $shown) {
             my $job = $jobs[$shown]; $job->{name} = $name = $1;
-            $entry->($job->{pid}, kind => 'bg', sessionId => $session, jobId => $job->{id}, name => $name);
+            $written->($job);
             $title->($name); $say->('named'); next;
         }
         # Stopped as Claude Code stops itself on Ctrl+Z: its screen and modes

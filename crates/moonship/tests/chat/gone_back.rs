@@ -4,7 +4,7 @@
 use super::claude::{STAND_IN, log};
 use super::copies::{answer, copy, cut, goes_on, record};
 use super::doors::{Keys, last_message, one_more, rounds, typed_meanwhile};
-use super::follow::{LIST, boxed, claude_terminal, logged_once, offered, say, shows};
+use super::follow::{LIST, boxed, claude_terminal, from_the_list, known_there, logged_once, say, shows};
 use super::*;
 
 pub(super) const PROMPT: &str = "❯ Try \"refactor <filepath>\"";
@@ -399,8 +399,8 @@ fn a_session_of_the_background_goes_back_in_the_terminal_alone_and_begins_anew_f
     boxed(&ms, &id);
     ms.ok(&["write", &id, "park Alpha\r"]);
     shows(&ms, &id, LIST);
-    ms.ok(&["write", &id, "\x1b"]);
-    offered(&ms, &id, true);
+    from_the_list(&ms, &id);
+    known_there(&ms, &id);
     say(&ms, &id, "said in the background", "answered", 1);
     let (mut client, first) = Client::reach(&ms, &id);
     let first = first.join("\n");

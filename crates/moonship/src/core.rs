@@ -22,6 +22,7 @@ pub use sleeper::home_beside;
 mod who;
 use crate::agents::Agent;
 use crate::antigravity;
+use crate::chat::prompt;
 use crate::claude;
 use crate::codex;
 use crate::handoff::{self, ClientState, State, TerminalState};
@@ -387,6 +388,10 @@ struct Core {
     /// The Terminals it is being found out of which conversation they show,
     /// with how often it was tried.
     looks: BTreeMap<u32, usize>,
+    /// The Terminals whose Claude Code goes back from its list of sessions,
+    /// as something is to be typed to the one it showed: since when, and how
+    /// often it was asked to.
+    backs: BTreeMap<u32, (Instant, u32)>,
     /// How far each Terminal's Codex that does not tell was looked into.
     codexes: BTreeMap<u32, codex::Shown>,
     /// What the conversation is called that each Terminal's Antigravity
@@ -772,7 +777,7 @@ impl Core {
     /// while no Core ran.
     fn check_left(&mut self, id: u32) {
         if let Some((pid, true)) = self.layout.teller(id)
-            && claude::session(pid).is_some_and(|session| session.left)
+            && claude::session(pid).is_some_and(|session| session.left())
         {
             self.left(id);
             self.look_for(id, 0);
@@ -780,13 +785,15 @@ impl Core {
     }
 
     /// Claude Code in Terminal `id` took back its Status: it ends, or left
-    /// its conversation and shows its list of those in the background. Which
-    /// it shows from here on isn't known until it is found: never that of
-    /// before, as a chat shows what its Terminal does.
+    /// its conversation and shows its list of those in the background, from
+    /// which it goes back to that one. That one is still what a chat reads
+    /// there, wherever it goes on; nothing is typed to it until it is in
+    /// front again (`goes_back`).
     fn left(&mut self, id: u32) {
         let talks = self.layout.talks();
-        self.layout.leave(id, None);
+        self.layout.listing(id);
         self.looks.remove(&id);
+        self.backs.remove(&id);
         self.layout_changed |= self.layout.talks() != talks;
     }
 
@@ -800,39 +807,109 @@ impl Core {
     }
 
     /// Finds which conversation Terminal `id` shows since its Claude Code
-    /// left its own: that one again, or the one in the background its title
-    /// names. None in the list, which has no Status, nor where two have that
-    /// name: a chat missed is found in the Terminal, a wrong one misleads.
+    /// left its own, or goes back to from its list, which has no Status: that
+    /// one, in the background by now, or another from there that a person
+    /// opened. None where that cannot be told: a chat missed is found in the
+    /// Terminal, a wrong one misleads.
     fn find_shown(&mut self, id: u32) {
         let Some(tries) = self.looks.remove(&id) else { return };
         let (Some((teller, false)), Some(t)) = (self.layout.teller(id), self.terminals.get(&id)) else { return };
         let talks = self.layout.talks();
-        let found = match self.layout.shown_from_background(id) {
-            // The same process goes on, after `/clear` in another session.
-            Some(pid) => claude::session(pid).filter(|session| session.background).map(|session| (pid, session)),
-            None if t.screen.records().is_empty() => return,
-            None => match claude::session(teller) {
-                // As after it was suspended.
-                Some(own) if !own.left => {
-                    self.layout.come_back(id);
-                    self.layout_changed |= self.layout.talks() != talks;
-                    return;
-                }
-                Some(_) => {
-                    let mut named = claude::in_background(teller, t.screen.title().trim());
-                    let one = named.pop();
-                    one.filter(|_| named.is_empty())
-                }
-                None => None,
-            },
+        let (tells, listed) = (!t.screen.records().is_empty(), self.layout.listed(id));
+        let left = claude::session(teller).filter(claude::Session::left);
+        let found = match left {
+            // As after it was suspended.
+            None if tells => {
+                self.layout.come_back(id);
+                self.layout_changed |= self.layout.talks() != talks;
+                return;
+            }
+            // Suspended, or it is about to be written down that it left: it
+            // is what it showed.
+            None => return self.look_for(id, tries + 1),
+            Some(own) => {
+                let last = self.layout.shown_from_background(id).filter(|pid| sys::process(*pid).is_some());
+                let last = last.and_then(|pid| Some((pid, claude::session(pid).filter(|session| session.background)?)));
+                let found = match last {
+                    // The same process goes on, after `/clear` in another
+                    // session.
+                    Some(last) if !tells || !listed => Some(last),
+                    _ if tells => claude::shown(teller, t.screen.title(), &self.shown_elsewhere(id)),
+                    // Under tmux no Status tells what is there.
+                    _ if !sys::front_group(t.pid).is_some_and(|front| sys::in_group(teller, front)) => {
+                        self.layout.leave(id, None, false);
+                        self.layout_changed |= self.layout.talks() != talks;
+                        return;
+                    }
+                    _ => claude::runs(teller, &own.parked),
+                };
+                // Its own, unless another conversation was begun in it since:
+                // a job is named by the session it was made for.
+                found.map(|(pid, session)| (pid, own.parked == session.job && session.id.starts_with(&session.job), session))
+            }
         };
-        if let Some((pid, _)) = found {
-            self.hear_end(pid);
-        } else {
-            self.look_for(id, tries + 1);
+        match &found {
+            Some((pid, ..)) => drop(self.hear_end(*pid)),
+            // Just opened, or its process has just gone and it goes on in
+            // another: until the next look it is what it was.
+            None if tries == 0 => return self.look_for(id, 1),
+            None => self.look_for(id, tries + 1),
         }
-        self.layout.leave(id, found.map(|(pid, session)| Untold { pid, session: session.id, folder: session.folder }));
+        let own = found.as_ref().is_some_and(|(_, own, _)| *own);
+        let shows = found.map(|(pid, _, session)| Untold { pid, session: session.id, folder: session.folder });
+        if tells {
+            self.backs.remove(&id);
+            self.layout.leave(id, shows, own);
+        } else {
+            self.layout.list(id, shows, own);
+        }
         self.layout_changed |= self.layout.talks() != talks;
+    }
+
+    /// The conversations from the background that Terminals other than `id`
+    /// show, by their processes.
+    fn shown_elsewhere(&self, id: u32) -> Vec<Pid> {
+        let others = self.layout.terminals().into_iter().filter(|other| *other != id && !self.layout.listed(*other));
+        others.filter_map(|other| self.layout.shown_from_background(other)).collect()
+    }
+
+    /// Something is to be typed to the conversation Terminal `id` showed, and
+    /// Claude Code's list of sessions is in front, whose field would begin
+    /// another with it: it goes back to that one, by the key a person has for
+    /// it. Until it is there what is to be typed waits; not where there is no
+    /// way back, or it was tried in vain.
+    fn goes_back(&mut self, id: u32) -> Result<(), &'static str> {
+        /// How long the list has to go once it was asked to.
+        const GOES: Duration = Duration::from_millis(1500);
+        /// How long nobody typed there: what they did may open one of them.
+        const STILL: Duration = Duration::from_millis(300);
+        const TRIES: u32 = 3;
+        let Some(t) = self.terminals.get(&id) else { return Err(wire::ELSEWHERE) };
+        // What it shows after it is found in a moment.
+        let Some(shown) = self.layout.shown_from_background(id).and_then(claude::session) else { return Ok(()) };
+        if !t.screen.records().is_empty() || !claude::lists(t.screen.title()) {
+            return Ok(());
+        }
+        let (at, tries) = self.backs.get(&id).copied().map_or((None, 0), |(at, tries)| (Some(at), tries));
+        if at.is_some_and(|at| at.elapsed() < GOES) || t.written.is_some_and(|at| at.elapsed() < STILL) || t.screen.modes().synchronized {
+            return Ok(());
+        }
+        let own = self.layout.teller(id).and_then(|(teller, _)| claude::session(teller)).is_some_and(|own| own.left() && own.parked == shown.job);
+        let key = prompt::way_back(&t.screen, own).filter(|_| tries < TRIES).ok_or(wire::ELSEWHERE)?;
+        self.backs.insert(id, (Instant::now(), tries + 1));
+        self.pass_on(id, key);
+        Ok(())
+    }
+
+    /// Whether what is meant for process `pid` can be typed in Terminal `id`
+    /// now, or why not: `agent_there`, and the way there where Claude Code
+    /// shows its list.
+    fn reaches(&mut self, id: u32, pid: Pid) -> Result<(), String> {
+        let there = self.agent_there(id, pid);
+        if there.as_ref().is_err_and(|why| why == wire::TAKEN) && self.layout.listed(id) {
+            self.goes_back(id)?;
+        }
+        there
     }
 
     /// Finds which conversation an agent in Terminal `id` shows, where it
@@ -1084,7 +1161,13 @@ impl Core {
         };
         let agent = agent(id, terminal, &self.layout);
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
-        let (mut status, kind, message) = agent.map(|a| (a.status, a.kind, a.message)).unwrap_or_default();
+        let (mut status, mut kind, mut message) = agent.map(|a| (a.status, a.kind, a.message)).unwrap_or_default();
+        // Its list has no Status: what the conversation does behind it, its
+        // own process writes down.
+        if self.layout.listed(id) {
+            let (does, asks) = claude::doing(pid);
+            (status, kind, message) = (does.into(), wire::LISTED.into(), asks);
+        }
         if speaking(terminal.screen.records()).is_some_and(rests) {
             status = status_word(vt::Status::Done).into();
         }
@@ -1264,6 +1347,7 @@ impl Core {
             following: BTreeSet::new(),
             settling: false,
             looks: BTreeMap::new(),
+            backs: BTreeMap::new(),
             codexes: BTreeMap::new(),
             antigravities: BTreeMap::new(),
             finds: Vec::new(),
@@ -1548,7 +1632,7 @@ impl Core {
             // Words for an agent go in only while it has its Terminal in
             // front.
             Request::WriteFor { id, pid, bytes } => {
-                if let Err(reason) = self.agent_there(id, pid) {
+                if let Err(reason) = self.reaches(id, pid) {
                     return Reply::Failed { reason };
                 }
                 // With nothing to write it writes nothing, and answers

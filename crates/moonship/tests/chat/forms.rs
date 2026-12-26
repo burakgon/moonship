@@ -1,6 +1,7 @@
 //! Two forms of one conversation: the chat, and the agent's own program in
 //! the Terminal, one becoming the other in place, one agent at a time.
 use super::claude::{claude_chat, log, logged, quiet, send, STAND_IN};
+use super::follow::from_the_list;
 use super::*;
 
 fn argvs(ms: &Moonship) -> Vec<String> {
@@ -396,21 +397,11 @@ fn a_conversation_in_a_profiles_own_home_is_followed_there_and_goes_on_as_a_chat
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "boxed"));
     ms.ok(&["write", &id, "park Alpha\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim_end() == "❯ describe a task for a new session"));
-    assert!(client.ends(), "the chat of the conversation that was left ends");
-    ms.ok(&["write", &id, "\x1b"]);
-    let talks = |id: &str| ms.ok(&["layout"]).lines().any(|l| l.strip_prefix("talks ").is_some_and(|ids| ids.split([' ', ',']).any(|one| one == id)));
-    let deadline = patience();
-    while !talks(&id) {
-        assert!(Instant::now() < deadline, "the session in the background of that home was not found: {}", ms.ok(&["layout"]));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    from_the_list(&ms, &id);
     assert!(work.join("sessions").is_dir() && !usual.exists());
     ms.ok(&["write", &id, "said in the background\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().filter(|r| r.trim() == "answered").count() >= 1);
-    let (mut again, shown) = Client::reach(&ms, &id);
-    if !shown.join("\n").contains("Terminal answer to: said in the background") {
-        again.until(|l| l.contains("Terminal answer to: said in the background"));
-    }
+    client.until(|l| l.contains("Terminal answer to: said in the background"));
 }
 
 #[test]

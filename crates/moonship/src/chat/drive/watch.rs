@@ -455,6 +455,19 @@ impl Watch {
         let _ = self.told(&Request::Shows { id: self.terminal, pid, session: session.into(), folder: folder.into() });
     }
 
+    /// What the conversation of the Terminal goes by for its clients, as the
+    /// Core tells them.
+    pub fn known_as(&mut self) -> Option<String> {
+        match crate::cli::exchange(self.core.as_mut()?, &Request::Layout) {
+            Ok(Reply::Sidebar(told)) => told.talks.into_iter().find(|(id, _)| *id == self.terminal).map(|(_, session)| session),
+            Ok(_) => None,
+            Err(_) => {
+                self.lose();
+                None
+            }
+        }
+    }
+
     /// Asks the Core for the turns of a Helper, or for what the person does
     /// with it: the turns it tells of then.
     pub fn consult(&mut self, call: Call) -> Result<Vec<Turn>, Unmet> {
