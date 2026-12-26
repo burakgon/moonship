@@ -5561,16 +5561,22 @@ final class Flows: XCTestCase {
         XCTAssertTrue(large.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(button("look-share").exists)
         capture("A picture large", fold: false)
-        // Copied by its button, which says so, and by a finger held on it.
+        // Copied by its button and by a finger held on it.
+        var times = UIPasteboard.general.changeCount
+        func isCopied(_ how: String) {
+            let there = NSPredicate { _, _ in UIPasteboard.general.changeCount != times && UIPasteboard.general.hasImages }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: there, object: nil)], timeout: 5), .completed, how)
+            times = UIPasteboard.general.changeCount
+        }
         button("look-copy").tap()
-        let copied = app.buttons.matching(NSPredicate(format: "identifier == 'look-copy' AND label == 'Copied'")).firstMatch
-        XCTAssertTrue(copied.waitForExistence(timeout: 3), app.debugDescription)
+        isCopied("by its button")
         large.press(forDuration: 0.9)
         let copy = app.menuItems["Copy"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
         capture("A finger held on it", fold: false)
         copy.tap()
         XCTAssertTrue(copy.waitForNonExistence(timeout: 5), app.debugDescription)
+        isCopied("by a finger held on it")
         func shows(_ words: String) {
             let there = NSPredicate(format: "label == %@", words)
             XCTAssertEqual(
@@ -5587,15 +5593,18 @@ final class Flows: XCTestCase {
         shows("2 of 7")
         Thread.sleep(forTimeInterval: 0.8)
         capture("The next one", fold: false)
-        // Closer, a swipe moves the picture and not the page.
+        // Closer, a swipe moves the picture and not the page. The one that is seen: the page before it is still there beside it.
+        let wide = app.windows.firstMatch.frame.width
+        let seen = try XCTUnwrap(
+            app.images.matching(identifier: "look-picture").allElementsBoundByIndex.first { $0.frame.minX > -1 && $0.frame.maxX < wide + 1 }, app.debugDescription)
         for closer in ["fingers", "taps"] {
-            if closer == "fingers" { large.pinch(withScale: 2.5, velocity: 3) } else { large.doubleTap() }
+            if closer == "fingers" { seen.pinch(withScale: 2.5, velocity: 3) } else { seen.doubleTap() }
             Thread.sleep(forTimeInterval: 0.8)
             capture("Closer by \(closer)", fold: false)
             drag(CGVector(dx: 0.6, dy: 0.5), CGVector(dx: 0.4, dy: 0.5))
             Thread.sleep(forTimeInterval: 0.6)
             XCTAssertEqual(place.label, "2 of 7", closer)
-            large.doubleTap()
+            seen.doubleTap()
             Thread.sleep(forTimeInterval: 0.8)
         }
         drag(CGVector(dx: 0.2, dy: 0.5), CGVector(dx: 0.8, dy: 0.5))
@@ -5618,6 +5627,7 @@ final class Flows: XCTestCase {
         capture("A finger held on a small one", fold: false)
         app.collectionViews.buttons["Copy"].firstMatch.tap()
         XCTAssertTrue(share.waitForNonExistence(timeout: 5), app.debugDescription)
+        isCopied("a small one")
 
         // A photo the person sends stands over their words: Add, then Photo….
         button("chat-attach").tap()
