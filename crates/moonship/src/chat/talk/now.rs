@@ -171,6 +171,11 @@ impl Talk {
         let turn = self.running.as_deref();
         let began = || turn.and_then(|turn| self.memory(turn)).and_then(|turn| turn.num("began")).unwrap_or_default();
         match self.phase() {
+            "stopping" if self.stuck => {
+                let name = self.head.str("name").unwrap_or("The agent");
+                let then = if self.told.flag("follows") { "Stop again presses Esc once more." } else { "Stop again ends it, and what it runs in the background." };
+                Does::new("stuck", format!("{name} has not stopped yet. {then}"), js::now_ms())
+            }
             "stopping" => Does::new("stopping", "Stopping…", js::now_ms()),
             "starting" if turn.is_some() && self.told.get("setup").is_none() => Does::new("starting", format!("Starting {}", self.head.str("name").unwrap_or("the agent")), began()),
             "working" => match (self.told.str("doing"), turn) {

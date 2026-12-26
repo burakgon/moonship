@@ -554,7 +554,8 @@ STATE:
      "follows":true?,                     the conversation goes on in its Terminal's own program (0.19): what is said
                                           and chosen there comes here; `phase` is its Status's (working, asking,
                                           quiet) with or without a turn; "stop" is one Esc there, only while it
-                                          works, never "hard"; an option that is `locked` is chosen there.
+                                          works, never "hard"; ten seconds later, where it was not heard, a "stop"
+                                          is another Esc (0.49); an option that is `locked` is chosen there.
                                           "back" in `can` (0.38), in place of "rewind": the agent's program there
                                           can go back to before a message, also where it says why not just now
      "back":{"why":WORDS,"offer":"terminal|set-up"?,"file"?}?,   why it goes back to no message of this conversation:
@@ -815,6 +816,12 @@ has no `turn`; a message sent into a running turn has it.
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
             More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for
             clients that know only that.
+            The last turn failed or was cut off and nothing was said since: the note that says why has the action
+            `carry-on`, "Continue" (0.49), which sends the agent a message to go on where it left off; where the
+            conversation is too long to be sent again, `compact`. A turn cut off with no word of why gets a note
+            `"of":"cut-off"` that has it. Both are taken away again as soon as anything is said.
+            `"of":"cold"` (0.49): Claude's conversation holds 200,000 tokens or more and was quiet for an hour, so that
+            nothing of it is kept at hand: the action `compact`, "Compact First". Taken away as the others.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it
             held where the agent tells them (Claude Code). While it compacts, the state's `phase`
             is `compacting`.
@@ -1095,7 +1102,8 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      with a `place` alone is no new message either: it
                                                                      lifts no pause (0.48; it did before)
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
-                                                                     "hard", and "stop" with "hard":true ends the process
+                                                                     "hard", and "stop" with "hard":true ends the process;
+                                                                     `now` says so in words from then on (0.49)
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
          `words` go with the answer where the agent takes them there, as with Claude Code's "no"; else they are the
          person's next message, sent as any other. Nothing said is dropped.

@@ -14,6 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 mod back;
+mod carry_on;
 mod find;
 pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, Stay, anew, begins, up_to};
 pub use ran::width;
@@ -271,6 +272,11 @@ pub struct Talk {
     stopping: Option<Instant>,
     /// The stop asked has not ended the turn in `STOP_GRACE`.
     stuck: bool,
+    /// The note that has the button to go on.
+    carries: Option<String>,
+    /// When a long conversation has to be looked at again: it may have been
+    /// left for an hour then.
+    cools: Option<Instant>,
     keys: VecDeque<(String, String)>,
     /// The last request to plan first, for the words sent right behind it.
     plan: Option<unplanned::PlanAsked>,
@@ -481,6 +487,8 @@ impl Talk {
             state_text: String::new(),
             stopping: None,
             stuck: false,
+            carries: None,
+            cools: None,
             keys: VecDeque::new(),
             plan: None,
             sends: HashMap::new(),
@@ -613,6 +621,7 @@ impl Talk {
     }
 
     fn settle_after_open(&mut self) {
+        self.find_carried();
         let mut changes = Vec::new();
         for entry in &self.entries {
             let Some(item) = &entry.item else { continue };
@@ -1564,7 +1573,12 @@ impl Talk {
         let sent = driver.send(&message);
         // A picture larger than an agent is given whole goes by its path:
         // the person reads so where the agent does (`drive::given`).
-        let said: Vec<String> = files.iter().filter_map(super::drive::by_its_path).collect();
+        let mut said: Vec<String> = files.iter().filter_map(super::drive::by_its_path).collect();
+        // Nor does it go with what the person could not see in it.
+        if let Some(unseen) = item.num("unseen") {
+            item.remove("unseen");
+            said.push(if unseen > 1.0 { format!("{unseen} characters nobody sees were left out of the message.") } else { "A character nobody sees was left out of the message.".to_owned() });
+        }
         if sent.is_ok() && !said.is_empty() {
             self.put(J::obj().with("id", format!("bypath-{id}")).with("kind", "note").with("tone", "plain").with("text", said.join(" ")));
         }
@@ -1803,7 +1817,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).min()
+        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -1832,6 +1846,9 @@ impl Talk {
         }
         if self.stopping.is_some_and(|at| now >= at + STOP_GRACE) {
             self.stuck = true;
+        }
+        if self.cools.is_some_and(|at| now >= at) {
+            self.look_to_carry_on();
         }
     }
 
@@ -1884,7 +1901,8 @@ impl Talk {
         if self.head.str("session").is_none_or(str::is_empty) && super::drive::back::Fork::of(self.head.get("fork")).is_none() {
             can.retain(|c| !matches!(c.as_str(), Some("fork" | "side")));
         }
-        // A conversation followed in a Terminal is stopped with Esc alone.
+        // A conversation followed in a Terminal is stopped with Esc alone:
+        // there another Stop presses it once more.
         if stuck && self.running.is_some() && !self.told.flag("follows") {
             can.push(J::from("hard"));
         }
@@ -1964,6 +1982,7 @@ impl Talk {
 
     /// Tells clients the state when it changed.
     pub fn publish_state(&mut self) {
+        self.look_to_carry_on();
         self.look_inside();
         self.look_now();
         let state = self.state();
@@ -2142,6 +2161,12 @@ impl Talk {
         if let Some((_, answer)) = self.keys.iter().find(|(k, _)| *k == key) {
             return answer.clone();
         }
+        let instead = match self.carries_on(request) {
+            Some(Ok(asks)) => Some(asks),
+            Some(Err(why)) => return J::obj().with("re", key.as_str()).with("error", why).text(),
+            None => None,
+        };
+        let request = instead.as_ref().unwrap_or(request);
         let what = request.str("do").unwrap_or_default();
         let reads = matches!(what, "page" | "item" | "find" | "commands" | "picture" | "look");
         if what == "option" {
@@ -2280,7 +2305,7 @@ impl Talk {
         if let Some(id) = self.sends.get(key) {
             return Ok(J::obj().with("id", id.as_str()));
         }
-        let text = request.str("text").unwrap_or_default();
+        let (text, unseen) = super::unseen::without(request.str("text").unwrap_or_default());
         let ids = request.arr("files");
         if text.trim().is_empty() && ids.is_empty() {
             return Err(NO_WORDS.into());
@@ -2300,6 +2325,9 @@ impl Talk {
         }
         let id = self.new_id();
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
+        if unseen > 0 {
+            item.set("unseen", unseen);
+        }
         if who.inside {
             item.set("by", who.by.as_str());
         } else if who.at_reset() {
@@ -2393,8 +2421,11 @@ impl Talk {
             return Ok(J::obj());
         }
         driver.stop(hard)?;
-        if self.stopping.is_none() || hard {
+        // In a Terminal Esc was pressed once more: it has its time anew.
+        let again = self.stuck && self.told.flag("follows");
+        if self.stopping.is_none() || hard || again {
             self.stopping = Some(Instant::now());
+            self.stuck &= !again;
         }
         // What waits does not go on by itself once a person stopped the
         // turn: Resume sends it.
@@ -2680,11 +2711,14 @@ impl Talk {
     }
 
     fn edit(&mut self, who: &Who, request: &J) -> Result<J, String> {
-        let text = request.str("text").unwrap_or_default();
+        let (text, unseen) = super::unseen::without(request.str("text").unwrap_or_default());
         if text.trim().is_empty() || text.len() > TEXT_MAX {
             return Err("Write something, at most 1 MB.".into());
         }
         let mut item = self.waiting(request)?;
+        if unseen > 0 {
+            item.set("unseen", unseen);
+        }
         if request.get("files").is_some() {
             let files = self.files_of(who, request.arr("files"))?;
             item.set("files", J::Arr(files));
@@ -3052,10 +3086,10 @@ mod tests {
 
     /// A driver that takes everything and remembers what it was given.
     #[derive(Default)]
-    struct Taker {
-        sent: Vec<String>,
+    pub(in crate::chat::talk) struct Taker {
+        pub(in crate::chat::talk) sent: Vec<String>,
         answered: Vec<J>,
-        turns: bool,
+        pub(in crate::chat::talk) turns: bool,
         /// Words go along with an answer.
         told: bool,
         /// A choice takes a moment, as in a Terminal: the keys asked.
@@ -3154,7 +3188,7 @@ mod tests {
         J::parse(text).unwrap()
     }
 
-    fn person() -> Who {
+    pub(in crate::chat::talk) fn person() -> Who {
         Who { inside: false, by: "Ada's iPhone".into() }
     }
 

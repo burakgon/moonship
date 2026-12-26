@@ -1,0 +1,220 @@
+//! A turn that failed or was cut off goes on with one press (0.49). The note
+//! that says why it ended has a button for it, the same on every client, and
+//! that sends what a person would have to write. A long conversation that
+//! was left for an hour has one, too: by then Claude keeps nothing of it at
+//! hand, and what comes next is quicker and costs less once it is compacted.
+
+use super::{Duration, Instant, J, Talk, js};
+
+/// The button, by its id, and what a press on it sends: what was under way
+/// may have been done all the same.
+const GO: &str = "carry-on";
+const WORDS: &str = "Go on where you left off. Check first whether your last step was done, so that it is not done twice.";
+/// The button where the conversation is too long to be sent once more.
+const COMPACT: &str = "compact";
+/// The note of a turn that ended without a word, and what it is of.
+const CUT: &str = "The turn was cut off before it ended.";
+const OF: &str = "cut-off";
+/// The note of a conversation left for so many ms that holds so many tokens
+/// or more.
+const COLD: &str = "cold";
+const AFTER: f64 = 3_600_000.0;
+const MUCH: f64 = 200_000.0;
+/// How long it is before the clock is looked at again: it goes on while this
+/// computer sleeps, unlike what the program waits by.
+const LOOKS: f64 = 600_000.0;
+
+impl Talk {
+    /// Puts the button there once the last turn came to no good end and
+    /// nothing was said since, and takes it away as soon as that is over.
+    pub(super) fn look_to_carry_on(&mut self) {
+        self.cools = None;
+        let cut = self.cut_off().or_else(|| self.gone_cold());
+        let note = cut.as_ref().and_then(|(_, note)| note.clone());
+        if let Some(id) = self.carries.take_if(|id| note.as_ref() != Some(id)) {
+            match self.item(&id) {
+                Some(item) if matches!(item.str("of"), Some(OF | COLD)) => self.remove(&[id]),
+                Some(mut item) if offers(&item) => {
+                    item.remove("action");
+                    self.put(item);
+                }
+                _ => {}
+            }
+        }
+        let Some((turn, note)) = cut else { return };
+        let item = match note {
+            Some(id) => self.item(&id).unwrap_or_default(),
+            None => J::obj().with("id", self.new_id()).with("kind", "note").with("turn", turn).with("tone", "plain").with("of", OF).with("text", CUT),
+        };
+        self.carries = item.str("id").map(str::to_owned);
+        if item.get("action").is_none() {
+            let full = item.str("text").is_some_and(|text| text.to_lowercase().contains("prompt is too long"));
+            let (id, name) = if full { (COMPACT, "Compact") } else { (GO, "Continue") };
+            self.put(item.with("action", J::obj().with("id", id).with("name", name)));
+        }
+    }
+
+    /// The note of a conversation that is long and was left for a while,
+    /// where Claude is its agent.
+    fn gone_cold(&mut self) -> Option<(String, Option<String>)> {
+        let compacts = self.told.arr("can").iter().any(|can| can.as_str() == Some("compact"));
+        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.queue().is_empty() || !compacts || self.head.str("agent") != Some("claude") {
+            return None;
+        }
+        let holds = self.told.get("context")?.num("used").filter(|used| *used >= MUCH)?;
+        let turn = self.entries.iter().rfind(|entry| entry.kind == "turn" || entry.kind == "user" && entry.turn.is_none()).filter(|entry| entry.kind == "turn")?.id.clone();
+        let item = self.item(&turn).filter(|item| item.get("end").is_some())?;
+        let left = item.num("began")? + item.num("ms")? + AFTER - js::now_ms();
+        if left > 0.0 {
+            self.cools = Some(Instant::now() + Duration::from_millis(left.min(LOOKS) as u64));
+            return None;
+        }
+        if let Some(id) = self.carries.clone().filter(|id| self.item(id).is_some_and(|item| item.str("of") == Some(COLD))) {
+            return Some((turn, Some(id)));
+        }
+        let id = self.new_id();
+        let text = format!("This conversation holds {}K tokens and was quiet for over an hour. Compacted first, what comes next reads its summary, not all of it.", (holds / 1000.0).round());
+        let action = J::obj().with("id", COMPACT).with("name", "Compact First");
+        self.put(J::obj().with("id", id.as_str()).with("kind", "note").with("tone", "plain").with("of", COLD).with("text", text).with("action", action));
+        Some((turn, Some(id)))
+    }
+
+    /// The last turn, where it came to no good end and nothing was said
+    /// since, and the note that says why. None where that has a way out of
+    /// its own, as signing in, or where its plan stopped it.
+    fn cut_off(&self) -> Option<(String, Option<String>)> {
+        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.queue().is_empty() {
+            return None;
+        }
+        let mut why = None;
+        for entry in self.entries.iter().rev() {
+            match entry.kind.as_str() {
+                "note" if why.is_none() => {
+                    let item = self.item(&entry.id)?;
+                    if !matches!(item.str("tone"), Some("warn" | "bad")) && item.str("of") != Some(OF) {
+                        continue;
+                    }
+                    if item.get("action").is_some() && !offers(&item) {
+                        return None;
+                    }
+                    why = Some(entry.id.clone());
+                }
+                "user" if entry.turn.is_none() => return None,
+                "turn" => {
+                    let item = self.item(&entry.id)?;
+                    let bad = matches!(item.str("end"), Some("failed" | "unknown")) && item.str("by") != Some("plan");
+                    return bad.then(|| (entry.id.clone(), why));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// What a press on the button asks for, in place of `request`: a message,
+    /// or that the conversation is compacted. None where it is no such press.
+    pub(super) fn carries_on(&mut self, request: &J) -> Option<Result<J, String>> {
+        let action = request.str("action").filter(|action| request.str("do") == Some("act") && [GO, COMPACT].contains(action))?;
+        if self.carries.is_none() || self.carries.as_deref() != request.str("id") {
+            return (action == GO).then(|| Err("It went on already.".to_owned()));
+        }
+        let asks = if action == GO { J::obj().with("do", "send").with("text", WORDS) } else { J::obj().with("do", "compact") };
+        Some(Ok(asks.with("key", request.str("key").unwrap_or_default())))
+    }
+
+    /// The one that a program before this one offered.
+    pub(super) fn find_carried(&mut self) {
+        let last = self.entries.iter().rev().take_while(|entry| entry.kind != "turn").filter(|entry| entry.kind == "note");
+        self.carries = last.filter_map(|entry| self.item(&entry.id)).find(offers).and_then(|item| item.str("id").map(str::to_owned));
+    }
+}
+
+/// Whether a note has the button of ours.
+fn offers(item: &J) -> bool {
+    item.get("action").and_then(|action| action.str("id")).is_some_and(|id| [GO, COMPACT].contains(&id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{Taker, person, request, talk};
+    use super::*;
+    use crate::chat::drive::Event;
+
+    /// The last note there and its button, after a turn that said `says` and
+    /// ended as `end`.
+    fn after(t: &mut Talk, d: &mut Taker, says: Option<&str>, end: &'static str) -> Option<(String, String)> {
+        d.turns = true;
+        t.told.set("can", J::Arr(Vec::new()));
+        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Mend it"}"#), d);
+        if let Some(says) = says {
+            t.apply(Event::Set(request(says)), d);
+        }
+        t.apply(Event::Ended(end), d);
+        t.publish_state();
+        note(t)
+    }
+
+    fn note(t: &Talk) -> Option<(String, String)> {
+        let item = t.recent(9).into_iter().rfind(|item| item.str("kind") == Some("note"))?;
+        Some((item.str("text")?.to_owned(), item.get("action").and_then(|action| action.str("name")).unwrap_or("none").to_owned()))
+    }
+
+    #[test]
+    fn a_turn_that_failed_goes_on_with_a_press_until_something_is_said() {
+        let (mut t, mut d) = (talk("carry-on"), Taker::default());
+        let bad = r#"{"id":"n1","kind":"note","tone":"bad","text":"Claude is overloaded right now."}"#;
+        assert_eq!(after(&mut t, &mut d, Some(bad), "failed"), Some(("Claude is overloaded right now.".into(), "Continue".into())));
+        d.sent.clear();
+        let press = |key: &str| request(&format!(r#"{{"key":"{key}","do":"act","id":"n1","action":"carry-on"}}"#));
+        assert!(t.request(&person(), &press("k2"), &mut d).contains(r#""ok":true"#));
+        assert_eq!(d.sent, [WORDS]);
+        t.publish_state();
+        assert_eq!(note(&t).unwrap().1, "none");
+        // Pressed on another client meanwhile.
+        assert!(t.request(&person(), &press("k3"), &mut d).contains("It went on already."));
+        assert_eq!(d.sent, [WORDS]);
+    }
+
+    #[test]
+    fn a_long_conversation_left_for_an_hour_can_be_compacted_first() {
+        let left = |agent: &str, used: f64, ago: f64| {
+            let (mut t, mut d) = (talk("cold"), Taker::default());
+            t.head.set("agent", agent);
+            t.told.set("can", J::Arr(vec!["compact".into()]));
+            t.told.set("context", J::obj().with("used", used).with("of", 1_000_000.0));
+            t.put(J::obj().with("id", "t1").with("kind", "turn").with("began", js::now_ms() - ago - 5000.0).with("ms", 5000.0).with("end", "done"));
+            t.publish_state();
+            d.turns = true;
+            (note(&t), t.cools.is_some(), t, d)
+        };
+        let hour = 3_600_000.0;
+        let (said, waits, mut t, mut d) = left("claude", 549_000.0, 2.0 * hour);
+        assert_eq!((said.unwrap().1.as_str(), waits), ("Compact First", false));
+        // Once, however often it is looked at; and gone as something is said.
+        t.publish_state();
+        assert_eq!(t.recent(9).iter().filter(|item| item.str("kind") == Some("note")).count(), 1);
+        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Go on"}"#), &mut d);
+        t.publish_state();
+        assert_eq!(note(&t), None);
+        for (agent, used, ago, looks) in [("claude", 549_000.0, hour / 2.0, true), ("claude", 90_000.0, 2.0 * hour, false), ("codex", 549_000.0, 2.0 * hour, false)] {
+            let (said, waits, ..) = left(agent, used, ago);
+            assert_eq!((said, waits), (None, looks), "{agent} {used}");
+        }
+    }
+
+    #[test]
+    fn a_turn_that_ended_well_or_has_another_way_out_has_no_such_button() {
+        let signed_out = r#"{"id":"n1","kind":"note","tone":"bad","text":"Not signed in.","action":{"id":"signin","name":"Sign In"}}"#;
+        let full = r#"{"id":"n1","kind":"note","tone":"bad","text":"The turn failed: Prompt is too long."}"#;
+        for (says, end, button) in [
+            (None, "done", None),
+            (None, "stopped", None),
+            (None, "unknown", Some((CUT, "Continue"))),
+            (Some(signed_out), "failed", Some(("Not signed in.", "Sign In"))),
+            (Some(full), "failed", Some(("The turn failed: Prompt is too long.", "Compact"))),
+        ] {
+            let (mut t, mut d) = (talk("carried"), Taker::default());
+            assert_eq!(after(&mut t, &mut d, says, end), button.map(|(text, name)| (text.to_owned(), name.to_owned())), "{end}");
+        }
+    }
+}

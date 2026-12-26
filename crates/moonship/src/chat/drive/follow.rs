@@ -119,6 +119,8 @@ pub struct Follow {
     /// The turn one Esc was pressed in: never a second; and the last sign of
     /// work in the one that runs.
     stopped: Option<String>,
+    /// When Esc was pressed for that.
+    pressed: Option<Instant>,
     worked: Option<rests::Worked>,
     /// The card of what the Terminal asks, while it asks.
     card: Option<J>,
@@ -206,6 +208,7 @@ impl Follow {
             events: Vec::new(),
             over: false,
             stopped: None,
+            pressed: None,
             worked: None,
             card: None,
             asked: 0,
@@ -1240,8 +1243,9 @@ impl Driver for Follow {
         true
     }
 
-    /// One Esc into the Terminal, as a person stops Claude Code there; never
-    /// a second in the same turn.
+    /// One Esc into the Terminal, as a person stops Claude Code there; a
+    /// second in the same turn only once the first was not heard, as two of
+    /// them close together open its way back.
     fn stop(&mut self, hard: bool) -> Result<(), String> {
         if hard {
             return Err("Claude Code in a Terminal is stopped with Esc only.".into());
@@ -1251,7 +1255,7 @@ impl Driver for Follow {
             return Ok(());
         }
         let turn = self.reader.turn().unwrap_or_default();
-        if self.stopped.as_deref() == Some(turn.as_str()) {
+        if self.stopped.as_deref() == Some(turn.as_str()) && self.pressed.is_some_and(|at| at.elapsed() < crate::chat::talk::STOP_GRACE) {
             return Ok(());
         }
         // From Claude Code's list Esc goes back to it, and stops nothing.
@@ -1262,7 +1266,7 @@ impl Driver for Follow {
             there?;
         }
         self.write(b"\x1b")?;
-        self.stopped = Some(turn);
+        (self.stopped, self.pressed) = (Some(turn), Some(Instant::now()));
         Ok(())
     }
 
