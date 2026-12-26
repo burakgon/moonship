@@ -21,7 +21,7 @@ class WebAddressTest {
             assertFalse(named, site(named).local)
             assertTrue(named, site(named).tls)
         }
-        for (near in listOf("128.0.0.1", "0x80000001", "128.3", "[::2]", "[::ffff:192.0.2.7]", "wiki", "render_box:8080")) {
+        for (near in listOf("128.0.0.1", "0x80000001", "128.3", "[::2]", "[::ffff:192.0.2.7]", "wiki", "nas.local", "render_box:8080")) {
             assertFalse(near, site(near).local)
             assertFalse(near, site(near).tls)
         }

@@ -258,6 +258,8 @@ import WebKit
             "http://localhost:5173/a/?b=c#d": "localhost:5173/a/?b=c#d", "https://example.org/": "example.org",
             "http://example.org/": "http://example.org", "https://localhost:8443/": "https://localhost:8443",
             "http://[::1]:8080/": "[::1]:8080", "https://example.org/?q=/": "example.org/?q=/",
+            "http://192.168.1.1/": "192.168.1.1", "http://nas:5000/": "nas:5000", "http://nas.local/": "nas.local",
+            "https://nas.local/": "https://nas.local",
         ] {
             let url = try #require(URL(string: address))
             #expect(Site.written(url) == written)

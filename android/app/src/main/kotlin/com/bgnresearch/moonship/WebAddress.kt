@@ -96,8 +96,8 @@ internal class WebAddress private constructor(
                     host == "0.0.0.0" || host.startsWith("127.") && host.all { it == '.' || it in '0'..'9' }
                 portText = authority.drop(rawHost.length)
             }
-            // Hardly anything has a certificate that is reached by its number, or by a name of one word: that is a thing in a network of one's own.
-            val scheme = explicit ?: if (local || number || '.' !in host) "http" else "https"
+            // Hardly anything has a certificate that is reached by its number, by a name of one word or by one that ends in ".local": that is a thing in a network of one's own.
+            val scheme = explicit ?: if (local || number || '.' !in host || host.endsWith(".local")) "http" else "https"
             val port = if (portText.isNotEmpty()) {
                 require(portText.startsWith(':') && portText.length in 2..6 && portText.drop(1).all { it in '0'..'9' })
                 portText.drop(1).toInt()

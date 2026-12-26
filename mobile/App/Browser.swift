@@ -19,7 +19,7 @@ struct Site: Equatable {
             normalized = "http://localhost:\(number)"
         } else {
             let candidate = URLComponents(string: "https://" + text)?.host ?? ""
-            normalized = (Self.isLocal(candidate) ? "http://" : "https://") + text
+            normalized = (Self.isPlain(candidate) ? "http://" : "https://") + text
         }
         guard !text.isEmpty, text.utf8.count < 8192,
             !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
@@ -32,6 +32,15 @@ struct Site: Equatable {
         else { throw BridgeFailure.remote(String(localized: "Enter an HTTP or HTTPS address.")) }
         isOwn = Self.isLocal(host)
         url = address
+    }
+
+    /// Hardly anything has a certificate that is reached by its number, by a
+    /// name of one word or by one that ends in ".local": that is a thing in a
+    /// network of one's own.
+    private static func isPlain(_ host: String) -> Bool {
+        let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        var number = in_addr()
+        return isLocal(host) || !name.contains(".") || name.hasSuffix(".local") || inet_aton(name, &number) == 1
     }
 
     static func isLocal(_ host: String) -> Bool {
