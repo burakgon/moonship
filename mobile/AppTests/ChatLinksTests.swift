@@ -137,8 +137,8 @@ func codeThatNamesNoFileOfTheProjectStaysWords(code: String) {
     func turn(_ end: String? = nil) -> [[String: Any]] {
         [
             ["id": "t1", "kind": "turn", "began": 1].merging(end.map { ["end": $0, "ms": 9_000] } ?? [:]) { $1 },
+            ["id": "i2", "kind": "text", "turn": "t1", "text": "I look at it first."],
             ["id": "i1", "kind": "text", "turn": "t1", "text": "I changed src/a.rs:7, as /etc/hosts says."],
-            ["id": "i2", "kind": "text", "turn": "t1", "text": "Nothing else."],
         ]
     }
     talk.begin(with: turn())

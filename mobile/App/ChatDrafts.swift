@@ -510,18 +510,32 @@ private struct WaitingWords: View {
     let open: Bool
     let turn: () -> Void
     @Environment(\.dynamicTypeSize) private var type
-    /// It goes on after what is shown of it.
-    @State private var goesOn = false
+    /// How high its first rows are, and those with one more: higher, it goes on after them.
+    /// A text that is cut at the end of a line does not say of itself that it was cut.
+    @State private var tall: CGFloat = 0
+    @State private var taller: CGFloat = 0
+
+    private var first: Int { type.isAccessibilitySize ? 6 : 3 }
 
     var body: some View {
         HStack(alignment: .lastTextBaseline, spacing: 8) {
-            words.chatFont(size: ChatType.text).foregroundStyle(Ink.secondary)
-                .lineLimit(open ? 24 : type.isAccessibilitySize ? 6 : 3)
-                .fixedSize(horizontal: false, vertical: true)
-                .onPreferenceChange(Text.LayoutKey.self) { [$goesOn] shown in
-                    $goesOn.wrappedValue = shown.contains { $0.layout.isTruncated }
+            rows(open ? 24 : first).foregroundStyle(Ink.secondary)
+                .background {
+                    ZStack {
+                        rows(first).onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            tall = $0
+                        }
+                        rows(first + 1).onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            taller = $0
+                        }
+                    }
+                    .hidden()
                 }
-            if open || goesOn {
+            if open || taller > tall + 1 {
                 Button {
                     withAnimation(.snappy) { turn() }
                 } label: {
@@ -532,6 +546,10 @@ private struct WaitingWords: View {
                 .accessibilityIdentifier("chat-queue-whole")
             }
         }
+    }
+
+    private func rows(_ most: Int) -> some View {
+        words.chatFont(size: ChatType.text).lineLimit(most).fixedSize(horizontal: false, vertical: true)
     }
 }
 

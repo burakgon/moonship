@@ -76,7 +76,7 @@ import UIKit
     @Test func whatATurnChangedIsLookedAtInEach() async throws {
         let there = try await ToldRepositories("beside", row: 1)
         defer { there.stop() }
-        let rows = there.host.repositories(of: there.terminal)
+        let rows = there.host.projects.rows.first { $0.folder == "/home/dev/web" }?.workspace?.repos ?? []
         let talk = try await chat()
         defer { talk.end() }
         let turns = talk.feed.items.filter { $0.kind == "turn" }
@@ -86,10 +86,11 @@ import UIKit
         #expect(shown.parts.map(\.repository) == changed)
         let trees = shown.parts.map(\.version.trees)
         #expect(trees.map { $0?.began.first } == [0x11, 0x22] && trees.map { $0?.ended.first } == [0x44, 0x55])
-        // One that is no more of the project, or whose end was not kept, cannot
-        // be shown: then all changes are opened, as ever.
+        // With one that is no more of the project it cannot be shown whole: then all
+        // changes are opened, as ever.
         #expect(talk.feed.shown(turns[0], in: Array(rows.prefix(1))) == nil)
-        #expect(talk.feed.shown(turns[1], in: rows) == nil)
+        // One whose files Git could not keep has a note under the answer: the others are shown.
+        #expect(talk.feed.shown(turns[1], in: rows)?.parts.map(\.repository) == [changed[0]])
         // A note on its lines tells an agent which turn they are of.
         let version = shown.parts[0].version
         let source = ReviewSource("src/web.rs", staged: false, version: version.id)
