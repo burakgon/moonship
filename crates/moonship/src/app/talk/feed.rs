@@ -511,11 +511,9 @@ pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
             super::paths::link(&mut blocks, item);
             drawing::laid(&blocks, room, Ink::Label, texts)
         }
-        Lay::Thought(room) => {
-            let mut lines = vec![];
-            let height = text::paragraph(&text::plain(item.str("text")), text::THOUGHT, room, 0., 0., &mut lines);
-            Laid { lines, height, widest: room, ..Laid::default() }
-        }
+        // Agents write a thought as they write an answer: it reads as one,
+        // in quieter letters.
+        Lay::Thought(room) => drawing::laid(&markdown::parse(item.str("text"), item.open()), room, Ink::Secondary, texts),
         Lay::Note(room) => {
             let mut lines = vec![];
             let look = text::Look { style: Style::Entry, line: 20., ink: Ink::Label };
@@ -2673,6 +2671,10 @@ mod tests {
         assert_eq!((ended(Steps::Everything), ended(Steps::HideWorked)), (vec!["step Thought ".to_owned(), "Thought".into()], vec!["step Thought ".into(), "Thought".into()]));
         let Body::Step { right, .. } = &built.rows[0].body else { panic!() };
         assert!(right.is_empty(), "{right:?}");
+        // What it thinks is written as an answer is, and reads as one.
+        let written = conversation(&[r#"{"n":1,"set":[{"id":"h3","kind":"thought","at":1,"text":"**Look at `Target`**\n\n- one\n- two","open":true}]}"#]);
+        let built = build(&written, &mut Cache::default(), &asked, 600., 0.);
+        assert_eq!(built.rows.last().map(words).as_deref(), Some("Look at Target\none\ntwo"));
         // Opened, a finished turn shows every thought.
         let c = conversation(&[r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0,"ms":800,"end":"done"},{"id":"h1","kind":"thought","turn":"t","at":2,"text":"Quick.","ms":1200},{"id":"x","kind":"text","turn":"t","at":3,"text":"Done."}]}"#]);
         let mut opened = Opened::default();

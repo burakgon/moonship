@@ -1650,7 +1650,8 @@ impl Talk {
             let from = if k == a.row { Some((a.line, a.char)) } else { None };
             let to = if k == b.row { Some((b.line, b.char)) } else { None };
             let item = self.conv.get(&row.id);
-            let source = item.map(|i| i.str("text")).filter(|_| matches!(row.body, Body::Text { .. } | Body::Bubble { .. }));
+            let written = |i: &&super::model::Item| matches!(row.body, Body::Text { .. } | Body::Bubble { .. }) || matches!(row.body, Body::Thought { .. }) && i.kind == "thought";
+            let source = item.filter(written).map(|i| i.str("text"));
             match (laid_of(row), source) {
                 (Some(laid), Some(source)) => {
                     let start = from.map_or(0, |from| src_from(laid, from, to, source));
