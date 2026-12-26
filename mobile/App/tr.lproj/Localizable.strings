@@ -2412,7 +2412,7 @@
 "Update…" = "Güncelle…";
 "Update All" = "Tümünü Güncelle";
 "Update Now" = "Şimdi Güncelle";
-"Don’t Update" = "Güncelleme";
+"Don’t Update" = "Vazgeç";
 "Open Terminal" = "Terminal’i Aç";
 "Nothing to update" = "Güncellenecek bir şey yok";
 "Its agents can be updated from here once its Moonship is." = "Önce Moonship’i güncelleyin: ajanları da sonra buradan güncellenir.";

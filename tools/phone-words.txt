@@ -3,7 +3,10 @@
 # Files that speak to a program, an agent, a Terminal or the window alone.
 file again.rs
 file agents.rs
-file agents/
+file agents/acp.rs
+file agents/folders.rs
+file agents/paths.rs
+file agents/setup/command.rs
 file app/
 file asleep/line.rs
 file begin.rs
@@ -15,7 +18,6 @@ file bridge/measure.rs
 file bridge/mod.rs
 file bridge/mux.rs
 file bridge/pace.rs
-file bridge/place.rs
 file bridge/preview.rs
 file bridge/profile.rs
 file bridge/worker.rs
@@ -39,9 +41,7 @@ file conversations/opencode.rs
 file cookies/
 file core/pages.rs
 file core/far.rs
-file core/setup.rs
 file core/signing.rs
-file core/updates.rs
 file crash.rs
 file directory.rs
 file forward.rs
@@ -83,14 +83,12 @@ file runtime.rs
 file settings.rs
 file sys.rs
 file sys/
-file update.rs
-file update/
-file updates.rs
-file updates/
+file update/own.rs
+file updates/command.rs
+file updates/everything.rs
+file updates/own.rs
 file usage.rs
 file usage/
-file versions.rs
-file versions/
 file who.rs
 
 # Why a phone's question about the other computers had no answer. The phone asks again by itself and shows none of it.
@@ -104,6 +102,106 @@ moonship bridge through NAME [files | web PORT | reach HOST PORT | servers] --ph
 # ssh says it, or the shell of another computer, and Moonship only reads it.
 Authenticated to
 For Moonship:
+Connection to
+Connection closed
+Connection reset
+Timeout, server
+Timeout, server not responding.
+Broken pipe
+Permission denied
+Not a directory
+No space left
+Disk quota
+
+# npm says it, or a server, as an update fails, and Moonship only reads it.
+npm err!
+npm ERR!
+A complete log of this run
+404 not found
+403 forbidden
+502 bad gateway
+503 service unavailable
+504 gateway
+
+# What an update prints in its Terminal, and what that Terminal is called.
+Install %s
+Update %s
+Update Moonship on %s
+Updating %s%s:
+Updating %s in terminal %s on %s.
+Downloading… %s %
+Another update of Moonship is under way.
+Waiting, minute %s…
+%s is current: %s.
+%s is now %s.
+Update ended
+Press Return to close.
+
+# How an update stands: the phones say it in words of their own.
+Waits for 1 agent at work
+Waits for %s agents at work
+Waits for its turn
+Updating to %s…
+It asks something
+It asks “%s”
+Nothing from it for %s
+%s hours
+It was up to date
+Not installed
+Not updated
+Not finished: %s
+Moonship ended
+%s is still %s.
+1 running agent has it from its next start
+%s running agents have it from their next start
+
+# Why an update did not go through, without its last stop. The phones put that there, and have the row with it.
+The disk is full.
+Make room, then try again
+Homebrew is busy with something else.
+Try again once it is done
+The network could not be reached.
+Check the connection, then try again
+%s belongs to another user.
+Its folder belongs to another user.
+Run the command yourself with sudo
+The new version is not there to download yet.
+The download came damaged.
+The server refused the download for now.
+The server that has it does not answer now.
+Try again later
+It needs a newer Node.js.
+Update Node.js, then try again
+The system stopped it, as it does when memory runs out.
+Try again
+It was stopped before it was done
+The %s was stopped before it was done
+Its updater ended with exit %s and gave no reason
+Moonship could not start it
+It ended without saying how it went
+It asked something.
+It asked “%s”.
+Update it yourself to answer
+Nothing came from it for half an hour
+%s is not signed as Moonship's updates must be, or was changed after it was
+%s tells no version
+%s is not an app to replace
+Moonship update signature is invalid
+Moonship %s is installed, but the Core answered the Handoff oddly
+
+# What Moonship writes into files, and asks a server with.
+Remove it with "moonship skill remove".
+Remove it with "moonship skill remove". -->
+Comment=Terminals and coding agents
+Exec="%s" app
+Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources
+Accept: %s
+
+# So general that a row for it would change an agent's own words, too: it stays in English.
+%s said: %s
+%s failed: %s
+%s is not there.
+%s could not be read.
 
 # An agent is told it, or an agent’s own program says it and Moonship only reads it.
 Moonship does not answer %s
@@ -257,6 +355,22 @@ this agent’s turn ended.
 the project folder changed.
 
 # A command line or a program is answered so: how a command is written, and what a program inside a Terminal may not do.
+That names no agent to update.
+Name the profiles whose agents to update.
+An agent at work is waited for, unless --anyway.
+1 %s agent is at work on %s: add --anyway to update while it runs.
+%s %s agents are at work on %s: add --anyway to update while they run.
+Add --on COMPUTER before them for another computer. --everywhere updates this computer and every connected one.
+%s: that computer said nothing Moonship reads.
+%s  (yours to run)
+Nix updates it
+%s has no answer here.
+It is done by itself, asked first or never: install, check or off.
+It is not there any more.
+%s is already used by another command
+%s belongs to another installation
+Moonship installed but the running Core could not hand off
+Installed Moonship %s at %s
 This Moonship keeps no files.
 %s in Terminal %s is asleep: moonship wake %s.
 use signal open <id> [count] or signal resolve <id> [item].
