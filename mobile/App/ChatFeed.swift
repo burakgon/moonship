@@ -134,6 +134,8 @@ final class ChatFeed {
     var questions = QuestionBook() { didSet { keepQuestions() } }
     /// A question the agent no longer tells, in sight for a moment.
     var lingering: ChatItem?
+    /// The messages that wait and were opened to be read where they stand.
+    var openWaiting = Set<String>()
     /// The card that has stood over the field for a moment (`stand`), and
     /// takes a press: until then one was meant for what stood in its place.
     var stood: String?
@@ -399,6 +401,8 @@ final class ChatFeed {
         if going != nil || session.state?["going"]?.string != nil { changed = .now }
         if let queue = state?.queue, !queue.isEmpty, queue != session.state?.queue { queueMoved = .now }
         state = session.state
+        // One that went, or that is changed in the field, is closed when it is there again.
+        if !openWaiting.isEmpty { openWaiting.formIntersection(queued.map(\.id) + outbox.map(\.key)) }
         stand.heard(items, renewed: session.hello?.epoch != hello?.epoch)
         if session.hello?.epoch != hello?.epoch {
             began = nil

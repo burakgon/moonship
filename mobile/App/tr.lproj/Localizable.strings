@@ -796,6 +796,7 @@
 "%lld waiting" = "%lld bekliyor";
 "Send All Now" = "Hepsini Şimdi Gönder";
 "Show Fewer" = "Daha Azını Göster";
+"Show Less" = "Daha Azını Göster";
 "1 more waits · Show All" = "1 tane daha bekliyor · Tümünü Göster";
 "%lld more wait · Show All" = "%lld tane daha bekliyor · Tümünü Göster";
 "Clear All" = "Tümünü Temizle";

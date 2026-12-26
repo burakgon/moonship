@@ -142,6 +142,7 @@ extension ChatFeed {
             return
         }
         let moves = state?.can.contains("move") == true
+        openWaiting.remove(item.id)
         editing = ChatEditing(
             id: item.id, moves: moves, place: state?.queue.firstIndex(of: item.id) ?? 0, text: item.text,
             files: item["files"]?.array ?? [], before: draft, card: writing.card, leaves: moves,
@@ -316,7 +317,8 @@ struct ChatQueue: View {
             }
             ForEach(feed.outbox) { entry in
                 VStack(alignment: .trailing, spacing: 4) {
-                    outline(Self.words(entry.extras?.quoted(entry.typed) ?? entry.typed, files: entry.count))
+                    outline(
+                        Self.words(entry.extras?.quoted(entry.typed) ?? entry.typed, files: entry.count), id: entry.key)
                     Label(
                         feed.ready ? "Sending…" : "Waits for the connection",
                         systemImage: feed.ready ? "arrow.up.circle" : "wifi.slash"
@@ -359,22 +361,23 @@ struct ChatQueue: View {
         return words.sender(sender) + ": " + text
     }
 
-    /// The same with how many files go along.
+    /// The same with how many files go along, from its first line that has words on.
     private static func words(_ words: String, files: Int) -> Text {
-        let words = words.isEmpty ? String(localized: "A file") : words
+        let words = words.isEmpty ? String(localized: "A file") : words.trimmingCharacters(in: .whitespacesAndNewlines)
         return files > 0 ? Text("\(words)  \(Image(systemName: "paperclip")) \(files)") : Text(verbatim: words)
     }
 
     /// Words that wait, in a dashed outline where the message will stand.
-    private func outline(_ words: Text) -> some View {
-        words.chatFont(size: ChatType.text).foregroundStyle(Ink.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .overlay {
-                RoundedRectangle(cornerRadius: 18)
-                    .strokeBorder(
-                        Color(rgb: theme.foreground).opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-            }
+    private func outline(_ words: Text, id: String) -> some View {
+        WaitingWords(words: words, open: feed.openWaiting.contains(id)) {
+            if feed.openWaiting.remove(id) == nil { feed.openWaiting.insert(id) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .overlay {
+            RoundedRectangle(cornerRadius: 18)
+                .strokeBorder(
+                    Color(rgb: theme.foreground).opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        }
     }
 
     /// What is said and the ways to answer it: side by side, and at the
@@ -436,7 +439,7 @@ struct ChatQueue: View {
         // While the chat has not answered what was asked about it, nothing is asked again.
         let asked = feed.asks(about: item)
         return VStack(alignment: .trailing, spacing: 4) {
-            outline(Self.words(Self.words(item), files: files))
+            outline(Self.words(Self.words(item), files: files), id: item.id)
                 .contentShape(.rect(cornerRadius: 18))
                 .background { QueueMenus.Mark(menus: menus) }
                 .onTapGesture { if feed.meant, !asked { menus.open(item.id) } }
@@ -495,6 +498,39 @@ struct ChatQueue: View {
         if moves {
             if at > 0 { Button("Move Up") { move(item.id, to: at - 1) } }
             if at < count - 1 { Button("Move Down") { move(item.id, to: at + 1) } }
+        }
+    }
+}
+
+/// The words of a message that waits: the first rows of a long one, and an
+/// arrow at their end that opens it where it stands, to about as much as the
+/// screen has.
+private struct WaitingWords: View {
+    let words: Text
+    let open: Bool
+    let turn: () -> Void
+    @Environment(\.dynamicTypeSize) private var type
+    /// It goes on after what is shown of it.
+    @State private var goesOn = false
+
+    var body: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 8) {
+            words.chatFont(size: ChatType.text).foregroundStyle(Ink.secondary)
+                .lineLimit(open ? 24 : type.isAccessibilitySize ? 6 : 3)
+                .fixedSize(horizontal: false, vertical: true)
+                .onPreferenceChange(Text.LayoutKey.self) { [$goesOn] shown in
+                    $goesOn.wrappedValue = shown.contains { $0.layout.isTruncated }
+                }
+            if open || goesOn {
+                Button {
+                    withAnimation(.snappy) { turn() }
+                } label: {
+                    WaySign(name: open ? "chevron.up" : "chevron.down").contentShape(.rect.inset(by: -14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(open ? "Show Less" : "Show All")
+                .accessibilityIdentifier("chat-queue-whole")
+            }
         }
     }
 }

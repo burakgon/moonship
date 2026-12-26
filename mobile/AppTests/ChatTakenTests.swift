@@ -129,6 +129,30 @@ import Testing
         #expect(talk.feed.draft == "What is wrong here?")
     }
 
+    /// The first rows of a long one stand, and an arrow opens it; one that was taken up to be
+    /// changed, or went, is closed when it is there again.
+    @Test func aLongMessageThatWaitsIsOpenedWhereItStands() async throws {
+        let talk = try await open()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.wait("Then rest")
+        try await talk.until { talk.shows("chat-queue-card-0") }
+        #expect(!talk.shows("chat-queue-whole"))
+        let long = try await talk.wait((1...9).map { "\($0). Read the changelog" }.joined(separator: "\n"))
+        try await talk.until { talk.label("chat-queue-whole") == String(localized: "Show All") }
+        try await talk.press("chat-queue-whole")
+        try await talk.until { talk.label("chat-queue-whole") == String(localized: "Show Less") }
+        #expect(talk.feed.openWaiting == [long.id] && talk.waiting.count == 2 && talk.asked("drop").isEmpty)
+        talk.feed.change(long)
+        #expect(talk.feed.openWaiting.isEmpty)
+        talk.feed.putBack()
+        try await talk.until { talk.waiting.count == 2 && talk.feed.outbox.isEmpty }
+        let first = try #require(talk.feed.queued.first)
+        talk.feed.openWaiting = [first.id]
+        talk.next()
+        try await talk.until { talk.feed.openWaiting.isEmpty }
+    }
+
     @Test func aMessageIsCalledByItsFirstWords() {
         func name(_ text: String, _ files: [String] = []) -> String? {
             let files = files.map { ["name": $0] }

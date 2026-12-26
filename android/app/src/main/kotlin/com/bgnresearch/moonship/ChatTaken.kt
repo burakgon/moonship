@@ -27,7 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** What is done with the messages that wait and with those that were not sent: each once, however quickly a finger comes twice. One that was just taken out or
- * dismissed can be brought back for a minute, or until the next message goes (0.48). */
+ * dismissed can be brought back for a minute, or until the next message goes (0.48). Of a long one that waits, whether it was opened to be read where it stands. */
 @Stable
 internal class ChatTaken(private val line: ChatLine, private val writing: ChatWriting, private val scope: CoroutineScope, private val clock: () -> Long) {
     /** One that went; what one [press] took goes back by one Undo. */
@@ -44,6 +44,10 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
     private val asked = mutableStateMapOf<String, Boolean>()
     fun asks(message: ChatItem) = message.id in asked
 
+    private val open = mutableStateMapOf<String, Boolean>()
+    fun opened(id: String) = id in open
+    fun open(id: String, opens: Boolean) { if (opens) open[id] = true else open.remove(id) }
+
     private var queue = emptyList<String>()
     private var moved = Long.MIN_VALUE / 2
     private var pressed = Long.MIN_VALUE / 2
@@ -57,6 +61,8 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
         val now = line.state?.queue.orEmpty()
         if (queue.isNotEmpty() && now != queue) moved = clock()
         queue = now
+        // One that went is closed when it is there again.
+        if (open.isNotEmpty()) open.keys.retainAll(now.toSet())
     }
 
     /** The next message goes, or the conversation is another one: nothing is brought back any more. */

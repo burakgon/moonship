@@ -136,6 +136,17 @@ class ChatTakenTest {
         assertEquals("What is wrong here?", phone.words)
     }
 
+    /** One that went is closed when it is there again. */
+    @Test fun aLongMessageThatWaitsStaysOpenWhileItDoes() = test {
+        val phone = phone()
+        val (first, second) = listOf("Run the bench", "Then tag it").map { program.waiting(it) }
+        for (id in listOf(first, second)) phone.taken.open(id, true)
+        program.goes(first)
+        assertEquals(listOf(false, true), listOf(first, second).map(phone.taken::opened))
+        phone.taken.open(second, false)
+        assertEquals(false, phone.taken.opened(second))
+    }
+
     @Test fun aMessageIsCalledByItsFirstWords() {
         fun called(text: String, vararg files: String) = played(folder.root) {
             val phone = phone()

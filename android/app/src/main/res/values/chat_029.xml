@@ -47,6 +47,8 @@
     <string name="dismissed_one">Dismissed: “%1$s”</string>
     <string name="dismissed_quote">Dismissed: a quote</string>
     <string name="queue_fewer">Show Fewer</string>
+    <!-- For TalkBack: the arrow of a long message that waits, once it is open. -->
+    <string name="queue_less">Show Less</string>
     <string name="queue_send_all">Send All Now</string>
     <string name="queue_clear_all">Clear All</string>
     <string name="queue_resume">Resume</string>

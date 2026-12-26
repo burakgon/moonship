@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -189,10 +192,12 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry
     val steps = if (!each) emptyList() else listOfNotNull(up.takeIf { row.place > 0 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place - 1); true } },
         down.takeIf { row.place < count - 1 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place + 1); true } })
     WaitBubble(if (who == null) message.text else "$who: ${message.text}", names, "waiting-${message.id}", more = "waiting-more-${message.id}", lifted = lifted, steps = steps,
-        meant = { room.taken.meant() }, quiet = asked, hold = { close -> carry?.lift(row, close) }, menu = {
+        meant = { room.taken.meant() }, quiet = asked, hold = { close -> carry?.lift(row, close) }, whole = room.taken.opened(message.id),
+        turn = { room.taken.open(message.id, it) }, menu = {
         val other = room.editing != null
         group {
             if (!lost) item(t(R.string.queue_edit), G.Pencil, "waiting-change-${message.id}", note = if (other) t(R.string.wait_change_first) else null, enabled = !other && !asked) {
+                room.taken.open(message.id, false)
                 room.writing.change(message)
             }
             if (message.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "waiting-copy") { context.copy(message.text) }
@@ -231,7 +236,9 @@ private fun UnsentMessage(room: ChatRoom, row: WaitRow.Unsent, carry: QueueCarry
         slow = true
     }
     val names = outgoing.files.map { it.name } + outgoing.kept.map { it.optString("name") }
-    WaitBubble(outgoing.text, names, "outgoing-${outgoing.key}", more = "unsent-more", lifted = lifted, hold = { close -> carry?.lift(row, close) }, menu = if (why == null) null else ({
+    var whole by remember { mutableStateOf(false) }
+    WaitBubble(outgoing.text, names, "outgoing-${outgoing.key}", more = "unsent-more", lifted = lifted, hold = { close -> carry?.lift(row, close) }, whole = whole, turn = { whole = it },
+        menu = if (why == null) null else ({
         group {
             item(t(R.string.queue_edit), G.Pencil, "unsent-edit") { writing.recall(outgoing) }
             if (outgoing.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "unsent-copy") { context.copy(outgoing.text) }
@@ -265,12 +272,13 @@ internal fun Unsent(host: Computer, notices: Notices) {
 
 /** Words that have not been said yet, in the place of a message at the right: its outline dashed. Under them what they wait for, with what can
  * be done at once, and the rest in the [menu] at "…". Held, the words are taken up ([hold]) with their menu; TalkBack has [steps] for that. [lifted], they are as wide as they
- * need, and stand off from nothing. A touch that is not [meant] for them does nothing; [quiet], something is asked about them already. */
+ * need, and stand off from nothing. A touch that is not [meant] for them does nothing; [quiet], something is asked about them already. Of a long one the first rows stand, and an
+ * arrow at their end opens it where it stands ([turn]), to about as much as the screen has ([whole]). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Color = ink.text, more: String = "", lifted: Boolean = false,
     steps: List<CustomAccessibilityAction> = emptyList(), meant: () -> Boolean = { true }, quiet: Boolean = false, hold: ((close: () -> Unit) -> Unit)? = null,
-    menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
+    whole: Boolean = false, turn: (whole: Boolean) -> Unit = {}, menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     // The same menu, beside the words themselves: who holds them sees what is held.
     var shown by remember { mutableStateOf(false) }
@@ -288,7 +296,18 @@ private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Co
                     Text(name, color = ink.muted, style = Type.second, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
                 if (files.size > FILES) Text("+${files.size - FILES}", color = ink.muted, style = Type.second)
-                if (words.isNotBlank()) Text(words, color = tint, style = Type.body, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                if (words.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                    var goesOn by remember { mutableStateOf(false) }
+                    Text(words.trim(), Modifier.weight(1f, fill = false), color = tint, style = Type.body, maxLines = if (whole) 24 else if (largeText) 6 else 3,
+                        overflow = TextOverflow.Ellipsis, onTextLayout = { goesOn = it.hasVisualOverflow })
+                    if (whole || goesOn) {
+                        val turns = t(if (whole) R.string.queue_less else R.string.home_show_all)
+                        AtFirstLine(Type.body, Modifier.clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 20.dp), role = Role.Button) { turn(!whole) }
+                            .semantics { contentDescription = turns }.testTag("$tag-whole"), width = 20.dp) {
+                            Glyph(if (whole) G.ChevronUp else G.ChevronDown, tint = ink.quiet, size = 16.dp.grown())
+                        }
+                    }
+                }
             }
             if (menu != null) MenuPopup(shown, { shown = false }, rows = menu)
         }

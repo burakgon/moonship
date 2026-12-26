@@ -44,6 +44,7 @@
     <string name="dismissed_one">Kaldırıldı: “%1$s”</string>
     <string name="dismissed_quote">Kaldırıldı: bir alıntı</string>
     <string name="queue_fewer">Daha Azını Göster</string>
+    <string name="queue_less">Daha Azını Göster</string>
     <string name="queue_send_all">Hepsini Şimdi Gönder</string>
     <string name="queue_clear_all">Tümünü Temizle</string>
     <string name="queue_resume">Sürdür</string>
