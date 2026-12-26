@@ -1,5 +1,31 @@
 # Moonship release notes
 
+## 0.47.0 · 2026-12-26
+
+Moonship and your agents keep themselves up to date on every computer, both phones sign in to Tailscale with one press, and lists that were of one computer are now of all of them.
+
+- Updates come by themselves. Each computer looks a few times a day and brings its agents up to date first, each once nothing it could disturb is at work, and then Moonship itself. Your terminals go on. A window takes a new Moonship on once it has not been used for ten minutes.
+- One page for all of it: Settings › Updates has a group for every connected computer, with its Moonship, its agents, what Moonship gives to them and one switch, Update by itself. Update All brings everything up to date on all of them at once. Turn the switch off, and that computer only tells you. Whoever had turned updates off before keeps it so.
+- What Moonship gives to your agents, such as its skill and its tools, stays current on every computer you said yes for.
+- MCP servers have one table for all connected computers: a row for each server, a cell for each computer. One press puts a server on another computer, another takes it away, and Put on All does the rest. Nothing goes anywhere by itself. Where a key would go along, Moonship names it and asks first.
+- The page of pull requests, its count in the Sidebar, the bell, archived workspaces and the development servers in Search are of every connected computer now, whichever is in front. A pull request of a repository that several computers have is listed once.
+
+### On your phone (iPhone 157, Android 56)
+
+- Bring Moonship and the agents of every connected computer up to date from More › Updates: what is behind on each, how every update goes, and one press for all. There each computer also has the switch for updating by itself.
+- Sign in to Tailscale in the app with one press, and reach the computers of your Tailscale network from anywhere. Neither Tailscale’s app nor a VPN is needed.
+- More › MCP Servers shows which server is on which computer, and puts one on another computer or takes it away there.
+
+### In a shell
+
+- moonship updates shows what is behind, moonship updates all brings it up to date, and moonship updates by-itself turns that on or off; with --everywhere on every connected computer.
+- moonship mcp list --everywhere tells which server is where, and moonship mcp copy NAME --to COMPUTER puts one there. What may be a key stays unless you say --with-keys.
+
+### Also
+
+- A page of the computer opened on the phone came eight seconds late where its server does not say how long an answer is, as PHP’s own does. It comes at once.
+- A Moonship that is one program alone on a server can be updated from another computer or a phone.
+
 ## 0.46.0 · 2026-12-26
 
 - Press a link on your phone and choose where it opens. On this phone, it opens as any link there does: in its app or in your own browser, where you are signed in. Via your computer, it opens on the phone in your hand too, but comes over the computer’s network, so that pages only the computer reaches open as well: a site behind its VPN, a server at the office, a router. Until now one answer showed the page where you were signed in nowhere, and the other opened it on the computer’s screen, where nobody sat.
