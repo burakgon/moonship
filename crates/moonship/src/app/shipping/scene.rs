@@ -19,8 +19,6 @@ use crate::app::{
 use crate::review::UNLISTED;
 use crate::update::Version;
 use std::borrow::Cow;
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fmt::Write as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,24 +155,8 @@ impl Scene {
     }
 }
 
-thread_local! {
-    static WIDTHS: RefCell<HashMap<(Style, Box<str>), f64>> = RefCell::default();
-}
-
-/// A text is measured once: the same rows are laid out with every move of
-/// the pointer.
 fn wide(style: Style, text: &str) -> f64 {
-    WIDTHS.with_borrow_mut(|known| {
-        if let Some(width) = known.get(&(style, text.into())) {
-            return *width;
-        }
-        if known.len() > 8192 {
-            known.clear();
-        }
-        let width = style.wide(text);
-        known.insert((style, text.into()), width);
-        width
-    })
+    style.wide(text)
 }
 
 /// A name cut where it says least: in the middle.
@@ -182,31 +164,32 @@ fn cut(style: Style, text: &str, room: f64) -> Cow<'_, str> {
     if wide(style, text) <= room {
         return Cow::Borrowed(text);
     }
-    let parts: Vec<&str> = vt::graphemes(text).collect();
-    let keep = |count: usize| {
-        let head = count.div_ceil(2);
-        format!("{}…{}", parts[..head].concat(), parts[parts.len() - (count - head)..].concat())
-    };
-    let (mut low, mut high) = (0, parts.len().saturating_sub(1));
-    while low < high {
-        let count = (low + high).div_ceil(2);
-        if style.wide(&keep(count)) <= room { low = count } else { high = count - 1 }
-    }
-    Cow::Owned(keep(low))
+    Cow::Owned(style.cut("changes, middle", text, room, || {
+        let parts: Vec<&str> = vt::graphemes(text).collect();
+        let keep = |count: usize| {
+            let head = count.div_ceil(2);
+            format!("{}…{}", parts[..head].concat(), parts[parts.len() - (count - head)..].concat())
+        };
+        let (mut low, mut high) = (0, parts.len().saturating_sub(1));
+        while low < high {
+            let count = (low + high).div_ceil(2);
+            if style.wide(&keep(count)) <= room { low = count } else { high = count - 1 }
+        }
+        keep(low)
+    }))
 }
 
 /// A sentence says most at its start: cut at its end.
 fn ended(style: Style, text: &str, room: f64) -> String {
-    if wide(style, text) <= room {
-        return text.to_owned();
-    }
-    let parts: Vec<&str> = vt::graphemes(text).collect();
-    let (mut low, mut high) = (0, parts.len());
-    while low < high {
-        let count = (low + high).div_ceil(2);
-        if style.wide(&format!("{}…", parts[..count].concat().trim_end())) <= room { low = count } else { high = count - 1 }
-    }
-    format!("{}…", parts[..low].concat().trim_end())
+    style.cut("changes, end", text, room, || {
+        let parts: Vec<&str> = vt::graphemes(text).collect();
+        let (mut low, mut high) = (0, parts.len());
+        while low < high {
+            let count = (low + high).div_ceil(2);
+            if style.wide(&format!("{}…", parts[..count].concat().trim_end())) <= room { low = count } else { high = count - 1 }
+        }
+        format!("{}…", parts[..low].concat().trim_end())
+    })
 }
 
 /// A folder says most at its end.

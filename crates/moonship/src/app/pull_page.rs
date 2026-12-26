@@ -2720,14 +2720,12 @@ fn kind_of(look: Look) -> super::look::Kind {
 /// Words cut at their end where they do not fit `room` points, with an
 /// ellipsis.
 fn cut_end(style: Style, text: &str, room: f64) -> String {
-    if style.wide(text) <= room {
-        return text.to_owned();
-    }
-    let mut kept: String = text.to_owned();
-    while !kept.is_empty() && style.wide(&format!("{}…", kept.trim_end())) > room {
-        kept.pop();
-    }
-    format!("{}…", kept.trim_end())
+    style.cut("pull request, end", text, room, || {
+        let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        let kept = |end: usize| format!("{}…", text[..end].trim_end());
+        let fit = ends.partition_point(|&end| style.wide(&kept(end)) <= room);
+        kept(ends.get(fit.saturating_sub(1)).copied().unwrap_or_default())
+    })
 }
 
 fn state_ink(state: &str, theme: &Theme) -> Rgb {

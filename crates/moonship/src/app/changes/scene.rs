@@ -198,13 +198,12 @@ pub(super) fn flat(text: &str) -> String {
 
 /// A name cut where it says least, in the middle.
 pub(super) fn cut(style: Style, text: &str, room: f64) -> String {
-    if style.wide(text) <= room {
-        return text.into();
-    }
-    let parts: Vec<&str> = vt::graphemes(text).collect();
-    let keep = |count: usize| format!("{}…{}", parts[..count.div_ceil(2)].concat(), parts[parts.len() - count / 2..].concat());
-    let most = (0..parts.len()).collect::<Vec<_>>().partition_point(|&count| style.wide(&keep(count)) <= room);
-    if most == 0 { String::new() } else { keep(most - 1) }
+    style.cut("review, middle", text, room, || {
+        let parts: Vec<&str> = vt::graphemes(text).collect();
+        let keep = |count: usize| format!("{}…{}", parts[..count.div_ceil(2)].concat(), parts[parts.len() - count / 2..].concat());
+        let most = (0..parts.len()).collect::<Vec<_>>().partition_point(|&count| style.wide(&keep(count)) <= room);
+        if most == 0 { String::new() } else { keep(most - 1) }
+    })
 }
 
 /// How many lines no change touched stand before the change whose head is

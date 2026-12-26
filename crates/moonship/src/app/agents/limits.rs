@@ -116,22 +116,21 @@ pub fn pace(window: &Window, now: u64) -> Option<f32> {
 /// `text` as it fits in `room` points: whole, or shortened in its middle
 /// so that both its ends are read, "Claude and … week" (0.31).
 pub fn middle(text: &str, style: Style, room: f64) -> String {
-    if style.wide(text) <= room {
-        return text.to_owned();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    // As much of both ends as fits, the end a little less than the start.
-    for keep in (2..chars.len()).rev() {
-        let tail = keep * 2 / 5;
-        let head = keep - tail;
-        let head: String = chars[..head].iter().collect::<String>().trim_end().to_owned();
-        let tail: String = chars[chars.len() - tail..].iter().collect::<String>().trim_start().to_owned();
-        let said = format!("{head} … {tail}");
-        if style.wide(&said) <= room {
-            return said;
+    style.cut("limits, middle", text, room, || {
+        let chars: Vec<char> = text.chars().collect();
+        // As much of both ends as fits, the end a little less than the start.
+        for keep in (2..chars.len()).rev() {
+            let tail = keep * 2 / 5;
+            let head = keep - tail;
+            let head: String = chars[..head].iter().collect::<String>().trim_end().to_owned();
+            let tail: String = chars[chars.len() - tail..].iter().collect::<String>().trim_start().to_owned();
+            let said = format!("{head} … {tail}");
+            if style.wide(&said) <= room {
+                return said;
+            }
         }
-    }
-    chars.first().map(|first| format!("{first}…")).unwrap_or_default()
+        chars.first().map(|first| format!("{first}…")).unwrap_or_default()
+    })
 }
 
 /// The columns of a card whose rows name `names`: the name's column as

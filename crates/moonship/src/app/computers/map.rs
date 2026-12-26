@@ -272,16 +272,15 @@ pub(super) fn sign(kind: Of) -> Icon {
 /// `name` in `room` points: cut in its middle where it is longer, as two
 /// that begin alike are told apart by how they end.
 fn middle(name: &str, style: Style, room: f64) -> String {
-    if style.wide(name) <= room {
-        return name.to_owned();
-    }
-    let chars: Vec<char> = name.chars().collect();
-    let cut = |keep: usize| {
-        let back = keep * 2 / 5;
-        let (front, end): (String, String) = (chars[..keep - back].iter().collect(), chars[chars.len() - back..].iter().collect());
-        format!("{}…{}", front.trim_end(), end.trim_start())
-    };
-    (2..chars.len()).rev().map(cut).find(|cut| style.wide(cut) <= room).unwrap_or_else(|| "…".to_owned())
+    style.cut("map, middle", name, room, || {
+        let chars: Vec<char> = name.chars().collect();
+        let cut = |keep: usize| {
+            let back = keep * 2 / 5;
+            let (front, end): (String, String) = (chars[..keep - back].iter().collect(), chars[chars.len() - back..].iter().collect());
+            format!("{}…{}", front.trim_end(), end.trim_start())
+        };
+        (2..chars.len()).rev().map(cut).find(|cut| style.wide(cut) <= room).unwrap_or_else(|| "…".to_owned())
+    })
 }
 
 /// `name` in `room` points in two lines, where one has no room for it: parted

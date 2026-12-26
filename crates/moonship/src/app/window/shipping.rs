@@ -355,16 +355,18 @@ impl Viewer {
         self.shipping.go_on_writing(view);
         self.write_for_all(view);
         let of = self.shipping.chosen().unwrap_or_default().to_owned();
-        let under = self.changes_area().and_then(|area| self.shipping.under_button(&self.seeing(area), &self.theme));
+        // Where a menu goes takes laying out the whole panel: only for one
+        // that is due, as this is asked each time the window wakes.
+        let under = |viewer: &Viewer| viewer.changes_area().and_then(|area| viewer.shipping.under_button(&viewer.seeing(area), &viewer.theme));
         if let Some(list) = self.shipping.take_stashes()
-            && let Some(under) = under
+            && let Some(under) = under(self)
         {
             self.stash_menu(view, &of, list, under);
         }
         // The branches of a commit's Cherry-Pick onto… are read first: their
         // menu follows at the commit.
         if let Some((hash, subject, branches)) = self.shipping.take_onto()
-            && let Some(under) = self.changes_area().and_then(|area| self.shipping.commit_button(&self.seeing(area), &self.theme, &hash)).or(under)
+            && let Some(under) = self.changes_area().and_then(|area| self.shipping.commit_button(&self.seeing(area), &self.theme, &hash)).or_else(|| under(self))
         {
             let mut menu = menu::Menu::new();
             menu.caption("Cherry-Pick onto");

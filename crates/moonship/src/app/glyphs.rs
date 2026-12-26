@@ -162,9 +162,61 @@ pub struct Size(u8);
 #[must_use]
 pub struct Held(Size);
 
+/// How a text was cut, in which style, at which size and for how much room.
+type Cut = (&'static str, Style, Size, u64);
+
 thread_local! {
     static SIZE: std::cell::Cell<Size> = const { std::cell::Cell::new(Size::USUAL) };
     static FACES: std::cell::RefCell<HashMap<(Style, Size), Option<Font>>> = std::cell::RefCell::default();
+    static WIDTHS: std::cell::RefCell<Known<(Style, Size), f64>> = std::cell::RefCell::default();
+    static CUTS: std::cell::RefCell<Known<Cut, Box<str>>> = std::cell::RefCell::default();
+    static MEASURED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many texts the system measured for the window so far.
+pub(super) fn measured() -> u64 {
+    MEASURED.get()
+}
+
+/// What was worked out of texts, kept for as long as it is asked for: a
+/// window lays out the same words with every frame, some 24 a second while
+/// an agent works, and the system takes ten microseconds and more to measure
+/// one. What was not asked for since as much came after it goes.
+#[derive(Debug)]
+struct Known<K, V> {
+    lately: HashMap<K, HashMap<Box<str>, V>>,
+    before: HashMap<K, HashMap<Box<str>, V>>,
+    /// The bytes of the texts in `lately`, and something for each.
+    held: usize,
+}
+
+impl<K, V> Default for Known<K, V> {
+    fn default() -> Known<K, V> {
+        Known { lately: HashMap::new(), before: HashMap::new(), held: 0 }
+    }
+}
+
+impl<K: Eq + std::hash::Hash, V: Clone> Known<K, V> {
+    /// How much either half holds at most, but for one text longer than that.
+    const MOST: usize = 2 << 20;
+
+    fn get(&mut self, of: K, text: &str) -> Option<V> {
+        if let Some(value) = self.lately.get(&of).and_then(|texts| texts.get(text)) {
+            return Some(value.clone());
+        }
+        let value = self.before.get_mut(&of)?.remove(text)?;
+        self.put(of, text, value.clone());
+        Some(value)
+    }
+
+    fn put(&mut self, of: K, text: &str, value: V) {
+        let more = text.len() + 64;
+        if self.held + more > Self::MOST {
+            (self.before, self.held) = (std::mem::take(&mut self.lately), 0);
+        }
+        self.held += more;
+        self.lately.entry(of).or_default().insert(text.into(), value);
+    }
 }
 
 impl Size {
@@ -224,8 +276,32 @@ impl Style {
         if text.is_empty() {
             return 0.;
         }
-        self.face(|face| face.and_then(|face| face.line(text)).map(|line| line.bounds().0 / Size::now().by()))
-            .unwrap_or_else(|| text.chars().count() as f64 * self.font().0 * 0.56)
+        let of = (self, Size::now());
+        if let Some(width) = WIDTHS.with_borrow_mut(|known| known.get(of, text)) {
+            return width;
+        }
+        MEASURED.set(MEASURED.get() + 1);
+        let width = self
+            .face(|face| face.and_then(|face| face.line(text)).map(|line| line.bounds().0 / Size::now().by()))
+            .unwrap_or_else(|| text.chars().count() as f64 * self.font().0 * 0.56);
+        WIDTHS.with_borrow_mut(|known| known.put(of, text, width));
+        width
+    }
+
+    /// `text` as `cut` cuts it for `room` points where it is longer: which
+    /// takes measuring it again and again, and is done once. `how` tells one
+    /// way to cut from another.
+    pub(super) fn cut(self, how: &'static str, text: &str, room: f64, cut: impl FnOnce() -> String) -> String {
+        if self.wide(text) <= room {
+            return text.to_owned();
+        }
+        let of = (how, self, Size::now(), room.to_bits());
+        if let Some(known) = CUTS.with_borrow_mut(|known| known.get(of, text)) {
+            return known.into();
+        }
+        let cut = cut();
+        CUTS.with_borrow_mut(|known| known.put(of, text, cut.as_str().into()));
+        cut
     }
 
     /// How wide a line of text is drawn in `room` points, for what stands
