@@ -77,6 +77,14 @@ impl Talk {
         self.place.pressed = Some((row.id.clone(), row.part, row.y + self.place.begins));
     }
 
+    /// The same as what was opened before comes only now, where it is in view.
+    pub(super) fn hold_opening(&mut self, act: &Act) {
+        let row = self.built.as_ref().and_then(|(_, built)| built.rows.iter().find(|row| row.act.as_ref() == Some(act)));
+        if row.is_some_and(|row| (0. ..self.place.room).contains(&(row.y + self.place.begins))) {
+            self.hold_pressed(act);
+        }
+    }
+
     /// An answer in view as a newer one comes stays whole: only the newest is
     /// never folded for being long.
     pub(super) fn keep_whole(&mut self) {

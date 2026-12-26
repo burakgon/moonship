@@ -2067,7 +2067,7 @@ mod tests {
         let told = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"end":"done","ms":72000}},{compacted},{{"id":"b","kind":"text","at":9,"turn":"t","text":"Done."}}]}}"#);
         let mut c = conversation(&[r#"{"hello":1,"epoch":"f","part":{"from":1,"more":false,"left":{"t":243}}}"#, &told, r#"{"n":1,"ready":true}"#]);
         let mut opened = Opened::default();
-        let mut seen = |c: &Conversation, opened: &Opened| kinds(&build(c, &mut Cache::default(), opened, 600., 0.));
+        let seen = |c: &Conversation, opened: &Opened| kinds(&build(c, &mut Cache::default(), opened, 600., 0.));
         assert_eq!(seen(&c, &opened), ["fold Worked for 1 m 12 s · 243 steps", "text", "foot"]);
         opened.toggle(&Act::Turn("t".into()));
         assert_eq!(seen(&c, &opened), ["fold Worked for 1 m 12 s · 243 steps open", "text", "foot"]);

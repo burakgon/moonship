@@ -97,6 +97,15 @@ fn long_turns_are_read_back_folded_and_one_that_is_opened_has_all_its_steps() {
     see(&mut app, "\ntalk-step s1-1 ");
     app.click("talk-fold-open t1");
     see(&mut app, "\ntalk-text d1 ");
+    // The last one, too, at the end of the conversation: its line stays under
+    // the pointer though its steps come after the press.
+    app.ask("wheel 900 400 -90000");
+    see(&mut app, "\ntalk-fold t9 ");
+    let place = |app: &mut App, name: &str| app.scene().lines().find_map(|line| line.strip_prefix(name)?.split(' ').nth(1)?.parse::<i32>().ok());
+    let before = place(&mut app, "talk-fold t9 ");
+    app.click("talk-fold t9");
+    see(&mut app, "\ntalk-step s9-1 ");
+    assert_eq!(place(&mut app, "talk-fold-open t9 "), before, "{}", app.scene());
     // What is looked for is found in a turn nobody opened.
     app.ask("command 8");
     see(&mut app, "find bar ");

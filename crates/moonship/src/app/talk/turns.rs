@@ -73,6 +73,9 @@ impl Talk {
             return true;
         }
         self.missing.wanted.remove(&turn);
+        if self.opened.turns.contains(&turn) {
+            self.hold_opening(&super::feed::Act::Turn(turn.clone()));
+        }
         if self.opened.coming.take().is_some() {
             self.opened.rev += 1;
         }
