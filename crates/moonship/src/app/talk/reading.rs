@@ -153,8 +153,10 @@ pub struct Reading {
     /// Where the line over the field was put last (parity, 0.30).
     pub line_row: Option<Rect>,
     pub hover: Option<Spot>,
-    /// New words came while the view was away from the end.
+    /// New words came while the view was away from the end; and where the
+    /// newest were as it left there, and how long.
     pub unseen: bool,
+    seen: (f64, usize),
     pub marks: Vec<Said>,
     pub works: Vec<Work>,
     /// The plan of the turn that runs, and whether its list is open.
@@ -185,7 +187,12 @@ impl Reading {
         if self.plan.is_none() {
             self.planned = false;
         }
-        self.unseen = !follow && !renewed;
+        let words = newest_words(conv);
+        // Taken back, what comes next is new again.
+        if follow || renewed || words.0 < self.seen.0 {
+            self.seen = words;
+        }
+        self.unseen = !follow && !renewed && (self.unseen || words > self.seen);
     }
 
     /// Whether a card of its own is open: the one about the conversation,
@@ -204,6 +211,22 @@ impl Reading {
         self.listed = false;
         self.about = if self.about == Some(anchor) { None } else { Some(anchor) };
     }
+}
+
+/// Whether an item is words in the feed: said by the agent, to it, or a note.
+/// No step is, and no message that still waits.
+pub(super) fn says(item: &Item) -> bool {
+    let words = match item.kind.as_str() {
+        "text" | "note" => !item.str("text").trim().is_empty(),
+        "user" => item.str("state") != "waiting",
+        _ => false,
+    };
+    words && item.inside.is_none()
+}
+
+/// Where the newest words in the feed stand, and how long they are.
+fn newest_words(conv: &Conversation) -> (f64, usize) {
+    conv.items.iter().rfind(|item| says(item)).map_or((0., 0), |item| (item.at, item.str("text").len()))
 }
 
 /// The person's messages in the feed, where their rows are.
@@ -1274,6 +1297,26 @@ mod tests {
         let is = |path: &str, add: f64, del: f64| (path.to_owned(), add, del);
         assert_eq!(changed(3), [is("c.md", 1., 0.), is("src/a.rs", 3., 1.)]);
         assert_eq!(changed(9), [is("src/a.rs, c.md", 9., 1.), is("src/a.rs", 1., 0.)]);
+    }
+
+    /// A step that begins or ends is no news to who reads further up, nor an
+    /// older page that comes over it: words are, new ones and those that go on.
+    #[test]
+    fn jump_to_latest_lights_for_new_words_alone() {
+        let (mut conv, mut reading) = (Conversation::default(), Reading::default());
+        let mut lit = |line: &str, follow: bool| {
+            conv.apply(&J::parse(line).unwrap());
+            reading.heard(&conv, follow, false);
+            reading.unseen
+        };
+        assert!(!lit(r#"{"n":1,"set":[{"id":"u","kind":"user","at":5,"text":"Go","state":"sent"},{"id":"x","kind":"text","at":6,"text":"I look.","open":true}]}"#, true));
+        assert!(!lit(r#"{"n":2,"set":[{"id":"s","kind":"step","at":7,"verb":"read","title":"Reading","what":"a.rs","state":"doing"}]}"#, false));
+        assert!(!lit(r#"{"n":3,"set":[{"id":"u2","kind":"user","at":8,"text":"And this","state":"waiting"},{"id":"x0","kind":"text","at":1,"text":"Longer than what is newest."}]}"#, false));
+        assert!(lit(r#"{"n":4,"grow":{"id":"x","from":7,"text":" It is"}}"#, false));
+        // It stays lit until the end is seen again.
+        assert!(lit(r#"{"n":5,"set":[{"id":"s","kind":"step","at":7,"verb":"read","title":"Read","what":"a.rs","state":"done"}]}"#, false));
+        assert!(!lit(r#"{"n":6,"state":{}}"#, true) && !lit(r#"{"n":7,"state":{}}"#, false));
+        assert!(lit(r#"{"n":8,"set":[{"id":"y","kind":"text","at":9,"text":"So."}]}"#, false));
     }
 
     #[test]

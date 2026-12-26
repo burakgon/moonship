@@ -550,6 +550,8 @@ pub struct Opened {
     pub noted: HashMap<String, Noted>,
     /// The turn opened last whose steps are still on their way.
     pub coming: Option<String>,
+    /// Answers in view as a newer one came: they stay whole.
+    pub kept: HashSet<String>,
     pub shows: Steps,
     pub rev: u64,
 }
@@ -737,6 +739,8 @@ pub fn took(ms: f64) -> String {
 pub struct Built {
     pub rows: Vec<Row>,
     pub height: f64,
+    /// The agent's newest words in them.
+    pub newest: Option<String>,
 }
 
 struct Builder<'a> {
@@ -776,6 +780,11 @@ enum Kind {
     Divider,
 }
 
+/// The agent's newest words, by their item: never folded for being long.
+pub fn newest(c: &Conversation) -> Option<&str> {
+    c.items.iter().rev().find(|i| i.kind == "text" && i.inside.is_none()).map(|i| i.id.as_str())
+}
+
 pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, now: f64) -> Built {
     let mut children: HashMap<&str, Vec<&Item>> = HashMap::new();
     for item in &c.items {
@@ -801,7 +810,7 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     let known: HashSet<&str> = turns.keys().copied().collect();
     let signature = super::line::signed();
     let asked = asked_step(c);
-    let newest = c.items.iter().rev().find(|i| i.kind == "text" && i.inside.is_none()).map(|i| i.id.as_str());
+    let newest = newest(c);
     let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked, newest };
     for item in &c.items {
         if item.inside.is_some() || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
@@ -826,7 +835,7 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     let used = std::mem::take(&mut b.used);
     let (rows, height) = (b.rows, b.y);
     cache.keep(&used);
-    Built { rows, height }
+    Built { rows, height, newest: newest.map(str::to_owned) }
 }
 
 impl<'a> Builder<'a> {
@@ -1363,7 +1372,7 @@ impl<'a> Builder<'a> {
                 let room = width - indent;
                 let laid = self.laid(item, 0, Lay::Markdown(room));
                 // A long answer before the newest folds, with Show All.
-                let long = depth == 0 && !item.open() && laid.folds(LONG_TEXT, FOLDED_TEXT) && self.newest != Some(item.id.as_str()) && !self.opened.waits(&item.id);
+                let long = depth == 0 && !item.open() && laid.folds(LONG_TEXT, FOLDED_TEXT) && self.newest != Some(item.id.as_str()) && !self.opened.waits(&item.id) && !self.opened.kept.contains(&item.id);
                 let whole = self.opened.whole.contains(&item.id);
                 let height = if long && !whole { FOLDED_TEXT } else { laid.height };
                 self.push(item, 0, Kind::Text, height, indent, room, Body::Text { laid }, None);

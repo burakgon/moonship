@@ -1,0 +1,220 @@
+//! What a person reads in a chat stays where it is while the rows around it
+//! change: what a press opened or folded stays under the pointer, what is at
+//! the top of the view stays there, and where that folded away, what came
+//! after it does. An answer in view stays whole as a newer one comes.
+
+use super::feed::{self, Act, Built, Row};
+use super::text::Laid;
+use super::view::{Talk, chars_before, laid_of, place_after, text_top};
+
+/// How many pages of older items come by themselves, one after the other,
+/// while the end is followed: a turn folded to one line fills no view,
+/// however many of its steps came.
+const PAGES: u8 = 4;
+
+/// What is known of the view between two layouts of its rows.
+#[derive(Debug, Default)]
+pub(super) struct Place {
+    /// How high the feed was as it was laid out last, and where its first row
+    /// began, from the feed's top: over it by as much as it is scrolled.
+    room: f64,
+    begins: f64,
+    /// The row of what was pressed, and how far under the feed's top it is.
+    pressed: Option<(String, u8, f64)>,
+    /// Something was opened or folded: whether the end is followed is seen
+    /// once it is known where that is.
+    opened: bool,
+    /// The pages that came by themselves since the person moved the view.
+    pages: u8,
+}
+
+impl Place {
+    /// The person moved the view.
+    pub fn moved(&mut self) {
+        self.pages = 0;
+    }
+}
+
+/// Where the view begins in the rows `after`, so that what was read of those
+/// `before` from `top` on, in a view `room` high, is where it was. The row at
+/// the top stays there. Where it folded away, or is cut before what was read
+/// of it, the next one that is left does, if it was in view; else the line
+/// the rest folded into is at the top.
+fn kept(before: &[Row], after: &[Row], top: f64, room: f64) -> Option<f64> {
+    let is = |a: &Row, b: &Row| a.id == b.id && a.part == b.part;
+    let at = before.partition_point(|row| row.y + row.height <= top).min(before.len().checked_sub(1)?);
+    let left = |was: &Row| after.iter().position(|now| is(now, was));
+    let reaches = |was: &Row| left(was).filter(|now| was.y >= top || after[*now].height > top - was.y);
+    let Some((was, now)) = before[at..].iter().find_map(|was| Some((was, reaches(was)?))) else {
+        // Nothing after it is left: the line it folded into, after what is.
+        let now = before[..at].iter().rev().find_map(left)?;
+        return Some(after.get(now + 1).unwrap_or(&after[now]).y);
+    };
+    if was.y < top + room {
+        return Some(after[now].y + top - was.y);
+    }
+    let new = |row: &&Row| !before.iter().any(|was| is(was, row));
+    Some(after[..now].iter().rev().take_while(new).last().unwrap_or(&after[now]).y)
+}
+
+/// Where the line that was `y` under the start of the text `then` is in the
+/// same text laid out anew as `now`.
+fn line_kept(then: &Laid, now: &Laid, y: f64) -> Option<f64> {
+    let n = then.lines.iter().position(|line| line.y + line.height > y)?;
+    let (line, _) = place_after(now, chars_before(then, n, 0));
+    Some(now.lines.get(line)?.y + y - then.lines[n].y)
+}
+
+impl Talk {
+    /// What was pressed stays where it is as it opens or folds; a text that
+    /// was cut goes on where it was cut.
+    pub(super) fn hold_pressed(&mut self, act: &Act) {
+        let Some((_, built)) = &self.built else { return };
+        let Some(at) = built.rows.iter().position(|row| row.act.as_ref() == Some(act)) else { return };
+        let goes_on = matches!(act, Act::Whole(id) if self.opened.whole.contains(id));
+        let text = at.checked_sub(1).map(|over| &built.rows[over]).filter(|text| goes_on && text.id == built.rows[at].id);
+        let row = text.unwrap_or(&built.rows[at]);
+        self.place.pressed = Some((row.id.clone(), row.part, row.y + self.place.begins));
+    }
+
+    /// An answer in view as a newer one comes stays whole: only the newest is
+    /// never folded for being long.
+    pub(super) fn keep_whole(&mut self) {
+        let Some((_, built)) = &self.built else { return };
+        let Some(was) = built.newest.as_deref().filter(|was| feed::newest(&self.conv) != Some(was)) else { return };
+        let in_view = |row: &Row| row.y < self.top + self.place.room && row.y + row.height > self.top;
+        if built.rows.iter().any(|row| row.id == was && row.part == 0 && in_view(row)) {
+            self.opened.kept.insert(was.to_owned());
+        }
+    }
+
+    /// Moves the view to where what was read is in the rows there are now;
+    /// `same` where the column is as wide, and the text as large, as it was.
+    pub(super) fn keep_place(&mut self, before: &mut Built, same: bool) {
+        let Some((_, built)) = &mut self.built else { return };
+        let named = |rows: &[Row], id: &str, part: u8| rows.iter().position(|row| row.id == id && row.part == part);
+        if let Some((id, part, y)) = self.place.pressed.take()
+            && let Some(now) = named(&built.rows, &id, part)
+        {
+            (self.top, self.follow, self.place.opened) = (built.rows[now].y - y, false, true);
+            return;
+        }
+        if self.follow {
+            return;
+        }
+        let (top, room) = (self.top, self.place.room);
+        if same {
+            self.top = kept(&before.rows, &built.rows, top, room).unwrap_or(top);
+            return;
+        }
+        // Every row is as high as another now: the first that begins in the
+        // view stays, or the line at its top of a text that fills it.
+        let at = before.rows.partition_point(|row| row.y + row.height <= top);
+        if let Some(was) = before.rows.get_mut(at).filter(|was| was.y < top && was.y + was.height >= top + room)
+            && let Some(now) = named(&built.rows, &was.id, was.part)
+        {
+            let now = &mut built.rows[now];
+            Self::ready_row(was, true, &self.conv, &mut self.cache, &self.opened);
+            Self::ready_row(now, true, &self.conv, &mut self.cache, &self.opened);
+            if let (Some(then), Some(laid)) = (laid_of(was), laid_of(now))
+                && let Some(y) = line_kept(then, laid, top - was.y - text_top(was))
+            {
+                self.top = now.y + text_top(now) + y;
+                return;
+            }
+        }
+        let first = before.rows.iter().find(|row| row.y >= top).or(before.rows.last());
+        if let Some((was, now)) = first.and_then(|was| Some((was, named(&built.rows, &was.id, was.part)?))) {
+            self.top = built.rows[now].y + top - was.y;
+        }
+    }
+
+    /// The feed is laid out in a room `room` high.
+    pub(super) fn place_in(&mut self, room: f64) {
+        self.place.room = room;
+    }
+
+    /// It is known where the view stands: its first row begins `begins` under
+    /// the feed's top, and the end is at `end`. That is followed again once
+    /// what was opened over it folded.
+    pub(super) fn placed(&mut self, begins: f64, end: f64) {
+        self.place.begins = begins;
+        if std::mem::take(&mut self.place.opened) {
+            self.follow = end - self.top <= 1.;
+            self.reading.unseen &= !self.follow;
+        }
+    }
+
+    /// Whether another page of older items is asked for by itself, the view
+    /// being at the first of those held or, where it is `filled`, not.
+    pub(super) fn another_page(&mut self, filled: bool) -> bool {
+        if filled {
+            self.place.pages = 0;
+            return false;
+        }
+        let more = !self.follow || self.place.pages < PAGES;
+        self.place.pages += u8::from(more && self.follow);
+        more
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::feed::Body;
+    use super::super::text::{Ink, markdown};
+    use super::*;
+
+    /// Rows one under the other, each by its name and how high it is.
+    fn rows(of: &[(&str, f64)]) -> Vec<Row> {
+        let mut y = 0.;
+        let row = |&(id, height): &(&str, f64)| {
+            let row = Row { id: id.into(), part: 0, y, height, x: 0., width: 400., body: Body::Foot { actions: Vec::new() }, act: None, lay: None };
+            y += height;
+            row
+        };
+        of.iter().map(row).collect()
+    }
+
+    #[test]
+    fn what_is_read_stays_as_what_is_around_it_grows_folds_and_goes() {
+        let before = rows(&[("u", 40.), ("s1", 28.), ("s2", 28.), ("s3", 28.), ("x", 300.), ("s4", 28.)]);
+        // Where the row `id` is in the view, of a view that began at `top`.
+        let at = |after: &[(&str, f64)], top: f64, id: &str| {
+            let after = rows(after);
+            let now = kept(&before, &after, top, 200.).unwrap();
+            after.iter().find(|row| row.id == id).unwrap().y - now
+        };
+        // Older ones come over it, and the text that is read grows under it.
+        let more = [("u0", 90.), ("u", 40.), ("s1", 28.), ("s2", 28.), ("s3", 28.), ("x", 700.), ("s4", 28.)];
+        assert_eq!((at(&more, 60., "s1"), at(&more, 200., "x")), (-20., -76.));
+        // It is cut before what is read of it: what stands under it stays.
+        let cut = [("u", 40.), ("s1", 28.), ("s2", 28.), ("s3", 28.), ("x", 60.), ("s4", 28.)];
+        assert_eq!(at(&cut, 300., "s4"), 124.);
+        // The turn ends as its second step is read, and the steps fold into a
+        // line: the answer, which was in view, is where it was.
+        let folded = [("u", 40.), ("t", 28.), ("x", 300.), ("foot", 28.)];
+        assert_eq!(at(&folded, 70., "x"), 54.);
+        // An answer that was further down is not: the line is at the top.
+        let long = rows(&[("u", 40.), ("s1", 28.), ("s2", 28.), ("s3", 900.), ("x", 300.)]);
+        let after = rows(&[("u", 40.), ("t", 28.), ("p", 60.), ("x", 300.)]);
+        assert_eq!(kept(&long, &after, 70., 200.), Some(40.));
+        // So it is where nothing came after what was read.
+        let stopped = rows(&[("u", 40.), ("t", 28.)]);
+        assert_eq!(kept(&before[..4], &stopped, 70., 200.), Some(40.));
+        assert_eq!(kept(&before, &rows(&[]), 70., 200.), None);
+        assert_eq!(kept(&[], &before, 0., 200.), None);
+    }
+
+    /// The panel opens beside an answer that is longer than the feed is high.
+    #[test]
+    fn the_line_that_is_read_stays_as_the_column_gets_another_width() {
+        let words: Vec<String> = (0..400).map(|n| format!("word{n}")).collect();
+        let [wide, narrow] = [720., 380.].map(|width| markdown(&words.join(" "), false, width, Ink::Label));
+        let first = |laid: &Laid, y: f64| laid.lines.iter().find(|line| line.y + line.height > y).map(feed::line_text).unwrap();
+        for y in [0., wide.lines[7].y + 3., wide.lines[20].y] {
+            let said = first(&wide, y);
+            let now = line_kept(&wide, &narrow, y).unwrap();
+            assert!(first(&narrow, now).contains(said.split(' ').next().unwrap()), "{said:?} at {now}");
+        }
+    }
+}

@@ -27,6 +27,7 @@ pub(crate) mod named;
 mod notices;
 mod drafts;
 pub(crate) mod panel;
+mod place;
 mod plan_lines;
 mod plan_notes;
 mod planning;

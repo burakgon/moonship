@@ -233,13 +233,13 @@ pub struct Talk {
     pub(super) line: Option<Line>,
     pub conv: Conversation,
     pub(super) opened: feed::Opened,
-    cache: feed::Cache,
+    pub(super) cache: feed::Cache,
     pub(super) built: Option<(BuiltFor, Built)>,
     /// How far the feed is scrolled, in points from its top; whether it
-    /// follows the end; and the row it keeps in place when it does not.
+    /// follows the end; and what is kept in its place when it does not.
     pub(super) top: f64,
     pub(super) follow: bool,
-    anchor: Option<(String, u8, f64)>,
+    pub(super) place: super::place::Place,
     /// The card of its find, over the feed's top right, in pixels of the
     /// window: the first rows can be scrolled out from under it.
     pub(super) find_card: Option<Rect>,
@@ -535,7 +535,7 @@ impl Talk {
             top: 0.,
             find_card: None,
             follow: true,
-            anchor: None,
+            place: Default::default(),
             asked: vec![],
             page: None,
             missing: Default::default(),
@@ -815,6 +815,7 @@ impl Talk {
             self.selection = None;
             self.follow = true;
             self.missing = Default::default();
+            self.place = Default::default();
             self.asked.retain(|(_, request)| request.str("do") != Some("picture"));
             self.pictures.renew();
             super::takeback::opened(self);
@@ -853,26 +854,13 @@ impl Talk {
         let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, Size::now(), tick, super::drawing::turned());
         if self.built.as_ref().is_none_or(|(k, _)| *k != key) {
             let top = self.top;
-            // Keep the row at the top of the view where it is: a plan that
-            // is read there itself, as the card of a note opens under one of
-            // its lines and pushes what is after it down.
-            if !self.follow
-                && let Some((was, built)) = &self.built
-                && let Some(row) = built.rows.iter().find(|r| (was.2, was.3) == (key.2, key.3) && r.y <= top && top < r.y + r.height && self.opened.noted.contains_key(&r.id)).or_else(|| built.rows.iter().find(|r| r.y >= self.top)).or_else(|| built.rows.iter().rev().find(|r| r.y <= self.top))
-            {
-                self.anchor = Some((row.id.clone(), row.part, self.top - row.y));
-            }
+            self.keep_whole();
             // Pictures of this computer's chats can be read to be shown.
             self.cache.thumbs = !self.route.remote();
             let built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
-            if !self.follow
-                && let Some((id, part, offset)) = &self.anchor
-                && let Some(row) = built.rows.iter().find(|r| r.id == *id && r.part == *part)
-            {
-                self.top = row.y + offset;
-            }
             self.reading.marks = super::reading::marks(&self.conv, &built);
-            if let Some((was, before)) = self.built.replace((key, built)) {
+            if let Some((was, mut before)) = self.built.replace((key, built)) {
+                self.keep_place(&mut before, (was.2, was.3) == (key.2, key.3));
                 // One drawn may lie over what is read, in the same row.
                 if !self.follow && was.5 != key.5 {
                     self.keep_in_sight(top, &before.rows);
@@ -932,9 +920,10 @@ impl Talk {
             }
         }
         let width = frame.width();
+        let room = frame.height();
+        self.place_in(room);
         // What waits stands after the last row, in the feed's room.
         let height = self.rows(width).height + self.slot_height(width);
-        let room = frame.height();
         let start = -self.under_card(frame);
         let end = (height - room).max(start);
         if self.follow {
@@ -942,6 +931,7 @@ impl Talk {
         }
         self.settle_note(room, end);
         self.top = self.top.clamp(start, end);
+        self.placed(self.origin(frame, height) - f64::from(frame.feed.y) / frame.scale, end);
         self.near(room);
         (height, end)
     }
@@ -957,7 +947,7 @@ impl Talk {
         }
     }
 
-    fn ready_row(row: &mut Row, close: bool, conv: &Conversation, cache: &mut feed::Cache, opened: &feed::Opened) {
+    pub(super) fn ready_row(row: &mut Row, close: bool, conv: &Conversation, cache: &mut feed::Cache, opened: &feed::Opened) {
         let Some(how) = row.lay else { return };
         let _size = super::size::held();
         let (id, part) = (row.id.clone(), row.part);
@@ -988,7 +978,7 @@ impl Talk {
         self.top = (self.top - dy).clamp(-self.under_card(frame), end);
         self.follow = end - self.top <= 1.;
         self.reading.unseen &= !self.follow;
-        self.anchor = None;
+        self.place.moved();
     }
 
     pub fn follow_end(&mut self) {
@@ -999,14 +989,14 @@ impl Talk {
     /// Shows content point `y` at the top of the feed, a little below it.
     pub(super) fn show_at(&mut self, y: f64) {
         self.follow = false;
-        self.anchor = None;
+        self.place.moved();
         self.top = (y - 12.).max(0.);
     }
 
     pub fn scroll_top(&mut self, frame: &Frame) {
         self.follow = false;
         self.top = -self.under_card(frame);
-        self.anchor = None;
+        self.place.moved();
     }
 
     pub fn page_by(&mut self, frame: &Frame, pages: f64) {
@@ -1026,7 +1016,7 @@ impl Talk {
             return;
         }
         let near = (1.25 * frame.height()).max(700.);
-        if self.top > near && !self.find.as_ref().is_some_and(super::find::Find::seeks) {
+        if !self.find.as_ref().is_some_and(super::find::Find::seeks) && !self.another_page(self.top > near) {
             return;
         }
         let Some(first) = self.conv.first().map(|i| i.id.clone()) else { return };
@@ -1136,7 +1126,6 @@ impl Talk {
         }
         let Some(y) = self.rows(width).rows.iter().find(|r| r.id == id).map(|r| r.y) else { return };
         self.follow = false;
-        self.anchor = None;
         self.top = y - self.brought(frame);
     }
 
@@ -1304,6 +1293,7 @@ impl Talk {
                     if let Act::Step(id) = act {
                         self.wants_inside(id);
                     }
+                    self.hold_pressed(act);
                     return;
                 }
                 match act {
@@ -2006,7 +1996,7 @@ fn place(laid: &text::Laid, row: usize, x: f64, y: f64, pans: &[f64]) -> Point {
 /// How many characters of laid out text are before the `char`th of a line,
 /// with a line's end and the blanks left out where the column broke one: as
 /// many whatever the column's width.
-fn chars_before(laid: &text::Laid, line: usize, char: usize) -> usize {
+pub(super) fn chars_before(laid: &text::Laid, line: usize, char: usize) -> usize {
     let long = |line: &text::Line| line.runs.iter().map(|run| run.text.chars().count()).sum::<usize>();
     let whole: usize = laid.lines.iter().take(line).map(long).sum();
     let between: usize = laid.lines.iter().take(line + 1).skip(1).map(|line| line.goes_on.unwrap_or(1)).sum();
@@ -2015,7 +2005,7 @@ fn chars_before(laid: &text::Laid, line: usize, char: usize) -> usize {
 
 /// The line and the character of it that so many characters are before,
 /// counted as `chars_before` counts them.
-fn place_after(laid: &text::Laid, mut chars: usize) -> (usize, usize) {
+pub(super) fn place_after(laid: &text::Laid, mut chars: usize) -> (usize, usize) {
     let mut last = (0, 0);
     for (n, line) in laid.lines.iter().enumerate() {
         let between = if n > 0 { line.goes_on.unwrap_or(1) } else { 0 };

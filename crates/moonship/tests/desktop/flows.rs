@@ -15,6 +15,8 @@ mod arranging;
 mod attention;
 #[path = "carrying_on.rs"]
 mod carrying_on;
+#[path = "chat_reading.rs"]
+mod chat_reading;
 #[path = "bell.rs"]
 mod bell;
 #[path = "closing.rs"]
