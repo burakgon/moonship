@@ -146,6 +146,7 @@ extension ChatFeed {
         goOn(with: chat)
         let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty || !attached.isEmpty || !extras.empty else { return }
+        Tick.light()
         problemWithSend = nil
         // Kept as a message before it leaves the field.
         send(words, chosen: attached, extras: extras, after: after, chat: chat)
@@ -263,6 +264,7 @@ extension ChatFeed {
             // Once, also where two windows sent it.
             guard writing.outbox.contains(where: { $0.key == entry.key }) else { return }
             problemWithSend = why
+            Tick.failed()
             sentOff = nil
             if fieldNote == ChatWriting.queued { fieldNote = nil }
             // The one whose place it was to take stands there still, with the same words.

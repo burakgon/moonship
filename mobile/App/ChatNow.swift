@@ -8,6 +8,8 @@ struct ChatGoing: Equatable {
     /// Since when, and until when where it is tried again then, by its computer's clock.
     var since: Double?
     var until: Double?
+    /// How many lines the words may take: a stop that is not heard says what another does.
+    var lines = 1
 
     init(_ words: String, since: Double? = nil, until: Double? = nil) {
         (self.words, self.since, self.until) = (words, since, until)
@@ -30,6 +32,7 @@ struct ChatGoing: Equatable {
             now.agents == 0 || !items.contains(where: { $0.helper && $0.state == "doing" })
         {
             self.init(now, step: now.item.flatMap { id in items.last { $0.id == id } })
+            if state.phase == "stopping" { lines = 2 }
         } else {
             return nil
         }
@@ -87,7 +90,7 @@ struct ChatGoingLine: View {
         HStack(spacing: ChatType.gap) {
             ProgressView().controlSize(.small).frame(width: mark).accessibilityHidden(true)
             Text(verbatim: going.words).chatFont(size: ChatType.line)
-                .lineLimit(size.isAccessibilitySize ? 3 : 1).multilineTextAlignment(.leading)
+                .lineLimit(going.lines * (size.isAccessibilitySize ? 3 : 1)).multilineTextAlignment(.leading)
             if going.since != nil || going.until != nil {
                 ChatClock(since: going.since, until: going.until, feed: feed)
                     .chatFont(size: ChatType.small, digits: true).foregroundStyle(Ink.tertiary).fixedSize()

@@ -9879,19 +9879,22 @@ final class Flows: XCTestCase {
             wait(for: [all], timeout: 5)
         }
         holds("First the ring\nthen the rows")
+        // A letter of a keyboard of keys puts the one on the screen away.
         connectSimulatedKeyboard()
+        app.typeKey("s", modifierFlags: [])
+        holds("First the ring\nthen the rowss")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
         // typeKey(.return) emits no input on a simulator, as .delete.
         app.typeKey("\n", modifierFlags: .shift)
         app.typeKey("a", modifierFlags: [])
-        holds("First the ring\nthen the rows\na")
+        holds("First the ring\nthen the rowss\na")
         app.typeKey("\n", modifierFlags: [])
         let mine = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "You said, First the ring"))
         XCTAssertTrue(mine.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         // It went into the turn, and does not wait for its end.
         XCTAssertFalse(element("chat-queue-card-0").exists, app.debugDescription)
         app.typeKey(.upArrow, modifierFlags: [])
-        holds("First the ring\nthen the rows\na")
+        holds("First the ring\nthen the rowss\na")
         app.typeKey("\n", modifierFlags: .command)
         let twice = expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: mine)
         wait(for: [twice], timeout: 10)

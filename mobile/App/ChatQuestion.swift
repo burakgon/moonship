@@ -301,7 +301,9 @@ struct ChatQuestionCard: View {
     }
 
     private func finish(skip: Bool = false) {
-        if ready { feed.finish(item, skip: skip) }
+        guard ready else { return }
+        Tick.light()
+        feed.finish(item, skip: skip)
     }
 }
 

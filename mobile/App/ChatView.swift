@@ -305,6 +305,8 @@ struct ChatRowView: View {
             ChatGiven(item: item, feed: feed, open: feed.opened.contains("whole-" + item.id)) {
                 toggle("whole-" + item.id)
             }
+    /// It is of the turn at work.
+    var works = false
         case .user(let item):
             ChatBubble(
                 item: item, terminal: terminal, feed: feed, open: feed.opened.contains("whole-" + item.id),
@@ -374,8 +376,9 @@ struct ChatRowView: View {
                     Button {
                         toggle("fold-" + id)
                     } label: {
-                        ChatFold(
-                            words: ChatWork.summary(folded), failed: ChatWork.failed(folded), open: open, among: true)
+                        ChatFoldCalm(
+                            now: .init(words: ChatWork.summary(folded), failed: ChatWork.failed(folded)), open: open,
+                            waits: works)
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
@@ -604,6 +607,32 @@ extension ChatFeed.Row {
         case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
         case .new: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
         }
+/// The same line of the steps of a turn at work: however quickly they end, its words change no
+/// quicker than they are read, and say the newest then.
+private struct ChatFoldCalm: View {
+    struct Said: Equatable {
+        let words: String
+        let failed: Int
+    }
+
+    let now: Said
+    let open: Bool
+    let waits: Bool
+    @State private var said: Said?
+    @State private var since = ContinuousClock.now
+    static let calm = Duration.seconds(1.5)
+
+    var body: some View {
+        let shown = waits ? said ?? now : now
+        ChatFold(words: shown.words, failed: shown.failed, open: open, among: true)
+            .task(id: now) {
+                if said != nil { try? await Task.sleep(until: since + Self.calm) }
+                guard !Task.isCancelled, said != now else { return }
+                (said, since) = (now, .now)
+            }
+    }
+}
+
     }
 }
 
@@ -1048,7 +1077,7 @@ enum ChatTime {
                 ? String(localized: "Stopped")
                 : end == "failed"
                     ? String(localized: "Failed")
-                    : end == "unknown" ? String(localized: "Ended") : String(localized: "Worked")
+                    : end == "unknown" ? String(localized: "Cut off") : String(localized: "Worked")
         }
         switch end {
         case "stopped": return String(localized: "Stopped after \(time)")

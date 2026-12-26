@@ -289,6 +289,8 @@ import Testing
         let words = ChatWords([
             "Reading": "Okuyor", "Thinking": "Düşünüyor", "Waiting for %@": "%@ bekleniyor",
             "Reading %@": "Okuyor: %@", "%1$@ and %2$@ more": "%1$@ ve %2$@ tane daha",
+            "%@ has not stopped yet.": "%@ henüz durmadı.",
+            "Stop again presses Esc once more.": "Bir daha Durdur’a basmak Esc’e yeniden basar.",
         ])
         let step: [String: Any] = ["id": "s", "kind": "step", "verb": "read", "title": "Reading", "what": "src/a.rs"]
         let own = item(step.merging(["about": "Waiting for the build"]) { $1 })
@@ -296,6 +298,9 @@ import Testing
         #expect(words.now("Thinking", step: item(["id": "h", "kind": "thought", "open": true])) == "Düşünüyor")
         #expect(words.now("Reading src/a.rs", step: item(step)) == "Okuyor: src/a.rs")
         #expect(words.now("Reading src/a.rs and 2 more", step: item(step)) == "Okuyor: src/a.rs ve 2 tane daha")
+        #expect(
+            words.now("Codex has not stopped yet. Stop again presses Esc once more.", step: nil)
+                == "Codex henüz durmadı. Bir daha Durdur’a basmak Esc’e yeniden basar.")
         // What the agent itself says stays as it is, though the table has words like it.
         #expect(words.now("Waiting for the build", step: own) == "Waiting for the build")
         #expect(words.now("Waiting for the build and 2 more", step: own) == "Waiting for the build ve 2 tane daha")

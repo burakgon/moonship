@@ -200,7 +200,7 @@ struct ChatListRow: View {
                 let cell = id
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(store.live) { row in
-                        ChatRowView(host: host, terminal: terminal, feed: feed, row: row)
+                        ChatRowView(host: host, terminal: terminal, feed: feed, row: row, works: true)
                             .onGeometryChange(for: CGRect.self) {
                                 $0.frame(in: .named(cell))
                             } action: {

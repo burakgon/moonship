@@ -80,6 +80,7 @@ extension ChatFeed {
     /// questions the next comes once it was seen; on the last it waits for
     /// Answer, which sends them all.
     func choose(_ choice: String, of card: ChatItem) {
+        Tick.light()
         goingOn?.cancel()
         if questions.ask != card.id { asking(card) }
         let question = front(card), id = question["id"]?.string ?? ""

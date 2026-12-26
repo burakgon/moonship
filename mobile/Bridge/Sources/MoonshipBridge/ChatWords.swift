@@ -222,7 +222,8 @@ public struct ChatWords: Sendable {
             let what = (step["short"]?.string ?? step["what"]?.string ?? "").prefix { !$0.isNewline }
             told = [local(step["title"]?.string ?? ""), String(what)].filter { !$0.isEmpty }.joined(separator: ": ")
         } else {
-            told = local(words)
+            // One that is not heard says what another press on Stop does, too.
+            told = sentences(words)
         }
         guard let others, let beside else { return told }
         return others.said([Substring(told), beside[1]])

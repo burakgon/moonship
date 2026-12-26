@@ -436,6 +436,7 @@ final class ChatFeed {
             // The emptied field is told at once, or the computer's copy of
             // the draft brings the words back.
             let field = String(draft.drop(while: \.isWhitespace))
+        Tick.light()
             if let words, field.hasPrefix(words) {
                 draft = String(field.dropFirst(words.count).drop(while: \.isWhitespace))
                 typed()
@@ -1008,17 +1009,17 @@ final class ChatFeed {
         for item in items { if let turn = item.turn, lastWords[turn] == item.id { spoken[turn] = item.at } }
         /// Whether a folded turn keeps it in sight: only what the person decided, the answer to what
         /// they said into it, the turn's last words, its failure and its files, and that it could not
-        /// be recorded: what to know before taking it back. As the window: what was cut or begun
-        /// again, a warning after its last words, a note with its action, and where what worked is
-        /// hidden, a step that went wrong. A compaction goes with what else it did, and stays where
-        /// that is nothing.
+        /// be recorded: what to know before taking it back. As the window: what was cut, cut off or
+        /// begun again, a warning after its last words, a note with its action, and where what worked
+        /// is hidden, a step that went wrong. A compaction goes with what else it did, and stays
+        /// where that is nothing.
         func stays(_ item: ChatItem, in turn: ChatItem) -> Bool {
             switch item.kind {
             case "text": lastWords[turn.id] == item.id || answers.contains(item.id)
             case "note" where compacts(item): !worked.contains(turn.id)
             case "note":
                 turn["end"]?.string == "failed" || Self.unrecorded(item) || item["action"] != nil
-                    || ["cut", "again"].contains(item["of"]?.string ?? "")
+                    || ["cut", "cut-off", "again"].contains(item["of"]?.string ?? "")
                     || ["warn", "bad"].contains(item["tone"]?.string ?? "") && item.at > spoken[turn.id] ?? -.infinity
             case "step": shows == .hide && item.state != "doing" && Self.wentWrong(item)
             default: ChatAsk.decided(item)

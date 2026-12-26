@@ -39,6 +39,7 @@ extension ChatFeed {
         guard let line = Self.line(draft) else { return }
         guard !line.isEmpty else { return problemWithSend = String(localized: "Write the command after the !.") }
         guard ready else { return problemWithSend = String(localized: "The computer is not reachable. Nothing was run.") }
+        Tick.light()
         let typed = draft
         (problemWithSend, draft) = (nil, "")
         sayDraft()
@@ -60,6 +61,7 @@ extension ChatFeed {
     }
 
     private func comeBack(_ line: String, why: String) {
+        Tick.failed()
         if draft.isEmpty, attached.isEmpty, extras.empty, editing == nil {
             draft = line
             writing.isLine = true
