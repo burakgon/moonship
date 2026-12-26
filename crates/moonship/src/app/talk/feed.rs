@@ -480,8 +480,11 @@ pub enum Act {
     More(String),
     Note(String, String),
     SendAgain(String),
-    /// A message that waits where the agent is taken back into the field.
+    /// A message that waits where the agent is, or one that was not sent,
+    /// taken back into the field.
     DontSend(String),
+    /// One that was not sent goes from the chat.
+    Dismiss(String),
     /// A step's command into the clipboard.
     Copy(String),
     /// A step that goes on by itself stopped, and nothing else.
@@ -1336,7 +1339,7 @@ impl<'a> Builder<'a> {
                     self.push(item, 2, Kind::Files, high, width - widest, widest, Body::Files { chips }, None);
                 }
                 let most = (width * 0.8 - 28.).max(40.);
-                let below = Below::of(self.c, item, most);
+                let below = Below::of(self.c, item, most, width);
                 if item.str("text").trim().is_empty() && !files.is_empty() {
                     self.below(item, below);
                     return;

@@ -52,7 +52,7 @@ const GOES_IN: f64 = 22.;
 /// click is for the question it began on, and a press just as a card comes is
 /// for what was there before it.
 const NEXT: Duration = Duration::from_secs(3);
-const CLICK: Duration = Duration::from_millis(400);
+pub(super) const CLICK: Duration = Duration::from_millis(400);
 
 /// A choice of a card that can be pressed.
 #[derive(Debug, Clone, PartialEq)]

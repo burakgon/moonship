@@ -20,6 +20,7 @@ pub use ran::width;
 pub(crate) use back::copied;
 mod folded;
 mod going_on;
+mod not_sent;
 #[cfg(test)]
 pub use going_on::reset_came;
 pub mod now;
@@ -247,6 +248,8 @@ pub struct Talk {
     /// Of those taken in, the ones that may have gone, each with how many of
     /// the same words the agent's record had without it.
     doubts: Vec<(String, usize)>,
+    /// Those that may have arrived and were put away (`not_sent`).
+    let_go: Vec<J>,
     next_at: f64,
     out: Vec<String>,
     growth: Vec<Growth>,
@@ -452,6 +455,7 @@ impl Talk {
             holds: super::unsent::Holds::default(),
             untyped: Vec::new(),
             doubts: Vec::new(),
+            let_go: Vec::new(),
             next_at: 1.0,
             out: Vec::new(),
             growth: Vec::new(),
@@ -1574,6 +1578,7 @@ impl Talk {
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
             Event::Gone(ids) => self.remove(&ids),
             Event::Sent(id) => {
+                self.came_after_all(&id);
                 self.went_with(&id);
                 self.user_state(&id, "sent", None);
             }
@@ -1843,6 +1848,8 @@ impl Talk {
             can.push(J::from("move"));
         }
         can.push(J::from("draft"));
+        // Edit, Dismiss and one that goes again in its own place (0.48).
+        can.push(J::from("instead"));
         // It tells whether a copy can begin before its tab opens (0.29).
         if can.iter().any(|c| matches!(c.as_str(), Some("fork" | "side"))) {
             can.push(J::from("fork-check"));
@@ -2089,7 +2096,7 @@ impl Talk {
             Err(why)
         } else {
             match what {
-                "send" => self.send(who, &key, request, driver),
+                "send" => self.send_instead(who, &key, request, driver),
                 // A scheduled run that stops its own turn at its time limit
                 // leaves the queue to go on, as an ended turn does.
                 "stop" => self.stop(request.flag("hard"), request.flag("goOn"), driver),
@@ -2740,6 +2747,10 @@ impl Talk {
         // One given to the agent already and waiting there, as for an agent
         // stopped in its shell, goes back if nothing of it was written.
         let id = request.str("id").unwrap_or_default();
+        if self.not_sent(id).is_some() {
+            self.put_away(id);
+            return Ok(J::obj());
+        }
         let given = self.memory(id).filter(|i| i.str("kind") == Some("user") && i.str("state") == Some("sending")).cloned();
         let item = match given {
             Some(item) if driver.withdraw(id) => item,
@@ -3822,6 +3833,32 @@ mod tests {
         assert_eq!(t.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), [&first, &turn, "w1", &second, "t-2"]);
         let read = t.item(&second).unwrap();
         assert!(read.get("turn").is_none() && read.get("unread").is_none(), "{read:?}");
+    }
+
+    /// One not sent goes again in its own place, once however often that is
+    /// asked, or is put away; one that might have arrived, and did, is there
+    /// again.
+    #[test]
+    fn a_message_not_sent_goes_again_in_its_place_or_is_put_away() {
+        let (mut t, mut d) = (talk("instead"), Taker { turns: true, ..Taker::default() });
+        let ask = |t: &mut Talk, d: &mut Taker, text: &str| J::parse(&t.request(&person(), &request(text), d)).unwrap();
+        let first = ask(&mut t, &mut d, r#"{"key":"a","do":"send","text":"first"}"#).str("id").unwrap().to_owned();
+        t.apply(Event::NotSent(first.clone()), &mut d);
+        t.apply(Event::Ended("failed"), &mut d);
+        let again = format!(r#"{{"key":"b","do":"send","text":"first","instead":"{first}"}}"#);
+        let second = ask(&mut t, &mut d, &again).str("id").unwrap().to_owned();
+        // Its words stand there once, and no empty turn is left of it.
+        assert_eq!(t.entries.iter().map(|e| (e.kind.as_str(), e.id == second)).collect::<Vec<_>>(), [("user", true), ("turn", false)]);
+        assert_eq!(ask(&mut t, &mut d, &again.replace(r#""b""#, r#""c""#)).str("error"), Some("It was sent again already, or dismissed."));
+        // Nobody knows whether this one arrived: put away, it did.
+        t.apply(Event::Unsure(second.clone()), &mut d);
+        let drop = format!(r#"{{"key":"d","do":"drop","id":"{second}"}}"#);
+        assert!(ask(&mut t, &mut d, &drop).flag("ok") && t.item(&second).is_none());
+        t.apply(Event::Sent(second.clone()), &mut d);
+        assert_eq!(t.item(&second).unwrap().str("state"), Some("sent"));
+        assert_eq!(ask(&mut t, &mut d, &drop.replace(r#""d""#, r#""e""#)).str("error"), Some("It is not waiting any more."));
+        assert_eq!(ask(&mut t, &mut d, &format!(r#"{{"key":"f","do":"send","text":"first","instead":"{second}"}}"#)).str("error"), Some("It arrived after all, and was not sent again."));
+        assert_eq!(d.sent, ["first", "first"]);
     }
 
     /// What a message changes for its agent is told above it, though it is

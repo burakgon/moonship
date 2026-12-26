@@ -31,52 +31,56 @@ pub struct Below {
     pub says: Option<(&'static str, bool)>,
     /// Each by what it does and its name, from the right on.
     pub buttons: Vec<(Act, &'static str)>,
+    /// Whether that line is too short for both: the words go over it.
+    apart: bool,
 }
 
 impl Below {
-    /// What stands under message `item` of `c`, its lines at most `most`
-    /// wide.
-    pub fn of(c: &Conversation, item: &Item, most: f64) -> Option<Below> {
+    /// What stands under message `item` of `c`, its lines of words at most
+    /// `most` wide, in a column `room` wide.
+    pub fn of(c: &Conversation, item: &Item, most: f64, room: f64) -> Option<Below> {
         let laid = |words: &str| Some(Rc::new(against_right(words, QUIETLY, most)));
         let why = item.j.str("why").filter(|why| !why.trim().is_empty());
-        let again = || vec![(Act::SendAgain(item.id.clone()), "Send Again")];
-        match item.str("state") {
+        let (id, plain) = (|| item.id.clone(), Below { of: "unsent", why: None, says: None, buttons: Vec::new(), apart: false });
+        // An older program only sends it again, and leaves this one there.
+        let away = |of: Vec<(Act, &'static str)>| if c.state.arr("can").iter().any(|can| can.as_str() == Some("instead")) { of } else { Vec::new() };
+        let again = || away(vec![(Act::Dismiss(id()), "Dismiss"), (Act::DontSend(id()), "Edit")]).into_iter().chain([(Act::SendAgain(id()), "Send Again")]).collect();
+        let mut below = match item.str("state") {
             // Why it was not sent, where the chat says more than that (0.29).
-            "failed" => Some(Below { of: "unsent", why: why.and_then(crate::chat::refusal).and_then(|why| laid(&why)), says: Some(("Not sent.", true)), buttons: again() }),
-            "unsure" => Some(Below { of: "unsent", why: None, says: Some(("It may have arrived.", false)), buttons: again() }),
+            "failed" => Below { why: why.and_then(crate::chat::refusal).and_then(|why| laid(&why)), says: Some(("Not sent.", true)), buttons: again(), ..plain },
+            "unsure" => Below { says: Some(("It may have arrived.", false)), buttons: again(), ..plain },
             // One the agent has and holds says why, where the chat says.
             "sending" if why.is_some() => {
-                let terminal = c.state.flag("follows").then(|| (Act::Note(item.id.clone(), super::view::TERMINAL.into()), "Show Terminal"));
-                Some(Below { of: "held", why: why.and_then(laid), says: None, buttons: terminal.into_iter().chain([(Act::DontSend(item.id.clone()), "Don't Send")]).collect() })
+                let terminal = c.state.flag("follows").then(|| (Act::Note(id(), super::view::TERMINAL.into()), "Show Terminal"));
+                Below { of: "held", why: why.and_then(laid), buttons: terminal.into_iter().chain([(Act::DontSend(id()), "Don’t Send")]).collect(), ..plain }
             }
             // As its turn was stopped the agent let go of it, else it goes
             // on to it once the turn is over.
             _ if item.j.flag("unread") => {
                 let stopped = item.turn.as_deref().and_then(|turn| c.get(turn)).is_some_and(|turn| turn.str("end") == "stopped");
-                Some(Below { of: "unread", why: laid(if stopped { STOPPED } else { UNREAD }), says: None, buttons: Vec::new() })
+                Below { of: "unread", why: laid(if stopped { STOPPED } else { UNREAD }), ..plain }
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        below.apart = below.wide() > room;
+        Some(below)
     }
 
-    /// How high its lines of words are, with the room to the buttons.
-    fn words_high(&self) -> f64 {
-        self.why.as_ref().map_or(0., |why| why.height + if self.lined() { OVER } else { 0. })
-    }
-
-    /// Whether it has a line of buttons.
-    fn lined(&self) -> bool {
-        self.says.is_some() || !self.buttons.is_empty()
+    /// From the message to the line of the buttons: its lines of words, and
+    /// the room under each.
+    fn to_buttons(&self) -> f64 {
+        let lined = self.says.is_some() || !self.buttons.is_empty();
+        OVER + self.why.as_ref().map_or(0., |why| why.height + if lined { OVER } else { 0. }) + if self.apart { BUTTON + OVER } else { 0. }
     }
 
     pub fn high(&self) -> f64 {
-        OVER + self.words_high() + if self.lined() { BUTTON } else { 0. }
+        self.to_buttons() + if self.says.is_some() || !self.buttons.is_empty() { BUTTON } else { 0. }
     }
 
     pub fn wide(&self) -> f64 {
         let says = self.says.map_or(0., |(says, _)| text::wide(Style::Message, says) + 2.);
         let buttons: f64 = self.buttons.iter().map(|(_, name)| text::wide(Style::Section, name)).sum::<f64>() + APART * self.buttons.len().saturating_sub(1) as f64;
-        let line = says + buttons + if says > 0. && buttons > 0. { APART / 2. } else { 0. };
+        let line = if self.apart { says.max(buttons) } else { says + buttons + if says > 0. && buttons > 0. { APART / 2. } else { 0. } };
         self.why.as_ref().map_or(0., |why| why.widest).max(line)
     }
 
@@ -91,17 +95,20 @@ impl Below {
                 right -= wide;
                 let at = right;
                 right -= APART;
-                (act, *name, at, OVER + self.words_high(), wide)
+                (act, *name, at, self.to_buttons(), wide)
             })
             .collect()
     }
 
-    /// Where the words stand that are on the line of the buttons: their
-    /// left and top.
+    /// Where the words stand that are on the line of the buttons, or over
+    /// it: their left and top.
     pub fn says_at(&self, width: f64) -> (f64, f64) {
         let wide = self.says.map_or(0., |(says, _)| text::wide(Style::Message, says) + 2.);
+        if self.apart {
+            return (width - wide + 2., self.to_buttons() - BUTTON - OVER);
+        }
         let right = self.places(width).last().map_or(width, |(_, _, left, ..)| left - APART / 2.);
-        (right - wide, OVER + self.words_high())
+        (right - wide, self.to_buttons())
     }
 
     /// Where its lines of words begin.
@@ -126,7 +133,7 @@ mod tests {
         let says = |end: &str, unread: &str| {
             let mut c = Conversation::default();
             c.apply(&J::parse(&format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1{end}}},{{"id":"u","kind":"user","turn":"t","at":2,"text":"And the reader","state":"sent"{unread}}}]}}"#)).unwrap());
-            Below::of(&c, c.get("u").unwrap(), 400.).map(|below| (below.words(), below.buttons.len()))
+            Below::of(&c, c.get("u").unwrap(), 400., 600.).map(|below| (below.words(), below.buttons.len()))
         };
         assert_eq!(says("", r#","unread":true"#), Some((UNREAD.to_owned(), 0)));
         assert_eq!(says(r#","end":"stopped""#, r#","unread":true"#), Some((STOPPED.to_owned(), 0)));

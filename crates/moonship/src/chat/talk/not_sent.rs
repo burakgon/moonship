@@ -1,0 +1,63 @@
+//! A message that was not sent, or that may have arrived: a person sends it
+//! again in its place (`send` with `instead`) or puts it away (`drop`), so
+//! that its words stand in the chat once (0.48).
+
+use super::{Driver, J, Talk, Who, mark_of};
+
+/// So many that may have arrived are remembered once they were put away.
+const MOST: usize = 20;
+
+impl Talk {
+    /// The message `id`, where it was not sent or may have arrived.
+    pub(super) fn not_sent(&self, id: &str) -> Option<J> {
+        self.item(id).filter(|item| item.str("kind") == Some("user") && matches!(item.str("state"), Some("failed" | "unsure")))
+    }
+
+    /// `send`, in the place of the message it names as `instead`: that goes
+    /// once the new one stands here, whatever becomes of it. Pressed twice,
+    /// or where another client was first, it is sent no second time.
+    pub(super) fn send_instead(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        let instead = request.str("instead").filter(|_| !self.sends.contains_key(key));
+        if let Some(id) = instead.filter(|id| self.not_sent(id).is_none()) {
+            return Err(match self.item(id).as_ref().and_then(|item| item.str("state")) {
+                Some("sent") => "It arrived after all, and was not sent again.",
+                Some(_) => "It is on its way already.",
+                None => "It was sent again already, or dismissed.",
+            }
+            .into());
+        }
+        let sent = self.send(who, key, request, driver)?;
+        if let Some(id) = instead {
+            self.put_away(id);
+        }
+        Ok(sent)
+    }
+
+    /// The message `id` that was not sent goes from the chat, with what was
+    /// said of it and the turn it began, where nothing came in that.
+    pub(super) fn put_away(&mut self, id: &str) {
+        let Some(item) = self.not_sent(id) else { return };
+        let mut gone = vec![id.to_owned(), mark_of(id), format!("bypath-{id}")];
+        let next = self.ids.get(id).and_then(|&at| self.entries[at + 1..].iter().find(|entry| entry.id != gone[2]));
+        let empty = next.filter(|entry| entry.kind == "turn" && !self.entries.iter().any(|of| of.turn.as_ref() == Some(&entry.id)));
+        gone.extend(empty.map(|turn| turn.id.clone()).filter(|turn| self.item(turn).is_some_and(|turn| turn.get("end").is_some())));
+        self.doubts.retain(|(doubt, _)| doubt != id);
+        self.remove(&gone);
+        if item.str("state") == Some("unsure") {
+            self.let_go.push(item);
+            self.let_go.drain(..self.let_go.len().saturating_sub(MOST));
+        }
+    }
+
+    /// The message `id` arrived. One put away because nobody knew is there
+    /// again: the agent has it.
+    pub(super) fn came_after_all(&mut self, id: &str) {
+        let Some(at) = self.let_go.iter().position(|item| item.str("id") == Some(id)) else { return };
+        let mut item = self.let_go.remove(at);
+        if !self.ids.contains_key(id) {
+            item.remove("at");
+            item.remove("turn");
+            self.put(item);
+        }
+    }
+}

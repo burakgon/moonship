@@ -3,6 +3,7 @@
 //! was said with ↑, names a file with "@" or a command with "/", quotes,
 //! puts long pastes and files along, and keeps and parks the draft.
 
+use super::asking::CLICK;
 use super::chips::{self, Fill, Parked};
 use super::mentions::{self, Names};
 use super::panel::{self, Panel};
@@ -33,8 +34,8 @@ const LOOKED_THROUGH: usize = 400;
 const PANEL_GAP: f64 = 8.;
 /// What Reply quotes of a message: so many of its first lines.
 const REPLY_LINES: usize = 4;
-/// How long after Send Again another press of it is of the same double
-/// click.
+/// How long after a press under a message another press there is of the same
+/// double click.
 const AGAIN: Duration = Duration::from_secs(1);
 
 /// The key that sends the first waiting message now, as tips name it.
@@ -979,18 +980,47 @@ impl Talk {
         if text.trim().is_empty() && files.is_empty() {
             return;
         }
-        // A second press before the first is answered, or of a double click,
-        // sends it no second time.
+        // A second press before the first is answered sends it no second time.
         let on_its_way = self.asked.iter().any(|(_, r)| r.str("do") == Some("send") && r.str("text") == Some(text.as_str()));
-        if on_its_way || self.sent_again.as_ref().is_some_and(|(last, at)| last == id && at.elapsed() < AGAIN) {
+        if on_its_way || self.pressed_twice(id) {
             return;
         }
-        self.sent_again = Some((id.to_owned(), Instant::now()));
         self.allow_again(edits);
         // A program before 0.29 takes no file by its path.
         let files = if self.can("move") { files } else { vec![] };
-        self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(files)).with("when", "now"));
+        let mut request = J::obj().with("do", "send").with("text", text).with("files", J::Arr(files)).with("when", "now");
+        // It stands in the place of the one that did not go (0.48).
+        if self.can("instead") {
+            request.set("instead", id);
+        }
+        self.ask(request);
         self.follow_end();
+    }
+
+    /// Whether a press on what stands under message `id` is the second of a
+    /// double click: on the same, or on one that moved under the pointer as
+    /// the first went.
+    fn pressed_twice(&mut self, id: &str) -> bool {
+        let again = |(last, at): &(String, Instant)| at.elapsed() < if last == id { AGAIN } else { CLICK };
+        if self.pressed_below.as_ref().is_some_and(again) {
+            return true;
+        }
+        self.pressed_below = Some((id.to_owned(), Instant::now()));
+        false
+    }
+
+    /// The last message of the person's, where it was not sent and may be
+    /// taken up again.
+    fn last_unsent(&self) -> Option<String> {
+        let last = self.conv.items.iter().rfind(|item| item.kind == "user" && crate::chat::sender(&item.j).is_none())?;
+        (self.can("instead") && matches!(last.str("state"), "failed" | "unsure")).then(|| last.id.clone())
+    }
+
+    /// A message that was not sent goes from the chat.
+    pub(super) fn dismiss(&mut self, id: &str) {
+        if !self.pressed_twice(id) {
+            self.ask(J::obj().with("do", "drop").with("id", id));
+        }
     }
 
     pub fn stop(&mut self) {
@@ -1044,15 +1074,20 @@ impl Talk {
 
     /// A message that waits where the agent is, as for an agent stopped in
     /// its shell, is taken back: once the chat's program says that nothing
-    /// of it was typed, its words go into the field.
+    /// of it was typed, its words go into the field. So do those of one that
+    /// was not sent.
     pub(super) fn dont_send(&mut self, id: &str) {
         if self.composer.editing.is_some() {
             self.composer.warning = Some("Send or put back the one being edited first.".into());
             return;
         }
+        if self.pressed_twice(id) {
+            return;
+        }
         let Some(item) = self.conv.get(id) else { return };
-        let back = J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j)));
+        let (back, edits) = (J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j))), item.str("access") == "edits");
         self.ask(J::obj().with("do", "drop").with("id", id).with("back", back));
+        self.allow_again(edits);
     }
 
     /// Words taken back, before what stands in the field: nothing of
@@ -1092,13 +1127,14 @@ impl Talk {
 
     /// Whether Option with an arrow is the field's, for what waits: the one
     /// being changed goes up or down the queue, and in an empty field ⌥↑
-    /// takes the last up to be changed. Else it goes from one of the
+    /// takes the last up to be changed, or the last said where that was not
+    /// sent. Else it goes from one of the
     /// person's messages to the next, or moves the caret among words.
     pub fn moves_what_waits(&self, up: bool) -> bool {
         match &self.composer.editing {
             _ if self.question_shown() => false,
             Some(editing) => editing.id.is_none() && !self.helper(),
-            None => up && self.composer.menu.is_none() && self.composer.empty() && self.last_editable().is_some(),
+            None => up && self.composer.menu.is_none() && self.composer.empty() && (self.last_editable().is_some() || self.last_unsent().is_some()),
         }
     }
 
@@ -1310,6 +1346,8 @@ impl Talk {
                         editing.place = if key.code == UP { editing.place.saturating_sub(1) } else { (editing.place + 1).min(count) };
                     } else if let Some(id) = self.last_editable() {
                         self.edit_queued(&id);
+                    } else if let Some(id) = self.last_unsent() {
+                        self.dont_send(&id);
                     }
                     self.composer.keep();
                     return true;

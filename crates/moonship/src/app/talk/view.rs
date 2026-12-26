@@ -328,8 +328,8 @@ pub struct Talk {
     /// copied last, which says so for a moment.
     pub over: Option<String>,
     pub(super) copied: Option<(String, Instant)>,
-    /// The message Send Again was pressed on last, and when.
-    pub(super) sent_again: Option<(String, Instant)>,
+    /// The message whose buttons under it were pressed last, and when.
+    pub(super) pressed_below: Option<(String, Instant)>,
     pressed: Option<Hit>,
     pub selection: Option<(Point, Point)>,
     /// What a press took and still holds, for a drag to go on from.
@@ -548,7 +548,7 @@ impl Talk {
             hover: None,
             over: None,
             copied: None,
-            sent_again: None,
+            pressed_below: None,
             pressed: None,
             selection: None,
             selecting: None,
@@ -1331,6 +1331,10 @@ impl Talk {
                         let id = id.clone();
                         self.dont_send(&id);
                     }
+                    Act::Dismiss(id) => {
+                        let id = id.clone();
+                        self.dismiss(&id);
+                    }
                     Act::Into(turn, step) => self.open_at(turn, step.as_deref()),
                     Act::Play(path) => {
                         let path = path.clone();
@@ -1830,7 +1834,7 @@ impl Talk {
             if let Body::Below(below) = &row.body {
                 let px = |v: f64| (v * scale).round() as i32;
                 for (_, name, left, top, wide) in below.places(row.width) {
-                    let what = name.to_lowercase().replace(' ', "-").replace('\'', "");
+                    let what = name.to_lowercase().replace(' ', "-").replace('’', "");
                     let _ = writeln!(out, "talk-{} {}/{what} {} {} {} {} {name}", below.of, row.id, x + px(left), y + px(top), px(wide), px(super::below::BUTTON));
                 }
             }

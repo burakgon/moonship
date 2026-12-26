@@ -1022,27 +1022,40 @@ fn what_was_written_of_a_change_that_came_too_late_stays() {
     }
 }
 
-/// A double click on Send Again sends the message once more, and not twice.
+/// A double click on Send Again sends the message once more, and not twice,
+/// in the place of the one that did not go. Edit puts another's words in the
+/// field, as Option-Up does, and Dismiss takes one from the chat: a double
+/// click takes no more than one.
 #[test]
-fn a_double_click_on_send_again_sends_once_more() {
+fn a_message_not_sent_goes_again_once_or_is_taken_up_or_put_away() {
     let host = Client::new();
     let script = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
-{"after":0,"set":[{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"failed"}]}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"failed"},{"id":"i2","kind":"user","text":"Say how long","files":[],"state":"failed"},{"id":"i3","kind":"user","text":"Leave this","files":[],"state":"unsure"},{"id":"i4","kind":"user","text":"And that","files":[],"state":"failed"},{"id":"i5","kind":"user","text":"Change this","files":[],"state":"failed"}]}
 "#;
     let id = play(&host, script);
     let mut app = open(&host);
     app.ask("focus in");
-    see(&mut app, "\ntalk-unsent i1/send-again ");
-    let (x, y) = app.center_of("talk-unsent i1/send-again");
-    for clicks in [1, 2] {
-        app.ask(&format!("mouse down 0 {x} {y} {clicks}"));
-        app.ask(&format!("mouse up 0 {x} {y} {clicks}"));
-    }
-    let said = || host.ok(&["chat", "read", &id, "--json"]).matches(r#""text":"Measure it""#).count();
-    until(|| said() > 1);
+    see(&mut app, "\ntalk-unsent i5/edit ");
+    press(&mut app, 0x7e, OPTION, ["\u{f700}"; 3]);
+    until(|| written(&app.scene()).as_deref() == Some("Change this") && !app.scene().contains("\ntalk-said i5 "));
     std::thread::sleep(std::time::Duration::from_millis(500));
-    assert_eq!(said(), 2);
+    let twice = |app: &mut App, what: &str| {
+        let (x, y) = app.center_of(what);
+        for clicks in [1, 2] {
+            app.ask(&format!("mouse down 0 {x} {y} {clicks}"));
+            app.ask(&format!("mouse up 0 {x} {y} {clicks}"));
+        }
+    };
+    twice(&mut app, "talk-unsent i4/dismiss");
+    until(|| !app.scene().contains("\ntalk-said i4 "));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    twice(&mut app, "talk-unsent i1/send-again");
+    until(|| !app.scene().contains("\ntalk-said i1 "));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    let said = |words: &str| read.matches(&format!(r#""text":"{words}""#)).count();
+    assert_eq!(["Measure it", "Say how long", "Leave this", "And that", "Change this"].map(said), [1, 1, 1, 0, 0], "{read}");
 }
 
 /// A folder dropped on a chat has its path written in the field, as in a new

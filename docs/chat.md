@@ -499,8 +499,10 @@ STATE:
                                           there; a No there to what the agent asked holds nothing.
                                           "Moonship was restarted." where some waited as the chat began again: `go`
                                           ends it, and so does a queue none waits in any more
-     "can":["images","steer","queue","terminal","compact","clear","stop","move","draft"],   "hard" too, ten seconds into a stop;
-                                          "move" and "draft": it takes the requests of 0.29 below;
+     "can":["images","steer","queue","terminal","compact","clear","stop","move","draft","instead"],   "hard" too, ten
+                                          seconds into a stop; "move" and "draft": it takes the requests of 0.29 below;
+                                          "instead" (0.48): `drop` takes a message that was not sent, and `send` puts
+                                          another in its place, so a client shows Edit and Dismiss beside Send Again;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all (Codex, 0.23);
                                           without it a client stops a turn first. What is sent while the form is
@@ -1003,7 +1005,7 @@ words alone, at most 16 KB, and so is an answer: files and longer words are refu
 Helper's record at once, whatever its `when`, and waits there while a turn runs, asks or is held. `edit`, `move` and `now`
 are refused: a client that lets a person change what waits takes it back with `drop` and sends it again, as the last.
 
-    {"key","do":"send","text","files":[FILE_ID],"when":"now|after","place"?}     now: read at the agent's next step; after: in the
+    {"key","do":"send","text","files":[FILE_ID],"when":"now|after","place"?,"instead"?:ID}   now: read at the agent's next step; after: in the
                                                                      queue, at `place` there from 0 where given (0.29),
                                                                      else last. A person's client may name a file already
                                                                      on this computer in `files` as {"path","name","type"}
@@ -1017,7 +1019,12 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      say so ("orbit.png, 12 MB, is given by its path."),
                                                                      also in a note of the conversation; an agent that
                                                                      takes no pictures gets each by its path, as any other
-                                                                     file
+                                                                     file. `instead` (0.48), the id of a message that is
+                                                                     `failed` or `unsure`: that goes from the chat once
+                                                                     this one is there. Refused, and nothing sent, where
+                                                                     it is neither any more: "It arrived after all, and
+                                                                     was not sent again.", "It is on its way already.",
+                                                                     "It was sent again already, or dismissed."
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
@@ -1035,7 +1042,10 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      drop also takes back (0.29) a `sending` message that
                                                                      waits with a `why` for the agent to be in front again,
                                                                      while nothing of it is typed: else "It is not waiting
-                                                                     any more."
+                                                                     any more."; and (0.48) one that is `failed` or
+                                                                     `unsure`, which goes from the chat with the notes on
+                                                                     it. An `unsure` one that proves to have arrived is
+                                                                     there again, `sent`
     {"key","do":"move","id":"i44","place":0}                         (0.29) a waiting message to another place in the queue,
                                                                      from 0; past the end it goes last
     {"key","do":"now","id":"i44"}                                    (0.29) a waiting message goes now: into the turn that
