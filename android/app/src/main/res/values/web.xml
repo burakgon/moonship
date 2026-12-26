@@ -29,4 +29,8 @@
     <string name="web_share">Share</string>
     <string name="web_markup">Mark Up and Send…</string>
     <string name="web_address_or_port">Address or port</string>
+    <string name="web_clear">Clear Browser Data…</string>
+    <string name="web_clear_title">Clear browser data?</string>
+    <string name="web_clear_about">This signs you out of the sites you opened via %1$s on this phone and closes its pages.</string>
+    <string name="web_clear_about_tablet">This signs you out of the sites you opened via %1$s on this tablet and closes its pages.</string>
 </resources>

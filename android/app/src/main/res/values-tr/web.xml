@@ -29,4 +29,8 @@
     <string name="web_share">Paylaş</string>
     <string name="web_markup">İşaretle ve Gönder…</string>
     <string name="web_address_or_port">Adres ya da port</string>
+    <string name="web_clear">Tarayıcı Verilerini Temizle…</string>
+    <string name="web_clear_title">Tarayıcı verileri temizlensin mi?</string>
+    <string name="web_clear_about">Bu telefonda %1$s üzerinden açtığınız sitelerdeki oturumlarınız ve açık sayfaları kapanır.</string>
+    <string name="web_clear_about_tablet">Bu tablette %1$s üzerinden açtığınız sitelerdeki oturumlarınız ve açık sayfaları kapanır.</string>
 </resources>

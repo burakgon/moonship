@@ -11,6 +11,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.kit.Answer
+import com.bgnresearch.moonship.kit.AskBeside
 import kotlin.math.roundToLong
 
 @Composable
@@ -38,6 +40,7 @@ internal fun Manage(fleet: Fleet, host: Computer) {
     val p = host.profile
     val name = visibleText(p.name)
     var forget by remember { mutableStateOf(false) }
+    var clear by remember { mutableStateOf(false) }
     var label by remember(p.name) { mutableStateOf(p.name) }
     val connect = connecting(fleet, fleet::connect)
     val back = waysBack(fleet)
@@ -58,6 +61,8 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                 Rule()
                 Detail(t(R.string.net_why), Modifier.testTag("manage-why"), icon = G.CircleQuestionMark) { fleet.open(Panel.Why(host)) }
             }
+            Rule()
+            Detail(t(R.string.web_clear), Modifier.testTag("manage-clear"), icon = G.Globe) { clear = true }
         }
         ErrorNote(matter)
         if (host.online && host.forgot) Action(t(R.string.net_again), Modifier.testTag("manage-again"), G.RefreshCw, busy = host.neighbours.joining) { fleet.network.again(host) }
@@ -97,6 +102,8 @@ internal fun Manage(fleet: Fleet, host: Computer) {
         if (host.wantsConnection) Action(t(R.string.disconnect), Modifier.testTag("manage-disconnect"), G.LogOut, secondary = true) { host.disconnect() }
         Action(t(R.string.remove_computer), Modifier.testTag("manage-forget"), G.Trash, danger = true) { forget = true }
         if (forget) RemoveComputer(fleet, host) { forget = false }
+        if (clear) AskBeside(t(R.string.web_clear_title), listOf(Answer(t(R.string.clear), "clear-now") { PageStore.clear(fleet.app, host.id) }), { clear = false }, "clear",
+            listOf(t(here(R.string.web_clear_about, R.string.web_clear_about_tablet), name)))
     }
 }
 
