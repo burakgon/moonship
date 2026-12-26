@@ -3,6 +3,7 @@
 //! (ADR-0080).
 
 mod data;
+mod icon;
 mod install;
 mod manifest;
 mod run;
@@ -174,7 +175,8 @@ pub fn listed() -> String {
 fn listed_of(plugins: &Plugins) -> String {
     let items: Vec<String> = plugins.list().into_iter().map(|(manifest, kept)| {
         let panel = manifest.panel.as_ref().map_or("null".to_owned(), |panel| format!(r#"{{"name":{},"data":{}}}"#, quoted(&panel.name), quoted(&panel.data)));
-        format!(r#"{{"id":{},"name":{},"on":{},"icon":null,"panel":{panel},"commands":{}}}"#, quoted(&manifest.id), quoted(&manifest.name), kept.on, commands_json(&manifest))
+        let icon = manifest.icon.as_ref().and_then(|icon| std::fs::read_to_string(plugins.root(&manifest.id).join(icon)).ok()).and_then(|svg| icon::path_of(&svg).ok()).map_or("null".to_owned(), |path| quoted(&path));
+        format!(r#"{{"id":{},"name":{},"on":{},"icon":{icon},"panel":{panel},"commands":{}}}"#, quoted(&manifest.id), quoted(&manifest.name), kept.on, commands_json(&manifest))
     }).collect();
     format!("[{}]", items.join(","))
 }

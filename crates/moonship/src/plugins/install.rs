@@ -272,6 +272,10 @@ fn complete(root: &Path, manifest: &Manifest) -> Result<(), String> {
             return Err(format!("{path} is not a file of the plugin."));
         }
     }
+    if let Some(icon) = &manifest.icon {
+        let svg = std::fs::read_to_string(root.join(icon)).map_err(|_| format!("{icon} cannot be read."))?;
+        super::icon::path_of(&svg)?;
+    }
     Ok(())
 }
 
