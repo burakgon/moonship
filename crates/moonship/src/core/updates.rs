@@ -4,9 +4,12 @@
 //! laid aside: held here and by the Keeper as every other, but in no list,
 //! no count and no question, until the person asks to see it.
 
+pub(super) mod looks;
+
 use super::*;
 use crate::updates::asks::{self, Mode};
 use crate::updates::{Book, Entry, GONE, Kind, State, UNHEARD};
+use looks::Looks;
 
 /// The timer that looks once a second at the one that runs: whether it
 /// asks something.
@@ -31,13 +34,15 @@ pub(super) struct Updates {
     armed: bool,
     /// One may begin that could not before.
     due: bool,
+    /// The looks for what is newer that nobody asked for.
+    looks: Looks,
 }
 
 impl Updates {
     pub(super) fn load(owner: restore::Owner) -> Updates {
         let boot = sys::booted_at().unwrap_or(0);
         let book = Book::load(Book::path().as_deref(), owner, boot);
-        Updates { kept: Book::default(), book, owner, boot, due: true, ..Updates::default() }
+        Updates { kept: Book::default(), book, owner, boot, due: true, looks: Looks::new(), ..Updates::default() }
     }
 
     /// Whether Terminal `id` is one of theirs that nobody sees.
@@ -64,13 +69,17 @@ impl Updates {
         self.kept = self.book.clone();
     }
 
-    /// Notes what the one with number `id` came to, and why.
-    fn settle(&mut self, id: u32, state: State) {
-        if let Some(entry) = self.book.get_mut(id) {
-            entry.state = state;
-        }
+    /// Notes what the one with number `id` came to, and why. The Terminal
+    /// that nothing needs any more is given back.
+    fn settle(&mut self, id: u32, state: State) -> Option<u32> {
         (self.mode, self.still, self.due) = (Mode::default(), None, true);
+        self.book.settle(id, state, now())
     }
+}
+
+/// In seconds since 1970.
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
 impl Core {
@@ -78,7 +87,7 @@ impl Core {
     /// word.
     pub(super) fn tend_updates(&mut self) {
         if self.updates.book.entries.is_empty() && self.updates.kept.entries.is_empty() {
-            return;
+            return self.updates.keep();
         }
         self.forget_update_terminals();
         if let Some(entry) = self.updates.book.running() {
@@ -86,7 +95,7 @@ impl Core {
             if terminal.is_none_or(|t| t.ended || t.exit_status.is_some()) {
                 // Nothing was kept yet: this Core just took them over.
                 let state = unsaid(entry.kind, terminal.map(|t| t.exit_status), self.updates.kept.entries.is_empty());
-                self.updates.settle(entry.id, state);
+                self.settle_update(entry.id, state);
             }
         }
         if std::mem::take(&mut self.updates.due) || self.layout_changed || !self.changed.is_empty() {
@@ -99,6 +108,14 @@ impl Core {
         }
         self.layout_changed |= self.updates.book != self.updates.kept;
         self.updates.keep();
+    }
+
+    /// Notes what the one with number `id` came to, and closes its Terminal
+    /// where nothing needs it.
+    fn settle_update(&mut self, id: u32, state: State) {
+        if let Some(terminal) = self.updates.settle(id, state) {
+            self.close(terminal);
+        }
     }
 
     /// The Terminals of theirs that are over and that nothing needs, closed;
@@ -134,7 +151,7 @@ impl Core {
             Kind::Install => crate::app::welcome::catalogue::aside(exe, id, &entry.profile),
         };
         let opened = self.open_aside(argv);
-        self.updates.settle(id, if opened.is_ok() { State::Runs } else { State::Failed("Moonship could not start it".into()) });
+        self.settle_update(id, if opened.is_ok() { State::Runs } else { State::Failed("Moonship could not start it".into()) });
         if let (Some(entry), Ok(terminal)) = (self.updates.book.get_mut(id), opened) {
             (entry.terminal, entry.shown) = (Some(terminal), false);
         }
@@ -204,6 +221,16 @@ impl Core {
             None if still >= asks::QUIET => State::Quiet(still.as_secs() / 60),
             None => State::Runs,
         };
+        // Nobody is there to answer one that began by itself, and it holds
+        // the others up.
+        if entry.by_itself && !entry.shown && let Some(why) = looks::given_up(&now, still) {
+            let terminal = entry.terminal;
+            if matches!(now, State::Asks(_)) {
+                self.updates.book.leave(id);
+            }
+            self.settle_update(id, State::Failed(why));
+            return terminal.into_iter().for_each(|terminal| self.close(terminal));
+        }
         if now != was
             && let Some(entry) = self.updates.book.get_mut(id)
         {
@@ -237,6 +264,13 @@ impl Core {
                 Vec::new()
             }
             ["again", id] => self.updates.book.again(number(id)?)?.into_iter().collect(),
+            // What this computer does of itself: as its settings have it now,
+            // or from now on.
+            ["by-itself"] => return Ok(Reply::Text { text: self.look_as_set() }),
+            ["by-itself", what, how] => {
+                crate::updates::itself::set(what, how)?;
+                return Ok(Reply::Text { text: self.look_as_set() });
+            }
             ["away"] => self.updates.book.away(None),
             ["away", id] => self.updates.book.away(Some(number(id)?)),
             ["show", id] => return self.show_update(number(id)?),
@@ -281,9 +315,9 @@ impl Core {
                 if entry.kind == Kind::Install {
                     self.set_up.look();
                 }
-                self.updates.settle(id, State::Done);
+                self.settle_update(id, State::Done);
             }
-            _ => self.updates.settle(id, State::Failed(said("says").unwrap_or_default())),
+            _ => self.settle_update(id, State::Failed(said("says").unwrap_or_default())),
         }
         self.tend_updates();
         Ok(Reply::Text { text: if shown { "shown" } else { "aside" }.into() })

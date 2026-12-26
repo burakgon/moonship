@@ -5,6 +5,7 @@ use super::repositories::{Holder, Kept, KeptRow, Of, Row, Store};
 use crate::json::quoted;
 use crate::profiles::Can;
 use crate::restore;
+use crate::updates::itself::Itself;
 use crate::wire::{Reader, Writer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
@@ -51,6 +52,8 @@ const UPDATES: u8 = 5;
 const SIGN_INS: u8 = 6;
 /// The same, that it brings Moonship up to date.
 const MOONSHIP: u8 = 10;
+/// What it does of itself about newer versions: its words, as text.
+const ITSELF: u8 = 11;
 /// How Moonship is set up in the agents of its computer: JSON, as text.
 const SET_UP: u8 = 8;
 
@@ -323,6 +326,9 @@ impl Snapshot {
                 if let Some(told) = &self.set_up {
                     w.u32(SET_UP.into()).bytes(told.as_bytes());
                 }
+                if let Some(itself) = &self.can.itself {
+                    w.u32(ITSELF.into()).bytes(itself.text().as_bytes());
+                }
             }
         }
     }
@@ -382,6 +388,10 @@ impl Snapshot {
             }
             if tag == u32::from(MOONSHIP) {
                 can.moonship = true;
+                continue;
+            }
+            if tag == u32::from(ITSELF) {
+                can.itself = std::str::from_utf8(section).ok().and_then(Itself::read);
                 continue;
             }
             if tag == u32::from(SET_UP) {
@@ -887,6 +897,8 @@ pub(crate) struct Catalog {
     heads: super::checkout::Heads,
     /// How Moonship is set up in the agents here ([`Self::set_up_is`]).
     set_up: Option<String>,
+    /// What this Core does of itself about newer versions ([`Self::itself_is`]).
+    itself: Option<Itself>,
     revision: u64,
     unpublished: bool,
 }
@@ -968,6 +980,14 @@ impl Catalog {
         }
     }
 
+    /// The same of what this computer does of itself about newer versions.
+    pub fn itself_is(&mut self, itself: Option<Itself>) {
+        if self.itself != itself {
+            self.itself = itself;
+            self.changed();
+        }
+    }
+
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.unpublished)
     }
@@ -1023,6 +1043,7 @@ impl Catalog {
             starting: BTreeMap::new(),
             heads: Default::default(),
             set_up: None,
+            itself: None,
             revision,
             unpublished: false,
         };
@@ -1310,7 +1331,7 @@ impl Catalog {
         snapshot.arranged = Some(arranged);
         snapshot.tens = Some(self.ports.tens().clone());
         snapshot.repositories = Some(self.repositories.kept().clone());
-        snapshot.can = Can::ALL;
+        snapshot.can = Can { itself: self.itself, ..Can::ALL };
         snapshot.set_up = self.set_up.clone();
         for temp in &self.temps {
             let terminals = opened.iter().filter(|(_, workspace)| **workspace == temp.id).map(|(&terminal, _)| terminal).collect();
@@ -1918,6 +1939,7 @@ fn made_with(root: &str, branch: &str, folder: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::updater::Mode;
 
     /// The order of the list, the ports of its folders, the repositories of
     /// its projects and what the Core can are told beside each other: none is
@@ -1926,9 +1948,10 @@ mod tests {
     fn the_order_the_ports_the_repositories_and_what_the_core_can_are_told_together() {
         let row = |id: char, folder: &str| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
         let group = || Told { id: "g".repeat(32), name: "Work".into(), color: "blue".into(), projects: vec!["/work/orbit".into()] };
-        for n in 0..128 {
+        for n in 0..256 {
             let (order, ports, repositories) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
-            let can = Can { updates: n & 8 != 0, signs: n & 16 != 0, moonship: n & 64 != 0 };
+            let itself = (n & 128 != 0).then_some(Itself { moonship: Mode::Check, agents: Mode::Download });
+            let can = Can { updates: n & 8 != 0, signs: n & 16 != 0, moonship: n & 64 != 0, itself };
             let told = Snapshot {
                 rows: vec![row('a', "/work/orbit"), row('b', "/work/orbit-status")],
                 titles: true,

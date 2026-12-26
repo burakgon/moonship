@@ -109,10 +109,19 @@ fn taken_away(exe: &Path) -> Result<Told, String> {
 /// in a folder of its own while HOME is the person's, whose agents are the
 /// business of their own Moonship.
 fn by_itself() -> bool {
-    let persons = std::env::var_os("HOME").zip(sys::account_home()).is_none_or(|(home, account)| crate::runtime::same_place(Path::new(&home), &account));
+    !in_the_persons_home() || is_the_persons()
+}
+
+/// Whether HOME is the person's own.
+fn in_the_persons_home() -> bool {
+    std::env::var_os("HOME").zip(sys::account_home()).is_none_or(|(home, account)| crate::runtime::same_place(Path::new(&home), &account))
+}
+
+/// Whether this Core is the one that serves the person's own Terminals.
+pub(super) fn is_the_persons() -> bool {
     let runtime = crate::runtime::account_dir().is_some_and(|own| crate::runtime::same_place(&Runtime::locate().dir, &own));
     let state = restore::path().zip(restore::account_path()).is_some_and(|(path, own)| crate::runtime::same_place(&path, &own));
-    !persons || runtime && state
+    in_the_persons_home() && runtime && state
 }
 
 impl Core {

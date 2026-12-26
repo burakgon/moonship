@@ -16,6 +16,10 @@ use std::{
 pub struct Version(pub(super) [u32; 3]);
 
 impl Version {
+    pub const fn new(major: u32, minor: u32, patch: u32) -> Version {
+        Version([major, minor, patch])
+    }
+
     /// `1.2.3`, or `v1.2.3` as a tag names it.
     pub fn parse(text: &str) -> Option<Version> {
         let mut parts = text.strip_prefix('v').unwrap_or(text).split('.');

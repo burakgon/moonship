@@ -3,6 +3,7 @@
 use super::connection::Connection;
 use crate::json::{self, Kind, Value};
 use crate::update::Version;
+use crate::updates::itself::Itself;
 use desktop::window::View;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -143,6 +144,7 @@ struct Directory {
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
     updates: bool,
+    itself: Option<Itself>,
     set_up: Option<super::setting_up::Told>,
     last_start: Option<super::new_tab::LastStart>,
     actions: Option<HashMap<String, super::actions::Actions>>,
@@ -394,6 +396,7 @@ fn decode(body: &str) -> Option<Directory> {
         versions: says("agentVersions"),
         // Since 0.42.2: it keeps its agents' updates itself.
         updates: says(crate::updates::FLAG),
+        itself: root.get(crate::updates::itself::FLAG).and_then(|told| Itself::heard(&body[told.start..told.end])),
         set_up: root.get(crate::agents::setup::LISTED).and_then(|told| super::setting_up::Told::read(&body[told.start..told.end])),
         // Since 0.27: what each project was last started with.
         last_start: super::new_tab::LastStart::read(&root),
@@ -536,6 +539,9 @@ pub struct Projects {
     /// The computer updates its agents itself, in no Terminal of a window's:
     /// since 0.42.2.
     pub updates: bool,
+    /// What it does of itself about newer versions: since 0.47, and none
+    /// from a computer that does nothing of itself.
+    pub itself: Option<Itself>,
     /// How Moonship is set up in its agents: none from a computer that does
     /// not look after that itself, or has not looked yet.
     pub set_up: Option<super::setting_up::Told>,
@@ -944,6 +950,7 @@ impl Projects {
         self.profiles = rows.profiles;
         self.versions = rows.versions;
         self.updates = rows.updates;
+        self.itself = rows.itself;
         self.set_up = rows.set_up;
         self.pulls = rows.pulls;
         self.ports = rows.ports;

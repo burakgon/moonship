@@ -164,8 +164,8 @@ pub struct Settings {
     /// Whether an agent that can be a chat opens as one, or as its own
     /// program in a Terminal, as before 0.18.
     pub chat: bool,
-    /// Whether this computer looks for newer versions of its agents.
-    pub agent_updates: bool,
+    /// What this computer does of itself about newer versions of its agents.
+    pub agent_updates: Mode,
     /// How much of an agent's work a chat shows.
     pub steps: Steps,
     /// Whether this computer looks at GitHub every two minutes for the
@@ -235,7 +235,7 @@ impl Default for Settings {
             command: String::new(),
             folder: "~".into(),
             chat: false,
-            agent_updates: true,
+            agent_updates: Mode::Download,
             steps: Steps::Everything,
             pull_watch: true,
             pull_tell: "failures",
@@ -375,11 +375,7 @@ impl Settings {
                 };
             }
             "agent-updates" => {
-                self.agent_updates = match value {
-                    "check" => true,
-                    "off" => false,
-                    _ => return Err(format!("agent-updates is check or off, not {value:?}")),
-                };
+                self.agent_updates = Mode::of(value).ok_or_else(|| format!("agent-updates is install, check or off, not {value:?}"))?;
             }
             "chat-steps" => {
                 self.steps = Steps::ALL.into_iter().find(|steps| steps.word() == value).ok_or_else(|| format!("chat-steps is everything, hide-worked or messages-only, not {value:?}"))?;
@@ -543,7 +539,7 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
-        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
+        writeln!(f, "agent-updates = {}", self.agent_updates.word())?;
         writeln!(f, "chat-steps = {}", self.steps.word())?;
         writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
         writeln!(f, "pull-tell = {}", self.pull_tell)?;
@@ -1039,14 +1035,15 @@ mod tests {
     }
 
     #[test]
-    fn agents_are_checked_for_updates_until_one_turns_it_off() {
-        assert!(Settings::default().agent_updates);
-        let (settings, problems) = Settings::parse("agent-updates = off\n", &Settings::default());
-        assert!(problems.is_empty() && !settings.agent_updates, "{problems:?}");
-        assert!(Settings::parse("agent-updates = check\n", &settings).0.agent_updates);
+    fn agents_are_updated_by_themselves_until_the_person_says_otherwise() {
+        assert_eq!(Settings::default().agent_updates, Mode::Download);
+        for (line, mode) in [("off", Mode::Off), ("check", Mode::Check), ("install", Mode::Download)] {
+            let (settings, problems) = Settings::parse(&format!("agent-updates = {line}\n"), &Settings::default());
+            assert!(problems.is_empty() && settings.agent_updates == mode, "{problems:?}");
+            assert!(settings.to_string().contains(&format!("\nagent-updates = {line}\n")));
+        }
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
-        assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
-        assert!(Settings::default().to_string().contains("\nagent-updates = check\n"));
+        assert!(problems.len() == 1 && settings.agent_updates == Mode::Download, "{problems:?}");
         assert!(Settings::default().to_string().contains("\npull-watch = on\n"));
         assert!(Settings::default().to_string().contains("\nwriter =\n"));
         assert!(Settings::default().to_string().contains("\nreturn-while-working = adds\n"));

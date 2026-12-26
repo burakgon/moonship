@@ -20,6 +20,9 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// that Moonship can update, each program once.
 pub fn run(args: &[&str]) -> Result<(), String> {
     let has = |word: &str| args.contains(&word);
+    if args == ["--due"] {
+        return super::itself::due();
+    }
     let mut called = None;
     let mut names = Vec::new();
     let mut words = args.iter();
@@ -96,12 +99,50 @@ fn here(names: &[&str], anyway: bool, called: Option<&str>) -> Result<(), String
     // With those that run the same programs under other profiles.
     let agent = |id: &str| id.split('@').next().unwrap_or_default().to_owned();
     let read_of: Vec<(String, String)> = known.iter().filter(|(id, _)| wanted.iter().any(|(wanted, _)| agent(wanted) == agent(id))).chain(wanted.iter().filter(|(id, _)| !known.iter().any(|(known, _)| known == id))).cloned().collect();
-    let told: Vec<(String, String, J)> = read_of.iter().zip(versions::asked(&read_of, remote.is_some(), false)).map(|((id, title), told)| (id.clone(), title.clone(), J::parse(&told).unwrap_or_default())).collect();
-    let mut refused = Vec::new();
-    let mut chosen: Vec<Entry> = Vec::new();
+    let told = readings(&read_of, remote.is_some());
+    let (chosen, mut refused) = chosen(&told, &wanted, names.is_empty(), anyway);
+    if chosen.is_empty() && refused.is_empty() {
+        println!("{}", named(format!("Every agent on {place} that Moonship can update is current.")));
+        return Ok(());
+    }
+    begin(&chosen, std::mem::take(&mut refused), called)
+}
+
+/// Has the Core of the computer chosen, which its lines call by `called`,
+/// bring all of `chosen`, and follows them; what was `refused` before is said
+/// at the end.
+pub(super) fn begin(chosen: &[Entry], mut refused: Vec<String>, called: Option<&str>) -> Result<(), String> {
+    let remote = crate::bridge::selected().map(|computer| computer.name.clone());
+    let named = |why: String| called.map_or(why.clone(), |name| why.lines().map(|line| format!("{name}: {line}")).collect::<Vec<_>>().join("\n"));
+    if !chosen.is_empty() {
+        let asked = std::iter::once("start".to_owned()).chain(chosen.iter().map(Entry::asked)).collect();
+        match crate::cli::ask(&Request::Updates(asked)) {
+            Ok(Reply::Text { text }) => refused.extend(follow(&read(&text), chosen, called, remote.as_deref())),
+            Ok(Reply::Failed { reason }) if reason == "malformed request" => refused.push(versions::OLDER_CORE.into()),
+            Ok(Reply::Failed { reason }) => refused.push(reason),
+            Ok(_) => refused.push("The Core did not start it.".into()),
+            Err(why) => refused.push(why.to_string()),
+        }
+    }
+    if refused.is_empty() { Ok(()) } else { Err(named(refused.join("\n"))) }
+}
+
+/// What each of `profiles` told of its version, on the computer chosen: its
+/// id, its title and the reading.
+pub(super) type Reading = (String, String, J);
+
+pub(super) fn readings(profiles: &[(String, String)], remote: bool) -> Vec<Reading> {
+    profiles.iter().zip(versions::asked(profiles, remote, false)).map(|((id, title), told)| (id.clone(), title.clone(), J::parse(&told).unwrap_or_default())).collect()
+}
+
+/// What of `wanted` is to be updated, each program once, by what each
+/// `told`; and why not, of those that Moonship does not update. Of `all`,
+/// those that are behind, and nothing is said of the others.
+pub(super) fn chosen(told: &[Reading], wanted: &[(String, String)], all: bool, anyway: bool) -> (Vec<Entry>, Vec<String>) {
+    let (mut chosen, mut refused): (Vec<Entry>, _) = (Vec::new(), Vec::new());
     for (id, title, reading) in told.iter().filter(|(id, ..)| wanted.iter().any(|(wanted, _)| wanted == id)) {
         let why = versions::not_updated(title, reading);
-        if names.is_empty() && (why.is_some() || reading.str("state") != Some("behind")) {
+        if all && (why.is_some() || reading.str("state") != Some("behind")) {
             continue;
         }
         if let Some(why) = why {
@@ -118,21 +159,7 @@ fn here(names: &[&str], anyway: bool, called: Option<&str>) -> Result<(), String
         let title = if profiles.len() > 1 { crate::profiles::named(id).map_or_else(|| title.clone(), |(agent, _)| agent.title().to_owned()) } else { title.clone() };
         chosen.push(Entry { profile: id.clone(), profiles, title, from: said(reading, "installed"), to: said(reading, "newest"), beside: reading.flag("beside"), now: anyway, ..Entry::default() });
     }
-    if chosen.is_empty() && refused.is_empty() {
-        println!("{}", named(format!("Every agent on {place} that Moonship can update is current.")));
-        return Ok(());
-    }
-    if !chosen.is_empty() {
-        let asked = std::iter::once("start".to_owned()).chain(chosen.iter().map(Entry::asked)).collect();
-        match crate::cli::ask(&Request::Updates(asked)) {
-            Ok(Reply::Text { text }) => refused.extend(follow(&read(&text), &chosen, called, remote.as_deref())),
-            Ok(Reply::Failed { reason }) if reason == "malformed request" => refused.push(versions::OLDER_CORE.into()),
-            Ok(Reply::Failed { reason }) => refused.push(reason),
-            Ok(_) => refused.push("The Core did not start it.".into()),
-            Err(why) => refused.push(why.to_string()),
-        }
-    }
-    if refused.is_empty() { Ok(()) } else { Err(named(refused.join("\n"))) }
+    (chosen, refused)
 }
 
 /// Says how each of `chosen` goes until none is left that goes on, or only

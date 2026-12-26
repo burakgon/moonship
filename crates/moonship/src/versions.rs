@@ -490,7 +490,7 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     let kept = kept(&runtime);
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
     let stand_in = std::env::var(newest::STAND_IN).ok().filter(|folder| folder.starts_with('/'));
-    let places = Places { kept: kept.as_deref(), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in: stand_in.as_deref() };
+    let places = Places { kept: kept.as_deref(), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates != crate::app::updater::Mode::Off, stand_in: stand_in.as_deref() };
     let mut reading = read(profile, &runs, &places, fresh);
     reading.busy = busy(runs.agent, &reading.program);
     Ok(reading.json())
@@ -823,7 +823,7 @@ fn update_here(runner: &Runner, id: &str, title: &str, releases: Option<&str>) -
     let kept = kept(&runtime);
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
     let stand_in = releases.filter(|folder| folder.starts_with('/'));
-    let places = Places { kept: kept.as_deref(), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in };
+    let places = Places { kept: kept.as_deref(), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates != crate::app::updater::Mode::Off, stand_in };
     let before = read(id, &runs, &places, false);
     let told = J::parse(&before.json()).unwrap_or_else(J::obj);
     if let (true, State::Current, Some(now)) = (runner.kept(), before.state, &before.installed) {

@@ -310,6 +310,7 @@ fn main() -> ExitCode {
         ["handoff"] => handoff(),
         #[cfg(target_os = "linux")]
         ["install"] => update::install_package(),
+        ["updates", args @ ..] => updates::everything::run(args),
         ["update"] => update::run_command(false),
         ["update", "--check"] => update::run_command(true),
         ["update", "--here", args @ ..] => updates::own::run(args),
@@ -614,6 +615,15 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          runs, where Moonship's skill is set up
        moonship handoff                  move every Terminal to the moonship binary now
                                          installed, without stopping anything
+       moonship updates [--json] [--everywhere]
+                                         the versions of Moonship and of every
+                                         agent, here or on every connected
+                                         computer, and what goes on with them
+       moonship updates all [--everywhere]
+                                         bring all of them that are behind
+       moonship updates by-itself [install|check|off [moonship|agents]] [--everywhere]
+                                         whether new versions install by
+                                         themselves, are only told of, or neither
        moonship update [--check]         install the newest Moonship in place of the
                                          installation of Moonship, signed by
                                          BGN Research, and move every Terminal to

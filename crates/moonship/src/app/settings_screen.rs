@@ -632,7 +632,7 @@ impl Row {
             Row::Awake => "Keep awake",
             Row::AwakeScreen => "Let the screen sleep",
             Row::Sidebar(at) => NamedPage::ALL.get(usize::from(at)).map_or("", |page| page.name()),
-            Row::AgentUpdates => "Look for agent updates",
+            Row::AgentUpdates => "Agent updates",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
             Row::ChatWidth => "Chat width",
@@ -775,7 +775,7 @@ impl Row {
                 NamedPage::Tasks => "Comes under the list once there is a task, or you open its page.",
             }
             .into(),
-            Row::AgentUpdates => "Asks each agent's own source for a newer version, at most once an hour, and says so in Agents and in the bar.".into(),
+            Row::AgentUpdates => agent_updates_line(settings.agent_updates).into(),
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
@@ -1040,9 +1040,18 @@ fn awake_line(awake: crate::settings::Awake) -> String {
 /// What a choice of updates does, in a sentence.
 fn updates_line(mode: Mode) -> &'static str {
     match mode {
-        Mode::Download => "A new version comes down by itself and installs when you quit or click it. Open work is kept.",
+        Mode::Download => "A new version installs by itself, and the window goes on as it once nobody uses it. Open work is kept.",
         Mode::Check => "Moonship asks before it installs a new version. Open work is kept.",
         Mode::Off => "Moonship looks for a new version only when you choose Check for Updates.",
+    }
+}
+
+/// The same of the agents on this computer.
+fn agent_updates_line(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Download => "New versions of your agents install by themselves, once no agent they could disturb is at work.",
+        Mode::Check => "Moonship asks each agent's own source for a newer version, at most once an hour, and tells you of it.",
+        Mode::Off => "Moonship looks for no newer versions of your agents.",
     }
 }
 
@@ -1166,6 +1175,7 @@ fn after_line(days: Option<u16>) -> String {
 pub fn choice_line(part: Part, value: &str) -> Option<String> {
     Some(match part {
         Part::Updates => updates_line([Mode::Download, Mode::Check, Mode::Off].into_iter().find(|mode| mode.name() == value)?).into(),
+        Part::AgentUpdates => agent_updates_line(Mode::of(value)?).into(),
         Part::OpenAs => open_as_line(value == "chat").into(),
         Part::Option => option_line(settings::OPTION_KEYS.iter().find(|(_, name)| *name == value)?.0),
         Part::Steps => settings::Steps::ALL.into_iter().find(|steps| steps.word() == value)?.about().into(),
@@ -1390,7 +1400,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::SendWith | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::HeardBy | Part::Model(_) | Part::Microphone | Part::Tidy
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::AgentUpdates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::SendWith | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::HeardBy | Part::Model(_) | Part::Microphone | Part::Tidy
         ) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
@@ -1903,6 +1913,10 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|mode| (updates_label(mode).to_owned(), mode == settings.updates, "updates", mode.name().to_owned()))
                 .collect(),
+            Part::AgentUpdates => [Mode::Download, Mode::Check, Mode::Off]
+                .into_iter()
+                .map(|mode| (updates_label(mode).to_owned(), mode == settings.agent_updates, "agent-updates", mode.word().to_owned()))
+                .collect(),
             Part::OpenAs => [(true, "Chat", "chat"), (false, "Terminal", "terminal")]
                 .into_iter()
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
@@ -2026,6 +2040,7 @@ impl SettingsScreen {
             Part::Font => visible(&settings.font),
             Part::Option => option_label(settings.option).into(),
             Part::Updates => updates_label(settings.updates).into(),
+            Part::AgentUpdates => updates_label(settings.agent_updates).into(),
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::ChatWidth => chat_width_label(settings::chat_width_name(settings.chat_width)).into(),
             Part::Steps => settings.steps.name().into(),
@@ -2081,7 +2096,7 @@ impl SettingsScreen {
             Part::Test => (if crate::app::voice::known().testing { "Stop" } else { "Test" }).into(),
             Part::Tidy => tidy_label(&settings.voice.tidy),
             Part::Pick(_) | Part::Advanced => String::new(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake(_) | Part::AwakeScreen | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake(_) | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
         }
     }
 
@@ -2240,7 +2255,7 @@ impl SettingsScreen {
                 // In a column too narrow for words beside a control, the
                 // control stands under its row's words, as wide as it
                 // wants; a switch and what rings keep their place.
-                let switch = matches!(row, Row::Bar | Row::Sounds | Row::AwakeScreen | Row::Sidebar(_) | Row::AgentUpdates | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends | Row::Advanced)
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::AwakeScreen | Row::Sidebar(_) | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends | Row::Advanced)
                     || matches!(row, Row::Git(git) if git.kind() == GitKind::Switch);
                 let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
                 let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
@@ -2284,7 +2299,7 @@ impl SettingsScreen {
                     }
                     Row::AwakeScreen => controls.push((Part::AwakeScreen, the::switch_at(right, 0, scale))),
                     Row::Sidebar(at) => controls.push((Part::Sidebar(at), the::switch_at(right, 0, scale))),
-                    Row::AgentUpdates => controls.push((Part::AgentUpdates, the::switch_at(right, 0, scale))),
+                    Row::AgentUpdates => controls.push(pop(Part::AgentUpdates)),
                     Row::PullWatch => controls.push((Part::PullWatch, the::switch_at(right, 0, scale))),
                     Row::GoOn => controls.push((Part::GoOn, the::switch_at(right, 0, scale))),
                     Row::Ghostty => controls.push((Part::Ghostty, the::switch_at(right, 0, scale))),
@@ -2838,7 +2853,6 @@ impl SettingsScreen {
                 let writes = if rows == settings.sidebar_rows { Vec::new() } else { vec![("sidebar-rows", settings::sidebar_rows_value(rows))] };
                 Answer { writes, then: if on { Outcome::Stands(page) } else { Outcome::Stay } }
             }
-            Part::AgentUpdates => write("agent-updates", if settings.agent_updates { "off" } else { "check" }.into()),
             Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
             // Git hooks are allowed per project: its page is in Projects.
             Part::Git(GitRow::Hooks) => {
@@ -3361,14 +3375,13 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, style, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
+            Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
                 let settings = now.settings;
                 let on = match part {
                     Part::Git(row) => row.on(&settings.git),
                     Part::Bar => settings.bar,
                     Part::AwakeScreen => !settings.awake_screen,
                     Part::Sidebar(at) => self.row_stands(at, settings),
-                    Part::AgentUpdates => settings.agent_updates,
                     Part::PullWatch => settings.pull_watch,
                     Part::GoOn => settings.go_on,
                     Part::Ghostty => settings.ghostty_keys,
@@ -3538,7 +3551,6 @@ impl SettingsScreen {
                 Part::Awake(awake) if now.settings.awake == awake => "on".into(),
                 Part::AwakeScreen => (if now.settings.awake_screen { "off" } else { "on" }).into(),
                 Part::Sidebar(at) => (if self.row_stands(at, now.settings) { "on" } else { "off" }).into(),
-                Part::AgentUpdates => (if now.settings.agent_updates { "on" } else { "off" }).into(),
                 Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
                 Part::Git(row) => row.value(&now.settings.git),
                 Part::GoOn => (if now.settings.go_on { "on" } else { "off" }).into(),

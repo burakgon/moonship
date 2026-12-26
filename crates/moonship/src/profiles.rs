@@ -1364,11 +1364,14 @@ pub struct Can {
     pub signs: bool,
     /// It brings Moonship up to date (`updates::MOONSHIP`).
     pub moonship: bool,
+    /// What it does of itself about newer versions (`updates::itself`); none
+    /// from one that does nothing of itself.
+    pub itself: Option<crate::updates::itself::Itself>,
 }
 
 impl Can {
     /// All of it, as a Core of this version does.
-    pub const ALL: Can = Can { updates: true, signs: true, moonship: true };
+    pub const ALL: Can = Can { updates: true, signs: true, moonship: true, itself: None };
 }
 
 impl Profiles {
@@ -1400,8 +1403,9 @@ impl Profiles {
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        let Can { updates, signs, moonship } = can;
-        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true,"{SIGN_IN}":{signs},"{}":{updates},"{}":{moonship},"{}":true}}"#, profiles.join(","), problems.join(","), crate::updates::FLAG, crate::updates::MOONSHIP, crate::mcp_list::asked::HERE)
+        let Can { updates, signs, moonship, itself } = can;
+        let itself = itself.map_or_else(String::new, |itself| itself.json());
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true,"{SIGN_IN}":{signs},"{}":{updates},"{}":{moonship},{itself}"{}":true}}"#, profiles.join(","), problems.join(","), crate::updates::FLAG, crate::updates::MOONSHIP, crate::mcp_list::asked::HERE)
     }
 }
 

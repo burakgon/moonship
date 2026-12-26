@@ -170,6 +170,9 @@ impl Moonship {
             // And for as long after the last agent stopped as `awake-after`
             // says, in milliseconds, or a minute.
             .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.dir.join("awake-after")).unwrap_or_default().trim())
+            // Nothing looks by itself for what is newer, but where
+            // `looks-after` says how many milliseconds after the start.
+            .env("MOONSHIP_LOOKS_AFTER", std::fs::read_to_string(self.dir.join("looks-after")).unwrap_or_default().trim())
             .env("HOME", &home)
             .env("SHELL", self.shell.map_or(shell, PathBuf::from))
             // A folder for the addresses that tell the newest version of
@@ -15456,11 +15459,9 @@ fn an_update_asked_for_from_elsewhere_is_brought_by_the_core_and_the_window_goes
     assert_eq!(ms.ok(&["layout"]), format!("tab {id}\n"));
 }
 
-/// A Moonship that is one program alone, as a window puts it on a server,
-/// becomes the next one by the signed list that every release has.
-#[test]
-fn a_program_alone_becomes_the_next_version_by_a_signed_list_and_every_terminal_lives_on() {
-    let ms = Moonship::new();
+/// A Moonship that is one program alone, as a window puts it on a server:
+/// that program, and the list of a release beside it, which is not signed.
+fn alone(ms: &Moonship) -> (PathBuf, PathBuf) {
     let program = ms.dir.join("home/.local/lib/moonship/bin/moonship");
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_moonship"), &program).unwrap();
@@ -15472,17 +15473,55 @@ fn a_program_alone_becomes_the_next_version_by_a_signed_list_and_every_terminal_
     for name in ["linux-x86_64", "linux-aarch64", "macos-arm64"] {
         std::fs::write(release.join(format!("moonship-server-{name}.gz")), include_bytes!("data/alone/moonship-server.gz")).unwrap();
     }
-    let run = |args: &[&str]| {
-        let out = ms
-            .command_from(&program, args)
-            .env("MOONSHIP_UPDATE_FEED", format!("file://{}", list.display()))
-            .env("MOONSHIP_UPDATE_TRUST", include_str!("data/alone/key.pem"))
-            .env("NEXT_PROGRAM", env!("CARGO_BIN_EXE_moonship"))
-            .output()
-            .unwrap();
-        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
-    };
-    let version = || String::from_utf8(ms.command_from(&program, &["--version"]).output().unwrap().stdout).unwrap();
+    (program, list)
+}
+
+/// What that program does with `args`, its releases those of `list`: whether
+/// it went well, and all it said.
+fn run_alone(ms: &Moonship, (program, list): &(PathBuf, PathBuf), args: &[&str]) -> (bool, String) {
+    let out = ms
+        .command_from(program, args)
+        .env("MOONSHIP_UPDATE_FEED", format!("file://{}", list.display()))
+        .env("MOONSHIP_UPDATE_TRUST", include_str!("data/alone/key.pem"))
+        .env("NEXT_PROGRAM", env!("CARGO_BIN_EXE_moonship"))
+        .output()
+        .unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+}
+
+/// The same with nobody there: it does not ask, and what is not signed does
+/// not come.
+#[test]
+fn a_moonship_nobody_looks_after_becomes_the_next_version_by_itself() {
+    let ms = Moonship::new();
+    let lone = alone(&ms);
+    std::fs::write(&lone.1, include_str!("data/alone/servers.txt")).unwrap();
+    std::fs::write(ms.dir.join("looks-after"), "100").unwrap();
+    let (_, id) = run_alone(&ms, &lone, &["open", "--", "sh", "-c", "echo before; exec sleep 600"]);
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let deadline = patience();
+    while String::from_utf8(ms.command_from(&lone.0, &["--version"]).output().unwrap().stdout).unwrap() != "moonship 99.0.0\n" {
+        assert!(Instant::now() < deadline, "it stayed as it was: {:?}", std::fs::read_to_string(ms.dir.join("state/updates")));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Told as done by itself, and nothing of it among the Terminals.
+    while !std::fs::read_to_string(ms.dir.join("state/updates")).is_ok_and(|kept| kept.contains(r#""state":"done""#) && kept.contains(r#""by_itself":true"#)) {
+        assert!(Instant::now() < deadline, "{:?}", std::fs::read_to_string(ms.dir.join("state/updates")));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(ms.ok(&["layout"]), format!("tab {}\n", id.trim()));
+    assert_eq!(std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap(), keeper);
+    ms.wait_for_screen(id.trim(), |rows| rows.contains(&"before"));
+}
+
+/// It becomes the next one by the signed list that every release has.
+#[test]
+fn a_program_alone_becomes_the_next_version_by_a_signed_list_and_every_terminal_lives_on() {
+    let ms = Moonship::new();
+    let lone = alone(&ms);
+    let (program, list) = &lone;
+    let run = |args: &[&str]| run_alone(&ms, &lone, args);
+    let version = || String::from_utf8(ms.command_from(program, &["--version"]).output().unwrap().stdout).unwrap();
     let (_, id) = run(&["open", "--", "sh", "-c", "echo before; exec sleep 600"]);
     let id = id.trim();
     ms.wait_for_screen(id, |rows| rows.contains(&"before"));
@@ -15493,7 +15532,7 @@ fn a_program_alone_becomes_the_next_version_by_a_signed_list_and_every_terminal_
     assert!(!ok && said.contains("not signed as Moonship"), "{said}");
     assert!(version().contains(env!("CARGO_PKG_VERSION")));
 
-    std::fs::write(&list, include_str!("data/alone/servers.txt")).unwrap();
+    std::fs::write(list, include_str!("data/alone/servers.txt")).unwrap();
     let (ok, said) = run(&["update", "--check"]);
     assert!(ok && said.contains("99.0.0"), "{said}");
     let told = brought::brought(&ms.dir.join("run"), "");

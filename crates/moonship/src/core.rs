@@ -308,6 +308,8 @@ enum Source {
     Branches,
     /// The agents of this computer were looked at, or set up.
     SetUp,
+    /// What there is to bring by itself was looked for.
+    UpdatesDue,
 }
 
 struct Core {
@@ -1322,6 +1324,7 @@ impl Core {
         self.files = files::Files::new(&self.exe);
         self.flusher = self.restore_path.clone().and_then(|path| restore::Flusher::start(path, sleeper::flusher()));
         self.begin_set_up();
+        self.begin_looking();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
                 self.follow_folder(id);
@@ -1376,6 +1379,7 @@ impl Core {
             (sys::EVFILT_READ, Some(Source::Awake)) => self.layout_changed |= self.keeping.heard(),
             (sys::EVFILT_READ, Some(Source::Branches)) => self.projects.branches_read(&self.kq),
             (sys::EVFILT_READ, Some(Source::SetUp)) => self.set_up_done(),
+            (sys::EVFILT_READ, Some(Source::UpdatesDue)) => self.updates_found(),
             (sys::EVFILT_VNODE, _) => self.projects.head_event(fd),
             // A program that told how to resume it ended; once the grace
             // is over, it is forgotten. Nobody joins it any more.
@@ -1392,6 +1396,7 @@ impl Core {
             // The list is tended as the turn ends.
             (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == updates::TIMER => self.update_timer(),
+            (sys::EVFILT_TIMER, _) if ev.ident == updates::looks::TIMER => self.look_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == signing::TIMER => self.sign_in_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == pages::TIMER => self.window_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == KEEP => self.restore_changed = true,
@@ -3111,6 +3116,7 @@ impl Core {
         let Some(requester) = self.handoff.take() else { return };
         self.leave_gates();
         self.leave_set_up();
+        self.stop_looking();
         self.finish_finds();
         self.leave_windows();
         self.list.settle();

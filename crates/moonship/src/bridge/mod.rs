@@ -188,6 +188,7 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
             | "sleep"
             | "wake"
             | "usage"
+            | "updates"
             | "tasks"
             | "join"
             | "divide"

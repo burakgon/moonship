@@ -1786,7 +1786,7 @@ impl Viewer {
         let (keeps_up, waker) = (self.keeps_up(view), view.waker());
         let mut sections = self.agents_sections();
         for (at, section) in sections.iter_mut().enumerate() {
-            section.versions &= section.computer != "local" || self.settings.agent_updates;
+            section.versions &= section.computer != "local" || self.settings.agent_updates != updater::Mode::Off;
             let bar = match at {
                 0 => self.bar.as_ref(),
                 _ => self.fleet.bar(&section.connection),
@@ -3115,7 +3115,9 @@ impl Viewer {
         super::talk::set_widest(settings.chat_width);
         super::talk::set_text_size(settings.chat_text_size);
         super::talk::set_send_held(settings.send_held);
-        let updates = settings.agent_updates != self.settings.agent_updates;
+        let updates = (settings.agent_updates == updater::Mode::Off) != (self.settings.agent_updates == updater::Mode::Off);
+        // The Core of here does of itself what these say.
+        let itself = crate::updates::itself::Itself::of(&settings) != crate::updates::itself::Itself::of(&self.settings);
         let keys = (&settings.keybinds, settings.ghostty_keys) != (&self.settings.keybinds, self.settings.ghostty_keys);
         self.settings = settings;
         if self.main() {
@@ -3128,10 +3130,13 @@ impl Viewer {
         // they are turned off, and is asked for where they are turned on.
         if updates {
             let ids = self.bar.as_ref().filter(|bar| bar.foot.on && bar.projects.ready && bar.projects.versions).and_then(|bar| bar.projects.profiles.as_ref()).map(|profiles| profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>());
-            if let Some(ids) = ids.filter(|_| self.keeps_up(view) && self.settings.agent_updates && !self.connection.remote()) {
+            if let Some(ids) = ids.filter(|_| self.keeps_up(view) && self.settings.agent_updates != updater::Mode::Off && !self.connection.remote()) {
                 self.connection.ask_versions(&ids, &view.waker(), false);
             }
             self.tend_foot(view, false);
+        }
+        if itself && self.main() {
+            self.tell_itself();
         }
         let repaint = self.theme.background != theme.background && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty());
         self.theme = theme;

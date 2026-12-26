@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 
 pub mod asks;
 pub mod command;
+pub mod everything;
+pub mod itself;
 pub mod own;
 pub mod run;
 pub mod why;
@@ -51,6 +53,14 @@ impl Kind {
             Kind::Update => "update",
             Kind::Install => "install",
             Kind::Moonship => "moonship",
+        }
+    }
+
+    fn of(word: &str) -> Kind {
+        match word {
+            "install" => Kind::Install,
+            "moonship" => Kind::Moonship,
+            _ => Kind::Update,
         }
     }
 }
@@ -139,12 +149,29 @@ pub struct Entry {
     /// The window that is open there still is of the version before: it
     /// takes the new one on as soon as nothing is lost by it.
     pub window: bool,
+    /// That computer began it by itself, and nobody waits for it
+    /// ([`itself`]).
+    pub by_itself: bool,
+    /// When it was over, in seconds since 1970; 0 before that.
+    pub at: u64,
 }
 
 impl Entry {
+    /// Whether it is of the same thing as `other`: that program, or
+    /// Moonship there.
+    fn same(&self, other: &Entry) -> bool {
+        self.kind == other.kind && self.on == other.on && (self.of(&other.profile) || other.of(&self.profile))
+    }
+
     /// Whether it is of `profile`, or of one that runs the same program.
     pub fn of(&self, profile: &str) -> bool {
         self.profile == profile || self.profiles.iter().any(|other| other == profile)
+    }
+
+    /// Whether it wants the person: it asks something, or did not go
+    /// through.
+    pub fn wants(&self) -> bool {
+        matches!(self.state, State::Asks(_) | State::Quiet(_) | State::Failed(_) | State::Cut(_))
     }
 
     /// How it stands, in the words every place says it with.
@@ -231,6 +258,12 @@ impl Entry {
         if self.window {
             told.set("window", "waits");
         }
+        if self.by_itself {
+            told.set("by_itself", true);
+        }
+        if self.at > 0 {
+            told.set("at", self.at);
+        }
         told
     }
 
@@ -256,11 +289,7 @@ impl Entry {
         }
         Some(Entry {
             id: count("id") as u32,
-            kind: match told.str("kind") {
-                Some("install") => Kind::Install,
-                Some("moonship") => Kind::Moonship,
-                _ => Kind::Update,
-            },
+            kind: told.str("kind").map(Kind::of).unwrap_or_default(),
             title: Some(said("title")).filter(|title| !title.is_empty()).unwrap_or_else(|| profile.clone()),
             profile,
             profiles,
@@ -274,13 +303,15 @@ impl Entry {
             kept: count("kept"),
             on: said("on"),
             window: told.str("window") == Some("waits"),
+            by_itself: told.flag("by_itself"),
+            at: count("at") as u64,
         })
     }
 
     /// What asks a computer for it: a word of `Request::Updates`.
     pub fn asked(&self) -> String {
         let mut told = self.json();
-        for key in ["id", "state", "terminal", "shown", "kept", "window"] {
+        for key in ["id", "state", "terminal", "shown", "kept", "window", "by_itself", "at"] {
             told.remove(key);
         }
         told.text()
@@ -289,7 +320,7 @@ impl Entry {
     /// What asks for it, read.
     pub fn from_asked(word: &str) -> Option<Entry> {
         let told = J::parse(word)?.with("state", "queued");
-        let entry = Entry { id: 0, terminal: None, shown: false, kept: 0, window: false, ..Entry::read(&told)? };
+        let entry = Entry { id: 0, terminal: None, shown: false, kept: 0, window: false, by_itself: false, at: 0, ..Entry::read(&told)? };
         (!entry.profile.is_empty()).then_some(entry)
     }
 }
@@ -300,6 +331,11 @@ pub struct Book {
     pub entries: Vec<Entry>,
     /// The number given last.
     last: u32,
+    /// What did not go through by itself.
+    tries: itself::Tries,
+    /// When this computer looked last for what is newer, by itself: in
+    /// seconds since 1970, and 0 where it never did.
+    pub looked: u64,
 }
 
 /// As its Core tells them to windows and commands; nothing where there are
@@ -347,18 +383,71 @@ impl Book {
             left = self.away(None);
         }
         for entry in asked {
-            let same = |had: &Entry| had.kind == entry.kind && had.on == entry.on && (had.of(&entry.profile) || entry.of(&had.profile));
-            if let Some(had) = self.entries.iter_mut().find(|had| same(had) && !had.state.over()) {
-                // Asked for at once, one that waits waits no longer.
-                had.now |= entry.now;
-                continue;
+            let had = self.entries.iter_mut().find(|had| had.same(&entry) && !had.state.over());
+            match had {
+                // Asked for at once, one that waits waits no longer. And one
+                // that a person asks for is theirs from there on.
+                Some(had) => (had.now, had.by_itself) = (had.now || entry.now, false),
+                None => left.extend(self.take(entry)),
             }
-            left.extend(self.entries.iter().filter(|had| same(had)).filter_map(Entry::hidden));
-            self.entries.retain(|had| !same(had));
-            self.last = self.last.wrapping_add(1).max(1);
-            self.entries.push(Entry { id: self.last, state: State::Queued, ..entry });
         }
         left
+    }
+
+    /// Has `entry` stand at the end, in the place of what came of it before.
+    fn take(&mut self, entry: Entry) -> Vec<u32> {
+        let left = self.entries.iter().filter(|had| had.same(&entry)).filter_map(Entry::hidden).collect();
+        self.entries.retain(|had| !had.same(&entry));
+        self.last = self.last.wrapping_add(1).max(1);
+        self.entries.push(Entry { id: self.last, state: State::Queued, terminal: None, ..entry });
+        left
+    }
+
+    /// Takes in what this computer found to bring by itself: nothing that is
+    /// under way, nothing it tried often enough, and nothing twice. What
+    /// came of others stays until a person puts it away or asks for more.
+    /// Whether anything of it is to be done; and the Terminals that nothing
+    /// needs any more.
+    pub fn found(&mut self, due: Vec<Entry>) -> (bool, Vec<u32>) {
+        let (before, mut left) = (self.last, Vec::new());
+        for entry in due {
+            if self.entries.iter().any(|had| had.same(&entry) && !had.state.over()) || !self.tries.allows(&entry) {
+                continue;
+            }
+            left.extend(self.take(Entry { by_itself: true, now: false, ..entry }));
+        }
+        (self.last != before, left)
+    }
+
+    /// Notes what the one with number `id` came to, `at` that time. One that
+    /// did not go through by itself is out until a later look, which tries
+    /// it again, and stays only once that was often enough. The Terminal that
+    /// nothing needs any more is given back.
+    pub fn settle(&mut self, id: u32, state: State, at: u64) -> Option<u32> {
+        let entry = self.entries.iter_mut().find(|entry| entry.id == id)?;
+        entry.state = state;
+        if !entry.state.over() {
+            return None;
+        }
+        entry.at = at;
+        let entry = entry.clone();
+        match entry.state {
+            State::Done => self.tries.came(&entry),
+            _ if entry.by_itself && self.tries.fell(&entry) => {
+                self.entries.retain(|entry| entry.id != id);
+                return entry.hidden();
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// The one with number `id`, which began by itself, asks something: that
+    /// version is the person's from now on.
+    pub fn leave(&mut self, id: u32) {
+        if let Some(entry) = self.entries.iter().find(|entry| entry.id == id) {
+            self.tries.refused(entry);
+        }
     }
 
     /// Puts away what came of `id`, or of all that are over. The Terminals
@@ -375,15 +464,18 @@ impl Book {
     pub fn again(&mut self, id: u32) -> Result<Option<u32>, String> {
         let entry = self.get_mut(id).filter(|entry| matches!(entry.state, State::Failed(_) | State::Cut(_))).ok_or(GONE)?;
         let left = entry.hidden();
-        (entry.state, entry.terminal, entry.shown, entry.kept) = (State::Queued, None, false, 0);
+        *entry = Entry { state: State::Queued, terminal: None, shown: false, kept: 0, by_itself: false, at: 0, ..std::mem::take(entry) };
         Ok(left)
     }
 
     /// Takes out one that did not begin.
     pub fn out(&mut self, id: u32) -> Result<(), String> {
-        let began = self.get(id).ok_or(GONE)?.state.runs();
-        if began {
+        let entry = self.get(id).ok_or(GONE)?.clone();
+        if entry.state.runs() {
             return Err("It is being updated already.".into());
+        }
+        if entry.by_itself && entry.state.to_begin() {
+            self.tries.refused(&entry);
         }
         self.entries.retain(|entry| entry.id != id || entry.state.over());
         Ok(())
@@ -407,7 +499,8 @@ impl Book {
     /// The file's text: whose Terminals it names, when that computer began,
     /// and each of them.
     fn text(&self, owner: Owner, boot: u64) -> String {
-        J::obj().with("keeper", u64::from(owner.0)).with("since", owner.1.to_string()).with("boot", boot.to_string()).with("last", u64::from(self.last)).with("updates", self.entries.iter().map(Entry::json).collect::<Vec<_>>()).text()
+        let kept = J::obj().with("keeper", u64::from(owner.0)).with("since", owner.1.to_string()).with("boot", boot.to_string()).with("last", u64::from(self.last));
+        kept.with("updates", self.entries.iter().map(Entry::json).collect::<Vec<_>>()).with("tried", self.tries.json()).with("looked", self.looked).text()
     }
 
     /// What the file tells the Core of `owner`: where another's Terminals
@@ -416,14 +509,20 @@ impl Book {
     fn of_text(text: &str, owner: Owner, boot: u64) -> Option<Book> {
         let told = J::parse(text)?;
         let number = |key: &str| told.str(key).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
-        let mut book = Book { entries: told.arr("updates").iter().filter_map(Entry::read).collect(), last: told.num("last").map_or(0, |n| n as u32) };
+        let mut book = Book {
+            entries: told.arr("updates").iter().filter_map(Entry::read).collect(),
+            last: told.num("last").map_or(0, |n| n as u32),
+            tries: itself::Tries::read(told.arr("tried")),
+            looked: told.num("looked").filter(|n| *n >= 0.).map_or(0, |n| n as u64),
+        };
         if (told.num("keeper").map_or(0, |n| n as u32), number("since")) == owner {
             return Some(book);
         }
         // 0.42.2 could not read on a Mac when that started, and kept a 0.
         let known = boot != 0 && number("boot") != 0;
         let why = if known && boot.abs_diff(number("boot")) > SAME_BOOT { RESTARTED } else { STOPPED };
-        book.entries.retain(|entry| entry.state != State::Done);
+        // What began by itself and was cut begins by itself again.
+        book.entries.retain(|entry| entry.state != State::Done && !(entry.by_itself && !entry.state.over()));
         for entry in &mut book.entries {
             (entry.terminal, entry.shown) = (None, false);
             if !entry.state.over() {
@@ -444,7 +543,7 @@ impl Book {
 
     /// Writes it, or takes the file away where there is nothing to keep.
     pub fn keep(&self, path: &Path, owner: Owner, boot: u64) -> std::io::Result<()> {
-        if self.entries.is_empty() {
+        if *self == (Book { last: self.last, ..Book::default() }) {
             return match std::fs::remove_file(path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),

@@ -3,8 +3,8 @@
 //! what runs in the Terminal that its Core opens for the update, of this
 //! computer or, by way of it, of another one it is connected with.
 
-use super::GONE;
 use super::run::{Came, Runner};
+use super::{Entry, GONE, Kind};
 use super::why;
 use crate::bridge::{self, Step};
 use crate::chat::js::J;
@@ -77,6 +77,19 @@ pub fn reading(fresh: bool) -> String {
     told.with("busy", 0usize).with("read", newest.map_or(read, |newest| newest.read.min(read))).text()
 }
 
+/// The update of Moonship from one version to another: of this computer, or
+/// of the connected one `on`.
+pub(super) fn entry(from: &str, to: &str, on: &str) -> Entry {
+    Entry { kind: Kind::Moonship, profile: NAME.into(), profiles: vec![NAME.into()], title: "Moonship".into(), from: from.into(), to: to.into(), on: on.into(), ..Entry::default() }
+}
+
+/// What there is to bring here, by what [`reading`] told: nothing where it is
+/// the newest, or where Moonship does not bring it.
+pub(super) fn due(reading: &J) -> Option<Entry> {
+    let said = |key: &str| reading.str(key).unwrap_or_default();
+    (reading.flag("runs") && said("state") == versions::State::Behind.word()).then(|| entry(said("installed"), said("newest"), ""))
+}
+
 /// The version that `program` says it is.
 fn says(program: &Path) -> Result<String, String> {
     let said = Command::new(program).arg("--version").stdin(Stdio::null()).output().map_err(|e| format!("Moonship did not say its version: {e}"))?;
@@ -111,7 +124,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         ["--feed", feed, "--trust", trust] => Some(((*feed).to_owned(), (*trust).to_owned())),
         _ => None,
     };
-    let entry = runner.mine().filter(|entry| entry.kind == super::Kind::Moonship).ok_or(GONE)?;
+    let entry = runner.mine().filter(|entry| entry.kind == Kind::Moonship).ok_or(GONE)?;
     update::aloud(true);
     let (came, which) = if entry.on.is_empty() {
         (here(&runner, stands_in.as_ref()), "Moonship".to_owned())

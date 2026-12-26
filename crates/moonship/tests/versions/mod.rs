@@ -673,6 +673,54 @@ fn an_agent_at_work_is_waited_for_where_its_files_are_replaced_unless_the_person
     answered(&ms);
 }
 
+/// The Core does it with nobody there, where the settings have it so: what is
+/// behind comes, what does not go through is told nobody and tried again.
+#[test]
+fn what_is_behind_comes_by_itself_and_what_did_not_go_through_is_tried_again() {
+    let ms = updatables();
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(ms.dir.join("config/settings"), "agent-updates = check\nupdates = off\n").unwrap();
+    std::fs::write(ms.dir.join("looks-after"), "100").unwrap();
+    let fails = ms.dir.join("home/update-fails");
+    std::fs::write(&fails, "npm error code ENOSPC\n").unwrap();
+    let by_itself = |how: &str| ok(&ms, &["updates", "by-itself", how, "agents"]);
+    assert_eq!(ok(&ms, &["updates", "by-itself"]), "New versions of Moonship are not looked for, those of the agents are told of, and installed when you say so.\n");
+    assert!(runs(&ms).iter().all(|line| !line.contains("update") && !line.contains("install")), "{:?}", runs(&ms));
+
+    // Turned on, it begins at once: npm brings Pi, the two others fail.
+    assert_eq!(by_itself("install"), "New versions of Moonship are not looked for, those of the agents install by themselves.\n");
+    assert!(std::fs::read_to_string(ms.dir.join("config/settings")).unwrap().starts_with("agent-updates = install\n"));
+    let kept = |holds: &dyn Fn(&str) -> bool| {
+        let deadline = patience();
+        loop {
+            let kept = std::fs::read_to_string(ms.dir.join("state/updates")).unwrap_or_default();
+            if holds(&kept) {
+                break kept;
+            }
+            assert!(Instant::now() < deadline, "{kept}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let told = kept(&|kept| kept.matches(r#""times":1"#).count() == 2 && kept.contains(r#""state":"done""#));
+    assert!(told.contains(r#""profile":"pi""#) && told.contains(r#""by_itself":true"#) && !told.contains(r#""state":"failed""#), "{told}");
+    assert_eq!(ok(&ms, &["agents", "versions", "pi"]).split_whitespace().nth(1), Some("1.10.0"), "{}", ok(&ms, &["agents", "versions", "pi"]));
+
+    // Looked for anew, both go through; nothing was done twice, and nothing
+    // of it stands in the list.
+    std::fs::remove_file(&fails).unwrap();
+    by_itself("check");
+    by_itself("install");
+    let told = kept(&|kept| kept.matches(r#""state":"done""#).count() == 3);
+    assert!(!told.contains(r#""times""#), "{told}");
+    let ran = runs(&ms);
+    assert_eq!(ran.iter().filter(|line| line.starts_with("npm install")).count(), 1, "{ran:?}");
+    assert!(ran.iter().all(|line| !line.starts_with("decoy")), "{ran:?}");
+    assert_eq!(sidebar_rows(&ms), Vec::<String>::new());
+    let all = ok(&ms, &["updates"]);
+    assert!(all.contains("\nCodex 0.179.0\n") && all.contains("\nPi 1.10.0\n"), "{all}");
+    answered(&ms);
+}
+
 /// What the Core tells of Terminal `id`, as `moonship sidebar` prints it:
 /// `terminal`, its id, its name or title, its program, how it ended, its
 /// agent's status, kind and app, and on.

@@ -10,10 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-/// What the App does of itself, as Ghostty's `auto-update` has it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// What Moonship does of itself about what is newer, of its own and of the
+/// agents (ADR-0078).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Mode {
-    /// Fetches what is newer, and tells that it is ready.
+    /// Brings it by itself.
+    #[default]
     Download,
     /// Tells that something newer is out, fetched when the user says.
     Check,
@@ -29,6 +31,19 @@ impl Mode {
             Mode::Check => "check",
             Mode::Off => "off",
         }
+    }
+
+    /// As a computer says it to others, and the settings of its agents: what
+    /// is brought by itself is installed, too.
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::Download => "install",
+            other => other.name(),
+        }
+    }
+
+    pub fn of(word: &str) -> Option<Mode> {
+        [Mode::Download, Mode::Check, Mode::Off].into_iter().find(|mode| mode.word() == word)
     }
 }
 
@@ -104,6 +119,9 @@ const TOLD: Duration = Duration::from_secs(6);
 
 struct State {
     mode: Mode,
+    /// Whether this computer's Core brings what is newer by itself: none
+    /// while that is not known.
+    left: Option<bool>,
     stage: Stage,
     asked: Asked,
     /// What the feed told of last.
@@ -148,7 +166,7 @@ impl Updater {
     /// finds out: the window opens meanwhile.
     pub fn new(mode: Mode, first: Duration) -> Option<(Updater, Worker)> {
         let bundle = update::running_bundle()?;
-        let state = State { mode, stage: Stage::Quiet, asked: Asked::Nothing, release: None, fetched: None, until: None, source: None, preview: None };
+        let state = State { mode, left: None, stage: Stage::Quiet, asked: Asked::Nothing, release: None, fetched: None, until: None, source: None, preview: None };
         let shared = Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new() });
         let worker = Worker { shared: shared.clone(), bundle: bundle.clone(), first };
         Some((Updater { shared, bundle }, worker))
@@ -165,6 +183,16 @@ impl Updater {
     pub fn set_mode(&self, mode: Mode) {
         lock(&self.shared).mode = mode;
         self.shared.changed.notify_all();
+    }
+
+    /// Whether the Core of this computer brings what is newer by itself:
+    /// the App then leaves it to that, but for what the user asks.
+    pub fn leave(&self, brings: Option<bool>) {
+        let mut state = lock(&self.shared);
+        if state.left != brings {
+            state.left = brings;
+            self.shared.changed.notify_all();
+        }
     }
 
     pub fn inspect(&self) {
@@ -378,7 +406,8 @@ impl Worker {
             if now >= *next {
                 *next = now + DAY;
                 let busy = !matches!(state.stage, Stage::Quiet | Stage::Newest | Stage::Failed(_));
-                if state.mode != Mode::Off && !busy {
+                let left = state.mode == Mode::Download && state.left == Some(true);
+                if state.mode != Mode::Off && !busy && !left {
                     return Asked::Nothing;
                 }
             }
