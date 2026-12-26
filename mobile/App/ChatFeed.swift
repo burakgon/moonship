@@ -619,6 +619,12 @@ final class ChatFeed {
             }
         }
 
+        /// Whether a step has a line of its own in it.
+        func shows(_ step: String) -> Bool {
+            guard case .steps(_, _, let shown, _) = self else { return false }
+            return shown.contains { $0.id == step }
+        }
+
         /// The place of the first of what it shows.
         var at: Double {
             switch self {
@@ -718,7 +724,7 @@ final class ChatFeed {
         if case .ran = sheet { sheet = nil }
     }
 
-    private func open(_ turn: String, at wanted: @escaping (ChatItem) -> Bool) {
+    func open(_ turn: String, at wanted: @escaping (ChatItem) -> Bool) {
         // What is not here yet cannot be opened: the turn first, and that in it then.
         if lacks(turn) {
             sights[turn] = wanted

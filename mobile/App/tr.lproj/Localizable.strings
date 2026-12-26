@@ -2171,6 +2171,8 @@
 "1 sub-agent working" = "1 alt ajan çalışıyor";
 "%lld sub-agents working" = "%lld alt ajan çalışıyor";
 "Working now" = "Şu an çalışanlar";
+"Sub-agent" = "Alt ajan";
+"Asks you" = "Size soruyor";
 "%@ does not say which sub-agents work now." = "%@ şu anda hangi alt ajanların çalıştığını söylemiyor.";
 "Types" = "Türler";
 "Built in" = "Yerleşik";

@@ -51,6 +51,24 @@ internal fun List<ChatItem>.goingOn(): List<ChatItem> = filter { item ->
 /** Those of what goes on by itself that are sub-agents at work. */
 internal fun List<ChatItem>.helpers(): List<ChatItem> = filter { it.json.optString("verb") == "agent" }
 
+/** The sub-agents that ended beside those at work, in a turn of theirs or after the first of them began: the failed, then the stopped, then the done, in each the
+ * newest first (0.48). */
+internal fun List<ChatItem>.endedBeside(): List<ChatItem> {
+    fun agent(item: ChatItem) = item.kind == "step" && item.within == null && item.json.optString("verb") == "agent"
+    val first = indexOfFirst { agent(it) && it.state == "doing" }
+    if (first < 0) return emptyList()
+    val turns = subList(first, size).filter { agent(it) && it.state == "doing" }.mapNotNullTo(HashSet()) { it.turn }
+    val beside = withIndex().filter { (at, item) -> agent(item) && (at > first || item.turn?.let(turns::contains) == true) }.map { it.value }.asReversed()
+    return listOf("failed", "stopped", "done").flatMap { end -> beside.filter { it.state == end } }
+}
+
+/** All of those turns of sub-agents at work that were told folded, while the list of them is looked at: who ended in them is not here without that. */
+@Composable
+internal fun WholeTurnsOf(room: ChatRoom, helpers: List<ChatItem>) {
+    val apart = helpers.mapNotNull { it.turn }.filter { it in room.turns.left }.distinct()
+    LaunchedEffect(room, apart, room.ready) { if (room.ready) for (turn in apart) room.turns.bring(turn) }
+}
+
 /** The plan of the last turn: while it runs, and after it with "All done". */
 internal fun ChatRoom.plan(): ChatItem? {
     val last = items.lastOrNull { it.kind == "turn" }?.id ?: return null

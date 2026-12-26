@@ -63,11 +63,12 @@ internal class SubAgentTypes(told: JSONObject, folder: String) {
 /** The field's words with a sub-agent's type named before them ([begin]), to be told what it shall do. */
 internal fun usedIn(begin: String, written: String): String = begin.trimEnd() + " " + written.trimStart()
 
-/** The sub-agents of a conversation: the [helpers] at work, each with its stop, and the types the agent may hand work to here, the project's, the person's and
+/** The sub-agents of a conversation: the [helpers] at work, each with what it does and its stop, those that [ended] beside them, and the types the agent may hand work to here, the project's, the person's and
  * its own. A type is a file, which opens over this; a new one is made in the project, where it is known where one goes. */
 @Composable
-internal fun AboutAgents(fleet: Fleet, session: Session, room: ChatRoom, helpers: List<ChatItem>, leave: (() -> Unit)?, back: () -> Unit) {
+internal fun AboutAgents(fleet: Fleet, session: Session, room: ChatRoom, helpers: List<ChatItem>, ended: List<ChatItem>, leave: (() -> Unit)?, back: () -> Unit) {
     val told = room.tells.types
+    val shows = prefs.chatSteps
     LaunchedEffect(room) { told.read() }
     val last = told.last
     val folder = room.hello?.folder.orEmpty()
@@ -82,23 +83,23 @@ internal fun AboutAgents(fleet: Fleet, session: Session, room: ChatRoom, helpers
     val show: (ChatItem) -> Unit = { item ->
         back()
         leave?.invoke()
-        room.show(item)
+        room.show(item, shows)
     }
     Column(Modifier.fillMaxSize().tagged("panel-agents")) {
         PageHead(t(R.string.helpers_title), back = back, tag = "about-inside")
-        AboutBody(fleet, room, helperRows(room, helpers, told, types, { fleet.open(FileBrowser.of(room.host, session, it.path)) }, use, show), "about-agents-rows", leave == null, told)
+        AboutBody(fleet, room, helperRows(room, helpers, ended, told, types, { fleet.open(FileBrowser.of(room.host, session, it.path)) }, use, show), "about-agents-rows", leave == null, told)
     }
 }
 
 @Composable
-private fun helperRows(room: ChatRoom, helpers: List<ChatItem>, told: Told, types: SubAgentTypes?, open: (SubAgentType) -> Unit, use: (SubAgentType) -> Unit, show: (ChatItem) -> Unit): List<AboutRow> {
+private fun helperRows(room: ChatRoom, helpers: List<ChatItem>, ended: List<ChatItem>, told: Told, types: SubAgentTypes?, open: (SubAgentType) -> Unit, use: (SubAgentType) -> Unit, show: (ChatItem) -> Unit): List<AboutRow> {
     val waiting = remember(room.items) { thatAsk(room.items) }
     val name = room.agentName()
     return buildList {
         fun row(key: String, content: @Composable () -> Unit) { add(AboutRow(key, content)) }
         if (helpers.isNotEmpty()) {
             row("now") { AboutTitle(t(R.string.helpers_now), "agents-now") }
-            for (item in helpers) row("going-${item.id}") { GoingRow(room, item, item.id in waiting) { show(item) } }
+            goingRows(room, helpers, ended, waiting, show)
         } else if (types?.untold == true) row("untold") { Quiet(t(R.string.helpers_untold, name), "agents-untold") }
         row("types") { AboutTitle(t(R.string.helpers_types)) }
         when {

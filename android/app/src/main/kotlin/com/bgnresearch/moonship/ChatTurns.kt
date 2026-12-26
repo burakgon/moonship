@@ -40,6 +40,14 @@ internal class ChatTurns(private val line: ChatLine, private val scope: Coroutin
         complete()
     }
 
+    /** All of one, though nobody opened it. */
+    suspend fun bring(turn: String) = try {
+        line.wholeTurn(turn)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+    }
+
     /** Its rest is asked for again. */
     fun again(turn: String) {
         rests = rests - turn

@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -183,7 +185,9 @@ internal fun About(fleet: Fleet, session: Session, room: ChatRoom, leave: (() ->
     BackHandler(place.inside != null) { place.inside = null }
     val part = remember(place.calls) { place.take() }
     val going by remember(room) { derivedStateOf { room.background() } }
-    val rows = aboutRows(fleet, session, room, going, part, leave)
+    val ended by remember(room) { derivedStateOf { room.items.endedBeside() } }
+    WholeTurnsOf(room, going.helpers())
+    val rows = aboutRows(fleet, session, room, going, ended, part, leave)
     // Where one was on the first page is kept while another lies over it.
     val list = rememberLazyListState(rows.at(part))
     val calls = remember { intArrayOf(place.calls) }
@@ -196,7 +200,7 @@ internal fun About(fleet: Fleet, session: Session, room: ChatRoom, leave: (() ->
     when (place.inside) {
         AboutInside.Agent -> InsidePage { AboutAgent(fleet, room, leave, back) }
         AboutInside.Context -> InsidePage { AboutContext(fleet, room, leave == null, back) }
-        AboutInside.Agents -> InsidePage { AboutAgents(fleet, session, room, going.helpers(), leave, back) }
+        AboutInside.Agents -> InsidePage { AboutAgents(fleet, session, room, going.helpers(), ended, leave, back) }
         AboutInside.Servers -> InsidePage { AboutServers(fleet, room, leave == null, back) }
         null -> Column(Modifier.fillMaxSize()) {
             if (leave != null) PageHead(t(R.string.panel_about), subtitle = visibleText(session.tabTitle), back = leave, tag = "about") { AboutMenu(room, going.filter(::stops)) }
@@ -225,11 +229,27 @@ private fun AboutMenu(room: ChatRoom, stoppable: List<ChatItem>) {
 internal val ChatRoom.there get() = host.online && ready
 internal val ChatRoom.compacting get() = state?.phase == "compacting"
 private fun ChatRoom.stopAll(items: List<ChatItem>) { for (item in items) act(item, "stop") }
-/** The conversation goes to the step that [item] is, open. */
-internal fun ChatRoom.show(item: ChatItem) {
-    opened[stripKey(item.id)] = true
-    opened[item.id] = true
-    goTo = "s" + item.id
+/** The conversation goes to the step that [item] is, open, with what holds it folded away: of the work a chat [shows] so much. */
+internal fun ChatRoom.show(item: ChatItem, shows: String) {
+    fun goes() {
+        for (key in toSee(item, items, opened, shows, turns.left)) opened[key] = true
+        goTo = "s" + item.id
+    }
+    // In a turn that was told folded it may have no row until all of that is here.
+    val turn = item.turn
+    if (turn != null && turn in turns.left && turn in toSee(item, items, opened, shows, turns.left)) turns.open(turn, ::goes) else goes()
+}
+
+/** What has to be open so that [step] has a row of its own: its turn, where that folded it away, and the line of those that went well beside it. */
+internal fun toSee(step: ChatItem, items: List<ChatItem>, opened: Map<String, Boolean>, shows: String, left: Map<String, Int> = emptyMap()): Set<String> {
+    val open = linkedSetOf(step.id, stripKey(step.id))
+    fun rows() = chatRows(items, opened + open.associateWith { true }, working = false, shows, left = left)
+    fun run(rows: List<ChatRow>) = rows.filterIsInstance<ChatRow.Run>().firstOrNull { row -> !row.open && row.items.any { it.id == step.id } }
+    val before = rows()
+    if (before.any { it.key == "s" + step.id }) return open
+    val run = run(before) ?: step.turn?.let { open += it; run(rows()) }
+    if (run != null) open += "run" + run.id
+    return open
 }
 
 /** What the agent is called: "Claude Code". One that has no name begins a sentence as any word does. */
@@ -246,7 +266,8 @@ private fun List<AboutRow>.at(part: AboutPart) = indexOfFirst { it.key == part.n
 
 /** The first page, row by row; where a [part] begins, its row has the part's name for its key. */
 @Composable
-private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: List<ChatItem>, part: AboutPart, leave: (() -> Unit)?): List<AboutRow> {
+private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: List<ChatItem>, ended: List<ChatItem>, part: AboutPart, leave: (() -> Unit)?): List<AboutRow> {
+    val shows = prefs.chatSteps
     val place = room.about
     val chat = room.state
     val can = chat?.can.orEmpty()
@@ -290,11 +311,9 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
                 // The column has no menu of its own.
                 AboutTitle(t(R.string.about_running, going.size), stop = if (leave == null && stoppable.size > 1) ({ room.stopAll(stoppable) }) else null, enabled = room.there)
             }
-            for (item in going) row("going-${item.id}") {
-                GoingRow(room, item, item.id in waiting) {
-                    leave?.invoke()
-                    room.show(item)
-                }
+            goingRows(room, going, ended, waiting) { item ->
+                leave?.invoke()
+                room.show(item, shows)
             }
         }
 
@@ -443,11 +462,11 @@ internal fun AboutTitle(title: String, tag: String = "", stop: (() -> Unit)? = n
 @Composable
 internal fun AboutApart() = Spacer(Modifier.height(OVER_PART + 12.dp))
 
-/** A row, as high as a finger at least, with a line under it that begins where its words do. [sign]: what stands before those. */
+/** A row, as high as a finger at least, with a line under it that begins where its words do, or goes from side to side ([whole]). [sign]: what stands before those. */
 @Composable
-internal fun RuledRow(modifier: Modifier = Modifier, sign: (@Composable () -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
+internal fun RuledRow(modifier: Modifier = Modifier, sign: (@Composable () -> Unit)? = null, whole: Boolean = false, content: @Composable RowScope.() -> Unit) {
     val line = Plane.line
-    val from = Measure.margin + if (sign == null) 0.dp else ROW_SIGN.grown() + AFTER_SIGN
+    val from = Measure.margin + if (sign == null || whole) 0.dp else ROW_SIGN.grown() + AFTER_SIGN
     Row(modifier.fillMaxWidth().ruled(line, from).heightIn(min = Measure.target).padding(horizontal = Measure.margin, vertical = ROUND_ROW),
         verticalAlignment = Alignment.CenterVertically) {
         if (sign != null) {
@@ -509,30 +528,79 @@ internal fun Fullness(used: Long, of: Long, tag: String, note: String?, parts: L
     }
 }
 
-/** Something that goes on by itself: what it is, what kind of thing and for how long, and its stop. A press shows it in the conversation. */
+/** What goes on by itself, one row each, those among it that wait for the person as [asking], and under a line from side to side the sub-agents that [ended] beside
+ * those at work. */
+internal fun MutableList<AboutRow>.goingRows(room: ChatRoom, going: List<ChatItem>, ended: List<ChatItem>, asking: Set<String>, show: (ChatItem) -> Unit) {
+    for (item in going) add(AboutRow("going-${item.id}") { GoingRow(room, item, item.id in asking, last = ended.isNotEmpty() && item === going.last()) { show(item) } })
+    for (item in ended) add(AboutRow("ended-${item.id}") { GoingRow(room, item, asks = false, last = item === ended.last()) { show(item) } })
+}
+
+/** Something that goes on by itself: what it is and for how long, and its stop. Under a sub-agent what it does now, or that it asks something; of one that ended how
+ * long it took, and what came of it (0.48). A press shows it in the conversation. */
 @Composable
-internal fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, show: () -> Unit) {
+internal fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, last: Boolean = false, show: () -> Unit) {
     val command = item.json.text("verb") != "agent"
-    val title = said(item.title.ifEmpty { item.json.text("verb") })
+    val works = item.state == "doing"
     val about = item.about
     val does = about ?: item.json.text(if (command) "short" else "what").ifBlank { item.json.text(if (command) "what" else "short") }
-    val what = does.ifBlank { title }
-    RuledRow(Modifier.clickable(role = Role.Button, onClick = show).tagged("going-${item.id}"),
-        sign = { StatusGlyph(if (asks) Status.Question else Status.Working, size = 18.dp.grown()) }) {
+    val what = does.ifBlank { said(item.title.ifEmpty { item.json.text("verb") }) }
+    val time = (if (works) since(room, item) else item.json.optLong("ms"))?.takeIf { it >= 1_000 }?.let { duration(it) }
+    RuledRow(Modifier.clickable(role = Role.Button, onClick = show).tagged("going-${item.id}"), sign = { GoingSign(item.state, asks) }, whole = last) {
         Column(Modifier.weight(1f)) {
-            Text(what, color = ink.text, style = if (about == null && !item.worded) Type.code else Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (asks) Text(t(R.string.strip_asks), color = ink.warning, style = Type.second) else GoingTime(room, item, if (command) t(R.string.about_command) else title.takeIf { does.isNotBlank() })
+            WordsAndEnd(Type.body, first = true, end = time?.let { { Text(it, color = ink.muted, style = Type.second.copy(fontFeatureSettings = "tnum"), softWrap = false) } }) {
+                Text(what, color = if (item.state == "stopped" || item.state == "done") ink.muted else ink.text,
+                    style = if (about == null && !item.worded) Type.code else Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            when {
+                asks -> Text(t(R.string.strip_asks), color = ink.warning, style = Type.second)
+                command -> Text(t(R.string.about_command), color = ink.muted, style = Type.second)
+                works -> DoesNow(room, item)
+                else -> Text(cameOf(item), color = if (item.state == "failed") ink.danger else ink.muted, style = Type.second, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             room.actProblem[item.id]?.let { NameText(saidSentences(it), Modifier.padding(top = 2.dp), color = ink.danger, style = Type.second) }
         }
         // The round of it ends where the lines do.
-        if (stops(item)) StepStop(room, item, what, Modifier.offset(x = 8.dp))
+        if (works && stops(item)) StepStop(room, item, what, Modifier.offset(x = 8.dp))
     }
 }
 
+/** What fails stands out, and what asks; how the others ended is quiet. */
 @Composable
-private fun GoingTime(room: ChatRoom, item: ChatItem, kind: String?) {
-    val time = since(room, item)?.takeIf { it >= 1_000 }?.let { duration(it) }
-    Text(listOfNotNull(kind, time).joinToString(" · "), color = ink.muted, style = Type.second.copy(fontFeatureSettings = "tnum"))
+private fun GoingSign(state: String, asks: Boolean) {
+    val size = 18.dp.grown()
+    when (state) {
+        "doing" -> StatusGlyph(if (asks) Status.Question else Status.Working, size = size)
+        "failed" -> StatusGlyph(Status.Failed, size = size)
+        else -> {
+            val words = t(if (state == "stopped") R.string.turn_stopped else R.string.finished)
+            Glyph(if (state == "stopped") G.CircleStop else G.CircleCheck, Modifier.semantics { contentDescription = words }, tint = ink.muted, size = size)
+        }
+    }
+}
+
+/** What a sub-agent at work does now, and since when. What is not known of one is not said. */
+@Composable
+private fun DoesNow(room: ChatRoom, item: ChatItem) {
+    val does = item.json.optJSONObject("does")
+    val words = does?.text("text")?.ifBlank { null }?.let { visibleText(saidNow(it)) }
+    val time = does?.optLong("since")?.takeIf { it > 0 }?.let { clockOf(room) - it }?.takeIf { it >= 1_000 }?.let { duration(it) }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(words ?: t(R.string.helpers_one), Modifier.weight(1f, fill = false), color = ink.muted, style = Type.second, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (time != null) Text(time, color = ink.quiet, style = Type.second.copy(fontFeatureSettings = "tnum"), softWrap = false)
+    }
+}
+
+/** One line of what came of a sub-agent that ended, in its own words: why it failed, else how its report begins. Only what the program says of it is said in the
+ * phone's language. */
+@Composable
+private fun cameOf(item: ChatItem): String {
+    val came = item.json.text("came")
+    return when {
+        came.isNotBlank() -> if (item.state != "failed" && came == item.json.text("why")) saidSentences(came) else visibleText(came)
+        item.state == "failed" -> t(R.string.turn_failed)
+        item.state == "stopped" -> t(R.string.turn_stopped)
+        else -> t(R.string.finished)
+    }
 }
 
 /** One of the things the agent set out to do. */

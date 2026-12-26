@@ -387,6 +387,7 @@ struct ChatRowView: View {
             ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal, feed: feed) {
                 toggle(item.id)
             }
+            .background { if item.byItself { ChatStepMark(step: item.id) } }
         }
     }
 
@@ -929,6 +930,29 @@ enum ChatTime {
         ]
         let text = parts.compactMap { verb, words in counts[verb].map(words) }.joined(separator: ", ")
         return text.prefix(1).uppercased() + text.dropFirst()
+    }
+}
+
+/// Under a step that the list of what goes on leads to: by this the chat finds its
+/// place in a row of several.
+struct ChatStepMark: UIViewRepresentable {
+    final class Mark: UIView { var step = "" }
+    let step: String
+
+    func makeUIView(context: Context) -> Mark {
+        let mark = Mark()
+        mark.isUserInteractionEnabled = false
+        return mark
+    }
+    func updateUIView(_ mark: Mark, context: Context) { mark.step = step }
+
+    /// How far under a row's top one of its steps begins; none where it has no such step.
+    static func place(of step: String, in row: UIView) -> CGFloat? {
+        if let mark = row as? Mark { return mark.step == step ? 0 : nil }
+        for view in row.subviews {
+            if let at = place(of: step, in: view) { return at + view.convert(CGPoint.zero, to: row).y }
+        }
+        return nil
     }
 }
 

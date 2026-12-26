@@ -271,7 +271,11 @@ internal fun saidRecap(text: String): String = saidThere()?.recap(text) ?: text
 
 /** What the agent does now, in the phone's language: [step] is the one it speaks of. */
 @Composable
-internal fun saidNow(now: ChatNow, step: ChatItem?): String = saidThere()?.now(now.text, step) ?: now.text
+internal fun saidNow(now: ChatNow, step: ChatItem?): String = saidNow(now.text, step)
+
+/** The same of what a sub-agent does, whose own steps nobody knows. */
+@Composable
+internal fun saidNow(text: String, step: ChatItem? = null): String = saidThere()?.now(text, step) ?: text
 
 /** A note of the engine's in the phone's language, sentence by sentence where the whole is not in the table. */
 @Composable

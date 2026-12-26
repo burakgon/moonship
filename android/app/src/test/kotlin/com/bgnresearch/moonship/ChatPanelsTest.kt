@@ -67,6 +67,37 @@ class ChatPanelsTest {
         assertEquals(listOf("a", "b"), going.helpers().map { it.id })
     }
 
+    /** As the window lists them (`work.rs`), and none once no other is at work. */
+    @Test fun thoseThatEndedBesideThemComeTheWorstFirstAndThenTheNewest() = chat { phone ->
+        fun step(id: String, turn: String, state: String) =
+            JSONObject().put("id", id).put("kind", "step").put("turn", turn).put("verb", "agent").put("state", state).put("title", "Asking a sub-agent").put("what", "Look at $id")
+        for (step in listOf(step("old", "t0", "done"), step("a", "t1", "done"), step("b", "t1", "doing"), step("c", "t1", "doing"), step("d", "t2", "stopped"),
+            step("e", "t2", "failed"), step("f", "t2", "done"), step("g", "t2", "done").put("in", "b"))) program.set(step)
+        soon()
+        assertEquals(listOf("e", "d", "f", "a"), phone.line.items.endedBeside().map { it.id })
+        for (step in listOf(step("b", "t1", "done"), step("c", "t1", "done"))) program.set(step)
+        soon()
+        assertTrue(phone.line.items.endedBeside().isEmpty())
+    }
+
+    /** One that is folded away with its turn, or with others that went well, has what holds it opened. */
+    @Test fun whatIsShownInTheChatOpensWhatHoldsIt() = chat { phone ->
+        fun step(id: String, state: String = "done") = JSONObject().put("id", id).put("kind", "step").put("turn", "t").put("verb", "agent").put("state", state).put("title", "Asking a sub-agent")
+        program.set(JSONObject().put("id", "t").put("kind", "turn").put("began", 1))
+        for (step in listOf(step("a"), step("b"), step("c", "doing"))) program.set(step)
+        soon()
+        val own = { id: String -> setOf(id, stripKey(id)) }
+        fun open(id: String, shows: String) = phone.line.items.let { items -> toSee(items.first { it.id == id }, items, emptyMap(), shows) }
+        assertEquals("it has a row of its own", own("c"), open("c", Shows.HIDE))
+        assertEquals(own("b") + "runa", open("b", Shows.HIDE))
+        assertEquals(own("b"), open("b", Shows.EVERYTHING))
+        program.set(JSONObject().put("id", "t").put("kind", "turn").put("began", 1).put("ms", 60_000).put("end", "done"))
+        soon()
+        assertEquals("what works on stands under its folded turn", own("c"), open("c", Shows.HIDE))
+        assertEquals(own("b") + "t" + "runa", open("b", Shows.HIDE))
+        assertEquals(own("b") + "t", open("b", Shows.EVERYTHING))
+    }
+
     private val told = JSONObject("""{"agents":[
         {"name":"reviewer","about":"Reads a change for faults","kind":"project","path":"/shop/.codex/agents/reviewer.toml","shown":".codex/agents/reviewer.toml","model":"fast","tools":"Read, Grep"},
         {"name":"away","kind":"user","path":"/home/ada/.codex/agents/away.toml","shown":"~/.codex/agents/away.toml","link":"/etc/away.toml"},

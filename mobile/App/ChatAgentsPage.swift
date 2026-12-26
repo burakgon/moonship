@@ -1,8 +1,8 @@
 import MoonshipBridge
 import SwiftUI
 
-/// The sub-agents of a conversation: those at work now, each with its stop,
-/// and the types the agent may hand work to here, the project's, the person's
+/// The sub-agents of a conversation: those at work now, each with what it does and its
+/// stop, those that ended beside them, and the types the agent may hand work to here, the project's, the person's
 /// and its own. A type is a file, which opens over this page; a new one is
 /// made in the project, where it is known where one goes.
 struct ChatAgentsPage: View {
@@ -72,6 +72,7 @@ struct ChatAgentsPage: View {
         .environment(\.defaultMinListRowHeight, 1)
         .refreshable { await read() }
         .task(id: chat) { await read() }
+        .task(id: feed.helpersApart) { await feed.bringHelpers() }
         .navigationTitle("Sub-agents")
         .barSubtitle(terminal.facts.displayName)
         .navigationBarTitleDisplayMode(.inline)
@@ -84,7 +85,7 @@ struct ChatAgentsPage: View {
         let helpers = feed.helpers
         if !helpers.isEmpty {
             Section {
-                ForEach(helpers) { ChatRunningRow(step: $0, feed: feed) }
+                ChatRunningRows(steps: helpers, feed: feed)
             } header: {
                 SectionTitle("Working now")
             }

@@ -129,18 +129,56 @@ struct ChatStopStep: View {
     }
 }
 
+extension ChatItem {
+    /// The step of a sub-agent of the agent's own.
+    var helper: Bool { kind == "step" && self["in"]?.string == nil && self["verb"]?.string == "agent" }
+    /// A step that goes on by itself: such a sub-agent, or a command in the background.
+    var byItself: Bool { helper || kind == "step" && self["in"]?.string == nil && self["background"]?.bool == true }
+}
+
 extension ChatFeed {
     /// What goes on by itself, oldest first: sub-agents at work and commands
     /// in the background. What a sub-agent does is in its own step.
-    var running: [ChatItem] {
-        items.filter {
-            $0.kind == "step" && $0.state == "doing" && $0["in"] == nil
-                && ($0["background"]?.bool == true || $0["verb"]?.string == "agent")
-        }
-    }
+    var running: [ChatItem] { items.filter { $0.byItself && $0.state == "doing" } }
 
     /// The sub-agents at work.
-    var helpers: [ChatItem] { running.filter { $0["verb"]?.string == "agent" } }
+    var helpers: [ChatItem] { running.filter(\.helper) }
+
+    /// The sub-agents that ended beside those at work, in a turn of theirs or after the
+    /// first of them began: the failed, then the stopped, then the done, in each the
+    /// newest first (0.48).
+    var endedBeside: [ChatItem] { Self.endedBeside(items) }
+
+    static func endedBeside(_ items: [ChatItem]) -> [ChatItem] {
+        guard let first = items.firstIndex(where: { $0.helper && $0.state == "doing" }) else { return [] }
+        let turns = Set(items[first...].filter { $0.helper && $0.state == "doing" }.compactMap(\.turn))
+        let beside = items.indices.reversed().map { (at: $0, item: items[$0]) }
+            .filter { $0.item.helper && ($0.at > first || $0.item.turn.map(turns.contains) == true) }
+        return ["failed", "stopped", "done"].flatMap { end in beside.map(\.item).filter { $0.state == end } }
+    }
+
+    /// The turns of those at work that were told folded: who ended in them is not here.
+    var helpersApart: [String] { Set(helpers.compactMap(\.turn)).filter { session.left[$0] != nil }.sorted() }
+
+    /// All of those turns, while the list of what goes on is looked at.
+    func bringHelpers() async { for turn in helpersApart { try? await session.whole(turn: turn) } }
+
+    /// The steps that ask the person something now, through a card of their own.
+    var asksNow: Set<String> {
+        Set(
+            items.filter { $0.kind == "ask" && $0.state == "open" }
+                .flatMap { [$0["in"]?.string, $0["step"]?.string].compactMap(\.self) })
+    }
+
+    /// The chat goes to a step, and has it open: a press on one of those that go on by
+    /// themselves, or that ended beside them.
+    func show(_ step: ChatItem) {
+        opened.insert(step.id)
+        let rows = Self.rows(
+            items, state: state, opened: opened, shows: shows, over: over, left: left, rests: rests)
+        if !rows.contains(where: { $0.shows(step.id) }), let turn = step.turn { open(turn) { $0.id == step.id } }
+        sought = step.id
+    }
 
     /// The agent tells what fills the conversation's room.
     var tellsKinds: Bool { state?.can.contains("context") == true }
@@ -210,59 +248,146 @@ struct ChatStepLine: View {
     }
 }
 
-/// Something that runs by itself: what, what kind and for how long, and its
-/// stop.
+/// What goes on by itself, one row each, and under a line from side to side the
+/// sub-agents that ended beside those at work.
+struct ChatRunningRows: View {
+    let steps: [ChatItem]
+    let feed: ChatFeed
+
+    var body: some View {
+        let ended = feed.endedBeside
+        let asks = feed.asksNow
+        ForEach(steps) { step in
+            ChatRunningRow(step: step, asks: asks.contains(step.id), feed: feed)
+                .alignmentGuide(.listRowSeparatorLeading) {
+                    step.id == steps.last?.id && !ended.isEmpty ? 0 : $0[.listRowSeparatorLeading]
+                }
+        }
+        ForEach(ended) { ChatRunningRow(step: $0, feed: feed) }
+    }
+}
+
+/// Something that runs by itself: what and for how long, and its stop. Under a
+/// sub-agent what it does now, or that it asks something; of one that ended how long
+/// it took, and what came of it (0.48). A press leads to its step in the chat.
 struct ChatRunningRow: View {
     let step: ChatItem
+    var asks = false
     let feed: ChatFeed
     /// Why it was not stopped.
     @State private var refused: String?
     @Environment(\.dynamicTypeSize) private var size
-    @ScaledMetric(relativeTo: .body) private var sign: CGFloat = 17
+    @PageStack private var stack
+
+    private var works: Bool { step.state == "doing" }
 
     var body: some View {
-        let command = step["verb"]?.string != "agent"
-        let about = step.about
-        let what = about ?? (command ? step["short"]?.string : nil) ?? step["what"]?.string ?? ""
-        let title = ChatWords.local(step["title"]?.string ?? "")
-        // Its title is said once, where nothing says what it does.
-        let kind = command ? String(localized: "Command") : what.isEmpty ? nil : title
         HStack(spacing: 10) {
-            Group {
-                if command {
-                    ProgressView().controlSize(.small)
-                } else {
-                    // Within its column at the largest text too.
-                    Image(systemName: "sparkle").font(.system(size: min(sign, 20))).foregroundStyle(Ink.working)
-                        .accessibilityHidden(true)
-                }
-            }
-            .frame(width: 20)
+            sign.frame(width: 20)
             Button {
-                feed.opened.insert(step.id)
+                feed.show(step)
+                stack.close()
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: what.isEmpty ? title : what)
-                        .font(about == nil && !step.worded ? .subheadline.monospaced() : .body)
-                        .lineLimit(size.isAccessibilitySize ? 3 : about == nil ? 1 : 2)
-                        .multilineTextAlignment(.leading)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let time = feed.since(step).flatMap { ChatTime.since($0, at: feed.clock(context.date)) }
-                        Text(verbatim: [kind, time].compactMap { $0 }.joined(separator: " · "))
-                            .font(.subheadline).foregroundStyle(Ink.secondary).monospacedDigit()
-                    }
-                    if let refused {
-                        Text(verbatim: ChatWords.sentences(refused)).font(.footnote).foregroundStyle(Ink.failedText)
-                            .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if works {
+                        TimelineView(.periodic(from: .now, by: 1)) { words(at: feed.clock($0.date)) }
+                    } else {
+                        words(at: .now)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed, refused: $refused) }
+            if works, step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed, refused: $refused) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-running-" + step.id)
+    }
+
+    /// The failed one stands out, and one that asks; how the others ended is quiet.
+    @ViewBuilder private var sign: some View {
+        switch step.state {
+        case "doing": StatusGlyph(state: asks ? .question : .working, size: 18)
+        case "failed": StatusGlyph(state: .failed, size: 18)
+        case "stopped":
+            Image(systemName: "stop.circle").resizable().scaledToFit().frame(width: 18, height: 18)
+                .foregroundStyle(Ink.secondary).accessibilityLabel(Text("Stopped"))
+        default:
+            Image(systemName: "checkmark.circle").resizable().scaledToFit().frame(width: 18, height: 18)
+                .foregroundStyle(Ink.secondary).accessibilityLabel(Text("Done"))
+        }
+    }
+
+    private func words(at now: Date) -> some View {
+        let large = size.isAccessibilitySize
+        let command = !step.helper
+        let about = step.about
+        let what = about ?? (command ? step["short"]?.string : nil) ?? step["what"]?.string ?? ""
+        let time = works ? feed.since(step).flatMap { ChatTime.since($0, at: now) } : step["ms"]?.int.flatMap(ChatTime.duration)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: what.isEmpty ? ChatWords.local(step["title"]?.string ?? "") : what)
+                    .font(about == nil && !step.worded ? .subheadline.monospaced() : .body)
+                    .foregroundStyle(["stopped", "done"].contains(step.state) ? Ink.secondary : .primary)
+                    .lineLimit(large ? 3 : about == nil && command ? 1 : 2)
+                    .multilineTextAlignment(.leading)
+                if !large, let time {
+                    Spacer(minLength: 0)
+                    self.time(time)
+                }
+            }
+            if large, let time { self.time(time) }
+            if command {
+                Text("Command").font(.subheadline).foregroundStyle(Ink.secondary)
+            } else {
+                under(at: now)
+            }
+            if let refused {
+                Text(verbatim: ChatWords.sentences(refused)).font(.footnote).foregroundStyle(Ink.failedText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func time(_ time: String) -> some View {
+        Text(verbatim: time).font(.subheadline).foregroundStyle(Ink.secondary).monospacedDigit().fixedSize()
+    }
+
+    /// The line under a sub-agent's name. What is not known of one at work is not said.
+    @ViewBuilder private func under(at now: Date) -> some View {
+        if asks {
+            Text("Asks you").font(.subheadline).foregroundStyle(Ink.waitingText)
+        } else if works {
+            let since = step["does"]?["since"]?.number.flatMap { ChatTime.since($0, at: now) }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if let does = step["does"]?["text"]?.string, !does.isEmpty {
+                    Text(verbatim: ChatVisible.text(ChatWords.shared.now(does, step: nil))).lineLimit(size.isAccessibilitySize ? 3 : 1)
+                        .multilineTextAlignment(.leading)
+                } else {
+                    Text("Sub-agent")
+                }
+                if let since { Text(verbatim: since).foregroundStyle(Ink.tertiary).monospacedDigit().fixedSize() }
+            }
+            .font(.subheadline).foregroundStyle(Ink.secondary)
+        } else {
+            Text(verbatim: Self.came(of: step)).font(.subheadline)
+                .foregroundStyle(step.state == "failed" ? Ink.failedText : Ink.secondary)
+                .lineLimit(size.isAccessibilitySize ? 4 : 2).multilineTextAlignment(.leading)
+        }
+    }
+
+    /// One line of what came of one that ended, in its own words: why it failed, else how
+    /// its report begins. Only what the program says of it is said in the phone's language.
+    static func came(of step: ChatItem) -> String {
+        if let came = step["came"]?.string, !came.isEmpty {
+            return step.state != "failed" && came == step["why"]?.string
+                ? ChatWords.sentences(came) : ChatVisible.text(came)
+        }
+        return switch step.state {
+        case "failed": String(localized: "Failed")
+        case "stopped": String(localized: "Stopped")
+        default: String(localized: "Done")
+        }
     }
 }
 
@@ -326,7 +451,7 @@ struct ChatAboutPage: View {
                 }
                 if !feed.running.isEmpty {
                     Section {
-                        ForEach(feed.running) { ChatRunningRow(step: $0, feed: feed) }
+                        ChatRunningRows(steps: feed.running, feed: feed)
                     } header: {
                         SectionTitle(Text("Running · \(feed.running.count)"))
                     }
@@ -412,6 +537,7 @@ struct ChatAboutPage: View {
                 }
             }
         }
+        .task(id: feed.helpersApart) { await feed.bringHelpers() }
         .task {
             guard feed.tellsServers else { return }
             let told = try? await feed.session.request(["do": "look", "at": "mcp"])

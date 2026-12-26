@@ -179,10 +179,10 @@ import Testing
     /// Where the conversation was compacted folds with the turn that did it, but for one
     /// that did nothing else.
     @Test func aCompactionFoldsWithItsTurn() {
-        let compacted = item(["id": "c", "kind": "note", "at": 3, "turn": "t1", "of": "compact", "text": "Compacted."])
-        let work = finished + [compacted]
-        #expect(ids(ChatFeed.rows(work, state: nil, opened: [])) == ["u1", "turn-t1", "b", "foot-t1"])
-        #expect(ids(ChatFeed.rows(work, state: nil, opened: ["t1"])).contains("c"))
+        let compacted = item(["id": "c", "kind": "note", "at": 3.5, "turn": "t1", "of": "compact", "text": "Compacted."])
+        let work = finished[..<3] + [compacted] + finished[3...]
+        #expect(ids(ChatFeed.rows(Array(work), state: nil, opened: [])) == ["u1", "turn-t1", "b", "foot-t1"])
+        #expect(ids(ChatFeed.rows(Array(work), state: nil, opened: ["t1"])).contains("c"))
         let alone = work.filter { $0.kind != "step" }
         #expect(ids(ChatFeed.rows(alone, state: nil, opened: [])) == ["u1", "c", "b", "foot-t1"])
     }
@@ -373,6 +373,63 @@ import Testing
 
     /// Asked while the agent works, it is answered between two steps: the
     /// answer stays in sight once the turn is over.
+    /// As the window lists them (`work.rs`), and none once no other is at work.
+    @Test func theSubAgentsThatEndedBesideOthersComeTheWorstFirstAndThenTheNewest() {
+        func step(_ id: String, _ turn: String, _ at: Int, _ state: String, _ more: [String: Any] = [:]) -> ChatItem {
+            item(
+                ["id": id, "kind": "step", "turn": turn, "at": at, "verb": "agent", "state": state, "what": "Look at \(id)"]
+                    .merging(more) { $1 })
+        }
+        let went = "Its own work in the background goes on."
+        var steps = [
+            step("old", "t0", 1, "done"), step("a", "t1", 3, "done", ["came": "Two of them fail."]),
+            step("b", "t1", 4, "doing"), step("c", "t1", 5, "doing"), step("d", "t2", 7, "stopped"),
+            step("e", "t2", 8, "failed", ["came": "You’ve hit your weekly limit"]),
+            step("f", "t2", 9, "done", ["came": went, "why": went]), step("g", "t2", 10, "done", ["in": "b"]),
+        ]
+        let ended = ChatFeed.endedBeside(steps)
+        #expect(ended.map(\.id) == ["e", "d", "f", "a"])
+        #expect(ended[0].state == "failed" && ChatRunningRow.came(of: ended[0]) == "You’ve hit your weekly limit")
+        #expect(ChatRunningRow.came(of: ended[3]) == "Two of them fail.")
+        #expect(ChatRunningRow.came(of: ended[1]) == String(localized: "Stopped"))
+        #expect(ChatRunningRow.came(of: ended[2]) == ChatWords.sentences(went))
+        steps[2] = step("b", "t1", 4, "done")
+        steps[3] = step("c", "t1", 5, "done")
+        #expect(ChatFeed.endedBeside(steps).isEmpty)
+    }
+
+    /// One that is folded away with its turn has that opened as it is shown.
+    @Test func aStepOfTheListIsShownInTheChatWithWhatHoldsIt() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        let turn: [String: Any] = ["id": "t", "kind": "turn", "began": 1]
+        func step(_ id: String, _ state: String) -> [String: Any] {
+            ["id": id, "kind": "step", "turn": "t", "verb": "agent", "what": "Look at \(id)", "state": state]
+        }
+        let steps = [step("a", "done"), step("b", "done"), step("c", "doing")]
+        talk.working = true
+        talk.begin(with: [turn] + steps)
+        try await talk.appear()
+        let feed = talk.feed
+        try await talk.until { feed.items.count == 4 }
+        func shown(_ id: String) -> Bool {
+            ChatFeed.rows(feed.items, state: feed.state, opened: feed.opened, shows: feed.shows)
+                .contains { $0.shows(id) }
+        }
+        func show(_ id: String) throws { feed.show(try #require(feed.items.first { $0.id == id })) }
+        try show("c")
+        #expect(feed.opened == ["c"] && shown("c") && !shown("b"))
+        try show("b")
+        #expect(shown("b"))
+        talk.working = false
+        feed.opened = []
+        talk.begin(with: [turn.merging(["ms": 60_000, "end": "done"]) { $1 }] + steps)
+        try await talk.until { feed.items.first?["end"]?.string == "done" }
+        #expect(!shown("a"))
+        try show("a")
+        #expect(feed.opened.contains("t") && shown("a"))
+    }
+
     @Test func whatWasAskedDuringATurnKeepsItsAnswerOnceTheTurnFolds() {
         let said: (String, String) -> ChatItem = { id, kind in
             item(["id": id, "kind": kind, "at": 3, "turn": "t", "text": id, "state": "sent"])
