@@ -49,6 +49,8 @@ pub struct Changed {
     pub state: bool,
     /// The program's numbering began anew: what was held is dropped.
     pub epoch: bool,
+    /// And it tells of another conversation now.
+    pub other: bool,
     /// Older items came in at the top.
     pub older: bool,
 }
@@ -201,6 +203,7 @@ impl Conversation {
             let epoch = line.str("epoch").unwrap_or_default().to_owned();
             if epoch != self.epoch {
                 changed.epoch = !self.epoch.is_empty() || !self.items.is_empty();
+                changed.other = changed.epoch && self.hello.str("chat") != line.str("chat");
                 self.items.clear();
                 self.index.clear();
                 self.stale.clear();

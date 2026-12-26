@@ -844,6 +844,7 @@ impl Talk {
                         changed.items |= c.items;
                         changed.state |= c.state;
                         changed.epoch |= c.epoch;
+                        changed.other |= c.other;
                     }
                 }
             }
@@ -855,11 +856,9 @@ impl Talk {
             super::panels::read(self);
         }
         if changed.epoch {
-            self.opened = feed::Opened { shows: self.opened.shows, ..Default::default() };
+            self.stay(changed.other);
             self.selection = None;
-            self.follow = true;
             self.missing = Default::default();
-            self.place = Default::default();
             self.paths = Default::default();
             self.messages = Default::default();
             self.find.iter_mut().for_each(super::find::Find::renew);
@@ -963,6 +962,7 @@ impl Talk {
     }
 
     fn settle(&mut self, frame: &Frame) -> (f64, f64) {
+        self.back_to_place(frame.width());
         // What was asked to be brought into view, by the strip or the rail:
         // a message of the person to the top, as one that was held.
         if let Some(id) = self.reading.bring.take_if(|id| !far(&self.conv, id)) {
@@ -1080,7 +1080,7 @@ impl Talk {
             return;
         }
         let near = (1.25 * frame.height()).max(700.);
-        let far = self.reading.bring.as_ref().is_some_and(|id| far(&self.conv, id)) || self.find_page().is_some_and(|(page, _)| page);
+        let far = self.reading.bring.as_ref().is_some_and(|id| far(&self.conv, id)) || self.back_is_far() || self.find_page().is_some_and(|(page, _)| page);
         if !far && !self.find.as_ref().is_some_and(super::find::Find::seeks) && !self.another_page(self.top > near) {
             return;
         }
@@ -2079,7 +2079,7 @@ fn rect_has(r: Rect, x: f64, y: f64) -> bool {
 
 /// Whether the step `id` is from before the part that is held: its page comes
 /// first.
-fn far(conv: &Conversation, id: &str) -> bool {
+pub(super) fn far(conv: &Conversation, id: &str) -> bool {
     conv.more && conv.get(id).is_none_or(|item| conv.alone(item))
 }
 
@@ -3103,6 +3103,40 @@ mod tests {
         let key = page(&mut talk, "i941");
         hears(&mut talk, &[format!(r#"{{"re":"{key}","ok":true,"items":[{}],"more":true}}"#, part(881, 940))]);
         assert_eq!((talk.conv.first().unwrap().id.as_str(), talk.conv.items.len()), ("i881", 120));
+    }
+
+    /// After an update the chat's program is another one, and tells the same
+    /// conversation again from its end.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn who_reads_further_up_stays_there_with_what_they_opened_as_the_program_begins_anew() {
+        use super::super::asking::tests::heard::hears;
+        let part = |from: usize, to: usize| (from..=to).map(|k| format!(r#"{{"id":"i{k}","kind":"text","at":{k},"text":"{k}"}}"#)).collect::<Vec<_>>().join(",");
+        let first = |epoch: &str, chat: &str, from: usize| {
+            let hello = format!(r#"{{"hello":1,"epoch":"{epoch}","chat":"{chat}","part":{{"from":{from},"more":{}}}}}"#, from > 1);
+            [hello, format!(r#"{{"n":2,"set":[{}]}}"#, part(from, 160)), r#"{"n":2,"ready":true}"#.into()]
+        };
+        let y = |talk: &mut Talk, id: &str| talk.rows(700.).rows.iter().find(|row| row.id == id).unwrap().y;
+        let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
+        hears(&mut talk, &first("e1", "c", 1));
+        (talk.top, talk.follow) = (y(&mut talk, "i80") + 5., false);
+        talk.opened.steps.insert("s".into());
+        hears(&mut talk, &first("e2", "c", 101));
+        talk.back_to_place(700.);
+        assert!(talk.back_is_far() && !talk.follow);
+        let key = talk.ask(J::obj().with("do", "page").with("before", "i101"));
+        talk.page = Some(key.clone());
+        hears(&mut talk, &[format!(r#"{{"re":"{key}","ok":true,"items":[{}],"more":true}}"#, part(41, 100))]);
+        talk.back_to_place(700.);
+        assert_eq!((talk.top - y(&mut talk, "i80"), talk.follow, talk.opened.steps.contains("s")), (5., false, true));
+        // The same conversation without what was read, as once it is cleared,
+        // and another one: both stand at their end.
+        hears(&mut talk, &[r#"{"hello":1,"epoch":"e3","chat":"c"}"#.into(), r#"{"n":1,"ready":true}"#.into()]);
+        talk.back_to_place(700.);
+        assert!(talk.follow);
+        talk.follow = false;
+        hears(&mut talk, &first("e4", "d", 1));
+        assert!(talk.follow && talk.opened.steps.is_empty());
     }
 
     /// How a line to a program of version `version` begins, one in `phase`.

@@ -3,14 +3,17 @@
 //! the top of the view stays there, and where that folded away, what came
 //! after it does. An answer in view stays whole as a newer one comes.
 
-use super::feed::{self, Act, Built, Row};
+use super::feed::{self, Act, Body, Built, Row};
 use super::text::Laid;
-use super::view::{Talk, chars_before, laid_of, place_after, text_top};
+use super::view::{Talk, chars_before, far, laid_of, place_after, text_top};
 
 /// How many pages of older items come by themselves, one after the other,
 /// while the end is followed: a turn folded to one line fills no view,
 /// however many of its steps came.
 const PAGES: u8 = 4;
+
+/// By how many rows from its top on a view is found again.
+const IN_VIEW: usize = 24;
 
 /// What is known of the view between two layouts of its rows.
 #[derive(Debug, Default)]
@@ -26,12 +29,23 @@ pub(super) struct Place {
     opened: bool,
     /// The pages that came by themselves since the person moved the view.
     pages: u8,
+    /// Where somebody read as the chat's program began anew, until that is
+    /// found in what the new one tells.
+    back: Option<Back>,
+}
+
+/// What was in a view: its rows from the top on, by their items and how far
+/// the view began in each, and the turn the first of them is in.
+#[derive(Debug)]
+struct Back {
+    rows: Vec<(String, u8, f64)>,
+    turn: Option<String>,
 }
 
 impl Place {
     /// The person moved the view.
     pub fn moved(&mut self) {
-        self.pages = 0;
+        (self.pages, self.back) = (0, None);
     }
 }
 
@@ -66,6 +80,50 @@ fn line_kept(then: &Laid, now: &Laid, y: f64) -> Option<f64> {
 }
 
 impl Talk {
+    /// The chat's program began anew, as after an update. Where it tells the
+    /// same conversation again what was opened stays so, and somebody who
+    /// reads further up stays there: an id is never another item's.
+    pub(super) fn stay(&mut self, other: bool) {
+        self.place = Place::default();
+        if other {
+            self.opened = feed::Opened { shows: self.opened.shows, ..Default::default() };
+            self.follow = true;
+            return;
+        }
+        (self.opened.coming, self.opened.rev) = (None, self.opened.rev + 1);
+        let Some((_, built)) = self.built.as_ref().filter(|_| !self.follow) else { return };
+        let at = built.rows.partition_point(|row| row.y + row.height <= self.top);
+        // The turn it is in, by the line that opened it: under its message.
+        let over = built.rows[..built.rows.len().min(at + 1)].iter().rev().take_while(|row| !matches!(row.body, Body::Bubble { .. }));
+        let turn = over.into_iter().find_map(|row| if let Some(Act::Turn(turn)) = &row.act { Some(turn.clone()) } else { None });
+        let rows = built.rows[at..].iter().take(IN_VIEW).map(|row| (row.id.clone(), row.part, self.top - row.y)).collect();
+        self.place.back = Some(Back { rows, turn });
+    }
+
+    /// Whether what was read before lies in pages that are still to come.
+    pub(super) fn back_is_far(&self) -> bool {
+        let Some(back) = &self.place.back else { return false };
+        let first = back.turn.as_ref().or(back.rows.first().map(|(id, ..)| id));
+        self.conv.ready && first.is_some_and(|id| far(&self.conv, id))
+    }
+
+    /// Stands again where somebody read before the chat's program began anew,
+    /// once that is here; at the end where nothing of it is left.
+    pub(super) fn back_to_place(&mut self, width: f64) {
+        if !self.conv.ready || self.place.back.is_none() || self.back_is_far() {
+            return;
+        }
+        let Some(back) = self.place.back.take() else { return };
+        // The steps of a turn that stood open are asked for first.
+        if back.turn.as_ref().is_some_and(|turn| self.opened.turns.contains(turn) && self.misses(turn)) {
+            self.place.back = Some(back);
+            return;
+        }
+        let now = &self.rows(width).rows;
+        let found = back.rows.iter().find_map(|(id, part, over)| Some(now.iter().find(|row| (&row.id, row.part) == (id, *part))?.y + over));
+        (self.top, self.follow) = (found.unwrap_or(self.top), found.is_none());
+    }
+
     /// What was pressed stays where it is as it opens or folds; a text that
     /// was cut goes on where it was cut.
     pub(super) fn hold_pressed(&mut self, act: &Act) {
