@@ -570,7 +570,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         val known = lookup(profile.id)
         val host = known ?: add(profile)
         if (known != null) {
-            known.disconnect()
+            known.hangUp()
             known.adopt(profile)
         }
         app.update(profile, adding = true)

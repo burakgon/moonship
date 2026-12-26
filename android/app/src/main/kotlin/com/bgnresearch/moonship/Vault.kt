@@ -220,6 +220,7 @@ class MoonshipApp : Application() {
         drafts.forget(id)
         WorkShelf.of(this).forget(id)
         ChatKeep.forget(ChatPreferences(this), id)
+        PageStore.clear(this, id)
         shelves.remove(id)?.empty()
         scope.launch {
             try { fileDrafts.forget(id) } catch (_: Exception) { left() }

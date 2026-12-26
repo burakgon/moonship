@@ -35,6 +35,10 @@ const (
 	channelClosed  failure = "channel"
 	ended          failure = "ended"
 	refused        failure = "refused"
+	// The computer connected to nothing: it knows no such name, or nothing
+	// answers there.
+	notFound failure = "notFound"
+	silent   failure = "silent"
 )
 
 func reason(err error) failure {
@@ -76,6 +80,8 @@ type request struct {
 	Key []byte
 	// The command says in a sentence for a person why it does nothing.
 	Told bool
+	// The port that somebody on this device came from.
+	From int
 }
 
 type result struct {
@@ -89,6 +95,7 @@ type result struct {
 	ALPN         string  `json:"alpn,omitempty"`
 	Status       int     `json:"status,omitempty"`
 	Why          string  `json:"why,omitempty"`
+	Ours         bool    `json:"ours,omitempty"`
 }
 
 type transport struct {
@@ -194,6 +201,9 @@ func (h *handle) execute(r request, out *result) error {
 		return err
 	case "key":
 		return makeKey(out)
+	case "ours":
+		out.Ours = ours(r.From, r.Port)
+		return nil
 	case "public":
 		return publicKey(r.Credentials, out)
 	case "approve":

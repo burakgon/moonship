@@ -119,7 +119,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
     override fun onTakesTaps(takes: Boolean) { session.takesTaps = takes }
     override fun onLink(url: String) {
         if (host.sessions[id] !== session || session.closing) return
-        workspace.link = WebInvitation(host, url, Target(session))
+        workspace.fleet.press(url, host, session.view?.context) { workspace.link = it }
     }
     override fun onCopy(text: String) { host.notice = R.string.copied }
     override fun onShare(text: String) { if (session.view?.context?.share(text) == false) onTooLong() }

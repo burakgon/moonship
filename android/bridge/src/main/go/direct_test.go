@@ -353,8 +353,58 @@ func TestAWayToAnotherComputerStandsOrSaysWhyNot(t *testing.T) {
 			}
 		})
 	}
-	if _, err := direct(ctx, request{Host: "127.0.0.1", Channel: 14, Ticket: pass}, &result{}); !errors.Is(err, invalid) {
+	if _, err := direct(ctx, request{Host: "127.0.0.1", Channel: 15, Ticket: pass}, &result{}); !errors.Is(err, invalid) {
 		t.Fatalf("opened a channel nobody has: %v", err)
+	}
+}
+
+func TestAComputerReachesAPlaceOrSaysWhyNot(t *testing.T) {
+	a := authority(t)
+	l := a.listen(t, directProtocol)
+	pass := a.admits(t, l)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	opening := framed(`{"host":"wiki.acme.example","port":8443}`)
+	for _, c := range []struct {
+		answer string
+		why    failure
+	}{{"\x01hello", ""}, {"\x00", denied}, {"\x04", notFound}, {"\x05", silent}, {"", ended}} {
+		opened := make(chan error, 1)
+		go func() {
+			conn, err := l.Accept(ctx)
+			if err != nil {
+				opened <- err
+				return
+			}
+			stream, err := conn.AcceptStream(ctx)
+			if err != nil {
+				opened <- err
+				return
+			}
+			want := append([]byte("MSDIRECT\x01\x0e"), opening...)
+			read := make([]byte, len(want))
+			if _, err = io.ReadFull(stream, read); err != nil || !bytes.Equal(read, want) {
+				opened <- invalid
+				return
+			}
+			_, err = io.WriteString(stream, c.answer)
+			_ = stream.Close()
+			opened <- err
+		}()
+		stream, err := direct(ctx, request{Host: "127.0.0.1", Channel: 14, Ticket: pass, Opening: opening}, &result{})
+		if told := <-opened; told != nil {
+			t.Fatal(told)
+		}
+		if reason(err) != c.why {
+			t.Fatalf("%q: got %v", c.answer, err)
+		}
+		if err != nil {
+			continue
+		}
+		if said, err := io.ReadAll(stream.read); err != nil || string(said) != "hello" {
+			t.Fatalf("got %q %v", said, err)
+		}
+		stream.stop()
 	}
 }
 

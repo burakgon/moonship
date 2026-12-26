@@ -4,68 +4,46 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
-import android.view.View
+import android.net.http.SslError
+import android.os.Bundle
+import android.os.Message
 import android.view.ViewGroup
 import android.webkit.*
 import androidx.compose.runtime.*
-import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import java.io.ByteArrayInputStream
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.PageTrouble
 import java.io.Closeable
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 
-/** Most WebView releases support disposable, independent profiles. Never
- * retrieve an old profile. If the app died, remove leftover page profiles
- * on the next browser launch. The legacy fallback disables web storage. */
-private object TabProfiles {
-    private const val PREFIX = "moonship_tab_"
-    private var initialized = false
-
-    fun bind(web: WebView, id: String): Boolean {
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            if (!initialized) {
-                val names = ProfileStore.getInstance().allProfileNames
-                for (name in names) if (name.startsWith(PREFIX)) drop(name.removePrefix(PREFIX))
-                initialized = true
-            }
-            WebViewCompat.setProfile(web, PREFIX + id)
-            return true
-        }
-        CookieManager.getInstance().setAcceptCookie(false)
-        return false
-    }
-
-    fun drop(id: String) {
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            try {
-                ProfileStore.getInstance().deleteProfile(PREFIX + id)
-            } catch (_: IllegalStateException) {
-                // Chromium may still have a reference to a destroyed view.
-                // The next process clears this unique profile before use.
-            }
-        }
-    }
-}
-
+/** A page of a computer's browser. Its addresses are those that it has on the computer, and all that it loads comes from there ([PageHome]). */
 internal class WebTab(
-    val browser: WebBrowser, private val original: WebAddress, val port: WebPort?, settings: SavedPage,
+    val browser: WebBrowser, start: WebAddress, settings: SavedPage,
+    /** The page that opened this one. */
+    val opener: WebTab? = null,
 ) : Closeable {
     val id: String = UUID.randomUUID().toString()
-    private var profile: String? = null
     private var wrapper: MutableContextWrapper? = null
-    @Volatile private var stopped = false
+    private var stopped = false
     private var loaded by mutableStateOf(false)
     private var defaultAgent = ""
+    /** What it showed as it was put away, with the way back from there. */
+    private var kept: Bundle? = null
+    private var seen = false
     var view by mutableStateOf<WebView?>(null)
         private set
-    var address by mutableStateOf(original)
+    var address by mutableStateOf(start)
         private set
     var title by mutableStateOf("")
         private set
-    var problem by mutableStateOf<Int?>(null)
+    var problem by mutableStateOf<PageProblem?>(null)
         private set
     var progress by mutableIntStateOf(0)
+        private set
+    /** There is something of it to look at, also while the next address loads. */
+    var drawn by mutableStateOf(false)
         private set
     var back by mutableStateOf(false)
         private set
@@ -83,72 +61,65 @@ internal class WebTab(
     var desktop by mutableStateOf(settings.desktop)
         private set
     val viewport = settings.viewport
-    val ready get() = !stopped && (port == null || port.active)
+    val ready get() = !stopped
     val loadedPage get() = ready && view != null && loaded && progress == 100 && problem == null
+    /** It did not come because the computer was not there. */
+    val waits get() = (problem as? PageProblem.Lost)?.trouble?.why == PageTrouble.Why.Away
     val label get() = title.takeUnless { it.isBlank() || it.startsWith("https://") || it.startsWith("http://") } ?: address.authority
 
     fun saved(include: Boolean) = SavedPage(address.saved(include), zoom, viewport, desktop)
 
-    private fun resolve(url: String): WebAddress? {
-        if (stopped) return null
-        val target = WebAddress.parse(url, typed = false) ?: return null
-        if (!target.local) return target.takeIf { it.tls }
-        val link = port?.link ?: return null
-        if (!link.active || target.host != link.localHost || target.port != link.localPort ||
-            target.scheme != original.scheme) return null
-        return target.display(original)
-    }
-
-    private fun route(target: WebAddress): String? {
-        if (target.local) {
-            val forward = port?.link ?: return null
-            if (!forward.active || target.tls != original.tls || target.port != original.port ||
-                target.ipv6 != original.ipv6 || target.host != original.host) return null
-            return target.via(forward.localHost, forward.localPort)
-        }
-        return target.url.takeIf { target.tls && port == null }
-    }
-
     fun navigate(target: WebAddress): Boolean {
-        if (!ready) return false
-        val url = route(target) ?: return false
+        if (stopped) return false
         address = target
         problem = null
         progress = 0
-        view?.loadUrl(url)
+        kept = null
+        view?.loadUrl(target.url)
         return true
     }
 
     private fun title(value: String?) {
-        val text = value.orEmpty().trim().take(256).filterNot { it.isISOControl() || it.code in 0x202a..0x202e }
-        title = if (port != null) text.replace("${port.link.localHost}:${port.local}", original.authority) else text
+        title = value.orEmpty().trim().take(256).filterNot { it.isISOControl() || it.code in 0x202a..0x202e }
+    }
+
+    /** The place of a web view's address, also of one that is longer than an address may be here. */
+    private fun place(url: String?): WebAddress? = url?.let {
+        WebAddress.parse(it, typed = false) ?: WebAddress.parse(it.substringBefore('#').substringBefore('?'), typed = false)
     }
 
     private fun observe(web: WebView) {
         if (view !== web || stopped) return
         back = web.canGoBack()
         next = web.canGoForward()
-        val current = web.url?.let(::resolve) ?: return
+        val current = place(web.url) ?: return
         if (current.url != address.url) address = current
     }
 
-    private inner class Navigation : WebViewClient() {
-        override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean {
-            val url = request.url.toString()
-            if (view !== web || stopped) return true
-            if (resolve(url) != null) return false
-            if (request.isForMainFrame && request.hasGesture() && browser.selected === this@WebTab) {
-                val site = WebAddress.parse(url, typed = false)
-                if (site?.local == true) browser.newLink = site
-            }
-            return true
-        }
+    private fun fails(why: PageProblem) {
+        progress = 100
+        loaded = false
+        drawn = false
+        problem = why
+    }
 
-        override fun shouldInterceptRequest(web: WebView, request: WebResourceRequest): WebResourceResponse? {
+    private inner class Navigation : WebViewClient() {
+        /** What was refused for its certificate. */
+        private var refused: String? = null
+
+        override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean {
+            if (view !== web || stopped) return true
             val url = request.url
-            if (!stopped && (resolve(url.toString()) != null ||
-                !request.isForMainFrame && url.scheme in listOf("data", "blob", "about"))) return null
-            return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            return when (url.scheme?.lowercase()) {
+                "http", "https" -> url.encodedUserInfo != null
+                "about", "blob", "data" -> false
+                // A letter, a number, a place: these belong to the phone's own apps. No other program is run by what a page says.
+                "mailto", "tel", "sms", "smsto", "geo" -> {
+                    if (request.hasGesture() && !web.context.opens(url.toString())) browser.host.notice = R.string.terminal_link_unavailable
+                    true
+                }
+                else -> true
+            }
         }
 
         override fun doUpdateVisitedHistory(web: WebView, url: String?, isReload: Boolean) { observe(web) }
@@ -156,6 +127,7 @@ internal class WebTab(
         override fun onPageStarted(web: WebView, url: String?, favicon: Bitmap?) {
             if (stopped || view !== web) return
             loaded = false
+            refused = null
             revision++
             clearMatches()
             title = ""
@@ -164,14 +136,21 @@ internal class WebTab(
             observe(web)
         }
 
+        override fun onPageCommitVisible(web: WebView, url: String?) {
+            if (view === web && problem == null) drawn = true
+        }
+
         override fun onPageFinished(web: WebView, url: String?) {
-            if (stopped || view !== web || url == null || resolve(url) == null) return
+            if (stopped || view !== web || url == null) return
+            // Chromium ends a page without a word where it was the page itself, and not something that it loads.
+            if (url == refused) return fails(PageProblem.Told(R.string.web_tls_error))
             observe(web)
             web.postVisualStateCallback(revision.toLong(), object : WebView.VisualStateCallback() {
                 override fun onComplete(requestId: Long) {
-                    if (view === web && !stopped && requestId == revision.toLong()) {
+                    if (view === web && !stopped && problem == null && requestId == revision.toLong()) {
                         title(web.title)
                         loaded = true
+                        drawn = true
                         progress = 100
                     }
                 }
@@ -179,21 +158,24 @@ internal class WebTab(
         }
 
         override fun onReceivedError(web: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (view === web && !stopped && request.isForMainFrame) {
-                progress = 100
-                loaded = false
-                problem = if (error.errorCode == ERROR_FAILED_SSL_HANDSHAKE) R.string.web_tls_error else R.string.web_load_error
-            }
+            if (view !== web || stopped || !request.isForMainFrame) return
+            val from = place(request.url.toString()) ?: address
+            val why = PageHome.trouble(browser, from)
+            fails(if (error.errorCode == ERROR_FAILED_SSL_HANDSHAKE) PageProblem.Told(R.string.web_tls_error)
+                else if (why != null) PageProblem.Lost(why, from) else PageProblem.Told(R.string.web_load_error))
         }
 
-        override fun onFormResubmission(web: WebView, dontResend: android.os.Message, resend: android.os.Message) {
-            dontResend.sendToTarget()
+        override fun onReceivedSslError(web: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            refused = error.url
         }
+
+        override fun onFormResubmission(web: WebView, dontResend: Message, resend: Message) { dontResend.sendToTarget() }
 
         override fun onRenderProcessGone(web: WebView, detail: RenderProcessGoneDetail): Boolean {
             if (view === web) {
-                problem = R.string.web_process_gone
                 destroy()
+                problem = PageProblem.Told(R.string.web_process_gone)
             }
             return true
         }
@@ -208,6 +190,14 @@ internal class WebTab(
             title(value)
             observe(web)
         }
+        override fun onCreateWindow(web: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            val window = resultMsg.obj as? WebView.WebViewTransport
+            if (view !== web || stopped || !isUserGesture || window == null) return false
+            window.webView = browser.window(this@WebTab, wrapper?.baseContext ?: web.context) ?: return false
+            resultMsg.sendToTarget()
+            return true
+        }
+        override fun onCloseWindow(web: WebView) { if (view === web) browser.remove(this@WebTab) }
         override fun onPermissionRequest(request: PermissionRequest) { request.deny() }
         override fun onConsoleMessage(consoleMessage: ConsoleMessage) = true
     }
@@ -217,74 +207,93 @@ internal class WebTab(
             .replaceFirst(Regex("\\([^)]*\\)"), "(X11; Linux x86_64)").replace(" Mobile", "")
     }
 
-    /** The preview is a browser. Scripts stay inside Chromium. No native
-     * methods, content provider, file URL, media grant or password store. */
-    @SuppressLint("SetJavaScriptEnabled")
-    fun create(context: Context) {
-        if (!ready || view != null || problem != null) return
-        val url = route(address) ?: return
-        val base = MutableContextWrapper(context)
-        wrapper = base
+    /** The page is in sight: its web view is made once all that it loads goes by its computer, and has what it showed before it was put away. */
+    suspend fun create(context: Context) {
+        if (stopped || view != null || problem != null) return
         try {
-            val web = WebView(base)
-            val name = UUID.randomUUID().toString().replace("-", "")
-            view = web
-            val separate = TabProfiles.bind(web, name)
-            if (separate) profile = name
-            web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            web.settings.apply {
-                allowFileAccess = false
-                allowContentAccess = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                setGeolocationEnabled(false)
-                safeBrowsingEnabled = true
-                javaScriptCanOpenWindowsAutomatically = false
-                javaScriptEnabled = true
-                domStorageEnabled = separate
-                textZoom = (zoom * 100).toInt()
-                cacheMode = WebSettings.LOAD_NO_CACHE
-                mediaPlaybackRequiresUserGesture = true
-                builtInZoomControls = true
-                displayZoomControls = false
-                useWideViewPort = true
-                loadWithOverviewMode = true
-            }
-            defaultAgent = web.settings.userAgentString
-            configureAgent(web)
-            web.webViewClient = Navigation()
-            web.webChromeClient = Chrome()
-            web.setDownloadListener { _, _, _, _, _ -> browser.host.notice = R.string.web_download }
-            web.setFindListener { current, count, _ ->
-                if (view === web && finding.isNotBlank()) {
-                    matches = count
-                    match = if (count == 0) 0 else current + 1
-                }
-            }
-            web.setInitialScale(0)
-            web.loadUrl(url)
-        } catch (_: RuntimeException) {
+            PageHome.enter(browser)
+            if (stopped || view != null) return
+            val web = make(context)
+            val before = kept
+            kept = null
+            if (before == null || web.restoreState(before) == null) web.loadUrl(address.url)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
             destroy()
-            problem = R.string.web_missing
+            problem = PageProblem.Told(if (error is RuntimeException || error.failure() == Failure.Unsupported) R.string.web_missing else R.string.web_load_error)
         }
+    }
+
+    /** The web view of a page that another one opens, which fills it: with an address, or with what it writes there itself. */
+    fun window(context: Context): WebView? = try { make(context).also { drawn = true } } catch (_: RuntimeException) {
+        destroy()
+        null
+    }
+
+    /** Scripts stay inside Chromium: no native methods, content provider, file URL or media grant. */
+    @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
+    private fun make(context: Context): WebView {
+        val base = MutableContextWrapper(context)
+        val web = WebView(base)
+        wrapper = base
+        view = web
+        WebViewCompat.setProfile(web, checkNotNull(PageHome.store(browser)).name)
+        web.settings.apply {
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setGeolocationEnabled(false)
+            safeBrowsingEnabled = true
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(true)
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            textZoom = (zoom * 100).toInt()
+            mediaPlaybackRequiresUserGesture = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+        // A call from one browser to another takes no proxy: it would go over the phone's own network.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            WebViewCompat.addDocumentStartJavaScript(web, "delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection", setOf("*"))
+        defaultAgent = web.settings.userAgentString
+        configureAgent(web)
+        web.webViewClient = Navigation()
+        web.webChromeClient = Chrome()
+        web.setDownloadListener { _, _, _, _, _ -> browser.host.notice = R.string.web_download }
+        web.setFindListener { current, count, _ ->
+            if (view === web && finding.isNotBlank()) {
+                matches = count
+                match = if (count == 0) 0 else current + 1
+            }
+        }
+        web.setInitialScale(0)
+        return web
     }
 
     fun attach(context: Context) {
-        if (ready) {
-            wrapper?.baseContext = context
-            view?.onResume()
-        }
+        if (stopped) return
+        seen = true
+        wrapper?.baseContext = context
+        view?.onResume()
     }
 
     fun pause() {
+        seen = false
         view?.onPause()
         wrapper?.let { it.baseContext = it.applicationContext }
     }
 
     fun refresh() {
-        if (!ready) return
-        val web = view
+        if (stopped) return
         problem = null
-        if (web == null) revision++ else web.reload()
+        loaded = false
+        progress = 0
+        // One without a web view gets it as it is seen.
+        view?.reload()
     }
 
     fun previous() { if (ready && back) view?.goBack() }
@@ -308,27 +317,31 @@ internal class WebTab(
         view?.let(::configureAgent)
     }
 
+    /** The pages of another computer load now, and it comes back as it is seen again. */
+    fun putAway() {
+        val web = view ?: return
+        val looked = seen
+        kept = Bundle().takeIf { web.saveState(it) != null }
+        destroy()
+        // Another window did that while this one is looked at: here a person says when it is to come back, or the two would take the way from each other for ever.
+        if (looked && problem == null) problem = PageProblem.Told(R.string.web_process_gone)
+    }
+
     private fun destroy() {
         val web = view ?: return
         view = null
         loaded = false
+        drawn = false
         revision++
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
         wrapper = null
-        profile?.let(TabProfiles::drop)
-        profile = null
-    }
-
-    fun expire() {
-        problem = R.string.web_ended
-        close()
     }
 
     override fun close() {
         if (stopped) return
         stopped = true
+        kept = null
         destroy()
-        port?.close()
     }
 }

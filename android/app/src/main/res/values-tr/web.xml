@@ -1,14 +1,17 @@
 <resources>
     <string name="web_invalid">Bir HTTP veya HTTPS adresi ya da 1 ile 65535 arasında bir port girin.</string>
-    <string name="web_external_http">Herkese açık sitelerde HTTPS kullanın. HTTP ile yerel uygulamaları önizleyebilirsiniz.</string>
     <string name="web_tls_error">Site sertifikası doğrulanamadı. Sunucudaki HTTPS ayarını ve sertifikayı kontrol edin.</string>
     <string name="web_load_error">Sayfa yüklenemedi. Servisin çalıştığından ve adresin doğru protokolü kullandığından emin olun.</string>
+    <string name="web_older">Sayfaları %1$s üzerinden açmak için oradaki Moonship’i güncelleyin.</string>
+    <string name="web_denied">%1$s bu telefonun web sayfası açmasına izin vermiyor. Orada Settings › Computers and Phones bölümünden izin verin.</string>
+    <string name="web_denied_tablet">%1$s bu tabletin web sayfası açmasına izin vermiyor. Orada Settings › Computers and Phones bölümünden izin verin.</string>
+    <string name="web_closed">%1$s üzerindeki SSH web sayfalarına izin vermiyor.</string>
+    <string name="web_unknown">%1$s, %2$s adresini bulamıyor.</string>
+    <string name="web_silent">%1$s, %2$s bilgisayarına yanıt vermiyor.</string>
     <string name="web_process_gone">Android bu sayfayı kapattı. Devam etmek için yenileyin.</string>
     <string name="web_download">Önizlemede indirme kullanılamıyor. Dosyayı Dosyalar’da açın.</string>
     <string name="web_missing">Sayfayı açmak için Android System WebView’i güncelleyin.</string>
-    <string name="web_ended">Önizleme sona erdi. Devam etmek için yeni bir bağlantı açın.</string>
-    <string name="web_not_listed">Burada yalnızca listedeki bir sunucu açılabilir. Listeyi yenileyin ya da sunucuyu başlatın.</string>
-    <string name="web_full">Yer açmak için bir sekmeyi veya port yönlendirmesini kapatın.</string>
+    <string name="web_full">Yer açmak için bir sekmeyi kapatın.</string>
     <string name="web_address">Adres ya da port</string>
     <string name="web_terminal_links">Bu Terminal’deki bağlantılar</string>
     <string name="web_recent">Son açılanlar</string>
@@ -21,14 +24,7 @@
     <string name="web_desktop">Masaüstü Sitesi</string>
     <string name="web_back">Çalışma Alanına Dön</string>
     <string name="web_menu">Sayfa Seçenekleri</string>
-    <string name="web_preview">Önizlemeyi aç</string>
-    <string name="web_review">Hedefi inceleyin</string>
-    <string name="web_tunnel">Moonship bu bilgisayarda seçtiğiniz porta bağlanır. Bağlantıyı sonlandırmak için sekmeyi kapatın.</string>
-    <string name="web_tunnel_private">Yalnızca bu sayfa için bir bağlantı açılır. Terminalleriniz bağlanmaz; sayfadan çıkınca bağlantı kapanır.</string>
-    <string name="web_wait">Aynı bilgisayara yeniden bağlanılması bekleniyor…</string>
-    <string name="web_exposed">Yerel port açıkken bu Android cihazındaki diğer uygulamalar da kullanabilir. Yalnızca güvendiğiniz servisleri yönlendirin.</string>
     <string name="web_apps">Geliştirme sunucuları</string>
-    <string name="web_forwarding">Port Yönlendirme</string>
     <string name="web_drag">Tarayıcı denetimlerini taşı</string>
     <string name="web_share">Paylaş</string>
     <string name="web_markup">İşaretle ve Gönder…</string>

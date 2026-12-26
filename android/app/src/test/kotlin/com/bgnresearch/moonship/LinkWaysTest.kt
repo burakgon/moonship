@@ -5,16 +5,11 @@ import org.junit.Test
 
 /** Where a link that was pressed can be opened, and how its address is shown. */
 class LinkWaysTest {
-    private fun ways(link: String, reached: Boolean = true) = LinkWay.of(link, WebAddress.parse(link, typed = false), reached)
+    private fun ways(link: String) = LinkWay.of(link, WebAddress.parse(link, typed = false))
 
-    @Test fun aPageOpensWhereItCanBeReached() {
-        assertEquals(listOf(LinkWay.App, LinkWay.Here, LinkWay.Computer, LinkWay.Copy), ways("https://example.com/a?b=c#d"))
-        assertEquals(listOf(LinkWay.App, LinkWay.Here, LinkWay.Copy), ways("https://example.com", reached = false))
-        // The app's own browser opens no page from elsewhere without its lock.
-        assertEquals(listOf(LinkWay.Here, LinkWay.Computer, LinkWay.Copy), ways("http://example.com/"))
-        // What runs on the computer is not on the phone.
-        for (own in listOf("http://localhost:5173/bench", "http://127.0.0.1:3000", "http://[::1]:8080/"))
-            assertEquals(own, listOf(LinkWay.App, LinkWay.Computer, LinkWay.Copy), ways(own))
+    @Test fun aPageOpensOnThisPhoneOrByWayOfTheComputer() {
+        for (page in listOf("https://example.com/a?b=c#d", "http://example.com/", "http://wiki_2.acme.example:8443/", "http://10.0.0.7:9000"))
+            assertEquals(page, listOf(LinkWay.Here, LinkWay.Via, LinkWay.Copy), ways(page))
     }
 
     @Test fun aLetterIsWrittenHereAndWhatOpensAnotherAppIsOnlyCopied() {

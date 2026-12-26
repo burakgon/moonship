@@ -216,7 +216,7 @@ func sshChannel(ctx context.Context, r request) (*transport, error) {
 		}
 		conn, err := client.DialContext(ctx, "tcp", net.JoinHostPort(r.Host, strconv.Itoa(r.Port)))
 		if err != nil {
-			return nil, channelClosed
+			return nil, unreached(err)
 		}
 		t := &transport{read: conn, write: conn, stop: func() { _ = conn.Close() }}
 		if half, ok := conn.(interface{ CloseWrite() error }); ok {
@@ -249,6 +249,25 @@ func sshChannel(ctx context.Context, r request) (*transport, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// Why the server connected to nothing. It tells a name that leads nowhere
+// from a place that is silent only by the words of its system.
+func unreached(err error) error {
+	var said *ssh.OpenChannelError
+	if !errors.As(err, &said) {
+		return err
+	}
+	if said.Reason != ssh.ConnectionFailed {
+		return channelClosed
+	}
+	words := strings.ToLower(said.Message)
+	for _, unknown := range []string{"not known", "no address", "resol", "no such host", "unknown host"} {
+		if strings.Contains(words, unknown) {
+			return notFound
+		}
+	}
+	return silent
 }
 
 func openSession(ctx context.Context, client *ssh.Client, r request) (*transport, error) {

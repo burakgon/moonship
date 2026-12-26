@@ -1,82 +1,27 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.runtime.*
-import com.bgnresearch.moonship.bridge.*
+import android.annotation.SuppressLint
+import android.content.Context
+import android.webkit.WebView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.bgnresearch.moonship.bridge.PageWay
 import java.io.Closeable
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import org.json.JSONArray
 
-internal class WebPort(val link: PortForward, private val host: Computer, val preview: Boolean) : Closeable {
-    private val account = host.accountKey
-    private val keeper = host.profile.keeper
-    var usable by mutableStateOf(true)
-        private set
-    val active get() = usable && link.active
-    val direct get() = link.server != null
-    val local get() = link.localPort
-    val remote get() = link.remotePort
-    val label get() = "${if (link.ipv6) "[::1]" else "localhost"}:$remote"
-
-    fun pause() {
-        link.pause()
-        usable = false
-    }
-
-    suspend fun resume() {
-        if (active || link.closed || !host.interactive) return
-        val stamp = host.connectionId
-        if (host.accountKey != account || host.profile.keeper != keeper) throw LinkException(Failure.Identity)
-        val path = if (host.link?.direct != null) {
-            val snapshot = host.readPaired { it.developmentServers() }
-            val app = snapshot.value.firstOrNull { it.port == remote && it.ipv6 == link.ipv6 && it == (link.server ?: it) } ?: throw LinkException(Failure.Conflict)
-            ForwardRoute.direct(snapshot.path, app, host.profile.installation)
-        } else host.portRoute(remote, link.ipv6)
-        if (stamp != host.connectionId || !host.interactive) return
-        link.resume(path)
-        usable = true
-    }
-
-    override fun close() {
-        usable = false
-        link.close()
-    }
-}
-
-/** A request holds the original destination and options. Browser history
- * and device-only listener URLs never become part of saved tab groups. */
-internal class WebVisit(
-    val host: Computer, val pages: List<SavedPage>, val selected: Int = 0,
-    val replace: WebTab? = null, val choice: ServerChoice? = null,
-) {
-    val sites = pages.map { it.checked() }
-    val origin = host.connectionId
-    private val account = host.accountKey
-    private val keeper = host.profile.keeper
-    val valid get() = origin == host.connectionId && !host.background && host.accountKey == account &&
-        host.profile.keeper == keeper && (choice == null || choice.valid && choice.source.host === host) &&
-        (sites.none { it.local } || host.interactive || choice?.source?.path != null && host.phase == Phase.Idle)
-
-    init {
-        require(sites.size in 1..24 && selected in sites.indices)
-        require(choice == null || sites.single().url == choice.url)
-        require(replace == null || sites.size == 1)
-    }
-}
-
-internal class WebBrowser(val host: Computer) : Closeable {
+/** The pages that a person has open by way of a computer, in one window. */
+internal class WebBrowser(
+    val host: Computer,
+    /** What leads to the computer now: [PageHome] has the pages load by it. */
+    val way: suspend () -> PageWay = { host.pages.now() },
+) : Closeable {
     val tabs = mutableStateListOf<WebTab>()
     // Keep at most one full-resolution local capture per computer.
     var markup by mutableStateOf<Pair<String, MarkupDraft>?>(null)
-    val ports = mutableStateListOf<WebPort>()
     val closed = mutableStateListOf<SavedPage>()
     val recent = mutableStateListOf<WebAddress>()
     var selected by mutableStateOf<WebTab?>(null)
-        private set
-    var newLink by mutableStateOf<WebAddress?>(null)
-    private var restoring: Job? = null
-    var activation by mutableIntStateOf(0)
         private set
 
     fun remember(address: WebAddress) {
@@ -91,133 +36,67 @@ internal class WebBrowser(val host: Computer) : Closeable {
         selected = tab
     }
 
-    private fun retire(tab: WebTab) {
-        if (markup?.first == tab.id) markup = null
-        closed.add(0, tab.saved(true))
-        if (closed.size > 24) closed.removeAt(closed.lastIndex)
-        tab.port?.let { ports.remove(it) }
-        tab.close()
+    /** Opens [page] in a tab of its own. False where there are as many as there can be. */
+    fun open(page: SavedPage): Boolean {
+        if (tabs.size >= MOST) return false
+        val site = page.checked()
+        add(WebTab(this, site, page), tabs.size)
+        remember(site)
+        return true
+    }
+
+    /** The web view of a page that [from] opens, in a tab beside it. */
+    fun window(from: WebTab, context: Context): WebView? {
+        if (tabs.size >= MOST) {
+            host.notice = R.string.web_full
+            return null
+        }
+        val tab = WebTab(this, from.address, from.saved(true), from)
+        val web = tab.window(context) ?: return null
+        add(tab, tabs.indexOf(from) + 1)
+        return web
+    }
+
+    private fun add(tab: WebTab, at: Int) {
+        PageHome.came(this)
+        tabs.add(at, tab)
+        choose(tab)
     }
 
     fun remove(tab: WebTab) {
         val i = tabs.indexOf(tab)
         if (i !in tabs.indices) return
         tabs.removeAt(i)
-        if (selected === tab) selected = tabs.getOrNull(minOf(i, tabs.lastIndex))
-        retire(tab)
+        // One that a page opened leads back to that page.
+        if (selected === tab) selected = tab.opener?.takeIf { it in tabs } ?: tabs.getOrNull(minOf(i, tabs.lastIndex))
+        if (markup?.first == tab.id) markup = null
+        closed.add(0, tab.saved(true))
+        if (closed.size > 24) closed.removeAt(closed.lastIndex)
+        tab.close()
+        if (tabs.isEmpty()) PageHome.left(this)
     }
 
-    fun closePort(port: WebPort) {
-        if (port !in ports) return
-        val tab = tabs.firstOrNull { it.port === port }
-        if (tab != null) remove(tab)
-        else {
-            ports.remove(port)
-            port.close()
-        }
-    }
-
-    private fun track(port: WebPort) {
-        ports.add(port)
-        host.scope.launch {
-            port.link.awaitClosed()
-            if (port in ports) {
-                port.close()
-                ports.remove(port)
-                tabs.firstOrNull { it.port === port }?.expire()
-            }
-        }
-    }
-
-    suspend fun open(visit: WebVisit) {
-        val replacing = visit.replace
-        fun checkRequest() {
-            if (visit.host !== host || !visit.valid || replacing != null && replacing !in tabs) {
-                throw LinkException(Failure.Conflict)
-            }
-            if (tabs.size + visit.sites.size > if (replacing == null) 24 else 25) throw LinkException(Failure.Overflow)
-        }
-        checkRequest()
-        val prepared = mutableListOf<WebTab>()
-        var inventory = visit.choice?.source
-        try {
-            for ((index, site) in visit.sites.withIndex()) {
-                checkRequest()
-                val port = if (site.local) {
-                    val source = if (inventory != null || host.link?.login?.ssh?.active == true || host.link?.through != null) inventory
-                    else host.inventory().also { inventory = it }
-                    val direct = source?.path
-                    val route = if (direct != null) {
-                        val app = source.values.firstOrNull { it.port == site.port && it.ipv6 == site.ipv6 }
-                            ?: throw LinkException(Failure.NotFound)
-                        if (!source.valid || visit.choice?.service?.let { it != app } == true) throw LinkException(Failure.Conflict)
-                        ForwardRoute.direct(direct, app, host.profile.installation)
-                    } else host.portRoute(site.port, site.ipv6)
-                    WebPort(PortForward.start(route, recoverable = true, privateHttp = !site.tls), host, preview = true)
-                } else {
-                    if (!site.tls) throw LinkException(Failure.Denied)
-                    null
-                }
-                try {
-                    prepared += WebTab(this, site, port, visit.pages[index])
-                } catch (error: Throwable) {
-                    port?.close()
-                    throw error
-                }
-            }
-            checkRequest()
-            if (prepared.any { it.port?.active == false }) throw LinkException(Failure.Offline)
-            val insert = if (replacing == null) tabs.size else tabs.indexOf(replacing)
-            if (replacing != null) remove(replacing)
-            tabs.addAll(insert, prepared)
-            prepared.forEach { tab -> tab.port?.let(::track) }
-            choose(prepared[visit.selected])
-            prepared.forEach { remember(it.address) }
-            prepared.clear()
-        } finally {
-            prepared.forEach(WebTab::close)
-        }
-    }
-
+    /** The app is out of sight. */
+    @SuppressLint("RequiresFeature") // Only [PageHome] has one to give.
     fun pause() {
-        restoring?.cancel()
         tabs.toList().forEach(WebTab::pause)
-        ports.toList().forEach(WebPort::pause)
+        // Chromium writes them down only now and then.
+        PageHome.store(this)?.cookieManager?.flush()
     }
 
-    fun resume() {
-        activation++
-        restoring?.cancel()
-        if (!host.interactive || ports.none { !it.active && !it.link.closed }) return
-        restoring = host.scope.launch {
-            for (port in ports.toList()) {
-                try {
-                    port.resume()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    port.close()
-                }
-            }
-        }
-    }
-
-    fun clearDirect() {
-        ports.filter { it.direct }.forEach(::closePort)
-    }
+    /** The pages of another computer come. */
+    fun putAway() = tabs.toList().forEach(WebTab::putAway)
 
     override fun close() {
-        restoring?.cancel()
         val pages = tabs.toList()
-        val active = ports.toList()
         markup = null
         tabs.clear()
-        ports.clear()
         closed.clear()
         recent.clear()
         selected = null
-        newLink = null
         pages.forEach(WebTab::close)
-        active.forEach(WebPort::close)
+        PageHome.left(this)
     }
+
+    private companion object { const val MOST = 24 }
 }

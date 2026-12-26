@@ -89,6 +89,7 @@ class SSH private constructor(internal val handle: Handle, val endpoint: Endpoin
 
     suspend fun files() = open(operation("sftp"))
 
+    /** Has the computer connect to a name or an address as it knows it: [Failure.NotFound] where it knows no such name, [Failure.Silent] where nothing answers there. */
     suspend fun forward(host: String, port: Int, millis: Long = 10_000) =
         open(operation("forward").put("host", host.removeSurrounding("[", "]")).put("port", port), millis)
 
@@ -130,11 +131,15 @@ class SSH private constructor(internal val handle: Handle, val endpoint: Endpoin
 
 enum class Capability(val code: Int) {
     Terminal(1), Latency(2), Directory(3), Displays(4), Video(5), Input(6),
-    Browser(7), Resume(8), Servers(9), OpenLink(10), Files(11),
+    /** One of the servers that [Servers] lists, for a phone that knows no [Reach]. */
+    Browser(7),
+    Resume(8), Servers(9), Files(11),
     /** Who this phone is, and what it reaches through the computer. */
     Network(12),
     /** The way to another computer that this one is connected with. */
     Through(13),
+    /** The way from the computer to a name or an address, for what a page loads. */
+    Reach(14),
 }
 
 class Direct(val host: String, val ticket: Ticket) {

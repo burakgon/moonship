@@ -133,6 +133,7 @@ class PhoneNetworkTest {
             Triple(Through.Purpose.Terminal, "through-terminal.json", "bridge through studio --phone $id"),
             Triple(Through.Purpose.Files, "through-files.json", "bridge through studio files --phone $id"),
             Triple(Through.Purpose.Web(5173), "through-web.json", "bridge through studio web 5173 --phone $id"),
+            Triple(Through.Purpose.Reach(FarPlace("wiki.acme.example", 8443)), "through-reach.json", "bridge through studio reach wiki.acme.example 8443 --phone $id"),
             Triple(Through.Purpose.Servers, "through-servers.json", "bridge through studio servers --phone $id"),
         )) {
             same(file, purpose.opening())

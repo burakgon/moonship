@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-    <!-- Only the device-side hop of an approved HTTP preview. -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">localhost</domain>
-    </domain-config>
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <!-- The pages of a computer's browser may be plain ones: they come through this app's own connection to that computer, and never over the phone's network. The app itself
+         asks for nothing without TLS. -->
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration" />
 </network-security-config>

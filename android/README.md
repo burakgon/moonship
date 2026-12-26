@@ -58,7 +58,7 @@ A workspace shows its Terminal or its chat full size. The tabs run along the top
 
 The row under the Terminal has Escape, Tab, Shift-Tab, Control and Control-C, and the other keys in the same line, a scroll away. Two keys at its end are always in sight. One is the arrows: drag it any way to move, further to go faster; tap or hold an edge; tap its middle for large arrow keys. The other shows and hides the keyboard. **+** pastes, puts a file or a photo into the line, or opens a field for a longer command: **Insert** leaves it in the line, **Send** runs it, and what you do not send is still there later. Several pasted lines wait in that field too, so none of them runs before you have read it. While you read what has scrolled away, the row holds the way through it: the prompt before and the one after, a slider, and **Live**.
 
-**Find**, in the **…** menu, takes the row's place too: it begins at the newest match, and the arrows go to the older and the newer ones. Tap a link in a Terminal to choose where it opens: in Moonship, on the phone or on the computer.
+**Find**, in the **…** menu, takes the row's place too: it begins at the newest match, and the arrows go to the older and the newer ones. Tap a link, here or in a chat, to choose where it opens: **Open on This Phone** takes the app it belongs to or your own browser, and **Open via** with the computer's name takes that computer's browser on the phone. A page of the computer itself, such as `localhost:3000`, opens there at once.
 
 Touch and hold a word in a Terminal to mark it, and go on without lifting to mark more. Near the upper or the lower edge the text goes on by itself, in the history and in a program that scrolls its own text, as Claude Code does. Each end has a handle to move it by afterwards. **Copy** and **Share** take all that is marked, also what is not on the screen.
 
@@ -137,7 +137,7 @@ What you write is a draft on the phone, encrypted there, until you choose **Save
 
 ## Browser and screens
 
-The browser opens the computer's pages through the connection. Its empty page is the address field, ready for an address or a port, with the computer's development servers under it. **…** has Refresh, New Tab, Tabs, Find in Page, Share, Desktop Site, Mark Up and Send, and Full Screen.
+Each computer has a browser of its own on the phone. All that its pages load goes out from that computer, so its `localhost`, its network and VPN and the names that only it knows open too; its name stands under the address. While the computer is away a page says so, and loads by itself once it is back: nothing takes the phone's own network instead. The sites you sign in to stay signed in, apart from those of every other computer and of your own browser, until you remove the computer. The empty page is the address field, ready for an address or a port, with the computer's development servers under it. **…** has Refresh, New Tab, Tabs, Find in Page, Share, Desktop Site, Mark Up and Send, and Full Screen.
 
 **Screens** lists what a Mac that you connected by its code can show: its displays, app and browser windows, and simulators. Tap one to watch it; where the computer allows, take control with touch and keys.
 
@@ -172,6 +172,7 @@ The version name comes from the workspace's `../Cargo.toml`; raise `versionCode`
 
 - Unit tests of the app, the bridge and the terminal: the list's order, where a row that is moved lands, its colours and where each press leads, names of new workspaces, branches, what waits to be started, the ship answer, chosen files, drafts of files, key layouts and diffs. Set `MOONSHIP_TEST_BIN` to a freshly built `moonship` to also run the bridge against a real Core.
 - UI tests on emulators against a private test host with a sample of workspaces, agents, a stand-in GitHub CLI and a local remote: the list, a project's page and the start of new work, a session with its tabs, menus, Terminal and chat, a new tab and one that closes, Notifications, Tasks, Changes with commit, push, pull request, conflicts and branches, a project with several repositories from its ticks to its deletion, a project taken out of Moonship, the browser and Settings; on a phone, the cover and the inner screen of a foldable, and a tablet, in light and OLED, in English and Turkish.
+- The browser in the phone's own web view, with computers that are made up: names that only they know, their `localhost`, sign-ins that stay apart, and other apps that are kept out. By hand, over SSH to a Linux computer: a page that loads by itself once its computer is back.
 - Not tested here: a physical phone, camera scanning, approving on a real Mac and GitHub itself.
 
 Read [the transport and engine notes](DEPENDENCIES.md) before changing the Go networking library or the Rust terminal. [The cross-platform checklist](../docs/cross-platform.md) lists what every client does.

@@ -121,6 +121,7 @@ internal class Computer(
     val joins = Joins(this)
     val schedule = TaskBook(this)
     val browser = WebBrowser(this)
+    val pages = PageWays(this)
     val standby = Standby(this)
     val neighbours = Neighbourhood(this)
     val facts = mutableStateMapOf<Int, Facts>()
@@ -402,7 +403,7 @@ internal class Computer(
             profile.direct == saved.direct && profile.login == saved.login &&
             profile.route == saved.route && profile.session == saved.session
         if (!same) {
-            disconnect()
+            hangUp()
             clearSessions()
             temporary = null
             selected = saved.selected
@@ -535,6 +536,9 @@ internal class Computer(
         val wait = retry.next(prior, outage, constrained).let { if (reason == Failure.Refused) maxOf(it, REFUSED) else it }
         if (prepared == null) reconnect(wait) else refreshStandby(prepared, wait)
     }
+
+    /** Whoever used [link] found that it is over. */
+    fun ended(link: Connected) { if (this.link === link) failed(Failure.Ended) }
 
     private fun refreshStandby(next: Connected, fallback: Long) {
         val token = connectionId
@@ -745,7 +749,6 @@ internal class Computer(
         fun current(): Boolean = !retired && !background && !dials && token == connectionId &&
             source === link && !revoking && reviewed.sameConfiguration(profile) && approved() &&
             selectedId == selected && owner === selectedSession && pendingClose == null &&
-            (mode != Route.Direct || browser.ports.none { !it.direct }) &&
             (source == null || interactive && client != null && client.active && client.canReplace &&
                 client.pendingWrites == 0 && client.inputRevision == revision && owner?.inputEpoch == inputEpoch &&
                 active == visibleViews && layout == sidebar.rows && active.all {
@@ -797,7 +800,7 @@ internal class Computer(
         link = null
         sessions.values.toList().forEach(Session::detach)
         if (source.login != null && next.direct != null) {
-            // port forward. Transfer the login and retire only the viewer.
+            // A page or a file may still come over the sign-in: only the viewer goes.
             source.bridge?.close()
             if (tools !== source.login) tools?.close()
             tools = source.login
@@ -814,7 +817,6 @@ internal class Computer(
     private fun established() {
         keeperLoss = null
         phase = Phase.Online
-        browser.resume()
         connectedBefore = true
         health = health.copy(listed = elapsed())
         liveSince = now()
@@ -1098,7 +1100,6 @@ internal class Computer(
                     verificationAt?.let { record(LinkEvent.Verified, now() - it) }
                     verificationAt = null
                     phase = Phase.Online
-                    browser.resume()
                     reconcile()
                 }
             } catch (cancelled: CancellationException) {
@@ -1442,7 +1443,7 @@ internal class Computer(
                     Direct.revoke(session, access.ticket)
                 }
                 if (profile.access != access) return@launch
-                if (link?.direct != null) disconnect() else browser.clearDirect()
+                if (link?.direct != null) hangUp()
                 persist(profile.copy(direct = null, route = Route.SSH, preferDirect = false))
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1460,7 +1461,7 @@ internal class Computer(
         if (failure != Failure.Keeper) return
         // A password that is not saved goes on serving: it was given for this computer, and that has not changed.
         val key = temporary
-        disconnect()
+        hangUp()
         clearSessions()
         selected = null
         persist(profile.resetKeeper())
@@ -1473,7 +1474,6 @@ internal class Computer(
         sliding = null
         connectionId++
         standby.reset()
-        browser.pause()
         borrowed.toList().forEach(BytePipe::close)
         borrowed.clear()
         connection?.cancel()
@@ -1522,12 +1522,18 @@ internal class Computer(
         health = Health()
     }
 
+    /** A person wants nothing of it now: what its pages show goes as well. */
     fun disconnect() {
+        browser.close()
+        hangUp()
+    }
+
+    /** Ends the connection where another one may come: a page that waits for this computer goes on waiting. */
+    fun hangUp() {
         wantsConnection = false
         failure = null
         misses = 0
         phase = Phase.Idle
-        browser.close()
         teardown()
         health = Health()
         lostAt = null

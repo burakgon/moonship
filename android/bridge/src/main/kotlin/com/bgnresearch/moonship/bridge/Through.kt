@@ -22,6 +22,8 @@ class Through private constructor(
         data object Files : Purpose { override val what get() = "files" }
         /** What one of its programs serves on this port. */
         data class Web(val port: Int) : Purpose { override val what get() = "web" }
+        /** What that computer reaches there. */
+        data class Reach(val place: FarPlace) : Purpose { override val what get() = "reach" }
         /** Which programs serve something: one message, and the end. */
         data object Servers : Purpose { override val what get() = "servers" }
     }
@@ -33,6 +35,11 @@ class Through private constructor(
     suspend fun web(port: Int): Passage {
         verify(port in 1..65535)
         return open(Purpose.Web(port), LONGEST)
+    }
+
+    suspend fun reach(place: FarPlace): Passage {
+        verify(place.valid)
+        return open(Purpose.Reach(place), LONGEST)
     }
 
     suspend fun servers(): List<DevelopmentServer> = open(Purpose.Servers, LONGEST).use { way ->
@@ -70,12 +77,20 @@ class Through private constructor(
         internal fun opening(name: String, purpose: Purpose): ByteArray {
             val message = JSONObject().put("computer", name).put("what", purpose.what)
             if (purpose is Purpose.Web) message.put("port", purpose.port)
+            if (purpose is Purpose.Reach) message.put("host", purpose.place.host).put("port", purpose.place.port)
             return linkMessage(message.toString())
         }
 
         /** Every word of it stands for itself in any shell. */
-        internal fun command(name: String, purpose: Purpose, phone: String): String = listOfNotNull("bridge through", name,
-            purpose.what.takeIf { purpose != Purpose.Terminal }, (purpose as? Purpose.Web)?.port?.toString(), "--phone", phone).joinToString(" ")
+        internal fun command(name: String, purpose: Purpose, phone: String): String {
+            val more = when (purpose) {
+                Purpose.Terminal -> emptyList()
+                Purpose.Files, Purpose.Servers -> listOf(purpose.what)
+                is Purpose.Web -> listOf(purpose.what, purpose.port)
+                is Purpose.Reach -> listOf(purpose.what, purpose.place.host, purpose.place.port)
+            }
+            return (listOf("bridge through", name) + more + listOf("--phone", phone)).joinToString(" ")
+        }
 
         /** Why no way was opened, of what the computer in between said: the last line, as an account's shell may have said something before it, and without the name
          * that a command begins with. */

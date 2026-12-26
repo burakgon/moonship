@@ -13,7 +13,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     var closing by mutableStateOf<CloseIntent?>(null)
     var asChat by mutableStateOf<ChatIntent?>(null)
     var paste by mutableStateOf<PasteTarget?>(null)
-    var link by mutableStateOf<WebInvitation?>(null)
+    var link by mutableStateOf<PressedLink?>(null)
     var attaching by mutableStateOf<Attaching?>(null)
 
     /** Nothing of the app's own stands over the work: a hand on it means the work. */

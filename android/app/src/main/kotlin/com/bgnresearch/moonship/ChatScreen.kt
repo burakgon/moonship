@@ -178,7 +178,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var invitation by remember(room) { mutableStateOf<WebInvitation?>(null) }
+    var pressed by remember(room) { mutableStateOf<PressedLink?>(null) }
     val link = { target: String ->
         val file = if (webLink(target)) null else ChatLink.of(target)
         when {
@@ -193,9 +193,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             }
             // A place in the text itself, which is no page.
             target.startsWith('#') -> Unit
-            // A letter. What the agent wrote leads to one or to a page, and to nothing else: of any other address the question shows all, and offers to copy it.
-            leadsOut(target) && !webLink(target) -> context.openOut(target)
-            else -> invitation = WebInvitation(host, target)
+            // What the agent wrote leads to a letter or to a page, and to nothing else: of any other address the question shows all, and offers to copy it.
+            else -> state.fleet.press(target, host, context) { pressed = it }
         }
     }
     val files by remember(room, session) { derivedStateOf { CodeFiles(room.folder(session), session.repositories.map { it.folder } + session.workspaceFolder) } }
@@ -225,7 +224,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
         MarksOver(marking)
     }
-    invitation?.let { WebReview(it) { invitation = null } }
+    pressed?.let { LinkQuestion(it) { pressed = null } }
     // A picture in it is looked at over it.
     ChatRanSheet(room)
     room.looking?.let { ChatLook(room, it) { room.looking = null } }

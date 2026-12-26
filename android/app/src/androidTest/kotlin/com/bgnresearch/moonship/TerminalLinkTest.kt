@@ -9,8 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What is asked when a link in a Terminal is pressed. Nothing is opened here on the computer the test runs against: that is its owner's. Run
- * with the sample work, `sample twob`. */
+/** What is asked when a link in a Terminal is pressed. Run with the sample work, `sample twob`. */
 internal class TerminalLinkTest : ShellTour() {
     private fun press(owner: Session, link: String) {
         main { checkNotNull(owner.view).callbacks.onLink(link) }
@@ -25,7 +24,7 @@ internal class TerminalLinkTest : ShellTour() {
         val link = "https://example.invalid/docs/a?b=c"
         press(owner, link)
         assertTrue(says("example.invalid/docs/a?b=c"))
-        for (tag in listOf("web-in-app", "link-here", "link-copy")) {
+        for (tag in listOf("link-here", "link-via", "link-copy")) {
             node(tag).assertIsDisplayed()
             node(tag).assertIsEnabled()
         }
@@ -43,17 +42,16 @@ internal class TerminalLinkTest : ShellTour() {
 
     @Test fun whereALinkCanBeOpenedIsWhatIsAsked() {
         val owner = shell()
-        // A page of the computer's own is not on the phone.
-        press(owner, "http://localhost:5173/bench")
-        assertTrue(says("localhost:5173/bench"))
-        assertTrue(exists("web-in-app"))
-        assertFalse(exists("link-here"))
-        ui.pressOnceSettled("link-cancel")
-        gone("link")
+        // A page of the computer's own is nowhere but there, and nothing is asked.
+        main { checkNotNull(owner.view).callbacks.onLink("http://localhost:5173/bench") }
+        waitFor("the computer's browser") { (fleet.panel as? BrowserPage)?.tab?.address?.url == "http://localhost:5173/bench" }
+        assertFalse(exists("link"))
+        main { host.browser.close() }
+        back()
         // What would open another app says its whole address and is only copied.
         press(owner, "vscode://file/etc/hosts")
         assertTrue(says("vscode://file/etc/hosts"))
-        for (tag in listOf("web-in-app", "link-here", "web-on-computer")) assertFalse(tag, exists(tag))
+        for (tag in listOf("link-here", "link-via")) assertFalse(tag, exists(tag))
         node("link-copy").assertIsDisplayed()
         ui.pressOnceSettled("link-cancel")
         gone("link")

@@ -65,7 +65,7 @@ internal class PasteTarget(val target: Target, val text: String) {
 /** What is asked over the Terminal in front. */
 @Composable
 internal fun TerminalQuestions(state: WorkspaceState) {
-    state.link?.let { WebReview(it) { state.link = null } }
+    state.link?.let { LinkQuestion(it) { state.link = null } }
     val paste = state.paste ?: return
     val cancel = { if (state.paste === paste) state.paste = null }
     PasteQuestion(paste, cancel) {

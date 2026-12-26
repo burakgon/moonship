@@ -52,9 +52,6 @@ internal fun BrowserDialogs(fleet: Fleet, page: BrowserPage) {
         Confirm(t(R.string.markup_replace), t(R.string.markup_replace_hint), t(R.string.markup_capture),
             { page.replacingCapture = null }, danger = true) { page.capture(fleet, capture) }
     }
-    page.request?.let { visit ->
-        PreviewReview(visit, { page.request = null }) { page.start(visit) }
-    }
 }
 
 @Composable

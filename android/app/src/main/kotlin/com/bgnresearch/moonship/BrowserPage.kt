@@ -2,13 +2,10 @@ package com.bgnresearch.moonship
 
 import android.view.KeyEvent
 import androidx.compose.runtime.*
-import com.bgnresearch.moonship.bridge.Failure
-import com.bgnresearch.moonship.bridge.LinkException
 
 internal enum class BrowserTool { Address, Tabs }
 
-internal class BrowserPage(val host: Computer) : TaskPanel(), PrivatePanel {
-    val browser = host.browser
+internal class BrowserPage(val host: Computer, val browser: WebBrowser = host.browser) : TaskPanel(), PrivatePanel {
     val tab get() = browser.selected
     var tool by mutableStateOf<BrowserTool?>(null)
     var full by mutableStateOf(false)
@@ -16,11 +13,8 @@ internal class BrowserPage(val host: Computer) : TaskPanel(), PrivatePanel {
     var replacingCapture by mutableStateOf<WebCapture?>(null)
     var edit by mutableStateOf("")
     var replace by mutableStateOf<WebTab?>(null)
-    var request by mutableStateOf<WebVisit?>(null)
-    private var reopen: SavedPage? = null
 
     fun address(current: Boolean) {
-        if (busy) return
         replace = if (current) tab else null
         edit = replace?.address?.url.orEmpty()
         tool = BrowserTool.Address
@@ -28,56 +22,41 @@ internal class BrowserPage(val host: Computer) : TaskPanel(), PrivatePanel {
     }
 
     fun visit(text: String, replacing: WebTab? = null) {
-        if (busy) return
         val site = WebAddress.parse(text)
         if (site == null) {
             problem = R.string.web_invalid
             return
         }
-        if (!site.local && !site.tls) {
-            problem = R.string.web_external_http
-            return
+        val there = browser.tabs.firstOrNull { it.address.url == site.url }
+        when {
+            replacing != null && replacing === tab && replacing.navigate(site) -> {
+                browser.remember(site)
+                shown(true)
+            }
+            // The same link was pressed before.
+            there != null -> {
+                browser.choose(there)
+                if (there.problem != null) there.refresh()
+                shown(true)
+            }
+            else -> shown(browser.open(SavedPage(site.url)))
         }
-        tool = null
-        problem = null
-        if (replacing != null && replacing === tab && replacing.navigate(site)) {
-            browser.remember(site)
-            return
-        }
-        prepare(WebVisit(host, listOf(SavedPage(site.url)), replace = replacing))
     }
 
     fun reopen() {
         val entry = browser.closed.firstOrNull() ?: return
+        val opened = browser.open(entry)
+        if (opened) browser.closed.removeAll { it === entry }
+        shown(opened)
+    }
+
+    private fun shown(opened: Boolean) {
+        problem = if (opened) null else R.string.web_full
+        search = false
         tool = null
-        prepare(WebVisit(host, listOf(entry)), entry)
-    }
-
-    private fun prepare(visit: WebVisit, prior: SavedPage? = null) {
-        reopen = prior
-        if (visit.sites.any { it.local }) request = visit else start(visit)
-    }
-
-    fun start(visit: WebVisit) {
-        if (busy) return
-        if (request != null && request !== visit) return
-        val prior = reopen
-        request = null
-        reopen = null
-        if (!visit.valid) {
-            problem = R.string.target_changed
-            return
-        }
-        run(onError = { problem = it.webProblem() }) {
-            browser.open(visit)
-            if (prior != null) browser.closed.removeAll { it === prior }
-            search = false
-            tool = null
-        }
     }
 
     fun select(item: WebTab) {
-        if (busy) return
         tab?.clearMatches()
         search = false
         browser.choose(item)
@@ -90,8 +69,9 @@ internal class BrowserPage(val host: Computer) : TaskPanel(), PrivatePanel {
     }
 
     fun closeTab(item: WebTab?) {
-        if (busy || item == null) return
+        if (item == null) return
         browser.remove(item)
+        problem = null
         if (browser.tabs.isEmpty()) {
             full = false
             search = false
@@ -101,7 +81,7 @@ internal class BrowserPage(val host: Computer) : TaskPanel(), PrivatePanel {
 
     fun capture(fleet: Fleet, reviewed: WebCapture? = null) {
         val item = tab ?: return
-        if (busy || fleet.panel !== this || !item.loadedPage) return
+        if (fleet.panel !== this || !item.loadedPage) return
         tool = null
         search = false
         item.clearMatches()
@@ -140,7 +120,7 @@ internal class BrowserPage(val host: Computer) : TaskPanel(), PrivatePanel {
     }
 
     fun shortcut(event: KeyEvent, fleet: Fleet): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN || tool != null || busy || request != null) return false
+        if (event.action != KeyEvent.ACTION_DOWN || tool != null) return false
         val key = event.keyCode
         if (event.isAltPressed && key == KeyEvent.KEYCODE_DPAD_LEFT) { tab?.previous(); return true }
         if (event.isAltPressed && key == KeyEvent.KEYCODE_DPAD_RIGHT) { tab?.forward(); return true }
@@ -169,11 +149,4 @@ internal class BrowserPage(val host: Computer) : TaskPanel(), PrivatePanel {
         hide()
         super.close()
     }
-}
-
-internal fun Exception.webProblem(): Int = when (failure()) {
-    Failure.NotFound -> R.string.web_not_listed
-    Failure.Overflow -> R.string.web_full
-    Failure.Conflict -> R.string.target_changed
-    else -> failure().message()
 }

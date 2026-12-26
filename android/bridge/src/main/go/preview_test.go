@@ -73,6 +73,11 @@ func previewRequest(input io.Reader, output io.Writer) {
 	_ = response.Write(output)
 }
 
+// "localhost" leads to all of a computer's own addresses.
+func previewAt(host string, port int) bool {
+	return host == "localhost" && (port == 4173 || port == 9292) || host == "::1" && port == 9292
+}
+
 func previewSSH(req ssh.NewChannel) {
 	var dest struct {
 		Host   string
@@ -80,9 +85,8 @@ func previewSSH(req ssh.NewChannel) {
 		Origin string
 		Local  uint32
 	}
-	if ssh.Unmarshal(req.ExtraData(), &dest) != nil ||
-		!((dest.Host == "127.0.0.1" && dest.Port == 4173) || (dest.Host == "::1" && dest.Port == 9292)) {
-		_ = req.Reject(ssh.Prohibited, "")
+	if ssh.Unmarshal(req.ExtraData(), &dest) != nil || !previewAt(dest.Host, int(dest.Port)) {
+		_ = req.Reject(ssh.ConnectionFailed, "Connection refused")
 		return
 	}
 	stream, messages, err := req.Accept()
@@ -155,4 +159,19 @@ func previewDirect(s *quic.Stream) {
 	_, _ = s.Write([]byte{1})
 	previewRequest(&testFrameReader{reader: s}, testFrameWriter{s})
 	_, _ = s.Write(make([]byte, 4))
+}
+
+func previewReach(s *quic.Stream) {
+	_ = s.SetDeadline(time.Now().Add(12 * time.Second))
+	opening, err := readTestFrame(s, 4096)
+	var place struct {
+		Host string
+		Port int
+	}
+	if err != nil || json.Unmarshal(opening, &place) != nil || !previewAt(place.Host, place.Port) {
+		_, _ = s.Write([]byte{5})
+		return
+	}
+	_, _ = s.Write([]byte{1})
+	previewRequest(s, s)
 }

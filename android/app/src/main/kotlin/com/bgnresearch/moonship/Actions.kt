@@ -163,12 +163,8 @@ internal class ProjectActions(private val fleet: Fleet, private val host: Comput
 
     fun show(tab: ActionTab) { fleet.show(host, tab.id) }
 
-    /** The page of its server, as an address in a Terminal opens in the app: through a tunnel, which is asked about first. */
-    fun open(port: Int) {
-        val page = BrowserPage(host)
-        fleet.open(page)
-        page.visit("http://localhost:$port/")
-    }
+    /** The page of its server, as its address in a Terminal opens. */
+    fun open(port: Int) = fleet.browse(host, "http://localhost:$port/")
 
     /** As Ctrl-C in its Terminal does, whichever tab is in front: a Terminal itself takes keys only where it is seen. */
     fun stop(tab: ActionTab) {

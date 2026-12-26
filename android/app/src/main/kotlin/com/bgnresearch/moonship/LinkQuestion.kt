@@ -4,17 +4,16 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import com.bgnresearch.moonship.kit.Answer
 import com.bgnresearch.moonship.kit.AskBeside
-import com.bgnresearch.moonship.kit.Notice
 import java.net.URI
-import kotlinx.coroutines.launch
 
 internal fun webLink(text: String): Boolean {
     if (text.length !in 1..8192 || text.any { it.isISOControl() || it == '\\' }) return false
+    // To URI a name with "_" or with letters of another alphabet is none, though networks of one's own have such names.
+    if (WebAddress.parse(text, typed = false) != null) return true
     return try {
         val parsed = URI(text)
         parsed.scheme?.lowercase() in listOf("http", "https") &&
@@ -35,27 +34,30 @@ internal fun Context.openOut(link: String) {
 }
 
 /** False where nothing on this phone opens it. */
-private fun Context.opens(link: String): Boolean = try {
+internal fun Context.opens(link: String): Boolean = try {
     startActivity(Intent(Intent.ACTION_VIEW, link.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
     true
 } catch (_: ActivityNotFoundException) { false }
 
+/** A link that was pressed in what a computer shows: in a Terminal, or in what an agent says. */
+internal class PressedLink(val host: Computer, text: String) {
+    val site = WebAddress.parse(text, typed = false)
+    val url = site?.url ?: text
+}
+
 /** Where a link can be opened, in the order in which it is asked. */
 internal enum class LinkWay {
-    /** In the app's own browser, which reaches the computer's own pages too. */
-    App,
-    /** In this phone's browser or its mail app. A page of the computer's own is not there. */
+    /** In the app it belongs to, or in the person's own browser, where they are signed in. */
     Here,
-    /** In the browser of the computer that its words come from. */
-    Computer,
+    /** In the computer's browser on this phone. */
+    Via,
     Copy;
 
     companion object {
-        /** The ways for [link], which leads to [site] where that is a page. [reached] while its computer can be asked. */
-        fun of(link: String, site: WebAddress?, reached: Boolean): List<LinkWay> = buildList {
-            if (site != null && (site.local || site.tls)) add(App)
-            if (site?.local == false || !webLink(link) && leadsOut(link)) add(Here)
-            if (site != null && reached) add(Computer)
+        /** The ways for [link], which leads to [site] where that is a page. They do not depend on whether the computer is there, and so stay while they are read. */
+        fun of(link: String, site: WebAddress?): List<LinkWay> = buildList {
+            if (site != null || !webLink(link) && leadsOut(link)) add(Here)
+            if (site != null) add(Via)
             add(Copy)
         }
     }
@@ -67,53 +69,44 @@ internal fun shownLink(link: String): String {
     return visibleText(link.drop(start.length).ifEmpty { link })
 }
 
-/** Asks where a link opens that was pressed. Its title is the address, for the words it stands in can say anything. The question goes with
- * the press, and what became of a link that was given to the computer is told in passing. */
+/** What a press on a [link] does that leads to no file: a letter goes to the app for letters, and a page of the computer itself opens at once in that one's browser, the
+ * only place that has it. Of anything else it is [asked] where. */
+internal fun Fleet.press(link: String, host: Computer, context: Context?, asked: (PressedLink) -> Unit) {
+    val pressed = PressedLink(host, link)
+    when {
+        pressed.site?.local == true -> browse(host, pressed.url)
+        context != null && leadsOut(link) && !webLink(link) -> if (!context.opens(link)) host.notice = R.string.terminal_link_unavailable
+        else -> asked(pressed)
+    }
+}
+
+/** Opens an address in the browser that this phone has for the computer. */
+internal fun Fleet.browse(host: Computer, address: String) {
+    if (host !in saved) return
+    val page = BrowserPage(host)
+    open(page)
+    page.visit(address)
+}
+
+/** Asks where a link opens that was pressed. Its title is the address, for the words it stands in can say anything. */
 @Composable
-internal fun WebReview(link: WebInvitation, close: () -> Unit) {
+internal fun LinkQuestion(link: PressedLink, close: () -> Unit) {
     val context = LocalContext.current
     val fleet = LocalFleet.current
     val host = link.host
-    val site = link.site
-    val url = site?.url ?: link.text
-    // They are settled as the question comes: one that came or went later would move the others under the finger.
-    val ways = remember(link) { LinkWay.of(url, site, link.available) }
-    val name = visibleText(link.name)
-    val unsure = t(R.string.link_unconfirmed)
-    val told = mapOf(WebInvitation.Result.Opened to t(R.string.link_opened, name), WebInvitation.Result.Denied to t(if (host.neighbours.older) R.string.link_refused_older else R.string.link_refused, name),
-        WebInvitation.Result.Changed to t(R.string.link_changed, name))
-    fun open(way: LinkWay) {
+    val name = visibleText(host.profile.name)
+    val answers = LinkWay.of(link.url, link.site).map { way ->
         when (way) {
-            LinkWay.App -> if (host in fleet.saved && (site?.local != true || link.valid)) {
-                val page = BrowserPage(host)
-                fleet.open(page)
-                page.visit(url)
+            LinkWay.Here -> Answer(t(here(R.string.link_here, R.string.link_here_tablet)), "link-here", danger = false) {
+                if (!context.opens(link.url)) host.notice = R.string.terminal_link_unavailable
             }
-            LinkWay.Here -> if (!context.opens(url)) host.notice = R.string.terminal_link_unavailable
-            // Not in the scope of the question: that is over by now, and would take the opening with it.
-            LinkWay.Computer -> if (host in fleet.saved && !fleet.locked && link.result == WebInvitation.Result.Ready) host.scope.launch {
-                link.open()
-                fleet.notices.say(Notice(told[link.result] ?: unsure, failed = link.result != WebInvitation.Result.Opened, tag = "link-told"))
-            }
-            LinkWay.Copy -> context.copy(url)
+            LinkWay.Via -> Answer(t(R.string.link_via, name), "link-via", danger = false) { fleet.browse(host, link.url) }
+            LinkWay.Copy -> Answer(t(R.string.link_copy), "link-copy", danger = false) { context.copy(link.url) }
         }
     }
-    val answers = ways.map { way ->
-        val (words, tag) = when (way) {
-            LinkWay.App -> t(R.string.link_in_app) to "web-in-app"
-            LinkWay.Here -> t(R.string.link_here) to "link-here"
-            LinkWay.Computer -> t(R.string.link_on, name) to "web-on-computer"
-            LinkWay.Copy -> t(R.string.link_copy) to "link-copy"
-        }
-        val able = when (way) {
-            LinkWay.App -> site?.local != true || link.valid
-            LinkWay.Computer -> link.available
-            else -> true
-        }
-        Answer(words, tag, danger = false, enabled = able) { open(way) }
-    }
-    val shown = shownLink(url)
+    val shown = shownLink(link.url)
     // One that is too long for a title stands whole under the place it leads to.
-    val place = site?.authority?.takeIf { shown.length > 90 }
-    AskBeside(place ?: shown, answers, close, tag = "link", lines = if (place == null) emptyList() else listOf(shown))
+    val place = link.site?.authority?.takeIf { shown.length > 90 }
+    val about = if (link.site == null) null else t(R.string.link_via_about, name)
+    AskBeside(place ?: shown, answers, close, tag = "link", lines = listOfNotNull(about, shown.takeIf { place != null }))
 }

@@ -35,7 +35,6 @@ internal class DirectPreferences(val host: Computer) : TaskPanel(), PrivatePanel
         private set
     val candidate get() = original.withTransport(mode, preferred)
     val available get() = original.sameConfiguration(host.profile) && !host.background && !host.revoking
-    val activePorts get() = mode == Route.Direct && host.browser.ports.any { !it.direct }
     val unchanged get() = host.interactive && original.route == mode &&
         access.address == candidate?.access?.address && if (mode == Route.SSH) host.link?.login != null else host.link?.direct != null
 
@@ -64,7 +63,7 @@ internal class DirectPreferences(val host: Computer) : TaskPanel(), PrivatePanel
     }
 
     fun apply(fleet: Fleet, reviewed: Profile) {
-        if (!current(fleet, reviewed) || busy || unchanged || activePorts) return
+        if (!current(fleet, reviewed) || busy || unchanged) return
         if (mode == Route.SSH && !host.hasLogin) {
             fleet.open(SignIn(reviewed.keepActivity(host.profile), host))
             return
@@ -160,17 +159,12 @@ internal fun DirectSettings(fleet: Fleet, form: DirectPreferences) {
                     Modifier.testTag("direct-result"), color = ink.tint)
             }
         }
-        if (form.activePorts) {
-            ErrorNote(t(R.string.direct_ports))
-            Action(t(R.string.web_forwarding), Modifier.testTag("direct-ports"), G.Cable, secondary = true,
-                enabled = valid && !form.busy) { fleet.open(BrowserPage(host)) }
-        }
         if (!valid) ErrorNote(t(R.string.direct_changed))
         ErrorNote(form.problem?.let { t(it) })
         if (form.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (original.canEnroll || !expired) {
             Action(t(R.string.direct_apply), Modifier.testTag("direct-apply"), G.Check,
-                enabled = valid && next != null && !form.activePorts && !form.unchanged && !form.busy && !host.connecting,
+                enabled = valid && next != null && !form.unchanged && !form.busy && !host.connecting,
             ) {
                 if (next != null) {
                     if (next.needsLan()) local { form.apply(fleet, next) } else form.apply(fleet, next)

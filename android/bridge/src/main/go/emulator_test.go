@@ -504,29 +504,11 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 	case 9:
 		_, _ = s.Write([]byte{1})
 		_, _ = (testFrameWriter{s}).Write([]byte(previewInventory))
-	case 10:
-		if os.Remove("/home/guest/decline-next-link") == nil {
-			_, _ = s.Write([]byte{0})
-			break
-		}
-		_, _ = s.Write([]byte{1})
-		message, err := readTestFrame(s, 65536)
-		var url string
-		if err != nil || json.Unmarshal(message, &url) != nil || strings.ContainsAny(url, "\r\n") ||
-			!(strings.HasPrefix(url, "https://example.invalid/") || strings.HasPrefix(url, "http://localhost:")) {
-			return
-		}
-		log, err := os.OpenFile("/home/guest/opened-direct-links", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-		if err != nil {
-			return
-		}
-		_, err = log.WriteString(url + "\n")
-		if log.Close() == nil && err == nil && os.Remove("/home/guest/drop-link-receipt") != nil {
-			_, _ = s.Write([]byte{1})
-		}
 	case 11:
 		_, _ = s.Write([]byte{1})
 		_ = emulatorProcess(exec.CommandContext(ctx, "/usr/lib/ssh/sftp-server"), in, output)
+	case 14:
+		previewReach(s)
 	default:
 		_, _ = s.Write([]byte{0})
 	}

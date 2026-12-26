@@ -160,12 +160,16 @@ func dialDirect(ctx context.Context, host string, port uint16, server []byte, pr
 	return l, nil
 }
 
-// The channel that leads through the computer to another one it is
-// connected with. Of the channels it alone says why it opens no way.
-const throughChannel = 13
+const (
+	// Leads through the computer to another one it is connected with. Of the
+	// channels it alone says why it opens no way.
+	throughChannel = 13
+	// Leads from the computer to a name or an address, for what a page loads.
+	reachChannel = 14
+)
 
 func direct(ctx context.Context, r request, out *result) (*transport, error) {
-	if r.Channel < 1 || r.Channel > throughChannel || len(r.Opening) > 4096 {
+	if r.Channel < 1 || r.Channel > reachChannel || len(r.Opening) > 4096 {
 		return nil, invalid
 	}
 	cert, err := r.Ticket.certificate()
@@ -209,6 +213,10 @@ func direct(ctx context.Context, r request, out *result) (*transport, error) {
 		return nil, changedKeeper
 	case 3:
 		return nil, installation
+	case 4:
+		return nil, notFound
+	case 5:
+		return nil, silent
 	default:
 		return nil, denied
 	}

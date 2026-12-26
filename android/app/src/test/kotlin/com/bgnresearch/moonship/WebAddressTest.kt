@@ -7,7 +7,7 @@ import org.junit.Test
 class WebAddressTest {
     private fun site(text: String) = checkNotNull(WebAddress.parse(text))
 
-    @Test fun browserNumericHostsAndLoopbackAliasesAlwaysRequirePreview() {
+    @Test fun everyWayToWriteTheComputerItselfIsKnown() {
         for (local in listOf("localhost.", "App.Localhost", "127.0.0.1", "127.3", "127.0.1", "0.0.0.0",
             "127.12.18.1", "0177.0.0.1", "0x7f000001", "0x7f.0.1", "2130706433", "[::1]", "[::]",
             "[0:0:0:0:0:0:0:1]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "１２７。０。０。１")) {
@@ -16,16 +16,18 @@ class WebAddressTest {
             assertFalse(address.tls)
             assertEquals(80, address.port)
         }
-        for (network in listOf("127.example.org", "localhost.example.com", "128.0.0.1", "0x80000001", "128.3",
-            "example.com", "[::2]", "[::ffff:192.0.2.7]", "ünicode.example")) {
-            val address = site(network)
-            assertFalse(network, address.local)
-            assertTrue(address.tls)
+        // What is typed without its beginning has a certificate where it is a name of the internet's kind.
+        for (named in listOf("127.example.org", "localhost.example.com", "example.com", "ünicode.example")) {
+            assertFalse(named, site(named).local)
+            assertTrue(named, site(named).tls)
+        }
+        for (near in listOf("128.0.0.1", "0x80000001", "128.3", "[::2]", "[::ffff:192.0.2.7]", "wiki", "render_box:8080")) {
+            assertFalse(near, site(near).local)
+            assertFalse(near, site(near).tls)
         }
         assertEquals("http://localhost:3000", site("3000").url)
         assertEquals("https://127.0.0.1", site("https://127.1").url)
-        assertTrue(site("[::1]:8020").ipv6)
-        assertFalse(site("[::ffff:127.0.0.1]:8020").ipv6)
+        assertEquals("http://render_box.acme.example:8080/a", site("http://Render_box.acme.example:8080/a").url)
     }
 
     @Test fun neverAllowUserInfoSchemesControlsBadPortsOrAmbiguousHosts() {
@@ -40,16 +42,10 @@ class WebAddressTest {
         assertNull(WebAddress.parse("javascript:void(0)", typed = false))
     }
 
-    @Test fun deviceAliasesNeverReplaceTheRemoteBookmark() {
+    @Test fun whatIsKeptOfAPageSaysWhatWasAskedForOnlyWhereItIsWanted() {
         val site = site("http://[::1]:4279/test%2Ftest/İçerik?q=two words#frag")
-        val alias = "f".repeat(32) + ".localhost"
-        val local = site(site.via(alias, 5734))
-        assertTrue(local.local)
-        assertEquals(site.url, local.display(site).url)
         assertEquals("http://[::1]:4279/test%2Ftest/%C4%B0%C3%A7erik", site.saved(false))
         assertTrue(site.saved(true).endsWith("?q=two%20words#frag"))
-        assertThrows(IllegalArgumentException::class.java) { site.via("example.org", 1234) }
-        assertThrows(IllegalArgumentException::class.java) { site("example.org").via(alias, 1234) }
         assertFalse(site.toString().contains("frag"))
     }
 

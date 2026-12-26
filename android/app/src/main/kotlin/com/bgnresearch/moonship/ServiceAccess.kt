@@ -4,7 +4,6 @@ import androidx.compose.runtime.*
 import com.bgnresearch.moonship.bridge.DevelopmentServer
 import com.bgnresearch.moonship.bridge.Direct
 import com.bgnresearch.moonship.bridge.Failure
-import com.bgnresearch.moonship.bridge.ForwardRoute
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Through
 import com.bgnresearch.moonship.bridge.developmentServers
@@ -68,13 +67,4 @@ internal suspend fun Computer.inventory(): ServerInventory {
     }
     if (!report.valid) throw LinkException(Failure.Offline)
     return report
-}
-
-/** The way to a port of this computer as it is reached now, where that names no program: over another computer, or where it is signed in. */
-internal suspend fun Computer.portRoute(port: Int, ipv6: Boolean): ForwardRoute =
-    link?.through?.let { ForwardRoute.through(it, port, ipv6, profile.installation) } ?: ForwardRoute.ssh(service(), port, ipv6, profile.installation)
-
-internal data class ServerChoice(val source: ServerInventory, val service: DevelopmentServer, val tls: Boolean) {
-    val valid get() = source.valid && service in source.values
-    val url get() = (if (tls) "https://" else "http://") + service.address
 }

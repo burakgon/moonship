@@ -26,7 +26,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
+import com.bgnresearch.moonship.kit.PlaceState
+import com.bgnresearch.moonship.kit.PlaceWords
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
@@ -34,30 +37,30 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
     val host = page.host
     val tab = browser.selected
     val requester = remember { FocusRequester() }
+    val back = waysBack(fleet)
     BackHandler { page.back(fleet) }
-    LaunchedEffect(browser.newLink) {
-        val site = browser.newLink ?: return@LaunchedEffect
-        browser.newLink = null
-        page.visit(site.url)
-    }
     LaunchedEffect(page, tab) { requester.requestFocus() }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().onPreviewKeyEvent { page.shortcut(it.nativeKeyEvent, fleet) }
             .focusRequester(requester).focusable()) {
             // One bar: out, back and forward, the address, the menu. Full screen puts it away.
             if (!page.full || tab == null) {
-                if (tab != null) Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
+                if (tab != null) Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Tool(G.ArrowLeft, t(R.string.web_back), Modifier.testTag("browser-exit")) { fleet.back() }
                     Tool(G.ChevronLeft, t(R.string.back), Modifier.testTag("web-back").size(40.dp), enabled = tab.back && tab.ready,
                         onClick = tab::previous)
                     Tool(G.ChevronRight, t(R.string.web_forward), Modifier.testTag("web-forward").size(40.dp),
                         enabled = tab.next && tab.ready, onClick = tab::forward)
-                    Row(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(19.dp)).background(ink.text.copy(alpha = .08f))
+                    Row(Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).background(ink.text.copy(alpha = .08f))
                         .clickable(role = Role.Button) { page.address(true) }.testTag("browser-location")
-                        .padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tab.address.saved(false), Modifier.weight(1f), fontSize = 14.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, color = ink.text)
+                        .padding(start = 14.dp, top = 3.dp, end = 4.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            // Of a long name its end stays in sight: that is whose page it is.
+                            Text(tab.address.authority, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis, color = ink.text)
+                            Text(t(R.string.net_through, visibleText(host.profile.name)), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = ink.muted)
+                        }
                         if (browser.tabs.size > 1) Box(Modifier.padding(start = 6.dp).size(22.dp)
                             .border(1.5.dp, ink.muted, RoundedCornerShape(6.dp)).clickable { page.tool = BrowserTool.Tabs }
                             .testTag("web-tabs"), contentAlignment = Alignment.Center) {
@@ -72,13 +75,12 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                 } else EmptyBar(fleet, page)
             }
             if (page.tool == null) ErrorNote(page.problem?.let { t(it) })
-            if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (tab != null) {
                 if (page.search) FindOnPage(page, tab)
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    key(tab) { PageSurface(tab, !host.background) }
+                    key(tab) { PageSurface(tab, !host.background, back) }
                 }
-            } else if (!page.busy) BrowserStart(fleet, page)
+            } else BrowserStart(fleet, page)
         }
         if (page.full && tab != null) FloatingBrowserTools(page)
     }
@@ -132,25 +134,27 @@ private fun FindOnPage(page: BrowserPage, tab: WebTab) {
 }
 
 @Composable
-private fun PageSurface(tab: WebTab, foreground: Boolean) {
+private fun PageSurface(tab: WebTab, foreground: Boolean, back: (Computer) -> Unit) {
     val context = LocalContext.current
+    val host = tab.browser.host
     val ready = tab.ready && foreground
     val web = tab.view
     val issue = tab.problem
-    LaunchedEffect(tab, ready, issue) { if (ready && issue == null) tab.create(context) }
-    DisposableEffect(tab, web, context, ready, tab.browser.activation) {
+    LaunchedEffect(tab, ready, issue, web) { if (ready && issue == null && web == null) tab.create(context) }
+    // Its computer is there again, and it loads by itself. With a pause, for a connection that broke is taken for one until somebody uses it.
+    LaunchedEffect(tab, ready, issue, host.online) {
+        if (ready && tab.waits && host.online) {
+            delay(1_000)
+            tab.refresh()
+        }
+    }
+    DisposableEffect(tab, web, context, ready) {
         if (ready && web != null) tab.attach(context)
         onDispose { if (web != null) tab.pause() }
     }
     Box(Modifier.fillMaxSize().clipToBounds().background(ink.base), contentAlignment = Alignment.Center) {
         when {
-            issue != null -> Column(Modifier.widthIn(max = 560.dp).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Glyph(G.Globe, size = 38.dp, tint = ink.warning)
-                CopyText(t(issue))
-                if (ready) Action(t(R.string.refresh), icon = G.RefreshCw, onClick = tab::refresh)
-            }
-            !ready -> CopyText(t(R.string.web_wait), Modifier.padding(25.dp))
+            issue != null -> PageWords(tab, issue, back)
             web == null -> CircularProgressIndicator()
             else -> key(web) {
                 val viewport = tab.viewport
@@ -179,11 +183,30 @@ private fun PageSurface(tab: WebTab, foreground: Boolean) {
                     },
                     onRelease = { it.removeAllViews() },
                 )
+                // Nothing of it came yet.
+                if (!tab.drawn) Box(Modifier.fillMaxSize().background(ink.base)) {
+                    if (host.connecting) PlaceState(PlaceState.Dialing, visibleText(host.profile.name), failed = "", empty = PlaceWords(""))
+                }
                 if (tab.progress < 100) LinearProgressIndicator(progress = { tab.progress / 100f },
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth())
             }
         }
     }
+}
+
+/** What is said in the place of a page that did not come, and what can be done about it. */
+@Composable
+private fun PageWords(tab: WebTab, issue: PageProblem, back: (Computer) -> Unit) {
+    val host = tab.browser.host
+    if (tab.waits) return PlaceState(PlaceState.Empty, "", tag = "web-place", failed = "", empty = awayWords(host) {
+        back(it)
+        // From here on it says that the computer is being reached.
+        if (it.connecting) tab.refresh()
+    })
+    PlaceState(PlaceState.Failed, "", tag = "web-place", retry = tab::refresh, empty = PlaceWords(""), failed = when (issue) {
+        is PageProblem.Told -> t(issue.words)
+        is PageProblem.Lost -> issue.trouble.words(LocalContext.current, host, issue.place)
+    })
 }
 
 @Composable

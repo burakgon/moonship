@@ -582,9 +582,8 @@ internal class SessionTopTest : Tour() {
         wait("action-open-serve")
         shot("session-action-serves")
         tap("action-open-serve")
-        // As any address of the computer is opened: through a tunnel, which is asked about. The computer of these tests lets none through but to pages of its own.
-        wait("preview-start")
-        assertTrue(asked("http://localhost:$port"))
+        // As any address of the computer itself: at once, in that one's browser.
+        waitFor("its page") { (fleet.panel as? BrowserPage)?.tab?.address?.port == port?.toInt() }
         shot("session-action-page")
         main { fleet.panel?.let(fleet::close) }
         actions("action-serve")

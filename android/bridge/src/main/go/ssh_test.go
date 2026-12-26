@@ -243,6 +243,33 @@ func TestTheLastWordsOfARefusalAreKeptWhereTheyAreAskedFor(t *testing.T) {
 	}
 }
 
+// Each system has its own words for a name that leads nowhere.
+func TestAServerSaysWhyItConnectedToNothing(t *testing.T) {
+	said := func(why ssh.RejectionReason, words string) error {
+		return &ssh.OpenChannelError{Reason: why, Message: words}
+	}
+	for _, c := range []struct {
+		err error
+		why failure
+	}{
+		{said(ssh.ConnectionFailed, "Connection refused"), silent},
+		{said(ssh.ConnectionFailed, "open failed"), silent},
+		{said(ssh.ConnectionFailed, "Name or service not known"), notFound},
+		{said(ssh.ConnectionFailed, "nodename nor servname provided, or not known"), notFound},
+		{said(ssh.ConnectionFailed, "Temporary failure in name resolution"), notFound},
+		{said(ssh.ConnectionFailed, "No address associated with hostname"), notFound},
+		{said(ssh.ConnectionFailed, "Name does not resolve"), notFound},
+		{said(ssh.ConnectionFailed, "dial tcp: lookup wiki.acme.example: no such host"), notFound},
+		{said(ssh.Prohibited, "open failed"), channelClosed},
+		{context.DeadlineExceeded, deadline},
+		{io.EOF, offline},
+	} {
+		if why := reason(unreached(c.err)); why != c.why {
+			t.Errorf("%v: %s", c.err, why)
+		}
+	}
+}
+
 func TestGeneratedKeyRoundTrip(t *testing.T) {
 	var key, again result
 	if makeKey(&key) != nil || !strings.HasPrefix(key.Public, "ssh-ed25519 ") {

@@ -25,7 +25,6 @@ cat > "$root/home/bin/xdg-open" <<'LINK'
 #!/bin/sh
 test "$HOME" = /home/guest && test -f /control/private && test "$#" = 1 || exit 1
 case "$1" in https://example.invalid/*|http://localhost:*) ;; *) exit 2 ;; esac
-printf '%s\n' "$1" >> "$HOME/opened-ssh-links"
 LINK
 chmod 700 "$root/home/bin/xdg-open"
 # Shadow every built-in CLI, even if the host has one in /usr/bin.

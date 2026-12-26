@@ -1,14 +1,17 @@
 <resources>
     <string name="web_invalid">Enter an HTTP or HTTPS address or a port between 1 and 65535.</string>
-    <string name="web_external_http">Use HTTPS for a public website. HTTP is available for local previews.</string>
     <string name="web_tls_error">Couldn’t verify this site’s certificate. Check HTTPS and the certificate on the server.</string>
     <string name="web_load_error">Couldn’t load the page. Check that the service is running and the address uses the right protocol.</string>
+    <string name="web_older">Update Moonship on %1$s to open pages through it.</string>
+    <string name="web_denied">%1$s does not let this phone open web pages. Allow it there in Settings › Computers and Phones.</string>
+    <string name="web_denied_tablet">%1$s does not let this tablet open web pages. Allow it there in Settings › Computers and Phones.</string>
+    <string name="web_closed">SSH on %1$s lets no web pages through.</string>
+    <string name="web_unknown">%1$s can’t find %2$s.</string>
+    <string name="web_silent">%1$s does not answer %2$s.</string>
     <string name="web_process_gone">Android closed this page. Reload it to continue.</string>
     <string name="web_download">Downloads are unavailable in the preview. Open the file in Files.</string>
     <string name="web_missing">Update Android System WebView to open this page.</string>
-    <string name="web_ended">This preview has ended. Open a new connection to continue.</string>
-    <string name="web_not_listed">Only a server that the list has can be opened here. Refresh the list, or start the server.</string>
-    <string name="web_full">Close a tab or a forwarded port to make room.</string>
+    <string name="web_full">Close a tab to make room.</string>
     <string name="web_address">Address or port</string>
     <string name="web_terminal_links">Links from this Terminal</string>
     <string name="web_recent">Recently opened</string>
@@ -21,14 +24,7 @@
     <string name="web_desktop">Desktop Site</string>
     <string name="web_back">Back to Workspace</string>
     <string name="web_menu">Page Options</string>
-    <string name="web_preview">Open preview</string>
-    <string name="web_review">Review the destination</string>
-    <string name="web_tunnel">Moonship connects to the selected port on this computer. Close the tab to end the connection.</string>
-    <string name="web_tunnel_private">This opens a connection for the page alone. Your Terminals stay disconnected, and leaving the page ends it.</string>
-    <string name="web_wait">Waiting for the same computer to reconnect…</string>
-    <string name="web_exposed">Other apps on this Android device can use the local port while it is open. Only forward a service you trust.</string>
     <string name="web_apps">Development servers</string>
-    <string name="web_forwarding">Port Forwarding</string>
     <string name="web_drag">Move browser controls</string>
     <string name="web_share">Share</string>
     <string name="web_markup">Mark Up and Send…</string>

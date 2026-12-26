@@ -64,12 +64,13 @@ private fun inline(text: String, link: (String) -> Unit): AnnotatedString {
 
 @Composable
 internal fun Answer(host: Computer, text: String) {
-    var invitation by remember(host, text) { mutableStateOf<WebInvitation?>(null) }
-    val open = { value: String -> invitation = WebInvitation(host, value) }
+    var pressed by remember(host, text) { mutableStateOf<PressedLink?>(null) }
+    val fleet = LocalFleet.current
     val blocks by produceState<List<AnswerBlock>?>(null, text) {
         value = withContext(Dispatchers.Default) { answerBlocks(text) }
     }
     val context = LocalContext.current
+    val open = { value: String -> fleet.press(value, host, context) { pressed = it } }
     val copy = { value: String ->
         context.copy(value)
         host.notice = R.string.copied
@@ -108,7 +109,7 @@ internal fun Answer(host: Computer, text: String) {
             }
         }
     }
-    invitation?.let { WebReview(it) { invitation = null } }
+    pressed?.let { LinkQuestion(it) { pressed = null } }
 }
 
 @Composable

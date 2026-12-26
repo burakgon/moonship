@@ -10,32 +10,24 @@ import org.json.JSONObject
 /** One canonical form for typed URLs, terminal links, WebView decisions
  * and saved pages. Numeric IPv4 literals follow browser interpretation. */
 internal class WebAddress private constructor(
-    val scheme: String, val host: String, val port: Int, val local: Boolean, val ipv6: Boolean,
+    val scheme: String, val host: String, val port: Int,
+    /** It is a page of the computer itself. */
+    val local: Boolean,
     private val suffix: String,
 ) {
     val authority = host + if (port == if (scheme == "https") 443 else 80) "" else ":$port"
     val url = "$scheme://$authority$suffix"
     val tls get() = scheme == "https"
-    val parameters get() = '?' in suffix || '#' in suffix
     fun saved(include: Boolean) = if (include) url else url.substringBefore('#').substringBefore('?')
-
-    fun via(name: String, onDevice: Int): String {
-        require(local && onDevice in 1024..65535 && (name == "127.0.0.1" || alias.matches(name)))
-        return "$scheme://$name:$onDevice$suffix"
-    }
-
-    fun display(original: WebAddress): WebAddress {
-        require(local && original.local && scheme == original.scheme)
-        return WebAddress(original.scheme, original.host, original.port, true, original.ipv6, suffix)
-    }
 
     override fun toString() = "WebAddress(local=$local)"
 
     companion object {
-        private val alias = Regex("[a-f0-9]{32}\\.localhost")
         private val protocol = Regex("^[a-zA-Z][a-zA-Z0-9.+-]*://")
         private val ipv6Literal = Regex("[A-Fa-f0-9:.]+")
         private val numericEnd = Regex("[0-9]+|0x[0-9a-f]*")
+        /** A name in a network of one's own may have an underscore, which one on the internet has not. */
+        private val plainName = Regex("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*\\.?")
 
         private fun invalid(c: Char) = c.isISOControl() || c == '\\' || c == '\ufffd' || c.code == 0x061c ||
             c.code in 0x200b..0x200f || c.code in 0x2028..0x202e || c.code in 0x2066..0x2069
@@ -83,7 +75,7 @@ internal class WebAddress private constructor(
             val host: String
             val portText: String
             val local: Boolean
-            val v6: Boolean
+            var number = false
             if (authority.startsWith('[')) {
                 val stop = authority.indexOf(']')
                 require(stop > 1)
@@ -92,19 +84,20 @@ internal class WebAddress private constructor(
                 val ip = InetAddress.getByName(literal)
                 host = if (ip.address.size == 16) "[${literal.lowercase()}]" else requireNotNull(ip.hostAddress)
                 local = ip.isAnyLocalAddress || ip.isLoopbackAddress
-                v6 = local && ip.address.size == 16
+                number = true
                 portText = authority.drop(stop + 1)
             } else {
                 val rawHost = authority.substringBefore(':')
-                val ascii = IDN.toASCII(rawHost, IDN.USE_STD3_ASCII_RULES).lowercase().removeSuffix(".")
+                val ascii = (if ('_' in rawHost && plainName.matches(rawHost)) rawHost else IDN.toASCII(rawHost, IDN.USE_STD3_ASCII_RULES)).lowercase().removeSuffix(".")
                 require(ascii.isNotEmpty() && ascii.length <= 253 && !ascii.endsWith('.'))
-                host = if (numericEnd.matches(ascii.substringAfterLast('.'))) ipv4(ascii) else ascii
+                number = numericEnd.matches(ascii.substringAfterLast('.'))
+                host = if (number) ipv4(ascii) else ascii
                 local = host == "localhost" || host.endsWith(".localhost") ||
                     host == "0.0.0.0" || host.startsWith("127.") && host.all { it == '.' || it in '0'..'9' }
-                v6 = false
                 portText = authority.drop(rawHost.length)
             }
-            val scheme = explicit ?: if (local) "http" else "https"
+            // Hardly anything has a certificate that is reached by its number, or by a name of one word: that is a thing in a network of one's own.
+            val scheme = explicit ?: if (local || number || '.' !in host) "http" else "https"
             val port = if (portText.isNotEmpty()) {
                 require(portText.startsWith(':') && portText.length in 2..6 && portText.drop(1).all { it in '0'..'9' })
                 portText.drop(1).toInt()
@@ -112,7 +105,7 @@ internal class WebAddress private constructor(
             require(port in 1..65535)
             val tail = value.drop(end).replace(" ", "%20")
             val encoded = URI("$scheme://$host:$port$tail").toASCIIString().substringAfter("$host:$port")
-            return WebAddress(scheme, host, port, local, v6, encoded).also { require(it.url.length < 8192) }
+            return WebAddress(scheme, host, port, local, encoded).also { require(it.url.length < 8192) }
         }
 
         private val web = Regex("""https?://[^\s<>"\u0000-\u001f]+""", RegexOption.IGNORE_CASE)
