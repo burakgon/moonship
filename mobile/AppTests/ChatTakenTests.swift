@@ -48,6 +48,7 @@ import Testing
         // All of them go back by one Undo, in their order.
         talk.feed.takeOut(talk.feed.queued)
         try await talk.until { talk.feed.taken.last.count == 3 }
+        talk.feed.pressedBelow = nil
         talk.feed.undoTaken()
         try await talk.until { talk.waiting == ["One", "Two", "Three"] }
         #expect(talk.held == held)
@@ -56,6 +57,31 @@ import Testing
         try await talk.until { talk.feed.taken.last.count == 1 }
         talk.feed.send("Four", after: true, chat: talk.chat)
         #expect(talk.feed.taken.gone.isEmpty)
+    }
+
+    /// Two touches on Undo bring back what the last press took, and no more. A message to
+    /// an older program would let go of all that is held: there it is in the field.
+    @Test func undoIsForTheLastPressAloneAndLeavesTheQueueOfAnOlderProgramHeld() async throws {
+        let talk = try await ScriptedChat(), other = UUID().uuidString.replacing("-", with: "").lowercased()
+        try await talk.reach()
+        defer {
+            talk.end()
+            UserDefaults.standard.removeObject(forKey: "chat-draft-" + other)
+        }
+        for words in ["One", "Two", "Three"] { _ = try await talk.wait(words) }
+        for words in ["Two", "Three"] {
+            talk.feed.takeOut([try #require(talk.feed.queued.last { $0.text == words })])
+            try await talk.until { talk.feed.taken.last.map(\.message.text) == [words] }
+        }
+        talk.hold("Paused since you stopped it.")
+        try await talk.until { talk.feed.state?.held != nil }
+        for _ in 1...2 { talk.feed.undoTaken() }
+        #expect(talk.feed.draft == "Three" && talk.feed.taken.last.map(\.message.text) == ["Two"])
+        #expect(talk.asked("send").isEmpty)
+        // The Terminal shows another conversation: what was taken out is not of that.
+        talk.feed.goOn(with: other)
+        #expect(talk.feed.taken.gone.isEmpty)
+        talk.feed.draft = ""
     }
 
     @Test func oneThatWasNotSentGoesInItsPlaceOnce() async throws {
@@ -79,12 +105,26 @@ import Testing
         let first = try await notSent("u1", talk)
         talk.feed.write("Half a thought")
         talk.feed.edit(first)
-        try await talk.until { talk.feed.draft == "What is wrong here?\n\nHalf a thought" }
+        // At once: the line may break before the chat is heard to let go of it.
+        #expect(talk.feed.draft == "What is wrong here?\n\nHalf a thought")
+        try await talk.until { !talk.feed.items.contains { $0.id == "u1" } }
         #expect(talk.feed.extras.files.count == 1 && talk.feed.taken.gone.isEmpty)
-        talk.feed.draft = ""
+        (talk.feed.draft, talk.feed.extras.files) = ("", [])
+        // Refused, the words stay, and are there once however often it is pressed.
+        talk.refuses["drop"] = "It is on its way already."
+        let refused = try await notSent("u3", talk)
+        for _ in 1...2 {
+            (talk.feed.pressedBelow, talk.feed.problemWithSend) = (nil, nil)
+            talk.feed.edit(refused)
+            try await talk.until { talk.feed.problemWithSend == "It is on its way already." }
+            #expect(talk.feed.draft == "What is wrong here?" && talk.feed.extras.files.count == 1)
+        }
+        talk.refuses["drop"] = nil
+        (talk.feed.draft, talk.feed.extras.files) = ("", [])
         let second = try await notSent("u2", talk)
         talk.feed.dismiss(second)
         try await talk.until { talk.feed.taken.last.map(\.dismissed) == [true] }
+        talk.feed.pressedBelow = nil
         talk.feed.undoTaken()
         #expect(talk.feed.draft == "What is wrong here?")
     }

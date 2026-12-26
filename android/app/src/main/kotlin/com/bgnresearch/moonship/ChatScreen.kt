@@ -115,7 +115,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // The end is followed until someone scrolls up, and again once they are back at it. Rows that come end nothing.
     LifecycleStartEffect(stand) {
         stand.comes()
-        room.leftOff.comes(room.items, room.ready)
+        // Its line may be another one than the room was ready on.
+        room.leftOff.comes(room.items, room.line.ready)
         onStopOrDispose {
             stand.leaves()
             // The app is away, or something else stands where the chat did.

@@ -441,7 +441,7 @@ class ChatGrowthTest {
         assertEquals(listOf(false, "t3"), listOf(line.lacks(line.item("t3")!!), line.first?.id))
     }
 
-    @Test fun aPageAskedForInAnEpochBeforeMovesNothing() = runBlocking<Unit> {
+    @Test fun aPageAskedForInAnEpochBeforeMovesNothingAndIsAskedForOnceMore() = runBlocking<Unit> {
         val loop = Loop()
         var receive: (ByteArray) -> Unit = {}
         val line = ChatLine(4, "test", "phone")
@@ -458,8 +458,24 @@ class ChatGrowthTest {
         first("e2", 961, 1000)
         assertEquals(2, loop.said.count { it.optString("key") == asked })
         say("""{"re":"$asked","ok":true,"items":[${part(41, 100)}],"more":true}""")
-        page.join()
+        yield()
         assertEquals(listOf("i961", true, 40), listOf(line.first?.id, line.more, line.items.size))
+        fun again(items: String) = loop.said.last { it.optString("do") == "page" }.let {
+            assertEquals("i961", it.getString("before"))
+            say("""{"re":"${it.getString("key")}","ok":true,"items":[$items],"more":true}""")
+        }
+        again(part(901, 960))
+        page.join()
+        assertEquals(listOf("i901", 100), listOf(line.first?.id, line.items.size))
+        // Or the program knows nothing any more of where the part began.
+        val refused = launch(start = CoroutineStart.UNDISPATCHED) { line.older(60) }
+        connect()
+        first("e3", 961, 1000)
+        say("""{"re":"${loop.said.last { it.optString("do") == "page" }.getString("key")}","error":"There is no such item."}""")
+        yield()
+        again(part(921, 960))
+        refused.join()
+        assertEquals(listOf("i921", 80), listOf(line.first?.id, line.items.size))
     }
 
     @Test fun whatGrowsFarBeforeIsAskedForOnceAndHeldWhereItGoesOn() {

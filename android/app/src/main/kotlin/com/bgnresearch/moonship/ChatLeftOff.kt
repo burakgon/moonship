@@ -30,12 +30,18 @@ internal val ChatItem.says: Boolean get() = within == null && when (kind) {
 }
 
 /** A message of the person's own, wherever they wrote it. */
-internal val ChatItem.own: Boolean
-    get() = kind == "user" && says && json.optJSONObject("task") == null && (json.opt("by") as? String).let { it.isNullOrEmpty() || it == "Terminal" }
+internal val ChatItem.own: Boolean get() = theirs && says
+
+/** The same, also while it waits. */
+private val ChatItem.theirs: Boolean
+    get() = kind == "user" && within == null && json.optJSONObject("task") == null && (json.opt("by") as? String).let { it.isNullOrEmpty() || it == "Terminal" }
+
+/** One of these that waits to go or to be read: it goes on by itself, to after what is said until then. */
+private val ChatItem.stillWaits: Boolean get() = theirs && (state == "waiting" || json.opt("unread") == true)
 
 /** The last words of a chat as it was looked at, how [long] they were then, and what the last few messages and answers up to there [said]: by these the place is
- * found again once the chat's program counts its items anew. */
-internal data class LeftPlace(val id: String, val long: Int, val said: List<String>) {
+ * found again once the chat's program counts its items anew. The person's messages that [waited] then are no words that came later. */
+internal data class LeftPlace(val id: String, val long: Int, val said: List<String>, val waited: Set<String>) {
     /** Where it is among [items] now; nowhere where it is older than those. */
     fun find(items: List<ChatItem>): Int? {
         items.indexOfLast { it.id == id }.let { if (it >= 0) return it }
@@ -49,15 +55,19 @@ internal data class LeftPlace(val id: String, val long: Int, val said: List<Stri
     /** Whether its words went on since. */
     private fun grew(item: ChatItem) = item.id == id && item.text.length > long
 
+    /** Whether the person wrote [item] since. */
+    fun wrote(item: ChatItem) = item.own && item.id !in waited
+
     /** The words the line stands after, for one who saw all up to here: these, or those they wrote elsewhere since. None where nobody said more. */
     fun seen(items: List<ChatItem>): LeftPlace? {
         val here = find(items) ?: -1
-        val at = maxOf(here, items.indexOfLast { it.own })
+        val at = maxOf(here, items.indexOfLast(::wrote))
+        val now = copy(waited = waited + waiting(items))
         return when {
             // Older than all that is held: a page may bring it yet.
-            at < 0 -> takeIf { items.any { it.says } }
-            here == at && grew(items[at]) -> this
-            else -> at(items, at).takeIf { items.subList(at + 1, items.size).any { it.says && !it.own } }
+            at < 0 -> now.takeIf { items.any { it.says } }
+            here == at && grew(items[at]) -> now
+            else -> at(items, at, waited).takeIf { items.subList(at + 1, items.size).any { it.says && !it.own } }
         }
     }
 
@@ -82,11 +92,13 @@ internal data class LeftPlace(val id: String, val long: Int, val said: List<Stri
         /** How a message or an answer is known again: by how it begins. None of anything else. */
         private fun words(item: ChatItem) = if (item.kind == "note" || !item.says) null else item.kind + " " + item.text.trimStart().take(200)
 
-        fun at(items: List<ChatItem>, at: Int) =
-            LeftPlace(items[at].id, items[at].text.length, (at downTo 0).asSequence().mapNotNull { words(items[it]) }.take(KNOWN_BY).toList().asReversed())
+        fun at(items: List<ChatItem>, at: Int, waited: Set<String> = emptySet()) =
+            LeftPlace(items[at].id, items[at].text.length, (at downTo 0).asSequence().mapNotNull { words(items[it]) }.take(KNOWN_BY).toList().asReversed(), waited + waiting(items))
 
-        /** Where the last words of a chat are. */
-        fun last(items: List<ChatItem>) = items.indexOfLast { it.says }.takeIf { it >= 0 }?.let { at(items, it) }
+        private fun waiting(items: List<ChatItem>) = items.filter { it.stillWaits }.map { it.id }
+
+        /** Where the last words of a chat are. One that is not read yet stands after answers that come before it is. */
+        fun last(items: List<ChatItem>) = items.indexOfLast { it.says && !it.stillWaits }.takeIf { it >= 0 }?.let { at(items, it) }
     }
 }
 
@@ -131,17 +143,21 @@ internal class ChatLeftOff(private val now: () -> Long = SystemClock::elapsedRea
         after?.let { place ->
             val at = place.find(items) ?: return@let
             // Written meanwhile in its Terminal, or on another device.
-            if (items.subList(at + 1, items.size).any { it.own }) after = null else if (items[at].id != place.id) after = LeftPlace.at(items, at)
+            if (items.subList(at + 1, items.size).any(place::wrote)) after = null else if (items[at].id != place.id) after = LeftPlace.at(items, at, place.waited)
         }
         if (!back) return
         if (!ready) {
             until = null
             return
         }
-        val seen = left?.seen(items)
-        if (seen != null) after = seen else if (left != null && slept) {
-            // Where nothing came, a line from before stays.
-            if (now() < (until ?: (now() + LATE).also { until = it })) return
+        // Past the moment that was waited for, the person saw it come.
+        if (until.let { it == null || now() < it }) {
+            val seen = left?.seen(items)
+            if (seen != null) after = seen else if (left != null && slept) {
+                // Where nothing came, a line from before stays.
+                until = until ?: (now() + LATE)
+                return
+            }
         }
         left = null
         back = false

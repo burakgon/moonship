@@ -108,10 +108,14 @@ extension ChatFeed {
     }
 
     /// The words and the files of one that was not sent go into the field, before what is
-    /// written there.
+    /// written there: at once, for the chat may let go of it over a line that breaks
+    /// before that is heard here. Refused, they stay, and another press finds them there.
     func edit(_ message: ChatItem) {
         guard once(), !asks(about: message) else { return }
-        ask(message, "drop") { [self] in comesBack(message) }
+        let files = message["files"]?.array ?? []
+        let there = !message.text.isEmpty && draft.hasPrefix(message.text) && files.allSatisfy(extras.files.contains)
+        if there { goesOn = true } else { comesBack(message) }
+        ask(message, "drop")
     }
 
     /// One that was not sent, or that may have arrived, goes once more, with the same files:
@@ -155,16 +159,20 @@ extension ChatFeed {
     /// What the last press took is where it was again: at its place among those that wait,
     /// held as it was, or in the field.
     func undoTaken() {
+        // A second touch is for this Undo, too, and not for what went before it.
+        guard once() else { return }
+        // A message to an older program lets go of all that is held by now.
+        let field = state?.held != nil && !takesPlace
         let back = taken.last.sorted { $0.place < $1.place }
         taken.gone.removeAll(where: back.contains)
-        for one in back where !one.field {
+        for one in back where !one.field && !field {
             var entry = ChatOutbox.Entry(key: UUID().uuidString, text: one.message.text, when: "after")
             if let files = one.message["files"]?.array, !files.isEmpty { entry.extras = ChatDraftExtras(files: files) }
             entry.place = one.place
             entry.hold = one.held ? true : nil
             send(entry)
         }
-        for one in back.reversed() where one.field { comesBack(one.message) }
+        for one in back.reversed() where one.field || field { comesBack(one.message) }
     }
 }
 

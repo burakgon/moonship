@@ -699,10 +699,11 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** The words and files that came into the field from there: they leave it again where the going back is undone. */
     private var taken: Pair<String, List<JSONObject>>? = null
 
-    /** The words and files of a message that does not go are in the field, before what is being written there. */
-    fun before(text: String, files: List<JSONObject>) {
+    /** The words and files of a message that does not go are in the field, before what is being written there; [unlessThere], once and no second time. */
+    fun before(text: String, files: List<JSONObject>, unlessThere: Boolean = false) {
         val here = shared
-        share(here.copy(text = joined(text, here.text), kept = files + here.kept, card = null))
+        val there = unlessThere && text.isNotEmpty() && here.text.startsWith(text) && files.all { file -> here.kept.any { it.optString("path") == file.optString("path") } }
+        if (!there) share(here.copy(text = joined(text, here.text), kept = files + here.kept, card = null))
         if (editing == null) call()
     }
 

@@ -370,6 +370,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         if (current === bridge && line.connected) return
         bridge = current
         refused = null
+        // What came meanwhile is known once the chat is told anew.
+        leftOff.told(items, ready = false)
         try {
             line.connect { opening, receive, end -> current.chat(terminal, opening, receive, end) }
             connected = true
@@ -413,6 +415,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** The connection is no more. What was asked of the conversation as it stood is not asked of what goes on in it by the next. */
     private fun parted() {
         connected = false
+        leftOff.told(items, ready = false)
         asks.rest()
         stops.lost()
         back.lost()

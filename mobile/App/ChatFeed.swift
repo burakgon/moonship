@@ -239,6 +239,8 @@ final class ChatFeed {
     func attach(_ bridge: Bridge?) {
         guard bridge !== self.bridge else { return }
         self.bridge = bridge
+        // What came meanwhile is known once the chat is told anew.
+        leftOff.told(items, ready: false)
         retry?.cancel()
         guard let bridge else {
             // A computer that is disconnected by hand ends no stream first.

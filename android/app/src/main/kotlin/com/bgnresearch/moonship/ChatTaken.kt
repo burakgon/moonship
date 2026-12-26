@@ -88,9 +88,12 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
         if (once() && !asks(message)) leaves(One(message, ++presses, 0, held = false, field = true, dismissed = true))
     }
 
-    /** The words and the files of one that was not sent go into the field, before what is written there. */
+    /** The words and the files of one that was not sent go into the field, before what is written there: at once, for the chat may let go of it over a line that
+     * breaks before that is heard here. Refused, they stay, and another press finds them there. */
     fun edit(message: ChatItem) {
-        if (once() && !asks(message)) ask(message, true, { line.drop(message.id) }) { writing.before(message.text, message.onComputer()) }
+        if (!once() || asks(message)) return
+        writing.before(message.text, message.onComputer(), unlessThere = true)
+        ask(message, true, { line.drop(message.id) })
     }
 
     /** One that was not sent, or that may have arrived, goes once more, with the same files: in its place, where the chat has that. */
@@ -127,10 +130,14 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
 
     /** What the last press took is where it was again: at its place among those that wait, held as it was, or in the field. */
     fun undo() {
+        // A second touch is for this Undo, too, and not for what went before it.
+        if (!once()) return
+        // A message to an older program lets go of all that is held by now.
+        val field = line.state?.held != null && !again
         val back = last.sortedBy { it.place }
         gone -= back.toSet()
-        for (one in back) if (!one.field) writing.waitAgain(one.message.text, one.message.onComputer(), one.place, one.held)
-        for (one in back.asReversed()) if (one.field) writing.before(one.message.text, one.message.onComputer())
+        for (one in back) if (!one.field && !field) writing.waitAgain(one.message.text, one.message.onComputer(), one.place, one.held)
+        for (one in back.asReversed()) if (one.field || field) writing.before(one.message.text, one.message.onComputer())
     }
 
     private companion object {

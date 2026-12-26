@@ -308,6 +308,8 @@ extension ChatFeed {
     func goOn(with chat: String?) {
         guard let chat else { return }
         guard chat != writing.chat else { return takeUpQuestions(chat: chat) }
+        // What Undo has is of the one before.
+        taken.forget()
         let before = writing
         var words = [before.text]
         if before.chat != nil {

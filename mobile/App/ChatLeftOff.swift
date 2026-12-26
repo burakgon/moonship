@@ -14,9 +14,17 @@ extension ChatItem {
     }
 
     /// A message of the person's own, wherever they wrote it.
-    var own: Bool {
-        kind == "user" && says && self["task"] == nil && ["", "Terminal"].contains(self["by"]?.string ?? "")
+    var own: Bool { theirs && says }
+
+    /// The same, also while it waits.
+    private var theirs: Bool {
+        kind == "user" && self["in"]?.string == nil && self["task"] == nil
+            && ["", "Terminal"].contains(self["by"]?.string ?? "")
     }
+
+    /// One of these that waits to go or to be read: it goes on by itself, to after what is
+    /// said until then.
+    fileprivate var stillWaits: Bool { theirs && (state == "waiting" || self["unread"]?.bool == true) }
 }
 
 /// Where a person left off in a chat: a line, "New", over what was said while the app was
@@ -30,6 +38,8 @@ struct ChatLeftOff {
         /// What the last few messages and answers up to there say: by these it is found
         /// again once the chat's program counts its items anew.
         var said: [String]
+        /// The person's messages that waited then: they are no words that came later.
+        var waited: Set<String>
     }
 
     /// By how many of these a place is found.
@@ -66,11 +76,11 @@ struct ChatLeftOff {
     mutating func told(_ items: [ChatItem], ready: Bool, at now: ContinuousClock.Instant = .now) {
         guard looks else { return }
         if let place = after, let at = place.find(in: items) {
-            if items[(at + 1)...].contains(where: \.own) {
+            if items[(at + 1)...].contains(where: place.wrote) {
                 // Written meanwhile in its Terminal, or on another device.
                 after = nil
             } else if items[at].id != place.id {
-                after = .at(items, at)
+                after = .at(items, at, waited: place.waited)
             }
         }
         guard back else { return }
@@ -78,13 +88,15 @@ struct ChatLeftOff {
             until = nil
             return
         }
-        if let seen = left?.seen(in: items) {
-            after = seen
-        } else if left != nil, slept {
-            let end = until ?? now + Self.late
-            until = end
-            // Where nothing came, a line from before stays.
-            guard now >= end else { return }
+        // Past the moment that was waited for, the person saw it come.
+        if until.map({ now < $0 }) ?? true {
+            if let seen = left?.seen(in: items) {
+                after = seen
+            } else if left != nil, slept {
+                // Where nothing came, a line from before stays.
+                until = until ?? now + Self.late
+                return
+            }
         }
         (left, back, slept) = (nil, false, false)
     }
@@ -103,13 +115,23 @@ extension ChatLeftOff.Place {
         return "\(item.kind) \(item.text.drop { $0.isWhitespace }.prefix(200))"
     }
 
-    static func at(_ items: [ChatItem], _ at: Int) -> Self {
+    static func at(_ items: [ChatItem], _ at: Int, waited: Set<String> = []) -> Self {
         let said = Array(items[...at].lazy.reversed().compactMap(words).prefix(ChatLeftOff.knownBy))
-        return Self(id: items[at].id, long: items[at].text.utf8.count, said: said.reversed())
+        return Self(
+            id: items[at].id, long: items[at].text.utf8.count, said: said.reversed(),
+            waited: waited.union(waiting(items)))
     }
 
-    /// Where the last words of a chat are.
-    static func last(in items: [ChatItem]) -> Self? { items.lastIndex(where: \.says).map { at(items, $0) } }
+    private static func waiting(_ items: [ChatItem]) -> [String] { items.filter(\.stillWaits).map(\.id) }
+
+    /// Where the last words of a chat are. One that is not read yet stands after answers
+    /// that come before it is.
+    static func last(in items: [ChatItem]) -> Self? {
+        items.lastIndex { $0.says && !$0.stillWaits }.map { at(items, $0) }
+    }
+
+    /// Whether the person wrote it since.
+    func wrote(_ item: ChatItem) -> Bool { item.own && !waited.contains(item.id) }
 
     /// Where it is among `items` now; nowhere where it is older than those.
     func find(in items: [ChatItem]) -> Int? {
@@ -129,12 +151,14 @@ extension ChatLeftOff.Place {
     /// they wrote elsewhere since. None where nobody said more.
     func seen(in items: [ChatItem]) -> Self? {
         let here = find(in: items)
+        var now = self
+        now.waited.formUnion(Self.waiting(items))
         // Older than all that is held: a page may bring it yet.
-        guard let at = [here, items.lastIndex(where: \.own)].compactMap(\.self).max() else {
-            return items.contains(where: \.says) ? self : nil
+        guard let at = [here, items.lastIndex(where: wrote)].compactMap(\.self).max() else {
+            return items.contains(where: \.says) ? now : nil
         }
-        if here == at, grew(items[at]) { return self }
-        return items[(at + 1)...].contains { $0.says && !$0.own } ? .at(items, at) : nil
+        if here == at, grew(items[at]) { return now }
+        return items[(at + 1)...].contains { $0.says && !$0.own } ? .at(items, at, waited: waited) : nil
     }
 
     /// Before which of these rows the line stands: the first after its words and what is

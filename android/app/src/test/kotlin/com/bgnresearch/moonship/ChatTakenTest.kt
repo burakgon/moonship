@@ -60,8 +60,26 @@ class ChatTakenTest {
         // One that somebody else wrote is no message of this person's: it comes back into the field.
         phone.waiting(program.waiting("Look at the nightly run", by = "Nightly"))
         settled()
+        phone.later += 500
         phone.taken.undo()
         assertEquals("Look at the nightly run", phone.words)
+    }
+
+    /** Two touches on Undo bring back what the last press took, and no more. A message to an older program would let go of all that is held: there it is in the field. */
+    @Test fun undoIsForTheLastPressAloneAndLeavesTheQueueOfAnOlderProgramHeld() = played(folder.root, "queue", "steer", "move", "draft") {
+        val phone = phone()
+        for (words in listOf("One", "Two", "Three")) program.waiting(words)
+        repeat(2) {
+            phone.waiting(program.queue[1])
+            settled()
+        }
+        program.held = "Paused since you stopped it."
+        program.tellState()
+        repeat(2) { phone.taken.undo() }
+        settled()
+        assertEquals("Three", phone.words)
+        assertEquals(listOf("Two"), phone.taken.last.map { it.message.text })
+        assertTrue(program.did("send").isEmpty() && program.held != null)
     }
 
     @Test fun oneThatWasNotSentGoesInItsPlaceOnce() = test {
@@ -87,11 +105,24 @@ class ChatTakenTest {
         notSent("m9")
         phone.writing.type("Half-written")
         phone.taken.edit(phone.item("m9"))
-        assertEquals("only once the chat let go of it", "Half-written", phone.words)
+        assertEquals("at once: the line may break before the chat is heard to let go of it", "What is wrong here?\n\nHalf-written", phone.words)
         settled()
-        assertEquals("What is wrong here?\n\nHalf-written", phone.words)
+        assertNull(phone.line.item("m9"))
         assertEquals("/orbit/a.png", phone.writing.kept.single().getString("path"))
         assertTrue(phone.taken.last.isEmpty())
+        phone.writing.send(now = false)
+        settled()
+        // Refused, the words stay, and are there once however often it is pressed.
+        program.refuses["drop"] = "It is on its way already."
+        notSent("m8")
+        repeat(2) {
+            phone.later += 500
+            phone.taken.edit(phone.item("m8"))
+            settled()
+            assertEquals("What is wrong here?" to 1, phone.words to phone.writing.kept.size)
+            assertEquals("It is on its way already.", phone.writing.problem)
+        }
+        program.refuses.clear()
         phone.writing.send(now = false)
         settled()
         notSent("m9")
@@ -100,6 +131,7 @@ class ChatTakenTest {
         settled()
         assertNull(phone.line.item("m9"))
         assertTrue(phone.taken.last.single().dismissed)
+        phone.later += 500
         phone.taken.undo()
         assertEquals("What is wrong here?", phone.words)
     }

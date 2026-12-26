@@ -65,6 +65,29 @@ import Testing
         #expect(rows(items, gladly.seen(in: items)).suffix(3) == ["Gladly.", "New", "Look again"])
     }
 
+    /// A message that waited as they looked away goes by itself, after the answer that came
+    /// meanwhile: that is new all the same, also once another goes while the line stands.
+    @Test func aMessageThatWaitedAndWentHidesNothingThatWasSaid() {
+        func later(_ id: String, _ at: Int, _ more: [String: Any] = [:]) -> ChatItem {
+            item(id, "user", at, ["text": "Then this", "state": "sent"].merging(more) { $1 })
+        }
+        let begun = first + [later("w1", 5, ["state": "waiting"]), later("w2", 6, ["unread": true])]
+        var line = ChatLeftOff()
+        line.comes()
+        line.told(begun, ready: true)
+        line.leaves(begun, sleeps: false)
+        line.comes()
+        let items = first + [said("b", 7, "Mended."), later("w1", 8)]
+        line.told(items + [later("w2", 9, ["unread": true])], ready: true)
+        #expect(line.after?.id == "a")
+        #expect(rows(items, line.after) == ["Mend it", "turn", "I look.", "New", "1 steps", "Mended.", "Then this"])
+        line.told(items + [later("w2", 10)], ready: true)
+        #expect(line.after?.id == "a")
+        // One they wrote elsewhere since says that they have read it.
+        line.told(items + [later("w2", 10), later("u3", 11)], ready: true)
+        #expect(line.after == nil)
+    }
+
     /// One that streams on, and a program that counts its items anew.
     @Test func wordsThatWentOnAreNewAndAPlaceIsFoundByWhatWasSaidThere() throws {
         let left = try #require(ChatLeftOff.Place.last(in: first))
@@ -114,8 +137,8 @@ import Testing
         // Nothing came within the moment that is waited for: what comes then is seen.
         line.leaves(further, sleeps: true)
         line.comes()
-        for after in [0, 1, 4] { line.told(further, ready: true, at: now + .seconds(after)) }
-        line.told(further + [said("d", 9, "Done.")], ready: true, at: now + .seconds(5))
+        for after in [0, 1] { line.told(further, ready: true, at: now + .seconds(after)) }
+        line.told(further + [said("d", 9, "Done.")], ready: true, at: now + .seconds(4))
         #expect(line.after == nil)
     }
 

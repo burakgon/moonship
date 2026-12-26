@@ -394,24 +394,37 @@ class ChatLine(
         if (pageAsked) return true
         pageAsked = true
         try {
-            val request = JSONObject().put("do", "page").put("count", count.coerceIn(1, 200)).put("folded", true)
-            val from = first?.id
-            if (from != null) request.put("before", from)
-            val answer = ask(request)
-            // Asked again on the next connection it may be of an epoch before: what it brings does not reach to where this part begins.
-            if (first?.id != from) return more
-            val got = answer.optJSONArray("items").objects().map(ChatItem::of)
-            val changed = HashSet<String>()
-            for (item in got) if (byId[item.id] == null) { put(item); changed.add(item.id) }
-            // Told folded, the first of them may be turns that began long before it.
-            val part = answer.optJSONObject("part")
-            if (part != null) take(part) else got.minOfOrNull { it.at }?.let { floor = minOf(it, floor ?: it) }
-            more = answer.optBoolean("more")
-            onChange(ChatChange(false, changed, emptySet(), false, false))
+            // Asked again on the next connection it may be of an epoch before, and a turn may have been opened meanwhile: what it brings does not reach to where
+            // this part begins now. From there it is asked for once more, for nobody else will.
+            if (!page(count) && more) page(count)
             return more
         } finally {
             pageAsked = false
         }
+    }
+
+    /** What is before [first], into place; false where that is another item by the time the answer comes. */
+    private suspend fun page(count: Int): Boolean {
+        val request = JSONObject().put("do", "page").put("count", count.coerceIn(1, 200)).put("folded", true)
+        val from = first?.id
+        if (from != null) request.put("before", from)
+        val answer = try {
+            ask(request)
+        } catch (refused: ChatRefusal) {
+            // A program that began anew knows no item of before.
+            if (first?.id == from) throw refused
+            return false
+        }
+        if (first?.id != from) return false
+        val got = answer.optJSONArray("items").objects().map(ChatItem::of)
+        val changed = HashSet<String>()
+        for (item in got) if (byId[item.id] == null) { put(item); changed.add(item.id) }
+        // Told folded, the first of them may be turns that began long before it.
+        val part = answer.optJSONObject("part")
+        if (part != null) take(part) else got.minOfOrNull { it.at }?.let { floor = minOf(it, floor ?: it) }
+        more = answer.optBoolean("more")
+        onChange(ChatChange(false, changed, emptySet(), false, false))
+        return true
     }
 
     /** All of a turn that was told folded, into place at once. The program tells the last of it first, as much at a time as one answer has room for. */

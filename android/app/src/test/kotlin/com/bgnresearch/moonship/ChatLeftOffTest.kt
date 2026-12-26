@@ -73,6 +73,26 @@ class ChatLeftOffTest {
         assertEquals(listOf("Gladly.", "New", "Look again"), rows(now, gladly.seen(now)).takeLast(3))
     }
 
+    /** A message that waited as they looked away goes by itself, after the answer that came meanwhile: that is new all the same, also once another goes while the line
+     * stands. */
+    @Test fun aMessageThatWaitedAndWentHidesNothingThatWasSaid() {
+        val waits = ""","state":"waiting""""
+        val unread = ""","state":"sent","unread":true"""
+        val line = ChatLeftOff { 0 }
+        val begun = items(*first, user("w1", 5, "Then this", waits), user("w2", 6, "And this", unread))
+        line.comes(begun, true)
+        line.leaves(begun, sleeps = false)
+        val since = arrayOf(*first, read("s2", 6), said("b", 7, "Mended."), user("w1", 8, "Then this"))
+        line.comes(items(*since, user("w2", 9, "And this", unread)), true)
+        assertEquals("a", line.after?.id)
+        assertEquals(listOf("Mend it", "turn", "I look.", "New", "2 steps", "Mended.", "Then this"), rows(items(*since), line.after))
+        line.told(items(*since, user("w2", 10, "And this")), true)
+        assertEquals("a", line.after?.id)
+        // One they wrote elsewhere since says that they have read it.
+        line.told(items(*since, user("w2", 10, "And this"), user("u3", 11, "Thanks")), true)
+        assertNull(line.after)
+    }
+
     /** One that streams on, and a program that counts its items anew. */
     @Test fun wordsThatWentOnAreNewAndAPlaceIsFoundByWhatWasSaidThere() {
         val left = LeftPlace.last(items(*first))!!
@@ -119,7 +139,9 @@ class ChatLeftOffTest {
         // Nothing came within the moment that is waited for: what comes then is seen.
         line.leaves(further, sleeps = true)
         line.comes(further, true)
-        for (after in listOf(1_000, 3_000)) { time += after; line.told(further, true) }
+        time += 1_000
+        line.told(further, true)
+        time += 3_000
         line.told(items(*first, said("b", 6, "Found it."), said("c", 7, "Mended."), said("d", 9, "Done.")), true)
         assertNull(line.after)
     }
