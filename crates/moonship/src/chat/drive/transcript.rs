@@ -638,7 +638,12 @@ impl Transcript {
         if origin.str("kind") == Some("peer") {
             self.next(record);
             let who = self.writer(&origin);
-            self.goes_on(&uuid, &format!("“{who}” sent a message."), when);
+            let why = match &who {
+                Some(who) => format!("“{who}” sent a message."),
+                None if origin.str("senderTaskId").is_some() => "A sub-agent sent a message.".into(),
+                None => "Another agent sent a message.".into(),
+            };
+            self.goes_on(&uuid, &why, when);
             self.wrote(&uuid, &origin, who, when);
             return;
         }
@@ -880,17 +885,20 @@ impl Transcript {
     }
 
     /// Who wrote to Claude: a sub-agent of its own goes by its work, another
-    /// session by its name.
-    fn writer(&self, origin: &J) -> String {
-        let work = origin.str("senderTaskId").and_then(|task| self.begun.get(task)).cloned();
-        work.or_else(|| origin.str("name").and_then(tools::line)).unwrap_or_else(|| "Another agent".into())
+    /// session by its name. The name of a sub-agent is its kind, which says
+    /// nothing of the one whose work is not known.
+    fn writer(&self, origin: &J) -> Option<String> {
+        match origin.str("senderTaskId") {
+            Some(task) => self.begun.get(task).cloned(),
+            None => origin.str("name").and_then(tools::line),
+        }
     }
 
     /// What another agent wrote to Claude: a step, and the words in it.
-    fn wrote(&mut self, uuid: &str, origin: &J, who: String, when: f64) {
+    fn wrote(&mut self, uuid: &str, origin: &J, who: Option<String>, when: f64) {
         let title = if origin.str("senderTaskId").is_some() { "Message from a sub-agent" } else { "Message from another agent" };
         let id = format!("p-{uuid}");
-        let mut item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", "tool").with("title", title).with("what", who).with("state", "done").with(TAME, true);
+        let mut item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", "tool").with("title", title).with("what", who.unwrap_or_default()).with("state", "done").with(TAME, true);
         let mut words = J::obj().with("id", format!("{id}.0")).with("kind", "text").with("in", id.as_str());
         if let Some(turn) = self.turn_id() {
             item.set("turn", turn.as_str());
@@ -1917,6 +1925,9 @@ mod tests {
             says("a5", 13),
             wrote("n4", 13, r#""type":"user","isMeta":true,"message":{"role":"user","content":"Stop hook feedback:\n[tests]: They fail."}"#),
             says("a6", 14),
+            // Of one that began where nobody looked, its kind alone is known.
+            wrote("p3", 14, &format!(r#""type":"user","isMeta":true,"promptSource":"system",{},"message":{{"role":"user","content":"x"}}"#, peer("general-purpose", r#","senderTaskId":"y""#, "Done."))),
+            says("a7", 14),
             wrote("i2", 14, r#""type":"system","subtype":"away_summary","content":"All of it is done. (turn off recaps in /config)""#),
         ];
         let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1943,6 +1954,10 @@ mod tests {
                 "note|Usage limit reached|t-n3",
                 "note|A hook asked it to go on.",
                 "turn",
+                "note|A sub-agent sent a message.",
+                "turn",
+                "step|Message from a sub-agent||t-p3",
+                "text|Done.|t-p3",
                 "note|Recap: All of it is done.",
             ]
         );
