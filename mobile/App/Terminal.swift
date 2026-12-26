@@ -115,21 +115,6 @@ final class Screen {
     func copy(_ start: CellPoint, _ end: CellPoint) -> String {
         ms_copy(handle, start.row, start.col, end.row, end.col).string
     }
-    /// Where marks of an earlier screen stand on this one: the keyboard, coming
-    /// or going, changes the height and shifts every row. Nil where the same
-    /// words are no longer there.
-    func place(_ marks: (CellPoint, CellPoint), of old: Screen) -> (CellPoint, CellPoint)? {
-        guard columns == old.columns, !alternate, !old.alternate else { return nil }
-        let (before, now) = (old.frame.first, frame.first)
-        func shifted(_ cell: CellPoint) -> CellPoint? {
-            let line = before &+ UInt64(cell.row)
-            guard line >= now, line - now < UInt64(rows) else { return nil }
-            return CellPoint(row: UInt16(line - now), col: cell.col)
-        }
-        guard let from = shifted(marks.0), let to = shifted(marks.1), copy(from, to) == old.copy(marks.0, marks.1)
-        else { return nil }
-        return (from, to)
-    }
     func key(_ code: UInt16, _ modifiers: UInt8, _ text: String, _ action: UInt8) -> Data {
         Data(text.utf8).borrowed { ms_key(handle, code, modifiers, action, $0).bytes }
     }
@@ -428,7 +413,19 @@ final class Terminal: Identifiable {
         didSet { if isFinding != oldValue, showsChatView || supportsChat { host?.reconcile() } }
     }
     var query = ""
-    var selection: (CellPoint, CellPoint)? { didSet { redraw() } }
+    /// What of its text is marked.
+    var selection: TerminalMark? {
+        didSet {
+            guard selection != oldValue else { return }
+            if selection == nil { (markedRows, markedCells) = ([:], nil) }
+            redraw()
+        }
+    }
+    /// What the marked rows of a program's own text said as they were marked: it
+    /// tells of no rows but those that it shows.
+    @ObservationIgnored var markedRows = [Int: [String?]]()
+    /// The cells of the program's screen that the ends of it are in, while both are there.
+    @ObservationIgnored var markedCells: (CellPoint, CellPoint)?
     // During a hinge transition SwiftUI can mount the new canvas before
     // dismantling the old one. Each canvas releases only its own callback.
     @ObservationIgnored private var observers = [ObjectIdentifier: () -> Void]()
@@ -804,10 +801,10 @@ final class Terminal: Identifiable {
         let fits = raw || next.map { turn.came($0.columns, $0.rows) } == true
         let waits = turn.asked || unseen && live != nil || selectedUntil.map { $0 > .now } == true
         fitting.came(after: live, fitted: fitted, fits: fits, waits: waits && !readingHistory)
-        let marked: (CellPoint, CellPoint)? =
-            if let live, let selection, historyTop == nil, evictedTop == nil {
-                next?.place(selection, of: live)
-            } else { nil }
+        // Of a program's own text its view knows (`GridView`).
+        if let mark = selection, mark.text == .printed, live.flatMap({ next?.keeps(mark, of: $0) }) != true {
+            selection = nil
+        }
         live = next
         if let before, let live, live.repeats(before) { onAnew?(before, live) }
         readPasteMode(soon: false)
@@ -834,7 +831,6 @@ final class Terminal: Identifiable {
             repairStart = nil
         }
         host?.receivedGrid(id)
-        selection = marked
         if evictedTop != nil, live?.alternate == true { bottom() }
         if !previewOnly, let top = historyTop ?? evictedTop { scroll(to: top) } else { pages.warm(self) }
         redraw()
@@ -1043,7 +1039,7 @@ final class Terminal: Identifiable {
         }
         inputGeneration &+= 1
         if readingHistory || scrolling != nil { bottom() }
-        if selection != nil { selection = nil }
+        if !wheel, selection != nil { selection = nil }
         reclaimSize()
         do {
             if raw {
@@ -1255,7 +1251,6 @@ final class Terminal: Identifiable {
         evictedTop = nil
         wantedTop = nil
         inFlightTop = nil
-        if selection != nil { selection = nil }
         return true
     }
 
@@ -1359,7 +1354,9 @@ final class Terminal: Identifiable {
     func selectVisibleText() {
         guard let screen = visible, screen.rows > 0, screen.columns > 0 else { return }
         stopMomentum()
-        selection = (.init(row: 0, col: 0), .init(row: screen.rows - 1, col: screen.columns - 1))
+        let top = Int(clamping: screen.first)
+        selection = TerminalMark(
+            first: .init(row: top, col: 0), last: .init(row: top + Int(screen.rows) - 1, col: Int(screen.columns) - 1))
     }
 
     func bottom() {
@@ -1371,7 +1368,6 @@ final class Terminal: Identifiable {
         evictedTop = nil
         wantedTop = nil
         inFlightTop = nil
-        selection = nil
         applyDeferredFit()
         redraw()
     }
@@ -1438,7 +1434,6 @@ final class Terminal: Identifiable {
                         historyPosition = position
                         if wantedTop == nil { pages.warmEdges(self, at: screen, start: start) }
                     }
-                    selection = nil
                     redraw()
                 } catch {
                     if !Task.isCancelled && host.online { host.notice = error.localizedDescription }
@@ -1460,6 +1455,7 @@ final class Terminal: Identifiable {
     func clearHistory() {
         pages.reset()
         endFind()
+        selection = nil
         if raw {
             live?.clearHistory()
             redraw()
@@ -1545,7 +1541,6 @@ final class Terminal: Identifiable {
         screen.number(top)
         screen.feed(live.viewport(top))
         history = screen
-        selection = nil
         historyPosition = ScrollbackPosition(start: raw ? live.start : min(firstKnown, top), top: top, end: live.first)
         redraw()
     }

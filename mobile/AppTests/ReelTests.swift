@@ -1054,7 +1054,7 @@ struct ReelTests {
             return try pixels(area.size, scale) { context in
                 UIGraphicsPushContext(context)
                 _ = painter.draw(
-                    screen, in: CGRect(origin: .zero, size: area.size), using: context, selection: nil, match: nil,
+                    screen, in: CGRect(origin: .zero, size: area.size), using: context, match: nil,
                     cursor: false, scale: scale)
                 UIGraphicsPopContext()
             }

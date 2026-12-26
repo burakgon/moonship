@@ -1526,6 +1526,84 @@ final class Flows: XCTestCase {
         capture("At the end again")
     }
 
+    /// What is marked in a Terminal goes on past what is in sight: over what went by in a shell
+    /// (MS_TEST_LOAD=history), and over the text of a program that scrolls it by itself, as a coding agent on the
+    /// whole screen does (MS_TEST_LOAD=transcript). All of it is copied, and as it is there.
+    func testWordsAreMarkedBeyondTheScreen() throws {
+        let load = ProcessInfo.processInfo.environment["MS_TEST_LOAD"]
+        guard let load, ["transcript", "history"].contains(load) else {
+            throw XCTSkip("Use the transcript or the history fixture.")
+        }
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        let ready = expectation(for: NSPredicate(format: "value CONTAINS %@", "Worked for"), evaluatedWith: grid)
+        wait(for: [ready], timeout: 15)
+        sleep(2)
+        let on = try display(of: grid)
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            grid.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).screenPoint
+        }
+        let copy = app.buttons["selection-copy"].firstMatch
+        /// What was marked, by what is pasted.
+        func copied(_ what: String) -> String {
+            capture(what, fold: false)
+            copy.tap()
+            XCTAssertTrue(copy.waitForNonExistence(timeout: 5), app.debugDescription)
+            let live = app.buttons["history-live"].firstMatch
+            if live.exists { live.tap() }
+            openCompose()
+            let message = app.textViews["compose-message"].firstMatch
+            XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
+            connectSimulatedKeyboard()
+            app.typeKey("v", modifierFlags: .command)
+            sleep(1)
+            let words = message.value as? String ?? ""
+            app.typeKey("a", modifierFlags: .command)
+            message.typeText(XCUIKeyboardKey.delete.rawValue)
+            button("compose-close").tap()
+            sleep(1)
+            return words
+        }
+        /// The answers differ by their numbers alone: a row that is lost or comes twice makes one unlike the next.
+        func isWhole(_ words: String, _ least: Int) {
+            let parts = words.components(separatedBy: "❯ What ended check ").dropFirst()
+            XCTAssertGreaterThan(parts.count, least, words)
+            let numbers = parts.compactMap { Int($0.prefix { $0.isNumber }) }
+            XCTAssertEqual(numbers, Array((numbers.first ?? 0)..<(numbers.first ?? 0) + numbers.count))
+            let same = zip(numbers, parts.dropLast()).filter { (2...7).contains($0.0) }
+                .map { $0.1.replacing(/[0-9]+/, with: "0") }
+            XCTAssertLessThanOrEqual(Set(same).count, 1, words)
+        }
+        // Up over the edge, and on for as long as the finger stays there.
+        try finger([(at(0.3, 0.5), 0), (at(0.3, 0.5), 0.7), (at(0.3, 0.01), 1.2)], on: on, lift: 7)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+        isWhole(copied("Up past the edge"), 1)
+        // From further up by its last handle down over the other edge, to the end of the text. Beside the
+        // words it is one blank that is marked, with a handle over it and one under it.
+        for _ in 0..<4 where load == "history" {
+            try finger([(at(0.5, 0.3), 0), (at(0.5, 0.75), 0.16)], on: on, lift: 0.16)
+            sleep(2)
+        }
+        try finger([(at(0.97, 0.4), 0)], on: on, lift: 0.8)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+        capture("One place of the Terminal", fold: false)
+        let under = 14 / grid.frame.height
+        try finger([(at(0.97, 0.4 + under), 0), (at(0.97, 0.4 + under), 0.2), (at(0.97, 0.99), 0.8)], on: on, lift: 14)
+        let rest = copied("Down past the edge")
+        isWhole(rest, 1)
+        XCTAssertTrue(rest.contains("Worked for 10s"), rest)
+        // It goes along with the text that a finger scrolls, and a tap in that lets it go.
+        try finger([(at(0.3, 0.5), 0)], on: on, lift: 0.8)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+        try finger([(at(0.6, 0.3), 0), (at(0.6, 0.45), 0.5)], on: on, lift: 0.8)
+        sleep(1)
+        capture("Scrolled with a word marked", fold: false)
+        XCTAssertTrue(copy.exists, app.debugDescription)
+        try finger([(at(0.6, 0.3), 0)], on: on, lift: 0.05)
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
     func testWheelAndArrowsAtAnInteractiveQuestion() throws {
         guard ProcessInfo.processInfo.environment["MS_TEST_QUESTION"] == "1" else {
             throw XCTSkip("Use the isolated question fixture.")

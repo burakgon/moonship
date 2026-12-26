@@ -35,7 +35,11 @@ final class CopySession {
         let frame = screen.frame
         let first = frame.first
         // Opened over marked words it goes on from them, beyond the screen too.
-        if let (from, to) = terminal.selection {
+        if let mark = terminal.selection, mark.text == .printed {
+            enqueue(.go(Position(UInt64(clamping: mark.first.row), UInt32(clamping: mark.first.col))))
+            enqueue(.mark)
+            enqueue(.go(Position(UInt64(clamping: mark.last.row), UInt32(clamping: mark.last.col))))
+        } else if let (from, to) = terminal.markedCells {
             enqueue(.go(Position(first &+ UInt64(from.row), UInt32(from.col))))
             enqueue(.mark)
             enqueue(.go(Position(first &+ UInt64(to.row), UInt32(to.col))))
@@ -156,8 +160,7 @@ private struct CopyGrid: UIViewRepresentable {
             let first = grid.screen.first
             let cell = grid.painter.cell
             _ = grid.painter.draw(
-                grid.screen, in: bounds, using: context, selection: nil, match: grid.match, cursor: false,
-                scale: grid.scale)
+                grid.screen, in: bounds, using: context, match: grid.match, cursor: false, scale: grid.scale)
             if let anchor = grid.anchor {
                 let start = min(anchor, grid.cursor)
                 let end = max(anchor, grid.cursor)
@@ -396,10 +399,13 @@ struct CopyModeView: View {
 struct SelectionRow: View {
     let terminal: Terminal
     @Environment(Fleet.self) private var fleet
+    /// What was marked for a moment, also where only the computer has it.
+    @State private var read: (mark: TerminalMark, words: String)?
 
-    private var marked: String {
-        guard let (from, to) = terminal.selection else { return "" }
-        return terminal.visible?.copy(from, to) ?? ""
+    /// Nil while some of it is not here.
+    private var marked: String? {
+        guard let mark = terminal.selection else { return "" }
+        return read?.mark == mark ? read?.words : terminal.words(of: mark)
     }
 
     var body: some View {
@@ -412,20 +418,26 @@ struct SelectionRow: View {
         }
         .frame(height: Measure.target)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .task(id: terminal.selection) {
+            guard let mark = terminal.selection else { return }
+            // Under a finger it still grows.
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, let words = try? await terminal.allWords(of: mark), !Task.isCancelled else { return }
+            read = (mark, words)
+        }
     }
 
     private func row(inset: CGFloat, sharesByName: Bool = true) -> some View {
         let words = marked
         return HStack(spacing: Measure.gap) {
             Button {
-                UIPasteboard.general.string = words
-                terminal.selection = nil
+                terminal.copySelection()
             } label: {
                 named("Copy", symbol: "doc.on.doc", inset: inset)
             }
-            .buttonStyle(.plain).disabled(words.isEmpty)
+            .buttonStyle(.plain).disabled(words?.isEmpty == true)
             .accessibilityIdentifier("selection-copy")
-            ShareLink(item: words) {
+            ShareLink(item: words ?? "") {
                 if sharesByName {
                     named("Share", symbol: "square.and.arrow.up", inset: inset)
                 } else {
@@ -434,7 +446,7 @@ struct SelectionRow: View {
                         .glassEffect(.regular.interactive(), in: .circle)
                 }
             }
-            .buttonStyle(.plain).disabled(words.isEmpty)
+            .buttonStyle(.plain).disabled(words?.isEmpty != false)
             .accessibilityLabel("Share")
             .accessibilityIdentifier("selection-share")
             Spacer(minLength: 0)

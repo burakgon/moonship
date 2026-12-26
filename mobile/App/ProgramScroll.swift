@@ -16,6 +16,9 @@ final class ProgramScroll {
         fileprivate let text: ReelText<RowInk>
         fileprivate let wheel: ReelWheel
 
+        /// Whether that row of the grid shows its text, or can: not where it is known to stand still.
+        func scrolls(_ row: Int, of screen: Screen) -> Bool { grid !== screen || text.area?.contains(row) != false }
+
         /// The screen `before` came anew, as `next`.
         mutating func over(_ next: Screen, in place: Screen) { if grid === place { grid = next } }
     }
@@ -204,8 +207,7 @@ final class ProgramScroll {
         grid === terminal.live && grid.rows == lines && grid.columns == columns
             && self.painter === painter && self.area == area && terminal.canType
             && terminal.inputGeneration == sent && terminal.scrollGeneration == generation
-            && terminal.host?.selectedTerminal === terminal && terminal.selection == nil
-            && !terminal.showingHistory && !terminal.isFinding && grid.alternate == alternate
+            && terminal.host?.selectedTerminal === terminal && !terminal.showingHistory && !terminal.isFinding && grid.alternate == alternate
             && grid.tracksMouse
     }
 
@@ -230,6 +232,18 @@ final class ProgramScroll {
         travelled += rows
         pulls = true
         ownMoves = 0
+    }
+
+    /// A finger that marks some of the text is at an edge of it: it goes on by so many
+    /// rows, and no further ahead of the program than those that are on their way. A program
+    /// that has no text to scroll gets no more than the notch that tells so.
+    func pull(_ rows: CGFloat) {
+        guard motion.phase == .held, !isMenu else { return }
+        if (motion.wanted - motion.place) * (rows < 0 ? -1 : 1) < 2 {
+            move(rows * height, speed: .greatestFiniteMagnitude)
+        } else {
+            travelled += rows
+        }
     }
 
     func release(speed: CGFloat, reduceMotion: Bool = false, now: TimeInterval = CACurrentMediaTime()) {
@@ -283,6 +297,43 @@ final class ProgramScroll {
         guard motion.phase == .held else { return }
         motion.release(0, at: now, least: 1)
         released = now
+    }
+
+    // MARK: What is marked in it
+
+    /// Goes up where the text of before is no longer here: the rows of another one have its numbers.
+    private(set) var texts = 0
+
+    private func alight() {
+        texts += 1
+        text.alight(at: Int(motion.place.rounded()))
+    }
+
+    /// Which rows of the grid show the text now; all of them while that is not known.
+    var band: Range<Int> { text.band == nil ? 0..<text.grid.count : text.face(at: place).band }
+    /// Those that show it at all, once that is known.
+    var rows: Range<Int>? { text.area }
+    /// The scroll bar beside it is no part of it.
+    var width: Int { Int(columns) - (text.hasBar ? 1 : 0) }
+
+    /// What row `n` of the text says, where that was seen.
+    func ink(_ n: Int) -> RowInk? {
+        if text.band != nil { return text[n]?.ink }
+        let row = n + text.place
+        return text.grid.indices.contains(row) ? text.grid[row].ink : nil
+    }
+
+    /// Nothing moves any more, and the text stays all the same, for what is marked in it: as the
+    /// program has it. False where that is nowhere near the rows that were seen.
+    func rests(now: TimeInterval = CACurrentMediaTime()) -> Bool {
+        guard text.leapt == nil else { return false }
+        if motion.place != CGFloat(text.place) {
+            motion = ReelMotion(view: view, at: CGFloat(text.place))
+            motion.step(0, within: reach)
+            motion.release(0, at: now, least: 1)
+        }
+        follows = nil
+        return true
     }
 
     // MARK: The program
@@ -432,11 +483,11 @@ final class ProgramScroll {
             // Not for the finger: it is what the program shows now. Claude Code goes nowhere so
             // far by itself but to its end.
             doubts = asked == nil
-            if leapt == nil { text.alight(at: Int(motion.place.rounded())) } else { begins = false }
+            if leapt == nil { alight() } else { begins = false }
         case .torn:
             wheel.forget()
             answered = true
-            text.alight(at: Int(motion.place.rounded()))
+            alight()
         }
         if text.isAnew, let band = text.band {
             // What is in sight stays.
@@ -567,7 +618,7 @@ final class ProgramScroll {
         if silent, heard < now - 1, !isOver { return true }
         if doubts, atBottom(now) {
             wheel.forget()
-            text.alight(at: Int(motion.place.rounded()))
+            alight()
             (lost, strayed) = (nil, nil)
             return true
         }
@@ -580,7 +631,7 @@ final class ProgramScroll {
                 wheel.anew()
             } else {
                 wheel.forget()
-                text.alight(at: Int(motion.place.rounded()))
+                alight()
                 (lost, strayed, looksBack) = (nil, nil, false)
             }
             return true

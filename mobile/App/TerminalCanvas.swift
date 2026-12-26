@@ -189,11 +189,7 @@ final class TerminalInput: UITextView, UITextViewDelegate {
         if let value = UIPasteboard.general.string { pasteText?(value) }
     }
 
-    override func copy(_ sender: Any?) {
-        guard let terminal, let (a, b) = terminal.selection, let value = terminal.visible?.copy(a, b) else { return }
-        UIPasteboard.general.string = value
-        terminal.selection = nil
-    }
+    override func copy(_ sender: Any?) { terminal?.copySelection() }
 
     private func endDelete(_ presses: Set<UIPress>) {
         if presses.contains(where: { $0.key?.keyCode == .keyboardDeleteOrBackspace }) {
@@ -394,16 +390,46 @@ final class GridView: UIView {
     private var panTicket: UInt64?
     private var lastFrame: CFTimeInterval = 0
     private var stoppedByTouch = false
-    /// What a finger did on text to which its program is on its way yet: on its own screen
-    /// another row stands there. It tapped it, or stays on it to mark some of it.
+    /// A finger tapped text to which its program is on its way yet: on its own screen
+    /// another row stands there.
     private struct Waiting {
         let place: CGFloat
-        let tap: CGPoint?
+        let tap: CGPoint
         let time = CACurrentMediaTime()
     }
     private var waiting: Waiting?
     /// So long a tap waits. After that nobody expects anything of it.
     private static let patience = 3.0
+    /// A finger marks some of the text: what stays marked wherever it goes, where it is, and
+    /// how far from there the end is that goes with it.
+    private struct Marking {
+        var text: TerminalMark.Text
+        var first, last: TerminalMark.Place
+        var point: CGPoint
+        var off = CGVector.zero
+        /// The row of the screen that it began on.
+        var began: Int?
+    }
+    private var marking: Marking? {
+        didSet {
+            if oldValue == nil, let marking {
+                loupe = UITextLoupeSession.begin(at: marking.point, fromSelectionWidgetView: nil, in: self)
+            } else if marking == nil {
+                pull.ended()
+                loupe?.invalidate()
+                loupe = nil
+            }
+        }
+    }
+    private var loupe: UITextLoupeSession?
+    private lazy var pull = EdgePull { [weak self] depth, seconds in self?.goOn(depth, seconds) }
+    private let markView = TerminalMarkView()
+    /// What is marked as it is shown, and in which text: a program that shows another one, or
+    /// takes a screen of its own, has none of those rows.
+    private var marked: TerminalMark?
+    private var markedIn: (texts: Int, alternate: Bool) = (0, false)
+    /// The rows of a screen as they were read last.
+    private var read: (screen: Screen, fed: UInt64, rows: [DrawnRow])?
     private let planes = GridPlanes()
     /// Which way the history goes: less than 0 while older rows come.
     private var way = -1
@@ -427,6 +453,10 @@ final class GridView: UIView {
             addSubview(plane)
         }
         addSubview(input)
+        addSubview(markView)
+        markView.took = { [weak self] in self?.took(last: $0, at: $1) }
+        markView.goes = { [weak self] in self?.marks(to: $0) }
+        markView.left = { [weak self] in self?.lifted() }
         input.accessibilityIdentifier = "terminal-input"
         input.accessibilityLabel = String(localized: "Terminal input")
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
@@ -479,8 +509,14 @@ final class GridView: UIView {
         }
         terminal.observe(self) { [weak self, weak terminal] in
             guard let self else { return }
+            if terminal?.selection != marked { return markChanged() }
             program?.outputChanged()
-            if program == nil && terminal?.pages.active != true { setNeedsDisplay() }
+            if program != nil {
+                // It stands for what is marked in it, and goes on with the program.
+                tick()
+            } else if terminal?.pages.active != true {
+                setNeedsDisplay()
+            }
         }
         if self.active != active {
             self.active = active
@@ -521,6 +557,7 @@ final class GridView: UIView {
     }
 
     func releaseInput(keepingKeyboard: Bool = false) {
+        marking = nil
         cancelGlide(settle: true)
         memory = nil
         terminal?.onAnew = nil
@@ -539,6 +576,8 @@ final class GridView: UIView {
         if !keepingKeyboard { input.resignFirstResponder() }
         terminal?.observe(self, nil)
         terminal = nil
+        (marked, read) = (nil, nil)
+        markView.clear()
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
@@ -572,6 +611,7 @@ final class GridView: UIView {
     override func setNeedsDisplay() {
         arrange()
         planes.front.setNeedsDisplay()
+        showMark()
     }
 
     /// The motion in which the view's lower edge goes where it belongs. One
@@ -657,6 +697,10 @@ final class GridView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         if arrange(as: edge) { planes.front.setNeedsDisplay() }
+        if markView.frame != bounds { markView.frame = bounds }
+        // A program's text that stands for what is marked in it was laid for the old size.
+        if program != nil { tick() }
+        showMark()
         guard let painter, let terminal, area.width >= 20, area.height >= 12 else { return }
         let dimensions = painter.fit(area, scale: scale)
         guard fitting != dimensions else { return }
@@ -673,8 +717,7 @@ final class GridView: UIView {
         ctx.fill(plane.bounds)
         guard plane === planes.front else {
             if let screen = plane.screen {
-                _ = painter.draw(
-                    screen, in: plane.area, using: ctx, selection: nil, match: nil, cursor: false, scale: scale)
+                _ = painter.draw(screen, in: plane.area, using: ctx, match: nil, cursor: false, scale: scale)
             }
             return
         }
@@ -691,8 +734,8 @@ final class GridView: UIView {
         if program?.shows == true { return }
         surface.clear()
         let caret = painter.draw(
-            screen, in: plane.area, using: ctx, selection: terminal.selection,
-            match: terminal.match, cursor: active && !terminal.showingHistory, scale: scale)
+            screen, in: plane.area, using: ctx, match: terminal.match, cursor: active && !terminal.showingHistory,
+            scale: scale)
         input.frame = CGRect(
             x: max(area.minX, min(area.maxX - 120, caret.minX)), y: max(0, plane.frame.minY + caret.minY),
             width: min(area.width, 120), height: painter.cell.height * 1.5)
@@ -711,6 +754,7 @@ final class GridView: UIView {
             terminal.pages, on: self, surface: surface, pictures: pictures, painter: painter,
             area: planes.front.frame.insetBy(dx: 8, dy: 0), scale: scale, ahead: way,
             until: CACurrentMediaTime() + Self.ahead)
+        showMark()
     }
 
     /// The rows in sight get their pictures while a finger is down that may
@@ -816,21 +860,21 @@ final class GridView: UIView {
     private func letGo() {
         guard program != nil else { return }
         DispatchQueue.main.async { [weak self] in
-            if let self, !dragging { program?.letGo() }
+            if let self, !dragging, marking == nil { program?.letGo() }
         }
     }
 
-    /// The program has come to the text that is shown: what a finger did there meanwhile is
+    /// The program has come to the text that is shown: what a finger tapped there meanwhile is
     /// its own now.
     private func give(_ waiting: Waiting) {
-        if let tap = waiting.tap {
-            if CACurrentMediaTime() - waiting.time <= Self.patience { touched(at: tap) }
-        } else if hold.state == .began || hold.state == .changed {
-            mark()
-        }
+        if CACurrentMediaTime() - waiting.time <= Self.patience { touched(at: waiting.tap) }
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        if !stoppedByTouch, let terminal, terminal.selection != nil {
+            terminal.selection = nil
+            return
+        }
         if !stoppedByTouch { handOver() }
         if !stoppedByTouch, let program {
             waiting = Waiting(place: program.place, tap: tap.location(in: self))
@@ -846,10 +890,6 @@ final class GridView: UIView {
 
     private func touched(at point: CGPoint) {
         guard let terminal else { return }
-        if terminal.selection != nil {
-            terminal.selection = nil
-            return
-        }
         // Whoever touches it has it, whatever else the tap is for.
         if active { terminal.reclaimSize() }
         if let screen = terminal.visible, let hit = hit(at: point) {
@@ -891,24 +931,218 @@ final class GridView: UIView {
         if terminal.keyboard || !Preferences.shared.keyBar.manual { terminal.toggleKeyboard() }
     }
 
+    // MARK: Marking some of the text
+
     @objc private func held(_ hold: UILongPressGestureRecognizer) {
-        if hold.state == .began {
-            handOver()
-            if let program { waiting = Waiting(place: program.place, tap: nil) } else { mark() }
-        } else if hold.state == .changed, waiting == nil, let terminal, let (a, _) = terminal.selection,
-            let p = hit(at: hold.location(in: self))?.cell
-        {
-            terminal.selection = (a, p)
+        let point = hold.location(in: self)
+        switch hold.state {
+        case .began: mark(at: point)
+        case .changed: marks(to: point)
+        default: lifted()
         }
     }
 
-    private func mark() {
-        guard let terminal, let p = hit(at: hold.location(in: self))?.cell else { return }
-        cancelGlide(settle: true)
-        if terminal.pages.parked { terminal.stopMomentum() }
+    /// How the rows of a text stand in the view now.
+    private func lie(_ text: TerminalMark.Text) -> TextLie? {
+        guard let painter, let terminal, !terminal.holds, let screen = terminal.visible, !area.isEmpty else { return nil }
+        let height = rowHeight
+        let cell = CGSize(width: painter.cell.width * height / painter.cell.height, height: height)
+        if text == .scrolled {
+            guard let program else { return nil }
+            let (band, place) = (program.band, program.place)
+            let row = Int((CGFloat(band.lowerBound) - place).rounded(.down))
+            return TextLie(
+                row: row, y: area.minY + (CGFloat(row) + place) * height, cell: cell, columns: program.width,
+                area: CGRect(
+                    x: area.minX, y: area.minY + CGFloat(band.lowerBound) * height, width: area.width,
+                    height: CGFloat(band.count) * height))
+        }
+        let front = planes.front.frame.insetBy(dx: 8, dy: 0)
+        let pages = terminal.pages
+        let (row, above) = pages.presenting ? pages.leading : (screen.first, 0)
+        return TextLie(
+            row: Int(clamping: row), y: front.minY - above * height, cell: cell, columns: Int(screen.columns),
+            area: front.intersection(area))
+    }
+
+    /// What stands in the columns of a row, if that is here.
+    private func cells(_ row: Int, _ text: TerminalMark.Text) -> [String?]? {
+        guard let terminal, let painter else { return nil }
+        if text == .scrolled { return program?.ink(row)?.cells }
+        let page = terminal.pages.presenting ? terminal.pages.page(of: UInt64(clamping: row)) : nil
+        guard let screen = page ?? terminal.visible else { return nil }
+        if read?.screen !== screen || read?.fed != screen.fed { read = (screen, screen.fed, painter.rows(of: screen)) }
+        let index = row - Int(clamping: screen.first)
+        return read.flatMap { $0.rows.indices.contains(index) ? $0.rows[index].ink.cells : nil }
+    }
+
+    /// The text of a program that scrolls it by itself, if it is there. What is marked in it
+    /// goes along with that; what stands beside it is marked as on any screen.
+    private func program(under hit: GridProjection.Hit, _ terminal: Terminal, _ screen: Screen) -> ProgramScroll? {
+        let row = Int(hit.cell.row)
+        if program?.valid(for: terminal, painter: painter, area: area) != true {
+            cancelGlide(settle: true)
+            guard !terminal.showingHistory, screen.routesPanToProgram(terminal.facts, direct: true), !planes.waits,
+                memory?.scrolls(row, of: screen) != false, let painter,
+                let scroll = ProgramScroll(
+                    terminal, grid: screen, hit: hit, painter: painter, area: area, rowHeight: rowHeight, memory: memory)
+            else { return nil }
+            scrolls(scroll, terminal)
+        }
+        guard program?.rows?.contains(row) != false else { return nil }
+        program?.hold()
+        tick()
+        return program
+    }
+
+    private func scrolls(_ scroll: ProgramScroll, _ terminal: Terminal) {
+        memory = nil
+        program = scroll
+        terminal.onFrame = { [weak self] in self?.program?.frameEnded() }
+        terminal.onAnew = { [weak self] before, next in
+            self?.memory?.over(next, in: before)
+            self?.program?.over(next, in: before)
+        }
+    }
+
+    /// A finger is held on it: the word there is marked, and it goes on from that.
+    private func mark(at point: CGPoint) {
+        guard let terminal, let screen = terminal.visible, let hit = hit(at: point) else { return }
         if !active { activate?() }
+        planes.settle()
+        waiting = nil
+        let text = program(under: hit, terminal, screen) == nil ? TerminalMark.Text.printed : .scrolled
+        guard let place = lie(text)?.place(point) else { return }
+        let word = cells(place.row, text).map { TerminalMark.Cells.word($0, at: place.col) } ?? place.col...place.col
         if Preferences.shared.haptics { UISelectionFeedbackGenerator(view: self).selectionChanged() }
-        terminal.selection = (p, p)
+        marking = Marking(
+            text: text, first: .init(row: place.row, col: word.lowerBound),
+            last: .init(row: place.row, col: word.upperBound), point: point, began: Int(hit.cell.row))
+        markedIn = (program?.texts ?? 0, screen.alternate)
+        terminal.markedRows = [:]
+        marks(to: point)
+    }
+
+    /// An end of what is marked is held.
+    private func took(last: Bool, at point: CGPoint) {
+        guard let mark = terminal?.selection, let lie = lie(mark.text) else { return }
+        let end = lie.middle(last ? mark.last : mark.first)
+        let other = last ? mark.first : mark.last
+        marking = Marking(
+            text: mark.text, first: other, last: other, point: point,
+            off: CGVector(dx: end.x - point.x, dy: end.y - point.y))
+        if mark.text == .scrolled {
+            program?.hold()
+            tick()
+        }
+    }
+
+    /// The finger that marks is here now.
+    private func marks(to point: CGPoint) {
+        marking?.point = point
+        extend()
+        if let text = marking?.text, let area = lie(text)?.area {
+            pull.moved(point.y, from: area.minY, to: area.maxY, on: self)
+        }
+    }
+
+    /// As far as the finger is, and what it began with.
+    private func extend() {
+        guard let terminal, let marking, let lie = lie(marking.text) else { return }
+        let text = marking.text
+        let here = lie.place(CGPoint(x: marking.point.x + marking.off.dx, y: marking.point.y + marking.off.dy))
+        let one = cells(here.row, text).map { TerminalMark.Cells.character($0, at: here.col) } ?? here.col...here.col
+        let mark = TerminalMark(
+            text: text, first: min(marking.first, .init(row: here.row, col: one.lowerBound)),
+            last: max(marking.last, .init(row: here.row, col: one.upperBound)))
+        if mark != terminal.selection { terminal.selection = mark }
+        keepWords()
+        let middle = lie.middle(here)
+        loupe?.move(
+            to: marking.point,
+            withCaretRect: CGRect(x: middle.x, y: lie.y(here.row), width: 1, height: lie.cell.height), trackingCaret: true)
+    }
+
+    /// A program tells of no rows of its text but those that it shows: what the marked ones say is
+    /// kept as they are seen, and one that is on its way is, once it is there.
+    private func keepWords() {
+        guard let terminal, let mark = terminal.selection, mark.text == .scrolled, let columns = program?.width else { return }
+        for row in mark.first.row...mark.last.row where terminal.markedRows[row] == nil {
+            terminal.markedRows[row] = cells(row, .scrolled).map { Array($0.prefix(columns)) }
+        }
+    }
+
+    /// Only once a program's text went on it is known where that stands: it can have begun
+    /// beside it, and nothing goes on there.
+    private func standsBeside(_ program: ProgramScroll) {
+        guard let marking, marking.text == .scrolled, let row = marking.began, let rows = program.rows,
+            !rows.contains(row), let screen = terminal?.live
+        else { return }
+        let stands = Int(clamping: screen.first) + row
+        self.marking = Marking(
+            text: .printed, first: .init(row: stands, col: marking.first.col),
+            last: .init(row: stands, col: marking.last.col), point: marking.point)
+        program.letGo()
+    }
+
+    /// It is at an edge: the text goes on under it, and what is marked with that.
+    private func goOn(_ depth: CGFloat, _ seconds: TimeInterval) {
+        guard let terminal, let marking else { return pull.ended() }
+        let rows = -EdgePull.pace(depth, least: 5, more: 25, most: 80) * CGFloat(seconds)
+        guard marking.text == .printed else {
+            program?.pull(rows)
+            return tick()
+        }
+        if !terminal.pages.active {
+            guard rows > 0 || terminal.showingHistory, terminal.beginPan() else { return }
+        }
+        way = rows > 0 ? -1 : 1
+        move(rows * rowHeight, on: terminal, elapsed: seconds)
+        extend()
+    }
+
+    private func lifted() {
+        guard marking != nil else { return }
+        marking = nil
+        guard let terminal else { return }
+        if terminal.selection?.text == .scrolled {
+            program?.release(speed: 0)
+            tick()
+        } else if terminal.pages.active, panTicket == nil {
+            terminal.finishPan()
+        }
+    }
+
+    /// It was marked, or let go, by whoever did it.
+    private func markChanged() {
+        if marked == nil { markedIn = (program?.texts ?? 0, terminal?.live?.alternate == true) }
+        marked = terminal?.selection
+        if marked == nil { (marking, read) = (nil, nil) }
+        if marked?.text != .scrolled, clock == nil, let program {
+            // The program's own screen has stood there all along.
+            memory = program.memory
+            cancelGlide(settle: false)
+        }
+        showMark()
+    }
+
+    /// Lays what is marked over the rows, wherever they stand now.
+    private func showMark() {
+        guard let terminal, let mark = terminal.selection, let painter, let lie = lie(mark.text) else {
+            return markView.clear()
+        }
+        if mark.text == .printed ? terminal.live?.alternate != markedIn.alternate : program?.texts != markedIn.texts {
+            terminal.selection = nil
+            return
+        }
+        markView.show(mark, lie, color: UIColor(rgb: painter.theme.cursor), scale: scale)
+        guard mark.text == .scrolled, let program, let screen = terminal.live else { return }
+        let place = Int(program.place.rounded())
+        func cell(_ end: TerminalMark.Place) -> CellPoint? {
+            (0..<Int(screen.rows)).contains(end.row + place)
+                ? CellPoint(row: UInt16(end.row + place), col: UInt16(clamping: end.col)) : nil
+        }
+        terminal.markedCells = cell(mark.first).flatMap { first in cell(mark.last).map { (first, $0) } }
     }
 
     private var initialSize = 13.0
@@ -939,6 +1173,13 @@ final class GridView: UIView {
         clock = display
     }
 
+    /// Nothing moves. What is shown stays, for what is marked in it.
+    private func rest() {
+        clock?.invalidate()
+        clock = nil
+        pictures.rest()
+    }
+
     private func cancelGlide(settle: Bool) {
         clock?.invalidate()
         clock = nil
@@ -948,6 +1189,8 @@ final class GridView: UIView {
         if program != nil {
             program = nil
             terminal?.onFrame = nil
+            // Its rows had their numbers from there.
+            if terminal?.selection?.text == .scrolled { terminal?.selection = nil }
             // Remove the overlay in draw(_:) together with its replacement.
             // The UIView backing store can still contain the pre-drag grid.
             setNeedsDisplay()
@@ -968,14 +1211,25 @@ final class GridView: UIView {
             1.0 / 20, lastFrame == 0 ? link.targetTimestamp - link.timestamp : link.targetTimestamp - lastFrame)
         lastFrame = link.targetTimestamp
         if let program {
-            guard active, acceptsWheel, program.valid(for: terminal, painter: painter, area: area) else {
+            let isMarked = terminal.selection?.text == .scrolled
+            guard active || marking != nil, program.valid(for: terminal, painter: painter, area: area),
+                acceptsWheel || isMarked
+            else {
                 cancelGlide(settle: false)
                 return
             }
-            if program.frame(terminal: terminal, dt: dt) {
+            // Something else is in front: it stays as it is until that is gone.
+            guard acceptsWheel else { return rest() }
+            let goes = program.frame(terminal: terminal, dt: dt)
+            if goes || isMarked && program.rests() {
                 program.show(
                     on: self, surface: surface, pictures: pictures, scale: scale, caret: active,
                     until: CACurrentMediaTime() + Self.ahead)
+                standsBeside(program)
+                extend()
+                keepWords()
+                showMark()
+                if !goes, marking == nil { rest() }
             } else {
                 // Where another row came there meanwhile nothing is given to anybody.
                 let waited = waiting.flatMap { program.isStill && abs(program.place - $0.place) < 0.01 ? $0 : nil }
@@ -1015,6 +1269,10 @@ final class GridView: UIView {
         guard let screen = terminal.visible else { return }
         switch pan.state {
         case .began:
+            if marking != nil {
+                interrupted = true
+                return
+            }
             if !active { activate?() }
             planes.settle()
             terminal.reclaimSize()
@@ -1022,7 +1280,7 @@ final class GridView: UIView {
             pan.sendsWheel =
                 !terminal.showingHistory && screen.routesPanToProgram(terminal.facts, direct: pan.contact != nil)
             let continuing =
-                pan.sendsWheel && active && acceptsWheel && !reduceMotion
+                pan.sendsWheel && active && acceptsWheel && (!reduceMotion || terminal.selection?.text == .scrolled)
                 && program?.valid(for: terminal, painter: painter, area: area) == true
             if !continuing { cancelGlide(settle: false) }
             interrupted = false
@@ -1031,21 +1289,22 @@ final class GridView: UIView {
                 pan.setTranslation(CGPoint(x: p.x - contact.x, y: p.y - contact.y), in: self)
             }
             lastRow = 0
-            if terminal.selection != nil { terminal.selection = nil }
             if continuing {
                 if let point { program?.resume(at: point) }
                 dragging = true
+                tick()
             } else if pan.sendsWheel, !planes.waits, let painter, let point,
                 let scroll = ProgramScroll(
                     terminal, grid: screen, hit: point, painter: painter, area: area, rowHeight: rowHeight,
                     memory: memory)
             {
-                memory = nil
-                program = scroll
-                terminal.onFrame = { [weak self] in self?.program?.frameEnded() }
-                terminal.onAnew = { [weak self] before, next in
-                    self?.memory?.over(next, in: before)
-                    self?.program?.over(next, in: before)
+                scrolls(scroll, terminal)
+                // What is marked beside that text stands still, and nothing else does.
+                if let mark = terminal.selection, let rows = scroll.rows {
+                    let top = Int(clamping: screen.first)
+                    if rows.overlaps(mark.first.row - top..<mark.last.row - top + 1) { terminal.selection = nil }
+                } else {
+                    terminal.selection = nil
                 }
                 dragging = true
                 tick()
@@ -1079,6 +1338,7 @@ final class GridView: UIView {
                     guard acceptsWheel, screen.tracksMouse, !terminal.showingHistory,
                         let hit = hit(at: pan.location(in: self))
                     else { return }
+                    if terminal.selection != nil { terminal.selection = nil }
                     terminal.sendWheel(n, on: screen, at: hit)
                 } else if screen.alternate || screen.first > 0 || terminal.showingHistory {
                     guard !screen.alternate || !screen.tracksMouse else { return }

@@ -155,8 +155,7 @@ final class GridPainter {
     }
 
     func draw(
-        _ screen: Screen, in rect: CGRect, using context: CGContext, selection: (CellPoint, CellPoint)?,
-        match: Match?, cursor: Bool, scale: CGFloat
+        _ screen: Screen, in rect: CGRect, using context: CGContext, match: Match?, cursor: Bool, scale: CGFloat
     ) -> CGRect {
         // ms_frame lends spans until the next call on this screen. Do not
         // query the engine, reenter a view or await from inside this scope.
@@ -184,12 +183,6 @@ final class GridPainter {
         for image in pictures where image.z >= 0 { drawImage(image, scale: scale) }
         if let match {
             highlight(context, frame, match.first, match.last, color: UIColor.systemOrange.withAlphaComponent(0.47))
-        }
-        if let (a, b) = selection {
-            let position: (CellPoint) -> Position = { Position(frame.first &+ UInt64($0.row), UInt32($0.col)) }
-            highlight(
-                context, frame, position(min(a, b)), position(max(a, b)),
-                color: UIColor(rgb: theme.cursor).withAlphaComponent(0.36))
         }
         let caret = CGRect(
             x: CGFloat(frame.column) * cell.width, y: CGFloat(frame.row) * cell.height,

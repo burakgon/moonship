@@ -768,24 +768,44 @@ struct EngineTests {
             terminal.ingest(.numbered(UInt64(lines.lowerBound)))
             terminal.ingest(.output(Data(text.utf8)))
         }
-        func marked() -> [CellPoint] { terminal.selection.map { [$0.0, $0.1] } ?? [] }
+        func mark(_ first: (Int, Int), _ last: (Int, Int)) -> TerminalMark {
+            TerminalMark(first: .init(row: first.0, col: first.1), last: .init(row: last.0, col: last.1))
+        }
+        func words() -> String? { terminal.selection.flatMap(terminal.words) }
         show(0..<6)
-        terminal.selection = (CellPoint(row: 4, col: 0), CellPoint(row: 5, col: 3))
+        terminal.selection = mark((4, 0), (5, 3))
+        #expect(words() == "line 4\nline")
         show(2..<6)
-        #expect(marked() == [CellPoint(row: 2, col: 0), CellPoint(row: 3, col: 3)])
+        #expect(terminal.selection == mark((4, 0), (5, 3)) && words() == "line 4\nline")
         show(0..<6)
-        #expect(marked() == [CellPoint(row: 4, col: 0), CellPoint(row: 5, col: 3)])
+        #expect(words() == "line 4\nline")
         // Another width sets the lines anew, and other words are not the marked ones.
         show(0..<6, columns: 14)
-        #expect(marked().isEmpty)
-        terminal.selection = (CellPoint(row: 4, col: 0), CellPoint(row: 4, col: 3))
+        #expect(terminal.selection == nil)
+        terminal.selection = mark((4, 0), (4, 3))
         show(2..<6, columns: 14, said: "else")
-        #expect(marked().isEmpty)
-        // Words above the top of a shorter screen are out of sight.
+        #expect(terminal.selection == nil)
+        // Those above the top of a shorter screen stay marked, and only the computer has them.
         show(0..<6)
-        terminal.selection = (CellPoint(row: 1, col: 0), CellPoint(row: 4, col: 3))
+        terminal.selection = mark((1, 0), (4, 3))
         show(2..<6)
-        #expect(marked().isEmpty)
+        #expect(terminal.selection == mark((1, 0), (4, 3)) && words() == nil)
+    }
+
+    /// A finger marks the words that the computer would, and the rows of a
+    /// program's text are copied as they were seen.
+    @Test func aWordAndTheRowsOfAProgramAreReadCellByCell() {
+        let screen = Screen(24, 3)
+        screen.feed(Data("  say \"日本 go\" (a-b.c)\r\nsecond  \r\n│ x".utf8))
+        let rows = GridPainter(theme: .dark, type: TypeSettings(), scale: 2).rows(of: screen).map(\.ink.cells)
+        #expect(rows[0].count == 24 && rows[0][7] == "日" && rows[0][8] == nil)
+        func word(_ row: Int, _ col: Int) -> ClosedRange<Int> { TerminalMark.Cells.word(rows[row], at: col) }
+        #expect(word(0, 3) == 2...4 && word(0, 1) == 1...1 && word(0, 6) == 6...6)
+        // Either half of a wide character is that.
+        #expect(word(0, 8) == 7...10 && TerminalMark.Cells.character(rows[0], at: 8) == 7...8)
+        #expect(word(0, 18) == 17...21 && word(2, 0) == 0...0)
+        let mark = TerminalMark(text: .scrolled, first: .init(row: 10, col: 7), last: .init(row: 12, col: 2))
+        #expect(mark.words([10: rows[0], 11: rows[1], 12: rows[2]]) == "日本 go\" (a-b.c)\nsecond\n│ x")
     }
 
     /// ⌘3 chooses a tab also while the one in front is still coming, or keeps
@@ -988,9 +1008,11 @@ struct EngineTests {
         try command("⇧⌘↑")
         #expect(terminal.historyTop == top.start)
         terminal.selectVisibleText()
-        #expect(terminal.selection?.1 == CellPoint(row: 5, col: 23))
+        let marked = try #require(terminal.selection)
+        #expect(marked.last == .init(row: Int(top.start) + 5, col: 23))
+        // It belongs to its rows, wherever the history is read.
         terminal.seek(0.50, within: top)
-        #expect(terminal.historyTop == top.row(at: 0.50) && terminal.selection == nil)
+        #expect(terminal.historyTop == top.row(at: 0.50) && terminal.selection == marked)
         let generation = terminal.scrollGeneration
         try command("⌘↓")
         #expect(terminal.visible === screen && terminal.historyPosition == nil)
@@ -2006,7 +2028,7 @@ struct EngineTests {
         let host = sample()
         let t = Terminal(id: 2, host: host)
         t.ingest(.attached(80, 24, 0))
-        t.selection = (.init(row: 22, col: 1), .init(row: 23, col: 26))
+        t.selection = TerminalMark(first: .init(row: 22, col: 1), last: .init(row: 23, col: 26))
         t.draft = "Keep this draft"
         t.ingest(.attached(50, 12, 0))
         #expect(t.selection == nil && t.draft == "Keep this draft")
@@ -2459,7 +2481,7 @@ struct EngineTests {
         t.live = screen
         screen.feed(Data(String(repeating: "output\r\n", count: 30).utf8))
         t.scroll(lines: -12)
-        t.selection = (.init(row: 1, col: 4), .init(row: 3, col: 9))
+        t.selection = TerminalMark(first: .init(row: 1, col: 4), last: .init(row: 3, col: 9))
         t.draft = "not sent"
         t.resizeLocalScreen(20, 5)
         #expect(t.selection != nil)
@@ -2535,7 +2557,7 @@ struct EngineTests {
         format.opaque = true
         let image = UIGraphicsImageRenderer(bounds: rect, format: format).image { output in
             _ = painter.draw(
-                screen, in: rect, using: output.cgContext, selection: nil, match: nil, cursor: false, scale: 2)
+                screen, in: rect, using: output.cgContext, match: nil, cursor: false, scale: 2)
         }
         let drawn = try #require(image.cgImage)
         func value(_ col: CGFloat, _ row: CGFloat) throws -> [UInt8] {
@@ -2561,7 +2583,7 @@ struct EngineTests {
             format.opaque = true
             let image = UIGraphicsImageRenderer(bounds: rect, format: format).image { output in
                 _ = painter.draw(
-                    screen, in: rect, using: output.cgContext, selection: nil, match: nil,
+                    screen, in: rect, using: output.cgContext, match: nil,
                     cursor: false, scale: density)
             }
             let pixels = try #require(image.cgImage)
@@ -2603,7 +2625,7 @@ struct EngineTests {
             for _ in 0..<30 {
                 let start = CACurrentMediaTime()
                 let caret = painter.draw(
-                    screen, in: rect, using: context.cgContext, selection: nil, match: nil, cursor: true, scale: 3)
+                    screen, in: rect, using: context.cgContext, match: nil, cursor: true, scale: 3)
                 times.append((CACurrentMediaTime() - start) * 1000)
                 #expect(rect.intersects(caret))
             }

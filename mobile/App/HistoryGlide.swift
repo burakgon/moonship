@@ -97,6 +97,17 @@ final class HistoryPages {
         row >= origin ? CGFloat(row - origin) : -CGFloat(origin - row)
     }
 
+    /// The row at the top, and how much of it is above that.
+    var leading: (row: UInt64, above: CGFloat) {
+        let whole = offset.rounded(.down)
+        return (ScrollbackPosition.shifted(origin, by: Int(whole)), offset - whole)
+    }
+
+    /// The page that has this row of the history.
+    func page(of row: UInt64) -> Screen? {
+        pages.filter { $0.key <= row && row - $0.key < UInt64(rows) }.max { $0.key < $1.key }?.value
+    }
+
     func reset() {
         finish()
         pages.removeAll()
