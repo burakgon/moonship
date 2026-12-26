@@ -2,9 +2,9 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Where a picked file goes. Reading one may take a while, a photo from
-/// iCloud most of all: its words wait for it, and it finds them wherever
-/// they are by then.
+/// Where a picked file goes, with words to an agent. Reading one may take a
+/// while, a photo from iCloud most of all: its words wait for it, and it
+/// finds them wherever they are by then.
 struct FileTarget {
     /// So many more are being read, or fewer.
     let reading: (Int) -> Void
@@ -12,23 +12,24 @@ struct FileTarget {
     /// Why one could not be taken, in the system's words.
     let failed: (String) -> Void
 
-    /// Reads one after the other. Why one failed is said last: what is added
-    /// after it would take the words away.
+    /// Reads one after the other, each as an agent can be shown it. Why one
+    /// failed is said last: what is added after it would take the words away.
     @MainActor func take(_ files: [() async throws -> Attachment]) {
         reading(files.count)
         Task {
             var why: String?
             for file in files {
-                do { add(try await file()) } catch { why = error.localizedDescription }
+                do {
+                    let read = try await file().forAgent()
+                    add(read.file)
+                    why = read.why ?? why
+                } catch {
+                    why = error.localizedDescription
+                }
                 reading(-1)
             }
             if let why { failed(why) }
         }
-    }
-
-    func take(_ image: UIImage?, named name: String) {
-        guard let data = image?.pngData() else { return }
-        add(Attachment(bytes: data, name: name))
     }
 }
 
@@ -76,7 +77,7 @@ struct FilePickers: View {
                 picker.words?.take(urls.map { url in { try await Attachment.read(url) } })
             }
             .fullScreenCover(isPresented: shows(.camera)) {
-                ChatCamera { picker.words?.take($0, named: "Photo.png") }.ignoresSafeArea()
+                ChatCamera { photo in picker.words?.take([{ try await Attachment.taken(photo) }]) }.ignoresSafeArea()
             }
     }
 }
@@ -98,7 +99,7 @@ struct AddFiles<More: View>: View {
                     Button("Camera", systemImage: "camera") { fleet.picker.open(.camera, for: target()) }
                 }
                 Button("Paste from Clipboard", systemImage: "doc.on.clipboard") {
-                    target().take(UIPasteboard.general.image, named: "Pasted.png")
+                    if let picture = Attachment.pasted() { target().take([{ picture }]) }
                 }
                 .disabled(!UIPasteboard.general.hasImages)
             }

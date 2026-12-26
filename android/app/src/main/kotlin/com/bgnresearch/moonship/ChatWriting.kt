@@ -372,8 +372,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
                 when {
                     editing?.key == one.of -> { files.add(file); keep.beside = written() }
                     one.of == null -> share(shared.let { it.copy(files = it.files + file) })
-                    else -> file.file.delete()
+                    else -> { file.file.delete(); return@launch }
                 }
+                file.said?.let { problem = it }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

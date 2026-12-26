@@ -1958,6 +1958,7 @@
 "Edits allowed" = "Düzenlemelere izin var";
 "Edits allowed." = "Düzenlemelere izin var.";
 "%1$@, %2$@, is given by its path." = "%1$@ (%2$@) dosya yoluyla verilir.";
+"%@ is given by its path: no agent is shown a picture of its kind." = "%@ dosya yoluyla verilir: ajanlara bu türde resim gösterilemiyor.";
 "%1$@ cannot be read where the agent runs: %2$@." = "%1$@, ajanın çalıştığı yerde okunamıyor: %2$@.";
 "Claude Code ended before it read this." = "Claude Code bunu okumadan sona erdi.";
 "There are no words to give." = "Verilecek söz yok.";

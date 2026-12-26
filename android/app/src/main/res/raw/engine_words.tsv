@@ -1957,6 +1957,7 @@ Edits files in its folder, for this message alone	Yalnızca bu mesaj için klas�
 Edits allowed	Düzenlemelere izin var
 Edits allowed.	Düzenlemelere izin var.
 %1$s, %2$s, is given by its path.	%1$s (%2$s) dosya yoluyla verilir.
+%s is given by its path: no agent is shown a picture of its kind.	%s dosya yoluyla verilir: ajanlara bu türde resim gösterilemiyor.
 %1$s cannot be read where the agent runs: %2$s.	%1$s, ajanın çalıştığı yerde okunamıyor: %2$s.
 Claude Code ended before it read this.	Claude Code bunu okumadan sona erdi.
 There are no words to give.	Verilecek söz yok.

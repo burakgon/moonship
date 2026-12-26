@@ -40,6 +40,21 @@ internal class Attachment private constructor(
 ) : Closeable {
     override fun close() { file.delete() }
 
+    /** As it goes to an agent: itself, or in its place the JPEG of a picture that no model is shown. Null where none can be made of it. */
+    suspend fun forAgent(): Attachment? {
+        val made = File(file.parentFile, UUID.randomUUID().toString())
+        try {
+            if (!withContext(Dispatchers.IO) { AgentPictures.unshown(file) }) return this
+            if (AgentPictures.jpeg(file, made)) return Attachment(name.substringBeforeLast('.') + ".jpg", made, made.length(), image).also { close() }
+            made.delete()
+            return null
+        } catch (error: Throwable) {
+            made.delete()
+            close()
+            throw error
+        }
+    }
+
     suspend fun export(context: Context): SharedDocument {
         val document = SharedDocument.create(context, name)
         try {
@@ -119,7 +134,8 @@ internal class Attachment private constructor(
                     val image = if (!decode) null else try {
                         FilePreview.decode(path)
                     } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
-                    if (imageOnly && image == null) throw LinkException(Failure.CannotRead)
+                    // Not every phone reads every kind: such a photo goes as a file.
+                    if (imageOnly && image == null && !AgentPictures.unshown(path)) throw LinkException(Failure.CannotRead)
                     Attachment(name, path, bytes, image)
                 }
             } catch (error: Throwable) {

@@ -1923,6 +1923,7 @@
 "Choose" = "Seçin";
 "Only Those That Answer" = "Yalnızca Yanıt Verenler";
 "Reading" = "Okunuyor";
+"%@ goes as a file: no JPEG could be made of it." = "%@ dosya olarak gidecek: JPEG’e dönüştürülemedi.";
 "It answers" = "Yanıt veriyor";
 "You can sign in there" = "Oraya giriş yapılabilir";
 "Online" = "Çevrimiçi";

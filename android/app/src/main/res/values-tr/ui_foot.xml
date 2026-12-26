@@ -11,6 +11,7 @@
     <string name="foot_a_file">Bir dosya</string>
     <string name="foot_quote">Bir alıntı</string>
     <string name="foot_remove">Kaldır: %1$s</string>
+    <string name="foot_as_file">%1$s dosya olarak gidecek: JPEG’e dönüştürülemedi.</string>
     <string name="foot_no_camera">Moonship kamerayı kullanamıyor. Telefonun ayarlarından izin verin.</string>
     <string name="foot_no_app">Bu telefonda bunu yapabilen bir uygulama yok.</string>
     <string name="foot_ended">Konuşma Terminal’inde sona erdi.</string>

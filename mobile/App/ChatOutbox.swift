@@ -1,6 +1,5 @@
 import MoonshipBridge
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Messages on their way: kept on this phone, whole and with their keys,
 /// until the chat has taken them, and sent once.
@@ -314,11 +313,9 @@ extension ChatSession {
     /// A file for a message: its bytes in parts under 3 MB, then its id.
     /// Asked again with the same key, no part is taken twice.
     func upload(_ attachment: Attachment, key: String = UUID().uuidString) async throws -> String {
-        let type = UTType(filenameExtension: (attachment.name as NSString).pathExtension)?.preferredMIMEType
         let answer = try await request(
             [
-                "do": "file", "name": attachment.name, "type": type ?? "application/octet-stream",
-                "bytes": attachment.bytes.count,
+                "do": "file", "name": attachment.name, "type": attachment.type, "bytes": attachment.bytes.count,
             ], key: key)
         guard let id = answer["file"]?.string else { throw ChatFailure.malformed }
         var offset = 0

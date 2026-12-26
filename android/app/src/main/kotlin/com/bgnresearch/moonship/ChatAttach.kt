@@ -158,12 +158,20 @@ internal class ChatPickers(private val name: String, private val writing: TakesF
 
     private fun take(uri: Uri, image: Boolean) = writing.take(null, { tell(R.string.failure_read) }) {
         order.withLock {
-            val staged = Attachment.read(app, uri, image)
+            val read = Attachment.read(app, uri, image)
+            val shown = read.forAgent()
+            val staged = shown ?: read
             try {
                 val target = File(writing.folder.apply { mkdirs() }, UUID.randomUUID().toString() + "-" + staged.name.replace('/', '_'))
                 withContext(Dispatchers.IO) { staged.file.copyTo(target) }
-                val type = app.contentResolver.getType(uri) ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(staged.name.substringAfterLast('.', "").lowercase())
-                ChatFile(staged.name, type ?: "application/octet-stream", target.length(), target, staged.image)
+                val type = when (shown) {
+                    // A picture no model is shown is a file like any other.
+                    null -> null
+                    read -> app.contentResolver.getType(uri) ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(staged.name.substringAfterLast('.', "").lowercase())
+                    else -> "image/jpeg"
+                }
+                ChatFile(staged.name, type ?: "application/octet-stream", target.length(), target, staged.image,
+                    if (shown == null) app.getString(R.string.foot_as_file, staged.name) else null)
             } finally {
                 staged.close()
             }

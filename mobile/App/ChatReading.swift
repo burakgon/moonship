@@ -210,7 +210,9 @@ struct ChatStepLine: View {
         if agents > 0, now?.agents ?? 0 == 0 {
             parts.append(agents == 1 ? String(localized: "1 agent") : String(localized: "\(agents) agents"))
         }
-        if shells > 0 { parts.append(shells == 1 ? String(localized: "1 shell") : String(localized: "\(shells) shells")) }
+        if shells > 0 {
+            parts.append(shells == 1 ? String(localized: "1 shell") : String(localized: "\(shells) shells"))
+        }
         return parts
     }
 
@@ -323,7 +325,9 @@ struct ChatRunningRow: View {
         let command = !step.helper
         let about = step.about
         let what = about ?? (command ? step["short"]?.string : nil) ?? step["what"]?.string ?? ""
-        let time = works ? feed.since(step).flatMap { ChatTime.since($0, at: now) } : step["ms"]?.int.flatMap(ChatTime.duration)
+        let time =
+            works
+            ? feed.since(step).flatMap { ChatTime.since($0, at: now) } : step["ms"]?.int.flatMap(ChatTime.duration)
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: what.isEmpty ? ChatWords.local(step["title"]?.string ?? "") : what)
@@ -361,8 +365,10 @@ struct ChatRunningRow: View {
             let since = step["does"]?["since"]?.number.flatMap { ChatTime.since($0, at: now) }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if let does = step["does"]?["text"]?.string, !does.isEmpty {
-                    Text(verbatim: ChatVisible.text(ChatWords.shared.now(does, step: nil))).lineLimit(size.isAccessibilitySize ? 3 : 1)
-                        .multilineTextAlignment(.leading)
+                    Text(verbatim: ChatVisible.text(ChatWords.shared.now(does, step: nil))).lineLimit(
+                        size.isAccessibilitySize ? 3 : 1
+                    )
+                    .multilineTextAlignment(.leading)
                 } else {
                     Text("Sub-agent")
                 }

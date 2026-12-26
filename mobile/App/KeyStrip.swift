@@ -536,7 +536,8 @@ struct LineUploadQuestions: ViewModifier {
                 guard let item else { return }
                 upload.review(on: host, terminal: terminal) {
                     defer { upload.photo = nil }
-                    return try await Attachment.photo(item)
+                    // Its path is for an agent to look at, more often than not.
+                    return try await Attachment.photo(item).forAgent().file
                 }
             }
             .fileImporter(isPresented: $upload.files, allowedContentTypes: [.data]) { selection in

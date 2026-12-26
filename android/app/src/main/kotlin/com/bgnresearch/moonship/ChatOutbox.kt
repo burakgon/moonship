@@ -7,8 +7,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** A file chosen for a message, kept in the app until the message has gone. */
-internal class ChatFile(val name: String, val type: String, val size: Long, val file: File, val image: Bitmap? = null) {
+/** A file chosen for a message, kept in the app until the message has gone. [said] is what there is to say of it as it comes. */
+internal class ChatFile(
+    val name: String, val type: String, val size: Long, val file: File, val image: Bitmap? = null, val said: String? = null) {
     fun json(): JSONObject = JSONObject().put("name", name).put("type", type).put("size", size).put("path", file.path)
 
     companion object {

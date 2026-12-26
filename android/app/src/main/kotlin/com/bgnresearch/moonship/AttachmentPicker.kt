@@ -54,7 +54,9 @@ internal fun AttachmentPicker(
         progress = FileProgress(label, null)
         task = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                chosen = Attachment.read(context, uri, image)
+                val read = Attachment.read(context, uri, image)
+                // The path of a photo is for an agent to look at, more often than not.
+                chosen = if (image) read.forAgent() ?: read else read
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

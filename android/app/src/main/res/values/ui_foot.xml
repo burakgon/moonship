@@ -12,6 +12,7 @@
     <string name="foot_a_file">A file</string>
     <string name="foot_quote">A quote</string>
     <string name="foot_remove">Remove %1$s</string>
+    <string name="foot_as_file">%1$s goes as a file: no JPEG could be made of it.</string>
     <string name="foot_no_camera">Moonship may not use the camera. Allow it in the phone’s settings.</string>
     <string name="foot_no_app">No app on this phone can do that.</string>
     <string name="foot_ended">The conversation ended in its Terminal.</string>

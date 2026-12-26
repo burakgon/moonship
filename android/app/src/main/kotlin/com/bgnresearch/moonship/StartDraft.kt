@@ -141,7 +141,7 @@ internal class StartDraft(
     var start by mutableStateOf<Starting?>(null)
     /** The page that shows it now. */
     var page by mutableStateOf<NewWork?>(null)
-    /** Why no tab opened for it, and what it was said of. */
+    /** Why no tab opened for it, or what there is to say of a file, and what it was said of. */
     private var said by mutableStateOf<Pair<String, StartAsk>?>(null)
     /** What stopped its last start: gone with the next change. */
     val problem: String? get() = start?.failure?.takeIf { unchanged } ?: said?.takeIf { ask.same(it.second) }?.first
@@ -179,8 +179,10 @@ internal class StartDraft(
         reading.add(one)
         scope.launch {
             try {
-                files = files + read()
+                val file = read()
+                files = files + file
                 missing = emptyList()
+                file.said?.let(::refused)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
