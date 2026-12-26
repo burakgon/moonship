@@ -4,6 +4,7 @@
     <string name="terminal_preview">Terminal önizlemesi</string>
     <string name="terminal_activate">Terminali etkinleştir</string>
     <string name="terminal_copy">Kopyala</string>
+    <string name="terminal_share">Paylaş</string>
     <string name="terminal_paste">Yapıştır</string>
     <string name="terminal_select_all">Görünen metni seç</string>
     <string name="terminal_clear_selection">Seçimi temizle</string>

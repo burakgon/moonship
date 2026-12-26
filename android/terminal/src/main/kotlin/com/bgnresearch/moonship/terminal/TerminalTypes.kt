@@ -134,6 +134,13 @@ interface TerminalCallbacks {
     fun keepsTaps(): Boolean = false
     fun onLink(url: String) {}
     fun onCopy(text: String) {}
+    /** What is marked is for another app. */
+    fun onShare(text: String) {}
+    /** What is marked is more than the system's clipboard takes. It stays marked. */
+    fun onTooLong() {}
+    /** All that stands in this [range] of the history, of which this phone has not every row. Complete once, on the main thread. A null
+     * result leaves it marked: the app says why. */
+    fun onRequestText(range: TerminalSelection, complete: (String?) -> Unit) { complete(null) }
     /** A person pasted [text] from the clipboard, and the app takes it in its own way. False leaves it to the view, which writes it as words
      * of the keyboard's. */
     fun onPaste(text: String): Boolean = false

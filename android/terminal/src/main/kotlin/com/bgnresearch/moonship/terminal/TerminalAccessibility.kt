@@ -190,11 +190,10 @@ internal class TerminalAccessibility(private val view: TerminalView) {
         if (!view.canSelect || a !in 0..grid.text.length || b !in 0..grid.text.length) return false
         view.pages.cancelLink()
         view.pages.snap()
-        val selection = if (a == b) null else TerminalSelection(grid.at(minOf(a, b)), grid.at(maxOf(a, b) - 1))
         anchor = a
         cursor = b
-        selected = view.selection?.takeIf { it == selection } ?: selection
-        view.selection = selected
+        view.selection = if (a == b) null else TerminalSelection(grid.at(minOf(a, b)), grid.at(maxOf(a, b) - 1))
+        selected = view.selection
         if (manager?.isEnabled == true) {
             view.sendAccessibilityEventUnchecked(event(AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED).apply {
                 fromIndex = minOf(a, b)

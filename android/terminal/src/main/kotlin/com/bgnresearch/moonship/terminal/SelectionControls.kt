@@ -11,6 +11,9 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
+/** An end of what is marked under a finger: the last one, or else the first. [x] and [y] are in its character, as near to the finger as that is. */
+internal class MarkHandle(val isLast: Boolean, val x: Float, val y: Float)
+
 /** Floating Android copy controls, with touch targets larger than the visible handles. */
 internal class SelectionControls(private val view: TerminalView) : ActionMode.Callback2() {
     private var toolbar: ActionMode? = null
@@ -21,48 +24,49 @@ internal class SelectionControls(private val view: TerminalView) : ActionMode.Ca
     private var endX = 0f
     private var endY = 0f
 
-    private fun locate(grid: GridProjection): Boolean {
-        val range = view.selection ?: return false
-        val page = view.pages.visible ?: return false
-        val first = minOf(range.first, range.last)
-        val last = maxOf(range.first, range.last)
-        val top = max(first.row, page.first)
-        val bottom = min(last.row, page.first + page.rows - 1)
-        if (top > bottom) return false
-        val frame = page.displayFrame ?: return false
-        val a = frame.highlightColumns(range, (top - page.first).toInt())
-        val b = frame.highlightColumns(range, (bottom - page.first).toInt())
-        if (a.isEmpty() || b.isEmpty()) return false
-        startX = grid.left + a.first * grid.colWidth
-        startY = grid.top + (top - page.first) * grid.rowHeight
-        endX = grid.left + (b.last + 1) * grid.colWidth
-        endY = grid.top + (bottom - page.first + 1) * grid.rowHeight
-        bounds.set(if (top == bottom) startX.toInt() else grid.left, startY.toInt(),
-            if (top == bottom) endX.toInt() else grid.right.toInt(), endY.toInt())
-        return true
+    /** Where the ends are, as far as they are in sight: more of it can be marked than the screen shows. */
+    private fun locate(grid: GridProjection): MarkSpan? {
+        val span = view.markSpan() ?: return null
+        startX = grid.left + span.left * grid.colWidth
+        startY = grid.top + span.top.toFloat() * grid.rowHeight
+        endX = grid.left + (span.right + 1) * grid.colWidth
+        endY = grid.top + (span.bottom + 1).toFloat() * grid.rowHeight
+        // The tools stand beside what is seen of it.
+        val upper = max(max(startY, grid.upper.toFloat()), grid.top + span.within.first * grid.rowHeight)
+        val lower = min(min(endY, grid.lower), grid.top + (span.within.last + 1) * grid.rowHeight)
+        val inOne = span.top == span.bottom
+        if (upper < lower) bounds.set(if (inOne) startX.toInt() else grid.left, upper.toInt(), if (inOne) endX.toInt() else grid.right.toInt(), lower.toInt())
+            else bounds.set(0, OUT, 0, OUT)
+        return span
     }
 
     fun draw(canvas: Canvas, grid: GridProjection) {
-        if (!locate(grid)) return
+        val span = locate(grid) ?: return
         val radius = 5f * view.density
         paint.color = view.painter.cursor
-        canvas.drawCircle(startX.coerceIn(radius, max(radius, view.width - radius)),
-            max(radius, startY - radius), radius, paint)
-        canvas.drawCircle(endX.coerceIn(radius, max(radius, view.width - radius)),
-            min(view.height - radius, endY + radius), radius, paint)
         paint.strokeWidth = max(1f, view.density * 1.4f)
-        canvas.drawLine(startX, startY, startX, startY + grid.rowHeight, paint)
-        canvas.drawLine(endX, endY - grid.rowHeight, endX, endY, paint)
+        if (span.seesTop) {
+            canvas.drawCircle(startX.coerceIn(radius, max(radius, view.width - radius)), max(radius, startY - radius), radius, paint)
+            canvas.drawLine(startX, startY, startX, startY + grid.rowHeight, paint)
+        }
+        if (span.seesBottom) {
+            canvas.drawCircle(endX.coerceIn(radius, max(radius, view.width - radius)), min(view.height - radius, endY + radius), radius, paint)
+            canvas.drawLine(endX, endY - grid.rowHeight, endX, endY, paint)
+        }
     }
 
-    /** Return the opposite endpoint, which stays anchored while dragging. */
-    fun handleAt(x: Float, y: Float): TerminalPosition? {
-        val range = view.selection ?: return null
-        if (!locate(view.projection ?: return null)) return null
-        val a = hypot(startX - x, startY - y)
-        val b = hypot(endX - x, endY - y)
+    /** The end that a finger takes hold of there, if one is near enough. */
+    fun handleAt(x: Float, y: Float): MarkHandle? {
+        val grid = view.projection ?: return null
+        val span = locate(grid) ?: return null
+        val a = if (span.seesTop) hypot(startX - x, startY - y) else Float.MAX_VALUE
+        val b = if (span.seesBottom) hypot(endX - x, endY - y) else Float.MAX_VALUE
         if (min(a, b) > 24 * view.density) return null
-        return if (a < b) maxOf(range.first, range.last) else minOf(range.first, range.last)
+        // The finger is above the first row or below the last one, and has the character beside it all the same.
+        val isLast = b <= a
+        val left = if (isLast) endX - grid.colWidth else startX
+        val top = if (isLast) endY - grid.rowHeight else startY
+        return MarkHandle(isLast, x.coerceIn(left, left + grid.colWidth - 0.01f), y.coerceIn(top, top + grid.rowHeight - 0.01f))
     }
 
     fun show() {
@@ -75,23 +79,34 @@ internal class SelectionControls(private val view: TerminalView) : ActionMode.Ca
         toolbar = null
         old?.finish()
     }
+    /** What is marked went on with its text: the tools are away while it goes, and come back beside it. */
+    fun follow() { toolbar?.invalidateContentRect() }
 
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
         menu.add(0, android.R.id.copy, 0, R.string.terminal_copy)
-        menu.add(0, android.R.id.selectAll, 1, R.string.terminal_select_all)
-        if (view.acceptsInput) menu.add(0, android.R.id.paste, 2, R.string.terminal_paste)
+        menu.add(0, android.R.id.shareText, 1, R.string.terminal_share)
+        menu.add(0, android.R.id.selectAll, 2, R.string.terminal_select_all)
+        if (view.acceptsInput) menu.add(0, android.R.id.paste, 3, R.string.terminal_paste)
+        menu.add(0, R.id.terminal_clear_selection, 4, R.string.terminal_clear_selection)
         return true
     }
     override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = when (item.itemId) {
         android.R.id.copy -> view.copySelection()
+        android.R.id.shareText -> view.shareSelection()
         android.R.id.selectAll -> { view.selectAll(); true }
         android.R.id.paste -> view.pasteClipboard()
+        R.id.terminal_clear_selection -> { view.clearSelection(); true }
         else -> false
     }
     override fun onDestroyActionMode(mode: ActionMode) { if (toolbar === mode) toolbar = null }
     override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
         this.view.projection?.let { locate(it) }
         outRect.set(bounds)
+    }
+
+    private companion object {
+        /** Beyond every view: nothing of what is marked is in sight, and the tools wait until it is. */
+        const val OUT = -100_000
     }
 }

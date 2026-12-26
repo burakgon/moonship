@@ -313,6 +313,20 @@ internal class ReelText<Ink>(
     /** The program has a scroll bar beside its text, or had one: it is no part of that, and stands still while that goes. */
     var hasBar = false
         private set
+    /** Who counts by these rows, as what is marked of them does. */
+    var counts: Counts? = null
+
+    interface Counts {
+        /** Each row has a number that is so much higher now. */
+        fun renumbered(by: Int)
+        /**
+         * The program leapt, and did not come back to the rows that were counted: nobody knows how far they are from [these], which are older
+         * where the [way] is 1, and newer where it is -1.
+         */
+        fun parted(way: Int, these: IntRange)
+        /** It shows another page: the rows that were counted are no more. */
+        fun torn()
+    }
 
     /**
      * [area] is where the text was in an earlier drag, if that can be told. What lies over it now is not known: a row that has a ground of its
@@ -567,6 +581,7 @@ internal class ReelText<Ink>(
             been = place..place
             isle = null
             oldest = null
+            counts?.torn()
         }
         isAnew = ended(before, after)
         stay(next)
@@ -726,6 +741,7 @@ internal class ReelText<Ink>(
             oldest = null
             lid = null
             foot = null
+            counts?.torn()
             lay()
             return Change.Torn
         }
@@ -858,12 +874,13 @@ internal class ReelText<Ink>(
      * another page.
      */
     fun alight(there: Int) {
-        isle?.rows?.let { far ->
-            rows.keys.retainAll { it in far }
+        val far = isle
+        far?.rows?.let { these ->
+            rows.keys.retainAll { it in these }
             isle = null
-            seen = far
+            seen = these
             been = place..place
-            oldest = far.first
+            oldest = these.first
         }
         val shift = place - there
         been = been.first - shift..been.last - shift
@@ -873,6 +890,7 @@ internal class ReelText<Ink>(
         seen = seen?.let { it.first + shift..it.last + shift }
         oldest = oldest?.let { it + shift }
         place = there
+        if (far == null) counts?.renumbered(shift) else seen?.let { counts?.parted(far.way, it) }
     }
 
     /** It is not on the side where it was looked for: the program leapt the other way, or over all that was seen as it came back. */

@@ -124,7 +124,7 @@ class TerminalHistoryTest {
             val pending = events.requests.single { it.first == 598L }.second
             assertTrue(view.readingHistory)
             assertNull(view.historyPosition)
-            view.selectAt(view.projection?.hit(2f, 2f))
+            view.markWord(view.projection?.hit(2f, 2f))
             assertNull(view.selection)
             view.selectAll()
             assertNull(view.selectedText)

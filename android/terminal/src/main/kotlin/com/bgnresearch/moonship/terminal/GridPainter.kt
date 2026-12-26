@@ -248,14 +248,16 @@ internal class GridPainter(
     fun highlight(canvas: Canvas, frame: TerminalFrame, range: TerminalSelection, search: Boolean, count: Int = frame.rows) {
         val first = frame.first
         val rows = minOf(count, frame.rows)
-        fill.color = if (search) 0x78ff9500 else alpha(cursor, 94)
         val start = (minOf(range.first.row, range.last.row) - first).coerceIn(0L, rows.toLong()).toInt()
         val end = (maxOf(range.first.row, range.last.row) - first).coerceIn(-1L, rows.toLong() - 1).toInt()
-        for (row in start..end) {
-            val span = frame.highlightColumns(range, row)
-            if (!span.isEmpty()) canvas.drawRect((span.first * cellWidth).toFloat(), (row * cellHeight).toFloat(),
-                ((span.last + 1) * cellWidth).toFloat(), ((row + 1) * cellHeight).toFloat(), fill)
-        }
+        for (row in start..end) mark(canvas, frame.highlightColumns(range, row), (row * cellHeight).toFloat(), search)
+    }
+
+    /** These columns of the row whose upper edge is at [y], as marked or as found. */
+    fun mark(canvas: Canvas, columns: IntRange, y: Float, search: Boolean = false) {
+        if (columns.isEmpty()) return
+        fill.color = if (search) 0x78ff9500 else alpha(cursor, 94)
+        canvas.drawRect((columns.first * cellWidth).toFloat(), y, ((columns.last + 1) * cellWidth).toFloat(), y + cellHeight, fill)
     }
 
     private fun preeditLeft(f: TerminalFrame, text: String, cursor: Int): Float {

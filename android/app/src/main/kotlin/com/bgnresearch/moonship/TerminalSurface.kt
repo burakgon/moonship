@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.content.Intent
 import android.view.KeyEvent
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -122,6 +123,16 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         workspace.link = WebInvitation(host, url, Target(session))
     }
     override fun onCopy(text: String) { host.notice = R.string.copied }
+    override fun onShare(text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        // The system hands over no more than a megabyte.
+        try { session.view?.context?.startActivity(Intent.createChooser(send, null)) } catch (_: RuntimeException) { onTooLong() }
+    }
+    override fun onTooLong() { host.notice = R.string.failure_overflow }
+    override fun onRequestText(range: TerminalSelection, complete: (String?) -> Unit) = session.historyText(range) { text ->
+        if (text == null) host.notice = R.string.task_form_silent
+        complete(text)
+    }
     override fun onSelection(selection: TerminalSelection?) { session.selection = selection }
     override fun onModifiers(modifiers: Int) {
         session.modifiers = modifiers

@@ -60,10 +60,11 @@ internal class ProgramScroll(
     override val draws get() = screen.synchronizedOutput
     override val listens get() = screen.tracksMouse
     /** At first as the screen is seen: the program can be in the middle of its next frame. */
-    override fun rows() = painter.rows(screen, if (begun) screen.frame else screen.displayFrame ?: screen.frame)
+    override fun rows() = painter.rows(screen, if (begun) screen.frame else screen.displayFrame ?: screen.frame).also(screen::tellBreaks)
     override fun turn(notches: Int) = view.sendWheel(notches, point)
 
     val memory get() = drag.memory?.let { Memory(screen, columns, rows, it) }
+    val text get() = drag.text
     /** Whether it is to be drawn in place of the screen. */
     val shows get() = drag.shows
     /** The text is at rest, and only what could come yet is waited for. */
@@ -81,10 +82,12 @@ internal class ProgramScroll(
 
     val valid get() = view.screen === screen && view.inputGeneration == generation && view.painter === painter &&
         view.acceptsPointer && view.programScrollEnabled && view.projection == projection &&
-        !view.readingHistory && view.selection == null && screen.alternate == alternate &&
+        !view.readingHistory && screen.alternate == alternate &&
         screen.tracksMouse && screen.columns == columns && screen.rows == rows
 
     fun move(pixels: Float) = drag.move(pixels.toDouble() / rowHeight)
+    /** The text goes on by so many [rows] while a finger stays near an edge of it: more than 0 for older ones. */
+    fun lead(rows: Double) = drag.lead(rows)
     fun release(speed: Float) = drag.release(speed.toDouble() / rowHeight, view.slowest / rowHeight.toDouble(), clock())
     fun hold() = drag.hold(clock())
     fun letGo() = drag.letGo(clock())
@@ -106,8 +109,10 @@ internal class ProgramScroll(
     fun draw(canvas: Canvas, pictures: RowPictures) {
         val text = drag.text
         val face = text.face(drag.place)
+        val scale = projection?.scale ?: 1f
         pictures.begin(painter)
-        pictures.show(canvas, face.grid, face.band, drag.place, projection?.scale ?: 1f, bar = if (text.hasBar) columns - 1 else null) { text[it] }
+        pictures.show(canvas, face.grid, face.band, drag.place, scale, bar = if (text.hasBar) columns - 1 else null) { text[it] }
+        view.mark?.draw(canvas, painter, scale, face.band)
     }
 
     /** The rows that come next get their pictures in what is left of the frame, until [deadline]. */
@@ -120,6 +125,18 @@ internal class ProgramScroll(
         val newer = top + band.count..top + 2 * band.count
         val ways = if (drag.way < 0) listOf(older, newer) else listOf(newer, older)
         for (rows in ways) if (!pictures.warm(painter, rows, deadline) { text[it] }) return
+    }
+}
+
+/** Tells of a whole grid behind which of its rows the Terminal broke a line. Few are written to their end: only those are asked. */
+internal fun TerminalScreen.tellBreaks(grid: List<DrawnRow>) {
+    val ink = grid.firstOrNull()?.ink?.grid ?: return
+    if (synchronizedOutput) return
+    val top = first
+    for (row in 0 until grid.lastIndex) {
+        if (!ink.isFull(row)) continue
+        val beside = copyText(TerminalPosition(top + row, columns - 1), TerminalPosition(top + row + 1, 0))
+        if ('\n' !in beside) (ink.wraps ?: BooleanArray(grid.size).also { ink.wraps = it })[row] = true
     }
 }
 

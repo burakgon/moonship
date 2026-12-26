@@ -9,6 +9,14 @@ internal class GridInk(val source: TerminalScreen?, val frame: TerminalFrame) {
     val starts = IntArray(frame.rows + 1)
     /** Over which rows an image lies. */
     var pictured: BooleanArray? = null
+    /** Behind which rows the Terminal broke a line, where that was asked. */
+    var wraps: BooleanArray? = null
+
+    /** Whether something stands in the last columns of a row: only such a one can go on in the next. A wide character that had no room leaves one free. */
+    fun isFull(row: Int): Boolean {
+        val last = (starts[row + 1] - 1) * TerminalFrame.RUN
+        return last >= starts[row] * TerminalFrame.RUN && frame.runs[last + TerminalFrame.COL] + frame.runs[last + TerminalFrame.WIDTH] >= frame.columns - 1
+    }
 }
 
 /** What a row is drawn with. */

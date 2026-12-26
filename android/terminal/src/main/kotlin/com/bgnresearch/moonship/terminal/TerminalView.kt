@@ -149,6 +149,10 @@ class TerminalView @JvmOverloads constructor(
             val found = if (restore != null) match else null
             val goesOn = (awaitingScreen || resizing) && inputEnabled && !previewOnly && value != null
             val isSame = goesOn && resizing && touch.mayGoOn(value)
+            // Rows of the history have the same numbers there, as long as it is as wide.
+            val kept = selection.takeIf {
+                goesOn && mark == null && field?.alternate == false && !value.alternate && value.columns == field?.columns && value.history == field?.history
+            }
             discardState(keepInput = goesOn, keepText = isSame)
             // The same rows in another height: they stay where they stand until they have come to rest.
             if (value != null && value.columns == field?.columns && isOwn(value)) stand.answered(value.rows, painter.cellHeight)
@@ -159,6 +163,10 @@ class TerminalView @JvmOverloads constructor(
             updateProjection()
             if (restore != null && !previewOnly) pages.seek(restore)
             match = found
+            if (kept != null && value != null && maxOf(kept.first.row, kept.last.row) < value.first + value.rows) {
+                selection = kept
+                selectionUi.show()
+            }
             historyChanged()
             if (!goesOn) restartEditor()
             if (value == null) lastSize = null
@@ -278,18 +286,49 @@ class TerminalView @JvmOverloads constructor(
             invalidate()
         }
     private var searchRange: TerminalSelection? = null
-    var selection: TerminalSelection? = null
+    private var marked: TerminalSelection? = null
+    /** What is marked. Of a program that scrolls its text by itself it is only the part on the screen: the rest is known to the [mark]. */
+    var selection: TerminalSelection?
+        get() = marked
         set(value) {
-            if (field == value) return
-            field = value
-            if (value == null) selectionUi.hide()
-            invalidate()
-            callbacks.onSelection(value)
-            access.contentChanged()
+            if (marked == value) return
+            held = null
+            val live = screen
+            begin(if (live != null && value?.shape == TerminalSelection.CELLS && ownsText && canSelect)
+                ProgramMark(this, live, touch.memory).also { it.begin(value) } else null)
+            tell(mark?.shown ?: value)
         }
+    /** What is marked of a program that scrolls its text by itself. */
+    internal var mark: ProgramMark? = null
+        private set
+    /** What stays marked in the history, whichever way the finger goes: the word that it came down on, or the other end. */
+    private var held: TerminalSelection? = null
+    /** Whether that is of the alternate screen: once the program goes, or comes, other rows have its numbers. */
+    private var markedAlternate = false
+    /** The program on the screen scrolls its text by itself, if anything does: none of it comes into the history. */
+    private val ownsText get() = screen?.let {
+        !readingHistory && (it.alternate || it.tracksMouse && !callbacks.preferHistoryForFingerPan())
+    } == true
+
+    private fun begin(next: ProgramMark?) {
+        mark?.end()
+        mark = next
+    }
+
+    private fun tell(value: TerminalSelection?) {
+        if (marked == value) return
+        if (marked == null) markedAlternate = screen?.alternate == true
+        marked = value
+        if (value == null) selectionUi.hide()
+        invalidate()
+        callbacks.onSelection(value)
+        access.contentChanged()
+    }
+
     val selectedText: String?
         get() {
             val range = selection ?: return null
+            mark?.let { return it.words() }
             if (!canSelect) return null
             val page = pages.visible ?: return null
             val lo = minOf(range.first.row, range.last.row)
@@ -486,6 +525,7 @@ class TerminalView @JvmOverloads constructor(
                 tellOfTaps()
                 if (moves) updateProjection()
                 touch.output()
+                forgetGone(source)
                 if (source.synchronizedDrawing || readingHistory) return
             }
             ScreenChange.RESET, ScreenChange.HISTORY, ScreenChange.RESIZE -> {
@@ -496,7 +536,7 @@ class TerminalView @JvmOverloads constructor(
                 painter.clear()
                 // Of the same width it has the same rows, and what was found stands where it stood. A program draws a screen of its own anew.
                 if (change != ScreenChange.RESIZE || source.columns != projection?.columns || source.alternate) match = null
-                clearSelection()
+                if (change != ScreenChange.RESIZE || source.columns != projection?.columns || source.alternate || mark != null) clearSelection()
                 if (change == ScreenChange.RESET) cancelInput()
                 if (change == ScreenChange.RESIZE && source.columns == projection?.columns && isOwn(source))
                     stand.answered(source.rows, painter.cellHeight)
@@ -513,6 +553,12 @@ class TerminalView @JvmOverloads constructor(
         }
         postInvalidateOnAnimation()
         access.contentChanged()
+    }
+
+    /** What is marked in the history goes away with its rows. */
+    private fun forgetGone(source: TerminalScreen) {
+        val range = selection ?: return
+        if (mark == null && (source.alternate != markedAlternate || maxOf(range.first.row, range.last.row) < pages.start)) clearSelection()
     }
 
     private fun tellOfTaps() {
@@ -569,6 +615,7 @@ class TerminalView @JvmOverloads constructor(
         val noMotion = style.reduceMotion || previewOnly
         var hasBlink = false
         val program = touch.shown
+        mark?.look()
         val stretches = edge.rows
         edge.draw(canvas, (grid.columns * grid.cellWidth).toFloat(), stretches.first * grid.cellHeight.toFloat(),
             (stretches.last + 1) * grid.cellHeight.toFloat()) {
@@ -597,12 +644,13 @@ class TerminalView @JvmOverloads constructor(
         val frame = live.displayFrame ?: return false
         layers.draw(canvas, painter, live, frame, blink, previewOnly, scale)
         highlight(canvas, frame, frame.rows)
+        mark?.takeIf { it.valid }?.draw(canvas, painter, scale)
         return frame.hasBlink
     }
 
     private fun highlight(canvas: Canvas, frame: TerminalFrame, count: Int) {
         searchRange?.let { painter.highlight(canvas, frame, it, search = true, count) }
-        selection?.let { painter.highlight(canvas, frame, it, search = false, count) }
+        if (mark == null) selection?.let { painter.highlight(canvas, frame, it, search = false, count) }
     }
 
     /**
@@ -674,8 +722,8 @@ class TerminalView @JvmOverloads constructor(
             lockedModifiers = 0
         }
         pages.reset(notify = false)
+        if (!keepText || mark == null) clearSelection()
         if (!keepText) touch.cancel()
-        clearSelection()
         match = null
         if (!keepText) {
             forgetRows()
@@ -917,27 +965,29 @@ class TerminalView @JvmOverloads constructor(
     fun scrollToTop() = scrollToRow(0)
     fun scrollToBottom() {
         touch.stop()
-        clearSelection()
         pages.bottom()
     }
     fun scrollToRow(top: Long) {
         if (previewOnly) return
-        touch.stop()
-        clearSelection()
+        leaveScreen()
         pages.seek(top)
     }
     fun scrollRows(lines: Int) {
         if (previewOnly || lines == 0) return
-        touch.stop()
-        clearSelection()
+        leaveScreen()
         pages.scrollRows(lines)
     }
 
     fun jumpPrompt(forward: Boolean): Boolean {
         if (previewOnly) return false
-        touch.stop()
-        clearSelection()
+        leaveScreen()
         return pages.prompt(forward)
+    }
+
+    /** The history comes in place of the screen. What is marked in it stays marked, but not what is marked of a program's own text. */
+    private fun leaveScreen() {
+        touch.stop()
+        if (mark != null) clearSelection()
     }
 
     /** Marks [result] and brings it in sight: on the live screen where it stands there, else in the middle of the history's page. */
@@ -975,24 +1025,139 @@ class TerminalView @JvmOverloads constructor(
         selectionUi.show()
     }
     fun clearSelection() { selection = null }
-    fun copySelection(): Boolean {
-        val text = selectedText?.takeIf { it.isNotEmpty() } ?: return false
-        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
-        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.terminal_name), text))
-        clearSelection()
+
+    /** Copies all that is marked, also what is not in sight. Rows that this phone does not have come from the computer a moment later. */
+    fun copySelection(): Boolean = markedText { range, text ->
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return@markedText
+        try {
+            clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.terminal_name), text))
+        } catch (_: RuntimeException) {
+            // The system takes no more than a megabyte.
+            return@markedText callbacks.onTooLong()
+        }
+        if (selection == range) clearSelection()
         callbacks.onCopy(text)
+    }
+
+    /** The same for another app. It stays marked. */
+    internal fun shareSelection(): Boolean = markedText { _, text -> callbacks.onShare(text) }
+
+    private var asking: Any? = null
+
+    private fun markedText(take: (TerminalSelection, String) -> Unit): Boolean {
+        val range = selection ?: return false
+        val text = mark?.words() ?: textHere(range)
+        if (text != null) {
+            if (text.isEmpty()) return false
+            take(range, text)
+            return true
+        }
+        val ticket = Any()
+        asking = ticket
+        callbacks.onRequestText(range) { answer ->
+            if (asking === ticket) {
+                asking = null
+                if (!answer.isNullOrEmpty()) take(range, answer)
+            }
+        }
         return true
     }
 
-    internal fun selectionHandle(x: Float, y: Float) = selectionUi.handleAt(x, y)
+    /** What stands in these rows, if this phone has all of them. */
+    private fun textHere(range: TerminalSelection): String? {
+        val live = screen?.takeUnless { it.isClosed } ?: return ""
+        val lo = minOf(range.first.row, range.last.row)
+        val hi = maxOf(range.first.row, range.last.row)
+        val page = pages.visible
+        val source = if (lo >= live.start && hi < live.first + live.rows) live
+            else page?.takeIf { lo >= it.first && hi < it.first + it.rows } ?: if (live.history == TerminalHistory.RECENT) return null else live
+        return source.copyText(range.first, range.last, range.shape)
+    }
+
+    internal fun handleAt(x: Float, y: Float) = selectionUi.handleAt(x, y)
     internal fun finishSelection() = selectionUi.show()
-    internal fun selectAt(cell: GridHit?, anchor: TerminalPosition? = null) {
+
+    /** The grid in sight that has this row, of the screen or of the history. */
+    private fun frameWith(row: Long) = (if (readingHistory) pages.with(row) else screen)?.displayFrame?.takeIf { row - it.first in 0 until it.rows }
+
+    internal fun markSpan(): MarkSpan? {
+        mark?.let { return if (it.valid) it.span() else null }
+        val range = selection ?: return null
+        val live = screen ?: return null
+        fun columns(row: Long) = frameWith(row)?.let { it.highlightColumns(range, (row - it.first).toInt()) } ?: range.columnsAt(row, live.columns)
+        val first = minOf(range.first.row, range.last.row)
+        val last = maxOf(range.first.row, range.last.row)
+        return MarkSpan(pages.place(first), columns(first).first, pages.place(last), columns(last).last, rows)
+    }
+
+    /** Between which heights the text is in sight that goes on where a finger marks near one of them. Null where none does. */
+    internal val markEdges: ClosedFloatingPointRange<Float>? get() {
+        val grid = projection ?: return null
+        val live = screen ?: return null
+        if (selection == null || live.columns * live.rows > 65536) return null
+        val mark = mark ?: return if (pages.canScroll) grid.upper.toFloat()..grid.lower else null
+        if (!live.tracksMouse || !programScrollEnabled || !acceptsPointer) return null
+        val rows = mark.edges ?: return null
+        return maxOf(grid.upper.toFloat(), grid.top + rows.first * grid.rowHeight)..minOf(grid.lower, grid.top + (rows.last + 1) * grid.rowHeight)
+    }
+
+    /** A finger stays on that cell: the word there is marked. */
+    internal fun markWord(cell: GridHit?) {
         if (!canSelect || cell == null) return
         pages.snap()
         val page = pages.visible ?: return
+        val live = screen ?: return
         if (cell.row !in 0 until page.rows || cell.col !in 0 until page.columns) return
-        val point = TerminalPosition(page.first + cell.row, page.frame.cellAt(cell.row, cell.col))
-        selection = TerminalSelection(anchor ?: point, point)
+        selectionUi.hide()
+        if (ownsText) {
+            held = null
+            begin(ProgramMark(this, live, touch.memory).also { it.begin(cell) })
+            return tell(mark?.shown)
+        }
+        val word = RowWords.of(page.frame, cell.row).word(cell.col)
+        val row = page.first + cell.row
+        val range = TerminalSelection(TerminalPosition(row, word.first), TerminalPosition(row, page.frame.cellAt(cell.row, word.last)))
+        selection = range
+        held = range
+    }
+
+    /** A finger has the [last] end of what is marked, or else the first: the other one stays. */
+    internal fun markFrom(last: Boolean) {
+        val range = selection ?: return
+        selectionUi.hide()
+        mark?.let { return it.hold(last, touch.memory) }
+        val other = if (last) minOf(range.first, range.last) else maxOf(range.first, range.last)
+        held = TerminalSelection(other, other)
+    }
+
+    /** What is marked goes to where the finger is. */
+    internal fun markTo(x: Float, y: Float) {
+        val grid = projection ?: return
+        val col = grid.hit(x, y, clamp = true)?.col ?: return
+        fun row(y: Float) = ((y - grid.top) / grid.rowHeight).toDouble()
+        val mark = mark
+        if (mark != null) {
+            mark.reach(row(y), col)
+            tell(mark.shown)
+            return invalidate()
+        }
+        val held = held ?: return
+        val row = pages.rowAt(row(y).coerceIn(row(grid.upper.toFloat()), row(grid.lower) - 0.001))
+        val frame = frameWith(row) ?: return
+        val point = TerminalPosition(row, frame.cellAt((row - frame.first).toInt(), col))
+        tell(TerminalSelection(minOf(held.first, point), maxOf(held.last, point)))
+    }
+
+    /** What is marked may have gone on with its text, or be no more. */
+    internal fun markMoved() {
+        val mark = mark
+        if (mark != null) {
+            mark.look()
+            mark.settle()
+            if (!mark.valid) return clearSelection()
+            if (!touch.scrolls) tell(mark.shown)
+        }
+        selectionUi.follow()
     }
 
     override fun performClick(): Boolean {

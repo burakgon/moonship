@@ -5,6 +5,7 @@ import kotlin.math.ceil
 import kotlin.math.expm1
 import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.withSign
 
 /** What a drag reads of a program that scrolls its text by itself, and how it turns the wheel for it. */
 internal interface ReelProgram<Ink> {
@@ -183,6 +184,17 @@ internal class ReelDrag<Ink>(
         travelled += rows
         pulls = true
         ownMoves = 0
+    }
+
+    /**
+     * A finger that marks the text stays near its edge, and it goes on by so many [rows]: with the first of them that is not known yet it waits
+     * for that one, and at an end of the text it stands.
+     */
+    fun lead(rows: Double) {
+        val known = reach
+        val left = if (rows > 0) known.older - motion.wanted + (if (known.first && known.firm) 0 else 1)
+            else motion.wanted - known.newer + (if (known.last && known.firm) 0 else 1)
+        if (left > 0) move(min(abs(rows), left).withSign(rows))
     }
 
     /** Below the speed of [least], a finger that was lifted slowly would push the text on. */

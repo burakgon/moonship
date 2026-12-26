@@ -15,6 +15,7 @@ import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.GridSize
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.Position
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Sleep
@@ -442,6 +443,17 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
             if (page != null && host.bridge === bridge && ready && ticket == generation &&
                 screen === target && !isPreview
             ) complete(TerminalPage(page.top, page.start, page.end, page.data)) else complete(null)
+        }
+    }
+
+    /** What stands in this [range] of its history, also in rows that this phone does not have. Null where the computer gives no answer. */
+    fun historyText(range: TerminalSelection, complete: (String?) -> Unit) {
+        val bridge = host.bridge
+        val ticket = generation
+        if (bridge == null || !bridge.active || !ready || held || isPreview || raw) return complete(null)
+        val (from, to) = listOf(range.first, range.last).map { Position(it.row, it.col) }
+        bridge.submit(Request.copy(id, from, to, range.shape)) { result ->
+            complete((result.getOrNull() as? Reply.Text)?.text.takeIf { host.bridge === bridge && ticket == generation })
         }
     }
 

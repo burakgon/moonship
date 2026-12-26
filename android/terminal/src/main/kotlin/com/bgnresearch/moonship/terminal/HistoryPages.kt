@@ -44,7 +44,7 @@ internal class HistoryPages(private val view: TerminalView) {
         return pages[top]
     }
     /** The row at the top of what is seen. */
-    val firstRow get() = origin + floor(offset).toLong()
+    val firstRow get() = rowAt(0.0)
     val firstDrawn: TerminalScreen? get() = if (moving || parked) pages.floorEntry(firstRow)?.value else visible
     val settled get() = !moving && wanted == null && (!parked || visible != null)
     val onRow get() = abs(offset - offset.roundToLong()) < 0.0001
@@ -55,7 +55,16 @@ internal class HistoryPages(private val view: TerminalView) {
     val canScroll get() = live?.let { it.history != TerminalHistory.NONE && !it.alternate && it.first > start } == true
     val recovering get() = moving && blocked && available() != offset
 
+    /** Whether rows older than those in sight are to be had, or newer ones. */
+    val hasOlder get() = canScroll && firstRow > start
+    val hasNewer get() = reading && canScroll
+
     private fun difference(row: Long) = (row - origin).toDouble()
+
+    /** Where a row stands: so many rows below the upper edge of what is seen, or less than none above that. And the row that stands there. */
+    fun place(row: Long): Double = if (moving || parked) difference(row) - offset else (row - seenTop).toDouble()
+    fun rowAt(place: Double): Long = if (moving || parked) origin + floor(offset + place).toLong() else seenTop + floor(place).toLong()
+    private val seenTop get() = position?.top ?: live?.first ?: 0
 
     fun reset(notify: Boolean = true) {
         knownStart = 0
