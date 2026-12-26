@@ -106,8 +106,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** Where What Ran of a chat stands: the turn it tells of, the run that is open in it, and what that printed. It is the chat's own: still there after the phone was
- * folded or turned. */
+/** Where What Ran of a chat stands: the turn it tells of, the run that is open in it, and what that printed; or a step alone, out of its row in the conversation. It is the
+ * chat's own: still there after the phone was folded or turned. */
 @Stable
 internal class RanPlace(private val line: ChatLine, private val scope: CoroutineScope) {
     /** The turn it is open for. */
@@ -116,7 +116,10 @@ internal class RanPlace(private val line: ChatLine, private val scope: Coroutine
     /** The run whose output is seen, as it was told when it was pressed. */
     var run by mutableStateOf<ChatRan.Run?>(null)
         private set
-    /** Its step with all it printed, as far as the computer keeps that: a conversation holds the end of a long output. */
+    /** A step of the conversation that is seen by itself, as it was when it was pressed. */
+    var alone by mutableStateOf<ChatItem?>(null)
+        private set
+    /** The step with all it printed, as far as the computer keeps that: a conversation holds the end of a long output. */
     var whole by mutableStateOf<ChatItem?>(null)
         private set
     /** The computer would not tell the rest. */
@@ -134,6 +137,11 @@ internal class RanPlace(private val line: ChatLine, private val scope: Coroutine
         this.run = run
     }
 
+    fun open(step: ChatItem) {
+        close()
+        alone = step
+    }
+
     /** Back to the rows. */
     fun leave() {
         asks?.cancel()
@@ -146,11 +154,12 @@ internal class RanPlace(private val line: ChatLine, private val scope: Coroutine
     fun close() {
         leave()
         turn = null
+        alone = null
     }
 
     /** Asks for the rest of the output. What was asked for without a connection is answered on the next one. */
     fun fetch() {
-        val step = run?.step ?: return
+        val step = run?.step ?: alone?.id ?: return
         if (asks?.isActive == true) return
         refused = false
         asks = scope.launch {
@@ -262,14 +271,17 @@ private fun Ringed(path: String, tint: Color, size: Dp) = Spacer(Modifier.size(s
     }
 })
 
-/** What ran in a finished turn, in a sheet as high as its rows, and as the window with the output of a run in their place. The conversation under it stays where it was
- * read. */
+/** What ran in a finished turn, in a sheet as high as its rows, and as the window with the output of a run in their place, or with that of any step. The conversation under it
+ * stays where it was read. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatRanSheet(room: ChatRoom) {
     val place = room.ran
-    val turn = place.turn ?: return
-    val rows = place.run == null
+    val turn = place.turn
+    val alone = place.alone
+    if (turn == null && alone == null) return
+    val inside = place.run != null
+    val rows = !inside && alone == null
     val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     var going by remember { mutableStateOf(false) }
@@ -284,11 +296,11 @@ internal fun ChatRanSheet(room: ChatRoom) {
     }
     ModalBottomSheet(place::close, Modifier.statusBarsPadding().sheetEdge().testTag("ran-sheet"), state, sheetMaxWidth = Measure.page, containerColor = ink.sheet,
         contentColor = ink.text, dragHandle = if (lowWindow) null else { { BottomSheetDefaults.DragHandle() } }, contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = rows)) {
-        BackHandler(!rows) { place.leave() }
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !inside)) {
+        BackHandler(inside) { place.leave() }
         Column((if (prefs.reduceMotion) Modifier else Modifier.animateContentSize()).fillMaxWidth().then(if (rows) Modifier else Modifier.fillMaxHeight())
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(top = if (lowWindow) Measure.gap else 0.dp)) { RanPage(room, turn, ::go) }
+            .padding(top = if (lowWindow) Measure.gap else 0.dp)) { if (alone != null) key(alone.id) { StepPage(room, alone, ::go) } else if (turn != null) RanPage(room, turn, ::go) }
     }
 }
 
@@ -310,24 +322,64 @@ internal fun ColumnScope.RanPage(room: ChatRoom, turn: String, close: () -> Unit
     val run = place.run?.let { opened -> ran?.runs?.firstOrNull { it.id == opened.id } ?: opened }
     val scroll = rememberScrollState()
     val shows = prefs.chatSteps
-    RanHead(room, run, place::leave, close)
-    if (run != null) key(run.id) { RanOutput(room, run) } else RanRows(room, last[0], scroll) {
-        room.openCommands(turn, shows)
-        close()
+    if (run != null) key(run.id) {
+        val step = stepHere(room, run.step)
+        RanHead(run.what, place::leave, close) { RanEnd(room, run, run.place?.words) }
+        RanOutput(room, step, run.typed, run.more)
+    } else {
+        RanHead(t(R.string.ran_title), null, close)
+        RanRows(room, last[0], scroll) {
+            room.openCommands(turn, shows)
+            close()
+        }
     }
 }
 
-/** The sheet's name; of an open run its command and how it ended, with the way back. */
+/** What a step of the conversation printed, found or came back with, whole: under the line it has there, and as it stands there now. */
 @Composable
-private fun RanHead(room: ChatRoom, run: ChatRan.Run?, back: () -> Unit, close: () -> Unit) =
-    Row(Modifier.fillMaxWidth().heightIn(min = Measure.target).padding(start = if (run == null) Measure.margin else 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (run != null) HeadControl(G.ChevronLeft, t(R.string.back), tag = "ran-back", onClick = back)
+private fun ColumnScope.StepPage(room: ChatRoom, opened: ChatItem, close: () -> Unit) {
+    val here = stepHere(room, opened.id)
+    val item = here.step ?: opened
+    val command = item.json.optString("verb") == "run"
+    val said = item.about ?: if (command) item.acted.lineSequence().first() else stepTitle(item)
+    RanHead(said, null, close) { stepEnd(room, item)?.let { (words, tint) -> Quiet(words, tint = tint) } }
+    // What was found or read begins at its beginning, and a report is words.
+    RanOutput(room, here, item.copied, "", fromEnd = command, prose = item.helper)
+}
+
+/** A step as far as the conversation holds it, or whole once that has come. [goes]: it is still at work; what it prints meanwhile is held from then on. [misses]: there is more of
+ * it on the computer. */
+private class StepHere(val step: ChatItem?, val goes: Boolean, val misses: Boolean)
+
+@Composable
+private fun stepHere(room: ChatRoom, id: String): StepHere {
+    val held = room.items.firstOrNull { it.id == id }
+    val goes = held?.state == "doing"
+    val whole = room.ran.whole?.takeIf { it.id == id }
+    return StepHere(if (goes) held else whole ?: held, goes, !goes && whole == null && (held == null || held.missing > 0))
+}
+
+/** The sheet's name; of an open run its command and [how] it ended, with the way [back] where there is one. */
+@Composable
+private fun RanHead(name: String, back: (() -> Unit)?, close: () -> Unit, how: (@Composable () -> Unit)? = null) =
+    Row(Modifier.fillMaxWidth().heightIn(min = Measure.target).padding(start = if (back == null) Measure.margin else 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (back != null) HeadControl(G.ChevronLeft, t(R.string.back), tag = "ran-back", onClick = back)
         Column(Modifier.weight(1f).padding(end = Measure.gap).semantics(mergeDescendants = true) { heading() }.testTag("ran-title")) {
-            NameText(run?.what ?: t(R.string.ran_title), style = Type.title, maxLines = if (run == null) 2 else 1)
-            if (run != null) RanEnd(room, run, run.place?.words)
+            NameText(name, style = Type.title, maxLines = if (how == null) 2 else 1)
+            how?.invoke()
         }
         HeadControl(G.X, t(R.string.close), tag = "ran-close", onClick = close)
     }
+
+/** Under an output, wherever in it one is: the copy of all of it. Its room is there before [all] of it is, so that nothing that is read moves as the rest comes. */
+@Composable
+private fun RanCopy(out: String, all: Boolean) = Column(Modifier.fillMaxWidth()) {
+    var long by remember { mutableStateOf(false) }
+    RanRule()
+    if (long) Text(t(R.string.failure_overflow), Modifier.padding(horizontal = Measure.margin).padding(top = Measure.gap), color = ink.warning, style = Type.second)
+    ChatCopyButton(out, Modifier.padding(start = Measure.margin - ANSWER_SIDE).testTag("ran-copy-output"), t(R.string.chat_copy_output), named = true,
+        tint = if (all) ink.muted else ink.quiet, enabled = all) { long = true }
+}
 
 /** How a run ended; of one that goes on, for how long it has. [before] it stands which of several repositories that was in, where nothing over it says so. */
 @Composable
@@ -404,7 +456,7 @@ private fun RanRow(room: ChatRoom, row: ChatRan.Row, openTurn: () -> Unit) {
 }
 
 @Composable
-private fun Quiet(words: String, modifier: Modifier = Modifier) = Text(words, modifier, color = ink.muted, style = Type.second.merge(FIGURES))
+private fun Quiet(words: String, modifier: Modifier = Modifier, tint: Color = ink.muted) = Text(words, modifier, color = tint, style = Type.second.merge(FIGURES))
 
 /** One row: its sign in a column of their own, its words, and the arrow of what a press [opens]. */
 @Composable
@@ -416,29 +468,23 @@ private fun RanLine(sign: ChatRan.Sign?, modifier: Modifier, opens: String? = nu
         if (press != null) Glyph(G.ChevronRight, tint = ink.muted, size = 16.dp.grown())
     }
 
-/** How many bytes are missing at the beginning of what a step printed. */
-private val ChatItem.missing: Long get() = (json.opt("cut") as? Number)?.toLong()?.coerceAtLeast(0) ?: 0
-
-/** A run opened in What Ran: its command whole, what there is to know of it, and what it printed, from the end of that on. The phone holds the end of a long
- * output; the rest is asked for as this opens. */
+/** A step opened there: its command whole, or what it was given, what [more] there is to know of it, and what it printed, [fromEnd] or from the beginning of that on. The phone
+ * holds the end of a long output; the rest is asked for as this opens. [prose]: it is words and no program's output. */
 @Composable
-private fun ColumnScope.RanOutput(room: ChatRoom, run: ChatRan.Run) {
+private fun ColumnScope.RanOutput(room: ChatRoom, here: StepHere, typed: String, more: String, fromEnd: Boolean = true, prose: Boolean = false) {
     val place = room.ran
-    val held = room.items.firstOrNull { it.id == run.step }
-    val goes = held?.state == "doing"
-    // Of one that goes on what the phone holds, which grows.
-    val step = if (goes) held else place.whole ?: held
-    // There is more of it on the computer than here.
-    val misses = !goes && place.whole == null && (held == null || held.missing > 0)
+    val step = here.step
+    val goes = here.goes
+    val misses = here.misses
     LaunchedEffect(misses) { if (misses) place.fetch() }
     val out = step?.out.orEmpty()
     val missing = step?.missing ?: 0
     val parts = remember(out, missing) { printed(out, missing) }
     // Over the parts the command and what stands for the missing ones, and under them the end.
     val end = parts.size + 2
-    val list = rememberLazyListState(end)
+    val list = rememberLazyListState(if (fromEnd) end else 0)
     // How it ended is told at its end. That stays in sight as more of it comes, until someone goes up, however little, and again once they are back at it.
-    var follow by rememberSaveable { mutableStateOf(true) }
+    var follow by rememberSaveable { mutableStateOf(fromEnd) }
     DisposableEffect(parts) {
         if (follow && !list.isScrollInProgress) list.requestScrollToItem(end)
         onDispose {}
@@ -457,7 +503,10 @@ private fun ColumnScope.RanOutput(room: ChatRoom, run: ChatRan.Run) {
         }
     }
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("ran-output"), list, PaddingValues(start = Measure.margin, end = Measure.margin, bottom = Measure.margin)) {
-        item("command") { RanCommand(step?.copied?.ifEmpty { null } ?: run.typed, run.more) }
+        item("command") {
+            val command = step?.copied?.ifEmpty { null } ?: typed
+            if (command.isNotEmpty()) RanCommand(command, more, step?.json?.optString("verb").let { it == null || it == "run" }, prose)
+        }
         item("missing") {
             when {
                 // What was asked for without a connection comes with the next one.
@@ -469,10 +518,11 @@ private fun ColumnScope.RanOutput(room: ChatRoom, run: ChatRan.Run) {
             }
         }
         items(parts, { it.at }, { "part" }) { part ->
-            SelectionContainer { Text(part.text, Modifier.fillMaxWidth(), color = ink.muted, style = Type.code) }
+            SelectionContainer { Text(part.text, Modifier.fillMaxWidth(), color = if (prose) ink.text else ink.muted, style = if (prose) Type.row else Type.code) }
         }
         item("end") { Spacer(Modifier.height(1.dp)) }
     }
+    if (parts.isNotEmpty()) RanCopy(out, !misses)
 }
 
 /** How much is in a list, how much of that it has room for and from where on, whether more comes after it, and whether it is being moved. */
@@ -482,10 +532,10 @@ private data class OutputStand(val items: Int, val room: IntSize, val at: Pair<I
 }
 
 @Composable
-private fun RanCommand(command: String, more: String) = Column(Modifier.fillMaxWidth()) {
+private fun RanCommand(command: String, more: String, ran: Boolean, prose: Boolean) = Column(Modifier.fillMaxWidth()) {
     Row {
-        SelectionContainer(Modifier.weight(1f).padding(vertical = 10.dp)) { Text(command, Modifier.testTag("ran-command"), color = ink.text, style = Type.code) }
-        ChatCopyButton(command, Modifier.testTag("ran-copy"), t(R.string.chat_copy_command))
+        SelectionContainer(Modifier.weight(1f).padding(vertical = 10.dp)) { Text(command, Modifier.testTag("ran-command"), color = ink.text, style = if (prose) Type.row else Type.code) }
+        ChatCopyButton(command, Modifier.testTag("ran-copy"), t(if (ran) R.string.chat_copy_command else R.string.copy))
     }
     if (more.isNotEmpty()) Quiet(more, Modifier.testTag("ran-more"))
     Box(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(1.dp).background(Plane.line))

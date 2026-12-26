@@ -517,12 +517,7 @@ internal class ChatMarking(
     }
 
     fun copy() {
-        try {
-            view.context.copy(marks.copied)
-        } catch (_: RuntimeException) {
-            // The system takes no more than a megabyte.
-            return says(R.string.failure_overflow)
-        }
+        if (!view.context.copies(marks.copied)) return says(R.string.failure_overflow)
         marks.clear()
         says(R.string.copied)
     }

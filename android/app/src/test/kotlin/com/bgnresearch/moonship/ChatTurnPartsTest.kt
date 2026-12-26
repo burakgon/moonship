@@ -58,6 +58,19 @@ class ChatTurnPartsTest {
         assertEquals("4 files" to "4 dosya", button(alone))
     }
 
+    /** One file goes by its name; where its computer does not tell which, by what was edited. */
+    @Test fun oneFileIsNamed() {
+        fun button(turn: ChatItem, file: String?, named: Boolean = true) = AppWords.says(RepositoryWords.files(turn.changed, named, file))
+        val alone = turnOf("""{"id":"t","kind":"turn","files":1,"add":12,"del":4,"checkpoint":{"file":"src/app/render.rs"}}""")
+        assertEquals("render.rs" to "render.rs", button(alone, alone.onlyFile))
+        val other = turnOf("""{"id":"t","kind":"turn","files":0,"checkpoint":{"name":"web","others":[{"name":"server","files":1,"add":2,"del":1,"file":"main.rs"}]}}""")
+        assertEquals("main.rs in server" to "server: main.rs", button(other, other.onlyFile))
+        assertEquals("main.rs" to "main.rs", button(other, other.onlyFile, named = false))
+        fun edit(id: String, what: String, state: String = "done") = JSONObject("""{"id":"$id","kind":"step","verb":"edit","what":"$what","state":"$state"}""")
+        assertEquals("a.rs", onlyFile(items(edit("1", "a.rs"), edit("2", "a.rs"), edit("3", "b.rs", "failed"))))
+        assertNull(onlyFile(items(edit("1", "a.rs"), edit("2", "b.rs"))))
+    }
+
     /** Three have no room for their names: how many there are stands there. */
     @Test fun threeAreCounted() {
         val whole = turnOf("""{"id":"t","kind":"turn","files":2,"add":1,"del":0,"checkpoint":{"id":"1","name":"web","folder":"/w/web","others":[

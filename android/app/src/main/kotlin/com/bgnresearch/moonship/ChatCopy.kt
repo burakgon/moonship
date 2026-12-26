@@ -48,9 +48,10 @@ internal val ChatItem.copied: String
     }
 
 /** Copies what stands beside it, and says so for a moment: as large as a finger, in the room of its sign. [named]: the button of an answer, with its word
- * beside the sign. */
+ * beside the sign. [enabled]: not while the words are still on their way. [tooLong]: what is done where the system does not take that much. */
 @Composable
-internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label: String = t(R.string.copy), named: Boolean = false, tint: Color = ink.muted) {
+internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label: String = t(R.string.copy), named: Boolean = false, tint: Color = ink.muted, enabled: Boolean = true,
+    tooLong: () -> Unit = {}) {
     val context = LocalContext.current
     var times by remember { mutableIntStateOf(0) }
     var done by remember { mutableStateOf(false) }
@@ -61,12 +62,15 @@ internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label:
         }
     }
     val said = if (done) t(R.string.copied) else label
-    if (named) {
-        AnswerButton(if (done) G.Check else G.Copy, said, said, modifier, if (done) ink.text else tint) { context.copy(words); done = true; times++ }
-        return
+    val copy: () -> Unit = {
+        if (context.copies(words)) {
+            done = true
+            times++
+        } else tooLong()
     }
+    if (named) return AnswerButton(if (done) G.Check else G.Copy, said, said, modifier, if (done) ink.text else tint, enabled, copy)
     Box(modifier.size(40.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.requiredSize(48.dp).clip(CircleShape).clickable(role = Role.Button) { context.copy(words); done = true; times++ }
+        Box(Modifier.requiredSize(48.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = copy)
             .semantics { contentDescription = said }, contentAlignment = Alignment.Center) {
             Glyph(if (done) G.Check else G.Copy, tint = if (done) ink.text else tint, size = 17.dp)
         }
@@ -76,8 +80,8 @@ internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label:
 /** A quiet button under an answer: its [sign] and the [word] beside it, which is there whole or, where the row has no room for it, not at all. [name]
  * is what it is called either way. */
 @Composable
-internal fun AnswerButton(sign: G, word: String, name: String, modifier: Modifier = Modifier, tint: Color = ink.muted, press: () -> Unit) {
-    Row(modifier.sizeIn(minWidth = Measure.target, minHeight = Measure.target).clip(CircleShape).clickable(role = Role.Button, onClick = press)
+internal fun AnswerButton(sign: G, word: String, name: String, modifier: Modifier = Modifier, tint: Color = ink.muted, enabled: Boolean = true, press: () -> Unit) {
+    Row(modifier.sizeIn(minWidth = Measure.target, minHeight = Measure.target).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = press)
         .semantics { contentDescription = name }.padding(horizontal = ANSWER_SIDE), Arrangement.Center, Alignment.CenterVertically) {
         Glyph(sign, tint = tint, size = ANSWER_SIGN.grown())
         Text(word, Modifier.layout { measurable, constraints ->

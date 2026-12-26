@@ -36,14 +36,14 @@
     <string name="turn_ended">Ended</string>
     <!-- While the agent thinks; afterwards the same line says "Thought". -->
     <string name="thinking">Thinking</string>
-    <!-- In a line that says what several steps did: "Read 3 files, ran 1 agent, used 2 tools". -->
+    <!-- In a line that says what several steps did: "Read 3 files, ran 1 agent, 2 other steps". -->
     <plurals name="run_agents">
         <item quantity="one">ran %1$d agent</item>
         <item quantity="other">ran %1$d agents</item>
     </plurals>
     <plurals name="run_tools">
-        <item quantity="one">used %1$d tool</item>
-        <item quantity="other">used %1$d tools</item>
+        <item quantity="one">%1$d other step</item>
+        <item quantity="other">%1$d other steps</item>
     </plurals>
     <!-- Said by TalkBack for a message of one's own. -->
     <string name="said_by_you">You said, %1$s</string>

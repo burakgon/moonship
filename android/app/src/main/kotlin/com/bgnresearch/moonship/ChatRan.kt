@@ -349,10 +349,8 @@ internal fun commandsOf(turn: String, items: List<ChatItem>, opened: Map<String,
         open += inside
         tops += top.id
     }
-    when (shows) {
-        Shows.MESSAGES -> tops.mapTo(open, ::stripKey)
-        Shows.HIDE -> chatRows(items, opened + open.associateWith { true }, working = false, shows).filterIsInstance<ChatRow.Run>()
-            .filter { row -> !row.open && row.items.any { it.id in tops } }.mapTo(open) { "run" + it.id }
-    }
+    if (shows == Shows.MESSAGES) tops.mapTo(open, ::stripKey)
+    // The lines of a run first, and then those of sub-agents in it.
+    else while (true) if (!open.addAll(chatRows(items, opened + open.associateWith { true }, working = false, shows).mapNotNull { it.folds(tops) })) break
     return open
 }

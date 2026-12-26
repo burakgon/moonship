@@ -793,9 +793,11 @@ internal object RepositoryWords {
 
     fun asksToPush(names: List<String>): Say = Say.of(R.string.repository_push_ask, together(names))
 
-    /** Where a turn changed files, for the button under an answer: "6 files in web and server". Not [named], how many repositories there are. */
-    fun files(change: ChatTurnChange, named: Boolean = true): Say {
-        val files = Say.some(R.plurals.chat_files, change.files)
+    /** Where a turn changed files, for the button under an answer: "6 files in web and server"; one [file] by its name, "render.rs in web". Not [named], how many
+     * repositories there are. */
+    fun files(change: ChatTurnChange, named: Boolean = true, file: String? = null): Say {
+        val name = file?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { null }
+        val files = if (name != null) Say.name(name) else Say.some(R.plurals.chat_files, change.files)
         val names = change.within
         return when {
             names.isEmpty() || names.size == 1 && !named -> files

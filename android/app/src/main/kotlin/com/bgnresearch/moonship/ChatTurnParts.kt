@@ -14,6 +14,8 @@ internal class ChatTurnPart(place: JSONObject?, counts: JSONObject) {
     val files: Int? = (counts.opt("files") as? Number)?.toInt()
     val added = counts.optInt("add")
     val removed = counts.optInt("del")
+    /** The way to the one it changed there, where it was one (0.49). */
+    val file: String? = place.words("file").ifEmpty { null }
     /** A checkpoint of the files from before the turn is kept there. */
     val kept = place.words("before").isNotEmpty()
     /** Why none is. */
@@ -58,6 +60,13 @@ internal val ChatItem.changed: ChatTurnChange get() {
     val within = if (all.size > 1) changed.map { it.name }.filter { it.isNotEmpty() }.map(::short) else emptyList()
     return ChatTurnChange(changed.sumOf { it.files ?: 0 }, changed.sumOf { it.added }, changed.sumOf { it.removed }, within)
 }
+
+/** The way to the one file this turn changed, as its computer tells it. */
+internal val ChatItem.onlyFile: String? get() = parts.singleOrNull { (it.files ?: 0) > 0 }?.takeIf { it.files == 1 }?.file
+
+/** The same by what was done in it, where an older computer does not tell: the file that all its edits went into. */
+internal fun onlyFile(steps: List<ChatItem>): String? =
+    steps.filter { it.kind == "step" && it.state == "done" && it.json.optString("verb") == "edit" }.flatMapTo(HashSet(), ::filesOf).singleOrNull()
 
 /** What becomes of the files of each repository as [message] and all after it go: each goes back to where the first of the turns that go began, among those
  * it is told in. [here]: the folder the chat works in. With one repository there is one, without a name. */

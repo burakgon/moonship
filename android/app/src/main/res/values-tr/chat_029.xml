@@ -20,6 +20,9 @@
         <item quantity="one">%d alt ajan</item>
         <item quantity="other">%d alt ajan</item>
     </plurals>
+    <!-- Of several sub-agents begun together: "3 sub-agents", and beside it "2 working, 1 failed, 1 stopped". -->
+    <string name="crew_working">%1$d çalışıyor</string>
+    <string name="crew_stopped">%1$d durduruldu</string>
     <plurals name="now_commands">
         <item quantity="one">%d komut</item>
         <item quantity="other">%d komut</item>

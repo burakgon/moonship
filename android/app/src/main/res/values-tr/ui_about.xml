@@ -36,14 +36,14 @@
     <string name="turn_ended">Sona erdi</string>
     <!-- While the agent thinks; afterwards the same line says "Thought". -->
     <string name="thinking">Düşünüyor</string>
-    <!-- In a line that says what several steps did: "Read 3 files, ran 1 agent, used 2 tools". -->
+    <!-- In a line that says what several steps did: "Read 3 files, ran 1 agent, 2 other steps". -->
     <plurals name="run_agents">
         <item quantity="one">%1$d ajan çalıştırdı</item>
         <item quantity="other">%1$d ajan çalıştırdı</item>
     </plurals>
     <plurals name="run_tools">
-        <item quantity="one">%1$d araç kullandı</item>
-        <item quantity="other">%1$d araç kullandı</item>
+        <item quantity="one">%1$d başka adım</item>
+        <item quantity="other">%1$d başka adım</item>
     </plurals>
     <!-- Said by TalkBack for a message of one's own. -->
     <string name="said_by_you">Siz dediniz ki: %1$s</string>

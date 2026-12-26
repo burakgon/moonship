@@ -24,6 +24,9 @@
         <item quantity="one">%d sub-agent</item>
         <item quantity="other">%d sub-agents</item>
     </plurals>
+    <!-- Of several sub-agents begun together: "3 sub-agents", and beside it "2 working, 1 failed, 1 stopped". -->
+    <string name="crew_working">%1$d working</string>
+    <string name="crew_stopped">%1$d stopped</string>
     <plurals name="now_commands">
         <item quantity="one">%d command</item>
         <item quantity="other">%d commands</item>

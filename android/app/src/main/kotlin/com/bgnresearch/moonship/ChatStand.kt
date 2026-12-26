@@ -116,5 +116,5 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
 /** Which of these rows shows what [key] named: itself, or the line that holds it by now with others; -1 where none does. */
 internal fun List<ChatRow>.holding(key: String): Int {
     val own = indexOfFirst { it.key == key }
-    return if (own >= 0) own else indexOfFirst { row -> row is ChatRow.Run && row.items.any { it.id == key.drop(1) } }
+    return if (own >= 0) own else setOf(key.drop(1)).let { of -> indexOfFirst { it.folds(of) != null || it is ChatRow.Run && it.items.any { step -> step.id in of } } }
 }

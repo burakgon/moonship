@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -126,6 +129,41 @@ internal class LiveTest {
             JSONObject().put("id", "t").put("kind", "turn").put("at", 2).put("began", began).put("end", "done").put("ms", 298_000)) }
         ui.onNodeWithTag("chat-going").assertContentDescriptionEquals("npm start")
         shot("rest")
+    }
+
+    /** What was done reads in few lines: what ended folds and says what failed of it, sub-agents begun together are one, and all of what a command printed is a press away. */
+    @Test fun theWorkReadsInFewLinesAndAllOfAnOutputIsAPressAway() {
+        draw()
+        val before = settings.chatSteps
+        fun step(id: String, at: Double, verb: String, what: String, rest: String = "") = item("""{"id":"$id","kind":"step","turn":"t","at":$at,"verb":"$verb","state":"done"$rest}""").put("what", what)
+            .put("title", mapOf("read" to "Read", "edit" to "Edited", "search" to "Searched", "run" to "Ran", "agent" to "Agent")[verb])
+        val printed = (1..26).joinToString("\n") { "test frames::timer_$it ... ok" }
+        val found = (1..15).joinToString("\n") { "src/frames/part_$it.rs:12:    deadline" }
+        main { settings.chatSteps("everything") }
+        works(now("Waiting for Claude", 3), todos = null, step("c", 4.5, "edit", "src/frames/timer.rs"), step("d", 4.6, "edit", "src/frames/timer.rs"),
+            step("e", 4.7, "run", "cargo clippy", ""","exit":101"""), step("f", 5.1, "search", "deadline").put("out", found),
+            step("g", 5.2, "run", "cargo test -p moonship frames").put("out", printed),
+            helper("h1", 6, "Survey the frame tests"), helper("h2", 7, "Read who asks for frames"), helper("h3", 8, "Look at the oldest phone", "failed").put("came", "The phone is not there."))
+        assertTrue(reads("1 failed") && reads("15 files") && !there("step-c"))
+        tap("step-g")
+        ui.onNodeWithTag("earlier-lines-g").assertTextEquals("14 earlier lines")
+        assertTrue(!reads("timer_14 ") && reads("timer_15 "))
+        shot("work")
+        fun goTo(tag: String) = ui.onNodeWithTag("chat-list").performScrollToNode(hasTestTag(tag))
+        goTo("chat-now")
+        tap("crew-h1")
+        goTo("chat-now")
+        assertTrue("what it does stands under its name", reads("Searching for") && reads("The phone is not there."))
+        shot("crew")
+        goTo("earlier-lines-g")
+        tap("earlier-lines-g")
+        ui.waitUntil("the page is there", 5_000) { there("ran-output") }
+        shot("printed", whole = true)
+        for (copy in listOf("ran-copy", "ran-copy-output")) tap(copy)
+        ui.waitUntil("all of it was copied", 5_000) { ui.activity.pasted() == printed }
+        tap("ran-close")
+        ui.waitUntil("the page went", 5_000) { !there("ran-output") }
+        main { settings.chatSteps(before) }
     }
 
     /** With `capture=yes` it leaves a picture of each in the light and in the dark. */

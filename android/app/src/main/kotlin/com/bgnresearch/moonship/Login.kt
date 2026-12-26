@@ -55,6 +55,14 @@ internal fun Context.copy(text: String) {
     getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Moonship", text))
 }
 
+/** The same, and whether the system took it: it hands over no more than a megabyte. */
+internal fun Context.copies(text: String): Boolean = try {
+    copy(text)
+    true
+} catch (_: RuntimeException) {
+    false
+}
+
 /** Hands [text] to an app that the person chooses. False where it is too long: the system hands over no more than a megabyte. */
 internal fun Context.share(text: String): Boolean = try {
     startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))

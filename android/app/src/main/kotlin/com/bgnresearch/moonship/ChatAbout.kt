@@ -243,16 +243,16 @@ internal fun ChatRoom.show(item: ChatItem, shows: String) {
     if (turn != null && turn in turns.left && turn in toSee(item, items, opened, shows, turns.left)) turns.open(turn, ::goes) else goes()
 }
 
-/** What has to be open so that [step] has a row of its own: its turn, where that folded it away, and the line of those that went well beside it. */
+/** What has to be open so that [step] has a row of its own: the line that holds it, of those that went well beside it or of the sub-agents it was begun with, and its turn, where
+ * that folded it away. */
 internal fun toSee(step: ChatItem, items: List<ChatItem>, opened: Map<String, Boolean>, shows: String, left: Map<String, Int> = emptyMap()): Set<String> {
     val open = linkedSetOf(step.id, stripKey(step.id))
-    fun rows() = chatRows(items, opened + open.associateWith { true }, working = false, shows, left = left)
-    fun run(rows: List<ChatRow>) = rows.filterIsInstance<ChatRow.Run>().firstOrNull { row -> !row.open && row.items.any { it.id == step.id } }
-    val before = rows()
-    if (before.any { it.key == "s" + step.id }) return open
-    val run = run(before) ?: step.turn?.let { open += it; run(rows()) }
-    if (run != null) open += "run" + run.id
-    return open
+    val of = setOf(step.id)
+    while (true) {
+        val rows = chatRows(items, opened + open.associateWith { true }, working = false, shows, left = left)
+        if (rows.any { it.key == "s" + step.id }) return open
+        if (!open.add(rows.firstNotNullOfOrNull { it.folds(of) } ?: step.turn ?: return open)) return open
+    }
 }
 
 /** What the agent is called: "Claude Code". One that has no name begins a sentence as any word does. */
@@ -564,7 +564,7 @@ internal fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, last: Boole
                 asks -> Text(t(R.string.strip_asks), color = ink.warning, style = Type.second)
                 command -> Text(t(R.string.about_command), color = ink.muted, style = Type.second)
                 works -> DoesNow(room, item)
-                else -> Text(cameOf(item), color = if (item.state == "failed") ink.danger else ink.muted, style = Type.second, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                else -> Text(cameWords(item), color = if (item.state == "failed") ink.danger else ink.muted, style = Type.second, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             room.actProblem[item.id]?.let { NameText(saidSentences(it), Modifier.padding(top = 2.dp), color = ink.danger, style = Type.second) }
         }
@@ -602,7 +602,7 @@ private fun DoesNow(room: ChatRoom, item: ChatItem) {
 /** One line of what came of a sub-agent that ended, in its own words: why it failed, else how its report begins. Only what the program says of it is said in the
  * phone's language. */
 @Composable
-private fun cameOf(item: ChatItem): String {
+internal fun cameWords(item: ChatItem): String {
     val came = item.json.text("came")
     return when {
         came.isNotBlank() -> if (item.state != "failed" && came == item.json.text("why")) saidSentences(came) else visibleText(came)

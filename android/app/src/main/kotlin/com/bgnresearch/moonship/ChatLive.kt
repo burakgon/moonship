@@ -102,6 +102,7 @@ internal fun lastLine(state: ChatState?, @StringRes going: Int?, last: ChatRow?,
     val row = when (last) {
         is ChatRow.Step -> last.item
         is ChatRow.Thought -> last.item
+        is ChatRow.Crew -> last.items.firstOrNull { it.id == state.now?.item }
         else -> null
     }
     val now = state.now

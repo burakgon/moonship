@@ -43,6 +43,11 @@
         <item quantity="one">%1$d satır daha</item>
         <item quantity="other">%1$d satır daha</item>
     </plurals>
+    <!-- Over the last lines of what a command printed: how many come before them. -->
+    <plurals name="chat_earlier_lines">
+        <item quantity="one">önceki %1$d satır</item>
+        <item quantity="other">önceki %1$d satır</item>
+    </plurals>
     <plurals name="chat_run_read">
         <item quantity="one">%1$d dosya okudu</item>
         <item quantity="other">%1$d dosya okudu</item>
@@ -94,6 +99,7 @@
     <string name="chat_picture_loaded">Yüklendi</string>
     <string name="chat_fullness">%1$s / %2$s token · %%%3$d</string>
     <string name="chat_copy_command">Komutu Kopyala</string>
+    <string name="chat_copy_output">Çıktıyı Kopyala</string>
     <string name="chat_picture_place">%1$d / %2$d</string>
     <string name="chat_picture_broken">Bu resim gösterilemiyor.</string>
     <string name="chat_file_elsewhere">Bu dosya projede değil.</string>

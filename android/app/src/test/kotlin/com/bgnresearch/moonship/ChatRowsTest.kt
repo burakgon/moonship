@@ -121,6 +121,41 @@ class ChatRowsTest {
         assertEquals(listOf("ss3", "ss4", "ss5"), told(turn, *steps(3, 5, "t1"), working = true).map { it.replace("step ", "s") })
     }
 
+    /** What ended folds, beyond the last three of it; a step at work never does, and the line that folds the others closes them again. */
+    @Test fun aStepAtWorkNeverFoldsAndTheLineOverTheOthersStays() {
+        val turn = """{"id":"t","kind":"turn","at":1}"""
+        val serves = step("w", 3, """"state":"doing","turn":"t"""")
+        fun shown(steps: Array<String>, opened: Map<String, Boolean> = emptyMap()) =
+            told(turn, steps.first(), serves, *steps.drop(1).toTypedArray(), opened = opened, working = true).map { it.removePrefix("step ") }
+        assertEquals(listOf("rs2", "w", "s6", "s7", "s8"), shown(arrayOf(*steps(2, 2, "t"), *steps(4, 8, "t"))))
+        assertEquals(listOf("rs2", "s2", "w", "s4", "s5", "s6", "s7", "s8"), shown(arrayOf(*steps(2, 2, "t"), *steps(4, 8, "t")), mapOf("runs2" to true)))
+        assertEquals("a line for one step alone would be none the less", listOf("s2", "w", "s4", "s5", "s6"), shown(arrayOf(*steps(2, 2, "t"), *steps(4, 6, "t"))))
+    }
+
+    /** Three sub-agents or more, begun in a row, are one line, which opens to them; one that asks stays in sight. */
+    @Test fun subAgentsBegunTogetherAreOneLine() {
+        fun agent(id: String, state: String) = """{"id":"$id","kind":"step","at":3,"verb":"agent","title":"Agent","what":"Look","state":"$state","turn":"t"}"""
+        fun crew(vararg states: String) = states.mapIndexed { i, state -> agent("a$i", state) }.toTypedArray()
+        val turn = """{"id":"t","kind":"turn","at":1}"""
+        val asks = """{"id":"q","kind":"ask","at":9,"state":"open","turn":"t","in":"a1"}"""
+        for (shows in listOf(Shows.EVERYTHING, Shows.HIDE)) {
+            assertEquals(listOf("ga0"), told(turn, *crew("doing", "done", "doing"), working = true, shows = shows))
+            assertEquals(listOf("ga0", "step a1"), told(turn, *crew("doing", "doing", "doing"), asks, working = true, shows = shows))
+            assertEquals(listOf("ga0", "step a0", "step a1", "step a2"), told(turn, *crew("doing", "failed", "done"), working = true, shows = shows, opened = mapOf("crew:a0" to true)))
+            assertEquals("two are no crew", listOf("step a0", "step a1"), told(turn, *crew("doing", "doing"), working = true, shows = shows))
+        }
+        // What went well folds with the rest of that; a step out of it is found through both lines.
+        val over = arrayOf("""{"id":"t","kind":"turn","at":1,"ms":9000,"end":"done"}""", step("s", 2, """"state":"done","turn":"t""""), *crew("done", "done", "done"))
+        val open = mapOf("t" to true)
+        assertEquals(listOf("line of t", "rs"), told(*over, shows = Shows.HIDE, opened = open))
+        assertEquals(listOf("line of t", "rs", "step s", "ga0"), told(*over, shows = Shows.HIDE, opened = open + ("runs" to true)))
+        val all = items(over.joinToString(","))
+        for (shows in listOf(Shows.EVERYTHING, Shows.HIDE)) {
+            val seen = toSee(all.first { it.id == "a1" }, all, emptyMap(), shows)
+            assertTrue("$seen", "step a1" in told(*over, shows = shows, opened = seen.associateWith { true }))
+        }
+    }
+
     @Test fun aTurnWhoseBeginningIsOnItsWaySaysNoCountAndWhereSomethingIsMissing() {
         val turn = """{"id":"t1","kind":"turn","at":2,"ms":9000,"end":"done","files":2}"""
         val words = """{"id":"w","kind":"text","at":21,"text":"It is done","turn":"t1"}"""

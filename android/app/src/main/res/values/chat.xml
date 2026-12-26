@@ -43,6 +43,11 @@
         <item quantity="one">%1$d more line</item>
         <item quantity="other">%1$d more lines</item>
     </plurals>
+    <!-- Over the last lines of what a command printed: how many come before them. -->
+    <plurals name="chat_earlier_lines">
+        <item quantity="one">%1$d earlier line</item>
+        <item quantity="other">%1$d earlier lines</item>
+    </plurals>
     <plurals name="chat_run_read">
         <item quantity="one">read %1$d file</item>
         <item quantity="other">read %1$d files</item>
@@ -94,6 +99,7 @@
     <string name="chat_picture_loaded">Loaded</string>
     <string name="chat_fullness">%1$s of %2$s tokens · %3$d%%</string>
     <string name="chat_copy_command">Copy Command</string>
+    <string name="chat_copy_output">Copy Output</string>
     <string name="chat_picture_place">%1$d of %2$d</string>
     <string name="chat_picture_broken">This picture can’t be shown.</string>
     <string name="chat_file_elsewhere">This file is not in the project.</string>

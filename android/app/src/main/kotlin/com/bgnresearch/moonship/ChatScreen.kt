@@ -392,7 +392,8 @@ internal fun ChatRowView(
         is ChatRow.Working -> WorkingRow(room, row)
         is ChatRow.Listed -> TodosRow(room, row.item)
         is ChatRow.Rest -> RestRow(room, row)
-        is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
+        is ChatRow.Step -> StepRow(room, session, state, row)
+        is ChatRow.Crew -> CrewRow(room, row)
         is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)
         is ChatRow.Run -> RunRow(room, row)
         is ChatRow.Foot -> AnswerFoot(room, session, state, row)
@@ -511,9 +512,9 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
     val sign = ANSWER_SIGN.grown()
     Layout(listOf({
         if (change.files > 0) {
-            val words = said(RepositoryWords.files(change))
+            val words = said(RepositoryWords.files(change, file = row.file))
             // What this turn alone changed, where its checkpoints kept both ends (0.29); else Changes as before.
-            FilesButton(row.turn, change, words, arrow = ran == null) {
+            FilesButton(row.turn, change, words, row.file, arrow = ran == null) {
                 val page = room.pageOf(row.turn, words, session)
                 if (page != null) state.fleet.open(page) else state.openChanges()
             }
@@ -568,14 +569,14 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
 internal fun Modifier.footPlane(press: MutableInteractionSource): Modifier =
     heightIn(min = 36.dp).clip(RoundedCornerShape(12.dp)).background(Plane.raised).indication(press, LocalIndication.current).padding(horizontal = 12.dp, vertical = 6.dp)
 
-/** How many files a turn changed, and by how many lines: it opens these changes. Its [arrow] goes first where there is no room for all of it, and has none where
+/** How many files a turn changed, or the name of the one [file], and by how many lines: it opens these changes. Its [arrow] goes first where there is no room for all of it, and has none where
  * something else stands beside it; of several repositories then their names, in whose stead it says how many there are, or nothing of them. [files] says
  * all of it. */
 @Composable
-private fun FilesButton(turn: ChatItem, change: ChatTurnChange, files: String, arrow: Boolean, open: () -> Unit) {
+private fun FilesButton(turn: ChatItem, change: ChatTurnChange, files: String, file: String?, arrow: Boolean, open: () -> Unit) {
     val (add, del) = change.added to change.removed
-    val shorter = if (change.within.isEmpty()) emptyList() else
-        listOf(said(RepositoryWords.files(change, named = false)), pluralStringResource(R.plurals.chat_files, change.files, change.files)).filter { it != files }.distinct()
+    val shorter = if (change.within.isEmpty() && file == null) emptyList() else
+        listOf(said(RepositoryWords.files(change, named = false, file)), pluralStringResource(R.plurals.chat_files, change.files, change.files)).filter { it != files }.distinct()
     val press = remember { MutableInteractionSource() }
     val words = Type.row.merge(FIGURES)
     Box(Modifier.heightIn(min = Measure.target).clickable(press, null, onClickLabel = t(R.string.about_review), role = Role.Button, onClick = open).testTag("files-${turn.id}"),

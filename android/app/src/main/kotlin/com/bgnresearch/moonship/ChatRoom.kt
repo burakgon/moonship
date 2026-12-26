@@ -594,11 +594,19 @@ internal sealed interface ChatRow {
     /** [apart]: between it and the words over it work was done that is out of sight. [depth]: how far in a sub-agent said it. */
     data class Words(val item: ChatItem, val apart: Boolean = false, val depth: Int = 0) : ChatRow { override val key get() = "t" + item.id }
     data class Thought(val item: ChatItem, val depth: Int) : ChatRow { override val key get() = "h" + item.id }
-    data class Step(val item: ChatItem, val depth: Int) : ChatRow { override val key get() = "s" + item.id }
-    /** Steps in a row beyond the last three of a running turn; or, where what worked is hidden, a run of it, [open] by a press. */
+    /** [holds]: what is told of a sub-agent's own doing, in rows under it; none where nothing is. */
+    data class Step(val item: ChatItem, val depth: Int, val holds: Holds? = null) : ChatRow {
+        override val key get() = "s" + item.id
+        /** Some of its [steps], and what it [says]. */
+        data class Holds(val steps: Boolean, val says: Boolean)
+    }
+    /** Three sub-agents or more, begun in a row: one line, [open] by a press, with a row for each of them under it. */
+    data class Crew(val id: String, val items: List<ChatItem>, val open: Boolean = false) : ChatRow { override val key get() = "g" + id }
+    /** Steps in a row that ended, beyond the last three of these in a running turn; or, where what worked is hidden, a run of it. [open] by a press. */
     data class Run(val id: String, val items: List<ChatItem>, val open: Boolean = false) : ChatRow { override val key get() = "r" + id }
-    /** A finished turn, folded with the pictures of its work or open, and how many steps it holds. [opens]: a press shows more than is in sight. */
-    data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>, val steps: Int = 0, val opens: Boolean = true) : ChatRow {
+    /** A finished turn, folded with the pictures of its work or open, and how many steps it holds, of which so many [failed] at last. [opens]: a press shows more than
+     * is in sight. */
+    data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>, val steps: Int = 0, val opens: Boolean = true, val failed: Int = 0) : ChatRow {
         override val key get() = "f" + turn.id
     }
     /** Over what a turn that runs has done: for how long it has worked, where its line stands once it is over; or that it [asks] the person something. */
@@ -608,8 +616,8 @@ internal sealed interface ChatRow {
     /** Under the line of a turn that was opened and is not all here: that the rest of its [steps] is on its way, or did not come. */
     data class Rest(val turn: ChatItem, val steps: Int, val failed: Boolean) : ChatRow { override val key get() = "x" + turn.id }
     /** Under a finished turn's last words: the files it changed, what ran in it, and the buttons that copy those [words] and go on from them. [newest]: the
-     * last of these. */
-    data class Foot(val turn: ChatItem, val words: ChatItem?, val newest: Boolean = false) : ChatRow { override val key get() = "c" + turn.id }
+     * last of these. [file]: the way to the one it changed, where it was one. */
+    data class Foot(val turn: ChatItem, val words: ChatItem?, val newest: Boolean = false, val file: String? = null) : ChatRow { override val key get() = "c" + turn.id }
     data class Answered(val item: ChatItem) : ChatRow { override val key get() = "a" + item.id }
     data class Note(val item: ChatItem) : ChatRow { override val key get() = "n" + item.id }
     /** A turn that ended with a failure of its own. */
@@ -627,6 +635,7 @@ internal sealed interface ChatRow {
         is Thought -> item.at
         is Step -> item.at
         is Run -> items.first().at
+        is Crew -> items.first().at
         is Fold -> turn.at
         is Working -> turn.at
         is Listed -> item.at
@@ -651,6 +660,16 @@ internal object Shows {
 
 /** A step opened from the strip of what goes on by itself: it shows also where only messages do. */
 internal fun stripKey(id: String) = "strip:$id"
+
+/** What stands for the line of sub-agents that begins with [id], among what is open. */
+internal fun crewKey(id: String) = "crew:$id"
+
+/** What has to be open so that one of the steps [of] these has a row of its own, where this is the line that folds it away. */
+internal fun ChatRow.folds(of: Set<String>): String? = when {
+    this is ChatRow.Run && !open && items.any { it.id in of } -> "run$id"
+    this is ChatRow.Crew && !open && items.any { it.id in of } -> crewKey(id)
+    else -> null
+}
 
 /** What went well: a finished thought, or a step done with no exit or exit 0 (feed.rs `worked`). */
 private fun wentWell(item: ChatItem) = when (item.kind) {
@@ -758,7 +777,8 @@ internal fun wentWrong(item: ChatItem) = item.kind == "step" && (item.state in s
 
 /** The rows of [all] in their order. A finished turn folds to how it ended and
  * its last words, unless [opened], and keeps what was said into it with its
- * answer; a running one folds the steps in a row beyond the last three. Open
+ * answer; a running one folds the steps in a row that ended, beyond the last
+ * three of them, and never one still at work. Open
  * cards, waiting messages and the list of a turn that runs are not rows: they
  * stand over the composer. [shows] is how much of the work shows. [floor]: where the part held
  * without a gap begins, while something lies before it. [left]: the turns that
@@ -781,7 +801,7 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
     val turns = items.filter { it.kind == "turn" }.associateBy { it.id }
     val inside = inside(items)
     val members = items.filter { it.id in inside || (it.turn != null && it.kind != "user") }.groupBy { inside[it.id] ?: it.turn!! }
-    val agents = items.filter { it.within != null }.groupBy { it.within!! }
+    val lays = Lays(items.filter { it.within != null }.groupBy { it.within!! }, opened, shows, all.mapNotNullTo(HashSet()) { it.within.takeIf { _ -> it.kind == "ask" && it.state == "open" } })
     val rows = ArrayList<ChatRow>()
     val lastTurn = turns.values.lastOrNull()?.id
     fun held(item: ChatItem) = floor == null || item.at >= floor
@@ -794,15 +814,15 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
     // No run of steps goes over that place.
     fun work(own: List<ChatItem>, running: Boolean) {
         val from = own.indexOfFirst(::held).let { if (it < 0) own.size else it }
-        addAll(rows, own.subList(0, from), agents, opened, running, shows)
+        lays.all(rows, own.subList(0, from), running)
         if (from < own.size) between()
-        addAll(rows, own.subList(from, own.size), agents, opened, running, shows)
+        lays.all(rows, own.subList(from, own.size), running)
     }
     for (item in items) {
         if (item.within != null) continue
         if (held(item)) between()
         when (item.kind) {
-            "user" -> if (item.id !in inside) row(item, 0, agents, opened)?.let(rows::add)
+            "user" -> if (item.id !in inside) lays.row(item, 0)?.let(rows::add)
             "turn" -> {
                 val own = members[item.id].orEmpty().filter { it.within == null }
                 val finished = item.json.has("end") || (item.json.has("ms") && !(working && item.id == lastTurn))
@@ -819,25 +839,27 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     val line = rows.size
                     if (!plain || open || rest != null) rows.add(ChatRow.Fold(item, open,
                         if (open || messages) emptyList() else members[item.id].orEmpty().filter { it.kind == "step" }.flatMap(ChatPicture::of),
-                        out ?: if (whole) own.count { it.kind == "step" } else 0))
+                        out ?: if (whole) own.count { it.kind == "step" } else 0, failed = if (whole && out == null) failedAtLast(own) else 0))
                     // Of one that stands open what is missing has a place of its own.
                     if (rest == ChatTurns.Rest.Failed || rest != null && !open) rows.add(ChatRow.Rest(item, out ?: 0, rest == ChatTurns.Rest.Failed))
                     val last = own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }
-                    val tells = item.changed.files > 0 || ChatRan.told(item)
+                    val changed = item.changed.files
+                    val tells = changed > 0 || ChatRan.told(item)
+                    val foot = ChatRow.Foot(item, last, file = if (changed == 1) item.onlyFile ?: onlyFile(own) else null)
                     if (open) {
                         val from = rows.size
                         work(own, running = false)
                         val words = if (last == null) null else (from until rows.size).firstOrNull { (rows[it] as? ChatRow.Words)?.item === last }
-                        if (words != null) rows.add(words + 1, ChatRow.Foot(item, last)) else if (tells) rows.add(ChatRow.Foot(item, null))
+                        if (words != null) rows.add(words + 1, foot) else if (tells) rows.add(foot.copy(words = null))
                     } else {
                         if (own.any(::held)) between()
                         // Right under the last words, or under the turn's line where it said none: what it left running in the background, in sight until
                         // it ends (where only messages show, once opened from the strip), and the turn's foot.
                         fun under() {
                             val left = own.filter { it.kind == "step" && it.state == "doing" && (!messages || opened[stripKey(it.id)] == true) }
-                            for (step in left) add(rows, step, 0, agents, opened)
+                            lays.each(rows, left)
                             // Alone under a step the buttons would be that step's.
-                            if (tells || last != null && left.isEmpty()) rows.add(ChatRow.Foot(item, last))
+                            if (tells || last != null && left.isEmpty()) rows.add(foot)
                         }
                         if (last == null) under()
                         // Folded: what the person said and decided, what it was answered, its last words and the notes that ask for a hand stay, each
@@ -858,7 +880,7 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                             }
                             // What it said before the work left out here and what it said after are not one text.
                             if (stays && member.kind == "text") rows.add(ChatRow.Words(member, apart = leftOut && rows.lastOrNull() is ChatRow.Words))
-                            else if (stays) add(rows, member, 0, agents, opened)
+                            else if (stays) lays.add(rows, member, 0)
                             leftOut = !stays || out != null
                             if (member === last) {
                                 under()
@@ -868,7 +890,7 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                         // Where all it has is in sight already, there is nothing to open.
                         if (!plain && out == null) {
                             val seen = rows.drop(line).mapTo(HashSet()) { it.key }
-                            val all = ArrayList<ChatRow>().also { addAll(it, own, agents, opened, running = false, shows) }
+                            val all = ArrayList<ChatRow>().also { lays.all(it, own, running = false) }
                             if (all.none { it.key !in seen && !(it is ChatRow.Words && it.item.text.isBlank()) }) rows[line] = (rows[line] as ChatRow.Fold).copy(opens = false)
                         }
                     }
@@ -884,7 +906,7 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                 }
             }
             "plan" -> Unit
-            else -> if (item.turn == null || turns[item.turn] == null) row(item, 0, agents, opened)?.let(rows::add)
+            else -> if (item.turn == null || turns[item.turn] == null) lays.row(item, 0)?.let(rows::add)
         }
     }
     val newest = rows.indexOfLast { it is ChatRow.Foot }
@@ -962,85 +984,120 @@ private fun inside(items: List<ChatItem>): Map<String, String> {
     return inside
 }
 
-private fun row(item: ChatItem, depth: Int, agents: Map<String, List<ChatItem>>, opened: Map<String, Boolean>): ChatRow? = when (item.kind) {
-    "user" -> if (item.state == "waiting") null else ChatRow.Said(item)
-    "text" -> ChatRow.Words(item, depth = depth)
-    "thought" -> ChatRow.Thought(item, depth)
-    "step" -> ChatRow.Step(item, depth)
-    "ask" -> if (item.state == "open") null else ChatRow.Answered(item)
-    "note" -> ChatRow.Note(item)
-    "plan" -> if (item.objects("steps").isEmpty()) null else ChatRow.Listed(item)
-    "turn" -> null
-    else -> if (item.title.isNotBlank()) ChatRow.Other(item) else null
-}
+/** Lays what is in a turn out in rows, as much of it as a chat [shows] and what is [opened]. [agents]: what lies in each sub-agent, by its step. [asking]: those that wait for
+ * the person. */
+private class Lays(private val agents: Map<String, List<ChatItem>>, private val opened: Map<String, Boolean>, private val shows: String, private val asking: Set<String>) {
+    fun row(item: ChatItem, depth: Int): ChatRow? = when (item.kind) {
+        "user" -> if (item.state == "waiting") null else ChatRow.Said(item)
+        "text" -> ChatRow.Words(item, depth = depth)
+        "thought" -> ChatRow.Thought(item, depth)
+        "step" -> ChatRow.Step(item, depth, agents[item.id]?.let { inside -> ChatRow.Step.Holds(inside.any { it.kind == "step" }, inside.any { it.kind == "text" }) })
+        "ask" -> if (item.state == "open") null else ChatRow.Answered(item)
+        "note" -> ChatRow.Note(item)
+        "plan" -> if (item.objects("steps").isEmpty()) null else ChatRow.Listed(item)
+        "turn" -> null
+        else -> if (item.title.isNotBlank()) ChatRow.Other(item) else null
+    }
 
-private fun addAll(
-    rows: ArrayList<ChatRow>,
-    own: List<ChatItem>,
-    agents: Map<String, List<ChatItem>>,
-    opened: Map<String, Boolean>,
-    running: Boolean,
-    shows: String = Shows.EVERYTHING,
-) {
-    when (shows) {
-        // Only what was said, and a step opened from the strip.
-        Shows.MESSAGES -> {
-            for (item in own) if (item.kind !in setOf("step", "thought", "plan") || item.kind == "step" && opened[stripKey(item.id)] == true)
-                add(rows, item, 0, agents, opened)
-            return
-        }
-        // What went well folds into one line for each run of it, which says what it did and opens with a press.
-        Shows.HIDE -> {
-            // A thought somebody opened stays as it ends.
-            fun worked(item: ChatItem) = wentWell(item) && !(item.kind == "thought" && opened[item.id] == true)
-            var k = 0
-            while (k < own.size) {
-                val item = own[k]
-                if (!worked(item)) {
-                    add(rows, item, 0, agents, opened)
-                    k++
-                    continue
-                }
-                var end = k
-                while (end < own.size && worked(own[end])) end++
-                // Thoughts that ended are of what went well: they go.
-                val run = own.subList(k, end).filter { it.kind != "thought" }
-                k = end
-                val first = run.firstOrNull() ?: continue
-                val open = opened["run" + first.id] == true
-                if (run.size > 1) rows.add(ChatRow.Run(first.id, run, open))
-                if (open || run.size == 1) for (step in run) add(rows, step, 0, agents, opened)
+    fun add(rows: ArrayList<ChatRow>, item: ChatItem, depth: Int) {
+        row(item, depth)?.let(rows::add)
+        if (item.kind != "step") return
+        val inside = agents[item.id].orEmpty()
+        // A sub-agent's own steps, under it while it is open; the last of them while it works, so that one sees that it does.
+        if (opened[item.id] == true) for (inner in inside) add(rows, inner, depth + 1)
+        else if (item.state == "doing") inside.lastOrNull { it.kind == "step" }?.let { add(rows, it, depth + 1) }
+    }
+
+    /** Each of [items] in rows of its own, and three sub-agents or more that were begun in a row in one, which opens to them: a wide search does not push away what was said.
+     * One that waits for the person stays in sight. */
+    fun each(rows: ArrayList<ChatRow>, items: List<ChatItem>) {
+        var i = 0
+        while (i < items.size) {
+            val end = crew(items, i)
+            if (end == i) add(rows, items[i++], 0) else {
+                crew(rows, items.subList(i, end))
+                i = end
             }
-            return
         }
     }
-    var i = 0
-    while (i < own.size) {
-        val item = own[i]
-        if (running && (item.kind == "step" || item.kind == "thought")) {
-            // A run of steps: beyond the last three, one line.
-            var j = i
-            while (j < own.size && (own[j].kind == "step" || own[j].kind == "thought")) j++
-            // While a turn runs, a finished thought of under five seconds is no line of its own, but for who opened it.
-            val run = own.subList(i, j).filterNot { quick(it) && opened[it.id] != true }
-            val shown = if (run.size > 3 && opened["run" + run.first().id] != true) {
-                rows.add(ChatRow.Run(run.first().id, run.dropLast(3)))
-                run.takeLast(3)
-            } else run
-            for (step in shown) add(rows, step, 0, agents, opened)
-            i = j
-            continue
-        }
-        add(rows, item, 0, agents, opened)
-        i++
-    }
-}
 
-private fun add(rows: ArrayList<ChatRow>, item: ChatItem, depth: Int, agents: Map<String, List<ChatItem>>, opened: Map<String, Boolean>) {
-    row(item, depth, agents, opened)?.let(rows::add)
-    if (item.kind != "step") return
-    val inside = agents[item.id].orEmpty()
-    // A sub-agent's own steps, under it while it is open; the last of them while it works, so that one sees that it does.
-    if (opened[item.id] == true) for (inner in inside) add(rows, inner, depth + 1, agents, opened)
-    else if (item.state == "doing") inside.lastOrNull { it.kind == "step" }?.let { add(rows, it, depth + 1, agents, opened) }
+    /** Where those end that were begun in a row from [at] on; there itself where they are no three. */
+    private fun crew(items: List<ChatItem>, at: Int): Int {
+        var end = at
+        while (end < items.size && items[end].helper) end++
+        return if (end - at < CrewSum.LEAST) at else end
+    }
+
+    private fun crew(rows: ArrayList<ChatRow>, steps: List<ChatItem>) {
+        val id = steps.first().id
+        val open = opened[crewKey(id)] == true
+        rows.add(ChatRow.Crew(id, steps.toList(), open))
+        for (step in steps) if (open || step.id in asking) add(rows, step, 1)
+    }
+
+    /** What is in a turn that is open, or that goes on. */
+    fun all(rows: ArrayList<ChatRow>, own: List<ChatItem>, running: Boolean) = when (shows) {
+        // Only what was said, and a step opened from the strip.
+        Shows.MESSAGES -> for (item in own) if (item.kind !in setOf("step", "thought", "plan") || item.kind == "step" && opened[stripKey(item.id)] == true) add(rows, item, 0)
+        Shows.HIDE -> hiding(rows, own)
+        else -> if (running) running(rows, own) else each(rows, own)
+    }
+
+    /** What went well folds into one line for each run of it, which says what it did and opens with a press. */
+    private fun hiding(rows: ArrayList<ChatRow>, own: List<ChatItem>) {
+        // Thoughts that ended are of what went well: they go. One that somebody opened stays as it ends.
+        val items = own.filterNot { it.kind == "thought" && !it.open && opened[it.id] != true }
+        fun worked(item: ChatItem) = item.kind == "step" && wentWell(item)
+        var i = 0
+        while (i < items.size) {
+            var end = i
+            // Sub-agents that were begun together stay so until all of them have ended well.
+            while (end < items.size && worked(items[end])) {
+                val crew = crew(items, end)
+                if (crew == end) end++ else if (items.subList(end, crew).all(::worked)) end = crew else break
+            }
+            if (end == i) {
+                end = maxOf(crew(items, i), i + 1)
+                each(rows, items.subList(i, end))
+            } else {
+                val run = items.subList(i, end).toList()
+                val open = opened["run" + run.first().id] == true
+                // One line that says the same is enough.
+                val folds = run.size > 1 && crew(run, 0) != run.size
+                if (folds) rows.add(ChatRow.Run(run.first().id, run, open))
+                if (open || !folds) each(rows, run)
+            }
+            i = end
+        }
+    }
+
+    /** Of the steps in a row those that ended fold into one line, beyond the last three of them; one still at work never does. */
+    private fun running(rows: ArrayList<ChatRow>, own: List<ChatItem>) {
+        fun work(item: ChatItem) = item.kind == "step" || item.kind == "thought"
+        var i = 0
+        while (i < own.size) {
+            var end = i
+            while (end < own.size && work(own[end])) end++
+            if (end == i) {
+                add(rows, own[i++], 0)
+                continue
+            }
+            // While a turn runs, a finished thought of under five seconds is no line of its own, but for who opened it.
+            val run = own.subList(i, end).filterNot { quick(it) && opened[it.id] != true }
+            i = end
+            // Those that were begun together are one of them.
+            val ended = ArrayList<List<ChatItem>>()
+            var at = 0
+            while (at < run.size) {
+                val next = maxOf(crew(run, at), at + 1)
+                run.subList(at, next).takeIf { of -> of.none { it.open || it.state == "doing" } }?.let(ended::add)
+                at = next
+            }
+            val away = if (ended.size > 4) ended.dropLast(3).flatten() else emptyList()
+            val open = away.isNotEmpty() && opened["run" + run.first().id] == true
+            if (away.isNotEmpty()) rows.add(ChatRow.Run(run.first().id, away, open))
+            val gone = if (open) emptySet() else away.mapTo(HashSet()) { it.id }
+            each(rows, if (gone.isEmpty()) run else run.filterNot { it.id in gone })
+        }
+    }
 }

@@ -46,8 +46,8 @@ class Preferences(context: Context) {
     internal var unreadRelease by mutableStateOf(file.getInt("readRelease", 0) < BuildConfig.VERSION_CODE)
         private set
     /** How much of an agent's work a chat shows (0.29, as the window's "Chats show"): everything, hide (what worked folds
-     * into one line) or messages (only what was said). One choice for every chat on this phone. */
-    var chatSteps by mutableStateOf(file.getString("chatSteps", "everything").takeIf { it in CHAT_STEPS } ?: "everything")
+     * into one line) or messages (only what was said). One choice for every chat on this phone, which begins with what is short: a phone is not high. */
+    var chatSteps by mutableStateOf(file.getString("chatSteps", null).takeIf { it in CHAT_STEPS } ?: "hide")
         private set
     /** Whether the list of what an agent does stands open over the field: in every chat, until somebody folds it in one. */
     internal var todosOpen by mutableStateOf(file.getBoolean("todosOpen", false))
