@@ -37,6 +37,7 @@ mod place;
 mod plan_lines;
 mod plan_notes;
 mod planning;
+mod preview;
 mod question;
 mod ran;
 mod reading;
@@ -911,7 +912,11 @@ impl Talks {
                 } else if in_field && (!talk.writes_apart() || talk.field().overflows(field, scale)) {
                     talk.field().scroll(s.dy, s.precise, field, scale);
                 } else if talk.card_rect.is_some_and(|r| r.contains(s.x, s.y)) {
-                    talk.scroll_card(s.dy * step);
+                    let sideways = dx.abs() > s.dy.abs() || s.modifiers & modifiers::SHIFT != 0;
+                    let (dx, dy) = if sideways { (dx * step, 0.) } else { (0., s.dy * step) };
+                    if !talk.scroll_preview(s.x, s.y, dx, dy) {
+                        talk.scroll_card(dy);
+                    }
                 } else if dx.abs() > s.dy.abs() || s.modifiers & modifiers::SHIFT != 0 {
                     if !talk.pan(&frame, s.x, s.y, dx * step) {
                         return Some(None);

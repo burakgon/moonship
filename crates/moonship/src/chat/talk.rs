@@ -1048,6 +1048,10 @@ impl Talk {
         }
         first.extend(members);
         let mut item = J::Obj(first);
+        // What shows the choices of a question is of use while it is open.
+        if item.str("kind") == Some("ask") && item.str("state") != Some("open") {
+            unshown(&mut item);
+        }
         // An output is kept as its last megabyte, as one that grows is: what
         // `item` gives, and no more on the disk.
         if let Some(out) = item.str("out").filter(|out| out.len() > OUT_KEPT).map(str::to_owned) {
@@ -2987,6 +2991,17 @@ fn told_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
+/// The questions of a card without the previews of their choices.
+fn unshown(ask: &mut J) {
+    let J::Obj(members) = ask else { return };
+    let Some((_, J::Arr(questions))) = members.iter_mut().find(|(name, _)| name == "questions") else { return };
+    for question in questions {
+        let J::Obj(members) = question else { continue };
+        let Some((_, J::Arr(choices))) = members.iter_mut().find(|(name, _)| name == "choices") else { continue };
+        choices.iter_mut().for_each(|choice| drop(choice.remove("preview")));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3510,6 +3525,18 @@ mod tests {
         assert!(d.sent.is_empty(), "{answer}");
         let item = t.recent(5).into_iter().find(|i| i.str("kind") == Some("user")).unwrap();
         assert_eq!((item.str("state"), item.str("why")), (Some("failed"), Some("Could not keep it on disk.")));
+    }
+
+    /// What shows the choices of a question goes once that is answered.
+    #[test]
+    fn a_question_that_is_over_keeps_no_previews() {
+        let mut t = talk("previews");
+        let mut d = Taker::default();
+        t.put(request(r#"{"id":"i40","kind":"ask","of":"choose","title":"Which?","questions":[{"id":"q1","title":"Which?","choices":[{"id":"a","name":"A","preview":"+--+"},{"id":"b","name":"B"}]}],"state":"open"}"#));
+        assert!(t.item("i40").unwrap().text().contains(r#""preview":"+--+""#));
+        t.request(&person(), &request(r#"{"key":"a","do":"answer","ask":"i40","answers":{"q1":["a"]}}"#), &mut d);
+        let told = t.item("i40").unwrap().text();
+        assert!(told.contains(r#""state":"answered""#) && !told.contains("preview"), "{told}");
     }
 
     #[test]

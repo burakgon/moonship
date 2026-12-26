@@ -130,6 +130,8 @@ pub struct Asking {
     pub reached: usize,
     /// Folded to a line, out of the way.
     pub folded: bool,
+    /// Of what shows a choice, how far it was moved in its box.
+    pub moved: super::preview::Moved,
 }
 
 /// The most rows of a command an approval shows at once, the least it
@@ -606,7 +608,7 @@ impl Talk {
                     self.allow(id);
                 }
             }
-            Pick::Option(n) => self.option(*n),
+            Pick::Option(n) => self.option(*n, false),
             Pick::Skip => self.skip_question(),
             Pick::Answer => self.answer_question(),
             Pick::Back => self.turn_question(false),
@@ -961,6 +963,10 @@ impl Talk {
             let cut = self.card_cap.get().map_or(0., |cap| self.card_full - cap);
             let _ = writeln!(out, "talk-card card {} {} {} {} cut {} scrolled {}", r.x, r.y, r.width, r.height, cut.round(), self.card_scroll.round());
         }
+        if let Some(moved) = self.asking.as_ref().map(|a| a.moved).filter(|moved| moved.place.width > 0) {
+            let (r, at, most) = (moved.place, moved.at, moved.most);
+            let _ = writeln!(out, "talk-preview {} {} {} {} {} at {} {} of {} {}", moved.of.1 + 1, r.x, r.y, r.width, r.height, at.0.round(), at.1.round(), most.0.round(), most.1.round());
+        }
         for (n, (r, folder, _)) in self.card_folders.iter().enumerate() {
             let _ = writeln!(out, "talk-folder {n} {} {} {} {} {folder}", r.x, r.y, r.width, r.height);
         }
@@ -1019,7 +1025,7 @@ fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, _s
     }
     let at = asking.map_or(0, |a| a.question);
     let question = ask.j.arr("questions").get(at).cloned().unwrap_or_default();
-    Laid::of(&question, one_of(ask, at).as_deref(), width).height(said_lines(asking, width).len())
+    Laid::of(&question, one_of(ask, at).as_deref(), asking.map_or(0, |a| a.at), width).height(said_lines(asking, width).len())
 }
 
 /// An approval's answers, each its id, its name, and whether it is the main
@@ -1325,7 +1331,7 @@ pub(super) mod tests {
             for (more, sends) in [("", true), (r#","number":1,"count":2"#, true), (r#","number":2,"count":2"#, false)] {
                 let mut talk = chat();
                 hears(&mut talk, &tells("a", &(question(1) + more), "open"));
-                talk.option(1);
+                talk.option(1, false);
                 assert_eq!(talk.on_its_way(), sends, "{more}");
                 assert_eq!(talk.asking.as_ref().unwrap().chosen, [["blue"]], "{more}");
                 talk.answer_question();
@@ -1349,7 +1355,7 @@ pub(super) mod tests {
             assert!(talk.field().insert(words));
             talk.answer_question();
             if talk.asking.as_ref().unwrap().question == 1 {
-                talk.option(1);
+                talk.option(1, false);
                 talk.answer_question();
             }
             let (key, request) = talk.asked.last().unwrap();

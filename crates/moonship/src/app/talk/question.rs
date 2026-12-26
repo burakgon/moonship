@@ -10,8 +10,9 @@ use super::asking::{Asking, Pick, button, button_width, choices_of, fade_edges, 
 use super::feed::line_text;
 use super::markdown::{self, Span};
 use super::model::Item;
+use super::preview::{Moved, Preview};
 use super::text::Ink;
-use super::{sending, text};
+use super::{preview, sending, text};
 use super::view::{TERMINAL, Talk};
 use crate::app::{
     card::{Paint, tint},
@@ -126,6 +127,21 @@ struct Choice {
     mark: Option<(f64, f64)>,
     /// How high its name is, with the mark.
     named: f64,
+    /// What shows it, under the row the keys are at.
+    preview: Option<Preview>,
+}
+
+impl Choice {
+    /// How high its words are.
+    fn words(&self) -> f64 {
+        self.named + if self.beside.is_some() { 0. } else { self.about.height }
+    }
+}
+
+/// Whether what shows its choices goes with a question: a press then only
+/// chooses, so that each can be looked at, and the button goes on.
+fn shows(q: &J) -> bool {
+    q.arr("choices").iter().any(|choice| Preview::of(choice).is_some())
 }
 
 /// The room between a choice's name and what it says beside it, in points;
@@ -232,13 +248,14 @@ fn beside_title(aside: Option<&str>) -> f64 {
 
 impl Laid {
     /// `aside` says which of several it is.
-    pub fn of(q: &J, aside: Option<&str>, width: f64) -> Laid {
+    pub fn of(q: &J, aside: Option<&str>, at: usize, width: f64) -> Laid {
         let title = title_of(q.str("title").unwrap_or_default(), width - 32. - 26. - beside_title(aside));
         let room = width - BESIDE;
         let choices = q
             .arr("choices")
             .iter()
-            .map(|c| {
+            .enumerate()
+            .map(|(n, c)| {
                 let (named, about) = (c.str("name").unwrap_or_default(), c.str("about").unwrap_or_default());
                 let (named, marked) = recommended(named);
                 let name = words_laid(named, text::Look { style: Style::Cell, line: LINE, ink: Ink::Label }, room);
@@ -258,7 +275,8 @@ impl Laid {
                 let one = words_laid(about, text::Look { style: Style::Cell, line: LINE, ink: Ink::Secondary }, f64::MAX);
                 let beside = (high == LINE && one.lines.len() == 1 && after + one.widest <= room).then_some(after);
                 let about = if beside.is_some() { one } else { words_laid(about, text::Look { style: Style::Entry, line: 17., ink: Ink::Secondary }, room) };
-                Choice { name, about, beside, mark, named: high }
+                let preview = (n == at).then(|| Preview::of(c)).flatten();
+                Choice { name, about, beside, mark, named: high, preview }
             })
             .collect();
         Laid { title, choices }
@@ -271,7 +289,7 @@ impl Laid {
 
     /// How high choice `n`'s row is.
     fn row(&self, n: usize) -> f64 {
-        self.choices.get(n).map_or(0., |choice| 18. + choice.named + if choice.beside.is_some() { 0. } else { choice.about.height })
+        self.choices.get(n).map_or(0., |choice| 18. + choice.words() + choice.preview.as_ref().map_or(0., Preview::height))
     }
 
     /// The whole card, with `said` lines that say why an answer did not go.
@@ -338,6 +356,7 @@ impl Talk {
             a.leave(true);
         }
         (a.folded, a.reveal, a.due, a.came) = (folded, true, None, Some(Instant::now()));
+        a.moved.place = Rect::default();
         // What stood where the pointer is stands there no more.
         self.card_hits.clear();
     }
@@ -568,8 +587,9 @@ impl Talk {
     /// Row `n` of the question pressed: where one choice is enough and it
     /// stands alone, it is the answer. Of several the choice is seen before
     /// the next comes; and on the last it waits for the button, which sends
-    /// them all.
-    pub(super) fn option(&mut self, n: usize) {
+    /// them all. So it does where something shows each choice, unless this
+    /// one was `seen`, as the row that Return takes is.
+    pub(super) fn option(&mut self, n: usize, seen: bool) {
         let Some(q) = self.question() else { return };
         if n >= q.arr("choices").len() {
             return self.write_own();
@@ -581,7 +601,7 @@ impl Talk {
         let Some(ask) = self.open_ask() else { return };
         let (count, ends) = (ask.j.arr("questions").len(), ends_several(ask, self.asking.as_ref().map_or(0, |a| a.question)));
         match &mut self.asking {
-            _ if ends => {}
+            _ if ends || !seen && shows(&q) => {}
             Some(a) if a.question + 1 < count => {
                 a.due = Some(Instant::now() + SEEN);
                 self.waker.wake_after(SEEN + Duration::from_millis(5));
@@ -727,7 +747,7 @@ impl Talk {
                     // The row the keys are at, unless it is chosen already.
                     let (at, row) = (a.at, q.arr("choices").get(a.at).and_then(|c| c.str("id")));
                     let anew = row.is_some_and(|id| a.chosen.get(a.question).is_none_or(|chosen| chosen.iter().all(|c| c != id)));
-                    if anew && !a.writing && !many { self.option(at) } else { self.answer_question() }
+                    if anew && !a.writing && !many { self.option(at, true) } else { self.answer_question() }
                 }
             }
             // Over the first line of one's own words are the choices.
@@ -740,6 +760,13 @@ impl Talk {
             UP | DOWN if choices == 0 => {
                 if !back {
                     self.scroll_card(if key.code == UP { 40. } else { -40. });
+                }
+            }
+            // With Shift what shows the choice moves in its box.
+            UP | DOWN | LEFT | RIGHT if shift && !command && held & modifiers::OPTION == 0 && !stands && a.moved.most != (0., 0.) => {
+                if !back {
+                    let by = |less: u16, more: u16| if key.code == less { preview::STEP } else if key.code == more { -preview::STEP } else { 0. };
+                    a.moved.by(by(LEFT, RIGHT), by(UP, DOWN));
                 }
             }
             UP | DOWN if rows > 0 => {
@@ -768,7 +795,7 @@ impl Talk {
                 let plain = !command && held & modifiers::OPTION == 0;
                 if let Some(n) = digit.filter(|n| plain && (1..=rows).contains(n)) {
                     if !key.repeat {
-                        self.option(n - 1);
+                        self.option(n - 1, false);
                     }
                 } else if !command && !key.text.is_empty() && !key.text.chars().any(char::is_control) {
                     self.over_question();
@@ -815,7 +842,8 @@ impl Talk {
         let Some(asking) = &self.asking else { return };
         let inner = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: card.height - px(29.) };
         let aside = one_of(ask, asking.question);
-        let laid = Laid::of(q, aside.as_deref(), width);
+        let laid = Laid::of(q, aside.as_deref(), asking.at, width);
+        let mut moved = asking.moved.to((asking.question, asking.at));
         // The arrow that folds it, and which of several it is before that.
         let right = inner.x + inner.width;
         let arrow = Rect { x: right - px(ARROW), width: px(ARROW), height: px(20.), ..inner };
@@ -908,6 +936,10 @@ impl Talk {
             }
             let (x, y) = choice.beside.map_or((0., choice.named), |after| (after, 0.));
             text::paint(&choice.about, p, t, words.x + px(x), words.y + px(y), card, (None, None), &[]);
+            if let Some(preview) = &choice.preview {
+                let room = r.x + r.width - px(10.) - words.x;
+                preview.paint(p, t, words.x, words.y + px(choice.words()), room, cut.is_some().then_some(inside), &mut moved);
+            }
             if seen.height > 0 {
                 hits.push((pick, seen));
             }
@@ -957,7 +989,14 @@ impl Talk {
         self.card_scroll = scroll;
         if let Some(a) = &mut self.asking {
             a.reveal = false;
+            a.moved = if laid.choices.iter().any(|choice| choice.preview.is_some()) { moved } else { Moved::default() };
         }
+    }
+
+    /// Moves what shows a choice in its box, with the pointer over it;
+    /// whether it could.
+    pub(super) fn scroll_preview(&mut self, x: f64, y: f64, dx: f64, dy: f64) -> bool {
+        self.asking.as_mut().is_some_and(|a| a.moved.place.contains(x, y) && a.moved.by(dx, dy))
     }
 }
 
@@ -973,7 +1012,7 @@ mod tests {
     fn the_marks_in_a_question_are_read() {
         let words = |laid: &text::Laid| laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n");
         let q = J::parse(r#"{"title":"Keep `draw.rs` **whole**?\n\n- as it is\n- in two","choices":[{"id":"a","name":"1. Split `it` (recommended)","about":"See [the notes](https://example.com/n)."},{"id":"b","name":"(Recommended)"}]}"#).unwrap();
-        let laid = Laid::of(&q, None, 700.);
+        let laid = Laid::of(&q, None, 0, 700.);
         assert_eq!(words(&laid.title[0].1), "Keep draw.rs whole?");
         assert!(laid.title[0].1.lines[0].runs.iter().any(|run| run.code && run.text == "draw.rs"));
         assert!(laid.title.len() == 2 && words(&laid.title[1].1).contains("in two") && laid.high() > 40.);

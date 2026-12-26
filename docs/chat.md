@@ -723,7 +723,7 @@ has no `turn`; a message sent into a running turn has it.
             ("Run Again") runs that one alone, and `start` leaves it as it is, "Start Anyway" for the last and "Go On"
             while others wait, which then run.
     ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
-             "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
+             "questions":[{"id","title","header"?,"many"?,"own"?,"choices":[{"id","name","about"?,"preview"?}]}], for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
              "number"?,"count"?,"skip"?:"stop","action"?:{"id","name"},
              "answer"?:{"by":"Ada's iPhone","choice"|"answers","words"?}, "state":"open|answered|gone"}
@@ -731,7 +731,14 @@ has no `turn`; a message sent into a running turn has it.
             is its beginning with `"cut":true`, and {"do":"item"} gives it whole. `partial` is said where the agent itself
             gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
-            for the row of the list only. `plan` (0.38) is the id of the `text` that is the plan it asks to start on, not
+            for the row of the list only. A question's `title`, and the `name` and `about` of its choices, are Markdown; a
+            name's are the marks within a line alone, and "(Recommended)" at its end is the agent's word for the choice it
+            would take, for a client to show apart. `header` (0.48) is a word or two that name the question. `preview`
+            (0.48) is what a choice would look like, a drawing or some code, to be shown in letters of one width with its
+            blanks and line breaks as they are: at most 8 KB, whole lines, with a line "…" after them where there was more.
+            Where a question has any, a press only chooses, so that each can be looked at. They are gone once the card is
+            answered or withdrawn. Claude Code gives them in a chat's own program; in its Terminal it takes none.
+            `plan` (0.38) is the id of the `text` that is the plan it asks to start on, not
             there where that cannot be shown: `what` is then the file it is in, where the agent names one. While the ask
             is open a client takes notes on the lines of that text, counted from 1. They wait with the client and go
             as the answer's `words`, with a yes as with a no, before what else goes there.

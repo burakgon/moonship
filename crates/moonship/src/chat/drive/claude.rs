@@ -491,6 +491,9 @@ impl Claude {
             .current_dir(&self.folder)
             .env("PWD", &self.folder)
             .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
+            // A chat shows what a choice would look like: with this Claude is
+            // told that it may give that, and how.
+            .env("CLAUDE_CODE_QUESTION_PREVIEW_FORMAT", "markdown")
             .env("CLAUDE_CODE_ENTRYPOINT", "moonship")
             .env_remove("CLAUDECODE")
             .env_remove("CLAUDE_CODE_SSE_PORT");
@@ -2522,6 +2525,23 @@ pub(super) fn choice_id(at: usize) -> String {
     format!("choice-{}", at + 1)
 }
 
+/// The most of what shows a choice that goes with it, in bytes.
+const PREVIEW_MOST: usize = 8 << 10;
+
+/// What shows a choice: whole lines of it as far as there is room, and a line
+/// that says so where there are more. None where there is nothing to see.
+fn preview(text: &str) -> Option<String> {
+    let text = text.trim_end();
+    if text.trim().is_empty() {
+        return None;
+    }
+    if text.len() <= PREVIEW_MOST {
+        return Some(text.to_owned());
+    }
+    let kept = &text[..text.floor_char_boundary(PREVIEW_MOST)];
+    Some(format!("{}\n…", kept.rsplit_once('\n').map_or(kept, |(lines, _)| lines)))
+}
+
 /// The card of the questions Claude asks at once.
 fn choose_card(card: J, input: &J) -> J {
     let questions: Vec<J> = input
@@ -2538,10 +2558,16 @@ fn choose_card(card: J, input: &J) -> J {
                     if let Some(about) = o.str("description") {
                         c.set("about", about);
                     }
+                    if let Some(preview) = o.str("preview").and_then(preview) {
+                        c.set("preview", preview);
+                    }
                     c
                 })
                 .collect();
             let mut question = J::obj().with("id", format!("q{}", n + 1)).with("title", q.str("question").unwrap_or_default()).with("own", true).with("choices", J::Arr(choices));
+            if let Some(header) = q.str("header").map(str::trim).filter(|header| !header.is_empty()) {
+                question.set("header", header);
+            }
             if q.flag("multiSelect") {
                 question.set("many", true);
             }
@@ -2964,6 +2990,20 @@ mod review_tests {
         claude.frame(line);
         let events = claude.events();
         events.into_iter().find_map(|e| match e { Event::Set(item) if item.str("kind") == Some("ask") => Some(item), _ => None }).expect("a card")
+    }
+
+    /// What shows a choice goes with it: of a long one whole lines, as far as
+    /// there is room.
+    #[test]
+    fn a_question_has_what_shows_its_choices() {
+        let long = format!("{}\\n", "x".repeat(79)).repeat(200);
+        let asked = r#"{"questions":[{"question":"Which layout?","header":" Layout ","options":[{"label":"Sidebar","preview":"+--+\n|  |\n+--+\n"},{"label":"Tabs","preview":"LONG"},{"label":"One page","preview":" "}]}]}"#.replace("LONG", &long);
+        let card = card(&format!(r#"{{"type":"control_request","request_id":"r1","request":{{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{asked}}}}}"#));
+        let question = &card.arr("questions")[0];
+        assert_eq!(question.str("header"), Some("Layout"));
+        let shown: Vec<Option<&str>> = question.arr("choices").iter().map(|choice| choice.str("preview")).collect();
+        assert_eq!((shown[0], shown[2]), (Some("+--+\n|  |\n+--+"), None));
+        assert!(shown[1].is_some_and(|p| p.len() > PREVIEW_MOST - 80 && p.len() < PREVIEW_MOST + 5 && p.ends_with("xxx\n…")));
     }
 
     /// What a sub-agent runs in another folder, or in a copy of the project,

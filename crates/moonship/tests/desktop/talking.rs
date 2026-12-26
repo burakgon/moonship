@@ -5193,6 +5193,41 @@ fn a_number_pressed_with_a_list_open_over_a_question_answers_nothing() {
     }
 }
 
+/// Where something shows each choice, it stands under the row the keys are
+/// at, and a press only goes there, so that all of them can be looked at:
+/// Return takes the one that is seen. What its box has no room for moves in
+/// it, with the wheel as with the keys.
+#[test]
+fn what_shows_a_choice_is_looked_at_before_it_is_taken() {
+    let host = Client::new();
+    let tall = "| a row of it, and all of it on one line, however long that is: it is not broken to fit into the box, and moves sideways |\\n".repeat(30);
+    let shown = |name: &str, preview: &str| format!(r#""name":"{name}","preview":"{preview}"}}"#);
+    let script = SHADES.replace(r#""name":"Red"}"#, &shown("Red", "+--+\\n|  |\\n+--+")).replace(r#""name":"Blue"}"#, &shown("Blue", &tall));
+    let id = play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-preview ");
+    let first = rect_of(&app.scene(), "talk-preview ");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    app.click("talk-card option-2");
+    see(&mut app, " question 1 at 1 chosen blue ");
+    until(|| rect_of(&app.scene(), "talk-preview ")[3] > 2 * first[3]);
+    assert!(app.scene().contains(" at 0 0 of "), "{}", app.scene());
+    press(&mut app, 0x7d, SHIFT, ["\u{f701}"; 3]);
+    see(&mut app, " at 0 45 of ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-preview ");
+    app.ask(&format!("wheel-sideways {} {} -30 pixels", x + w / 2, y + h / 2));
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-preview ") && l.contains(" 45 of ") && !l.contains(" at 0 ")));
+    // To the third, which nothing shows, and back.
+    press(&mut app, 0x7d, 0, ["\u{f701}"; 3]);
+    until(|| !app.scene().contains("\ntalk-preview "));
+    press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
+    see(&mut app, " at 0 0 of ");
+    assert_eq!(answer_of(&host, &id, "i3"), None);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains("blue")));
+}
+
 /// Esc folds a question to a line and opens it again, and so do its arrow
 /// and a press on the line. The agent hears nothing of that and is not
 /// stopped, and what is written meanwhile waits its turn.
