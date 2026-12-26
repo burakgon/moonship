@@ -206,6 +206,8 @@ Accept: %s
 
 # An agent is told it, or an agent’s own program says it and Moonship only reads it.
 Moonship does not answer %s
+Go on where you left off.
+Check first whether your last step was done, so that it is not done twice.
 Launching skill
 Stop hook feedback:
 A person said no to this.
@@ -360,6 +362,7 @@ the project folder changed.
 
 # A command line or a program is answered so: how a command is written, and what a program inside a Terminal may not do.
 That names no agent to update.
+Nothing is looked for.
 Name the profiles whose agents to update.
 An agent at work is waited for, unless --anyway.
 1 %s agent is at work on %s: add --anyway to update while it runs.
