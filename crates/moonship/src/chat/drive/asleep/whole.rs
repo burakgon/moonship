@@ -46,6 +46,20 @@ impl Whole {
                 }
             }
             Event::Gone(ids) => ids.iter().filter_map(|id| self.at.remove(id)).for_each(|at| self.items[at] = None),
+            Event::Waits(id, waits) => {
+                if let Some(item) = self.at.get(&id).and_then(|&at| self.items[at].as_mut()) {
+                    if waits { item.set("unread", true) } else { drop(item.remove("unread")) }
+                }
+            }
+            // After all that was told before it, and in no turn.
+            Event::Begins(id) => {
+                if let Some(mut item) = self.at.get(&id).and_then(|&at| self.items[at].take()) {
+                    item.remove("turn");
+                    item.remove("unread");
+                    self.at.insert(id, self.items.len());
+                    self.items.push(Some(item));
+                }
+            }
             Event::State(change) => merge(&mut self.state, &change),
             other => return Some(other),
         }

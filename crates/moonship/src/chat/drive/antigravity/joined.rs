@@ -313,7 +313,10 @@ impl Joined {
             _ => GONE.to_owned(),
         };
         match (what, answer) {
-            (For::Message(uuid), Ok(_)) => self.events.extend(self.out.taken(&uuid)),
+            (For::Message(uuid), Ok(_)) => {
+                self.events.extend(self.out.taken(&uuid));
+                self.events.extend(self.out.read_later(&uuid).filter(|_| self.turn.is_some()));
+            }
             (For::Message(uuid), Err(Failed::Lost)) => self.events.extend(self.out.unsure(&uuid)),
             (For::Message(uuid), Err(failed)) => self.events.extend(self.out.failed(&uuid, &why(&failed))),
             // Answered there already, or not as it is to be answered: it is

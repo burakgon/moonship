@@ -580,7 +580,8 @@ Ids are opaque and never reused in a chat. A queued message is a `user` item `wa
 `set` gives it its new `at`, after everything before it. The message that opens a turn comes before the `turn` item and
 has no `turn`; a message sent into a running turn has it.
 
-    user    {"text","files":[{"name","type","bytes","path","w"?,"h"?}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?}
+    user    {"text","files":[{"name","type","bytes","path","w"?,"h"?}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?,
+            "unread"?}
             A file with `w` and `h` is a picture that can be shown, so large in points for the eye (turned as it is
             meant to be): {"do":"picture"} gives it, the same way for one sent from the chat and for one typed into
             the Terminal, whose mark (`[Image #1]`) is not among the words then. One without them may still be a
@@ -589,6 +590,11 @@ has no `turn`; a message sent into a running turn has it.
             program had taken as it worked goes with its process: where that ended before it read a message, the chat
             of the conversation that goes on has it `failed` (0.38), "Claude Code ended before it read this." or, of
             Pi, "It was not sent."
+            `"unread":true` (0.48) on one `sending` or `sent`: the agent has it and has not read it yet, as it does once
+            the step that runs is over, or its turn. It goes as the message is read. One that is read in the turn it
+            was sent into stays there; one that waited until that was over begins the next: it gets a new `at` then, after
+            all of that turn, and no `turn`. Those that waited together begin one turn. A client says under it
+            "Waiting to be read", and, where its `turn` has the `end` "stopped", "Not read before you stopped it."
             `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
             Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
             ("Pull requests"), "A program outside Moonship" (0.30; the computer's name before) for words given with

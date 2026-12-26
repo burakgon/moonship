@@ -28,6 +28,7 @@ mod there;
 pub use there::STAYED;
 mod times;
 mod unplanned;
+mod unread;
 
 /// Why something else waits for a message whose files are being kept: a
 /// moment, as a rule.
@@ -595,7 +596,8 @@ impl Talk {
         for entry in &self.entries {
             let Some(item) = &entry.item else { continue };
             match (entry.kind.as_str(), item.str("state")) {
-                ("user", Some("sending")) => changes.push(item.clone().with("state", "unsure").with("why", MAY_HAVE)),
+                ("user", Some("sending")) => changes.push(unread::read_by_now(item.clone()).with("state", "unsure").with("why", MAY_HAVE)),
+                ("user", _) if item.flag("unread") => changes.push(unread::read_by_now(item.clone())),
                 ("ask", Some("open")) => changes.push(item.clone().with("state", "gone")),
                 ("turn", _) if item.get("end").is_none() => changes.push(item.clone().with("end", "unknown")),
                 _ => {}
@@ -1185,6 +1187,7 @@ impl Talk {
                 // have lost it.
                 // One being typed into a Terminal goes on by itself.
                 Some("user") if item.str("state") == Some("sending") && end != "done" && !self.told.flag("follows") => {
+                    item = unread::read_by_now(item);
                     item.set("state", "unsure");
                     item.set("why", "It may have arrived.");
                     true
@@ -1289,18 +1292,8 @@ impl Talk {
                 self.put(item.with("by", "message"));
             }
         }
-        for mut item in moved {
-            item.remove("turn");
-            // The note of who sent it, where the person did not, goes with
-            // it, over it.
-            if let Some(mut over) = self.item(&mark_of(item.str("id").unwrap_or_default())) {
-                let at = self.new_at();
-                over.set("at", at);
-                self.put(over);
-            }
-            let at = self.new_at();
-            item.set("at", at);
-            self.put(item);
+        for item in moved {
+            self.stands_last(item);
         }
         self.settle(if cut { "stopped" } else { "done" });
         let id = self.new_id();
@@ -1597,13 +1590,15 @@ impl Talk {
                     self.user_state(&id, "failed", Some("It was not sent."));
                 }
             }
+            Event::Waits(id, waits) => self.waits_there(&id, waits),
+            Event::Begins(id) => self.begins_next(&id),
             Event::Unread(id) => {
                 let first = self.queue().first().and_then(|q| self.entries.get(self.ids[q]).map(|e| e.at));
                 if let Some(mut item) = self.memory(&id).cloned() {
                     item.set("state", "waiting");
                     item.remove("turn");
                     item.set("at", first.map_or(self.next_at, |at| at - 1.0));
-                    self.put(item);
+                    self.put(unread::read_by_now(item));
                     // On its way as the agent fell asleep, it goes once
                     // that is awake.
                     if driver.asleep() {
@@ -1678,7 +1673,7 @@ impl Talk {
                     item.remove("why");
                 }
             }
-            self.put(item);
+            self.put(unread::read_by_now(item));
         }
     }
 
@@ -3800,6 +3795,33 @@ mod tests {
             t.apply(Event::Ended("stopped"), &mut d);
             assert_eq!((t.state().get("held"), d.sent.as_slice()), (None, &["first".to_owned(), "second".to_owned()][..]));
         }
+    }
+
+    /// One that the agent has and has not read says so, wherever it is on
+    /// its way. As it begins the next turn it stands after the turn before.
+    #[test]
+    fn a_message_the_agent_has_not_read_says_so_and_stands_where_it_is_read() {
+        let (mut t, mut d) = (talk("unread"), Taker { turns: true, ..Taker::default() });
+        t.told.set("can", J::Arr(vec!["steer".into()]));
+        let send = |t: &mut Talk, d: &mut Taker, text: &str| J::parse(&t.request(&person(), &request(&format!(r#"{{"key":"{text}","do":"send","text":"{text}"}}"#)), d)).unwrap().str("id").unwrap().to_owned();
+        let first = send(&mut t, &mut d, "first");
+        let turn = t.running.clone().unwrap();
+        let second = send(&mut t, &mut d, "second");
+        t.apply(Event::Waits(second.clone(), true), &mut d);
+        assert_eq!((t.item(&second).unwrap().flag("unread"), t.item(&second).unwrap().str("turn")), (true, Some(&*turn)));
+        // Read as it is told sent: a chat's own agent.
+        t.apply(Event::Sent(second.clone()), &mut d);
+        assert!(!t.item(&second).unwrap().flag("unread"));
+        // Sent first, and read later: one in a Terminal.
+        t.apply(Event::Waits(second.clone(), true), &mut d);
+        t.apply(Event::Set(request(&format!(r#"{{"id":"w1","kind":"text","turn":"{turn}","text":"First."}}"#))), &mut d);
+        let over = t.item(&turn).unwrap().with("end", "done");
+        t.apply(Event::Set(over), &mut d);
+        t.apply(Event::Begins(second.clone()), &mut d);
+        t.apply(Event::Set(request(r#"{"id":"t-2","kind":"turn","began":2}"#)), &mut d);
+        assert_eq!(t.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), [&first, &turn, "w1", &second, "t-2"]);
+        let read = t.item(&second).unwrap();
+        assert!(read.get("turn").is_none() && read.get("unread").is_none(), "{read:?}");
     }
 
     /// What a message changes for its agent is told above it, though it is

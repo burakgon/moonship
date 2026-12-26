@@ -586,6 +586,16 @@ impl Follow {
         }
     }
 
+    /// Pi has it: while Pi works it reads it later, and its file tells once
+    /// it has. A command of Pi's own is none that is read.
+    fn taken(&mut self, id: String) {
+        let waits = self.works() && self.expected.iter().any(|sent| sent.id == id && !sent.words.starts_with('/'));
+        self.told_of(id.clone(), Event::Sent);
+        if waits {
+            self.told_of(id, |id| Event::Waits(id, true));
+        }
+    }
+
     fn failed(&mut self, out: Out, why: &str) {
         // A line run with `!` did not go: a note says so, and why.
         if out.id.is_empty() {
@@ -699,7 +709,7 @@ impl Follow {
                 if draft.as_deref().is_some_and(|d| d.trim().is_empty()) {
                     // A command of Pi's begins no turn, nor does a line run.
                     let begins = !id.is_empty() && !self.out[0].words.starts_with('/') && self.extension.line.here() && !self.works();
-                    self.told_of(id, Event::Sent);
+                    self.taken(id);
                     if !begins {
                         return self.next_out(now);
                     }
@@ -837,7 +847,7 @@ impl Follow {
         let why = match result {
             Ok(_) => {
                 let id = self.out[0].id.clone();
-                self.told_of(id, Event::Sent);
+                self.taken(id);
                 return self.next_out(now);
             }
             Err(why) if why == "compacting" => {

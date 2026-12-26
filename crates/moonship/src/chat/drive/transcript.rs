@@ -92,6 +92,9 @@ pub struct Transcript {
     lost: Vec<Queued>,
     /// How many of what waited begin turns of their own, whose records come.
     begins: usize,
+    /// Whether the last of them began the turn that runs, more to come with
+    /// it, and nothing came in that yet.
+    with_more: bool,
     /// Messages a client sent, typed into the Terminal for it.
     ours: Vec<Ours>,
     /// The items that go by another name than their record's, by that: a
@@ -685,15 +688,36 @@ impl Transcript {
         }
         self.next(record);
         // A turn still open ended unseen.
-        self.end("unknown", when, None);
-        // A client's: its item is the client's own.
-        if self.claim(&words, &uuid, false).is_some() {
-            self.begin(format!("t-{uuid}"), when);
-            return;
+        if !self.goes_along() {
+            self.end("unknown", when, None);
         }
-        let user = self.named(&uuid, false).unwrap_or_else(|| self.typed(format!("u-{uuid}"), &words, message.get("content"), &[], &uuid));
-        self.set(user);
+        // A client's: its item is the client's own, or was as it was read
+        // before, and stands where it was sent.
+        let ours = self.claim(&words, &uuid, false).or_else(|| {
+            let known = self.named(&uuid, false)?;
+            self.set(known.clone());
+            Some(known)
+        });
+        match ours.as_ref().and_then(|ours| ours.str("id")) {
+            Some(id) => self.events.push(Event::Begins(id.to_owned())),
+            None => {
+                let user = self.typed(format!("u-{uuid}"), &words, message.get("content"), &[], &uuid);
+                self.set(user);
+            }
+        }
         self.begin(format!("t-{uuid}"), when);
+        self.with_more = self.begins > 0;
+    }
+
+    /// Messages that waited together go together, as one turn: the one that
+    /// the message before this one began goes, as nothing came in it.
+    fn goes_along(&mut self) -> bool {
+        if !std::mem::take(&mut self.with_more) {
+            return false;
+        }
+        let turn = self.turn.take();
+        self.events.extend(turn.map(|turn| Event::Gone(vec![turn.id])));
+        true
     }
 
     fn assistant(&mut self, record: &J, when: f64) {
@@ -701,6 +725,7 @@ impl Transcript {
         if filler(&message) {
             return;
         }
+        self.with_more = false;
         let uuid = record.str("uuid").unwrap_or_default().to_owned();
         let id = message.str("id").unwrap_or_default().to_owned();
         if let Some(model) = message.str("model").filter(|m| !m.starts_with('<')) {
@@ -1083,12 +1108,13 @@ impl Transcript {
             Some("enqueue") if !tagged(&words) && !words.trim().is_empty() => {
                 let name = format!("q-{}-{}", when as u64, self.queued.len());
                 if let Some(item) = self.claim(&words, &name, true) {
+                    self.events.extend(item.str("id").map(|id| Event::Waits(id.to_owned(), true)));
                     self.queued.push(Queued { words, item, ours: true, when });
                     return;
                 }
                 // Read again, a client's is the client's still.
                 if let Some(item) = self.named(&name, false) {
-                    self.set(item.clone());
+                    self.set(item.clone().with("unread", true));
                     self.queued.push(Queued { words, item, ours: true, when });
                     return;
                 }
@@ -1096,15 +1122,15 @@ impl Transcript {
                 if let Some(turn) = self.turn_id() {
                     user.set("turn", turn);
                 }
-                self.set(user.clone());
+                self.set(user.clone().with("unread", true));
                 self.queued.push(Queued { words, item: user, ours: false, when });
             }
             // It begins the next turn as a message of its own.
             Some("dequeue") if !self.queued.is_empty() => {
                 let queued = self.queued.remove(0);
                 self.begins += 1;
-                if let Some(id) = queued.item.str("id").filter(|_| !queued.ours) {
-                    self.events.push(Event::Gone(vec![id.to_owned()]));
+                if let Some(id) = queued.item.str("id").map(str::to_owned) {
+                    self.events.push(if queued.ours { Event::Waits(id, false) } else { Event::Gone(vec![id]) });
                 }
             }
             // Up in the Terminal takes all that waits back into its prompt:
@@ -1120,12 +1146,14 @@ impl Transcript {
                 if let Some(mut queued) = at.map(|at| self.queued.remove(at)).or_else(|| self.found(&words)) {
                     let waited = self.ours.len();
                     self.ours.retain(|ours| !queued.ours || ours.item.str("id") != queued.item.str("id"));
+                    let again = queued.ours && self.ours.len() == waited;
                     // Read again: in the turn it was taken into.
-                    if queued.ours && self.ours.len() == waited {
-                        if let Some(turn) = self.turn_id() {
-                            queued.item.set("turn", turn);
-                        }
-                        self.set(queued.item.clone());
+                    if again && let Some(turn) = self.turn_id() {
+                        queued.item.set("turn", turn);
+                    }
+                    match queued.item.str("id").filter(|_| queued.ours && !again) {
+                        Some(id) => self.events.push(Event::Waits(id.to_owned(), false)),
+                        None => self.set(queued.item.clone()),
                     }
                     self.absorbed.push(queued);
                 }
@@ -1226,6 +1254,15 @@ impl Ended {
                     }
                 }
                 Event::Gone(ids) => ids.iter().filter_map(|id| self.at.remove(id)).for_each(|i| self.items[i] = J::Null),
+                // After all that came before, and in no turn.
+                Event::Begins(id) => {
+                    let last = self.items.len();
+                    if let Some(i) = self.at.get_mut(&id) {
+                        let mut item = std::mem::take(&mut self.items[std::mem::replace(i, last)]);
+                        item.remove("turn");
+                        self.items.push(item);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1730,6 +1767,37 @@ mod tests {
         assert_eq!(read(&[says(1, None, "Look at it"), queue("enqueue", "One", 1), queue("enqueue", "From the chat", 2), queue("popAll", "One\\nFrom the chat", 3)]), ["Look at it"]);
         let sent = record(2, Some(1), r#""promptSource":"queued","type":"user","message":{"role":"user","content":"From the chat"}"#);
         assert_eq!(read(&[queue("enqueue", "From the chat", 4), queue("dequeue", "", 5), sent]), ["From the chat"]);
+    }
+
+    /// Two messages that wait as Claude works, one of them the chat's, as
+    /// Claude Code 2.1.358 writes them down: each says that it was not read,
+    /// until it is. One taken into the turn stays there; those that are left
+    /// go together, and begin the one turn that comes next.
+    #[test]
+    fn what_waits_says_so_until_it_is_read_and_goes_together_after_the_turn_before() {
+        let queue = |operation: &str, words: &str, n: u32| format!(r#"{{"type":"queue-operation","operation":"{operation}","timestamp":"2026-12-17T10:26:{n:02}.000Z","content":"{words}"}}"#);
+        let from = |n: u32, parent: u32, words: &str, source: &str| record(n, Some(parent), &format!(r#""promptSource":"{source}","type":"user","message":{{"role":"user","content":"{words}"}}"#));
+        let mut reader = Transcript::new("/tmp/orbit");
+        let ours = J::obj().with("id", "i1").with("kind", "user").with("text", "From the chat").with("state", "sent");
+        reader.expect("From the chat", Vec::new(), ours.clone());
+        let mut ended = Ended::default();
+        for line in [from(1, 0, "Look at it", "typed"), queue("enqueue", "At once", 1), queue("enqueue", "From the chat", 2), queue("enqueue", "Typed there", 3)] {
+            reader.line(line.as_bytes());
+        }
+        let told = reader.take();
+        assert!(told.contains(&Event::Waits("i1".into(), true)), "{told:?}");
+        // The chat has its own where it was sent.
+        ended.take(vec![Event::Set(ours.with("turn", "t-1"))]);
+        ended.take(told);
+        // The records of a turn come after what became of its queue.
+        for line in [queue("remove", "At once", 4), queue("dequeue", "", 5), queue("dequeue", "", 5), answers(2, 1, "Looked."), from(3, 2, "From the chat", "queued"), from(4, 3, "Typed there", "queued"), answers(5, 4, "Both.")] {
+            reader.line(line.as_bytes());
+        }
+        let told = reader.take();
+        assert!(told.contains(&Event::Waits("i1".into(), false)), "{told:?}");
+        ended.take(told);
+        let says = |item: &J| format!("{}{}", item.str("text").or_else(|| item.str("end")).unwrap_or("runs"), if item.flag("unread") { " unread" } else if item.str("kind") == Some("user") && item.str("turn").is_some() { " in a turn" } else { "" });
+        assert_eq!(ended.items().iter().map(says).collect::<Vec<_>>(), ["Look at it", "done", "At once in a turn", "Looked.", "From the chat", "Typed there", "done", "Both."]);
     }
 
     /// What waits in a Claude Code goes with its process, and no line says so:

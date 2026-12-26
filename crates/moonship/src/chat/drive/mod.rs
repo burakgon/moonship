@@ -406,6 +406,13 @@ pub enum Event {
     /// The agent may have it: it was written and the agent was lost before
     /// it said.
     Unsure(String),
+    /// Whether the agent has the user message with this id and has not read
+    /// it yet: it waits in the agent's own program until the step that runs
+    /// is over, or the turn (0.48).
+    Waits(String, bool),
+    /// The user message with this id waited there and begins the turn that
+    /// comes next: it stands after all that was said before.
+    Begins(String),
     /// The agent will never read it: back to the head of the queue.
     Unread(String),
     /// It was never given to the agent, whose process did not start: it

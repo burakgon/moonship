@@ -601,9 +601,13 @@ impl Pi {
             }
             "steer" => {
                 let item = self.steers.remove(id);
-                if !ok && let Some(item) = item {
-                    self.given.retain(|(given, _)| *given != item);
-                    self.events.push(Event::NotSent(item));
+                if let Some(item) = item {
+                    if !ok {
+                        self.given.retain(|(given, _)| *given != item);
+                        self.events.push(Event::NotSent(item));
+                    } else if self.given.iter().any(|(given, _)| *given == item) {
+                        self.events.push(Event::Waits(item, true));
+                    }
                 }
             }
             // What waited in its queue comes back to the chat's.

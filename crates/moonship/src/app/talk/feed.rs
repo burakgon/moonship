@@ -4,6 +4,7 @@
 //! to the column's width, and kept until either changes.
 
 use super::asking::{folders_of, of_trust};
+use super::below::Below;
 use super::drawing;
 use super::under::{self, Action, Under};
 use crate::chat::diff;
@@ -21,11 +22,11 @@ use std::rc::Rc;
 /// What a row is, and what it needs to be drawn.
 #[derive(Debug, Clone)]
 pub enum Body {
-    /// What the person said; and a word under it when it may not have
-    /// arrived; and the actions beside it, shown while the pointer is over.
-    /// And why it waits where the agent is, where it does; or why it was
-    /// not sent, where the chat says (`refused`).
-    Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool, actions: Vec<Action>, held: Option<Held>, refused: Option<Rc<Laid>> },
+    /// What the person said, and the actions beside it, shown while the
+    /// pointer is over.
+    Bubble { laid: Rc<Laid>, actions: Vec<Action> },
+    /// How far that is, where it did not just go, and what can be done.
+    Below(Below),
     /// The agent's words.
     Text { laid: Rc<Laid> },
     /// A finished turn folded, or a run of steps: its words, open or not;
@@ -79,33 +80,8 @@ pub enum Body {
     Files { chips: Vec<Chip> },
 }
 
-/// Why a message given to the agent waits there, as the chat tells it, laid
-/// out against its bubble's right; whether Show Terminal stands beside
-/// Don't Send under it.
-#[derive(Debug, Clone)]
-pub struct Held {
-    pub laid: Rc<Laid>,
-    pub terminal: bool,
-}
-
-impl Held {
-    fn of(why: &str, most: f64, terminal: bool) -> Held {
-        // The one quiet style of the lines the chat writes of itself.
-        Held { laid: Rc::new(against_right(why, QUIETLY, most)), terminal }
-    }
-
-    /// How much higher the bubble's row is for it: the words, and its
-    /// buttons' line under them.
-    pub fn high(&self) -> f64 {
-        self.laid.height + 32.
-    }
-}
-
-/// How the words under a bubble look.
-const QUIETLY: text::Look = text::Look { style: Style::Message, line: 17., ink: Ink::Secondary };
-
 /// Words under a bubble or over it, laid out against its right.
-fn against_right(words: &str, look: text::Look, most: f64) -> Laid {
+pub(super) fn against_right(words: &str, look: text::Look, most: f64) -> Laid {
     let mut lines = vec![];
     let height = text::paragraph(&text::plain(words), look, most, 0., 0., &mut lines);
     let end = |line: &Line| line.runs.last().map_or(0., |r| r.x + r.width);
@@ -120,12 +96,6 @@ fn against_right(words: &str, look: text::Look, most: f64) -> Laid {
 /// the one with its Go On.
 fn plan_note(item: &Item) -> bool {
     item.j.get("action").and_then(|a| a.str("id")) == Some("continue-at-reset")
-}
-
-/// How much higher a bubble's row is for why it was not sent: its words
-/// and the room under them.
-pub fn refused_high(refused: &Laid) -> f64 {
-    refused.height + 4.
 }
 
 /// A file sent with a message, as a chip; or a picture, as itself.
@@ -781,6 +751,7 @@ struct Builder<'a> {
 enum Kind {
     By,
     Bubble,
+    Below,
     Fold,
     Text,
     Step,
@@ -856,6 +827,7 @@ impl<'a> Builder<'a> {
         use Kind::*;
         let Some(last) = self.last else { return 0. };
         match (last, kind) {
+            (_, Below) => 0.,
             (_, Divider) | (Divider, _) => 10.,
             (Files, Bubble) => 6.,
             (By, Bubble | Files) => 2.,
@@ -864,12 +836,12 @@ impl<'a> Builder<'a> {
             (_, Foot) => 4.,
             (_, Pictures) => 6.,
             (Pictures, Step) => 8.,
-            (Bubble, Fold) => 16.,
+            (Bubble | Below, Fold) => 16.,
             (_, Fold) => 8.,
-            (Bubble, Text) => 16.,
+            (Bubble | Below, Text) => 16.,
             (Text, Text) => 10.,
             (_, Text) => 8.,
-            (Bubble, Step) => 14.,
+            (Bubble | Below, Step) => 14.,
             (Text | Fold, Step) => 4.,
             (Note | Summary | Foot, Step) => 8.,
             (_, Step) => 0.,
@@ -890,6 +862,13 @@ impl<'a> Builder<'a> {
     fn laid(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
         self.used.insert((item.id.clone(), part));
         self.cache.get(item, part, how, self.opened)
+    }
+
+    /// What stands under a message, against its right.
+    fn below(&mut self, item: &Item, below: Option<Below>) {
+        let Some(below) = below else { return };
+        let wide = below.wide();
+        self.push(item, 8, Kind::Below, below.high(), self.width - wide, wide, Body::Below(below), None);
     }
 
     /// The pictures of steps under a line that folds them away, small.
@@ -1356,27 +1335,21 @@ impl<'a> Builder<'a> {
                     }
                     self.push(item, 2, Kind::Files, high, width - widest, widest, Body::Files { chips }, None);
                 }
+                let most = (width * 0.8 - 28.).max(40.);
+                let below = Below::of(self.c, item, most);
                 if item.str("text").trim().is_empty() && !files.is_empty() {
+                    self.below(item, below);
                     return;
                 }
-                let most = (width * 0.8 - 28.).max(40.);
                 let laid = self.laid(item, 0, Lay::Said(most));
                 let bubble = (laid.widest + 28.).min(width * 0.8);
-                let state = item.str("state");
-                let (unsure, failed) = (state == "unsure", state == "failed");
-                // One the agent has and holds says why, where the chat says;
-                // so does one that was not sent (0.29).
-                let why = item.j.str("why").filter(|why| !why.trim().is_empty());
-                let held = why.filter(|_| state == "sending").map(|why| Held::of(why, most, self.c.state.flag("follows")));
-                let refused = why.filter(|_| failed).and_then(crate::chat::refusal).map(|why| Rc::new(against_right(&why, QUIETLY, most)));
-                let extra = if unsure || failed { 24. + refused.as_deref().map_or(0., refused_high) } else { held.as_ref().map_or(0., Held::high) };
                 // A long message of one's own folds, with Show All.
                 let long = laid.height > LONG_SAID;
                 let whole = self.opened.whole.contains(&item.id);
                 let high = if long && !whole { FOLDED_SAID } else { laid.height };
                 // What can be done with it stands at its left.
                 let actions = under::beside(&under::actions(self.c, item, Under::Said), width - bubble - under::ASIDE);
-                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions, held, refused }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
+                self.push(item, 0, Kind::Bubble, high + 18., width - bubble, bubble, Body::Bubble { laid, actions }, None);
                 self.laid_by(Lay::Said(most));
                 if long {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();
@@ -1384,6 +1357,7 @@ impl<'a> Builder<'a> {
                     self.y -= 12.;
                     self.push(item, 7, Kind::Fold, 28., width - wide, wide, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
                 }
+                self.below(item, below);
             }
             "text" => {
                 if item.str("text").trim().is_empty() {
@@ -1877,6 +1851,7 @@ pub fn words(row: &Row) -> String {
     let of = |laid: &Laid| -> String { laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n") };
     match &row.body {
         Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } => of(laid),
+        Body::Below(below) => below.words(),
         Body::Fold { label, .. } => label.clone(),
         Body::Step { verb, told, what, right, .. } => {
             let mut s = if *told { verb.clone() } else { format!("{verb} {what}") };
@@ -2446,7 +2421,7 @@ mod tests {
             let line = format!(r#"{{"n":1,"set":[{{"id":"u","kind":"user","at":1,"text":"!ls","state":"failed","why":{}}}]}}"#, J::from(why).text());
             let built = build(&conversation(&[&line]), &mut Cache::default(), &Opened::default(), 600., 0.);
             built.rows.iter().find_map(|row| match &row.body {
-                Body::Bubble { refused, failed: true, .. } => Some(refused.as_ref().map(|laid| laid.lines.iter().map(line_text).collect::<Vec<_>>().join(" "))),
+                Body::Below(below) if below.of == "unsent" => Some(below.why.as_ref().map(|laid| laid.lines.iter().map(line_text).collect::<Vec<_>>().join(" "))),
                 _ => None,
             })
         };

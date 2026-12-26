@@ -153,9 +153,17 @@ impl<T: Clone> Outbox<T> {
     /// what there is to tell of it.
     pub fn found(&mut self, uuid: &str) -> Option<Option<Event>> {
         let out = self.0.get_mut(uuid)?;
-        let told = matches!(out.way, Way::Taken | Way::There);
-        out.way = Way::There;
-        Some((!told).then(|| Event::Sent(out.id())))
+        let was = std::mem::replace(&mut out.way, Way::There);
+        Some(match was {
+            Way::There => None,
+            Way::Taken => Some(Event::Waits(out.id(), false)),
+            _ => Some(Event::Sent(out.id())),
+        })
+    }
+
+    /// The server took a message as a turn runs: the agent reads it later.
+    pub fn read_later(&self, uuid: &str) -> Option<Event> {
+        self.0.get(uuid).filter(|out| out.way == Way::Taken).map(|out| Event::Waits(out.id(), true))
     }
 
     /// The server did not take a message.

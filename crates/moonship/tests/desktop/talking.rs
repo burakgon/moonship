@@ -1033,9 +1033,8 @@ fn a_double_click_on_send_again_sends_once_more() {
     let id = play(&host, script);
     let mut app = open(&host);
     app.ask("focus in");
-    see(&mut app, "\ntalk-said i1 ");
-    let [x, y, w, h] = rect_of(&app.scene(), "talk-said i1 ");
-    let (x, y) = (x + w - 20, y + h - 16);
+    see(&mut app, "\ntalk-unsent i1/send-again ");
+    let (x, y) = app.center_of("talk-unsent i1/send-again");
     for clicks in [1, 2] {
         app.ask(&format!("mouse down 0 {x} {y} {clicks}"));
         app.ask(&format!("mouse up 0 {x} {y} {clicks}"));
@@ -2877,7 +2876,7 @@ fn words_for_claude_code_stopped_behind_its_shell_say_why_and_dont_send_gives_th
     let said = scene.lines().find(|l| l.starts_with("talk-said ") && l.ends_with("for the one stopped")).unwrap_or_else(|| panic!("{scene}")).split(' ').nth(1).unwrap().to_owned();
     let why = scene.lines().find_map(|l| l.strip_prefix(&format!("talk-held {said} "))).map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" "));
     assert_eq!(why.as_deref(), Some(format!("Claude Code in Terminal {id} is stopped or behind another program. It is typed once Claude Code is in front again.").as_str()), "{scene}");
-    assert!(scene.contains(&format!("\ntalk-held {said}/dont-send ")) && scene.contains(&format!("\ntalk-held {said}/terminal ")), "{scene}");
+    assert!(scene.contains(&format!("\ntalk-held {said}/dont-send ")) && scene.contains(&format!("\ntalk-held {said}/show-terminal ")), "{scene}");
     assert!(!host.ok(&["read", &id]).contains("for the one stopped"));
     // Taken back: in the field, and out of the conversation.
     app.click(&format!("talk-held {said}/dont-send"));

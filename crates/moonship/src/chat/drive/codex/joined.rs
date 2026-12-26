@@ -1534,6 +1534,7 @@ impl Joined {
             (Some(For::Message(uuid)), None) => {
                 self.answered_roots(id, true);
                 self.events.extend(self.out.taken(&uuid));
+                self.events.extend(self.out.read_later(&uuid).filter(|_| self.turn.is_some()));
                 // A mode that went with it and changed nothing is never told.
                 if self.changing == 0 && self.wanted.as_deref() == Some(self.mode.as_str()) {
                     self.wanted = None;

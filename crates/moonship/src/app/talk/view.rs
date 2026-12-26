@@ -1802,6 +1802,7 @@ impl Talk {
             let w = (row.width * scale).round() as i32;
             let kind = match &row.body {
                 Body::Bubble { .. } => "said",
+                Body::Below(below) => below.of,
                 Body::Text { .. } => "text",
                 Body::Fold { open: true, .. } => "fold-open",
                 Body::Fold { .. } => "fold",
@@ -1825,15 +1826,12 @@ impl Talk {
             let words = feed::words(row).replace('\n', "⏎");
             let words: String = words.chars().take(160).collect();
             let _ = writeln!(out, "talk-{kind} {} {x} {y} {w} {h} {words}", row.id);
-            // Why one waits where the agent is, and its buttons.
-            if let Body::Bubble { held: Some(held), .. } = &row.body {
+            // The buttons under a message, by their names.
+            if let Body::Below(below) = &row.body {
                 let px = |v: f64| (v * scale).round() as i32;
-                let words = held.laid.lines.iter().map(feed::line_text).collect::<Vec<_>>().join(" ");
-                let top = row.height - held.high() + 6.;
-                let _ = writeln!(out, "talk-held {} {} {} {} {} {words}", row.id, x + px(row.width - held.laid.widest), y + px(top), px(held.laid.widest), px(held.laid.height));
-                for (act, name, left, top, wide) in held_buttons(row) {
-                    let what = if matches!(act, Act::DontSend(_)) { "dont-send" } else { TERMINAL };
-                    let _ = writeln!(out, "talk-held {}/{what} {} {} {} {} {name}", row.id, x + px(left), y + px(top), px(wide), px(HELD_BUTTON));
+                for (_, name, left, top, wide) in below.places(row.width) {
+                    let what = name.to_lowercase().replace(' ', "-").replace('\'', "");
+                    let _ = writeln!(out, "talk-{} {}/{what} {} {} {} {} {name}", below.of, row.id, x + px(left), y + px(top), px(wide), px(super::below::BUTTON));
                 }
             }
             // A note's sign, by its tone, and its buttons.
@@ -1849,13 +1847,6 @@ impl Talk {
                     let _ = writeln!(out, "talk-note-button {}/{action} {} {} {} {} {name}{off}", row.id, x + px(at), y + px(laid.height.max(20.) + 16.), px(wide), px(32.));
                     at += wide + NOTE_GAP;
                 }
-            }
-            // Why one was not sent.
-            if let Body::Bubble { refused: Some(refused), .. } = &row.body {
-                let px = |v: f64| (v * scale).round() as i32;
-                let words = refused.lines.iter().map(feed::line_text).collect::<Vec<_>>().join(" ");
-                let top = row.height - 24. - feed::refused_high(refused) + 6.;
-                let _ = writeln!(out, "talk-refused {} {} {} {} {} {words}", row.id, x + px(row.width - refused.widest), y + px(top), px(refused.widest), px(refused.height));
             }
             // Each action on a message, where it stands.
             for (act, ax, ay, aw) in action_places(row) {
@@ -2169,28 +2160,6 @@ fn action_places(row: &Row) -> Vec<(Act, f64, f64, f64)> {
     }
 }
 
-/// How high a button under a message that waits where the agent is.
-const HELD_BUTTON: f64 = 18.;
-
-/// The buttons under a message that waits where the agent is, in points
-/// from its row's corner: Don't Send, and Show Terminal where the chat
-/// follows one, against its bubble's right. Each with its name, left, top
-/// and width.
-fn held_buttons(row: &Row) -> Vec<(Act, &'static str, f64, f64, f64)> {
-    let Body::Bubble { held: Some(held), .. } = &row.body else { return Vec::new() };
-    let top = row.height - HELD_BUTTON - 2.;
-    let mut right = row.width;
-    let mut all = Vec::new();
-    for (shown, act, name) in [(held.terminal, Act::Note(row.id.clone(), TERMINAL.into()), "Show Terminal"), (true, Act::DontSend(row.id.clone()), "Don't Send")] {
-        if shown {
-            let wide = text::wide(Style::Section, name);
-            all.push((act, name, right - wide, top, wide));
-            right -= wide + 18.;
-        }
-    }
-    all
-}
-
 /// Where the button that copies a step's command is, in points from the
 /// row's corner: after it, and none where the row has no room for it. It is
 /// `feed::FOOT` wide and high.
@@ -2242,10 +2211,9 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
             return Some(Hit::Act(act));
         }
     }
-    for (act, _, left, top, width) in held_buttons(row) {
-        if (left - 6.0..=left + width + 6.).contains(&x) && (top - 4.0..=top + HELD_BUTTON + 4.).contains(&y) {
-            return Some(Hit::Act(act));
-        }
+    if let Body::Below(below) = &row.body {
+        let over = |left: f64, top: f64, wide: f64| (left - 6.0..=left + wide + 6.).contains(&x) && (top - 4.0..=top + super::below::BUTTON + 4.).contains(&y);
+        return below.places(row.width).into_iter().find(|(_, _, left, top, wide)| over(*left, *top, *wide)).map(|(act, ..)| Hit::Act(act.clone()));
     }
     if matches!(row.body, Body::Foot { .. }) {
         return None;
@@ -2322,12 +2290,6 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
             && y > laid.height + 8.
         {
             return note_button(actions, x).map(|id| Hit::Act(Act::Note(row.id.clone(), id.to_owned())));
-        }
-        // Under the bubble: Send Again, on the line that says so.
-        if let Body::Bubble { laid, unsure, failed, .. } = &row.body
-            && y > laid.height + 18.
-        {
-            return row.act.clone().filter(|_| !(*unsure || *failed) || y > row.height - 24.).map(Hit::Act);
         }
         return Some(Hit::Text(place(laid, k, tx, ty, pans)));
     }
@@ -2407,11 +2369,10 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
     }
     match &row.body {
-        Body::Bubble { laid, width, unsure, failed, held, refused, .. } => {
+        Body::Bubble { laid, .. } => {
             // A long one folded shows its beginning, fading at the foot.
-            let why = refused.as_deref().map_or(0., feed::refused_high);
-            let high = row.height - if *unsure || *failed { 24. + why } else { held.as_ref().map_or(0., feed::Held::high) };
-            let bubble = Rect { x, y, width: px(*width), height: px(high) };
+            let high = row.height;
+            let bubble = Rect { x, y, width: px(row.width), height: px(high) };
             let face = tint(c.label, 0x14);
             p.fill(bubble, 16., face);
             let inner = intersect(clip, Rect { y: y + px(4.), height: px(high - 12.), ..bubble });
@@ -2423,29 +2384,20 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             if high < laid.height + 18. - 0.5 {
                 fade(p, Rect { x: bubble.x, y: bubble.y + bubble.height - px(40.), width: bubble.width, height: px(32.) }, blend(t.background, c.label, 0x14), 0.);
             }
-            // Why it was not sent, over the words that say so.
-            if let Some(refused) = refused {
-                let right = x + px(*width);
-                text::paint(refused, p, t, right - px(refused.widest), bubble.y + bubble.height + px(6.), clip, (None, None), &[]);
+        }
+        Body::Below(below) => {
+            if let Some(why) = &below.why {
+                text::paint(why, p, t, x + px(row.width - why.widest), y + px(super::below::Below::TOP), clip, (None, None), &[]);
             }
-            if *unsure || *failed {
-                let words = if *unsure { "It may have arrived." } else { "Not sent." };
-                let again = "Send Again";
-                let (a, b) = (text::wide(Style::Message, words), text::wide(Style::Section, again));
-                let right = x + px(*width);
-                let line = Rect { x: right - px(a + 8. + b), y: bubble.y + bubble.height + px(6. + why), width: px(a) + 2, height: px(16.) };
-                // The chat's own line, quiet; red only where it was not sent.
-                p.text(line, words, Style::Message, Align::Start, if *failed { t.danger() } else { c.secondary });
-                p.text(Rect { x: right - px(b), width: px(b) + 2, ..line }, again, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
+            let line = |left: f64, top: f64, wide: f64| Rect { x: x + px(left), y: y + px(top), width: px(wide) + 2, height: px(super::below::BUTTON) };
+            // The chat's own words, quiet; red only where it was not sent.
+            if let Some((says, bad)) = below.says {
+                let (left, top) = below.says_at(row.width);
+                p.text(line(left, top, text::wide(Style::Message, says)), says, Style::Message, Align::Start, if bad { t.danger() } else { c.secondary });
             }
-            // Why it waits where the agent is, and what may be done.
-            if let Some(held) = held {
-                let right = x + px(*width);
-                text::paint(&held.laid, p, t, right - px(held.laid.widest), bubble.y + bubble.height + px(6.), clip, (None, None), &[]);
-                for (act, name, left, top, wide) in held_buttons(row) {
-                    let lit = hovered.is_some_and(|h| *h == act);
-                    p.text(Rect { x: x + px(left), y: y + px(top), width: px(wide) + 2, height: px(HELD_BUTTON) }, name, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
-                }
+            for (act, name, left, top, wide) in below.places(row.width) {
+                let lit = hovered.is_some_and(|h| h == act);
+                p.text(line(left, top, wide), name, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
             }
         }
         Body::Text { laid } | Body::Thought { laid } if row.height < laid.height - 0.5 => {

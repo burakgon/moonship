@@ -1689,7 +1689,9 @@ impl Driver for Claude {
         }
         self.sent.insert(uuid, (message.id.to_owned(), false));
         self.say(line);
-        if !message.steer {
+        if message.steer {
+            self.events.push(Event::Waits(message.id.to_owned(), true));
+        } else {
             self.working = true;
             self.own = false;
             self.result = false;
