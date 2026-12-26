@@ -20,6 +20,8 @@ import Testing
         var off = [String]()
         /// Why it refuses what begins with this word.
         var refuses = [String: String]()
+        /// What it says of a server that an agent keeps in a list of its own.
+        var note = ""
         /// Called as it is asked something, before it answers.
         var hears: (([String]) -> Void)?
 
@@ -65,7 +67,9 @@ import Testing
                 servers = servers.map {
                     $0.contains("github") ? one("github", "uvx github-mcp", "works", tools: 2) : $0
                 }
-            case "remove": servers.removeAll { $0.contains(words[1]) }
+            case "remove":
+                servers.removeAll { $0.contains(words[1]) }
+                return .success(list.dropLast() + #","note":"\#(note)"}"#)
             default: break
             }
             return .success(list)
@@ -196,14 +200,30 @@ import Testing
         let (servers, hosts) = (McpServers(), [mac.host, luna.host])
         await servers.read(hosts)
         #expect(servers.has("github", beside: mac.host, among: hosts))
-        await servers.remove("github", from: mac.host)
+        #expect(await servers.remove("github", from: mac.host, among: hosts) == nil)
         #expect(mac.asked == [["remove", "github"]] && !servers.stand("github", on: mac.host, among: hosts).isOn)
         #expect(!servers.has("github", beside: luna.host, among: hosts))
         // One of before may take a phone that came to it directly for a program.
         luna.refuses["remove"] = "A program cannot change your MCP servers."
-        await servers.remove("github", from: luna.host)
+        #expect(await servers.remove("github", from: luna.host, among: hosts) == nil)
         #expect(servers.stand("github", on: luna.host, among: hosts).isOn)
         #expect(servers.refusal("github", on: luna.host)?.updates(on: luna.host.id) == luna.host.id)
+    }
+
+    @Test func whatAnAgentKeepsOfOneThatIsOutOfTheListIsSaid() async throws {
+        let (mac, luna) = (try await Kept("Mac", [Self.github]), try await Kept("Luna", [Self.github]))
+        defer { for one in [mac, luna] { one.there.stop() } }
+        let (servers, hosts) = (McpServers(), [mac.host, luna.host])
+        await servers.read(hosts)
+        let kept =
+            "github is out of your list, but still in ~/.codex/config.toml: Moonship may not write to it."
+        (mac.note, luna.note) = (kept, kept)
+        // In its row while another computer has it; then no row is left.
+        #expect(await servers.remove("github", from: mac.host, among: hosts) == nil)
+        #expect(servers.stand("github", on: mac.host, among: hosts) == .missing)
+        #expect(servers.refusal("github", on: mac.host) == .said(kept, older: false))
+        #expect(await servers.remove("github", from: luna.host, among: hosts) == kept)
+        #expect(servers.names(hosts).isEmpty)
     }
 
     // MARK: The words

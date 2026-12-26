@@ -183,11 +183,20 @@ final class McpServers {
         await carry(question.along, from: question.source, keys: keys, to: question.targets)
     }
 
-    func remove(_ name: String, from host: Computer) async {
-        guard goes[Cell(name, host)] == nil, let there = server(name, on: host) else { return }
+    /// Gives back what is still to be said of it where no computer has it any
+    /// more, and so no card.
+    func remove(_ name: String, from host: Computer, among hosts: [Computer]) async -> String? {
+        guard goes[Cell(name, host)] == nil, let there = server(name, on: host) else { return nil }
         begin(.remove, name, on: [host])
-        do { try await change(host, .mcp("remove", there.name)) } catch { refuse(name, on: [host], error, of: host) }
-        goes[Cell(name, host)] = nil
+        defer { goes[Cell(name, host)] = nil }
+        do {
+            // An agent may keep it in a list of its own, which could not be changed.
+            let left = try await change(host, .mcp("remove", there.name)).note
+            guard left.contains(there.name) else { return nil }
+            guard has(name, beside: host, among: hosts) else { return left }
+            refused[Cell(name, host)] = .said(left, older: false)
+        } catch { refuse(name, on: [host], error, of: host) }
+        return nil
     }
 
     private func begin(_ deed: Deed, _ name: String, on hosts: [Computer]) {

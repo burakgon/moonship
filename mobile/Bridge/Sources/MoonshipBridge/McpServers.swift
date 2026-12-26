@@ -49,9 +49,12 @@ public struct McpList: Sendable, Equatable {
     public let servers: [Server]
     /// Why its list does not read; empty where it does.
     public let problem: String
+    /// What is still to be known of a server that was just taken out of the
+    /// list: that an agent keeps it.
+    public let note: String
 
-    public init(agents: [String] = [], servers: [Server] = [], problem: String = "") {
-        (self.agents, self.servers, self.problem) = (agents, servers, problem)
+    public init(agents: [String] = [], servers: [Server] = [], problem: String = "", note: String = "") {
+        (self.agents, self.servers, self.problem, self.note) = (agents, servers, problem, note)
     }
 
     /// Out of its answer to whoever asked for the list or changed it.
@@ -61,10 +64,12 @@ public struct McpList: Sendable, Equatable {
             let agents: Lossy<Agent>?
             let servers: Lossy<Server>
             let problem: String?
+            let note: String?
         }
         guard let told = try? JSONDecoder().decode(Answer.self, from: Data(text.utf8)) else { return nil }
         self.init(
-            agents: told.agents?.items.map(\.id) ?? [], servers: told.servers.items, problem: told.problem ?? "")
+            agents: told.agents?.items.map(\.id) ?? [], servers: told.servers.items, problem: told.problem ?? "",
+            note: told.note ?? "")
     }
 
     /// The one of that name, by which two that differ only in case are one.

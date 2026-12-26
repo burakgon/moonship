@@ -81,7 +81,10 @@ struct McpServersPage: View {
             item: $removing, message: removing.map { Text(verbatim: McpWords.removal(alone: alone($0))) }
         ) { removal in
             Button("Remove", role: .destructive) {
-                Task { await servers.remove(removal.name, from: removal.host) }
+                Task {
+                    let left = await servers.remove(removal.name, from: removal.host, among: hosts)
+                    if let left { place.say(ChatWords.sentences(left)) }
+                }
             }
             .accessibilityIdentifier("mcp-remove")
         }
