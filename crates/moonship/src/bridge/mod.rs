@@ -293,12 +293,21 @@ pub enum Failure {
 }
 
 impl Failure {
-    /// The same for a shell.
-    pub fn says(self, name: &str) -> String {
+    /// In words, also where they are read on a phone.
+    pub fn told(self, name: &str) -> String {
         match self {
             Failure::Place(why) => why,
-            Failure::Connect(why) => format!("Moonship is on {name} now, and it does not answer yet. {}", goes_on(why, name)),
+            Failure::Connect(why) => format!("Moonship is on {name} now, and it does not answer yet. {why}"),
         }
+    }
+
+    /// The same for a shell, with what to type there.
+    pub fn says(self, name: &str) -> String {
+        match self {
+            Failure::Connect(why) => Failure::Connect(goes_on(why, name)),
+            place => place,
+        }
+        .told(name)
     }
 }
 

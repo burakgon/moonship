@@ -173,7 +173,7 @@ fn there(runner: &Runner, name: &str) -> Result<Came, String> {
             let _ = std::io::stdout().flush();
         }
     };
-    bridge::install(name, &AtomicBool::new(false), tell).map_err(|failure| failure.says(name))?;
+    bridge::install(name, &AtomicBool::new(false), tell).map_err(|failure| failure.told(name))?;
     let now = version().unwrap_or(Version::current());
     Ok(Came { now: now.to_string(), same: before == Some(now) })
 }
