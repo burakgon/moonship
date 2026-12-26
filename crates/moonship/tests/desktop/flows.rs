@@ -69,6 +69,8 @@ mod sleeping;
 mod sleeping_pictures;
 #[path = "list.rs"]
 mod list;
+#[path = "mcp_everywhere.rs"]
+mod mcp_everywhere;
 #[path = "mcp_page.rs"]
 mod mcp_page;
 #[path = "menus.rs"]

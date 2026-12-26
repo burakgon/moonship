@@ -10,11 +10,13 @@
 //! read is never taken for an empty list, and never written over.
 //!
 //! `asked` answers a window, a phone and the command line, in the types of
-//! `told`; `paste` makes a server of what its maker's page gives.
+//! `told`; `paste` makes a server of what its maker's page gives, and
+//! `elsewhere` what goes of one to another computer.
 
 pub mod asked;
 pub mod client;
 pub mod command;
+pub mod elsewhere;
 pub mod given;
 pub mod own;
 pub mod paste;
@@ -248,9 +250,10 @@ impl Server {
     }
 
     /// Whether the value of `name` is told only to its eye. A header's is,
-    /// whatever it is called, unless all it says is where its key stands.
+    /// whatever it is called, unless all it says is where its key stands. One
+    /// that is empty is seen to be, as where a server came without its key.
     pub fn hides(&self, name: &str, value: &str) -> bool {
-        self.hidden.iter().any(|known| self.same_value(known, name)) || !refers(value) && (self.is_address() || crate::profiles::hidden(name, value))
+        !value.is_empty() && (self.hidden.iter().any(|known| self.same_value(known, name)) || !refers(value) && (self.is_address() || crate::profiles::hidden(name, value)))
     }
 
     /// Where it is, for a list: the host of its address, or its program and

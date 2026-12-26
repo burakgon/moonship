@@ -8,7 +8,7 @@ use super::*;
 use crate::stand_ins::program;
 use std::path::{Path, PathBuf};
 
-const EVERY: &str = include_str!("../data/mcp/every-state.json");
+pub(super) const EVERY: &str = include_str!("../data/mcp/every-state.json");
 const FIRST: &str = include_str!("../data/mcp/first.json");
 const FIRST_FOUND: &str = include_str!("../data/mcp/first-found.json");
 const UNREADABLE: &str = include_str!("../data/mcp/unreadable.json");
@@ -23,11 +23,11 @@ const UP: u16 = 0x7e;
 const SHIFT: usize = 0x20000;
 
 /// A folder that answers in the place of the window's computers.
-struct Answers(PathBuf);
+pub(super) struct Answers(pub(super) PathBuf);
 
 impl Answers {
     /// One that tells `list`, and the servers of the file beside it.
-    fn of(host: &Client, list: &str) -> Answers {
+    pub(super) fn of(host: &Client, list: &str) -> Answers {
         let answers = Answers(host.0.join("answers"));
         std::fs::create_dir_all(&answers.0).unwrap();
         answers.say("list", list);
@@ -36,19 +36,19 @@ impl Answers {
     }
 
     /// What `word` is answered from now on; nothing yet where that is empty.
-    fn say(&self, word: &str, text: &str) {
+    pub(super) fn say(&self, word: &str, text: &str) {
         let new = self.0.join("new");
         std::fs::write(&new, text).unwrap();
         std::fs::rename(new, self.0.join(format!("{word}.json"))).unwrap();
     }
 
-    fn asked(&self) -> String {
+    pub(super) fn asked(&self) -> String {
         std::fs::read_to_string(self.0.join("asked")).unwrap_or_default()
     }
 
     /// Waits until this was asked.
     #[track_caller]
-    fn was_asked(&self, words: &str) {
+    pub(super) fn was_asked(&self, words: &str) {
         let deadline = patience();
         while !self.asked().lines().any(|line| line == words) {
             assert!(std::time::Instant::now() < deadline, "{words:?} was never asked: {}", self.asked());
@@ -66,7 +66,7 @@ pub(super) fn private(path: &Path, text: &str) {
 }
 
 /// The file of a computer's list as it is now.
-fn kept(host: &Client) -> String {
+pub(super) fn kept(host: &Client) -> String {
     std::fs::read_to_string(host.0.join("config/mcp-servers")).unwrap()
 }
 
@@ -94,7 +94,7 @@ fn revised(list: &str, server: &str, revision: u32) -> String {
     format!("{}{revision}{}", &list[..from], &list[to..])
 }
 
-fn window(host: &Client) -> App {
+pub(super) fn window(host: &Client) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1200 800");
     app.ask("focus in");
@@ -120,7 +120,7 @@ fn with_agents(host: &Client) -> App {
 }
 
 /// A window whose computers answer from that folder, on the page.
-fn page(app: &mut App, answers: &Answers) {
+pub(super) fn page(app: &mut App, answers: &Answers) {
     app.ask(&format!("mcp-answers {}", answers.0.display()));
     app.ask("settings mcp-servers");
     see(app, "\nmcp-sheet ");
@@ -145,7 +145,7 @@ fn resize(app: &mut App, width: u32, height: u32) {
     });
 }
 
-fn line(app: &mut App, start: &str) -> String {
+pub(super) fn line(app: &mut App, start: &str) -> String {
     app.scene().lines().find(|line| line.starts_with(start)).unwrap_or_default().to_owned()
 }
 
@@ -165,7 +165,7 @@ fn said(app: &mut App) -> String {
 
 /// Waits until the page says so.
 #[track_caller]
-fn says(app: &mut App, words: &str) {
+pub(super) fn says(app: &mut App, words: &str) {
     let deadline = patience();
     while !said(app).contains(words) {
         assert!(std::time::Instant::now() < deadline, "{words:?} is not in {}", said(app));
@@ -1194,7 +1194,7 @@ fn everything_is_done_with_the_keys() {
 /// The pictures of the page in every state, into the folder `MCP_PICTURES`
 /// names: none in a suite. `MCP_THEMES` and `MCP_SIZES` say in which, and
 /// `MCP_ONLY` has words of the names of those that are wanted.
-struct Pictures {
+pub(super) struct Pictures {
     folder: PathBuf,
     themes: Vec<String>,
     sizes: Vec<(u32, u32)>,
@@ -1202,7 +1202,7 @@ struct Pictures {
 }
 
 impl Pictures {
-    fn new() -> Pictures {
+    pub(super) fn new() -> Pictures {
         let named = |name: &str, plain: &str| std::env::var(name).unwrap_or_else(|_| plain.to_owned());
         let folder = PathBuf::from(std::env::var("MCP_PICTURES").expect("MCP_PICTURES"));
         std::fs::create_dir_all(&folder).unwrap();
@@ -1228,7 +1228,7 @@ impl Pictures {
     }
 
     /// The same, with something done first at each size.
-    fn take_with(&self, app: &mut App, name: &str, each: impl Fn(&mut App)) {
+    pub(super) fn take_with(&self, app: &mut App, name: &str, each: impl Fn(&mut App)) {
         if !self.wants(name) {
             return;
         }
@@ -1255,7 +1255,7 @@ impl Pictures {
         sized(app, 1200, 800);
     }
 
-    fn take(&self, app: &mut App, name: &str) {
+    pub(super) fn take(&self, app: &mut App, name: &str) {
         self.take_at(app, name, "");
     }
 }
@@ -1302,12 +1302,14 @@ fn pictures_of_the_mcp_servers_page() {
     // Before there is any.
     for (name, list, words) in [("first", FIRST, "No MCP servers yet"), ("first-found", FIRST_FOUND, "No MCP servers in your list yet"), ("unreadable", UNREADABLE, "Moonship could not read")] {
         page(&mut app, &Answers::of(host, list));
+        app.click("mcp-button tab-0");
         says(&mut app, words);
         pictures.take(&mut app, name);
     }
     // One that went from the list, but not from an agent's own.
     let keeps = "github is out of your list, but still in ~/.codex/config.toml: Codex could not write it.";
     page(&mut app, &Answers::of(host, &EVERY.replacen('{', &format!(r#"{{"note": "{keeps}","#), 1)));
+    app.click("mcp-button tab-0");
     says(&mut app, "github is out of your list");
     pictures.take(&mut app, "kept-by-an-agent");
     let answers = Answers::of(host, EVERY);
@@ -1324,8 +1326,8 @@ fn pictures_of_the_mcp_servers_page() {
         pictures.take(&mut app, name);
         answers.say("list.studio", EVERY);
     }
-    app.click("mcp-button tab-0");
     page(&mut app, &answers);
+    app.click("mcp-button tab-0");
     see(&mut app, "\nmcp-row row-github ");
     for name in ["github", "postgres", "memory", "linear", "sentry", "notion", "figma", "new", "slow", "moved", "tracker", "playwright", "search", "away"] {
         press(&mut app, &format!("row-{name}"));

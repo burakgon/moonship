@@ -9,28 +9,68 @@ const DOTS: &str = "••••••••";
 /// A command as it is shown to a person while they do not write in it: dots
 /// for each key in its words. None where there is no key.
 pub fn command_with_dots(words: &[String]) -> Option<Vec<String>> {
-    let mut any = false;
-    let dotted = after_options(words).map(|(option, word)| with_dots(word, &keys_in(option, word)).inspect(|_| any = true).unwrap_or_else(|| word.to_owned())).collect::<Vec<_>>();
-    any.then(|| words.iter().take(1).cloned().chain(dotted).collect())
+    command_with(words, DOTS)
 }
 
 /// The same of an address.
 pub fn address_with_dots(address: &str) -> Option<String> {
-    with_dots(address, &keys_at(address))
+    with(address, &keys_at(address), DOTS)
 }
 
-/// `text` with dots for each of `keys`, which are parts of it in their order.
-/// What only names a variable is none: that is where the key does not stand.
-fn with_dots(text: &str, keys: &[&str]) -> Option<String> {
-    let mut dotted = String::new();
+/// A command without the keys in its words, for a computer that is not given
+/// them: nothing stands in their place. None where there is no key.
+pub fn command_without_keys(words: &[String]) -> Option<Vec<String>> {
+    command_with(words, "")
+}
+
+/// The same of an address.
+pub fn address_without_keys(address: &str) -> Option<String> {
+    with(address, &keys_at(address), "")
+}
+
+/// The keys in a command's words, each after what it is called: the option or
+/// the name before it, nothing where it stands alone. One that is left empty
+/// is there as well, where its name says that a key belongs there.
+pub fn keys_of_command(words: &[String]) -> Vec<(String, &str)> {
+    after_options(words).flat_map(|(option, word)| keys_in(option, word).into_iter().map(move |key| (called(option, word, key), key))).filter(|(_, key)| !refers(key)).collect()
+}
+
+/// The same of an address.
+pub fn keys_of_address(address: &str) -> Vec<(String, &str)> {
+    keys_at(address).into_iter().map(|key| (called("", address, key), key)).filter(|(_, key)| !refers(key)).collect()
+}
+
+/// What `key`, a part of `word`, is called there: by a name right before it,
+/// or by the option before the word.
+fn called(option: &str, word: &str, key: &str) -> String {
+    let before = word[..key.as_ptr() as usize - word.as_ptr() as usize].trim_end_matches(['"', ' ']);
+    let name = match before.strip_suffix(['=', ':']) {
+        Some(before) => before.trim_end_matches(['"', ' ']).rsplit(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))).next().unwrap_or_default(),
+        None if before.is_empty() => option,
+        None => "",
+    };
+    if names_a_key(name) { name.to_owned() } else { String::new() }
+}
+
+fn command_with(words: &[String], instead: &str) -> Option<Vec<String>> {
+    let mut any = false;
+    let shown = after_options(words).map(|(option, word)| with(word, &keys_in(option, word), instead).inspect(|_| any = true).unwrap_or_else(|| word.to_owned())).collect::<Vec<_>>();
+    any.then(|| words.iter().take(1).cloned().chain(shown).collect())
+}
+
+/// `text` with `instead` in place of each of `keys`, which are parts of it in
+/// their order. What only names a variable is none: that is where the key does
+/// not stand.
+fn with(text: &str, keys: &[&str], instead: &str) -> Option<String> {
+    let mut shown = String::new();
     let mut from = 0;
     for key in keys.iter().filter(|key| !key.is_empty() && !refers(key)) {
         let at = key.as_ptr() as usize - text.as_ptr() as usize;
-        dotted.push_str(&text[from..at]);
-        dotted.push_str(DOTS);
+        shown.push_str(&text[from..at]);
+        shown.push_str(instead);
         from = at + key.len();
     }
-    (from > 0).then(|| dotted + &text[from..])
+    (from > 0).then(|| shown + &text[from..])
 }
 
 /// The words after a command's program, each with the option before it where
@@ -72,7 +112,7 @@ pub fn keys_in<'a>(option: &str, word: &'a str) -> Vec<&'a str> {
 
 /// Whether what follows `name` is a key: an option, a variable or a header,
 /// in a block of settings as well (`{"Authorization"`).
-fn names_a_key(name: &str) -> bool {
+pub fn names_a_key(name: &str) -> bool {
     let is_of_a_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
     let name = name.trim_end_matches(['"', ' ']).rsplit(|c| !is_of_a_name(c)).next().unwrap_or_default().trim_start_matches('-').to_ascii_lowercase();
     ["authorization", "proxy-authorization", "cookie"].contains(&name.as_str()) || name.contains("bearer") || looks_secret(&name.replace('-', "_"))

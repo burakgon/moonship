@@ -13,6 +13,7 @@ use crate::profiles::Profile;
 use crate::projects::tools::tilde;
 use crate::versions::and;
 use std::path::Path;
+use std::time::Duration;
 
 /// What a computer tells with its profiles since it keeps such a list, by
 /// which a window knows whether to ask it: an earlier one refuses the words.
@@ -21,6 +22,18 @@ pub const HERE: &str = "mcpServers";
 pub const UNKNOWN: &str = "This Moonship does not know that of MCP servers.";
 /// What a program is refused, as `who` says it.
 pub const CANNOT: &str = "change your MCP servers";
+
+/// How long an answer to `words` may take: a server is given a minute, and a
+/// program that signs in or tells whether it is has to start first.
+pub fn wait(words: &[&str]) -> Duration {
+    Duration::from_secs(match words {
+        ["try", ..] => 100,
+        ["signed", _] => 100,
+        ["signin" | "signed", ..] => 55,
+        ["list" | "entry" | "value", ..] => 20,
+        _ => 45,
+    })
+}
 
 /// Whether `words`, as a request says them after `mcp`, are a person's alone:
 /// all but the list, which tells no value.

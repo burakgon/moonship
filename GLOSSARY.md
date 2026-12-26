@@ -307,7 +307,7 @@ What opens above a **Chat**'s field to show or change one thing of the Agent's, 
 _Avoid_: popup, overlay, dialog
 
 **Your list** (of MCP servers):
-The MCP servers a person wrote down once, in Settings › MCP Servers, for every **Agent** of one computer; each computer has its own list. A server that an Agent has from it says “Your list”, one it has in its own settings “Yours”. Not Moonship's own MCP server, by which an Agent uses Moonship.
+The MCP servers a person wrote down once, in Settings › MCP Servers, for every **Agent** of one computer; each computer has its own list, and All Computers shows them side by side. A server that an Agent has from it says “Your list”, one it has in its own settings “Yours”. Not Moonship's own MCP server, by which an Agent uses Moonship.
 _Avoid_: registry, catalogue, global servers
 
 **Memory file**:

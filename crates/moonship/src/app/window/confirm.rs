@@ -2,6 +2,7 @@
 //! happens. No question shows private text: neither what is pasted nor a
 //! draft.
 use super::*;
+use crate::app::mcp_page::Said;
 use crate::app::question::{Part, Question, Tone, Words};
 use crate::app::windows::{AtStake, Word};
 use pane::{Input, PasteResult, Subscription};
@@ -45,7 +46,7 @@ pub(super) enum Matter {
     Browser(super::browser_more::Asked),
     /// A server to remove from the list of a computer, or to add to agents'
     /// own lists there.
-    Mcp(super::mcp_more::Asked),
+    Mcp(crate::app::mcp_page::Asked),
     /// The key of a service that hears, by its id.
     ForgetKey(&'static str),
     /// A phone that is to be known here no longer.
@@ -292,13 +293,17 @@ impl Viewer {
             *files = matches!(question.check, Some((_, true)));
         }
         if let Some(asked) = self.confirmation.take() {
-            if matches!(answer, Part::Accept | Part::Other) {
-                self.go_on(view, asked);
-            } else if let Matter::Mcp(asked) = asked.matter
-                && !matches!(event, Event::Key(key) if key.code == 0x35)
-            {
+            if let Matter::Mcp(of) = asked.matter {
                 // Its button says no, and that is kept. Esc says nothing.
-                self.mcp_answered(view, asked, false);
+                let said = match answer {
+                    Part::Accept => Said::Yes(matches!(asked.question.check, Some((_, true)))),
+                    Part::Other => Said::Other,
+                    _ if matches!(event, Event::Key(key) if key.code == 0x35) => Said::Nothing,
+                    _ => Said::No,
+                };
+                self.mcp_answered(view, of, said);
+            } else if matches!(answer, Part::Accept | Part::Other) {
+                self.go_on(view, asked);
             }
         }
         true
@@ -329,7 +334,6 @@ impl Viewer {
             Matter::SetUp { route, terminal } => self.talks.set_up(&route, terminal),
             Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
             Matter::Browser(asked) => self.browser_go_on(view, asked),
-            Matter::Mcp(asked) => self.mcp_answered(view, asked, true),
             Matter::ForgetKey(id) => self.voice_forgotten(view, id),
             Matter::RemovePhone(id) => self.remove_phone(view, id),
             Matter::RemoveProject(removal) => self.remove_now(view, removal, question),
@@ -337,7 +341,8 @@ impl Viewer {
             Matter::Again(held) => self.again_answered(view, held),
             Matter::Sleep { route, id, lost } => self.put_to_sleep_knowing(view, route, id, lost),
             Matter::TakeOut(computer) => self.take_moonship_out(view, computer, matches!(question.check, Some((_, true)))),
-            Matter::Told => {}
+            // Of the MCP Servers page the answers are its own.
+            Matter::Mcp(_) | Matter::Told => {}
         }
     }
 }

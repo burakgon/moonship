@@ -27,7 +27,18 @@ pub struct Form {
     pub said: Option<String>,
     /// Of several, the one whose parts are shown.
     pub open: Option<usize>,
+    /// The computers it is to go to, by name: the one whose form it is until
+    /// a person ticks another.
+    pub on: Vec<String>,
+    /// Those that were told of it and did not answer yet, each as often as an
+    /// answer is to come; and what those said that took it not.
+    going: Vec<String>,
+    refused: Vec<(String, String)>,
 }
+
+/// The lists that a server of the form would go into, each with its
+/// computer's name as a sentence says it; none for the form's own.
+pub type There<'a> = [(Option<String>, &'a Told)];
 
 /// A server the text says, and what a person made of it.
 #[derive(Clone, Debug)]
@@ -78,7 +89,44 @@ impl Draft {
 
 impl Form {
     pub fn new() -> Form {
-        Form { paste: Editor::code(String::new()), read: Vec::new(), said: None, open: None }
+        Form { paste: Editor::code(String::new()), read: Vec::new(), said: None, open: None, on: Vec::new(), going: Vec::new(), refused: Vec::new() }
+    }
+
+    /// It is on its way to `to`, each named as often as it answers.
+    pub fn goes_to(&mut self, to: Vec<String>) {
+        self.said = None;
+        (self.going, self.refused) = (to, Vec::new());
+    }
+
+    /// Whether a computer is still to answer.
+    pub fn goes(&self) -> bool {
+        !self.going.is_empty()
+    }
+
+    /// Whether it waits for an answer of `computer`.
+    pub fn waits_for(&self, computer: &str) -> bool {
+        self.going.iter().any(|name| name == computer)
+    }
+
+    /// `computer` answered, with why it has it not. Whether the form is done
+    /// with: each has it. Else it stays once all have answered, for those
+    /// alone that refused it.
+    pub fn answered(&mut self, computer: &str, why: Option<String>) -> bool {
+        if let Some(at) = self.going.iter().position(|name| name == computer) {
+            self.going.remove(at);
+        }
+        self.refused.extend(why.map(|why| (computer.to_owned(), why)));
+        if self.goes() {
+            return false;
+        }
+        if self.refused.is_empty() {
+            return true;
+        }
+        let refused = std::mem::take(&mut self.refused);
+        self.said = Some(refused.iter().map(|(_, why)| why.as_str()).collect::<Vec<_>>().join(" "));
+        self.on = refused.into_iter().map(|(name, _)| name).collect();
+        self.on.dedup();
+        false
     }
 
     /// Whether there is anything in it to keep.
@@ -167,20 +215,21 @@ impl Form {
     }
 
     /// Why the name of the server at `at` cannot be its own: it is taken in
-    /// the list, or by another of the form.
-    fn taken(&self, at: usize, told: Option<&Told>) -> Option<String> {
+    /// a list that it goes into, or by another of the form.
+    fn taken(&self, at: usize, there: &There<'_>) -> Option<String> {
         let name = self.read.get(at)?.fields.name.text();
-        let known = told.and_then(|told| told.server(name)).map(|server| server.name.clone());
+        let known = there.iter().find_map(|(place, told)| Some((place, &told.server(name)?.name)));
         let twice = || self.read[..at].iter().any(|other| other.ticked && other.fields.name.text().eq_ignore_ascii_case(name)).then(|| name.to_owned());
-        known.map(|name| mcp_list::taken(&name)).or_else(|| twice().map(|name| format!("There are two called “{name}”: give one another name.")))
+        let known = known.map(|(place, name)| place.as_ref().map_or_else(|| mcp_list::taken(name), |place| format!("{place} has a “{name}” already.")));
+        known.or_else(|| twice().map(|name| format!("There are two called “{name}”: give one another name.")))
     }
 
     /// The servers ticked, or which one does not do, in which field, and why.
-    pub fn servers(&self, told: Option<&Told>) -> Result<Vec<Server>, (usize, Field, String)> {
+    pub fn servers(&self, there: &There<'_>) -> Result<Vec<Server>, (usize, Field, String)> {
         let mut servers = Vec::new();
         for (at, draft) in self.drafts().iter().enumerate().filter(|(_, draft)| draft.ticked && draft.cannot.is_none()) {
             servers.push(draft.fields.server().map_err(|(field, why)| (at, field, why))?);
-            if let Some(why) = self.taken(at, told) {
+            if let Some(why) = self.taken(at, there) {
                 return Err((at, Field::Name, why));
             }
         }
@@ -193,6 +242,7 @@ impl McpPage {
     pub(super) fn lay_out_form(&self, form: &Form, detail: Rect, bottom: i32, scale: f64, laid: &mut super::Laid) {
         let px = |n: f64| (n * scale).round() as i32;
         let Some(computer) = self.computer() else { return };
+        let there = self.form_goes_into(form);
         // Its foot: over a rule, Add Server at the right and Cancel beside it.
         let foot = bottom - px(16. + scale::CONTROL_HIGH + 10.);
         let (words, can) = form.button();
@@ -224,7 +274,7 @@ impl McpPage {
         col.y += px(12.);
         let drafts = form.drafts();
         if let [draft] = drafts {
-            self.lay_out_draft(&mut col, form, 0, draft);
+            self.lay_out_draft(&mut col, form, 0, draft, &there);
         } else if !drafts.is_empty() {
             let beside = col.width >= px(BESIDE);
             for (at, draft) in drafts.iter().enumerate() {
@@ -235,7 +285,7 @@ impl McpPage {
                 // there is room.
                 let state = match draft.fields.missing() {
                     _ if draft.cannot.is_some() => Some(("Cannot be added".to_owned(), Ink::Third)),
-                    _ if draft.ticked && form.taken(at, computer.told.as_ref()).is_some() => Some(("Its name is taken".to_owned(), Ink::Red)),
+                    _ if draft.ticked && form.taken(at, &there).is_some() => Some(("Its name is taken".to_owned(), Ink::Red)),
                     0 => None,
                     1 => Some(("1 value is missing".to_owned(), Ink::Orange)),
                     n => Some((format!("{n} values are missing"), Ink::Orange)),
@@ -256,27 +306,31 @@ impl McpPage {
             }
             if let Some((at, draft)) = form.open.and_then(|at| Some((at, drafts.get(at)?))) {
                 col.y += px(12.);
-                self.lay_out_draft(&mut col, form, at, draft);
+                self.lay_out_draft(&mut col, form, at, draft, &there);
             }
         }
+        self.lay_out_ticks(&mut col, form);
         if !drafts.is_empty() && drafts.iter().any(|draft| draft.cannot.is_none()) {
             col.y += px(8.);
             let (it, its) = if drafts.len() == 1 { ("it", "its") } else { ("them", "their") };
             let starts = if drafts.len() == 1 { "it once" } else { "each once" };
-            col.words(&format!("Every agent on {} gets {it}, and Moonship starts {starts} to see {its} tools.", computer.place()), Style::Message, Ink::Third, 19.);
+            let on = self.places_of(&form.on);
+            let there = if on.len() > 1 { " there" } else { "" };
+            let on = if on.is_empty() { computer.place() } else { crate::versions::and(&on) };
+            col.words(&format!("Every agent on {on} gets {it}, and Moonship starts {starts}{there} to see {its} tools."), Style::Message, Ink::Third, 19.);
         }
         col.end();
         laid.parts.push((Part::Button(Spot::Cancel, "Cancel".into(), look::Kind::Plain, adding), cancel, Zone::Fixed));
-        laid.parts.push((Part::Button(Spot::Save, words, look::Kind::Main, adding || !can), main, Zone::Fixed));
+        laid.parts.push((Part::Button(Spot::Save, words, look::Kind::Main, adding || !can || form.on.is_empty()), main, Zone::Fixed));
     }
 
     /// The parts of one server of the form.
-    fn lay_out_draft(&self, col: &mut Col, form: &Form, at: usize, draft: &Draft) {
+    fn lay_out_draft(&self, col: &mut Col, form: &Form, at: usize, draft: &Draft, there: &There<'_>) {
         if let Some(why) = &draft.cannot {
             col.words(why, Style::Quiet, Ink::Label, 20.);
             return;
         }
-        let taken = form.taken(at, self.computer().and_then(|computer| computer.told.as_ref()));
+        let taken = form.taken(at, there);
         self.lay_out_name(col, &draft.fields, taken.as_deref());
         self.lay_out_runs(col, &draft.fields, false);
         self.lay_out_values(col, &draft.fields);
@@ -312,7 +366,7 @@ mod tests {
         assert!(form.drafts().is_empty() && form.said.is_none());
         form.paste.insert(" more'");
         form.read(false);
-        let servers = form.servers(None).expect("a server");
+        let servers = form.servers(&[]).expect("a server");
         assert_eq!(servers[0].name, "hub");
         assert_eq!(servers[0].values, [("GITHUB_TOKEN".to_owned(), "ghp_1234567890abcdef".to_owned())]);
         assert_eq!(servers[0].runs, mcp_list::Runs::Command(["npx", "server-github", "and more"].map(str::to_owned).to_vec()));
@@ -324,7 +378,7 @@ mod tests {
         assert_eq!(form.button(), ("Add 2 Servers".into(), true), "one the list cannot keep is not counted");
         form.read[0].ticked = false;
         assert_eq!(form.button(), ("Add 1 Server".into(), true));
-        assert_eq!(form.servers(None).expect("one").iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert_eq!(form.servers(&[]).expect("one").iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["b"]);
         form.read[1].ticked = false;
         assert_eq!(form.button(), ("Add Servers".into(), false));
     }
@@ -333,8 +387,23 @@ mod tests {
     fn a_name_that_is_taken_is_said() {
         let told = Told::parse(include_str!("../../../tests/data/mcp/every-state.json")).expect("a list");
         let mut form = form("https://mcp.linear.app/mcp");
-        assert_eq!(form.servers(Some(&told)).unwrap_err(), (0, Field::Name, "There is a “linear” in your list already.".into()));
+        assert_eq!(form.servers(&[(None, &told)]).unwrap_err(), (0, Field::Name, "There is a “linear” in your list already.".into()));
+        assert_eq!(form.servers(&[(Some("studio".into()), &told)]).unwrap_err().2, "studio has a “linear” already.");
         write(&mut form, Field::Name, "linear-2");
-        assert_eq!(form.servers(Some(&told)).expect("one")[0].name, "linear-2");
+        assert_eq!(form.servers(&[(None, &told)]).expect("one")[0].name, "linear-2");
+    }
+
+    /// What one computer refuses is said for that one, and what is written
+    /// stays for it; the others have it.
+    #[test]
+    fn a_form_stays_for_the_computer_that_refused_it() {
+        let mut form = form("https://mcp.linear.app/mcp");
+        form.on = ["local", "studio", "pc"].map(str::to_owned).to_vec();
+        form.goes_to(form.on.clone());
+        assert!(form.goes() && !form.answered("local", None) && !form.answered("studio", Some("studio: its list is full.".into())));
+        assert!(form.waits_for("pc") && !form.answered("pc", None) && !form.goes());
+        assert_eq!((form.said.as_deref(), form.on.as_slice()), (Some("studio: its list is full."), &["studio".to_owned()][..]));
+        form.goes_to(form.on.clone());
+        assert!(form.said.is_none() && form.answered("studio", None), "each has it now");
     }
 }

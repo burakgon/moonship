@@ -74,6 +74,17 @@ pub enum Job {
         servers: Vec<String>,
     },
     Remove(String),
+    /// A server of another computer into this list, as `said` says it: over
+    /// the one that is there, as a person saw it at a revision, or anew. It is
+    /// switched `off` there for the agents it is off for where it comes from.
+    Put {
+        server: String,
+        said: String,
+        over: Option<u32>,
+        off: Vec<String>,
+        /// By the form of the page, which waits for it.
+        form: bool,
+    },
 }
 
 /// Where something refused is said, but for what a field says.
@@ -94,6 +105,10 @@ pub enum Happened {
     Browser { server: String, agent: String, url: String },
     /// Something was refused that has no place on the page any more.
     Failed(String),
+    /// A server of another computer was put into the list, or why not.
+    Put { server: String, form: bool, why: Option<String> },
+    /// A server is there still, and why.
+    Stays { server: String, why: String },
 }
 
 /// The server that is open, whole.
@@ -198,8 +213,10 @@ pub struct Computer {
     to_try: VecDeque<(String, Instant)>,
     trying: Vec<Trying>,
     pub signing: Vec<SigningIn>,
-    /// Servers that came into the list, till the question for them is asked.
+    /// Servers that came into the list, till the question for them is asked;
+    /// and the agents that some of them are not for, by the server.
     came: Vec<String>,
+    not_for: Vec<(String, String)>,
 }
 
 /// What stands on the page and is kept nowhere: it goes with the window.
@@ -231,7 +248,8 @@ fn pretended(folder: &Path, computer: &str, words: &[&str]) -> Result<String, St
         let _ = asked.write_all(format!("{computer} {}\n", words.join(" ")).as_bytes());
     }
     if let ["entry" | "value", ..] = words {
-        return asked::asked_at(&folder.join("mcp-servers"), words);
+        let own = folder.join(format!("mcp-servers.{computer}"));
+        return asked::asked_at(&if own.exists() { own } else { folder.join("mcp-servers") }, words);
     }
     let word = words.first().copied().unwrap_or_default();
     let own = folder.join(format!("{word}.{computer}.json"));
@@ -247,43 +265,41 @@ fn pretended(folder: &Path, computer: &str, words: &[&str]) -> Result<String, St
     Err(NO_ANSWER.into())
 }
 
-/// How long an answer to `words` may take: a server is given a minute, and a
-/// program that signs in or tells whether it is has to start first.
-fn wait(words: &[&str]) -> Duration {
-    Duration::from_secs(match words {
-        ["try", ..] => 100,
-        ["signed", _] => 100,
-        ["signin" | "signed", ..] => 55,
-        ["list" | "entry" | "value", ..] => 20,
-        _ => 45,
-    })
+/// What `connection`'s computer answers to `words`. Blocks.
+pub fn answer_of(connection: &Connection, words: &[&str]) -> Result<String, String> {
+    let folder = PRETENDED.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    match folder {
+        Some(folder) => pretended(&folder, connection.name(), words),
+        None if connection.remote() => {
+            let all: Vec<String> = std::iter::once("mcp").chain(words.iter().copied()).map(str::to_owned).collect();
+            connection.profiles_within(&all, asked::wait(words))
+        }
+        None => asked::asked(words),
+    }
 }
 
-/// Asks `connection`'s computer, on a thread of its own; `waker` wakes the
-/// window once it answered.
-fn ask(connection: &Connection, words: Vec<String>, waker: &Waker) -> Answer {
+/// What `find` finds, on a thread of its own; `waker` wakes the window once it
+/// did.
+pub fn found_by<T: Send + 'static>(waker: &Waker, find: impl FnOnce() -> T + Send + 'static) -> mpsc::Receiver<T> {
     let (tx, rx) = mpsc::channel();
-    let (connection, waker) = (connection.clone(), waker.clone());
+    let waker = waker.clone();
     // Where no thread starts, the channel is closed: no answer.
     let _ = std::thread::Builder::new().name("mcp-servers".into()).spawn(move || {
-        let said: Vec<&str> = words.iter().map(String::as_str).collect();
-        let folder = PRETENDED.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let answer = match folder {
-            Some(folder) => pretended(&folder, connection.name(), &said),
-            None if connection.remote() => {
-                let all: Vec<String> = std::iter::once("mcp".to_owned()).chain(words.iter().cloned()).collect();
-                connection.profiles_within(&all, wait(&said))
-            }
-            None => asked::asked(&said),
-        };
-        let _ = tx.send(answer);
+        let _ = tx.send(find());
         waker.wake();
     });
     rx
 }
 
+/// Asks `connection`'s computer, on a thread of its own; `waker` wakes the
+/// window once it answered.
+fn ask(connection: &Connection, words: Vec<String>, waker: &Waker) -> Answer {
+    let connection = connection.clone();
+    found_by(waker, move || answer_of(&connection, &words.iter().map(String::as_str).collect::<Vec<_>>()))
+}
+
 /// The answer, once it is there.
-fn came(answer: &Answer) -> Option<Result<String, String>> {
+pub fn came<T>(answer: &mpsc::Receiver<Result<T, String>>) -> Option<Result<T, String>> {
     match answer.try_recv() {
         Ok(answer) => Some(answer),
         Err(mpsc::TryRecvError::Empty) => None,
@@ -295,7 +311,7 @@ impl Job {
     /// The server it is of, where it is of one.
     fn server(&self) -> Option<&str> {
         match self {
-            Job::Set { server, .. } | Job::Use { server, .. } | Job::Remove(server) => Some(server),
+            Job::Set { server, .. } | Job::Use { server, .. } | Job::Remove(server) | Job::Put { server, .. } => Some(server),
             Job::Add(_) | Job::Take(..) | Job::Allow { .. } => None,
         }
     }
@@ -308,6 +324,9 @@ impl Job {
             Job::Use { server, agent, on } => vec!["use", server, agent, if *on { "on" } else { "off" }],
             Job::Allow { agent, yes, servers } => ["allow", agent, if *yes { "yes" } else { "no" }].into_iter().chain(servers.iter().map(String::as_str)).collect(),
             Job::Remove(server) => vec!["remove", server],
+            // Over the one that the person saw, whatever is told since.
+            Job::Put { server, said, over: Some(seen), .. } => return vec!["set".into(), server.clone(), seen.to_string(), said.clone()],
+            Job::Put { said, .. } => vec!["add", said],
         };
         words.into_iter().map(str::to_owned).collect()
     }
@@ -315,7 +334,7 @@ impl Job {
 
 impl Computer {
     pub fn new(Known { name, title, connection, asked }: Known) -> Computer {
-        Computer { name, title, connection, asked, seen: false, told: None, away: None, chosen: None, open: None, left: Vec::new(), form: None, draft: None, refused: None, saved: None, changes: 0, list: None, whole: None, values: Vec::new(), signed: Vec::new(), queue: VecDeque::new(), sent: None, to_try: VecDeque::new(), trying: Vec::new(), signing: Vec::new(), came: Vec::new() }
+        Computer { name, title, connection, asked, seen: false, told: None, away: None, chosen: None, open: None, left: Vec::new(), form: None, draft: None, refused: None, saved: None, changes: 0, list: None, whole: None, values: Vec::new(), signed: Vec::new(), queue: VecDeque::new(), sent: None, to_try: VecDeque::new(), trying: Vec::new(), signing: Vec::new(), came: Vec::new(), not_for: Vec::new() }
     }
 
     /// As a sentence names it: "this Mac", or its name.
@@ -476,8 +495,13 @@ impl Computer {
     }
 
     /// Whether a change of `server` is on its way.
-    fn changing(&self, server: &str) -> bool {
-        self.jobs().any(|job| matches!(job, Job::Set { .. }) && job.server() == Some(server))
+    pub fn changing(&self, server: &str) -> bool {
+        self.jobs().any(|job| matches!(job, Job::Set { .. } | Job::Put { .. }) && job.server() == Some(server))
+    }
+
+    /// Whether a server of another computer is on its way into the list.
+    pub fn is_given(&self, server: &str) -> bool {
+        self.jobs().any(|job| matches!(job, Job::Put { server: put, .. } if put.eq_ignore_ascii_case(server)))
     }
 
     /// What is on its way and waits, in its order.
@@ -485,9 +509,9 @@ impl Computer {
         self.sent.iter().map(|(job, _)| job).chain(&self.queue)
     }
 
-    /// Whether the form is on its way.
+    /// Whether the form is on its way, here or to another computer.
     pub fn adding(&self) -> bool {
-        self.jobs().any(|job| matches!(job, Job::Add(_)))
+        self.jobs().any(|job| matches!(job, Job::Add(_))) || self.form.as_ref().is_some_and(Form::goes)
     }
 
     /// Whether this one of an agent's own is on its way into the list.
@@ -545,7 +569,7 @@ impl Computer {
 
     /// Whether anything on the page turns.
     pub fn turns(&self) -> bool {
-        !self.trying.is_empty() || !self.to_try.is_empty()
+        !self.trying.is_empty() || !self.to_try.is_empty() || self.jobs().any(|job| matches!(job, Job::Put { .. }))
     }
 
     /// Why something of the server chosen was refused.
@@ -758,6 +782,11 @@ impl Computer {
         (any, happened)
     }
 
+    /// Whether its Moonship has no such list yet.
+    pub fn is_older(&self) -> bool {
+        self.away.as_ref() == Some(&self.older())
+    }
+
     /// What is said of a computer whose Moonship has no such list yet.
     pub fn older(&self) -> String {
         format!("Update Moonship on {} to set up its MCP servers here.", self.title)
@@ -826,7 +855,11 @@ impl Computer {
             _ => None,
         };
         match job {
-            Job::Add(_) => self.form = None,
+            Job::Add(_) => {
+                if self.form.as_mut().is_none_or(|form| form.answered(&self.name, None)) {
+                    self.form = None;
+                }
+            }
             Job::Remove(name) => {
                 self.left.retain(|open| open.server != *name);
                 self.open = self.open.take().filter(|open| open.server != *name);
@@ -851,7 +884,18 @@ impl Computer {
         if let Some(Pick::Server(name)) = self.chosen.clone() {
             self.choose(Pick::Server(name), waker);
         }
-        for name in added.iter().chain(&named) {
+        let mut put = None;
+        if let Job::Put { server, off, form, .. } = job {
+            happened.push(Happened::Put { server: server.clone(), form: *form, why: None });
+            put = Some(server.clone());
+            let there = |agent: &&String| self.told.as_ref().is_some_and(|told| told.agent(agent).is_some());
+            let off: Vec<String> = off.iter().filter(there).cloned().collect();
+            for agent in off.into_iter().rev() {
+                self.not_for.push((server.clone(), agent.clone()));
+                self.queue.push_front(Job::Use { server: server.clone(), agent, on: false });
+            }
+        }
+        for name in added.iter().chain(&named).chain(&put) {
             if self.server(name).is_some_and(|server| server.answered.is_none()) {
                 self.is_to_be_tried(name);
             }
@@ -920,7 +964,7 @@ impl Computer {
             match job {
                 Job::Set { server, .. } | Job::Use { server, .. } | Job::Remove(server) => name(server),
                 Job::Allow { servers, .. } => servers.iter_mut().for_each(name),
-                Job::Add(_) | Job::Take(..) => {}
+                Job::Add(_) | Job::Take(..) | Job::Put { .. } => {}
             }
         }
         self.open.iter_mut().chain(&mut self.left).for_each(|open| name(&mut open.server));
@@ -942,9 +986,13 @@ impl Computer {
         match job {
             Job::Add(_) => {
                 if let Some(form) = &mut self.form {
-                    form.refuse(why.clone());
+                    form.answered(&self.name, Some(why.clone()));
                     said = true;
                 }
+            }
+            Job::Put { server, form, .. } => {
+                happened.push(Happened::Put { server: server.clone(), form: *form, why: Some(why.clone()) });
+                return self.look(waker);
             }
             Job::Take(agent, name) => {
                 said = self.chosen == Some(Pick::Found(agent.clone(), name.clone()));
@@ -979,6 +1027,11 @@ impl Computer {
                     self.refuse(&name, On::Agent(agent.clone()), why.clone());
                 }
             }
+            // One that is not looked at is said beside its computer's name.
+            Job::Remove(server) if !self.seen => {
+                happened.push(Happened::Stays { server: server.clone(), why });
+                return self.look(waker);
+            }
             Job::Remove(server) => {
                 said = self.chosen == Some(Pick::Server(server.clone()));
                 self.refuse(server, On::Server, why.clone());
@@ -993,17 +1046,24 @@ impl Computer {
     /// Once all that was added is in the list: whether agents with lists of
     /// their own are to have it there, asked of those nobody was asked about.
     fn ask_for_those_that_came(&mut self, happened: &mut Vec<Happened>) {
-        if self.came.is_empty() || self.jobs().any(|job| matches!(job, Job::Add(_) | Job::Take(..))) {
+        if self.came.is_empty() || self.jobs().any(|job| matches!(job, Job::Add(_) | Job::Take(..) | Job::Put { .. })) {
             return;
         }
-        let servers = std::mem::take(&mut self.came);
+        let (servers, not_for) = (std::mem::take(&mut self.came), std::mem::take(&mut self.not_for));
         let Some(told) = &self.told else { return };
         let servers: Vec<String> = servers.into_iter().filter(|name| told.server(name).is_some()).collect();
-        let wants = |agent: &told::Agent| servers.iter().filter_map(|name| told.server(name)).any(|server| server.used.iter().any(|used| used.agent == agent.id && used.switch()));
-        let agents: Vec<String> = told.agents.iter().filter(|agent| agent.how == How::Own && agent.own.is_none() && agent.why.is_empty() && wants(agent)).map(|agent| agent.id.clone()).collect();
-        if !agents.is_empty() {
-            happened.push(Happened::Ask { servers, agents });
+        let is_for = |agent: &str, server: &str| !not_for.iter().any(|(of, not)| of == server && not == agent);
+        let wants = |agent: &told::Agent| servers.iter().filter_map(|name| told.server(name)).any(|server| is_for(&agent.id, &server.name) && server.used.iter().any(|used| used.agent == agent.id && used.switch()));
+        // Those that the same servers are for are asked about at once.
+        let mut asks: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+        for agent in told.agents.iter().filter(|agent| agent.how == How::Own && agent.own.is_none() && agent.why.is_empty() && wants(agent)) {
+            let its: Vec<String> = servers.iter().filter(|server| is_for(&agent.id, server)).cloned().collect();
+            match asks.iter_mut().find(|(servers, _)| *servers == its) {
+                Some((_, agents)) => agents.push(agent.id.clone()),
+                None => asks.push((its, vec![agent.id.clone()])),
+            }
         }
+        happened.extend(asks.into_iter().map(|(servers, agents)| Happened::Ask { servers, agents }));
     }
 
     fn poll_signing(&mut self, waker: &Waker, happened: &mut Vec<Happened>) -> bool {

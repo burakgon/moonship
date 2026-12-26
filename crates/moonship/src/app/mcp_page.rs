@@ -3,11 +3,13 @@
 //! under them what stands only in an agent's own list; at the right the
 //! chosen one, with how it answered, a switch for each agent, and the fields
 //! that say what it is; or the form that adds one, from whatever the
-//! server's page gives. Drawn, said and pressed here; what a computer is
-//! asked, and what it answered, is in `computer`.
+//! server's page gives. Of several computers the first tab has them all, a
+//! row for each server (`everywhere`). Drawn, said and pressed here; what a
+//! computer is asked, and what it answered, is in `computer`.
 mod add;
 mod computer;
 mod draw;
+mod everywhere;
 mod fields;
 #[cfg(test)]
 mod tests;
@@ -30,6 +32,7 @@ use crate::mcp_list::{self, told};
 use add::Form;
 use computer::{Computer, Happened, Job, On, Step, Unkept, What};
 pub use computer::{Known, Pick, pretend};
+use everywhere::{Between, Cell};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, Waker, modifiers};
 use fields::{Field, Fields, Own, Typed};
 use std::time::{Duration, Instant};
@@ -75,7 +78,18 @@ type Changed = Result<Option<(What, String, String)>, (Field, String)>;
 /// What can be pressed on the page, or hold the keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spot {
+    /// All Computers, the first tab.
+    All,
     Tab(usize),
+    /// A server among all computers: its name, which leads to its page; it on
+    /// a computer, by that one's name; and on all that lack it.
+    Name(String),
+    Cell(String, String),
+    PutAll(String),
+    /// Moonship on a computer, to be updated.
+    Update(String),
+    /// The others have the server chosen as it was.
+    ChangeThere,
     /// Add a Server… in the head, and where there is none yet.
     Add,
     FirstAdd,
@@ -116,6 +130,8 @@ pub enum Spot {
     Paste,
     Tick(usize),
     Draft(usize),
+    /// A computer that the form's servers go to, by its name.
+    On(String),
     Save,
     Cancel,
 }
@@ -123,7 +139,13 @@ pub enum Spot {
 impl Spot {
     fn word(&self) -> String {
         match self {
+            Spot::All => "tab-all".into(),
             Spot::Tab(at) => format!("tab-{at}"),
+            Spot::Name(server) => format!("name-{server}"),
+            Spot::Cell(server, computer) => format!("cell-{server}@{computer}"),
+            Spot::PutAll(server) => format!("put-all-{server}"),
+            Spot::Update(computer) => format!("update-{computer}"),
+            Spot::ChangeThere => "change-there".into(),
             Spot::Add => "add".into(),
             Spot::FirstAdd => "first-add".into(),
             Spot::HeadMore => "page-more".into(),
@@ -156,6 +178,7 @@ impl Spot {
             Spot::Paste => "paste".into(),
             Spot::Tick(at) => format!("tick-{at}"),
             Spot::Draft(at) => format!("draft-{at}"),
+            Spot::On(computer) => format!("on-{computer}"),
             Spot::Save => "save".into(),
             Spot::Cancel => "cancel".into(),
         }
@@ -244,6 +267,27 @@ enum Part {
         open: bool,
     },
     Tick(usize, bool),
+    /// A server among all computers: its tile, its name and what it is.
+    Name {
+        server: String,
+        line: String,
+    },
+    /// It on one of them, named by its `title`: how it stands there, what of
+    /// that is written, and all of it as a sentence.
+    Cell {
+        server: String,
+        computer: String,
+        title: String,
+        cell: Cell,
+        says: &'static str,
+        sentence: String,
+    },
+    /// A computer that the form's servers go to, where it is ticked.
+    On {
+        computer: String,
+        title: String,
+        on: bool,
+    },
     Rule,
 }
 
@@ -264,6 +308,9 @@ impl Part {
             Part::Paste => one(Spot::Paste),
             Part::Draft { at, .. } => one(Spot::Draft(*at)),
             Part::Tick(at, _) => one(Spot::Tick(*at)),
+            Part::Name { server, .. } => one(Spot::Name(server.clone())),
+            Part::Cell { server, computer, .. } => one(Spot::Cell(server.clone(), computer.clone())),
+            Part::On { computer, .. } => one(Spot::On(computer.clone())),
             _ => Vec::new(),
         }
     }
@@ -293,8 +340,15 @@ pub enum Outcome {
         ends: bool,
         which: Vec<(String, Do)>,
     },
-    /// Remove…, asked over the page, of a server of the computer named.
-    Remove(String, String),
+    /// Remove…, asked over the page, of a server of the computer named; and
+    /// of those others, where a person ticks it.
+    Remove {
+        computer: String,
+        server: String,
+        also: Vec<String>,
+    },
+    /// Moonship on the computer named is to be updated.
+    Moonship(String),
     /// Whether agents with lists of their own are to have servers there.
     Ask(Asks),
     /// A page to sign an agent of the computer named in to a server on, for
@@ -318,6 +372,29 @@ pub enum Do {
     SignIn { server: String, agent: String, profile: String },
 }
 
+/// What is asked over the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// Whether agents with lists of their own are to have servers there.
+    Own(Asks),
+    /// Whether a server is removed, as `Outcome::Remove` says it.
+    Remove { computer: String, server: String, also: Vec<String> },
+    /// What of a server goes along to other computers.
+    Along,
+}
+
+/// What a person answered to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    /// Yes, and whether its box is ticked.
+    Yes(bool),
+    /// Its third answer.
+    Other,
+    No,
+    /// It was put away with Esc.
+    Nothing,
+}
+
 /// The servers and the agents of a question for agents' own lists, on the
 /// computer named.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -331,7 +408,7 @@ pub struct Asks {
 struct Laid {
     sheet: Rect,
     page_head: page::HeadLaid,
-    /// The computers, each a tab with its words and the ink of its dot.
+    /// All Computers, and each of them, a tab.
     tabs: Option<(Rect, Vec<Rect>)>,
     body: Rect,
     list: Option<Rect>,
@@ -361,9 +438,19 @@ impl Laid {
             page::Part::More => Some((Spot::HeadMore, r, Zone::Fixed)),
             _ => None,
         });
-        let tabs = self.tabs.iter().flat_map(|(_, each)| each.iter().enumerate().map(|(at, r)| (Spot::Tab(at), *r, Zone::Fixed)));
+        let tabs = self.tabs.iter().flat_map(|(_, each)| each.iter().enumerate().map(|(at, r)| (at.checked_sub(1).map_or(Spot::All, Spot::Tab), *r, Zone::Fixed)));
         let parts = self.parts.iter().flat_map(|(part, r, zone)| part.spots(*r, self.scale).into_iter().map(|(spot, r)| (spot, r, *zone)));
         head.chain(tabs).chain(parts).collect()
+    }
+
+    /// A column that became shorter than it is scrolled ends where it is seen.
+    fn within(&mut self, list_top: i32, detail_top: i32) {
+        for (zone, beyond) in [(Zone::List, list_top - self.rows_most), (Zone::Detail, detail_top - self.detail_most)] {
+            if beyond > 0 {
+                self.parts.iter_mut().filter(|(.., of)| *of == zone).for_each(|(_, r, _)| r.y += beyond);
+                self.tips.iter_mut().filter(|(_, of, _)| *of == zone).for_each(|(r, ..)| r.y += beyond);
+            }
+        }
     }
 
     fn at(&self, x: f64, y: f64) -> Option<Spot> {
@@ -579,25 +666,34 @@ pub struct McpPage {
     wants: Option<Show>,
     /// Questions that came with an answer, till one can be asked.
     to_ask: Vec<Asks>,
+    between: Between,
 }
 
 impl McpPage {
-    /// Settings shows it, for `computers`, the one in front first.
-    pub fn show(&mut self, computers: Vec<Known>, waker: &Waker) {
+    /// Settings shows it, for `computers`, the one in front first, and says
+    /// which saved ones are not connected (`absent`). Several of them are
+    /// shown together first.
+    pub fn show(&mut self, computers: Vec<Known>, absent: Vec<String>, waker: &Waker) {
         self.elsewhere.splice(0..0, std::mem::take(&mut self.computers));
         for now in computers {
             let computer = self.taken_up(now);
             self.computers.push(computer);
         }
+        self.are_absent(absent);
         self.look(waker);
         (self.tab, self.list_top, self.detail_top) = (0, 0, 0);
         (self.focus, self.hover, self.held, self.over) = (None, None, None, None);
+        self.begin_between();
+        if self.computers.len() > 1 {
+            self.show_all();
+        }
     }
 
     /// Settings shows it still, and these computers answer now: one that did
     /// not before has its tab after the others. One that does not any more
     /// keeps its own, with what is written there.
-    pub fn go_on(&mut self, computers: Vec<Known>, waker: &Waker) {
+    pub fn go_on(&mut self, computers: Vec<Known>, absent: Vec<String>, waker: &Waker) {
+        self.are_absent(absent);
         for now in computers {
             if let Some(computer) = self.computers.iter_mut().find(|computer| computer.name == now.name) {
                 if computer.known(now) {
@@ -670,6 +766,7 @@ impl McpPage {
         self.blur(waker);
         self.put_form_away();
         self.wants = None;
+        self.leave_between();
         self.computers.iter_mut().for_each(Computer::close_eyes);
     }
 
@@ -726,6 +823,8 @@ impl McpPage {
     pub fn go_to(&mut self, computer: Option<&str>, show: Show, waker: &Waker) {
         if let Some(at) = computer.and_then(|name| self.computers.iter().position(|known| known.name == name)) {
             self.go_to_tab(at, waker);
+        } else if self.between.all && show != Show::List {
+            self.go_to_tab(0, waker);
         }
         self.wants = Some(show);
         self.show_wanted(waker);
@@ -749,6 +848,7 @@ impl McpPage {
         self.blur(waker);
         self.put_form_away();
         self.wants = None;
+        self.leave_all();
         self.tab = at;
         (self.list_top, self.detail_top) = (0, 0);
         if let Some(computer) = self.computer_mut() {
@@ -781,7 +881,10 @@ impl McpPage {
             return;
         }
         if computer.form.is_none() {
-            computer.form = Some(computer.draft.take().unwrap_or_else(Form::new));
+            let mut form = computer.draft.take().unwrap_or_else(Form::new);
+            // It goes to this computer, whatever was ticked in it before.
+            form.on = vec![computer.name.clone()];
+            computer.form = Some(form);
             self.detail_top = 0;
         }
         self.focus = Some(Spot::Paste);
@@ -799,13 +902,13 @@ impl McpPage {
             computer.draft = Some(form).filter(Form::written);
             self.detail_top = 0;
         }
-        if !matches!(self.focus, Some(Spot::Add | Spot::Tab(_))) {
+        if !matches!(self.focus, Some(Spot::Add | Spot::All | Spot::Tab(_))) {
             self.focus = None;
         }
     }
 
     fn fields(&self) -> Option<&Fields> {
-        let computer = self.computer()?;
+        let computer = self.computer().filter(|_| !self.all_shown())?;
         match &computer.form {
             Some(form) => form.fields(),
             None => computer.open.as_ref().map(|open| &open.fields),
@@ -813,6 +916,9 @@ impl McpPage {
     }
 
     fn fields_mut(&mut self) -> Option<&mut Fields> {
+        if self.all_shown() {
+            return None;
+        }
         let computer = self.computer_mut()?;
         match &mut computer.form {
             Some(form) => form.fields_mut(),
@@ -849,7 +955,7 @@ impl McpPage {
 
     /// Whether something on it turns while it is looked at.
     pub fn turns(&self) -> bool {
-        self.inside.is_some() && self.computer().is_some_and(Computer::turns)
+        self.inside.is_some() && self.computers.iter().any(Computer::turns) || self.goes_between()
     }
 
     /// When it has to be drawn again though nothing happened.
@@ -897,8 +1003,8 @@ impl McpPage {
 
     /// The same; servers that wait to be tried are started only with `tries`.
     fn take_in(&mut self, tries: bool, waker: &Waker) -> (bool, Vec<Outcome>) {
-        let (mut any, mut outcomes) = (false, Vec::new());
-        let shown = self.inside.map(|_| self.tab);
+        let (mut any, mut outcomes, mut went) = (false, Vec::new(), Vec::new());
+        let shown = self.inside.filter(|_| !self.all_shown()).map(|_| self.tab);
         // Rows come and go with an answer, and so does the server whose
         // fields these are: the keys stay with what they were in.
         let forming = self.forming();
@@ -918,15 +1024,24 @@ impl McpPage {
                     Happened::Ask { servers, agents } => self.to_ask.push(Asks { computer: computer.name.clone(), agents, servers }),
                     Happened::Browser { server, agent, url } => outcomes.push(Outcome::Browser { computer: computer.name.clone(), server, agent, url }),
                     Happened::Failed(why) => outcomes.push(Outcome::Failed(why)),
+                    Happened::Put { server, form, why } => went.push((computer.name.clone(), server, form, why)),
+                    Happened::Stays { server, why } => went.push((computer.name.clone(), server, false, Some(why))),
                 }
             }
+        }
+        for (computer, server, form, why) in went {
+            self.went(&computer, &server, form, why, &mut outcomes);
+        }
+        any |= self.take_carried(waker, &mut outcomes);
+        if tries {
+            any |= self.compare(waker);
         }
         if any {
             let there = |page: &McpPage, own: Option<Own>| page.fields().and_then(|fields| fields.rows.iter().position(|row| Some(row.own) == own));
             if forming && !self.forming() {
                 // The form that was added is gone.
                 self.detail_top = 0;
-                if !matches!(self.focus, Some(Spot::Add | Spot::Tab(_))) {
+                if !matches!(self.focus, Some(Spot::Add | Spot::All | Spot::Tab(_))) {
                     self.focus = None;
                 }
             }
@@ -949,7 +1064,10 @@ impl McpPage {
 
     /// The question to ask now, where one came with an answer and is still
     /// to be asked.
-    pub fn next_question(&mut self) -> Option<(Asks, Question)> {
+    pub fn next_question(&mut self) -> Option<(Asked, Question)> {
+        if let Some(question) = self.next_along() {
+            return Some((Asked::Along, question));
+        }
         while !self.to_ask.is_empty() {
             let mut asks = self.to_ask.remove(0);
             if let Some(told) = self.computers.iter().find(|computer| computer.name == asks.computer).and_then(|computer| computer.told.as_ref()) {
@@ -959,7 +1077,7 @@ impl McpPage {
             if let Some(mut question) = self.question(&asks) {
                 // It comes by itself, a moment after a Return maybe.
                 question.unasked();
-                return Some((asks, question));
+                return Some((Asked::Own(asks), question));
             }
         }
         None
@@ -981,10 +1099,12 @@ impl McpPage {
             many => format!("{} servers", many.len()),
         };
         let whose: Vec<String> = agents.iter().map(|agent| format!("{}'s", agent.title)).collect();
+        // Which computer's, where there are several.
+        let on = if self.computers.len() > 1 { format!(" on {}", computer.place()) } else { String::new() };
         let (title, says) = match agents.as_slice() {
             [] => return None,
-            [one] => (format!("Add {what} to {}'s own list?", one.title), "It reads servers only from a list of its own. Moonship adds its entry and changes nothing else there. It then has it outside Moonship, too."),
-            _ => (format!("Add {what} to {} own lists?", page::names(&whose)), "They read servers only from a list of their own. Moonship adds its entry and changes nothing else there. They then have it outside Moonship, too."),
+            [one] => (format!("Add {what} to {}'s own list{on}?", one.title), "It reads servers only from a list of its own. Moonship adds its entry and changes nothing else there. It then has it outside Moonship, too."),
+            _ => (format!("Add {what} to {} own lists{on}?", page::names(&whose)), "They read servers only from a list of their own. Moonship adds its entry and changes nothing else there. They then have it outside Moonship, too."),
         };
         let says = if servers.len() == 1 { says.to_owned() } else { says.replace("its entry", "its entries").replace("has it", "has them").replace("have it", "have them") };
         let mut question = Question::new(WORDS, title, vec![(Tone::Plain, says)], "Add").declining("Don't Add");
@@ -1007,16 +1127,31 @@ impl McpPage {
         Some(question)
     }
 
-    /// What a person answered to it.
-    pub fn answered(&mut self, asks: &Asks, yes: bool, waker: &Waker) {
+    /// What a person answered to what was asked over the page. Don't Add is an
+    /// answer, too: it is kept, and not asked again; Esc is none.
+    pub fn answered(&mut self, asked: Asked, said: Said, waker: &Waker) {
+        match (asked, said) {
+            (Asked::Own(asks), Said::Yes(_) | Said::No) => self.may_write(&asks, said != Said::No, waker),
+            (Asked::Remove { computer, server, also }, Said::Yes(ticked)) => {
+                self.remove(&computer, &server, waker);
+                also.iter().filter(|_| ticked).for_each(|computer| self.remove(computer, &server, waker));
+            }
+            (Asked::Along, said) => self.along_answered(said, waker),
+            _ => {}
+        }
+    }
+
+    /// Whether Moonship may add its entries to agents' own lists.
+    fn may_write(&mut self, asks: &Asks, yes: bool, waker: &Waker) {
         let Some(computer) = self.computers.iter_mut().find(|computer| computer.name == asks.computer) else { return };
         for agent in &asks.agents {
             computer.change(Job::Allow { agent: agent.clone(), yes, servers: asks.servers.clone() }, waker);
         }
     }
 
-    /// What goes with a server that is removed: who has it.
-    pub fn removal(&self, computer: &str, server: &str) -> Option<Question> {
+    /// What goes with a server that is removed: who has it; and whether it
+    /// goes from the computers of `also` as well, which nobody ticked yet.
+    pub fn removal(&self, computer: &str, server: &str, also: &[String]) -> Option<Question> {
         const WORDS: Words = Words { card: "mcp-remove", cancel: "cancel", accept: "remove" };
         let computer = self.computers.iter().find(|known| known.name == computer)?;
         let told = computer.told.as_ref()?;
@@ -1043,10 +1178,15 @@ impl McpPage {
         if !have.is_empty() {
             lines.push((Tone::Plain, format!("{} {} it from your next message on.{terminal}", names(&have), if have.len() == 1 { "loses" } else { "lose" })));
         }
-        Some(Question::new(WORDS, format!("Remove {}?", server.name), lines, "Remove Server"))
+        let from = if self.computers.len() > 1 { format!(" from {}", computer.place()) } else { String::new() };
+        let mut question = Question::new(WORDS, format!("Remove {}{from}?", server.name), lines, "Remove Server");
+        if !also.is_empty() {
+            question.check = Some((format!("From {}, too", crate::versions::and(&self.places_of(also))), false));
+        }
+        Some(question)
     }
 
-    pub fn remove(&mut self, computer: &str, server: &str, waker: &Waker) {
+    fn remove(&mut self, computer: &str, server: &str, waker: &Waker) {
         if let Some(computer) = self.computers.iter_mut().find(|known| known.name == computer) {
             computer.change(Job::Remove(server.to_owned()), waker);
         }
@@ -1064,7 +1204,8 @@ impl McpPage {
         // one has something to do.
         let mut tabs = None;
         if self.computers.len() > 1 {
-            let widths: Vec<i32> = self.computers.iter().map(|computer| wide(Style::Message, &computer.title, scale) + px(if self.wants_someone(computer).is_some() { 20. + DOT } else { 20. })).collect();
+            let of = |computer: &Computer| wide(Style::Message, &computer.title, scale) + px(if self.wants_someone(computer).is_some() { 20. + DOT } else { 20. });
+            let widths: Vec<i32> = std::iter::once(wide(Style::Message, ALL, scale) + px(20.)).chain(self.computers.iter().map(of)).collect();
             let (x, y, room) = (sheet.x + px(20.), head.y + head.height + px(4.), sheet.width - px(40.));
             head.height += px(36.);
             let need: i32 = widths.iter().sum::<i32>() + px(4.);
@@ -1083,10 +1224,15 @@ impl McpPage {
         }
         let mut body = Rect { x: sheet.x, y: head.y + head.height, width: sheet.width, height: (sheet.height - head.height).max(0) };
         let mut laid = Laid { sheet, page_head, tabs, body, list: None, rows_view: Rect::default(), rows_most: 0, detail_view: body, detail_most: 0, parts: Vec::new(), tips: Vec::new(), scale };
+        if self.all_shown() {
+            self.lay_out_everywhere(body, scale, &mut laid);
+            laid.within(self.list_top, self.detail_top);
+            return laid;
+        }
         let Some(computer) = self.computer() else { return laid };
         if let Some(why) = &computer.away {
-            let again = (why != &computer.older()).then(|| vec![(Spot::Again, "Try Again".to_owned(), Kind::Plain)]);
-            lay_out_state(&mut laid, body, "", why, again.unwrap_or_default(), scale);
+            let again = if computer.is_older() { (Spot::Update(computer.name.clone()), "Update Moonship") } else { (Spot::Again, "Try Again") };
+            lay_out_state(&mut laid, body, "", why, vec![(again.0, again.1.to_owned(), Kind::Plain)], scale);
             return laid;
         }
         let Some(told) = &computer.told else {
@@ -1117,7 +1263,7 @@ impl McpPage {
         // The list, narrower where the page is.
         let narrow = sheet.width < px(NARROW);
         let mut detail = body;
-        if !(told.servers.is_empty() && told.found.is_empty()) {
+        if !(told.servers.is_empty() && told.found.is_empty()) && !self.between.all {
             let list = Rect { width: px(if narrow { LIST_NARROW } else { LIST }), ..body };
             laid.list = Some(list);
             laid.rows_view = Rect { x: list.x + px(8.), y: list.y + px(8.), width: list.width - px(16.), height: (list.height - px(16.)).max(0) };
@@ -1147,14 +1293,7 @@ impl McpPage {
                 None => {}
             }
         }
-        // A column that became shorter than it is scrolled ends where it is
-        // seen.
-        for (zone, beyond) in [(Zone::List, self.list_top - laid.rows_most), (Zone::Detail, self.detail_top - laid.detail_most)] {
-            if beyond > 0 {
-                laid.parts.iter_mut().filter(|(.., of)| *of == zone).for_each(|(_, r, _)| r.y += beyond);
-                laid.tips.iter_mut().filter(|(_, of, _)| *of == zone).for_each(|(r, ..)| r.y += beyond);
-            }
-        }
+        laid.within(self.list_top, self.detail_top);
         laid
     }
 
@@ -1415,6 +1554,7 @@ impl McpPage {
             }
             _ => {}
         }
+        self.lay_out_on(&mut col, &server.name);
         col.caption("Used By");
         if told.agents.is_empty() {
             col.words(&format!("No agent was found on {}.", computer.place()), Style::Message, Ink::Third, 19.);
@@ -1819,6 +1959,8 @@ impl McpPage {
         (self.list_top, self.detail_top) = (self.list_top.min(laid.rows_most), self.detail_top.min(laid.detail_most));
         let had = self.focus.clone();
         let outcome = self.take(view, event, &laid, scale);
+        // What is looked at now may be on several computers.
+        self.compare(&view.waker());
         // What the keys went to comes into sight, where it is now.
         if self.focus != had
             && let Some(focus) = self.focus.clone()
@@ -2068,6 +2210,7 @@ impl McpPage {
             0x24 | 0x4c if matches!(focus, Some(Spot::Field(_) | Spot::Back(_))) => self.enter(&waker),
             _ if writes => self.edit(view, key, laid),
             _ if focus == Some(Spot::Said) && self.reads_key(key) => self.edit(view, key, laid),
+            0x7b..=0x7e if self.among_cells(key.code, laid) => {}
             // Up and down the list, where no field has the keys.
             0x7e | 0x7d if !self.forming() => self.step(key.code == 0x7d, laid, &waker),
             0x24 | 0x4c | 0x31 if !key.repeat => match focus {
@@ -2372,21 +2515,21 @@ impl McpPage {
 
     /// Adds what the form says, or goes to what is missing in it.
     fn save(&mut self, waker: &Waker) {
-        let Some(computer) = self.computer_mut().filter(|computer| !computer.adding()) else { return };
-        let told = computer.told.as_ref();
-        let Some(form) = &mut computer.form else { return };
-        if form.drafts().is_empty() {
-            form.read(true);
-            self.focus = Some(Spot::Paste);
-            return;
-        }
-        match form.servers(told) {
-            Ok(servers) if servers.is_empty() => {}
-            Ok(servers) => {
-                form.said = None;
-                computer.change(Job::Add(computer::added(&servers)), waker);
+        let Some(form) = self.computer().filter(|computer| !computer.adding()).and_then(|computer| computer.form.as_ref()) else { return };
+        let servers = (!form.drafts().is_empty()).then(|| form.servers(&self.form_goes_into(form)));
+        let nowhere = form.on.is_empty();
+        let Some(form) = self.computer_mut().and_then(|computer| computer.form.as_mut()) else { return };
+        match servers {
+            None => {
+                form.read(true);
+                self.focus = Some(Spot::Paste);
             }
-            Err((at, field, why)) => {
+            Some(Ok(servers)) if servers.is_empty() || nowhere => {}
+            Some(Ok(servers)) => {
+                form.said = None;
+                self.add_everywhere(servers, waker);
+            }
+            Some(Err((at, field, why))) => {
                 if form.read.len() > 1 {
                     form.open = Some(at);
                 }
@@ -2466,10 +2609,20 @@ impl McpPage {
         let chosen = self.computer().and_then(Computer::chosen_server).map(|server| server.name.clone());
         let name = self.computer().map(|computer| computer.name.clone()).unwrap_or_default();
         match spot {
+            Spot::All => {
+                self.go_to_all(waker);
+                self.focus = self.focus.is_some().then_some(Spot::All);
+            }
             Spot::Tab(at) => {
                 self.go_to_tab(at, waker);
                 self.focus = self.focus.is_some().then_some(Spot::Tab(at));
             }
+            Spot::Name(server) => self.press_name(&server, waker),
+            Spot::Cell(server, computer) => return self.press_cell(&server, &computer, waker),
+            Spot::PutAll(server) => self.put_on_all(&server, waker),
+            Spot::Update(computer) => return Outcome::Moonship(computer),
+            Spot::ChangeThere => self.change_there(waker),
+            Spot::On(computer) => self.press_on(&computer),
             Spot::Add | Spot::FirstAdd => self.begin(waker),
             Spot::HeadMore => return laid.rect(&Spot::HeadMore).map_or(Outcome::Stay, Outcome::HeadMore),
             // One pressed where the list's edge cuts it comes into sight.
@@ -2502,7 +2655,7 @@ impl McpPage {
                     computer.try_it(&server, waker);
                 }
             }
-            Spot::Remove => return chosen.map_or(Outcome::Stay, |server| Outcome::Remove(name, server)),
+            Spot::Remove => return chosen.map_or(Outcome::Stay, |server| Outcome::Remove { also: self.also_have(&server, &name), computer: name, server }),
             Spot::Use(agent) => return chosen.map_or(Outcome::Stay, |server| self.switch(&server, &agent, waker)),
             Spot::SignIn(agent) => return chosen.map_or(Outcome::Stay, |server| self.sign_in(&server, &agent, laid, waker)),
             Spot::CancelSignIn(agent) => {
@@ -2710,6 +2863,7 @@ impl McpPage {
 }
 
 const ADD: &str = "Add a Server…";
+const ALL: &str = "All Computers";
 const PASTE_ENV: &str = "Paste .env…";
 /// What stands for a value that is not shown.
 const DOTS: &str = "••••••••••••";

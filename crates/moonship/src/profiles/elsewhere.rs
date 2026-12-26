@@ -93,11 +93,16 @@ pub struct Along {
     pub stays: Vec<(String, Why)>,
 }
 
+/// The path of its own computer that `value` is, or that stands in it: in an
+/// option with its value, a list of folders, a word of a list.
+pub(crate) fn path_in(value: &str) -> Option<&str> {
+    let path = |part: &&str| *part == "~" || part.starts_with("~/") || part.starts_with('/') || part.starts_with("file:");
+    Some(value).filter(path).or_else(|| value.split(['=', ':', ',', ';', ' ', '"', '\'']).find(path).filter(|_| !value.contains("://")))
+}
+
 /// Whether `value` leads somewhere on its own computer alone.
 fn leads(value: &str) -> Option<Why> {
-    let path = |part: &str| part == "~" || part.starts_with("~/") || part.starts_with('/') || part.starts_with("file:");
-    // An option with its value, a list of folders, a word of a list.
-    if value.split(['=', ':', ',', ';', ' ', '"', '\'']).any(path) && !value.contains("://") || path(value) {
+    if path_in(value).is_some() {
         return Some(Why::Path);
     }
     let host = value.split_once("://").map(|(_, rest)| rest.rsplit_once('@').map_or(rest, |(_, rest)| rest)).unwrap_or(value);

@@ -42,6 +42,8 @@ fn said(laid: &Laid) -> String {
             Part::Words(words, ..) | Part::Middle(words, ..) | Part::Button(_, words, ..) | Part::Small(_, words, _) => words.clone(),
             Part::Row { name, line, .. } => format!("{name} | {line}"),
             Part::Draft { name, says, .. } => format!("{name} | {says}"),
+            Part::Name { server, line } => format!("{server} | {line}"),
+            Part::Cell { sentence, .. } => sentence.clone(),
             _ => String::new(),
         })
         .collect::<Vec<_>>()
@@ -91,6 +93,15 @@ fn stands_right(laid: &Laid, called: &str) {
             Part::Row { name, line, room, .. } => {
                 assert!(fits(Style::Message, line, *room), "{called}: “{line}” is cut under {name}");
                 assert!(fits(Style::Quiet, name, *room) || laid.tips.iter().any(|(tip, ..)| tip == r), "{called}: “{name}” is cut and no tip says it");
+            }
+            Part::Name { server, line } => {
+                let room = r.width - ((TILE + 11.) * laid.scale).round() as i32;
+                assert!(fits(Style::Quiet, server, room) && fits(Style::Message, line, room) || laid.tips.iter().any(|(tip, ..)| tip == r), "{called}: “{server}” is cut and no tip says it");
+            }
+            // The computer's name may be cut: the tip has the whole sentence.
+            Part::Cell { says, sentence, .. } => {
+                assert!(fits(Style::Message, says, r.width - (39. * laid.scale) as i32), "{called}: “{says}” is cut in {r:?}");
+                assert!(laid.tips.iter().any(|(tip, _, words)| tip == r && words.starts_with(sentence.as_str())), "{called}: no tip says “{sentence}”");
             }
             Part::Draft { name, named, says, said, .. } => {
                 assert!(fits(Style::Message, says, said.width), "{called}: “{says}” is cut for {name}");
@@ -163,7 +174,7 @@ fn long_names_stand_right_too() {
         let laid = page.lay_out(size, scale);
         stands_right(&laid, called);
         let (whole, each) = laid.tabs.clone().expect("the tabs");
-        assert_eq!(each.len(), 4);
+        assert_eq!(each.len(), 5, "All Computers, and each of them");
         assert!(whole.x + whole.width <= laid.sheet.x + laid.sheet.width && each.iter().all(|tab| tab.x + tab.width <= whole.x + whole.width), "{called}: {whole:?} {each:?} in {:?}", laid.sheet);
     });
 }
@@ -686,16 +697,16 @@ fn all_that_can_be_added_are_one_of_each_name() {
 #[test]
 fn removing_says_who_loses_it() {
     let mut page = every_state();
-    let question = page.removal("local", "postgres").expect("a question");
+    let question = page.removal("local", "postgres", &[]).expect("a question");
     assert_eq!(question.title, "Remove postgres?");
     assert_eq!(question.lines[1].1, "Claude Code and Codex lose it from your next message on. In a Terminal, Claude Code loses it once Moonship starts it again.");
-    assert_eq!(page.removal("local", "new").expect("a question").lines.len(), 1);
+    assert_eq!(page.removal("local", "new", &[]).expect("a question").lines.len(), 1);
     // One that is kept from it in one of its profiles loses it in the other.
     let told = page.computers[0].told.as_mut().unwrap();
     let github = told.servers.iter_mut().find(|server| server.name == "github").unwrap();
     github.used.retain(|used| used.agent == "codex");
     (github.used[0].on, github.used[0].fixed, github.used[0].why) = (false, true, KEPT.into());
-    assert_eq!(page.removal("local", "github").expect("a question").lines[1].1, "Codex loses it from your next message on.");
+    assert_eq!(page.removal("local", "github", &[]).expect("a question").lines[1].1, "Codex loses it from your next message on.");
 }
 
 /// What goes is what the server has. Something always does: a removal is a
@@ -703,10 +714,130 @@ fn removing_says_who_loses_it() {
 #[test]
 fn removing_says_what_goes_with_it() {
     let mut page = every_state();
-    let lost = |page: &McpPage, name: &str| page.removal("local", name).expect("a question").lines.into_iter().filter(|(tone, _)| *tone == Tone::Lost).map(|(_, words)| words).collect::<Vec<_>>();
+    let lost = |page: &McpPage, name: &str| page.removal("local", name, &[]).expect("a question").lines.into_iter().filter(|(tone, _)| *tone == Tone::Lost).map(|(_, words)| words).collect::<Vec<_>>();
     assert_eq!(lost(&page, "postgres"), ["Its variables and headers go with it."], "nobody told yet what it has");
     for (name, says) in [("github", "Its variables go with it."), ("new", "Its command goes with it."), ("tracker", "Its headers go with it."), ("linear", "Its address goes with it.")] {
         show(&mut page, server(name));
         assert_eq!(lost(&page, name), [says], "{name}");
     }
+}
+
+// --- All computers
+
+fn command(name: &str, words: &[&str], values: &[(&str, &str)]) -> mcp_list::Server {
+    let mut server = mcp_list::Server::new(name, mcp_list::Runs::Command(words.iter().map(|word| (*word).to_owned()).collect()));
+    server.values = values.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+    server
+}
+
+/// This Mac with a server in every state, studio with some of them, one that
+/// is another there and one that lacks its key, and as many more: one whose
+/// Moonship is too old, one whose list does not read, and one that is away.
+fn several(count: usize) -> McpPage {
+    let fewer = |without: &[&str]| {
+        let mut told = Told::parse(EVERY).unwrap();
+        told.servers.retain(|server| !without.contains(&server.name.as_str()));
+        told.json()
+    };
+    let studio = fewer(&["postgres", "memory", "new", "slow"]);
+    let all = [("local", "This Mac", EVERY), ("studio", "studio", studio.as_str()), ("the-build-computer", "the-build-computer", EVERY), ("shed", "shed", UNREADABLE)];
+    let mut page = page_of(&all[..count.min(all.len())]);
+    if count > 2 {
+        page.computers[2].away = Some(page.computers[2].older());
+    }
+    page.are_absent((all.len()..count).map(|at| format!("barn-{at}")).collect());
+    let github = command("github", &["npx", "-y", "@modelcontextprotocol/server-github"], &[("GITHUB_TOKEN", "made-up-token-0123456789")]);
+    page.reads_as("github", &[("local", &github), ("studio", &command("github", &["npx", "-y", "@modelcontextprotocol/server-github"], &[("GITHUB_TOKEN", "")]))]);
+    let search = command("search", &["node", "/opt/search/search.mjs"], &[]);
+    page.reads_as("search", &[("local", &search), ("studio", &command("search", &["other-search"], &[]))]);
+    page.show_all();
+    page
+}
+
+fn cells(laid: &Laid) -> Vec<(String, &'static str, String)> {
+    laid.parts.iter().filter_map(|(part, ..)| if let Part::Cell { server, computer, cell, sentence, .. } = part { Some((format!("{server}@{computer}"), cell.word(), sentence.clone())) } else { None }).collect()
+}
+
+/// Every cell is as wide as the others and stands under those of its
+/// computer, whatever it says; where they have no room beside a name they go
+/// on in the next line, never to the side.
+#[test]
+fn all_computers_stand_right_at_every_width_and_scale() {
+    for count in [2, 5] {
+        let mut page = several(count);
+        page.refuses("studio", "postgres", "Its list could not be changed: another program changes it at the moment, try it again in a while.");
+        sizes(|size, scale, place, at| {
+            let called = format!("{count} computers {at}");
+            page.inside = Some(place);
+            let laid = page.lay_out(size, scale);
+            stands_right(&laid, &called);
+            let all: Vec<(&str, Rect)> = laid.parts.iter().filter_map(|(part, r, _)| if let Part::Cell { computer, .. } = part { Some((computer.as_str(), *r)) } else { None }).collect();
+            assert_eq!(all.len(), 14 * count, "{called}: a cell for each of them");
+            for (computer, r) in &all {
+                assert_eq!(r.width, all[0].1.width, "{called}");
+                assert_eq!(all.iter().find(|(of, _)| of == computer).unwrap().1.x, r.x, "{called}: {computer} is one column");
+            }
+            assert!(laid.list.is_none() && laid.rect(&Spot::PutAll("postgres".into())).is_some() && laid.rect(&Spot::PutAll("figma".into())).is_none(), "{called}");
+        });
+        // The page of a server has them, too.
+        page.leave_all();
+        for name in ["github", "search", "postgres"] {
+            show(&mut page, server(name));
+            sizes(|size, scale, place, at| {
+                page.inside = Some(place);
+                let laid = page.lay_out(size, scale);
+                stands_right(&laid, &format!("{name} on {count} computers {at}"));
+                assert_eq!(cells(&laid).len(), count, "{name} {at}");
+            });
+        }
+    }
+}
+
+/// A cell says how a server stands there, in words as well as in its colour.
+#[test]
+fn a_cell_says_how_a_server_stands_on_a_computer() {
+    let mut page = several(5);
+    page.inside = Some(Place::of(Section::Mcp, (1200, 800), 1.));
+    let laid = page.lay_out((1200, 800), 1.);
+    let here = page.computers[0].place();
+    let all = cells(&laid);
+    for (at, word, says) in [
+        ("github@local", "works", format!("github on {here}: works, 12 tools")),
+        ("postgres@studio", "empty", "postgres is not on studio".into()),
+        ("figma@studio", "failed", "figma on studio failed. The variable FIGMA_TOKEN is not set.".into()),
+        ("new@local", "untried", format!("new on {here}: not tried yet")),
+        ("linear@studio", "signin", "linear on studio: needs you to sign in".into()),
+        ("github@studio", "lacks", "github on studio lacks GITHUB_TOKEN".into()),
+        ("search@studio", "different", format!("search on studio is another one than {here}'s: node search.mjs")),
+        ("github@the-build-computer", "older", "the-build-computer needs a newer Moonship".into()),
+        ("github@barn-4", "away", "barn-4 is not connected".into()),
+    ] {
+        let cell = all.iter().find(|(of, ..)| of == at).unwrap_or_else(|| panic!("no cell {at}"));
+        assert!(cell.1 == word && cell.2.starts_with(&says), "{at}: {cell:?}");
+    }
+    // What is read to compare them is in nothing that the page says.
+    assert!(!page.describe((1200, 800), 1.).contains("made-up-token"));
+    // Its tools are said under the pointer.
+    let r = laid.rect(&Spot::Cell("github".into(), "local".into())).unwrap();
+    assert!(laid.tips.iter().any(|(tip, _, words)| *tip == r && words.ends_with("get_pull_request, get_pull_request_diff, list_commits, list_issues and 4 more")), "{:?}", laid.tips);
+}
+
+/// One that was changed here is said of those that have it as it was, and
+/// of no other.
+#[test]
+fn a_change_is_told_of_where_others_have_it_as_it_was() {
+    let mut page = page_of(&[("local", "This Mac", EVERY), ("studio", "studio", EVERY), ("pc", "pc", EVERY)]);
+    let as_it_was = |key: &str| command("github", &["npx", "github-mcp"], &[("GITHUB_TOKEN", key)]);
+    page.reads_as("github", &[("local", &as_it_was("made-up-new")), ("studio", &as_it_was("made-up-old")), ("pc", &as_it_was("made-up-other"))]);
+    show(&mut page, server("github"));
+    page.inside = Some(Place::of(Section::Mcp, (1200, 800), 1.));
+    let says = |page: &McpPage| said(&page.lay_out((1200, 800), 1.));
+    assert!(!says(&page).contains("as it was"), "{}", says(&page));
+    page.was("local", "github", &as_it_was("made-up-old"));
+    assert!(says(&page).contains("studio still has it as it was.") && says(&page).contains("Change It There, Too"), "{}", says(&page));
+    // The tick of Remove… takes none that is another one.
+    assert_eq!(page.also_have("postgres", "local"), ["studio", "pc"]);
+    assert_eq!(page.also_have("github", "local"), Vec::<String>::new());
+    let question = page.removal("local", "postgres", &page.also_have("postgres", "local")).expect("a question");
+    assert_eq!((question.title.as_str(), question.check), (format!("Remove postgres from {}?", page.computers[0].place()).as_str(), Some(("From studio and pc, too".into(), false))));
 }

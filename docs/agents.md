@@ -357,7 +357,18 @@ Chats have a change from your next message on. In a terminal, Claude Code, OpenC
 - **A server that is slow** holds a chat up for five seconds at most, and only once: the message goes without your servers, and the agent has them soon after its turn. One that gave no answer within a minute when it was tried is given to no chat until it does.
 - **What your organization says holds.** Where its settings name Claude Code’s servers themselves, Claude Code gets none of your list. A profile whose arguments say `--strict-mcp-config` or `--no-mcp` gets none either.
 
-Each computer has a list of its own; the page shows every computer you connected. From a shell:
+### On several computers
+
+Each computer has a list of its own. With two or more connected, the page begins with **All Computers**: a row for each server, and in it a cell for each computer, which says whether the server is there and how it stands. Press an empty cell, and the server goes there and is tried. Press a filled one, and it is taken away there, once you said yes; one that says **Sign in**, **Failed** or **No key** leads to where you see to that. **Put on All** gives it to every computer that lacks it. Nothing goes to another computer by itself.
+
+- **What may be a key** goes only with your yes of that moment. Moonship names it and never shows its value. **Send It Along** gives it to that computer, over your own connection; with **Without It** the server stands there and says what it lacks.
+- **What is a place of one computer** is said before it goes. A program given by its path goes by its name, and an address such as `localhost` is each computer’s own.
+- **Different** stands where a computer has something else of that name. A press says what, and asks before it is replaced.
+- **A server you changed** says which computers still have it as it was. **Change It There, Too** does what it says, so a new key is typed once.
+- **Add a Server…** and **Remove…** have the other computers as ticks. None is set before you set it.
+- A sign-in stays with the agent on its computer: you sign in on each.
+
+From a shell:
 
 ```sh
 moonship mcp add -- https://mcp.linear.app/mcp   # or a command; without -- it reads what you paste

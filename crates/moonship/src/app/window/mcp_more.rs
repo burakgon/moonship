@@ -3,17 +3,9 @@
 use super::confirm::Matter;
 use super::menu::{Menu, Offer};
 use super::*;
-use crate::app::mcp_page::{Asks, Do, Known, Outcome, pretend};
+use crate::app::mcp_page::{Asked, Do, Known, Outcome, Said, pretend};
 use crate::app::projects_page::title_of;
 use crate::app::settings_screen::{Place, Section};
-
-/// What is asked over the page.
-pub(super) enum Asked {
-    /// Whether agents with lists of their own are to have servers there.
-    Own(Asks),
-    /// A server to remove, by its computer's name and its own.
-    Remove(String, String),
-}
 
 impl Viewer {
     /// Opens the page: on the computer named, or the one in front, and at
@@ -39,8 +31,8 @@ impl Viewer {
     /// Settings shows another section, or is not there.
     pub(super) fn tend_mcp_in_settings(&mut self, view: View, place: Option<Place>) {
         match (self.mcp_page.inside.is_some(), place.is_some()) {
-            (false, true) => self.mcp_page.show(self.mcp_computers(), &view.waker()),
-            (true, true) => self.mcp_page.go_on(self.mcp_computers(), &view.waker()),
+            (false, true) => self.mcp_page.show(self.mcp_computers(), self.mcp_absent(), &view.waker()),
+            (true, true) => self.mcp_page.go_on(self.mcp_computers(), self.mcp_absent(), &view.waker()),
             (true, false) => self.mcp_page.leave(&view.waker()),
             (false, false) => {}
         }
@@ -70,6 +62,12 @@ impl Viewer {
         std::iter::once((&self.connection, self.bar.as_ref())).chain(others).map(known).collect()
     }
 
+    /// The saved computers that are not connected now: a server's cells have
+    /// them, too.
+    fn mcp_absent(&self) -> Vec<String> {
+        self.fleet.unlisted(&self.connection).0
+    }
+
     /// What goes on without a press: answers that came, also to a page that
     /// is not shown any more, and a question that came with one.
     pub(super) fn mcp_input(&mut self, view: View, event: &Event) -> bool {
@@ -87,8 +85,8 @@ impl Viewer {
             // Another window may have changed a list meanwhile, or a shell.
             Event::Focus(true) if self.mcp_page.inside.is_some() => self.mcp_page.look(&view.waker()),
             Event::Frame if self.mcp_page.inside.is_some() && self.confirmation.is_none() && self.floating.menu.is_none() => {
-                if let Some((asks, question)) = self.mcp_page.next_question() {
-                    self.ask(view, Matter::Mcp(Asked::Own(asks)), question);
+                if let Some((asked, question)) = self.mcp_page.next_question() {
+                    self.ask(view, Matter::Mcp(asked), question);
                 }
             }
             _ => {}
@@ -176,11 +174,12 @@ impl Viewer {
                     self.menu_to_end(under);
                 }
             }
-            Outcome::Remove(computer, server) => {
-                if let Some(question) = self.mcp_page.removal(&computer, &server) {
-                    self.ask(view, Matter::Mcp(Asked::Remove(computer, server)), question);
+            Outcome::Remove { computer, server, also } => {
+                if let Some(question) = self.mcp_page.removal(&computer, &server, &also) {
+                    self.ask(view, Matter::Mcp(Asked::Remove { computer, server, also }), question);
                 }
             }
+            Outcome::Moonship(computer) => self.update_moonship(view, vec![computer]),
             Outcome::Ask(asks) => {
                 if let Some(question) = self.mcp_page.question(&asks) {
                     self.ask(view, Matter::Mcp(Asked::Own(asks)), question);
@@ -204,14 +203,9 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// What was asked over the page is answered. Don't Add is an answer,
-    /// too: it is kept, and not asked again.
-    pub(super) fn mcp_answered(&mut self, view: View, asked: Asked, yes: bool) {
-        match asked {
-            Asked::Own(asks) => self.mcp_page.answered(&asks, yes, &view.waker()),
-            Asked::Remove(computer, server) if yes => self.mcp_page.remove(&computer, &server, &view.waker()),
-            Asked::Remove(..) => {}
-        }
+    /// What was asked over the page is answered.
+    pub(super) fn mcp_answered(&mut self, view: View, asked: Asked, said: Said) {
+        self.mcp_page.answered(asked, said, &view.waker());
         view.request_frame();
     }
 
