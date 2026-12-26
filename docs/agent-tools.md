@@ -62,7 +62,7 @@ Use `--questions` only with permission. Existing persistent integrations keep th
 
 ## Connect an MCP client
 
-Launch `moonship mcp`, with none of the words `list`, `add`, `remove`, `on`, `off` and `try` after it, which are for your list, as a **local stdio** server from a coding agent in a Moonship Terminal. This requires a running Core that supports tool calls. Clients that only see `moonship_capabilities` should check `core` and `role` before trying to delegate. A detached app, a remote request forwarded by a Bridge or an inactive Helper has no permission to read a conversation through this server. Start the client on the computer where the work runs.
+Launch `moonship mcp`, with none of the words `list`, `add`, `copy`, `remove`, `on`, `off` and `try` after it, which are for your list, as a **local stdio** server from a coding agent in a Moonship Terminal. This requires a running Core that supports tool calls. Clients that only see `moonship_capabilities` should check `core` and `role` before trying to delegate. A detached app, a remote request forwarded by a Bridge or an inactive Helper has no permission to read a conversation through this server. Start the client on the computer where the work runs.
 
 For clients that accept a JSON server definition, adapt this entry. Use an absolute path to the executable if your client has a restricted PATH.
 

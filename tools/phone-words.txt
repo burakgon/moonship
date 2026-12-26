@@ -58,6 +58,8 @@ file mcp.rs
 file mcp/
 file mcp_list/client
 file mcp_list/command.rs
+file mcp_list/elsewhere.rs
+file mcp_list/everywhere.rs
 file mcp_list/own.rs
 file mcp_list/paste.rs
 file mcp_list/run.rs

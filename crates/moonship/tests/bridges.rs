@@ -1065,6 +1065,70 @@ fn the_mcp_servers_of_another_computer_are_kept_there_and_an_earlier_one_at_eith
     assert!(!earlier.there.0.join("config/mcp-servers").exists());
 }
 
+/// Servers of here are put on another computer by their names: what may be a
+/// key only where that is said, none over another one of its name, and none
+/// for a program in a Terminal.
+#[test]
+fn mcp_servers_are_copied_to_another_computer_and_their_keys_only_where_that_is_said() {
+    let pair = Pair::new();
+    for host in [&pair.here, &pair.there] {
+        let bin = host.0.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(host.0.join("server.pl"), include_str!("../src/mcp_list/client/server.pl")).unwrap();
+        write_lab_program(&bin.join("serve"), &format!("#!/bin/sh\nexec perl '{0}/server.pl' new '{0}/asked'\n", host.0.display()));
+        write_lab_program(&bin.join("claude"), "#!/bin/sh\n");
+    }
+    let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    let run = |args: &[&str]| {
+        let out = pair.here.command(args).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let theirs = || std::fs::read_to_string(pair.there.0.join("config/mcp-servers")).unwrap_or_default();
+    let program = pair.here.0.join(".local/bin/serve").display().to_string();
+    pair.run(&["mcp", "add", "--", &format!(r#"{{"mcpServers":{{"linear":{{"command":"serve","env":{{"LINEAR_API_KEY":"lab-key-0123456789"}}}},"files":{{"command":"{program}"}}}}}}"#)]);
+    pair.run(&["mcp", "off", "files", "claude"]);
+    assert_eq!(
+        pair.run(&["mcp", "copy", "linear", "files", "--to", "studio"]),
+        format!("linear goes to studio without LINEAR_API_KEY: what may be a key stays. Say --with-keys to send it along.\nstudio starts serve by its name: {program} is a place on {here}.\nlinear is on studio now. It lacks LINEAR_API_KEY.\nfiles is on studio now. Works · 3 tools\n")
+    );
+    assert!(theirs().contains("LINEAR_API_KEY") && !theirs().contains("lab-key") && !theirs().contains(&program), "{}", theirs());
+    let table = pair.run(&["mcp", "list", "--everywhere"]);
+    assert!(table.lines().next().is_some_and(|head| head.trim_start().starts_with(here) && head.ends_with("studio")) && table.contains("files   Not tried yet  Works · 3 tools\n") && !table.contains("lab-key"), "{table}");
+    // It is off there for the agent it is off for here.
+    let list = pair.run(&["--on", "studio", "mcp", "list"]);
+    assert!(list.contains("files\tWorks · 3 tools\tNo agent\t"), "{list}");
+    // Said once more, the key it lacks goes; and then it is the same.
+    assert_eq!(pair.run(&["mcp", "copy", "linear", "--everywhere"]), "linear is on studio already. It lacks LINEAR_API_KEY: say --with-keys to send it along.\n");
+    assert_eq!(pair.run(&["mcp", "copy", "linear", "--everywhere", "--with-keys"]), "linear is on studio with LINEAR_API_KEY now. Works · 3 tools\n");
+    assert!(theirs().contains("lab-key-0123456789"));
+    assert_eq!(pair.run(&["mcp", "copy", "linear", "--to", "studio"]), "linear is on studio already.\n");
+    // Another one of that name is left, and stays where the name goes.
+    pair.run(&["--on", "studio", "mcp", "remove", "files"]);
+    pair.run(&["--on", "studio", "mcp", "add", "--name", "files", "--", "uvx", "other"]);
+    let before = theirs();
+    let (well, _, why) = run(&["mcp", "copy", "files", "--to", "studio"]);
+    assert!(!well && why.contains("studio: There is another files: uvx other. Nothing was changed.") && theirs() == before, "{why}");
+    // A program in a Terminal copies none.
+    let out = pair.here.0.join("asked-in-a-terminal");
+    let script = format!(
+        "env -u MOONSHIP_TERMINAL HOME='{h}' MOONSHIP_SETTINGS='{h}/config/settings' MOONSHIP_RUNTIME_DIR='{h}/r' MOONSHIP_RESTORE='{h}/state/restore' PATH='{h}:/usr/bin:/bin' '{}' mcp copy linear --everywhere --with-keys > '{o}' 2>&1; echo \"exit $?\" >> '{o}'; sleep 300",
+        env!("CARGO_BIN_EXE_moonship"),
+        h = pair.here.0.display(),
+        o = out.display(),
+    );
+    pair.here.ok(&["open", "--", "/bin/sh", "-c", &script]);
+    until(|| std::fs::read_to_string(&out).is_ok_and(|said| said.contains("exit ")));
+    let said = std::fs::read_to_string(&out).unwrap();
+    assert!(said.contains("exit 1") && said.contains("change your MCP servers") && theirs() == before, "{said}");
+    let (well, said, why) = run(&["mcp", "remove", "files", "--everywhere"]);
+    assert!(well && said == format!("files is gone from {here}.\n") && why.contains("studio has another files, which stays: uvx other."), "{said}{why}");
+    assert_eq!(pair.run(&["mcp", "remove", "linear", "--everywhere"]), format!("linear is gone from {here}.\nlinear is gone from studio.\n"));
+    // One that is not connected is said and left out.
+    pair.run(&["bridge", "disconnect", "studio"]);
+    let (well, _, why) = run(&["mcp", "list", "--everywhere"]);
+    assert!(well && why.contains("studio is not connected and is left out."), "{why}");
+}
+
 #[test]
 fn a_chat_on_the_host_is_read_and_written_through_the_bridge() {
     let pair = Pair::new();

@@ -1,17 +1,20 @@
-//! `moonship mcp list`, `add`, `remove`, `on`, `off` and `try`: the list of
-//! MCP servers from a shell. The Core is asked first, which knows whether a
-//! person asks and which file it is; then the work is done here, as it takes
-//! seconds the Core has not.
+//! `moonship mcp list`, `add`, `copy`, `remove`, `on`, `off` and `try`: the
+//! list of MCP servers from a shell. The Core is asked first, which knows
+//! whether a person asks and which file it is; then the work is done here, as
+//! it takes seconds the Core has not. What goes over several computers is in
+//! `everywhere`.
 
 use super::told::{How, Standing, Told};
-use super::{asked, paste};
+use super::{asked, everywhere, paste};
 use crate::wire::Request;
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 
-pub const USAGE: &str = "moonship mcp list [--json]
+pub const USAGE: &str = "moonship mcp list [--json | --everywhere]
 moonship mcp add [--name NAME] [-- TEXT...]
-moonship mcp remove NAME
+moonship mcp copy NAME... --to COMPUTER... [--with-keys]
+moonship mcp copy NAME... --everywhere [--with-keys]
+moonship mcp remove NAME [--everywhere]
 moonship mcp on NAME AGENT [--allow]
 moonship mcp off NAME AGENT
 moonship mcp try NAME
@@ -20,20 +23,28 @@ Your list of MCP servers: written once, every agent on this computer has them.
 add takes what the server's page gives you, after -- or, better for a key, from
 its input: a command, an address or an mcpServers block. An agent is claude,
 codex, opencode, pi, agy, gemini and so on. Codex and Antigravity read servers
-only from a list of their own: --allow lets Moonship add its entries there.";
+only from a list of their own: --allow lets Moonship add its entries there.
+
+Each computer has a list of its own. copy puts servers of this one on the
+computers you name, or with --everywhere on every connected one. What may be a
+key stays here unless you say --with-keys. list --everywhere says which server
+is on which computer.";
 
 const OLDER: &str = "The Moonship on that computer is older and has no list of MCP servers: update it.";
 
 /// The words that are this list's, after `moonship mcp`.
 pub fn is(args: &[&str]) -> bool {
-    matches!(args.first(), Some(&("list" | "add" | "remove" | "on" | "off" | "try")))
+    matches!(args.first(), Some(&("list" | "add" | "copy" | "remove" | "on" | "off" | "try")))
 }
 
 pub fn run(args: &[&str]) -> Result<(), String> {
     match args {
         ["list"] => print!("{}", lines(&told(&["list"])?)),
         ["list", "--json"] => println!("{}", ask(&["list"])?),
+        ["list", "--everywhere"] => everywhere::list()?,
         ["add", rest @ ..] => add(rest)?,
+        ["copy", rest @ ..] => everywhere::copy(rest)?,
+        ["remove", name, "--everywhere"] | ["remove", "--everywhere", name] => everywhere::remove(name)?,
         ["remove", name] => {
             let told = told(&["remove", name])?;
             if !told.note.is_empty() {
@@ -61,7 +72,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
 
 /// Asks the list's computer `words`: another one through its Bridge, else
 /// this one, whose Core says whether a person asks and where its list is.
-fn ask(words: &[&str]) -> Result<String, String> {
+pub(super) fn ask(words: &[&str]) -> Result<String, String> {
     let owned = |first: &str, words: &[&str]| std::iter::once(first).chain(words.iter().copied()).map(str::to_owned).collect::<Vec<_>>();
     if crate::bridge::selected().is_some() {
         return match crate::profiles::told_by_the_core(&Request::Profiles { words: owned("mcp", words) }) {
@@ -70,8 +81,13 @@ fn ask(words: &[&str]) -> Result<String, String> {
             Err(reason) => Err(reason),
         };
     }
-    let person = words != ["list"];
-    let file = match crate::profiles::told_by_the_core(&Request::Profiles { words: owned(if person { "mcp-access" } else { "mcp-place" }, &[]) }) {
+    asked::asked_at(&file(words != ["list"])?, words)
+}
+
+/// Where this computer's list is, as its Core says it: for what only a person
+/// may do, where one asks.
+pub(super) fn file(person: bool) -> Result<PathBuf, String> {
+    let file = match crate::profiles::told_by_the_core(&Request::Profiles { words: vec![if person { "mcp-access" } else { "mcp-place" }.to_owned()] }) {
         Ok(Some(file)) => Some(PathBuf::from(file)),
         // No Core runs: its processes tell who asks.
         Ok(None) => {
@@ -83,8 +99,7 @@ fn ask(words: &[&str]) -> Result<String, String> {
         Err(reason) if reason == crate::profiles::UNKNOWN => return Err(crate::who::OLDER.into()),
         Err(reason) => return Err(reason),
     };
-    let file = file.filter(|file| file.is_absolute()).or_else(super::path).ok_or("There is no home folder to keep your MCP servers in.")?;
-    asked::asked_at(&file, words)
+    file.filter(|file| file.is_absolute()).or_else(super::path).ok_or_else(|| "There is no home folder to keep your MCP servers in.".into())
 }
 
 fn told(words: &[&str]) -> Result<Told, String> {
@@ -147,7 +162,7 @@ fn on(name: &str, agent: &str, allow: bool) -> Result<(), String> {
 }
 
 /// What stands first of a server, in words.
-fn said(told: &Told, server: &super::told::Server) -> String {
+pub(super) fn said(told: &Told, server: &super::told::Server) -> String {
     match told.standing(server) {
         Standing::Untried => "Not tried yet".into(),
         standing => standing.words(),

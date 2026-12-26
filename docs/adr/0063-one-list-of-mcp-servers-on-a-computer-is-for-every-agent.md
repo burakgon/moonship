@@ -46,5 +46,6 @@ Who works on three computers wrote each server three times, once in each list. N
 - **Whether two computers have the same is found out by the person's own window.** It asks each for the server whole, by the words the eye uses, and keeps of every value a number made with a seed of that run. It writes and logs none of it. It asks again only once a revision changed.
 - **Another one of that name is replaced by `set` on the revision that was looked at**, never by a removal and an addition: who changed it there meanwhile keeps their change.
 - **The other computer needs nothing new.** All of it is said in the words that every Moonship with such a list knows. Whether a program is there by its name cannot be asked with them, so the try that follows says it.
+- `moonship mcp copy` does the same from a shell. There a key goes only with `--with-keys`, and a program is refused it as it is refused every change.
 
 What was not done: one list for all computers, or a list that is kept alike on them. Two people's changes at two computers would have to be brought together, a key would go wherever the list goes, and to keep one server from one computer would need a list of exceptions.

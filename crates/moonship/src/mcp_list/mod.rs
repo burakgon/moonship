@@ -17,6 +17,7 @@ pub mod asked;
 pub mod client;
 pub mod command;
 pub mod elsewhere;
+mod everywhere;
 pub mod given;
 pub mod own;
 pub mod paste;
