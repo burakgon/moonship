@@ -133,12 +133,14 @@ class ProjectListing(
     val byItself: ByItself? = null,
     /** How what Moonship gives to its agents stands in them; none where it does not tell. */
     val setup: AgentSetup? = null,
+    /** It keeps a list of MCP servers for its agents, and tells and changes it ([McpBook]). */
+    val servers: Boolean = false,
 ) {
     /** The same list with other rows or profiles, or with what the computer answered about itself: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles, byItself: ByItself? = this.byItself,
         setup: AgentSetup? = this.setup) = ProjectListing(
         workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges, groups,
-        ports, holdsRepositories, network, byItself, setup)
+        ports, holdsRepositories, network, byItself, setup, servers)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -389,7 +391,7 @@ private fun JSONObject.rows(): ProjectListing {
         LastStart.of(opt("lastStart")), enabled("actions"), arranges,
         if (arranges) ProjectGroup.list(optJSONArray("groups"), workspaces.map { it.root }) else emptyList(), enabled("ports"),
         opt("projectRepositories") == true, when (val told = opt("network")) { is Int -> told.toLong(); is Long -> told; else -> null }?.takeIf { it >= 0 },
-        ByItself.of(optJSONObject("byItself")), AgentSetup.of(optJSONObject("agentSetup")))
+        ByItself.of(optJSONObject("byItself")), AgentSetup.of(optJSONObject("agentSetup")), opt("mcpServers") == true)
 }
 
 private fun JSONObject.programs(field: String): List<String> {

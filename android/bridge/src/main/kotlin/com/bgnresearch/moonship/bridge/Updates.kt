@@ -315,4 +315,4 @@ internal fun JSONObject.word(key: String) = (opt(key) as? String)?.takeIf { it.s
 internal fun JSONObject.line(key: String, most: Int = 600) = (opt(key) as? String)?.let { oneLine(it, most) }.orEmpty()
 
 /** A whole number of at least 0, or none. */
-private fun JSONObject.many(key: String): Long? = opt(key).let { if (it is Int || it is Long) (it as Number).toLong().takeIf { n -> n >= 0 } else null }
+internal fun JSONObject.many(key: String): Long? = opt(key).let { if (it is Int || it is Long) (it as Number).toLong().takeIf { n -> n >= 0 } else null }

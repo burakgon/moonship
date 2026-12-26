@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mcp_empty">Henüz MCP sunucusu yok</string>
+    <string name="mcp_empty_how">Moonship penceresinde Ayarlar › MCP Servers sayfasından ekleyin. Sonra hangi bilgisayarlarınızda olacağını buradan seçersiniz.</string>
+    <string name="mcp_put_all">Tümüne Ekle</string>
+    <string name="mcp_absent">Burada yok</string>
+    <string name="mcp_puts">Ekleniyor…</string>
+    <string name="mcp_removes">Kaldırılıyor…</string>
+    <string name="mcp_tries">Deneniyor…</string>
+    <string name="mcp_older">Moonship’in güncellenmesi gerekiyor</string>
+    <plurals name="mcp_works">
+        <item quantity="one">Çalışıyor · %1$d araç</item>
+        <item quantity="other">Çalışıyor · %1$d araç</item>
+    </plurals>
+    <string name="mcp_works_bare">Çalışıyor · araç yok</string>
+    <string name="mcp_untried">Henüz denenmedi</string>
+    <string name="mcp_other">Başka bir sunucu: %1$s</string>
+    <string name="mcp_ask">%2$s bilgisayarına %1$s eklensin mi?</string>
+    <string name="mcp_ask_several">%2$s bilgisayarlarına %1$s eklensin mi?</string>
+    <string name="mcp_key">Bir anahtarı var: %1$s.</string>
+    <string name="mcp_key_may">Anahtar olabilecek bir değeri var: %1$s.</string>
+    <plurals name="mcp_keys">
+        <item quantity="one">%1$d anahtarı var: %2$s.</item>
+        <item quantity="other">%1$d anahtarı var: %2$s.</item>
+    </plurals>
+    <string name="mcp_keys_may">Anahtar olabilecek değerleri var: %1$s.</string>
+    <string name="mcp_in_command">komutunda bir anahtar</string>
+    <string name="mcp_in_address">adresinde bir anahtar</string>
+    <string name="mcp_goes">Oraya kendi bağlantılarınızdan gider ve orada da aynı şekilde saklanır. Bu telefonda saklanmaz.</string>
+    <string name="mcp_goes_tablet">Oraya kendi bağlantılarınızdan gider ve orada da aynı şekilde saklanır. Bu tablette saklanmaz.</string>
+    <string name="mcp_starts">Orada %1$s adıyla başlatılır: %2$s, %3$s bilgisayarındaki yeridir.</string>
+    <string name="mcp_places">%1$s: %2$s bilgisayarında. Öteki bilgisayar kendisindeki aynı yere bakar.</string>
+    <string name="mcp_own">%1$s, her bilgisayarda o bilgisayarın kendisidir.</string>
+    <string name="mcp_leads">%1$s, %2$s bilgisayarına götürür ve yalnızca aynı ağdayken ulaşılır.</string>
+    <string name="mcp_send">Birlikte Gönder</string>
+    <string name="mcp_send_all">Birlikte Gönder</string>
+    <string name="mcp_without">Göndermeden Ekle</string>
+    <string name="mcp_without_all">Göndermeden Ekle</string>
+    <string name="mcp_put">Ekle</string>
+    <string name="mcp_remove_ask">%2$s bilgisayarından %1$s kaldırılsın mı?</string>
+    <string name="mcp_remove_about">Oradaki ajanlar onu artık kullanamaz ve ona orada verilenler, anahtar gibi, silinir.</string>
+    <string name="mcp_remove_last">Başka hiçbir bilgisayarda yok.</string>
+    <string name="mcp_source_older">Bunu başkalarına verebilmesi için %1$s bilgisayarındaki Moonship’in güncellenmesi gerekiyor.</string>
+</resources>

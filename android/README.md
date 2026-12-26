@@ -38,6 +38,12 @@ At the foot of a computer's card is the switch **Update by Itself**: while it is
 
 A computer whose Moonship is updated is away for a moment, says “Updating…” and comes back by itself. One with a Moonship of before 0.47 does not do this itself: another of your computers that is connected with it does, or else its own `moonship update`, in a Terminal there that you see only when you ask for it. Its agents come after that. Where the app says that a computer needs a newer Moonship, **Update…** beside it opens the page there. The app's own new version is another thing, and comes the way you installed the app.
 
+### MCP servers
+
+**More** › **MCP Servers** shows which of your computers has which MCP server. Under each server stands a row for every computer, with a line that says how it is there (“Works · 12 tools”, “Needs you to sign in”, “Failed” and why) and a switch. Turn the switch on, and the server goes to that computer from one that has it, and is tried there; turn it off, and it is taken away there, once you said yes. **Put on All** gives it to every computer that lacks it. Nothing goes anywhere by itself.
+
+Where something goes along that you should know of, the app asks first: which keys it has, by their names, and what of it is a place of one computer. **Send It Along** gives the key to the other computer over your own connections, **Without It** leaves it out. The phone shows no key and keeps none. A server is added in Moonship's window, in **Settings** › **MCP Servers**, or with `moonship mcp add`.
+
 ## The list
 
 **Agents** lists the workspaces of every computer, or of the one chosen by the name at its top. A workspace is a folder with its Terminals, often a branch of its own. Under a project's heading stand the agents in its own folder and its workspaces, each with its agent's mark.
@@ -58,7 +64,7 @@ An agent that is done holds its memory for as long as its tab is open. **Put to 
 
 The menu of a computer, at its name, has **New Work…**, **Open Folder…**, **Resume a Conversation…**, **Put Quiet Agents to Sleep**, **Disconnect** and its settings. An offline computer says so, with **Connect** beside it or at the foot.
 
-Beside **Agents** are three more places. **Notifications** has what waits for you first, then what happened, newest first. **Tasks** has the scheduled ones; a task's page has its runs, each with what its agent said last. **More** has pull requests, projects, computers, **Updates**, settings and **Usage**, every limit of each account's plan and when it starts anew.
+Beside **Agents** are three more places. **Notifications** has what waits for you first, then what happened, newest first. **Tasks** has the scheduled ones; a task's page has its runs, each with what its agent said last. **More** has pull requests, projects, computers, **Updates**, **MCP Servers**, settings and **Usage**, every limit of each account's plan and when it starts anew.
 
 ## A workspace
 

@@ -332,6 +332,13 @@ class Request private constructor(
         64, 65 -> 45_000L
         // It waits there for whatever else sets up the agents.
         132 -> 45_000L
+        // An MCP server is started or asked to be tried, and what changes the list goes into the agents' own files, too.
+        62 -> when (directoryOperation) {
+            "try" -> 110_000L
+            "add", "use", "remove" -> 55_000L
+            "list", "carry" -> 30_000L
+            else -> 20_000L
+        }
         57 -> 90_000L
         // Allow the host to finish the confirmed operation and send its receipt.
         56 -> when (directoryOperation) {
@@ -353,6 +360,7 @@ class Request private constructor(
     internal val blocksRecovery get() = when (tag) {
         8, 11, 21, 39, 42, 64, 65, 130, 131, 132 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
+        62 -> directoryOperation == null
         56 -> directoryOperation !in setOf("list", "ship", "bases", "files", "conversations", "ports")
         else -> true
     }
@@ -506,6 +514,8 @@ class Request private constructor(
             int(words.size)
             words.forEach(::string)
         }
+        /** The MCP servers a computer gives to its agents (0.40, tag 62 with `mcp`), in the words of [McpBook]. */
+        internal fun mcp(vararg words: String) = said(62, arrayOf("mcp", *words), words.first())
         /** What the plan behind a profile has left (0.25): asked of its own program on the computer, which may take
          * seconds; [fresh] where a reading of the last minutes will not do. */
         fun usage(profile: String, fresh: Boolean = false) = command(64) {
@@ -523,13 +533,13 @@ class Request private constructor(
         /** What Moonship gives to the agents of a computer (0.43, tag 132), in the words of [AgentSetup.wishes]. */
         internal fun setup(vararg words: String) = said(132, words)
 
-        private fun said(code: Int, words: Array<out String>): Request {
+        private fun said(code: Int, words: Array<out String>, operation: String? = null): Request {
             val frame = Writer().apply {
                 tag(code, words.size)
                 words.forEach { blob(it.encodeToByteArray(throwOnInvalidSequence = true)) }
             }.frame()
             verify(frame.size <= 64 * 1024, Failure.Overflow)
-            return Request(code, frame, null, null, null)
+            return Request(code, frame, null, null, null, operation)
         }
         internal fun present(id: Int, size: GridSize?, claim: Boolean) = command(42, id) {
             if (size != null) { flag(claim); grid(size) }

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- More › MCP Servers: which server is on which of the computers that are connected, and what puts one there or takes it away. -->
+    <string name="mcp_empty">No MCP servers yet</string>
+    <string name="mcp_empty_how">Add one in Moonship’s window, in Settings › MCP Servers. Then choose here which of your computers have it.</string>
+    <string name="mcp_put_all">Put on All</string>
+    <!-- How a server stands on a computer, under the computer's name. -->
+    <string name="mcp_absent">Not there</string>
+    <string name="mcp_puts">Being put there…</string>
+    <string name="mcp_removes">Being removed…</string>
+    <string name="mcp_tries">Being tried…</string>
+    <string name="mcp_older">Needs a newer Moonship</string>
+    <plurals name="mcp_works">
+        <item quantity="one">Works · %1$d tool</item>
+        <item quantity="other">Works · %1$d tools</item>
+    </plurals>
+    <string name="mcp_works_bare">Works · no tools</string>
+    <string name="mcp_untried">Not tried yet</string>
+    <!-- Something else has its name there: the address or the command of that. -->
+    <string name="mcp_other">Another one: %1$s</string>
+    <!-- Asked before a server goes to one computer, or to several, which is another ending in Turkish. The names are the person's own. -->
+    <string name="mcp_ask">Put %1$s on %2$s?</string>
+    <string name="mcp_ask_several">Put %1$s on %2$s?</string>
+    <!-- What goes along with it: the names of its keys, in the place of a name also one of the two under them. -->
+    <string name="mcp_key">It has a key, %1$s.</string>
+    <string name="mcp_key_may">It has what may be a key, %1$s.</string>
+    <plurals name="mcp_keys">
+        <item quantity="one">It has %1$d key, %2$s.</item>
+        <item quantity="other">It has %1$d keys, %2$s.</item>
+    </plurals>
+    <string name="mcp_keys_may">It has what may be keys, %1$s.</string>
+    <string name="mcp_in_command">a key in its command</string>
+    <string name="mcp_in_address">a key in its address</string>
+    <string name="mcp_goes">It goes there over your own connections and is kept there as here. This phone keeps none of it.</string>
+    <string name="mcp_goes_tablet">It goes there over your own connections and is kept there as here. This tablet keeps none of it.</string>
+    <!-- What of it is a place of the computer it comes from: a program, a folder, an address. -->
+    <string name="mcp_starts">There it starts as %1$s: %2$s is a place on %3$s.</string>
+    <string name="mcp_places">%1$s: on %2$s. The other computer looks for the same place of its own.</string>
+    <string name="mcp_own">%1$s is each computer’s own.</string>
+    <string name="mcp_leads">%1$s leads to %2$s, and is reached only in the same network.</string>
+    <!-- The answers: its key goes along, or all of its keys do, or none. -->
+    <string name="mcp_send">Send It Along</string>
+    <string name="mcp_send_all">Send Them Along</string>
+    <string name="mcp_without">Without It</string>
+    <string name="mcp_without_all">Without Them</string>
+    <string name="mcp_put">Put It There</string>
+    <string name="mcp_remove_ask">Remove %1$s from %2$s?</string>
+    <string name="mcp_remove_about">Its agents have it no more there, and what it was given there, as a key, is deleted.</string>
+    <string name="mcp_remove_last">No other computer has it.</string>
+    <string name="mcp_source_older">%1$s needs a newer Moonship before it can give this to others.</string>
+</resources>

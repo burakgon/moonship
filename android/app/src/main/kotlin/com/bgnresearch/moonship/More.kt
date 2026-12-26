@@ -31,14 +31,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.kit.LocalEnd
 import com.bgnresearch.moonship.kit.toEnd
+import kotlinx.coroutines.launch
 
-/** More: the places that are not a tab, the computers among them, each account's usage by its name, what is to be updated on them, Settings. */
+/** More: the places that are not a tab, the computers among them, each account's usage by its name, what is to be updated on them, the MCP servers of their agents, Settings. */
 @Composable
 internal fun MorePage(fleet: Fleet, compact: Boolean) {
     val hosts = fleet.saved
     LaunchedEffect(hosts.filter { it.interactive }.map { it.connectionId }) {
         for (host in hosts) if (host.interactive && host.agentProfiles != null) host.readPlans()
     }
+    LaunchedEffect(hosts.filter { it.interactive && it.projects.hasServers }.map { it.connectionId }) { for (host in hosts) launch { fleet.mcp.readOnce(host) } }
     Column(Modifier.fillMaxSize().testTag("more-page")) {
         Top(t(R.string.frame_more))
         Column(Modifier.weight(1f).toEnd().fillMaxWidth().verticalScroll(rememberScrollState())
@@ -74,6 +76,12 @@ internal fun MorePage(fleet: Fleet, compact: Boolean) {
                 Detail(t(R.string.updates_title), Modifier.openBeside("updates", card = true).testTag("more-updates"), if (fleet.updates.runItself) t(R.string.updates_itself_everything) else null,
                     G.Download, end = if (needs > 0) ({ Text(needs.toString(), color = ink.muted, fontSize = 14.sp) }) else null) { fleet.openRow(UpdatesPage(fleet)) }
                 Rule()
+                if (fleet.mcp.offered) {
+                    val servers = fleet.mcp.count
+                    Detail(t(R.string.panel_mcp), Modifier.openBeside("mcp", card = true).testTag("more-mcp"), icon = G.Server,
+                        end = if (servers == null) null else ({ Text(servers.toString(), color = ink.muted, fontSize = 14.sp) })) { fleet.openRow(McpPage(fleet)) }
+                    Rule()
+                }
                 Detail(t(R.string.settings), Modifier.openBeside("settings", card = true).testTag("more-settings"), icon = G.Settings) { fleet.openRow(Panel.Settings) }
             }
             Spacer(Modifier.height(12.dp + LocalEnd.current))

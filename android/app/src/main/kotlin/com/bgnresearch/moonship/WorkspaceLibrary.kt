@@ -73,6 +73,8 @@ internal class WorkspaceLibrary(private val host: Computer) {
     /** What the computer does of itself about newer versions, and how what Moonship gives to its agents stands: as its list told it, or as it answered since. */
     val byItself get() = snapshot?.byItself
     val setup get() = snapshot?.setup
+    /** It keeps a list of MCP servers for its agents. */
+    val hasServers get() = snapshot?.servers == true
     fun answered(byItself: ByItself) { snapshot = snapshot?.with(byItself = byItself) }
     fun answered(setup: AgentSetup) { snapshot = snapshot?.with(setup = setup) }
 

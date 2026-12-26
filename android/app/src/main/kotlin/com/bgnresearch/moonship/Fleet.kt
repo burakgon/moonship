@@ -117,6 +117,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     val network = FleetNetwork(this)
     /** Moonship and the agents on them, brought up to date. */
     val updates = FleetUpdates(this)
+    /** The MCP servers of their agents, and which computer has which. */
+    val mcp = FleetMcp(this)
     private val stacks = PlaceStacks<Panel> { (it as? Closeable)?.close() }
     /** The list of Tasks, made when its place is first chosen and kept from then on. */
     var taskList by mutableStateOf<TasksPage?>(null)
