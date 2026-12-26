@@ -90,7 +90,7 @@ Press **+** beside the tabs. One card has a terminal, your conversations to resu
 - **MCP servers, written once.** Paste what a server’s page gives you into **Settings › MCP Servers**, and every agent on that computer has it, in terminals and in chats, with a switch for each. Moonship tries it and says how many tools it has, or why it does not answer. [How each agent has them](docs/agents.md#mcp-servers-for-every-agent).
 - **When a plan runs out.** Name the profile that starts in its place, and the window says so when it does. A chat stopped by its limit can go on by itself when the plan starts anew.
 - **What is left, where you choose.** Claude Code, Codex and Antigravity tell it themselves. It turns amber when little is left and says when it starts anew. A quiet bar along the window’s bottom shows the same for the account in front, and a press on it every limit of every plan, with the pace you use it at.
-- **Current, on every computer.** The Agents page shows each agent’s version and the newest one, and one button updates all that are behind on all your computers. The page tells how each goes, waits for agents at work, and says why where one fails. `moonship agents update --all --everywhere` does the same from a shell, and your phone has the same page.
+- **Current, on every computer, by itself.** Each computer keeps its Moonship and its agents up to date, and installs a new version once no agent it could disturb is at work. **Settings › Updates** shows all of them on one page, with one button for all at once and a switch for each computer that would rather be asked. Your phone has the same page, and `moonship updates --everywhere` tells it in a shell.
 - **From the first minute.** The Welcome page finds your agents and whether they are signed in, installs a missing one with its makers’ own line, takes your Ghostty or iTerm2 look, and offers a first project from where your agents worked lately.
 - **Kept where the agent runs.** A window or a phone that reaches a computer starts its agents as they are set up there.
 
@@ -222,7 +222,7 @@ And the engine underneath, by itself, was 1.3× to 2.5× as fast as Ghostty's ow
 
 ## Yours
 
-- **No account, no telemetry, no activation.** Crash reports stay on your computer. Moonship looks for updates on GitHub, and `updates = off` turns that off. For an agent’s newest version it asks the agent’s own channel, npm or Homebrew, and `agent-updates = off` turns that off.
+- **No account, no telemetry, no activation.** Crash reports stay on your computer. Moonship looks for updates on GitHub, and `updates = off` turns that off. For an agent’s newest version it asks the agent’s own channel, npm or Homebrew, and `agent-updates = off` turns that off. Set to `check`, both only tell you.
 - **Updates you can read first.** **Check for Updates…** shows what is new before you install it. Your terminals keep running through it. Only a version signed by BGN Research is installed.
 - **Your look.** Light, dark, slate and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it, and Settings finds any setting by the words you would use for it.
 - **One app.** The terminal is Rust without third-party crates. Metal draws it on the Mac, GTK and OpenGL on Linux. The browser, what hears you and what draws diagrams are outside code, in programs of their own ([dependencies](docs/dependencies.md)). Chromium takes most of the space: about 340 MiB on disk in all.

@@ -15,7 +15,7 @@ A person who is not at any of their computers has all of them in the phone. So M
 ## Considered options
 
 - **Have the phone type `moonship update` into a Terminal.** It is what remains for a computer of before that no other one reaches. It shows a Terminal's lines where a person wants to know whether it is done.
-- **Update by itself, always.** The App does so as it quits (ADR-0007). A server has work of a person on it, and a change of its Moonship is theirs to ask for.
+- **Update by itself, always.** The App does so as it quits (ADR-0007). A server has work of a person on it, and a change of its Moonship is theirs to ask for. (Decided otherwise in the same version, with a switch for each computer: ADR-0078.)
 - **Have the phone fetch the program and send it.** It has the slowest line and the battery, and would have to keep a program for each system.
 - **Restart the window at once.** What somebody writes in it would be gone, or they would see it vanish in the middle of their work.
 

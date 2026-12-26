@@ -350,12 +350,13 @@ pub enum Section {
     Git,
     Browser,
     Computers,
+    Updates,
     About,
 }
 
 /// The sections in their order, each under the caption it is listed
 /// under: none for the first few.
-const SECTIONS: [(Section, Option<&str>); 14] = [
+const SECTIONS: [(Section, Option<&str>); 15] = [
     (Section::General, None),
     (Section::Appearance, None),
     (Section::Notifications, None),
@@ -369,6 +370,7 @@ const SECTIONS: [(Section, Option<&str>); 14] = [
     (Section::Git, Some("Code")),
     (Section::Browser, Some("Code")),
     (Section::Computers, Some("Devices")),
+    (Section::Updates, Some("Devices")),
     (Section::About, None),
 ];
 
@@ -403,6 +405,7 @@ impl Section {
             Section::Mcp => "MCP Servers",
             Section::Notifications => "Notifications",
             Section::Computers => "Computers and Phones",
+            Section::Updates => "Updates",
             Section::About => "About",
         }
     }
@@ -422,6 +425,7 @@ impl Section {
             Section::Mcp => Icon::Server,
             Section::Notifications => Icon::Bell,
             Section::Computers => Icon::Computers,
+            Section::Updates => Icon::Refresh,
             Section::About => Icon::Info,
         }
     }
@@ -434,7 +438,7 @@ impl Section {
     /// Its groups, each a title and its rows: General's first has none.
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
-            Section::General => &[("", &[Row::Updates]), ("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Setup])],
+            Section::General => &[("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::Setup])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn])],
@@ -466,15 +470,16 @@ impl Section {
             Section::Projects => &[("Projects", &[Row::Projects])],
             Section::Browser => &[("Browser", &[Row::Browser])],
             Section::Computers => &[("Computers and Phones", &[Row::Computers])],
+            Section::Updates => &[("Updates", &[Row::Updates, Row::AgentUpdates])],
             Section::About => &[("Moonship", &[Row::Version, Row::File, Row::Licences])],
         }
     }
 
     /// Whether it is a page of its own drawn in Settings' place for rows:
     /// Agents, MCP Servers, Keyboard Shortcuts, Projects, Browser,
-    /// Computers and Phones.
+    /// Computers and Phones, Updates.
     pub fn page(self) -> bool {
-        matches!(self, Section::Profiles | Section::Mcp | Section::Shortcuts | Section::Projects | Section::Browser | Section::Computers)
+        matches!(self, Section::Profiles | Section::Mcp | Section::Shortcuts | Section::Projects | Section::Browser | Section::Computers | Section::Updates)
     }
 
     /// Whether this computer has it.

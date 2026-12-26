@@ -145,6 +145,11 @@ has used it for a minute. Until then the phone says that the window waits.
 to one that a window put there: the app, the Linux package and the single
 program on a server each become the next version of their own kind.
 
+Mostly none of this is needed: from 0.47 each computer brings new versions by
+itself, of its agents too, and a computer that is connected with one of before
+updates that one. **Update by itself** under **Settings › Updates** is the
+switch for each, and `moonship updates by-itself off` is the same in a shell.
+
 On a slow line Moonship is downloaded for as long as something comes. If that
 breaks off, or you cancel it, the next press goes on from there.
 

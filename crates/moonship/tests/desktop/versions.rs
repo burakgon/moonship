@@ -573,8 +573,13 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
     assert_eq!((rect[1], rect[3]), (1544, 52));
     app.ask(&format!("mouse move 0 {} {}", rect[0] + rect[2] / 2, rect[1] + rect[3] / 2));
     assert_eq!(app.ask("tip").trim(), "ok Claude Code 2.1.352 → 2.1.360, Codex 0.178.0 → 0.179.0");
-    // A press opens the Agents page.
+    // A press opens the page of updates, which counts the same; Pi's is the
+    // person's to run.
     app.click("foot-updates updates");
+    see(&mut app, "\nupdates page ");
+    until(|| line(&mut app, "updates page ").ends_with(" 2 to update"));
+    until(|| line(&mut app, "button updates-command local.pi ").ends_with(" | Copy Command"));
+    app.ask("settings agents");
     see(&mut app, "\nagents page ");
     row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     // Codex updated from there: the bar says that it is, and once it ended
@@ -661,12 +666,12 @@ fn the_bar_counts_what_every_connected_computer_can_update_whichever_is_in_front
     // Of a computer that is not in front, its name.
     bar_says(&mut app, Some((1, "studio: Codex 0.178.0 → 0.179.0")));
     app.click("foot-updates updates");
-    // The page it opens is on that computer, and counts the same.
-    see(&mut app, "\nagents page ");
-    row_ends(&mut app, "studio.codex", "0.178.0 → 0.179.0");
-    until(|| line(&mut app, "button agents-update-all studio ").ends_with(" | Update 1 Agent"));
+    // It opens the page of every computer's updates, which counts the same.
+    see(&mut app, "\nupdates page ");
+    until(|| line(&mut app, "updates-row studio.codex ").ends_with(" | 0.178.0 → 0.179.0 | A newer version is out"));
+    assert!(line(&mut app, "updates page ").ends_with(" 1 to update"), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nagents page "));
+    until(|| !app.scene().contains("\nupdates page "));
     app.back_to("studio.Orbit");
     see(&mut app, "active-computer studio ");
     bar_says(&mut app, Some((1, "Codex 0.178.0 → 0.179.0")));
@@ -708,7 +713,7 @@ fn an_update_that_ends_at_once_is_followed_to_its_end_and_the_bar_and_the_page_c
     let mut app = window(&host);
     app.ask("focus in");
     bar_says(&mut app, Some((2, "Claude Code 2.1.352 → 2.1.360, Codex 0.178.0 → 0.179.0")));
-    app.click("foot-updates updates");
+    app.ask("settings agents");
     see(&mut app, "\nagents page ");
     row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     // It asks nothing and goes at once: over before a list has it run.

@@ -966,6 +966,19 @@ pub struct Going<'a> {
 }
 
 impl Goes {
+    /// What the bar says of updates that began by themselves and are a
+    /// person's now, as they ask something or did not go through: each as
+    /// `studio: Codex` with what is said of it. A press leads to all of them.
+    pub fn stuck(all: &[(String, String)]) -> Option<Goes> {
+        let word = match all.len() {
+            0 => return None,
+            1 => "1 update needs you".to_owned(),
+            n => format!("{n} updates need you"),
+        };
+        let tip = all.iter().take(3).map(|(what, says)| format!("{what}: {says}")).collect::<Vec<_>>().join("\n");
+        Some(Goes { word, tip, asks: true, away: false })
+    }
+
     pub fn of(all: &[Going<'_>]) -> Option<Goes> {
         use crate::updates::{Kind, State};
         let left: Vec<_> = all.iter().filter(|going| !going.entry.state.over()).collect();

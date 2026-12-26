@@ -206,8 +206,18 @@ Where the command is yours to run, **Copy Command** copies it. Where the agent i
 
 `moonship agents update codex` does the same from a shell and prints a line for each step, as the page tells it. Stopping the command does not stop the update. `--all` updates every agent that is behind, each program once, and `--everywhere` does it on this computer and on every one that is connected. An agent at work is waited for unless you add `--anyway`. Moonship does not run an update that would need a password, such as npm in a folder only the system may write, or that belongs to mise: it shows the command for you to run. Nix and an app update their own.
 
+#### By themselves, on every computer
+
+You do not have to press anything. Each computer looks for new versions of its agents and of Moonship itself, a few minutes after Moonship starts there and then every six hours. It installs an agent’s once none of that program’s agents is at work, and Moonship’s at any time, as every terminal runs on through it. What Moonship gives to your agents, its skill and its hooks, is renewed with it.
+
+**Settings › Updates** shows all of it in one place: a group for each computer with its Moonship and its agents, how each stands and when it was updated last. **Update All** brings what is there at once. **Update by itself** is a switch for each computer; turned off, that computer only tells you of new versions. An update that asks something, or fails three times, is left to you, and the bar at the bottom says so. Your phone has the same page under **More › Updates**.
+
+In a shell, `moonship updates` tells how everything stands and `moonship updates all` updates it; `moonship updates by-itself off` turns the switch off. Each takes `--everywhere` for every connected computer. In the settings file of a computer, `updates` is `download`, `check` or `off` for Moonship, and `agent-updates` is `install`, `check` or `off` for its agents.
+
 | To | Run |
 |---|---|
+| See how everything stands, everywhere | `moonship updates --everywhere` |
+| Update all of it | `moonship updates all --everywhere` |
 | See which agents are behind | `moonship agents versions` |
 | Update one, or all | `moonship agents update codex`, `moonship agents update --all` |
 | On another computer | `moonship --on studio agents update --all` |

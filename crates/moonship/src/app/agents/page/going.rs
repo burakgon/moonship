@@ -75,7 +75,7 @@ impl Deed {
 
 /// How a row of the list, or of this place, is marked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Marked {
+pub(in crate::app) enum Marked {
     /// A newer one is out.
     Behind,
     Waits,
@@ -86,7 +86,7 @@ pub(super) enum Marked {
 }
 
 impl Marked {
-    pub(super) fn of(state: &State) -> Marked {
+    pub(in crate::app) fn of(state: &State) -> Marked {
         match state {
             State::Waits(_) | State::Queued => Marked::Waits,
             State::Runs => Marked::Turns,
@@ -107,7 +107,7 @@ impl Marked {
         }
     }
 
-    pub(super) fn icon(self, step: u8) -> Icon {
+    pub(in crate::app) fn icon(self, step: u8) -> Icon {
         match self {
             Marked::Behind => Icon::Dot,
             Marked::Waits => Icon::Clock,
@@ -118,7 +118,7 @@ impl Marked {
         }
     }
 
-    pub(super) fn ink(self, theme: &Theme) -> Rgb {
+    pub(in crate::app) fn ink(self, theme: &Theme) -> Rgb {
         match self {
             Marked::Behind | Marked::Turns => theme.accent(),
             Marked::Waits => theme.chrome.secondary,
@@ -263,7 +263,7 @@ fn well_words(entries: &[Entry], room: i32, scale: f64) -> String {
 }
 
 /// What Update Now does to the agents that are waited for, this many.
-fn now_words(at_work: usize) -> &'static str {
+pub(in crate::app) fn now_words(at_work: usize) -> &'static str {
     if at_work == 1 { "Updating now replaces the files it runs from." } else { "Updating now replaces the files they run from." }
 }
 
@@ -276,7 +276,7 @@ impl Section {
     /// How the update of the agent of profile `id` stands, where its
     /// computer keeps one.
     pub(in crate::app::agents) fn entry(&self, id: &str) -> Option<&Entry> {
-        self.updates.iter().find(|entry| entry.kind == Kind::Update && entry.of(id))
+        self.updates.iter().chain(&self.quietly).find(|entry| entry.kind == Kind::Update && entry.of(id))
     }
 
     /// How the install of `agent` stands.
@@ -380,11 +380,13 @@ fn behind(sections: &[Section]) -> Vec<(usize, Vec<String>)> {
 }
 
 /// What the bar at the window's bottom says can be updated, of the tabs the
-/// page opens with: what the button at the head of the page counts then.
+/// page opens with: what the button at the head of the page counts then, but
+/// for what a computer brings by itself, which needs nobody.
 pub fn offered(sections: &[Section]) -> Vec<Offered> {
     // One of before 0.42.2 in front has a button of its own.
     let own = sections.first().filter(|front| front.versions && !front.keeps).map(Section::updatable);
-    let behind = own.map_or_else(|| behind(sections), |ids| vec![(0, ids)]);
+    let mut behind = own.map_or_else(|| behind(sections), |ids| vec![(0, ids)]);
+    behind.retain(|(at, _)| !sections[*at].brings_itself());
     let alone = matches!(behind[..], [(0, _)]);
     let on = |at: usize| if alone { String::new() } else { sections[at].title.clone() };
     behind.into_iter().map(|(at, ids)| Offered { on: on(at), agents: sections[at].brings(&ids) }).filter(|offered| !offered.agents.is_empty()).collect()
@@ -580,8 +582,9 @@ impl Agents {
         let new = section.updates.iter().rev().find(|now| needs(&now.state) && before.iter().any(|was| was.id == now.id && !needs(&was.state))).map(|now| (at, now.id));
         // Over since it was heard last, also where that is the first word of it; or gone.
         let was_over = |id: u32| before.iter().any(|was| was.id == id && was.state.over());
-        let over = section.updates.iter().filter(|now| now.state.over() && !was_over(now.id));
-        let gone = before.iter().filter(|was| !was.state.over() && section.numbered(was.id).is_none());
+        let all = || section.updates.iter().chain(&section.quietly);
+        let over = all().filter(|now| now.state.over() && !was_over(now.id));
+        let gone = before.iter().filter(|was| !was.state.over() && !all().any(|now| now.id == was.id));
         let over: Vec<Kind> = over.chain(gone).map(|entry| entry.kind).collect();
         let ended = |kind: Kind| over.contains(&kind);
         let (updated, installed) = (ended(Kind::Update), ended(Kind::Install));

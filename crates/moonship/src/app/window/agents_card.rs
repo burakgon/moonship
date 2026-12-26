@@ -397,6 +397,7 @@ impl Viewer {
             }
             let Some(bar) = bar else { continue };
             section.keeps = bar.projects.ready && bar.projects.updates;
+            section.itself = bar.projects.itself;
             if section.set_up != bar.projects.set_up {
                 section.set_up = bar.projects.set_up.clone();
                 view.request_frame();
@@ -476,7 +477,18 @@ impl Viewer {
     fn answer_update(&mut self, view: View, section: usize, id: u32) {
         let Some(computer) = self.agents_card.as_ref().and_then(|card| card.sections.get(section)).map(|section| section.computer.clone()) else { return };
         self.close_agents_card(view);
-        if computer != self.connection.name() && !self.go_to(view, &computer) {
+        self.show_kept_on(view, &computer, id);
+    }
+
+    /// The same of an update of the computer called `computer`, from the page
+    /// Updates of Settings, which goes.
+    pub(super) fn answer_there(&mut self, view: View, computer: &str, id: u32) {
+        self.close_settings(view, false);
+        self.show_kept_on(view, computer, id);
+    }
+
+    fn show_kept_on(&mut self, view: View, computer: &str, id: u32) {
+        if computer != self.connection.name() && !self.go_to(view, computer) {
             return;
         }
         self.page_gives_way(view);
@@ -756,6 +768,7 @@ pub(super) fn section(connection: &Connection, bar: &Bar) -> Section {
     section.versions = bar.projects.ready && bar.projects.versions;
     section.keeps = bar.projects.ready && bar.projects.updates;
     section.set_up = bar.projects.set_up.clone();
+    section.itself = bar.projects.itself;
     section.take_updates(bar.updates());
     section.unread = !bar.projects.ready;
     section.updating = updates_in(bar);

@@ -80,11 +80,11 @@ fn lists(host: &Client) -> [String; 3] {
     [host.ok(&["layout"]), host.ok(&["agents"]), host.ok(&["status"])]
 }
 
-fn hold_updates(host: &Client) {
+pub(super) fn hold_updates(host: &Client) {
     std::fs::write(host.0.join("update-waits"), "").unwrap();
 }
 
-fn let_them_go(host: &Client) {
+pub(super) fn let_them_go(host: &Client) {
     std::fs::remove_file(host.0.join("update-waits")).unwrap();
 }
 
@@ -644,8 +644,9 @@ fn an_updater_that_asks_on_another_computer_is_said_by_the_bar_and_answered_ther
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagents page "));
     app.click("foot-updates updates");
-    goes_so(&mut app, "studio.codex", "asks | Codex | 0.178.0 → 0.179.0 | It asks “Update now? [y/N]”");
-    app.click("button agents-update-answer studio.codex");
+    see(&mut app, "\nupdates page ");
+    until(|| line(&mut app, "updates-row studio.codex ").ends_with(" | 0.178.0 → 0.179.0 | It asks “Update now? [y/N]”"));
+    app.click("button updates-answer studio.codex");
     see(&mut app, "active-computer studio ");
     until(|| app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Update Codex")));
     app.ask("commit y");

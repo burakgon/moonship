@@ -1035,11 +1035,11 @@ pub(super) fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
     asked
 }
 
-/// The words that a Core keeps the updates of its agents, signs them in and
-/// sets them up, in its projects and in its profiles, as ones this version
-/// does not know.
+/// The words that a Core keeps the updates of its agents and of Moonship,
+/// signs them in and sets them up, in its projects and in its profiles, as
+/// ones this version does not know.
 fn says_nothing_of_what_it_cannot(answer: &mut [u8]) {
-    for word in [&br#""agentUpdates":true"#[..], br#""profileSignIn":true"#] {
+    for word in [&br#""agentUpdates":true"#[..], br#""profileSignIn":true"#, br#""moonshipUpdates":true"#] {
         if let Some(at) = answer.windows(word.len()).position(|bytes| bytes == word) {
             answer[at + word.len() - 4..at + word.len()].copy_from_slice(b"null");
         }
@@ -1051,7 +1051,7 @@ fn says_nothing_of_what_it_cannot(answer: &mut [u8]) {
         answer[end] = 250;
     }
     // Those before it, with nothing in them.
-    while end >= 8 && matches!(answer[end - 8..end], [5 | 6, 0, 0, 0, 0, 0, 0, 0]) {
+    while end >= 8 && matches!(answer[end - 8..end], [5 | 6 | 10, 0, 0, 0, 0, 0, 0, 0]) {
         end -= 8;
         answer[end] = 250;
     }

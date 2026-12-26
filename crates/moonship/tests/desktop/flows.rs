@@ -153,6 +153,8 @@ mod text_size;
 #[cfg(target_os = "linux")]
 #[path = "updated.rs"]
 mod updated;
+#[path = "updates_page.rs"]
+mod updates_page;
 #[path = "upkeep.rs"]
 mod upkeep;
 #[path = "versions.rs"]

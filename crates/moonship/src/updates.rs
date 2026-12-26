@@ -450,10 +450,11 @@ impl Book {
         }
     }
 
-    /// Puts away what came of `id`, or of all that are over. The Terminals
-    /// nothing needs any more are given back.
+    /// Puts away what came of `id`, or of all that are over, but for what
+    /// went through by itself: nobody was told of that yet but by its row.
+    /// The Terminals nothing needs any more are given back.
     pub fn away(&mut self, id: Option<u32>) -> Vec<u32> {
-        let goes = |entry: &Entry| entry.state.over() && id.is_none_or(|id| entry.id == id);
+        let goes = |entry: &Entry| entry.state.over() && id.map_or(!entry.by_itself || entry.state != State::Done, |id| entry.id == id);
         let left = self.entries.iter().filter(|entry| goes(entry)).filter_map(Entry::hidden).collect();
         self.entries.retain(|entry| !goes(entry));
         left

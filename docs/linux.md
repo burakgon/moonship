@@ -130,8 +130,9 @@ To work on another computer from this one, [connect it](bridges.md).
 Open **F10 → What’s New…** for the installed [release
 notes](../CHANGELOG.md). **Check for Updates…** shows what a newer
 version brings, on signed installations: save your work, then choose
-**Install Now**. By default a downloaded update also installs on quit.
-**Ask First** under **Updates** in Settings checks without downloading.
+**Install Now**. By default a new version also comes by itself, and the window
+goes on as it once nobody uses it. **Update by itself** under **Settings ›
+Updates**, turned off, has it only tell you.
 
 Run `moonship update --check` to check the feed and `moonship update` to
 install a newer signed release. A download that broke off goes on from there

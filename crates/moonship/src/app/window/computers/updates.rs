@@ -67,7 +67,8 @@ impl Fleet {
 
     /// What the Sidebar says of Moonship on the other computers. `waits`
     /// while a newer one for this computer is to come first.
-    fn others(&mut self, active: &Connection, waits: bool, now: Instant) -> Option<Others> {
+    /// Those of `itself` need nobody to be brought up to date.
+    fn others(&mut self, active: &Connection, waits: bool, itself: &[String], now: Instant) -> Option<Others> {
         let behind = behind(&self.machines(active));
         // Of links that are still on their way nobody knows yet.
         let coming = self.hosts.iter().any(|host| host.state == "connecting");
@@ -96,7 +97,8 @@ impl Fleet {
             return Some(Others::Updated(updated));
         }
         let away = *self.updates.away.get_or_insert_with(|| put_away().and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|version| version == env!("CARGO_PKG_VERSION")));
-        (!waits && !away && !self.updates.offered.is_empty()).then(|| Others::Behind(self.updates.offered.clone()))
+        let left: Vec<String> = self.updates.offered.iter().filter(|name| !itself.contains(name)).cloned().collect();
+        (!waits && !away && !left.is_empty()).then_some(Others::Behind(left))
     }
 }
 
@@ -104,7 +106,8 @@ impl Viewer {
     /// Has the Sidebar say how Moonship on the other computers stands.
     pub(super) fn tell_others(&mut self, view: View) {
         let waits = self.updater.as_ref().is_some_and(|updater| updater.stage().target().is_some());
-        let others = self.fleet.others(&self.connection, waits, Instant::now());
+        let itself: Vec<String> = behind(&self.fleet.machines(&self.connection)).into_iter().filter(|name| self.moonship_comes_itself(name)).collect();
+        let others = self.fleet.others(&self.connection, waits, &itself, Instant::now());
         if let Some(card) = &mut self.computers
             && card.others != others
         {

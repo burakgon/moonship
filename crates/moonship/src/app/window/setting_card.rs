@@ -441,6 +441,7 @@ impl Viewer {
                 Section::Profiles => drop(self.agents_event(view, event, true)),
                 Section::Projects => drop(self.projects_event(view, event, true)),
                 Section::Computers => drop(self.computers_event(view, event, true)),
+                Section::Updates => drop(self.updates_input(view, event)),
                 Section::Browser => drop(self.browser_page_input(view, event)),
                 Section::Mcp => drop(self.mcp_page_input(view, event)),
                 _ => {}
@@ -455,6 +456,7 @@ impl Viewer {
             Section::Profiles => self.agents_event(view, event, true),
             Section::Projects => self.projects_event(view, event, true),
             Section::Computers => self.computers_event(view, event, true),
+            Section::Updates => self.updates_input(view, event),
             Section::Browser => self.browser_page_input(view, event),
             Section::Mcp => self.mcp_page_input(view, event),
             _ => false,
@@ -535,6 +537,8 @@ impl Viewer {
             _ => {}
         }
         self.tend_network(view);
+        // Updates, the same.
+        self.tend_updates_page(view, place.filter(|_| shown == Some(Section::Updates)));
         // Browser Profiles, the same.
         self.tend_browser_in_settings(view, shown == Some(Section::Browser), place);
         // MCP Servers, the same, but that it is kept.

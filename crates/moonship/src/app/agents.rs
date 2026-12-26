@@ -26,6 +26,8 @@ mod page;
 pub mod usage;
 
 pub use page::{LeftOut, Outcome, Set, Spot, Why, goes, offered, page_on};
+/// How an update is marked, and what Update Now does, for the page Updates.
+pub(super) use page::{Marked, now_words};
 /// How a paste of `NAME=value` lines is read, for a project's variables too.
 pub(super) use environment::{Copied, pasted as pasted_variables};
 
@@ -54,6 +56,11 @@ pub struct Section {
     /// now, so that they are as it told them last; and whether Moonship then
     /// tries to reach it again by itself.
     updates: Vec<updates::Entry>,
+    /// Those that go on by themselves and need nobody (ADR 0078): only the
+    /// row of their agent tells of them.
+    quietly: Vec<updates::Entry>,
+    /// What the computer does of itself about newer versions.
+    pub itself: Option<updates::itself::Itself>,
     heard: String,
     pub lost: bool,
     pub wanted: bool,
@@ -101,7 +108,7 @@ pub fn this_place() -> &'static str {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, keeps: false, updates: vec![], heard: String::new(), lost: false, wanted: false, counted: std::cell::Cell::new(0), updating: vec![], setup: false, carries: false, signs: None, set_up: None, older: false, servers: vec![], servers_due: false, unread: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, keeps: false, updates: vec![], quietly: vec![], itself: None, heard: String::new(), lost: false, wanted: false, counted: std::cell::Cell::new(0), updating: vec![], setup: false, carries: false, signs: None, set_up: None, older: false, servers: vec![], servers_due: false, unread: false, asking: None }
     }
 
     /// Whether a profile is made there in one request, and the folder of a
@@ -139,7 +146,14 @@ impl Section {
     /// Takes what its computer tells of them: those it told before.
     pub fn take_updates(&mut self, told: &str) -> Vec<updates::Entry> {
         self.heard = told.to_owned();
-        std::mem::replace(&mut self.updates, updates::of_agents(told))
+        let (quietly, told) = updates::of_agents(told).into_iter().partition(|entry| entry.by_itself && !entry.wants());
+        let quietly = std::mem::replace(&mut self.quietly, quietly);
+        std::mem::replace(&mut self.updates, told).into_iter().chain(quietly).collect()
+    }
+
+    /// Whether it brings new versions of its agents by itself.
+    pub fn brings_itself(&self) -> bool {
+        self.itself.is_some_and(|itself| itself.agents == super::updater::Mode::Download)
     }
 
     /// The agents installed there: those that have a profile of their own.
@@ -524,8 +538,6 @@ pub enum Show {
     /// The account of that id, the caret at the end of its Arguments
     /// field: what the picker's token of what it always starts with opens.
     Arguments(String),
-    /// The first account of the computer in front with an update.
-    Updates,
     First,
 }
 
@@ -998,14 +1010,6 @@ impl Agents {
                 let agent = beside.and_then(|id| self.section().and_then(|section| section.profile(&id)).map(|profile| profile.agent));
                 if let Some(agent) = agent.filter(|agent| self.installed().contains(agent)) {
                     self.choose_agent(agent);
-                }
-            }
-            Show::Updates => {
-                let at = self.sections.iter().position(|section| !section.lost && !section.updatable().is_empty()).unwrap_or(0);
-                self.tab = at;
-                match self.sections.get(at).and_then(|section| section.updatable().into_iter().next()) {
-                    Some(id) => self.choose(Pick::Profile(id)),
-                    None => self.choose_first(),
                 }
             }
             Show::First => self.choose_first(),
@@ -2377,8 +2381,7 @@ mod tests {
         // Of an account another computer has, the first agent of this one.
         let opened = page(Show::Add(Some("pi".into())));
         assert_eq!(opened.adding.as_ref().map(|adding| adding.agent), Some(Agent::Claude));
-        let mut opened = Agents::new(vec![here], Show::Updates);
-        assert_eq!(opened.chosen_id(), Some("codex"));
+        let mut opened = Agents::new(vec![here], Show::First);
         // A tab of another computer, and its first row.
         opened.sections.push(there);
         opened.choose_tab(1);

@@ -85,7 +85,7 @@ impl Fleet {
 impl Viewer {
     /// The way to a computer and its list, by its name; and whether it
     /// answers now.
-    fn heard_of(&self, name: &str) -> Option<(&Connection, &Bar, bool)> {
+    pub(in crate::app::window) fn heard_of(&self, name: &str) -> Option<(&Connection, &Bar, bool)> {
         if self.connection.name() == name {
             return self.bar.as_ref().map(|bar| (&self.connection, bar, !self.connection.stale()));
         }

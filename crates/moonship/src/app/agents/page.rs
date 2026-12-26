@@ -31,7 +31,8 @@ mod set_up;
 pub use elsewhere::{Elsewhere, page_on};
 use elsewhere::{At, Lacking, Laid};
 pub use going::{Deed, LeftOut, Why, goes, offered};
-use going::{Going, Marked, Printed};
+use going::{Going, Printed};
+pub(in crate::app) use going::{Marked, now_words};
 pub use set_up::Set;
 
 /// Sizes, in points, as the mock-up has them.

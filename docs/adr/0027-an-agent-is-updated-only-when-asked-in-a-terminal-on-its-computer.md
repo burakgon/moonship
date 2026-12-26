@@ -12,7 +12,7 @@ From 0.26 a computer tells which version of each profile's agent it has, which i
 - **What Moonship cannot do itself it hands over.** An update that would need a password, or an install it does not know the way of, gives the command to copy.
 - **Each program once**: two accounts of one agent are one program and one update.
 
-From 0.42.2 the Terminal is not in front any more: how an update goes is told on the page, and its Terminal is shown when it asks something (ADR-0069). The rest holds.
+From 0.42.2 the Terminal is not in front any more: how an update goes is told on the page, and its Terminal is shown when it asks something (ADR-0069). From 0.47 a computer updates its agents by itself as well, once none of a program's is at work, unless its person turned that off (ADR-0078). The rest holds.
 
 ## Considered options
 

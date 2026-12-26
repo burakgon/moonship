@@ -50,8 +50,13 @@ fn a_setting_whose_title_cannot_say_it_all_says_it_under_it_by_the_choice() {
     for bare in ["when-light", "font", "terminal-text-size"] {
         assert!(scene.contains(&format!("\nsetting-row {bare} ")) && !scene.contains(&format!("\nsetting-line {bare} ")), "{scene}");
     }
-    // A choice says what it does in its open menu, under its name.
+    // A choice says what it does in its open menu, under its name: also one
+    // that only Search shows, as its page has one switch for both kinds.
     app.ask("settings general");
+    assert!(!app.scene().contains("\nsetting updates "), "{}", app.scene());
+    app.click("setting search");
+    app.ask("commit updates");
+    see(&mut app, "\nsetting agent-updates ");
     app.click("setting updates");
     until(|| menu_line(&app.scene(), "Never").is_some());
     let scene = app.scene();
@@ -59,7 +64,7 @@ fn a_setting_whose_title_cannot_say_it_all_says_it_under_it_by_the_choice() {
     assert!(menu_line(&scene, "Ask First").is_some_and(|line| line != menu_line(&scene, "Never").unwrap()), "{scene}");
     app.choose("Never");
     until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|file| file.contains("updates = off")));
-    assert!(!app.scene().contains("\nsetting-line updates "));
+    app.ask("settings general");
     see(&mut app, "\nsetting agents-open-as ");
     app.click("setting agents-open-as");
     until(|| menu_line(&app.scene(), "Chat").is_some_and(|line| line.starts_with("A chat: the conversation as messages")));

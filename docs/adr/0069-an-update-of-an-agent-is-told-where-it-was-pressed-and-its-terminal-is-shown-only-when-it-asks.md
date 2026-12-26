@@ -20,6 +20,8 @@ Installing a missing agent from the Welcome page goes the same way and has the s
 
 A question put in a browser or in a window of the system's; one that neither looks like a question nor takes the Terminal. Those are quiet. After two minutes the row says “Nothing from it for 2 minutes”, with **Open Terminal**: that is all that is known.
 
+From 0.47 such an entry begins by itself too, where the person did not turn that off, and one that was cut then is looked for again (ADR-0078).
+
 ## Considered options
 
 - **A Terminal in front**, as before: everything is in sight, and the person is somewhere else.

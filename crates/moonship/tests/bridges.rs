@@ -87,6 +87,9 @@ impl Client {
             // No clock of scheduled tasks, but where `tasks-clock` says on.
             .env("MOONSHIP_TASKS_CLOCK", std::fs::read_to_string(self.0.join("tasks-clock")).unwrap_or_default().trim())
             .env("MOONSHIP_TASKS_SETTLE", std::fs::read_to_string(self.0.join("tasks-settle")).unwrap_or_default().trim())
+            // And none that looks for new versions by itself, but where
+            // `looks-after` says how many milliseconds after the start.
+            .env("MOONSHIP_LOOKS_AFTER", std::fs::read_to_string(self.0.join("looks-after")).unwrap_or_default().trim())
             .env_remove("MOONSHIP_TERMINAL")
             .env("SHELL", self.lab().join("shell/sh"))
             .env("PATH", "/usr/bin:/bin")

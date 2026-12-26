@@ -1550,12 +1550,8 @@ impl Viewer {
             Action::Search => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
             Action::Computers => self.show_computers_menu(view),
             Action::Settings => self.toggle_settings(view),
-            // Opens it, and never puts it away.
-            Action::Agents => {
-                if self.agents_card.is_none() {
-                    self.open_agents(view, crate::app::agents::Show::Updates);
-                }
-            }
+            // What the bar's end says of updates: every computer's.
+            Action::Agents => drop(self.settings_section(view, "updates")),
             // A chip opens the usage popover over it, or points it there.
             Action::Usage(at) => self.open_usage(view, at),
             Action::ProjectSettings(workspace) => self.open_project_of(view, &workspace),

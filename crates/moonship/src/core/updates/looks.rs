@@ -42,6 +42,9 @@ pub(super) struct Looks {
     under_way: Option<Look>,
     /// When the next look is due, in seconds since 1970.
     next: u64,
+    /// More is to come than the one that is under way was told: another
+    /// follows it at once.
+    anew: bool,
 }
 
 struct Look {
@@ -100,6 +103,7 @@ impl Core {
         }
         if self.itself_as_set() {
             self.updates.looks.next = now();
+            self.updates.looks.anew = self.updates.looks.under_way.is_some();
             let _ = self.kq.after(TIMER, Duration::from_millis(500));
         }
         self.updates.looks.itself.told()
@@ -158,6 +162,10 @@ impl Core {
         let looks = &mut self.updates.looks;
         looks.next = now() + if missed { AGAIN } else { EVERY };
         due.retain(|entry| brings(looks.itself, entry));
+        if std::mem::take(&mut looks.anew) {
+            looks.next = now();
+            let _ = self.kq.after(TIMER, Duration::from_millis(500));
+        }
         self.updates.book.looked = now();
         let (any, left) = self.updates.book.found(due);
         self.updates.due |= any;
