@@ -3,7 +3,7 @@
 //! protocol (CONTRACT.md §3) bring them.
 
 use crate::chat::js::{self, J};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// How many of its last items the window asks a chat for when it joins.
 pub(super) const LAST: usize = 60;
@@ -78,6 +78,12 @@ pub struct Conversation {
     /// open, the turn of items held, or the step of a sub-agent they are in.
     /// What is between them and this part is not held.
     floor: Option<f64>,
+    /// The program tells finished turns folded, and all of one that is
+    /// asked for (0.48).
+    folds: bool,
+    /// The turns told folded, each with the number of its steps: what else
+    /// is in them is not held.
+    left: HashMap<String, usize>,
     rev: u64,
     /// Counts every change, for what is drawn of it to know it is old.
     version: u64,
@@ -172,7 +178,13 @@ impl Conversation {
                 self.n = 0;
                 self.more = false;
                 self.floor = None;
+                self.folds = false;
+                self.left.clear();
                 self.epoch = epoch;
+            }
+            if let Some(part) = line.get("part") {
+                self.part(part);
+                self.more = part.flag("more");
             }
             self.hello = line.clone();
             self.ready = false;
@@ -194,7 +206,9 @@ impl Conversation {
             if self.floor.is_none() {
                 self.floor = self.items.get(self.items.len().saturating_sub(LAST)).map(|item| item.at);
             }
-            self.more = self.first().is_some_and(|i| i.kind != "user" || i.turn.is_some()) || self.items.len() >= LAST;
+            if !self.folds {
+                self.more = self.first().is_some_and(|i| i.kind != "user" || i.turn.is_some()) || self.items.len() >= LAST;
+            }
         }
         if let Some(n) = line.num("n") {
             self.n = self.n.max(n as u64);
@@ -283,18 +297,80 @@ impl Conversation {
 
     /// Older items a page brought: those right before `first`.
     pub fn older(&mut self, answer: &J) -> Changed {
-        let mut changed = Changed { older: true, ..Changed::default() };
-        if let Some(at) = answer.arr("items").first().and_then(|item| item.num("at")) {
-            self.floor = Some(self.floor.map_or(at, |floor| floor.min(at)));
-        }
-        for item in answer.arr("items") {
-            if item.str("id").is_some_and(|id| !self.index.contains_key(id)) {
-                changed.items |= self.put(item.clone());
+        match answer.get("part") {
+            Some(part) => self.part(part),
+            None => {
+                if let Some(at) = answer.arr("items").first().and_then(|item| item.num("at")) {
+                    self.floor = Some(self.floor.map_or(at, |floor| floor.min(at)));
+                }
             }
         }
         self.more = answer.flag("more");
         self.version += 1;
-        changed
+        Changed { older: true, items: self.put_missing(answer.arr("items")), ..Changed::default() }
+    }
+
+    /// Where the part begins that is told without a gap, and the turns in it
+    /// that were told folded.
+    fn part(&mut self, part: &J) {
+        self.folds = true;
+        if let Some(from) = part.num("from") {
+            self.floor = Some(self.floor.map_or(from, |floor| floor.min(from)));
+        }
+        if let Some(J::Obj(left)) = part.get("left") {
+            self.left.extend(left.iter().map(|(turn, steps)| (turn.clone(), steps.as_num().unwrap_or_default() as usize)));
+        }
+    }
+
+    /// Takes in the items not held yet, all in one; whether there were any.
+    fn put_missing(&mut self, items: &[J]) -> bool {
+        let held = self.items.len();
+        for item in items {
+            self.rev += 1;
+            if let Some(item) = Item::of(item.clone(), self.rev).filter(|item| !self.index.contains_key(&item.id)) {
+                self.items.push(item);
+            }
+        }
+        // Of two at one place the one held already comes first, as with one
+        // that is put in alone.
+        self.items.sort_by(|a, b| a.at.total_cmp(&b.at));
+        self.reindex();
+        self.items.len() > held
+    }
+
+    /// The turns told folded, and the one the part that is held begins in:
+    /// what is missing of them is asked for once they are opened.
+    pub fn lacking(&self) -> HashSet<&str> {
+        let begun = self.first().and_then(|item| item.turn.as_deref()).filter(|turn| self.folds && self.get(turn).is_some_and(|turn| self.lacks(turn)));
+        self.left.keys().map(String::as_str).chain(begun).collect()
+    }
+
+    /// Whether something of the finished `turn` is not held, and can be asked
+    /// for.
+    pub fn lacks(&self, turn: &Item) -> bool {
+        self.left.contains_key(&turn.id) || self.folds && !self.follows(turn) && turn.j.get("end").is_some()
+    }
+
+    /// How many steps the turn has that was told folded.
+    pub fn steps_of(&self, turn: &str) -> Option<usize> {
+        self.left.get(turn).copied()
+    }
+
+    /// A part of a turn that was asked for whole, and whether that was all of
+    /// it. What is held of it before its beginning is held without a gap then.
+    pub fn whole_turn(&mut self, turn: &str, answer: &J) -> bool {
+        self.put_missing(answer.arr("items"));
+        self.version += 1;
+        let all = !answer.flag("more") || answer.arr("items").is_empty();
+        if all {
+            self.left.remove(turn);
+            if self.first().is_some_and(|first| first.turn.as_deref() == Some(turn))
+                && let (Some(floor), Some(head)) = (self.floor, self.get(turn))
+            {
+                self.floor = Some(floor.min(head.at));
+            }
+        }
+        all
     }
 
     /// An item asked for whole.
@@ -410,6 +486,37 @@ mod tests {
         c.apply(&line(&format!(r#"{{"n":1,"set":[{}]}}"#, part(1, 3))));
         c.apply(&line(r#"{"n":1,"ready":true}"#));
         assert_eq!(first(&c), "i1");
+    }
+
+    #[test]
+    fn a_turn_told_folded_lacks_its_steps_until_all_of_them_came() {
+        let mut c = Conversation::default();
+        c.apply(&line(r#"{"hello":1,"epoch":"e1","chat":"c","part":{"from":7,"more":true,"left":{"t2":3}}}"#));
+        let turn = |id: &str, at: u32| format!(r#"{{"id":"{id}","kind":"turn","at":{at},"end":"done"}}"#);
+        let text = |id: &str, at: u32, turn: &str| format!(r#"{{"id":"{id}","kind":"text","at":{at},"turn":"{turn}","text":"Done."}}"#);
+        let step = |at: u32, turn: &str| format!(r#"{{"id":"s{at}","kind":"step","at":{at},"turn":"{turn}","verb":"run","state":"done"}}"#);
+        c.apply(&line(&format!(r#"{{"n":9,"set":[{},{}]}}"#, turn("t2", 7), text("b", 11, "t2"))));
+        c.apply(&line(r#"{"n":9,"ready":true}"#));
+        assert!(c.more && c.lacks(c.get("t2").unwrap()));
+        assert_eq!((c.steps_of("t2"), c.lacking(), c.first().unwrap().id.as_str()), (Some(3), HashSet::from(["t2"]), "t2"));
+        // A page brings the turn before it, folded as well.
+        c.older(&line(&format!(r#"{{"items":[{},{}],"more":false,"part":{{"from":1,"more":false,"left":{{"t1":3}}}}}}"#, turn("t1", 1), text("a", 5, "t1"))));
+        assert_eq!((c.lacking(), c.more, c.items.len()), (HashSet::from(["t1", "t2"]), false, 4));
+        // It is whole with the last of the answers, its latest part first.
+        assert!(!c.whole_turn("t2", &line(&format!(r#"{{"items":[{},{}],"more":true}}"#, step(10, "t2"), text("b", 11, "t2")))));
+        assert!(c.lacks(c.get("t2").unwrap()));
+        assert!(c.whole_turn("t2", &line(&format!(r#"{{"items":[{},{},{}],"more":false}}"#, turn("t2", 7), step(8, "t2"), step(9, "t2")))));
+        assert!(!c.lacks(c.get("t2").unwrap()));
+        assert_eq!(c.items.iter().map(|item| item.at as u32).collect::<Vec<_>>(), [1, 5, 7, 8, 9, 10, 11]);
+        // One that ran as the window came, and began before what it holds.
+        c.apply(&line(r#"{"hello":1,"epoch":"e2","chat":"c","part":{"from":30,"more":true,"left":{}}}"#));
+        c.apply(&line(&format!(r#"{{"n":3,"set":[{{"id":"t3","kind":"turn","at":20}},{}]}}"#, step(30, "t3"))));
+        c.apply(&line(r#"{"n":3,"ready":true}"#));
+        assert!(c.lacking().is_empty());
+        c.apply(&line(&format!(r#"{{"n":4,"set":[{}]}}"#, turn("t3", 20))));
+        assert_eq!((c.lacking(), c.steps_of("t3")), (HashSet::from(["t3"]), None));
+        assert!(c.whole_turn("t3", &line(&format!(r#"{{"items":[{},{},{}],"more":false}}"#, turn("t3", 20), step(21, "t3"), step(30, "t3")))));
+        assert!(c.lacking().is_empty() && c.first().unwrap().id == "t3");
     }
 
     #[test]

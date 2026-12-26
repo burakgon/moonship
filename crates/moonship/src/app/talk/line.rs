@@ -211,7 +211,8 @@ fn serve(shared: &Shared, stream: UnixStream, wake: &dyn Fn()) -> String {
         .with("app", format!("{} {}", if cfg!(target_os = "linux") { "linux" } else { "mac" }, env!("CARGO_PKG_VERSION")))
         .with("by", signed())
         .with("last", super::model::LAST as u64)
-        .with("around", true);
+        .with("around", true)
+        .with("folded", true);
     if !since.epoch.is_empty() {
         hello.set("since", J::obj().with("epoch", since.epoch.as_str()).with("n", since.n));
     }

@@ -64,6 +64,46 @@ fn a_chat_reads_in_place_of_its_terminal_and_its_turns_open() {
     assert!(host.ok(&["layout"]).contains(&format!("chat {id} ")), "{}", host.ok(&["layout"]));
 }
 
+/// Turns of many steps are read back folded, each as it was asked and
+/// answered: nothing of their steps stands between, and one that is opened
+/// has them all.
+#[test]
+fn long_turns_are_read_back_folded_and_one_that_is_opened_has_all_its_steps() {
+    let host = Client::new();
+    let mut items = Vec::new();
+    for turn in 1..=9 {
+        items.push(format!(r#"{{"id":"u{turn}","kind":"user","text":"Ask {turn}","files":[],"state":"sent"}}"#));
+        items.push(format!(r#"{{"id":"t{turn}","kind":"turn","began":-80000,"ms":72000,"end":"done"}}"#));
+        items.extend((1..=230).map(|step| format!(r#"{{"id":"s{turn}-{step}","kind":"step","turn":"t{turn}","verb":"run","title":"Ran","what":"make part-{turn}-{step}","state":"done","exit":0}}"#)));
+        items.push(format!(r#"{{"id":"d{turn}","kind":"text","turn":"t{turn}","text":"Answer {turn}."}}"#));
+    }
+    let script = format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n{{\"after\":0,\"end\":\"done\"}}\n", items.join(","));
+    play(&host, &script);
+    let mut app = open(&host);
+    app.ask("resize 1200 900");
+    see(&mut app, "\ntalk-said u9 ");
+    let scene = app.scene();
+    assert!(scene.contains("Worked for 1 m 12 s · 230 steps") && !scene.contains("talk-step"), "{scene}");
+    // Back to the first message: every turn is one line, its question over
+    // it and its answer under it.
+    app.ask("wheel 900 400 20000");
+    see(&mut app, "\ntalk-said u1 ");
+    app.ask("wheel 900 400 20000");
+    see(&mut app, "\ntalk-text d1 ");
+    assert!(!app.scene().contains("talk-step"), "{}", app.scene());
+    // Pressed, it has all its steps, though they are more than come at once.
+    app.click("talk-fold t1");
+    see(&mut app, "\ntalk-fold-open t1 ");
+    see(&mut app, "\ntalk-step s1-1 ");
+    app.click("talk-fold-open t1");
+    see(&mut app, "\ntalk-text d1 ");
+    // What is looked for is found in a turn nobody opened.
+    app.ask("command 8");
+    see(&mut app, "find bar ");
+    super::heard_by::type_in(&mut app, "part-5-77");
+    see(&mut app, "\ntalk-step s5-77 ");
+}
+
 /// In a split a chat's head is its Pane's line, where the line over a
 /// Terminal beside it is: its name, its "…", and the cross that closes the
 /// Pane, which has the Pane's menu. What it reads starts under it, with

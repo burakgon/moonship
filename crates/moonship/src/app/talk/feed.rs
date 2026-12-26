@@ -548,6 +548,8 @@ pub struct Opened {
     pub texts: HashMap<String, HashSet<usize>>,
     /// The plans whose lines take notes or have some, by their text's id.
     pub noted: HashMap<String, Noted>,
+    /// The turn opened last whose steps are still on their way.
+    pub coming: Option<String>,
     pub shows: Steps,
     pub rev: u64,
 }
@@ -908,9 +910,12 @@ impl<'a> Builder<'a> {
                 ("unknown", _) => "Ended unseen".into(),
                 _ => "Worked".into(),
             };
-            // What it folds: how many steps, once all of them are held.
-            let steps = inside.iter().filter(|i| i.kind == "step" && i.inside.is_none()).count();
-            let label = if steps > 0 && self.c.follows(turn) { format!("{label} · {}", of_steps(steps)) } else { label };
+            // What it folds: how many steps, as the program told it or once
+            // all of them are held.
+            let lacks = self.c.lacks(turn);
+            let counted = || inside.iter().filter(|i| i.kind == "step" && i.inside.is_none()).count();
+            let steps = self.c.steps_of(&turn.id).unwrap_or_else(|| if self.c.follows(turn) { counted() } else { 0 });
+            let label = if steps > 0 { format!("{label} · {}", of_steps(steps)) } else { label };
             let messages = self.opened.shows == Steps::Messages;
             // Folded: what the person said into it and the answer to that,
             // its last words, and what asks for a hand; where what worked is
@@ -919,11 +924,13 @@ impl<'a> Builder<'a> {
             let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
             let answers = answers(inside);
             let known = self.opened;
+            // It did nothing but answer, or compact.
+            let idle = !lacks && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || i.kind == "note" && i.str("of") == "compact" || brief(i) || decided(i));
             let shown = |k: usize, item: &Item| match item.kind.as_str() {
                 "user" => true,
                 "ask" => decided(item),
                 "text" => Some(k) == last || answers.contains(&k) || known.waits(&item.id),
-                "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut" | "again"),
+                "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "cut" | "again") || idle && item.str("of") == "compact",
                 "step" => wrong && went_wrong(item) && Some(k) < last,
                 _ => false,
             };
@@ -931,16 +938,21 @@ impl<'a> Builder<'a> {
             // that only compacted, whose note stays in sight; one that was
             // stopped, failed or was lost says so, steps or not. Where only
             // messages show, a turn that went well has no line.
-            let hidden = end == "done" && (messages || inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || i.kind == "note" && i.str("of") == "compact" || brief(i) || decided(i)));
+            let hidden = end == "done" && (messages || idle);
             // What the turn left running in the background is in sight until
             // it ends, and what went wrong after its last words.
             let stays = |k: usize, i: &Item| i.kind == "step" && (doing(i) && (!messages || known.steps.contains(&i.id)) || wrong && went_wrong(i) && !doing(i) && Some(k) > last);
             if !hidden || opened {
                 // Where all it has is in sight, there is nothing to open.
-                let opens = opened || inside.iter().enumerate().any(|(k, i)| lies(i, known) && !shown(k, i) && !stays(k, i));
+                let opens = opened || lacks || inside.iter().enumerate().any(|(k, i)| lies(i, known) && !shown(k, i) && !stays(k, i));
                 self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn }, opens.then(|| Act::Turn(turn.id.clone())));
             }
-            if opened {
+            if opened && lacks && known.coming.as_ref() == Some(&turn.id) {
+                let label = if steps > 0 { format!("Opening {}", of_steps(steps)) } else { "Opening".into() };
+                self.push(turn, 12, Kind::Divider, DIVIDER, 0., self.width, Body::Divider { label, sizes: String::new(), running: true }, None);
+            }
+            // While something of it is missing it stands as it did.
+            if opened && !lacks {
                 self.run_of(inside, false);
             } else {
                 let steps: Vec<&Item> = inside.iter().copied().filter(|i| i.kind == "step").collect();
@@ -2030,6 +2042,24 @@ mod tests {
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s · 2 steps open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4", "foot"]);
+    }
+
+    /// One that was told folded says how many steps it has, and stands as it
+    /// did until all of it is here; a compaction in it folds with it.
+    #[test]
+    fn a_turn_told_folded_counts_its_steps_and_opens_once_they_are_here() {
+        let compacted = r#"{"id":"n","kind":"note","at":4,"turn":"t","tone":"plain","text":"Compacted.","of":"compact"}"#;
+        let told = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"end":"done","ms":72000}},{compacted},{{"id":"b","kind":"text","at":9,"turn":"t","text":"Done."}}]}}"#);
+        let mut c = conversation(&[r#"{"hello":1,"epoch":"f","part":{"from":1,"more":false,"left":{"t":243}}}"#, &told, r#"{"n":1,"ready":true}"#]);
+        let mut opened = Opened::default();
+        let mut seen = |c: &Conversation, opened: &Opened| kinds(&build(c, &mut Cache::default(), opened, 600., 0.));
+        assert_eq!(seen(&c, &opened), ["fold Worked for 1 m 12 s · 243 steps", "text", "foot"]);
+        opened.toggle(&Act::Turn("t".into()));
+        assert_eq!(seen(&c, &opened), ["fold Worked for 1 m 12 s · 243 steps open", "text", "foot"]);
+        opened.coming = Some("t".into());
+        assert_eq!(seen(&c, &opened).len(), 4);
+        assert!(c.whole_turn("t", &J::parse(r#"{"items":[{"id":"t","kind":"turn","at":1,"end":"done","ms":72000},{"id":"s","kind":"step","at":2,"turn":"t","verb":"run","title":"Ran","what":"make","state":"done"}],"more":false}"#).unwrap()));
+        assert_eq!(seen(&c, &opened)[1..3], ["step Ran make", "Divider"]);
     }
 
     /// A plan the agent waits for an answer to is read whole where it stands:

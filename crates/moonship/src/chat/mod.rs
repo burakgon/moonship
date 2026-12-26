@@ -46,7 +46,7 @@ mod brief;
 mod copy;
 /// What a message, and a draft's words or quotes, may say (0.29: the
 /// window holds quotes to it).
-pub use talk::TEXT_MAX;
+pub use talk::{PAGE_MAX, TEXT_MAX};
 /// Who sent a message the person did not write (0.29).
 pub use talk::{part_of, sender};
 /// Whether another conversation with the agent began at an item.

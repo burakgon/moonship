@@ -1,0 +1,111 @@
+//! What is missing of a finished turn that was told folded (0.48): asked for
+//! once the person opens it, goes to a step of it or looks for something in
+//! the conversation. Until all of it is here the turn stands as it did.
+
+use super::view::{Frame, Talk};
+use crate::chat::js::J;
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+/// How long it may take until the turn says that it is coming.
+const SLOW: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Default)]
+pub(super) struct Missing {
+    /// The request on its way: its key, its turn, and since when that is
+    /// awaited.
+    asked: Option<(String, String, Instant)>,
+    /// Wanted though they are not opened: a sub-agent's step in them is.
+    wanted: HashSet<String>,
+    /// The step to go to once its turn is here, and that turn.
+    then: Option<(String, String)>,
+    /// Those the program gave no answer for.
+    refused: HashSet<String>,
+}
+
+impl Talk {
+    /// Asks for what is missing of the turns that stand open, one after the
+    /// other from the newest on; and of all while something is looked for.
+    pub(super) fn complete(&mut self) {
+        if let Some((_, turn, since)) = &self.missing.asked {
+            if self.opened.coming.is_none() && since.elapsed() >= SLOW && self.opened.turns.contains(turn) {
+                self.opened.coming = Some(turn.clone());
+                self.opened.rev += 1;
+            }
+            return;
+        }
+        let seeks = self.find.as_ref().is_some_and(|find| !find.query.is_empty());
+        // The card of the conversation says which files the last turn changed.
+        let tells = self.reading.about.is_some();
+        if self.line.is_none() || self.lost.is_some() || !seeks && !tells && self.opened.turns.is_empty() && self.missing.wanted.is_empty() {
+            return;
+        }
+        let lacking = self.conv.lacking();
+        if lacking.is_empty() {
+            return;
+        }
+        let last = self.conv.items.iter().rfind(|item| item.kind == "turn").filter(|_| tells).map(|turn| turn.id.as_str());
+        let wanted = |id: &str| lacking.contains(id) && !self.missing.refused.contains(id) && (seeks || last == Some(id) || self.opened.turns.contains(id) || self.missing.wanted.contains(id));
+        let turn = self.conv.items.iter().rev().find(|item| item.kind == "turn" && wanted(&item.id)).map(|item| item.id.clone());
+        if let Some(turn) = turn {
+            self.ask_turn(turn, None, Instant::now());
+        }
+    }
+
+    fn ask_turn(&mut self, turn: String, before: Option<&str>, since: Instant) {
+        let mut request = J::obj().with("do", "page").with("turn", turn.as_str()).with("count", crate::chat::PAGE_MAX as u64);
+        if let Some(before) = before {
+            request.set("before", before);
+        }
+        let key = self.ask(request);
+        self.missing.asked = Some((key, turn, since));
+        self.waker.wake_after(SLOW + Duration::from_millis(5));
+    }
+
+    /// Takes in the answer to such a request; whether it is one.
+    pub(super) fn turn_told(&mut self, key: &str, answer: &J) -> bool {
+        let Some((_, turn, since)) = self.missing.asked.take_if(|(asked, ..)| asked == key) else { return false };
+        if answer.get("error").is_some() {
+            self.missing.refused.insert(turn.clone());
+        } else if !self.conv.whole_turn(&turn, answer) {
+            let first = answer.arr("items").first().and_then(|item| item.str("id"));
+            self.ask_turn(turn, first, since);
+            return true;
+        }
+        self.missing.wanted.remove(&turn);
+        if self.opened.coming.take().is_some() {
+            self.opened.rev += 1;
+        }
+        if let Some((_, step)) = self.missing.then.take_if(|(of, _)| *of == turn) {
+            self.open_at(&turn, Some(&step));
+        }
+        true
+    }
+
+    /// The step `id` was opened: what a sub-agent did in it may be missing.
+    pub(super) fn wants_inside(&mut self, id: &str) {
+        let Some(step) = self.conv.get(id).filter(|step| step.str("verb") == "agent" && self.opened.steps.contains(id)) else { return };
+        if let Some(turn) = step.turn.as_deref().and_then(|turn| self.conv.get(turn)).filter(|turn| self.conv.lacks(turn)) {
+            let turn = turn.id.clone();
+            self.missing.wanted.insert(turn);
+        }
+    }
+
+    /// Whether item `id` is not in sight for the rest of its turn, which was
+    /// opened for it and comes first.
+    pub(super) fn awaits(&mut self, frame: &Frame, id: &str) -> bool {
+        let Some(item) = self.conv.get(id) else { return false };
+        let outer = item.inside.as_deref().and_then(|step| self.conv.get(step)).unwrap_or(item);
+        let comes = |turn: &str| self.opened.turns.contains(turn) && !self.missing.refused.contains(turn) && self.conv.get(turn).is_some_and(|turn| self.conv.lacks(turn));
+        outer.turn.as_deref().is_some_and(comes) && !self.rows(frame.width()).rows.iter().any(|row| row.id == id)
+    }
+
+    /// Goes to `step` once its turn is here; whether that has to come first.
+    pub(super) fn goes_after(&mut self, turn: &str, step: &str) -> bool {
+        let comes = self.conv.get(step).is_none() && !self.missing.refused.contains(turn) && self.conv.get(turn).is_some_and(|turn| self.conv.lacks(turn));
+        if comes {
+            self.missing.then = Some((turn.to_owned(), step.to_owned()));
+        }
+        comes
+    }
+}

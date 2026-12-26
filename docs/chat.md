@@ -424,6 +424,19 @@ epoch is one run of numbering; it changes when the program starts anew or the co
 another epoch drops what it held. An id is never another item's later, in an epoch to come either: what a client keeps by
 it, such as a picture, stays right.
 
+A client that folds finished turns says so with `"folded":true` (0.48, ADR-0079) and is told no more of them than it
+shows. `last` counts what is told then, and the part goes back to where a turn begins, with the message that began it. The
+first line of the program says which part that is:
+
+    {"hello":1, …, "part":{"from":3302,"more":true,"left":{"t-1f…":243}}}
+
+It is told without a gap from the place (`at`) `from` on, there is `more` before it, and of the turns in `left`, each with
+the number of its own steps, only these items are told: the turn, messages, the words that come next after a message and
+its last words, questions, notes, plans, and of the steps those that go on (a sub-agent's with all in it), that went wrong,
+that have pictures or whose output names a pull request. All of one comes when it is asked for, as it is opened
+(`{"do":"page","turn":ID}`). A turn that runs is told item by item, and so is one of which fewer than eight items could
+be left out. A program of before says nothing of a `part` and tells the last items as ever.
+
 ### What the program tells
 
 Each carries `n`, rising. A client that holds `n` holds everything up to it, from the first item it got on. An
@@ -1026,6 +1039,13 @@ are refused: a client that lets a person change what waits takes it back with `d
     {"key","do":"page","before":"i12","count":40}                    → {"re","items":[…],"more":true}; no `before`: the end;
                                                                      at most 200, and at most about 1 MB of them, the
                                                                      newest: `more` says what is left
+         "folded":true (0.48)                                          about `count` of what a client shows that folds
+                                                                     finished turns, back to where one begins, with its
+                                                                     `part` as in the first line; before them the turns and
+                                                                     sub-agents' steps they came in that began earlier
+         "turn":"t-1f…" (0.48)                                         all of that turn, at most 200 items at a time, the last
+                                                                     of them first: with `more`, the next are asked for
+                                                                     `before` the first that came
 
     {"key","do":"item","id":"i32"}                                   → {"re","item":ITEM} whole, up to 4 MB; past that its
                                                                      longest parts cut, and `cut` says so

@@ -137,7 +137,7 @@ impl Frame {
         (v * self.scale).round() as i32
     }
 
-    fn width(&self) -> f64 {
+    pub(super) fn width(&self) -> f64 {
         f64::from(self.column.width) / self.scale
     }
 
@@ -230,7 +230,7 @@ pub struct Talk {
     /// what is asked is meant for it, and for none shown there later.
     pub session: Option<String>,
     pub route: Connection,
-    line: Option<Line>,
+    pub(super) line: Option<Line>,
     pub conv: Conversation,
     pub(super) opened: feed::Opened,
     cache: feed::Cache,
@@ -310,6 +310,8 @@ pub struct Talk {
     whole_asked: Option<String>,
     pub(super) whole_got: Option<String>,
     page: Option<String>,
+    /// What is on its way of turns that were told folded.
+    pub(super) missing: super::turns::Missing,
     pub lost: Option<String>,
     /// What the window says of the computer while it does not answer, and
     /// the button that leads back to it.
@@ -536,6 +538,7 @@ impl Talk {
             anchor: None,
             asked: vec![],
             page: None,
+            missing: Default::default(),
             lost: None,
             away: None,
             unapproved: false,
@@ -765,6 +768,8 @@ impl Talk {
                             redraw |= self.answered(request, &value);
                         }
                         if asked.is_some_and(|request| self.note_ask_told(&request, &value)) {
+                        } else if self.turn_told(&key, &value) {
+                            changed.items = true;
                         } else if self.page.as_deref() == Some(key.as_str()) {
                             self.page = None;
                             changed.older = true;
@@ -809,6 +814,7 @@ impl Talk {
             self.opened = feed::Opened { shows: self.opened.shows, ..Default::default() };
             self.selection = None;
             self.follow = true;
+            self.missing = Default::default();
             self.asked.retain(|(_, request)| request.str("do") != Some("picture"));
             self.pictures.renew();
             super::takeback::opened(self);
@@ -838,7 +844,7 @@ impl Talk {
 
     /// The rows, built anew when the items, what is opened, the column, the
     /// text's size or a running time changed.
-    fn rows(&mut self, width: f64) -> &Built {
+    pub(super) fn rows(&mut self, width: f64) -> &Built {
         let _size = super::size::held();
         self.lay_notes(width);
         let now = crate::chat::js::now_ms();
@@ -921,6 +927,9 @@ impl Talk {
         // What was asked to be brought into view, by the strip.
         if let Some(id) = self.reading.bring.take() {
             self.bring(frame, &id);
+            if self.awaits(frame, &id) {
+                self.reading.bring = Some(id);
+            }
         }
         let width = frame.width();
         // What waits stands after the last row, in the feed's room.
@@ -1012,6 +1021,7 @@ impl Talk {
     /// Asks for older items when the view nears the top of those held, or
     /// what its find bar says is not in them.
     pub fn older(&mut self, frame: &Frame) {
+        self.complete();
         if self.page.is_some() || !self.has_older() {
             return;
         }
@@ -1020,7 +1030,7 @@ impl Talk {
             return;
         }
         let Some(first) = self.conv.first().map(|i| i.id.clone()) else { return };
-        let key = self.ask(J::obj().with("do", "page").with("before", first).with("count", 60u64));
+        let key = self.ask(J::obj().with("do", "page").with("before", first).with("count", 60u64).with("folded", true));
         self.page = Some(key);
     }
 
@@ -1042,6 +1052,10 @@ impl Talk {
         }
         let Some((id, _)) = self.find.as_ref().and_then(|f| f.current()).cloned() else { return };
         self.bring(frame, &id);
+        if self.awaits(frame, &id) {
+            self.find.iter_mut().for_each(|find| find.comes = true);
+            return;
+        }
         let Some((k, n, part)) = self.found_line(frame) else { return };
         let brought = self.brought(frame);
         let Some(row) = self.built.as_ref().and_then(|(_, built)| built.rows.get(k)) else { return };
@@ -1128,8 +1142,12 @@ impl Talk {
 
     /// Opens a turn, at one of its steps with what that printed, else at its
     /// beginning, and has it brought into view.
-    fn open_at(&mut self, turn: &str, step: Option<&str>) {
+    pub(super) fn open_at(&mut self, turn: &str, step: Option<&str>) {
         self.opened.turns.insert(turn.to_owned());
+        if step.is_some_and(|step| self.goes_after(turn, step)) {
+            self.opened.rev += 1;
+            return;
+        }
         let step = step.filter(|step| self.conv.get(step).is_some());
         self.opened.steps.extend(step.map(str::to_owned));
         self.opened.rev += 1;
@@ -1283,6 +1301,9 @@ impl Talk {
         match hit {
             Hit::Act(act) => {
                 if self.opened.toggle(act) {
+                    if let Act::Step(id) = act {
+                        self.wants_inside(id);
+                    }
                     return;
                 }
                 match act {

@@ -18,6 +18,7 @@ pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_F
 pub use ran::width;
 #[cfg(test)]
 pub(crate) use back::copied;
+mod folded;
 mod going_on;
 #[cfg(test)]
 pub use going_on::reset_came;
@@ -187,6 +188,8 @@ struct Entry {
     place: Option<(u64, u32)>,
     /// The item in memory says more than its last line.
     dirty: bool,
+    /// What it is to its turn (`folded::marks`), once that was looked at.
+    marks: std::cell::Cell<Option<u8>>,
 }
 
 #[derive(Debug)]
@@ -487,7 +490,7 @@ impl Talk {
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
         for s in seen.into_iter().filter(|s| s.kind != "gone") {
             talk.note_id(&s.id, s.at);
-            talk.entries.push(Entry { id: s.id, kind: s.kind, at: s.at, turn: s.turn, n: 0, item: None, place: Some(s.place), dirty: false });
+            talk.entries.push(Entry { id: s.id, kind: s.kind, at: s.at, turn: s.turn, n: 0, item: None, place: Some(s.place), dirty: false, marks: Default::default() });
         }
         talk.reindex();
         // Memory holds the last turn; what waits, sends or asks is read
@@ -862,7 +865,7 @@ impl Talk {
         let wire = wire(&item);
         self.line(J::obj().with("set", J::Arr(vec![wire])));
         let n = self.n;
-        let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams };
+        let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams, marks: Some(folded::marks(&item)).into() };
         let new = !self.ids.contains_key(&id);
         let mut before = None;
         match self.ids.get(&id).copied() {
@@ -1872,8 +1875,10 @@ impl Talk {
     /// since `since` in the same epoch, or else the last `last` items and
     /// whatever the state names, with the turns and the sub-agents' steps
     /// they came in where it asks for what is `around` them; then `ready`.
+    /// One that asks for finished turns `folded` gets about as many items as
+    /// it shows of them, and the first line says which `part` that is.
     /// Every line of it carries the `n` it brings the client to.
-    pub fn hello(&mut self, since: Option<(&str, u64)>, last: usize, around: bool) -> Vec<String> {
+    pub fn hello(&mut self, since: Option<(&str, u64)>, last: usize, around: bool, folded: bool) -> Vec<String> {
         self.flush_growth();
         self.publish_state();
         let n = self.n;
@@ -1902,19 +1907,25 @@ impl Talk {
         if self.outside_git {
             head.set("git", false);
         }
+        // One that was cut off before it got any of them is told the last
+        // ones, too.
+        let since = since.filter(|(epoch, seen)| *epoch == self.epoch && (1..=n).contains(seen));
+        let part = (folded && since.is_none()).then(|| self.shown_before(self.entries.len(), last));
+        if let Some(part) = &part {
+            head.set("part", self.part_told(part.start, part.left.clone()));
+        }
         let mut lines = vec![head.text()];
         let wanted: Vec<usize> = match since {
-            // One that was cut off before it got any of them is told the
-            // last ones, too.
-            Some((epoch, seen)) if epoch == self.epoch && (1..=n).contains(&seen) => {
+            Some((_, seen)) => {
                 let gone: Vec<J> = self.gone.iter().filter(|(_, at)| *at > seen).map(|(id, _)| J::from(id.as_str())).collect();
                 if !gone.is_empty() {
                     lines.push(J::obj().with("n", seen).with("gone", J::Arr(gone)).text());
                 }
                 (0..self.entries.len()).filter(|&index| self.entries[index].n > seen).collect()
             }
-            _ => {
-                let mut wanted: Vec<usize> = (self.entries.len().saturating_sub(last)..self.entries.len()).collect();
+            None => {
+                let last = || (self.entries.len().saturating_sub(last)..self.entries.len()).collect();
+                let mut wanted: Vec<usize> = part.map_or_else(last, |part| part.wanted);
                 for id in self.asks().into_iter().chain(self.queue()) {
                     if let Some(&index) = self.ids.get(&id) {
                         wanted.push(index);
@@ -2715,23 +2726,17 @@ impl Talk {
             None => self.entries.len(),
         };
         let count = request.num("count").map_or(40, |c| c.max(0.0) as usize).min(PAGE_MAX);
-        let mut start = end.saturating_sub(count);
+        if let Some(turn) = request.str("turn") {
+            return self.whole_turn(turn, end, count);
+        }
+        if request.flag("folded") {
+            return Ok(self.folded_page(end, count));
+        }
+        let start = end.saturating_sub(count);
         // A page stops at about a megabyte of items, the newest kept: the
         // next page asks from the oldest it got.
-        let mut items = Vec::new();
-        let mut bytes = 0;
-        for at in (start..end).rev() {
-            let Some(item) = self.item(&self.entries[at].id).map(|i| wire(&i)) else { continue };
-            let size = item.text().len();
-            if !items.is_empty() && bytes + size > PAGE_BYTES {
-                start = at + 1;
-                break;
-            }
-            bytes += size;
-            items.push(item);
-        }
-        items.reverse();
-        Ok(J::obj().with("items", J::Arr(items)).with("more", start > 0))
+        let (items, out) = self.fitting(&(start..end).collect::<Vec<_>>());
+        Ok(J::obj().with("items", J::Arr(items)).with("more", start + out > 0))
     }
 
     /// A part of a picture of an item, by its number among them.
@@ -2960,7 +2965,7 @@ mod tests {
 
     /// A conversation with a journal in a folder of its own, which goes
     /// with it.
-    struct Tried(Talk, std::path::PathBuf);
+    pub(in crate::chat::talk) struct Tried(Talk, std::path::PathBuf);
 
     impl std::ops::Deref for Tried {
         type Target = Talk;
@@ -2981,7 +2986,7 @@ mod tests {
         }
     }
 
-    fn talk(name: &str) -> Tried {
+    pub(in crate::chat::talk) fn talk(name: &str) -> Tried {
         let dir = std::env::temp_dir().join(format!("ms-talk-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let journal = Journal::create(&dir.join("c.jsonl"), &J::obj().with("agent", "test")).unwrap();
@@ -2990,7 +2995,7 @@ mod tests {
         Tried(talk, dir)
     }
 
-    fn request(text: &str) -> J {
+    pub(in crate::chat::talk) fn request(text: &str) -> J {
         J::parse(text).unwrap()
     }
 
@@ -3286,7 +3291,7 @@ mod tests {
         t.apply(Event::Gone(vec!["t2".into(), "u2".into(), "never".into()]), &mut d);
         assert!(!t.working());
         assert!(t.take_out().concat().contains(r#""gone":["u2","t2","a2"]"#));
-        let left = t.hello(None, 40, false).concat();
+        let left = t.hello(None, 40, false, false).concat();
         assert!(left.contains(r#""id":"r1""#) && ["u2", "t2", "a2"].iter().all(|id| !left.contains(&format!(r#""id":"{id}""#))), "{left}");
     }
 
@@ -3860,10 +3865,10 @@ mod tests {
         assert!(grow.contains(r#""from":3"#) && grow.contains(r#""text":"ğ🌙!""#), "{grow}");
         t.put(request(r#"{"id":"i3","kind":"note","tone":"plain","text":"x"}"#));
         let epoch = t.epoch.clone();
-        let lines = t.hello(Some((&epoch, seen)), 40, false);
+        let lines = t.hello(Some((&epoch, seen)), 40, false, false);
         let text = lines.join("\n");
         assert!(text.contains(r#""id":"i2""#) && text.contains(r#""id":"i3""#) && !text.contains(r#""id":"i1""#), "{text}");
-        let fresh = t.hello(Some(("other", seen)), 40, false).join("\n");
+        let fresh = t.hello(Some(("other", seen)), 40, false, false).join("\n");
         assert!(fresh.contains(r#""id":"i1""#), "{fresh}");
         t.apply(Event::Ended("done"), &mut d);
     }
@@ -3898,12 +3903,12 @@ mod tests {
         t.publish_state();
         let epoch = t.epoch.clone();
         let all: HashMap<String, String> = [("a", "new"), ("b", "old"), ("c", "old")].map(|(id, words)| (id.to_owned(), words.to_owned())).into();
-        let first = t.hello(None, 40, false);
+        let first = t.hello(None, 40, false, false);
         assert!(first.iter().filter(|line| line.contains(r#""set""#)).count() == 3, "each in a line of its own");
         for cut in 0..=first.len() {
             let mut items = HashMap::new();
             let n = held(&first, cut, &mut items);
-            let rest = t.hello(Some((&epoch, n)), 40, false);
+            let rest = t.hello(Some((&epoch, n)), 40, false, false);
             assert_eq!(held(&rest, rest.len(), &mut items), t.n());
             assert_eq!(items, all, "after line {cut}");
         }
@@ -3917,12 +3922,12 @@ mod tests {
             long(&mut t, id, "new");
         }
         let all: HashMap<String, String> = ["a", "b", "c"].map(|id| (id.to_owned(), "new".to_owned())).into();
-        let first = t.hello(Some((&epoch, had)), 40, false);
+        let first = t.hello(Some((&epoch, had)), 40, false, false);
         assert!(first[1].contains(r#""gone":["q"]"#), "{}", first[1].chars().take(80).collect::<String>());
         for cut in 1..=first.len() {
             let mut items = before.clone();
             let n = held(&first, cut, &mut items).max(had);
-            let rest = t.hello(Some((&epoch, n)), 40, false);
+            let rest = t.hello(Some((&epoch, n)), 40, false, false);
             assert_eq!(held(&rest, rest.len(), &mut items), t.n());
             assert_eq!(items, all, "after line {cut}");
         }
@@ -3936,9 +3941,9 @@ mod tests {
         }
         let epoch = t.epoch.clone();
         let count = |lines: Vec<String>| lines.iter().map(|line| J::parse(line).unwrap().arr("set").len()).sum::<usize>();
-        assert_eq!(count(t.hello(None, 40, false)), 40);
+        assert_eq!(count(t.hello(None, 40, false, false)), 40);
         // The client knows the epoch from the hello, and holds nothing yet.
-        assert_eq!(count(t.hello(Some((&epoch, 0)), 40, false)), 40);
+        assert_eq!(count(t.hello(Some((&epoch, 0)), 40, false, false)), 40);
     }
 
     #[test]
@@ -3967,13 +3972,13 @@ mod tests {
             all.sort_by(|a, b| a.0.total_cmp(&b.0));
             all.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
         };
-        assert_eq!(ids(t.hello(None, 2, false)), ["s48", "s49"]);
+        assert_eq!(ids(t.hello(None, 2, false, false)), ["s48", "s49"]);
         // Its turn, and both sub-agents one within the other; no more.
-        assert_eq!(ids(t.hello(None, 2, true)), ["t2", "a1", "a2", "s48", "s49"]);
+        assert_eq!(ids(t.hello(None, 2, true, false)), ["t2", "a1", "a2", "s48", "s49"]);
         // One that goes on where it was has them.
         let n = t.n();
         t.put(request(r#"{"id":"s50","kind":"step","verb":"run","title":"Ran","what":"x","state":"done","turn":"t2","in":"a2"}"#));
-        assert_eq!(ids(t.hello(Some((&epoch, n)), 2, true)), ["s50"]);
+        assert_eq!(ids(t.hello(Some((&epoch, n)), 2, true, false)), ["s50"]);
     }
 
     #[test]
