@@ -538,6 +538,13 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             return awake_request(change);
         }
     }
+    // What a Plugin's commands kept for the project of a folder, for its
+    // panel (0.49): read on the computer that has the folder, by anyone.
+    if let ["plugin-data", id, folder, name] = args
+        && !remote
+    {
+        return Ok(crate::plugins::kept_value(id, folder, name));
+    }
     // An agent is put to sleep and woken on its own computer, by who asks
     // there.
     if matches!(args, ["sleep" | "wake", ..]) && !remote {

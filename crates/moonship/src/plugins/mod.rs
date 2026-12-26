@@ -6,6 +6,7 @@ mod data;
 mod icon;
 mod install;
 mod manifest;
+pub mod panel;
 mod run;
 mod store;
 
@@ -179,6 +180,16 @@ fn listed_of(plugins: &Plugins) -> String {
         format!(r#"{{"id":{},"name":{},"on":{},"icon":{icon},"panel":{panel},"commands":{}}}"#, quoted(&manifest.id), quoted(&manifest.name), kept.on, commands_json(&manifest))
     }).collect();
     format!("[{}]", items.join(","))
+}
+
+/// The value `name` Plugin `id` keeps for the project of `folder`, as
+/// JSON; `null` where it keeps none.
+pub fn kept_value(id: &str, folder: &str, name: &str) -> String {
+    let Ok(plugins) = Plugins::here() else { return "null".into() };
+    if !manifest::valid_id(id) {
+        return "null".into();
+    }
+    data::get(&plugins.data, id, &Place::of(Path::new(folder)), Some(name)).unwrap_or_else(|_| "null".into())
 }
 
 /// Tells the Core that Plugins changed, so that it tells its windows and
