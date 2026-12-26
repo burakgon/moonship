@@ -11,6 +11,7 @@
 "A question" = "Bir soru";
 "The sub-agent “%@” asks." = "“%@” alt ajanı soruyor.";
 "Needs access to %@." = "%@ için erişim istiyor.";
+"Claude Code asks this although it may do everything: a rule in its own settings, or a check of its own." = "Claude Code her şeyi yapabildiği hâlde bunu soruyor: kendi ayarlarındaki bir kural ya da kendi bir denetimi yüzünden.";
 "Do you trust this folder?" = "Bu klasöre güveniyor musunuz?";
 "Do you trust these folders?" = "Bu klasörlere güveniyor musunuz?";
 "Trust and Go On" = "Güven ve Sürdür";
