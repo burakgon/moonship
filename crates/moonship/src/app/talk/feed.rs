@@ -1623,6 +1623,20 @@ impl<'a> Builder<'a> {
         // One that goes on by itself may be stopped alone, where the agent
         // says it can be.
         let stop = spins && j.flag("stop");
+        // In a narrow pane what a step is goes before how much it did and for
+        // how long; its line in the agent's own words is cut itself.
+        let over = |right: &[(String, Ink)]| {
+            let (from, to) = step_room(width - indent, &verb_text, right, stop);
+            about.is_none() && to + 12. < from
+        };
+        while over(&right)
+            && let Some(at) = right.iter().position(|(_, ink)| *ink == Ink::Tertiary)
+        {
+            match right[at].0.split_once(" · ").map(|(_, time)| time.to_owned()) {
+                Some(time) => right[at].0 = time,
+                None => drop(right.remove(at)),
+            }
+        }
         // A command's line leaves out the `cd` into the chat's own folder,
         // names another repository by the way there, and has no room for
         // all: opened, the command stands whole over its output.
@@ -2523,6 +2537,8 @@ mod tests {
         let built = build(&done, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["step Asked a sub-agent Find the callers", "step Running make"]);
         assert_eq!(right(&built), ["2 steps · 1 m 12 s"]);
+        // Nothing stands over its title in a narrow pane.
+        assert_eq!([230., 170.].map(|width| right(&build(&done, &mut Cache::default(), &opened, width, 0.))), [vec!["1 m 12 s"], vec![]]);
         opened.toggle(&Act::Step("a".into()));
         let built = build(&done, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["step Asked a sub-agent Find the callers", "step Ran ls", "step Read a.rs", "text", "step Running make"]);

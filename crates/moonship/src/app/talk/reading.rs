@@ -1211,6 +1211,9 @@ mod tests {
         conv.apply(&line);
         let works = works(&conv);
         assert_eq!(works.iter().map(|w| (w.id.as_str(), w.stop, w.asks)).collect::<Vec<_>>(), [("a", false, true), ("b", true, false)]);
-        assert_eq!(super::super::panels::line::work_words(&works), ["1 sub-agent working", "1 command in the background"]);
+        assert_eq!(super::super::panels::line::work_words(&works, 0), ["1 sub-agent working", "1 command in the background"]);
+        assert_eq!(super::super::panels::line::work_words(&works, 1), ["1 sub-agent", "1 command"]);
+        assert_eq!(super::super::panels::line::work_words(&works, 2), ["2 at work"]);
+        assert_eq!(super::super::panels::line::work_words(&works[..1], 2), ["1 sub-agent"]);
     }
 }

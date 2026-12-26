@@ -88,18 +88,16 @@ pub struct Laid {
 }
 
 /// "1 sub-agent working", "2 commands in the background": what goes on by
-/// itself, by its kind, each with its own words.
-pub fn work_words(works: &[Work]) -> Vec<String> {
+/// itself, by its kind, each with its own words. In a pane too narrow for
+/// them, `narrow` 1, "1 sub-agent" and "2 commands"; in one too narrow for
+/// these, 2, "3 at work".
+pub fn work_words(works: &[Work], narrow: u8) -> Vec<String> {
     let agents = works.iter().filter(|w| w.agent).count();
-    let commands = works.len() - agents;
-    let mut said = Vec::new();
-    if agents > 0 {
-        said.push(if agents == 1 { "1 sub-agent working".to_owned() } else { format!("{agents} sub-agents working") });
+    if narrow > 1 && (1..works.len()).contains(&agents) {
+        return vec![format!("{} at work", works.len())];
     }
-    if commands > 0 {
-        said.push(if commands == 1 { "1 command in the background".to_owned() } else { format!("{commands} commands in the background") });
-    }
-    said
+    let said = |count: usize, what: &str, how: &str| (count > 0).then(|| format!("{count} {what}{}{}", if count == 1 { "" } else { "s" }, if narrow > 0 { "" } else { how }));
+    [said(agents, "sub-agent", " working"), said(works.len() - agents, "command", " in the background")].into_iter().flatten().collect()
 }
 
 impl Talk {
@@ -122,27 +120,39 @@ impl Talk {
         }
     }
 
-    /// Where the line's parts go, in the strip's place.
-    pub(in crate::app::talk) fn lay_line(&self, frame: &Frame) -> Laid {
-        let mut laid = Laid { parts: vec![], reading: None };
-        // Where the dock put it last, over the field.
-        let Some(row) = self.reading.line_row else { return laid };
-        let px = |v: f64| frame.px(v);
-        let mut x = row.x;
-        let mut chips: Vec<(Part, String, Option<String>)> = vec![];
+    /// The line's parts, each with its words and since when, where it says
+    /// that; `narrow` as in `work_words`.
+    fn chips(&self, narrow: u8) -> Vec<(Part, String, Option<String>)> {
+        let mut chips = vec![];
         if let Some(plan) = &self.reading.plan {
             let done = plan.steps.iter().filter(|s| s.1 == "done").count();
             chips.push((Part::Todos, format!("To-dos {done} of {}", plan.steps.len()), None));
         }
         // The first is that of the sub-agents, where there are any.
         let mut waits = self.conv.waits().filter(|_| self.reading.works.iter().any(|work| work.agent));
-        for words in work_words(&self.reading.works) {
+        for words in work_words(&self.reading.works, narrow) {
             let (words, time) = waits.take().map_or((words, None), |(words, time)| (words.to_owned(), time));
             chips.push((Part::Work, words, time));
         }
-        for (part, words, time) in chips {
-            let long = time.as_ref().map_or(0., |time| TIME + Style::Figure.wide(time));
-            let width = px(CHIP_WORDS + Style::Entry.wide(&words) + long + CHIP_SIDE);
+        chips
+    }
+
+    /// Where the line's parts go, in the strip's place: never past its end.
+    pub(in crate::app::talk) fn lay_line(&self, frame: &Frame) -> Laid {
+        let mut laid = Laid { parts: vec![], reading: None };
+        // Where the dock put it last, over the field.
+        let Some(row) = self.reading.line_row else { return laid };
+        let px = |v: f64| frame.px(v);
+        let (mut x, end) = (row.x, row.x + row.width);
+        let wide = |(_, words, time): &(Part, String, Option<String>)| px(CHIP_WORDS + Style::Entry.wide(words) + time.as_ref().map_or(0., |time| TIME + Style::Figure.wide(time)) + CHIP_SIDE);
+        let fit = |chips: &Vec<_>| chips.iter().map(|chip| wide(chip) + px(CHIP_GAP)).sum::<i32>() - px(CHIP_GAP) <= row.width;
+        for chip in (0..2).map(|narrow| self.chips(narrow)).find(fit).unwrap_or_else(|| self.chips(2)) {
+            let width = wide(&chip).min(end - x);
+            // Without room for a word it is left out: the list has it, too.
+            if width < px(2. * CHIP_WORDS) {
+                break;
+            }
+            let (part, words, time) = chip;
             laid.parts.push((part, Rect { x, width, ..row }, words, time));
             x += width + px(CHIP_GAP);
         }
