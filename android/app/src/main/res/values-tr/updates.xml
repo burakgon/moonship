@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- More › Updates: Moonship and the agents of the computers that are connected. What the app itself has that is new stands in releases.xml. -->
+    <string name="updates_title">Güncellemeler</string>
+    <string name="updates_none">Güncellenecek bir şey yok</string>
+    <!-- What a press does. The one with the dots opens the page, from a sentence that says a computer is to be updated. -->
+    <string name="updates_all">Tümünü Güncelle</string>
+    <string name="updates_one">Güncelle</string>
+    <string name="updates_way">Güncelle…</string>
+    <string name="updates_now">Şimdi Güncelle</string>
+    <string name="updates_out">Güncelleme</string>
+    <string name="updates_terminal">Terminal’i Aç</string>
+    <!-- What Update All is for, and how many go on. -->
+    <plurals name="updates_moonships">
+        <item quantity="one">%1$d bilgisayarda Moonship</item>
+        <item quantity="other">%1$d bilgisayarda Moonship</item>
+    </plurals>
+    <plurals name="updates_agents">
+        <item quantity="one">%1$d ajan</item>
+        <item quantity="other">%1$d ajan</item>
+    </plurals>
+    <plurals name="updates_going">
+        <item quantity="one">%1$d güncelleme sürüyor</item>
+        <item quantity="other">%1$d güncelleme sürüyor</item>
+    </plurals>
+    <!-- Which version is there. TalkBack hears the sentence where the page has an arrow. -->
+    <string name="updates_current">Güncel</string>
+    <string name="updates_newest">En yenisi %1$s</string>
+    <string name="updates_from">%1$s, en yenisi %2$s</string>
+    <!-- Of its Moonship on the page of a computer, behind the version. -->
+    <string name="updates_should">güncellenmeli</string>
+    <string name="updates_is">güncel</string>
+    <!-- Why nothing is done about it from here. -->
+    <string name="updates_by_app">Kendi uygulaması günceller.</string>
+    <string name="updates_by_nix">Nix günceller.</string>
+    <string name="updates_by_hand">Kurulduğu yoldan güncelleyin.</string>
+    <string name="updates_after">Önce Moonship’i güncelleyin: ajanları da sonra buradan güncellenir.</string>
+    <!-- How an update goes. -->
+    <plurals name="updates_waits">
+        <item quantity="one">Çalışan %1$d ajan bekleniyor</item>
+        <item quantity="other">Çalışan %1$d ajan bekleniyor</item>
+    </plurals>
+    <string name="updates_queued">Sırasını bekliyor</string>
+    <string name="updates_to">%1$s sürümüne güncelleniyor…</string>
+    <string name="updates_on">%1$s üzerinde Moonship güncelleniyor…</string>
+    <string name="updates_asks">Bir şey soruyor</string>
+    <string name="updates_asks_line">“%1$s” diye soruyor</string>
+    <string name="updates_quiet_minute">1 dakikadır ses yok</string>
+    <plurals name="updates_quiet_minutes">
+        <item quantity="one">%1$d dakikadır ses yok</item>
+        <item quantity="other">%1$d dakikadır ses yok</item>
+    </plurals>
+    <string name="updates_quiet_hour">1 saattir ses yok</string>
+    <plurals name="updates_quiet_hours">
+        <item quantity="one">%1$d saattir ses yok</item>
+        <item quantity="other">%1$d saattir ses yok</item>
+    </plurals>
+    <!-- What came of it. -->
+    <string name="updates_done">Güncellendi</string>
+    <string name="updates_same">Zaten günceldi</string>
+    <plurals name="updates_kept">
+        <item quantity="one">Çalışan %1$d ajan bir sonraki açılışında yeni sürüme geçer</item>
+        <item quantity="other">Çalışan %1$d ajan bir sonraki açılışında yeni sürüme geçer</item>
+    </plurals>
+    <string name="updates_window">Oradaki pencere, kaydedilmemiş bir şey kalmayınca yeni sürüme geçer.</string>
+    <string name="updates_failed">Güncellenmedi</string>
+    <string name="updates_failed_moonship">Güncelleme tamamlanmadı</string>
+    <string name="updates_still">Hâlâ %1$s sürümünde</string>
+    <string name="updates_cut">Yarım kaldı</string>
+    <string name="updates_cut_computer">Yarım kaldı: bilgisayar yeniden başladı</string>
+    <string name="updates_cut_moonship">Yarım kaldı: Moonship kapandı</string>
+</resources>

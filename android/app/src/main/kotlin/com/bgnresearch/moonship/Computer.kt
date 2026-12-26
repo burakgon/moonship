@@ -25,6 +25,7 @@ import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.SSH
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.Turn
+import com.bgnresearch.moonship.bridge.UpdateEntry
 import com.bgnresearch.moonship.bridge.installedAgents
 import java.io.Closeable
 import kotlin.random.Random
@@ -123,6 +124,9 @@ internal class Computer(
     val sleeping = SleepBook(this)
     val joins = Joins(this)
     val schedule = TaskBook(this)
+    val versions = VersionBook(this)
+    /** Its Moonship is being updated, or was a moment ago: where it is not reached meanwhile it comes back by itself ([FleetUpdates]). */
+    var renews by mutableStateOf(false)
     val browser = WebBrowser(this)
     val pages = PageWays(this)
     val standby = Standby(this)
@@ -310,9 +314,9 @@ internal class Computer(
     private var misses by mutableIntStateOf(0)
     private val dials get() = reachedFor(phase, misses, failure, waits = gate != null)
     /** It is reached for now. One that waits for the computer in between is so only while that is reached for itself. */
-    val connecting get() = dials && awaits?.dials != false
+    val connecting get() = dials && awaits?.dials != false || renews && !online && wantsConnection
     /** It was tried and does not answer. It is tried again all the same. */
-    val silent get() = !online && wantsConnection && misses > 0
+    val silent get() = !online && wantsConnection && misses > 0 && !renews
     val canUseSSH get() = profile.endpoint.fingerprints.isNotEmpty() && hasLogin
     val canUseFiles get() = link?.fileAccess == true || link?.through == null && canUseSSH
     val canUseDirect get() = profile.access?.ticket?.valid == true
@@ -527,7 +531,7 @@ internal class Computer(
             standby.take() else null
         teardown()
         if (retired || !wantsConnection) return
-        if (!reason.retryable || (!profile.isBridge && connectedBefore)) {
+        if (!reason.retryable && !(renews && reason.passes) || (!profile.isBridge && connectedBefore)) {
             stop(reason)
             return
         }
@@ -912,6 +916,9 @@ internal class Computer(
         for (id in ids) if (first || sidebar.named(id) != before.named(id)) sayUnsent(id)
         if (first) tellLost()
     }
+
+    /** The updates it keeps, as it answered just now: its list says the same a moment later. */
+    fun keeps(updates: List<UpdateEntry>) { sidebar = sidebar.copy(updates = updates) }
 
     private fun update(value: Facts) {
         if (value.id !in sessions) return
@@ -1516,6 +1523,7 @@ internal class Computer(
         agents.clear()
         projects.clear()
         ships.clear()
+        versions.clear()
         recent.clear()
         keeperLoss = null
         connectedBefore = false

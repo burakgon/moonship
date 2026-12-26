@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import android.text.format.Formatter
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,10 +14,15 @@ import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.kit.Answer
 import com.bgnresearch.moonship.kit.AskBeside
+import com.bgnresearch.moonship.kit.Type
 import kotlin.math.roundToLong
 
+/** How one that is not there stands, in a word or two. While its Moonship is updated it is away for a moment, and nobody has to do anything. */
+@get:StringRes
+internal val Computer.awayWord get() = if (renews) R.string.changes_updating else if (connecting) R.string.home_connecting else R.string.not_connected
+
 @Composable
-internal fun Computer.status(): String = t(when (phase) {
+internal fun Computer.status(): String = t(if (renews && !online) awayWord else when (phase) {
     Phase.Idle -> R.string.not_connected
     Phase.Connecting -> R.string.connecting
     Phase.Verifying -> R.string.verifying
@@ -45,7 +51,7 @@ internal fun Manage(fleet: Fleet, host: Computer) {
     val connect = connecting(fleet, fleet::connect)
     val back = waysBack(fleet)
     Page(name, fleet::back) {
-        val (line, colour) = standing(fleet, host, way = false)
+        val (line, colour) = standing(fleet, host, whole = true)
         val matter = if (host.online && host.forgot) t(here(R.string.net_forgot, R.string.net_forgot_tablet), name) else if (!host.online && !host.connecting) why(host) else null
         Group {
             // What it waits for from the person stands under this in full.
@@ -54,6 +60,10 @@ internal fun Manage(fleet: Fleet, host: Computer) {
             if (p.isBridge) {
                 Rule()
                 Fact(t(R.string.connection), host.through() ?: t(R.string.net_directly), Modifier.testTag("manage-connection"), G.Network)
+                fleet.updates.standing(host)?.let {
+                    Rule()
+                    Fact("Moonship", said(it), Modifier.testTag("manage-moonship"), G.Download) { fleet.openUpdates(host) }
+                }
             }
             Rule()
             Detail(t(R.string.net_details), Modifier.testTag("manage-details"), icon = G.Activity) { fleet.open(Panel.Details(host)) }
@@ -67,7 +77,7 @@ internal fun Manage(fleet: Fleet, host: Computer) {
         ErrorNote(matter)
         if (host.online && host.forgot) Action(t(R.string.net_again), Modifier.testTag("manage-again"), G.RefreshCw, busy = host.neighbours.joining) { fleet.network.again(host) }
         if (host.hidesScreens) CopyText(t(here(R.string.net_screens, R.string.net_screens_tablet), name), Modifier.testTag("manage-screens"))
-        if (host.online && host.neighbours.older) CopyText(t(R.string.net_older, name), Modifier.testTag("manage-older"))
+        if (host.online && host.neighbours.older) UpdateSentence(t(R.string.net_older, name), Modifier.testTag("manage-older"), style = Type.second) { fleet.openUpdates(host) }
         // The name keeps what is typed when the field is left.
         fun keep() {
             val changed = p.copy(name = label.trim())

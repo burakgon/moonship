@@ -37,7 +37,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.DeviceKind
-import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.kit.Answer
 import com.bgnresearch.moonship.kit.AskBeside
@@ -130,10 +129,7 @@ private fun Versions(fleet: Fleet) {
     val hosts = fleet.saved
     LaunchedEffect(hosts.filter { it.interactive && it.board.able }.map { it.connectionId }) {
         // One of 0.29 or later tells it.
-        for (host in hosts) if (host.interactive && host.board.able) host.scope.launch {
-            host.coreVersion = try { (host.request(Request.coreVersion()) as? Reply.Text)?.text?.trim()?.take(32) } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { null }
-        }
+        for (host in hosts) if (host.interactive && host.board.able) host.scope.launch { host.said(Request.coreVersion())?.let { host.coreVersion = it.trim().take(32) } }
     }
 }
 
@@ -143,13 +139,14 @@ private fun devices(fleet: Fleet): List<MapDevice> {
     val met = HashSet<String>()
     val connected = t(R.string.connected)
     val comes = t(R.string.connecting)
+    val renews = t(R.string.changes_updating)
     val away = t(R.string.not_connected)
     val add = t(R.string.net_add)
     val own = fleet.saved.map { host ->
         val reach = host.reach
         // One that is saved twice stands here twice, as it does in the list.
         MapDevice(listOfNotNull(host.profile.installation?.takeIf(met::add), host.id), visibleText(host.profile.name), host.profile.device, reach,
-            when (reach) { Reach.Connected -> connected; Reach.Coming -> comes; else -> away }, "map-" + host.id) { fleet.open(Panel.Manage(host)) }
+            when (reach) { Reach.Connected -> connected; Reach.Coming -> if (host.renews) renews else comes; else -> away }, "map-" + host.id) { fleet.open(Panel.Manage(host)) }
     }
     val more = fleet.network.offers.flatMap { offer ->
         offer.rows.mapNotNull { row ->
@@ -183,14 +180,16 @@ private fun asks(host: Computer): String? = when {
     }
 }
 
-/** The line under a computer's name, and its colour: what it waits for from the person, else how it stands and the [way] to it, and its Moonship once it is there. */
+/** The line under a computer's name, and its colour: what it waits for from the person, else how it stands and the [way] to it, and its Moonship once it is there. Its own
+ * page ([whole]) has a row for each of these two. */
 @Composable
-internal fun standing(fleet: Fleet, host: Computer, way: Boolean = true): Pair<String, Color> {
+internal fun standing(fleet: Fleet, host: Computer, whole: Boolean = false): Pair<String, Color> {
     asks(host)?.let { return it to ink.warning }
-    val through = if (way) host.through() else null
+    val through = if (whole) null else host.through()
     val version = host.coreVersion?.takeIf { host.interactive && it.matches(Regex("""\d+\.\d+\.\d+.*""")) }
     val words = when {
-        version != null -> runs(version, through != null)
+        whole && host.online -> host.status()
+        version != null -> runs(version, through != null, fleet.updates.newest)
         host.interactive && host.profile.isBridge && !host.board.able && host.projects.read -> t(R.string.more_version_before)
         host.online -> host.status()
         // Of one that waits for the computer in between only the way there is said: that one says what is the matter.
@@ -203,10 +202,11 @@ internal fun standing(fleet: Fleet, host: Computer, way: Boolean = true): Pair<S
 @Composable
 internal fun Computer.standing(): String = if (silent) t(R.string.not_connected) else status()
 
-/** Which Moonship a computer runs, and whether that is to be updated. That it need not be is left unsaid [behind] the way there, where the line would be too long with it. */
+/** Which Moonship a computer runs, and whether that is to be updated, where [newest] is the newest there is. That it need not be is left unsaid [behind] the way there,
+ * where the line would be too long with it. */
 @Composable
-internal fun runs(version: String, behind: Boolean): String = when {
-    olderThan(version, BuildConfig.VERSION_NAME) -> t(R.string.more_version_update, version)
+internal fun runs(version: String, behind: Boolean, newest: String = BuildConfig.VERSION_NAME): String = when {
+    olderThan(version, newest) -> t(R.string.more_version_update, version)
     behind -> "Moonship $version"
     else -> t(R.string.more_version_current, version)
 }

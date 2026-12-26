@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- More › Updates: Moonship and the agents of the computers that are connected. What the app itself has that is new stands in releases.xml. -->
+    <string name="updates_title">Updates</string>
+    <string name="updates_none">Nothing to update</string>
+    <!-- What a press does. The one with the dots opens the page, from a sentence that says a computer is to be updated. -->
+    <string name="updates_all">Update All</string>
+    <string name="updates_one">Update</string>
+    <string name="updates_way">Update…</string>
+    <string name="updates_now">Update Now</string>
+    <string name="updates_out">Don’t Update</string>
+    <string name="updates_terminal">Open Terminal</string>
+    <!-- What Update All is for, and how many go on. -->
+    <plurals name="updates_moonships">
+        <item quantity="one">Moonship on %1$d computer</item>
+        <item quantity="other">Moonship on %1$d computers</item>
+    </plurals>
+    <plurals name="updates_agents">
+        <item quantity="one">%1$d agent</item>
+        <item quantity="other">%1$d agents</item>
+    </plurals>
+    <plurals name="updates_going">
+        <item quantity="one">%1$d update under way</item>
+        <item quantity="other">%1$d updates under way</item>
+    </plurals>
+    <!-- Which version is there. TalkBack hears the sentence where the page has an arrow. -->
+    <string name="updates_current">Up to date</string>
+    <string name="updates_newest">The newest is %1$s</string>
+    <string name="updates_from">%1$s, the newest is %2$s</string>
+    <!-- Of its Moonship on the page of a computer, behind the version. -->
+    <string name="updates_should">should be updated</string>
+    <string name="updates_is">up to date</string>
+    <!-- Why nothing is done about it from here. -->
+    <string name="updates_by_app">Its app updates it.</string>
+    <string name="updates_by_nix">Nix updates it.</string>
+    <string name="updates_by_hand">Update it the way it was installed.</string>
+    <string name="updates_after">Its agents can be updated from here once its Moonship is.</string>
+    <!-- How an update goes. -->
+    <plurals name="updates_waits">
+        <item quantity="one">Waits for %1$d agent at work</item>
+        <item quantity="other">Waits for %1$d agents at work</item>
+    </plurals>
+    <string name="updates_queued">Waits for its turn</string>
+    <string name="updates_to">Updating to %1$s…</string>
+    <string name="updates_on">Updating Moonship on %1$s…</string>
+    <string name="updates_asks">It asks something</string>
+    <string name="updates_asks_line">It asks “%1$s”</string>
+    <string name="updates_quiet_minute">Nothing from it for a minute</string>
+    <plurals name="updates_quiet_minutes">
+        <item quantity="one">Nothing from it for %1$d minute</item>
+        <item quantity="other">Nothing from it for %1$d minutes</item>
+    </plurals>
+    <string name="updates_quiet_hour">Nothing from it for an hour</string>
+    <plurals name="updates_quiet_hours">
+        <item quantity="one">Nothing from it for %1$d hour</item>
+        <item quantity="other">Nothing from it for %1$d hours</item>
+    </plurals>
+    <!-- What came of it. -->
+    <string name="updates_done">Updated</string>
+    <string name="updates_same">It was up to date</string>
+    <plurals name="updates_kept">
+        <item quantity="one">%1$d running agent has it from its next start</item>
+        <item quantity="other">%1$d running agents have it from their next start</item>
+    </plurals>
+    <string name="updates_window">Its window takes it on once nothing unsaved is open there.</string>
+    <string name="updates_failed">Not updated</string>
+    <string name="updates_failed_moonship">It did not go through</string>
+    <string name="updates_still">It is still %1$s</string>
+    <string name="updates_cut">Not finished</string>
+    <string name="updates_cut_computer">Not finished: the computer restarted</string>
+    <string name="updates_cut_moonship">Not finished: Moonship ended</string>
+</resources>

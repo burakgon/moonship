@@ -83,8 +83,8 @@
     <!-- The task form in the drawn order (0.31). -->
     <string name="pair_another_way">Connect Another Way…</string>
     <string name="more_version_current">Moonship %1$s · up to date</string>
-    <string name="more_version_update">Moonship %1$s · Update it there</string>
-    <string name="more_version_before">Moonship before 0.29 · Update it there</string>
+    <string name="more_version_update">Moonship %1$s · should be updated</string>
+    <string name="more_version_before">Moonship before 0.29 · should be updated</string>
     <string name="slash_on_computer">On your computer</string>
     <string name="pull_still_reading">Still reading from GitHub…</string>
     <!-- A question's own answer kept by what it asks (0.31, the window's 0.30.2). -->

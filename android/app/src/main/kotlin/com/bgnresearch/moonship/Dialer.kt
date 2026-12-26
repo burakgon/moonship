@@ -72,6 +72,9 @@ internal suspend fun <T : Closeable> firstRoute(
 /** It may pass by itself. So may what a computer in between says of the one behind it: that one is away, or was a moment ago. */
 internal val Failure.retryable get() = this == Failure.Offline || this == Failure.Timeout || this == Failure.Ended || this == Failure.Refused
 
+/** What a computer may answer for a moment while another Moonship takes the place of its own. */
+internal val Failure.passes get() = this == Failure.Invalid || this == Failure.Incompatible || this == Failure.Remote || this == Failure.Channel || this == Failure.Unsupported
+
 internal class Login(val ssh: SSH, private val jump: SSH?) : Closeable {
     override fun close() {
         ssh.close()

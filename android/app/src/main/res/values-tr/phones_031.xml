@@ -83,8 +83,8 @@
     <!-- The task form in the drawn order (0.31). -->
     <string name="pair_another_way">Başka Yolla Bağlan…</string>
     <string name="more_version_current">Moonship %1$s · güncel</string>
-    <string name="more_version_update">Moonship %1$s · Orada güncelleyin</string>
-    <string name="more_version_before">0.29’dan eski Moonship · Orada güncelleyin</string>
+    <string name="more_version_update">Moonship %1$s · güncellenmeli</string>
+    <string name="more_version_before">0.29’dan eski Moonship · güncellenmeli</string>
     <string name="slash_on_computer">Bilgisayarınızda</string>
     <string name="pull_still_reading">Hâlâ GitHub’dan okunuyor…</string>
     <!-- A question's own answer kept by what it asks (0.31, the window's 0.30.2). -->

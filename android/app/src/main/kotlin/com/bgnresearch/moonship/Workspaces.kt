@@ -323,7 +323,7 @@ private fun ComputerLine(page: ListPage, list: Listed) {
     var open by remember { mutableStateOf(false) }
     val name = visibleText(host.profile.name)
     // Of one that waits for another only the way there is said. That one says what is the matter.
-    val state = if (!list.away) t(R.string.online) else host.takeIf { it.awaits != null }?.through() ?: t(if (host.connecting) R.string.home_connecting else R.string.not_connected)
+    val state = if (!list.away) t(R.string.online) else host.takeIf { it.awaits != null }?.through() ?: t(host.awayWord)
     Column(Modifier.padding(top = 8.dp)) {
         Box {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -478,7 +478,7 @@ internal suspend fun Computer.arrives() { snapshotFlow { interactive || !connect
 /** The way back of the one computer a page is of, at the foot of what is still known of it. */
 @Composable
 internal fun WayBackFoot(host: Computer, back: (Computer) -> Unit) = PageFoot(line = why(host)) {
-    MainAction(t(if (host.connecting) R.string.home_connecting else host.wayBack.words), tag = "connect-" + host.id, busy = host.connecting) {
+    MainAction(t(if (host.connecting) host.awayWord else host.wayBack.words), tag = "connect-" + host.id, busy = host.connecting) {
         back(host)
     }
 }

@@ -28,6 +28,12 @@ Removing a computer removes this phone there as well, and takes along the comput
 
 An agent on a computer can ask to change which computers a phone has. The question comes up there and on your phones and names what would change, and the first answer counts. Put away, it changes nothing, and the line under your agents leads back to it.
 
+### Up to date
+
+**More** › **Updates** lists Moonship and the agents of each connected computer, with the version it has and the newest there is: first what is behind. **Update** at a row's end brings that one up to date, **Update All** at the foot everything on every computer, Moonship first. Each row says how its update goes. Agents at work are waited for, with **Update Now** and **Don’t Update**. One that asks something has **Answer…**, which goes to its Terminal, and one that did not go through says why, with **Try Again**. All of it goes on at the computers while the page or the app is closed.
+
+A computer whose Moonship is updated is away for a moment, says “Updating…” and comes back by itself. One with a Moonship of before 0.47 does not do this itself: another of your computers that is connected with it does, or else its own `moonship update`, in a Terminal there that you see only when you ask for it. Its agents come after that. Where the app says that a computer needs a newer Moonship, **Update…** beside it opens the page there. The app's own new version is another thing, and comes the way you installed the app.
+
 ## The list
 
 **Agents** lists the workspaces of every computer, or of the one chosen by the name at its top. A workspace is a folder with its Terminals, often a branch of its own. Under a project's heading stand the agents in its own folder and its workspaces, each with its agent's mark.
@@ -48,7 +54,7 @@ An agent that is done holds its memory for as long as its tab is open. **Put to 
 
 The menu of a computer, at its name, has **New Work…**, **Open Folder…**, **Resume a Conversation…**, **Put Quiet Agents to Sleep**, **Disconnect** and its settings. An offline computer says so, with **Connect** beside it or at the foot.
 
-Beside **Agents** are three more places. **Notifications** has what waits for you first, then what happened, newest first. **Tasks** has the scheduled ones; a task's page has its runs, each with what its agent said last. **More** has pull requests, projects, computers, settings and **Usage**, every limit of each account's plan and when it starts anew.
+Beside **Agents** are three more places. **Notifications** has what waits for you first, then what happened, newest first. **Tasks** has the scheduled ones; a task's page has its runs, each with what its agent said last. **More** has pull requests, projects, computers, **Updates**, settings and **Usage**, every limit of each account's plan and when it starts anew.
 
 ## A workspace
 

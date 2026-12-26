@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.kit.LocalEnd
 import com.bgnresearch.moonship.kit.toEnd
 
-/** More: the places that are not a tab, the computers among them, each account's usage by its name, Settings. */
+/** More: the places that are not a tab, the computers among them, each account's usage by its name, what is to be updated on them, Settings. */
 @Composable
 internal fun MorePage(fleet: Fleet, compact: Boolean) {
     val hosts = fleet.saved
@@ -69,7 +69,13 @@ internal fun MorePage(fleet: Fleet, compact: Boolean) {
                     }
                 }
             }
-            Group { Detail(t(R.string.settings), Modifier.openBeside("settings", card = true).testTag("more-settings"), icon = G.Settings) { fleet.openRow(Panel.Settings) } }
+            Group {
+                val behind = fleet.updates.count
+                Detail(t(R.string.updates_title), Modifier.openBeside("updates", card = true).testTag("more-updates"), icon = G.Download,
+                    end = if (behind > 0) ({ Text(behind.toString(), color = ink.muted, fontSize = 14.sp) }) else null) { fleet.openRow(UpdatesPage(fleet)) }
+                Rule()
+                Detail(t(R.string.settings), Modifier.openBeside("settings", card = true).testTag("more-settings"), icon = G.Settings) { fleet.openRow(Panel.Settings) }
+            }
             Spacer(Modifier.height(12.dp + LocalEnd.current))
         }
     }

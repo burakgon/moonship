@@ -314,7 +314,7 @@ internal suspend fun Computer.readModels(program: AgentProgram) {
 }
 
 /** The words of a request answered with text; none where it failed, as an earlier computer's does. */
-private suspend fun Computer.said(request: Request): String? = try {
+internal suspend fun Computer.said(request: Request): String? = try {
     (request(request) as? Reply.Text)?.text
 } catch (cancelled: CancellationException) {
     throw cancelled

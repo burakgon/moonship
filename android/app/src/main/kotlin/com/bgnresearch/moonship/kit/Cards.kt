@@ -61,6 +61,7 @@ import com.bgnresearch.moonship.G
 import com.bgnresearch.moonship.Glyph
 import com.bgnresearch.moonship.group
 import com.bgnresearch.moonship.ink
+import com.bgnresearch.moonship.prefs
 import com.bgnresearch.moonship.rule
 import com.bgnresearch.moonship.t
 
@@ -80,15 +81,21 @@ internal class CardRows {
 }
 
 /** A card of a page that scrolls: its [title] over it, its rows on one plane with a line between each two, and [under] it what is said of all of them. Each row is one
- * of the list's own, so of a long card only as much is drawn as is seen. Without a title the card keeps [apart] from what is over it. */
-internal fun LazyListScope.card(key: String, @StringRes title: Int? = null, apart: Dp = 16.dp, under: (@Composable ColumnScope.() -> Unit)? = null, rows: CardRows.() -> Unit) {
+ * of the list's own, so of a long card only as much is drawn as is seen. Without a title the card keeps [apart] from what is over it. [moves]: its rows change places
+ * while they are seen, and go there. */
+internal fun LazyListScope.card(key: String, @StringRes title: Int? = null, apart: Dp = 16.dp, under: (@Composable ColumnScope.() -> Unit)? = null, moves: Boolean = false,
+    rows: CardRows.() -> Unit) {
     val held = CardRows().apply(rows).all
     if (held.isEmpty()) return
     item("$key/over", "card-over") {
         if (title == null) Spacer(Modifier.height(apart))
         else SectionTitle(t(title), Modifier.inPage().padding(top = 8.dp, bottom = 2.dp).padding(horizontal = Measure.inset))
     }
-    held.forEachIndexed { at, row -> item("$key/${row.key}", "card-row") { Piece(row, first = at == 0, last = at == held.lastIndex) } }
+    held.forEachIndexed { at, row ->
+        item("$key/${row.key}", "card-row") {
+            Box(if (moves && !prefs.reduceMotion) Modifier.animateItem() else Modifier) { Piece(row, first = at == 0, last = at == held.lastIndex) }
+        }
+    }
     if (under != null) item("$key/under", "card-under") { Under(under) }
 }
 

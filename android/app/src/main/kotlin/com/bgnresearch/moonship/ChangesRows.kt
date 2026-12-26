@@ -399,7 +399,7 @@ private fun Modifier.atMostHalf(): Modifier = layout { measurable, constraints -
 /** One of a row's own ways to settle it, side by side where they fit and under each other where a branch's name is long. Less of it is seen than
  * the finger has. */
 @Composable
-private fun SideWay(words: String, tag: String, enabled: Boolean, press: () -> Unit) {
+internal fun SideWay(words: String, tag: String, enabled: Boolean, press: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(Modifier.heightIn(min = Measure.target).clickable(source, null, enabled, role = Role.Button, onClick = press).tagged(tag), contentAlignment = Alignment.Center) {
         Box(Modifier.heightIn(min = 36.dp).clip(CircleShape).background(if (enabled) Plane.field else ink.text.copy(alpha = .07f)).indication(source, LocalIndication.current)

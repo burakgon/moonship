@@ -106,6 +106,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     val saved = mutableStateListOf<Computer>()
     /** What this phone reaches through its computers. */
     val network = FleetNetwork(this)
+    /** Moonship and the agents on them, brought up to date. */
+    val updates = FleetUpdates(this)
     private val stacks = PlaceStacks<Panel> { (it as? Closeable)?.close() }
     /** The list of Tasks, made when its place is first chosen and kept from then on. */
     var taskList by mutableStateOf<TasksPage?>(null)
@@ -283,6 +285,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         value.onAttention = { alert() }
         value.neighbours.onHeard = { answer, wishes, name -> network.heard(value, answer, wishes, name) }
         saved.add(value)
+        updates.watch(value)
         value.network(connectivity?.activeNetwork != null, conserving, false)
         value.foreground(visible && !locked)
         return value
@@ -382,6 +385,12 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         if (isFront(value)) return
         turnTo(value)
         stacks.openRow(tab, value)
+    }
+
+    /** The updates of all computers, with those of [host] in sight. */
+    fun openUpdates(host: Computer? = null) {
+        val page = panel as? UpdatesPage ?: return open(UpdatesPage(this, host))
+        page.at = host?.id
     }
 
     /** What [value] shows is in front already: a second press on what opened it changes nothing. */
