@@ -1585,6 +1585,45 @@ The update did not finish (stopped by signal %s).	Güncelleme tamamlanmadı (%s 
 The update did not finish.	Güncelleme tamamlanmadı.
 Moonship could not read the version of %s.	Moonship sürümünü okuyamadı: %s.
 Moonship could not ask %1$s (%2$s).	Moonship şuraya soramadı: %1$s (%2$s).
+The disk is full. Make room, then try again.	Disk dolu. Yer açın, sonra yeniden deneyin.
+Homebrew is busy with something else. Try again once it is done.	Homebrew başka bir işle meşgul. O bitince yeniden deneyin.
+The network could not be reached. Check the connection, then try again.	Ağa ulaşılamadı. Bağlantıyı denetleyin, sonra yeniden deneyin.
+%s belongs to another user. Run the command yourself with sudo.	%s başka bir kullanıcının. Komutu kendiniz sudo ile çalıştırın.
+Its folder belongs to another user. Run the command yourself with sudo.	Klasörü başka bir kullanıcının. Komutu kendiniz sudo ile çalıştırın.
+The new version is not there to download yet. Try again later.	Yeni sürüm henüz indirilemiyor. Daha sonra yeniden deneyin.
+The download came damaged. Try again.	İndirilen dosya bozuk geldi. Yeniden deneyin.
+The server refused the download for now. Try again later.	Sunucu indirmeye şimdilik izin vermedi. Daha sonra yeniden deneyin.
+The server that has it does not answer now. Try again later.	Dosyanın bulunduğu sunucu şu an yanıt vermiyor. Daha sonra yeniden deneyin.
+It needs a newer Node.js. Update Node.js, then try again.	Daha yeni bir Node.js gerekiyor. Node.js’i güncelleyin, sonra yeniden deneyin.
+The system stopped it, as it does when memory runs out. Try again.	Sistem onu durdurdu; bellek yetmeyince böyle olur. Yeniden deneyin.
+The download stopped: %s. Try again to go on from where it stopped.	İndirme durdu: %s. Kaldığı yerden sürdürmek için yeniden deneyin.
+It was stopped before it was done.	Bitmeden durduruldu.
+Its updater ended with exit %s and gave no reason.	Güncelleyicisi neden belirtmeden sona erdi (çıkış kodu %s).
+Moonship could not start it.	Moonship bunu başlatamadı.
+The update was stopped before it was done.	Güncelleme bitmeden durduruldu.
+The install was stopped before it was done.	Kurulum bitmeden durduruldu.
+It ended without saying how it went.	Nasıl gittiğini söylemeden sona erdi.
+It is over already.	Bu zaten bitti.
+It is being updated already.	Zaten güncelleniyor.
+Another update is under way.	Başka bir güncelleme sürüyor.
+Moonship did not say its version.	Moonship sürümünü söylemedi.
+This moonship is not in Moonship.app: it is updated with the app it came in.	Bu Moonship, Moonship.app içinde değil: birlikte geldiği uygulamayla güncellenir.
+This Moonship was not signed by BGN Research: it is updated by hand.	Bu Moonship’i BGN Research imzalamamış: elle güncellenir.
+Moonship could not be downloaded for it. Check your connection, then try again.	Moonship onun için indirilemedi. Bağlantınızı denetleyin, sonra yeniden deneyin.
+Moonship is on %s now, and it does not answer yet.	Moonship artık orada (%s), ama henüz yanıt vermiyor.
+%s has the whole Moonship. Open it there to update it, then try again.	%s bilgisayarında Moonship’in tamamı kurulu. Güncellemek için onu orada açın, sonra yeniden deneyin.
+~/.local cannot be written on %s. Check who owns it there, then try again.	%s bilgisayarında ~/.local klasörüne yazılamıyor. Orada kime ait olduğuna bakın, sonra yeniden deneyin.
+The Moonship on %1$s is at %2$s. Update it there.	%1$s bilgisayarındaki Moonship şurada: %2$s. Onu orada güncelleyin.
+You gave %1$s as the Moonship on %2$s. Update it there.	%2$s bilgisayarındaki Moonship olarak %1$s yolunu vermiştiniz. Onu orada güncelleyin.
+There is no room for Moonship on %1$s. It needs %2$s.	%1$s bilgisayarında Moonship için yer yok. %2$s gerekiyor.
+The connection to %s broke on the way.	%s bilgisayarıyla bağlantı yarıda kesildi.
+The Moonship that was there goes on.	Oradaki Moonship çalışmayı sürdürüyor.
+Moonship does not run on %s. Its system may be too old.	Moonship %s bilgisayarında çalışmıyor. Oranın sistemi çok eski olabilir.
+%s does not let programs run from ~/.local. Ask whoever looks after it.	%s bilgisayarında ~/.local klasöründen program çalıştırılamıyor. O bilgisayara bakan kişiye sorun.
+%s did not answer. Is it on, and can you reach it with ssh?	%s yanıt vermedi. Açık mı, ona ssh ile ulaşabiliyor musunuz?
+It did not say what system it runs.	Hangi sistemle çalıştığını söylemedi.
+This version of Moonship has no program for that system.	Moonship’in bu sürümünde o sistem için program yok.
+The program to put there is damaged.	Oraya konacak program bozuk.
 There is no home folder to keep the profiles in.	Profillerin saklanacağı bir ev klasörü yok.
 The homes of profiles could not be looked at.	Profillerin klasörlerine bakılamadı.
 The folder of the homes of profiles did not answer in time: is its disk there?	Profillerin klasörü zamanında yanıt vermedi: diski yerinde mi?
