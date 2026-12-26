@@ -310,6 +310,10 @@ internal fun AddressForm(fleet: Fleet, form: Address) {
             keyboard = KeyboardType.Uri, enabled = !form.busy) { form.address = it }
         Field(form.user, t(R.string.username), Modifier.testTag("ssh-user"), enabled = !form.busy) { form.user = it }
         ErrorNote(form.problem?.let { t(it) })
+        if (form.silent && item?.simpleRoute == true) {
+            TailnetOffer(fleet, item.addresses)
+            GoesOn(fleet, form) { form.check(fleet, item) }
+        }
         Action(t(R.string.continue_action), icon = G.ArrowRight, modifier = Modifier.testTag("probe-host"),
             enabled = item != null, busy = form.busy) {
             if (item != null) {
@@ -432,6 +436,10 @@ internal fun LoginForm(fleet: Fleet, form: SignIn) {
         }
         if (form.usingKey && form.publicKey != null && !form.remember) CopyText(t(R.string.remember_generated))
         ErrorNote(form.problem?.let { t(it) })
+        if (form.silent && value.simpleRoute) {
+            TailnetOffer(fleet, value.addresses)
+            GoesOn(fleet, form) { form.connect(fleet) }
+        }
         Action(t(R.string.connect), icon = G.LogIn, modifier = Modifier.testTag("login"), enabled = form.canContinue, busy = form.busy) {
             if (value.needsLan()) local { form.connect(fleet) } else form.connect(fleet)
         }

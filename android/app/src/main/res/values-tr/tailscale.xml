@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tailscale in the app: its row under the computers, its page, and what stands where a computer of such a network is not reached. A tablet has words of its own. -->
+    <string name="tailscale_anywhere">Bilgisayarlarınıza her yerden ulaşın</string>
+    <string name="tailscale_about">Moonship, Tailscale ağınıza kendisi katılır: bu telefonda başka bir uygulama ya da VPN gerekmez. Bilgisayarlarınızda Tailscale’in çalışıyor olması gerekir.</string>
+    <string name="tailscale_about_tablet">Moonship, Tailscale ağınıza kendisi katılır: bu tablette başka bir uygulama ya da VPN gerekmez. Bilgisayarlarınızda Tailscale’in çalışıyor olması gerekir.</string>
+    <string name="tailscale_use">Tailscale’i Kullan</string>
+    <string name="tailscale_phone">Bu Telefon</string>
+    <string name="tailscale_phone_tablet">Bu Tablet</string>
+    <string name="tailscale_add">Oradan Bilgisayar Ekle</string>
+    <!-- Signing in, which opens a page of Tailscale's own. -->
+    <string name="tailscale_sign_in">Tailscale’e Giriş Yap</string>
+    <string name="tailscale_sign_in_again">Yeniden Giriş Yap</string>
+    <string name="tailscale_signing_in">Girişiniz Bekleniyor</string>
+    <string name="tailscale_unreached">Tailscale’e ulaşılamadı.</string>
+    <string name="tailscale_no_page">Sayfa açılamadı.</string>
+    <!-- Signing out, and where the network could not be told of it. -->
+    <string name="tailscale_sign_out">Çıkış Yap</string>
+    <string name="tailscale_leave">Tailscale’den çıkılsın mı?</string>
+    <string name="tailscale_leave_about">Bu telefon ağınızdan ayrılır. Yalnızca o ağdan ulaştığı bilgisayarlara artık ulaşamaz.</string>
+    <string name="tailscale_leave_about_tablet">Bu tablet ağınızdan ayrılır. Yalnızca o ağdan ulaştığı bilgisayarlara artık ulaşamaz.</string>
+    <string name="tailscale_left">Bu telefonda çıkış yapıldı</string>
+    <string name="tailscale_left_tablet">Bu tablette çıkış yapıldı</string>
+    <string name="tailscale_untold">Ağınıza haber verilemedi. Siz oradan kaldırana kadar bu telefonu göstermeye devam eder.</string>
+    <string name="tailscale_untold_tablet">Ağınıza haber verilemedi. Siz oradan kaldırana kadar bu tableti göstermeye devam eder.</string>
+    <!-- What a person has to do before the network lets the phone reach anything. -->
+    <string name="tailscale_approval">Bu ağı yöneten birinin bu telefona izin vermesi gerekiyor. İzin verilince telefon kendiliğinden bağlanır.</string>
+    <string name="tailscale_approval_tablet">Bu ağı yöneten birinin bu tablete izin vermesi gerekiyor. İzin verilince tablet kendiliğinden bağlanır.</string>
+    <string name="tailscale_signature">Bu ağ, yeni bir cihazı ancak imzayla kabul ediyor. İmzalamaya yetkili bir bilgisayarda şunu çalıştırın; telefon kendiliğinden bağlanır:</string>
+    <string name="tailscale_signature_tablet">Bu ağ, yeni bir cihazı ancak imzayla kabul ediyor. İmzalamaya yetkili bir bilgisayarda şunu çalıştırın; tablet kendiliğinden bağlanır:</string>
+    <string name="tailscale_expired">Girişinizin süresi doldu.</string>
+    <!-- How it stands, beside its name. -->
+    <string name="tailscale_waits_approval">Onay bekleniyor</string>
+    <string name="tailscale_waits_signature">İmza bekleniyor</string>
+    <string name="tailscale_waits_sign_in">Yeniden giriş yapın</string>
+    <!-- Where a computer is not reached that has an address in such a network. -->
+    <string name="tailscale_apart">Bu bilgisayar bir Tailscale ağında, bu telefon ise değil.</string>
+    <string name="tailscale_apart_tablet">Bu bilgisayar bir Tailscale ağında, bu tablet ise değil.</string>
+    <string name="tailscale_off">Tailscale burada kapalı.</string>
+    <!-- The computers of that network, to choose one from. -->
+    <string name="tailscale_once">Bir kez giriş yapın; bu telefon ağınızdaki bilgisayarlara her yerden ulaşsın. VPN gerekmez.</string>
+    <string name="tailscale_once_tablet">Bir kez giriş yapın; bu tablet ağınızdaki bilgisayarlara her yerden ulaşsın. VPN gerekmez.</string>
+    <string name="tailscale_here">Zaten ekli</string>
+    <string name="tailscale_online">Çevrimiçi</string>
+    <string name="tailscale_not_online">Çevrimdışı</string>
+    <string name="tailscale_none">Ağınızda henüz Tailscale çalışan bir bilgisayar yok. Tailscale’i oraya kurun ve aynı hesapla giriş yapın.</string>
+    <string name="tailscale_no_match">Eşleşen bilgisayar yok</string>
+</resources>

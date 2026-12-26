@@ -88,20 +88,23 @@ internal fun Why(fleet: Fleet, host: Computer) {
     val answered = when {
         host.online -> t(R.string.connected)
         failure == Failure.Refused && said != null -> saidSentences(said)
-        // Nothing came back at all.
-        failure == Failure.Timeout || failure == Failure.Offline -> t(R.string.net_why_silent)
+        failure?.silent == true -> t(R.string.net_why_silent)
         failure != null -> t(failure.message())
         else -> host.status()
     }
-    WhyView(visibleText(p.name), fleet::back, tried, answered, host.status().takeIf { host.connecting && failure != null }, look, if (host.online) null else ({
+    WhyView(visibleText(p.name), fleet::back, tried, answered, host.status().takeIf { host.connecting && failure != null }, look, {
+        if (p.own && p.simpleRoute && host.unreached && failure?.silent == true)
+            TailnetOffer(fleet, p.addresses + p.directAddresses, Modifier.padding(start = 17.dp, end = 17.dp, bottom = 14.dp))
+    }, if (host.online) null else ({
         // While it is reached for again and again a press does so at once.
         if (host.connecting) host.start() else back(host)
     }))
 }
 
-/** The page as it is seen: what was [tried], what [answered] and what [goes] on, and what to [look] at. */
+/** The page as it is seen: what was [tried], what [answered] and what [goes] on, with [offer] where another way leads there, and what to [look] at. */
 @Composable
-internal fun WhyView(name: String, back: () -> Unit, tried: List<Pair<String, String>>, answered: String, goes: String?, look: List<String>, again: (() -> Unit)?) =
+internal fun WhyView(name: String, back: () -> Unit, tried: List<Pair<String, String>>, answered: String, goes: String?, look: List<String>,
+    offer: @Composable () -> Unit = {}, again: (() -> Unit)?) =
     Page(t(R.string.net_why), back, name) {
         Section(t(R.string.net_why_tried))
         Group(Modifier.testTag("why-tried")) {
@@ -111,7 +114,10 @@ internal fun WhyView(name: String, back: () -> Unit, tried: List<Pair<String, St
             }
         }
         Section(t(R.string.net_why_answered))
-        Group(Modifier.testTag("why-answered")) { Detail(answered, subtitle = goes, hint = false) }
+        Group(Modifier.testTag("why-answered")) {
+            Detail(answered, subtitle = goes, hint = false)
+            offer()
+        }
         Section(t(R.string.net_why_look))
         Group(Modifier.testTag("why-look")) {
             look.forEachIndexed { at, point ->

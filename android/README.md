@@ -14,6 +14,8 @@ On the computer, press **Connect a Phone…** in Settings › Computers and Phon
 
 **Connect Another Way…** has **Find One Nearby**, on this network or in Tailscale, and **Enter an Address**, with your user and your password there. A password is kept only when you ask. A key in its place, a port, a jump host, a proxy, or something else than Moonship on that computer: all of it is under **Details**. At an address that the phone was never connected with it asks once whether the computer is yours. It knows the computer from then on, and stops if another one answers in its place.
 
+Under **Tailscale** there, **Sign In to Tailscale** opens Tailscale's own page. Once you signed in, the app is in your network by itself: it lists the computers there and reaches them from anywhere. The phone needs no Tailscale app and no VPN. **Tailscale** on the page Computers says who is signed in, switches it off and on, and has **Sign Out**. Where a computer on Tailscale is not reached, the same button stands beside the reason, and once you signed in the phone tries that computer again by itself. With Tailscale's own app it works as before, too.
+
 ### All your computers
 
 A phone that is connected with one computer can have every other one that this computer is connected with. Press **Add All** in the line over your agents, or on the map: no password and no address is asked for. Terminals, chats, files and the pages of their servers are there as on any computer. They go through the one in between, so they are there while that one is; where it sleeps, its row says that the others are reached through it. Screens are the exception: a phone sees those of a Mac that it reaches directly.

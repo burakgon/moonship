@@ -46,6 +46,7 @@ internal interface PrivatePanel {
  * how the page stands in the frame. */
 internal sealed interface Panel : StackPage {
     data object Computers : Panel { override val subject get() = "computers" }
+    data object Tailscale : Panel { override val subject get() = "tailscale" }
     data object Add : Panel
     data object Settings : Panel { override val subject get() = "settings" }
     data object KeyBar : Panel
@@ -64,6 +65,11 @@ internal sealed class TaskPanel : Panel, Closeable {
     var busy by mutableStateOf(false)
         private set
     var problem by mutableStateOf<Int?>(null)
+    /** Nothing answered the last time. */
+    var silent by mutableStateOf(false)
+        private set
+    /** And this phone was not in the person's Tailscale network then: once it is, that is tried again ([GoesOn]). */
+    var waits = false
     private var operation: kotlinx.coroutines.Job? = null
 
     fun cancelTask() { operation?.cancel() }
@@ -72,12 +78,15 @@ internal sealed class TaskPanel : Panel, Closeable {
         if (busy) return
         busy = true
         problem = null
+        silent = false
+        waits = false
         operation = scope.launch {
             try {
                 block()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                silent = error.failure().silent
                 onError(error)
             } finally {
                 busy = false

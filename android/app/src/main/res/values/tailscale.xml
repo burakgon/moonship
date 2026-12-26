@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tailscale in the app: its row under the computers, its page, and what stands where a computer of such a network is not reached. A tablet has words of its own. -->
+    <string name="tailscale_anywhere">Reach your computers from anywhere</string>
+    <string name="tailscale_about">Moonship joins your Tailscale network by itself: this phone needs no other app and no VPN. On your computers Tailscale has to run.</string>
+    <string name="tailscale_about_tablet">Moonship joins your Tailscale network by itself: this tablet needs no other app and no VPN. On your computers Tailscale has to run.</string>
+    <string name="tailscale_use">Use Tailscale</string>
+    <string name="tailscale_phone">This Phone</string>
+    <string name="tailscale_phone_tablet">This Tablet</string>
+    <string name="tailscale_add">Add a Computer from There</string>
+    <!-- Signing in, which opens a page of Tailscale's own. -->
+    <string name="tailscale_sign_in">Sign In to Tailscale</string>
+    <string name="tailscale_sign_in_again">Sign In Again</string>
+    <string name="tailscale_signing_in">Waiting for Your Sign-In</string>
+    <string name="tailscale_unreached">Tailscale could not be reached.</string>
+    <string name="tailscale_no_page">The page could not be opened.</string>
+    <!-- Signing out, and where the network could not be told of it. -->
+    <string name="tailscale_sign_out">Sign Out</string>
+    <string name="tailscale_leave">Sign out of Tailscale?</string>
+    <string name="tailscale_leave_about">This phone leaves your network. Computers that it reaches only there are not reached any more.</string>
+    <string name="tailscale_leave_about_tablet">This tablet leaves your network. Computers that it reaches only there are not reached any more.</string>
+    <string name="tailscale_left">Signed out on this phone</string>
+    <string name="tailscale_left_tablet">Signed out on this tablet</string>
+    <string name="tailscale_untold">Your network could not be told. It lists this phone until you remove it there.</string>
+    <string name="tailscale_untold_tablet">Your network could not be told. It lists this tablet until you remove it there.</string>
+    <!-- What a person has to do before the network lets the phone reach anything. -->
+    <string name="tailscale_approval">Somebody who runs this network has to let this phone in. It connects by itself then.</string>
+    <string name="tailscale_approval_tablet">Somebody who runs this network has to let this tablet in. It connects by itself then.</string>
+    <string name="tailscale_signature">This network takes a new device only with a signature. Run this on a computer that may sign, and this phone connects by itself:</string>
+    <string name="tailscale_signature_tablet">This network takes a new device only with a signature. Run this on a computer that may sign, and this tablet connects by itself:</string>
+    <string name="tailscale_expired">Your sign-in has run out.</string>
+    <!-- How it stands, beside its name. -->
+    <string name="tailscale_waits_approval">Waiting for approval</string>
+    <string name="tailscale_waits_signature">Waiting for a signature</string>
+    <string name="tailscale_waits_sign_in">Sign in again</string>
+    <!-- Where a computer is not reached that has an address in such a network. -->
+    <string name="tailscale_apart">It is in a Tailscale network, and this phone is not.</string>
+    <string name="tailscale_apart_tablet">It is in a Tailscale network, and this tablet is not.</string>
+    <string name="tailscale_off">Tailscale is switched off here.</string>
+    <!-- The computers of that network, to choose one from. -->
+    <string name="tailscale_once">Sign in once, and this phone reaches the computers of your network from anywhere. No VPN is needed.</string>
+    <string name="tailscale_once_tablet">Sign in once, and this tablet reaches the computers of your network from anywhere. No VPN is needed.</string>
+    <string name="tailscale_here">Already here</string>
+    <string name="tailscale_online">Online</string>
+    <string name="tailscale_not_online">Not online</string>
+    <string name="tailscale_none">No computer of your network runs Tailscale yet. Install it there and sign in with the same account.</string>
+    <string name="tailscale_no_match">No matching computers</string>
+</resources>

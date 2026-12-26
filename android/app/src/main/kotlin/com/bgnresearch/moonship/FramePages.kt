@@ -9,6 +9,7 @@ import androidx.compose.runtime.key
 internal fun PageScreen(fleet: Fleet, page: Panel) {
     when (page) {
         Panel.Computers -> Computers(fleet)
+        Panel.Tailscale -> TailnetScreen(fleet)
         Panel.Add -> Add(fleet)
         Panel.Settings -> SettingsScreen(fleet)
         Panel.KeyBar -> KeyBarSettings(fleet)
@@ -88,7 +89,7 @@ internal val Panel.secret: Boolean get() = when (this) {
 
 /** The computer it is about. Once that is removed the page goes with it. */
 internal val Panel.computer: Computer? get() = when (this) {
-    Panel.Computers, Panel.Add, Panel.Settings, Panel.KeyBar, Panel.Terms -> null
+    Panel.Computers, Panel.Tailscale, Panel.Add, Panel.Settings, Panel.KeyBar, Panel.Terms -> null
     is Panel.Manage -> host
     is Panel.Details -> host
     is Panel.Why -> host

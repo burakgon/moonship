@@ -1,7 +1,6 @@
 package com.bgnresearch.moonship
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,10 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,10 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -78,6 +73,7 @@ internal fun Computers(fleet: Fleet) {
     val rows = offers.flatMap { it.rows }
     val more = if (rows.isEmpty()) null else MoreToAdd(rows.map { visibleText(it.title) }, offers.any { it.comes }) { for (offer in offers) fleet.network.use(offer) }
     val unreached = fleet.saved.filter { it.unreached }
+    val tailnet = fleet.app.tailnet.stand()
     ComputersView(MapDevice(listOf("phone"), visibleText(phone.name), phone.kind, Reach.Connected, t(here(R.string.net_this_phone, R.string.net_this_tablet)), "map-phone") { naming = true },
         devices(fleet), more, fleet::back, { fleet.open(Panel.Add) }, unreached.map { visibleText(it.profile.name) }, { fleet.open(Panel.Why(unreached[it])) },
         if (fleet.saved.isEmpty()) null else ({
@@ -87,7 +83,7 @@ internal fun Computers(fleet: Fleet) {
                     ComputerRow(fleet, host, back)
                 }
             }
-        }))
+        })) { TailnetRow(tailnet) { fleet.open(Panel.Tailscale) } }
     if (naming) NameAlert(t(here(R.string.net_name_phone, R.string.net_name_tablet)), phone.name, phone.own, fleet.network::rename, { naming = false }, "phone-name",
         t(R.string.net_name_about))
 }
@@ -95,10 +91,11 @@ internal fun Computers(fleet: Fleet) {
 /** What one press puts on this phone: the computers of these [names]. */
 internal class MoreToAdd(val names: List<String>, val comes: Boolean, val run: () -> Unit)
 
-/** The page as it is seen: the map with what can be added under it, the computers in [rows], and [why] for those that are not reached, by their names. */
+/** The page as it is seen: the map with what can be added under it, the computers in [rows], [why] for those that are not reached, by their names, and [anywhere], the way to
+ * them from outside. */
 @Composable
 internal fun ComputersView(phone: MapDevice, devices: List<MapDevice>, more: MoreToAdd?, back: () -> Unit, add: () -> Unit, unreached: List<String>, why: (Int) -> Unit,
-    rows: (@Composable () -> Unit)?) {
+    rows: (@Composable () -> Unit)?, anywhere: (@Composable () -> Unit)? = null) {
     Column(Modifier.fillMaxSize().testTag("computers-page"), horizontalAlignment = Alignment.CenterHorizontally) {
         Top(t(R.string.computers), leading = { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
             Tool(G.Plus, t(R.string.add_computer), Modifier.testTag("more-add-computer"), onClick = add)
@@ -118,6 +115,7 @@ internal fun ComputersView(phone: MapDevice, devices: List<MapDevice>, more: Mor
                 Group(Modifier.widthIn(max = Measure.page)) { rows() }
             }
             if (unreached.isNotEmpty()) Group(Modifier.widthIn(max = Measure.page)) { WhyRow(unreached, why) }
+            if (rows != null && anywhere != null) Group(Modifier.widthIn(max = Measure.page)) { anywhere() }
             Spacer(Modifier.height(12.dp + LocalEnd.current))
         }
     }
@@ -258,13 +256,7 @@ internal fun ComputerFace(name: String, kind: DeviceKind, reach: Reach, line: St
             Column(Modifier.heightIn(min = 60.dp).padding(vertical = ROOM), Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                 NameText(name, style = Type.body.copy(fontWeight = FontWeight.Medium, lineHeight = Type.row.lineHeight))
                 if (account != null) NameText(account, color = ink.muted, style = Type.second)
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    // Beside the first line, however many there are.
-                    Box(Modifier.height(with(LocalDensity.current) { Type.second.lineHeight.toDp() }), Alignment.Center) {
-                        Box(Modifier.size(7.dp).background(reach.colour(ink), CircleShape).semantics { if (connected != null) contentDescription = connected })
-                    }
-                    NameText(line, Modifier.testTag("computer-line-$id"), color = colour, style = Type.second)
-                }
+                DotLine(line, reach.colour(ink), Modifier.testTag("computer-line-$id"), colour, connected)
             }
         }
         Box { end() }

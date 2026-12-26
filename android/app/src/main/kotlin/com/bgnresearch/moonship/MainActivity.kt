@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.flow.map
 
 internal val LocalFold = compositionLocalOf<FoldingFeature?> { null }
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        fleet.app.tailnet.over = WeakReference(this)
         fleet.foreground(true)
     }
 

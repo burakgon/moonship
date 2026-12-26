@@ -7,9 +7,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.ui.test.*
-import androidx.core.content.FileProvider
 import com.bgnresearch.moonship.bridge.TailComputer
-import java.io.File
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -24,6 +22,7 @@ internal class DiscoveryHostTest : EmulatorClient() {
     }
 
     private fun begin(tail: Boolean): DiscoveryPage {
+        click("pair-another-way")
         click("welcome-discover")
         waitFor("discovery page") { fleet.panel is DiscoveryPage }
         val page = ui.runOnUiThread { fleet.panel as DiscoveryPage }
@@ -97,38 +96,6 @@ internal class DiscoveryHostTest : EmulatorClient() {
     @Test fun directDirectoryRequiresExplicitSourceAndNeverDialsAnUnverifiedRow() = directory(true)
 
     @Test fun sshDirectoryUsesADedicatedCommandAndDropsRowsOnDisconnect() = directory(false)
-
-    @Test fun importedStatusIsPrivateAndOnlyFillsAnUnverifiedAddress() {
-        fixture()
-        capture("welcome-discovery")
-        val page = begin(true)
-        val file = File(context.cacheDir, "exports/status.json")
-        file.parentFile!!.mkdirs()
-        try {
-            val uri = FileProvider.getUriForFile(context, context.packageName + ".exports", file.apply { writeText("{}") })
-            ui.runOnUiThread { page.readFile(context, uri) }
-            waitFor("malformed file") { !page.busy && page.problem == R.string.discover_file_failed }
-            file.writeText("""{"Self":{"HostName":"Offline Study","OS":"linux","Online":true,"TailscaleIPs":["100.64.8.7"]}}""")
-            ui.runOnUiThread { page.readFile(context, uri) }
-            waitFor("offline row") { !page.busy && page.rows?.size == 1 && page.problem == null }
-            ui.runOnUiThread {
-                assertNull(page.origin)
-                assertNull(page.confirm(page.rows!!.single()))
-                assertTrue(fleet.saved.isEmpty())
-            }
-            ui.onNodeWithTag("discover-verified").assertDoesNotExist()
-            ui.onNodeWithTag("discovery-list").performScrollToNode(hasText("Offline Study"))
-            ui.onNodeWithText("Offline Study").performClick()
-            ui.onNodeWithTag("discover-open").assertDoesNotExist()
-            click("discover-use")
-            waitFor("untrusted address prefilled") { (fleet.panel as? Address)?.address == "100.64.8.7" }
-            ui.runOnUiThread {
-                assertNull(page.rows)
-                assertTrue(fleet.saved.isEmpty())
-                assertFalse((fleet.panel as Address).busy)
-            }
-        } finally { file.delete() }
-    }
 
     @Test fun localPermissionDenialDoesNotStartDiscovery() {
         fixture()

@@ -72,6 +72,11 @@ object Tailnet {
         follow()
     }
 
+    /** It is started in a moment. Who connects until then waits for it ([arrives]), instead of hearing at once that nothing answers. */
+    fun comes() = synchronized(told) {
+        if (told.value.signedIn && told.value.stands == Stands.Off) told.value = told.value.copy(stands = Stands.Starting)
+    }
+
     /** Who is signed in stays so. */
     suspend fun stop() = step("stop")
 

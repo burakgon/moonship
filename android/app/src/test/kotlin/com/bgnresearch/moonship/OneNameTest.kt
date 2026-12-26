@@ -76,7 +76,7 @@ class OneNameTest {
     }
 
     /** Rows that tell how something stands, and one that is a sentence with a name in it. */
-    private val said = setOf("who_little_left", "plan_used", "chat_locked", "events_copied", "private_key_loaded", "discover_imported", "pair_add_alternate")
+    private val said = setOf("who_little_left", "plan_used", "chat_locked", "events_copied", "private_key_loaded", "pair_add_alternate")
 
     private val small = setOf("a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "at", "by", "from", "as")
     private val kucuk = setOf("ve", "ile", "de", "da", "ya", "için", "veya")

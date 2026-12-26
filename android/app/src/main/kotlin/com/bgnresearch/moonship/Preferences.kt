@@ -120,6 +120,9 @@ class Preferences(context: Context) {
 
 fun Throwable.failure(): Failure = (this as? LinkException)?.failure ?: Failure.Invalid
 
+/** Nothing came back at all. */
+val Failure.silent get() = this == Failure.Timeout || this == Failure.Offline
+
 fun Failure.message(): Int = when (this) {
     Failure.Invalid -> R.string.failure_invalid
     Failure.Incompatible -> R.string.failure_incompatible

@@ -1,27 +1,30 @@
 package com.bgnresearch.moonship
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Tailnet
 import java.io.File
 import java.lang.ref.WeakReference
 import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** This phone in the person's Tailscale network, by the app itself (ADR-0077): signing in with one press, and when it runs. How it stands is [Tailnet.state]. Who never signed
  * in has nothing of it: nothing runs, and nothing is kept. */
@@ -33,17 +36,29 @@ internal class PhoneTailnet(private val app: MoonshipApp, private val scope: Cor
     /** A sign-in was asked for and has not come to an end. */
     var signingIn by mutableStateOf(false)
         private set
-    /** It could not begin at all: this phone keeps no secret, or has no browser. */
-    var broken by mutableStateOf(false)
+    /** Why it could not begin at all, in the phone's words: it keeps no secret, or has no browser. */
+    var broken by mutableStateOf<Int?>(null)
         private set
+    /** The network is being told that this phone leaves it. */
+    var leaving by mutableStateOf(false)
+        private set
+    /** Signed out, and the network could not be told: it goes on listing this phone. So until a person has read it. */
+    var untold by mutableStateOf(false)
     /** It is, or will be in a moment, the way to computers of that network. */
     val used get() = Tailnet.state.value.signedIn && !paused
+
+    /** The app's window as it was made last. A turn or a fold makes another, also while the address of the page is being fetched. */
+    var over = WeakReference<Activity>(null)
 
     private val beginning = Mutex()
     private var begun = false
     private var page: Job? = null
-    private var resting: Job? = null
+    /** The page stands over the app, or did until a moment ago. */
+    private var opened = false
+    /** What is to be looked at in a while: whether the page was closed, or whether the app is still out of sight. */
+    private var later: Job? = null
     private val inFront = mutableSetOf<Any>()
+    private val seen = MutableStateFlow(false)
     private var way = ""
 
     /** As the app starts, before it connects to a computer. */
@@ -54,68 +69,94 @@ internal class PhoneTailnet(private val app: MoonshipApp, private val scope: Cor
         try {
             Tailnet.known(setup(key))
             if (used) Tailnet.start(setup(key))
-        } catch (_: LinkException) { broken = true }
+        } catch (_: LinkException) { broken = R.string.tailscale_unreached }
     }
 
-    /** Opens Tailscale's own page over [activity], and closes it as soon as a person has signed in there. */
-    fun signIn(activity: Activity) {
-        if (signingIn) return
+    /** Opens Tailscale's own page over the app, and closes it as soon as a person has signed in there. */
+    fun signIn() {
+        if (signingIn || leaving) return
         signingIn = true
-        broken = false
-        val under = WeakReference(activity)
+        broken = null
         // Android takes the network from an app that a browser stands over.
         app.signIns.joining = true
         page = scope.launch {
             try {
                 begin()
                 pause(false)
-                Tailnet.start(setup(key() ?: made()))
-                val asks = Tailnet.state.first { it.url.isNotEmpty() || it.settled }
-                if (!asks.settled) {
-                    under.get()?.open(asks.url) ?: return@launch
+                Tailnet.start(setup(key() ?: made() ?: return@launch))
+                val asks = withTimeoutOrNull(ASKED) { Tailnet.state.first { it.url.isNotEmpty() || it.settled } }
+                if (asks == null) broken = R.string.tailscale_unreached
+                else if (!asks.settled) {
+                    // Android opens nothing for an app that is out of sight.
+                    seen.first { it }
+                    opened = open(Tailnet.state.value.url.ifEmpty { asks.url })
+                    if (!opened) return@launch
                     Tailnet.state.first { it.settled }
-                    under.get()?.run { startActivity(Intent(this, javaClass).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
+                    if (!seen.value) comeBack()
                 }
-            } catch (_: LinkException) { broken = true
-            } catch (_: ActivityNotFoundException) { broken = true
+            } catch (_: LinkException) { broken = R.string.tailscale_unreached
             } finally {
+                opened = false
                 signingIn = false
                 app.signIns.joining = false
-                if (!Tailnet.state.value.signedIn) scope.launch { rest() }
+                // Why it failed is to be read still.
+                if (Tailnet.state.value.run { !signedIn && stands != Tailnet.Stands.Failed }) scope.launch { rest() }
             }
         }
     }
 
-    /** The page was left before anybody had signed in. */
-    fun giveUp() { page?.cancel() }
-
     fun use(on: Boolean) {
-        if (on != paused || !Tailnet.state.value.signedIn) return
+        if (on != paused || leaving || !Tailnet.state.value.signedIn) return
         pause(!on)
-        scope.launch { if (on) wake() else rest() }
+        if (on) again() else scope.launch { rest() }
     }
 
-    /** False where the network could not be told: it goes on listing this phone. */
-    suspend fun signOut(): Boolean {
+    /** Once more, where it did not begin. */
+    fun again() {
+        broken = null
+        Tailnet.comes()
+        scope.launch { wake() }
+    }
+
+    /** It goes on where a person leaves the page meanwhile, and the page tells how it ended. */
+    fun signOut() {
+        if (leaving) return
+        leaving = true
         page?.cancel()
-        val told = try { Tailnet.signOut() } catch (_: LinkException) { false }
-        pause(false)
-        app.vault.write(NAME, null)
-        return told
+        scope.launch {
+            try {
+                val told = try { Tailnet.signOut() } catch (_: LinkException) { false }
+                pause(false)
+                broken = null
+                untold = !told
+                app.vault.write(NAME, null)
+            } finally { leaving = false }
+        }
     }
 
     /** Whether [window] is in front. Out of sight it goes on for as long as a computer is connected, by what [busy] says, and not longer. */
     fun front(window: Any, visible: Boolean, busy: () -> Boolean) {
         if (visible) inFront += window else inFront -= window
-        resting?.cancel()
-        if (inFront.isNotEmpty()) scope.launch {
-            if (begun && used) wake()
-            // A person who comes back from the page without having signed in has closed it.
-            delay(LATE)
-            if (signingIn && inFront.isNotEmpty() && Tailnet.state.value.run { url.isNotEmpty() && !settled }) giveUp()
-        } else resting = scope.launch {
-            do delay(REST) while (signingIn || busy())
-            rest()
+        seen.value = inFront.isNotEmpty()
+        later?.cancel()
+        later = when {
+            !seen.value -> scope.launch {
+                do delay(REST) while (signingIn || busy())
+                if (Tailnet.state.value.stands != Tailnet.Stands.Off) rest()
+            }
+            // A person who comes back from the page without having signed in has closed it. Whoever has signed in is let in within moments.
+            opened -> page.let { mine ->
+                scope.launch {
+                    delay(LATE)
+                    if (Tailnet.state.value.url.isEmpty()) delay(LET_IN)
+                    mine?.cancel()
+                }
+            }
+            else -> null
+        }
+        if (seen.value && begun && used) {
+            Tailnet.comes()
+            scope.launch { wake() }
         }
     }
 
@@ -126,9 +167,16 @@ internal class PhoneTailnet(private val app: MoonshipApp, private val scope: Cor
         if (begun) scope.launch { wokenUp() }
     }
 
+    /** Starts it where it is wanted still, and else leaves it as it is without. */
     private suspend fun wake() {
-        val key = key() ?: return
-        try { Tailnet.start(setup(key)) } catch (_: LinkException) { broken = true }
+        val key = key()
+        if (key == null && used) broken = R.string.storage_error
+        if (key == null || !used) return rest()
+        try { Tailnet.start(setup(key)) } catch (_: LinkException) {
+            broken = R.string.tailscale_unreached
+            return rest()
+        }
+        broken = null
         wokenUp()
     }
 
@@ -138,18 +186,41 @@ internal class PhoneTailnet(private val app: MoonshipApp, private val scope: Cor
 
     private fun pause(value: Boolean) {
         paused = value
-        kept.edit().putBoolean(PAUSED, value).apply()
+        kept.edit { putBoolean(PAUSED, value) }
     }
 
-    private suspend fun key(): ByteArray? = app.vault.read(NAME)?.let { Base64.decode(it, Base64.NO_WRAP) }
+    /** None where nobody signed in, or where this phone cannot read it any more: a person signs in anew then. */
+    private suspend fun key(): ByteArray? = try { app.vault.read(NAME)?.let { Base64.decode(it, Base64.NO_WRAP) } } catch (cancelled: CancellationException) { throw cancelled
+    } catch (_: Exception) { null }
 
-    private suspend fun made() = ByteArray(32).also(SecureRandom()::nextBytes).also { app.vault.write(NAME, Base64.encodeToString(it, Base64.NO_WRAP)) }
+    /** None where this phone cannot keep it. */
+    private suspend fun made(): ByteArray? = try {
+        ByteArray(32).also(SecureRandom()::nextBytes).also { app.vault.write(NAME, Base64.encodeToString(it, Base64.NO_WRAP)) }
+    } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {
+        broken = R.string.storage_error
+        null
+    }
 
-    private fun setup(key: ByteArray) = Tailnet.Setup(File(app.noBackupFilesDir, NAME), key, "moonship-" + app.phone.name, control)
+    private suspend fun setup(key: ByteArray): Tailnet.Setup {
+        // The name that a person gave it is read first: the network would show another one until then.
+        try { app.phone.known() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+        return Tailnet.Setup(File(app.noBackupFilesDir, NAME), key, "moonship-" + app.phone.name, control)
+    }
 
-    /** In the browser's own page over the app where it has such, which Android then keeps in one task with it. */
-    private fun Activity.open(url: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) }))
+    /** In the browser's own page over the app where it has such, which Android then keeps in one task with it. False where this phone has no browser. */
+    private fun open(url: String): Boolean = try {
+        val page = Intent(Intent.ACTION_VIEW, url.toUri()).putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+        checkNotNull(over.get()).startActivity(page)
+        true
+    } catch (_: RuntimeException) {
+        // That there is none, or that it opens nothing for another app.
+        broken = R.string.tailscale_no_page
+        false
+    }
+
+    /** Brings the app to the front, which closes the page over it. */
+    private fun comeBack() = app.startActivity(Intent(app, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
 
     companion object {
         /** Another server than Tailscale's own, for tests. */
@@ -158,6 +229,10 @@ internal class PhoneTailnet(private val app: MoonshipApp, private val scope: Cor
         private const val PAUSED = "paused"
         private const val REST = 60_000L
         private const val LATE = 3_000L
+        /** So long at most a sign-in takes to reach the app that is in front again. */
+        private const val LET_IN = 15_000L
+        /** So long the address of the page is waited for: without the internet it never comes. */
+        private const val ASKED = 30_000L
     }
 }
 

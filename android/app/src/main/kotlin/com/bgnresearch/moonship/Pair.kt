@@ -196,8 +196,13 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
             } else if (value is ConnectionCard.Direct) {
                 CopyText(t(R.string.pair_time, seconds), color = if (seconds <= 20) ink.warning else ink.quiet)
             }
-            val problem = form.problem ?: if (seconds == 0L) R.string.pair_expired else null
+            // While a person signed in to Tailscale it may have run out.
+            val problem = form.problem.takeUnless { form.silent && seconds == 0L } ?: if (seconds == 0L) R.string.pair_expired else null
             ErrorNote(problem?.let { t(it) })
+            if (form.silent && seconds > 0) {
+                TailnetOffer(fleet, listOf(value.endpoint.networkHost, value.alternate))
+                GoesOn(fleet, form) { form.pair(fleet, value, match, addAddress) }
+            }
             if (code == null) {
                 val previous = match?.saved?.let { saved -> fleet.saved.singleOrNull { it.id == saved.id } }
                 val title = when {

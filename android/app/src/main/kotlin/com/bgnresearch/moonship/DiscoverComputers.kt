@@ -1,7 +1,5 @@
 package com.bgnresearch.moonship
 
-import android.content.Context
-import android.net.Uri
 import android.net.nsd.NsdManager
 import androidx.compose.runtime.*
 import com.bgnresearch.moonship.bridge.ComputerDirectory
@@ -10,13 +8,12 @@ import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.SSH
 import com.bgnresearch.moonship.bridge.TailComputer
+import com.bgnresearch.moonship.bridge.Tailnet
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal enum class DiscoveryMode { Local, Tailscale }
 
@@ -53,8 +50,8 @@ private suspend fun Computer.directory(): Pair<DirectoryOrigin, List<TailCompute
 
 internal class Confirmation(val host: Computer, val latency: Double? = null)
 
-internal class DiscoveryPage(val fleet: Fleet) : TaskPanel(), PrivatePanel {
-    var mode by mutableStateOf(DiscoveryMode.Local)
+internal class DiscoveryPage(val fleet: Fleet, mode: DiscoveryMode = DiscoveryMode.Local) : TaskPanel(), PrivatePanel {
+    var mode by mutableStateOf(mode)
         private set
     var nearby by mutableStateOf<Nearby?>(null)
         private set
@@ -66,6 +63,9 @@ internal class DiscoveryPage(val fleet: Fleet) : TaskPanel(), PrivatePanel {
     var onlyVerified by mutableStateOf(false)
     var choice by mutableStateOf<AddressHint?>(null)
     var computer by mutableStateOf<TailComputer?>(null)
+    /** The one that was chosen is on this phone already. */
+    var saved by mutableStateOf<Computer?>(null)
+        private set
     private var generation = 0L
     private val checks = mutableStateMapOf<Computer, Proof>()
     private class Proof(val path: Direct, val row: TailComputer, val latency: Double)
@@ -111,20 +111,6 @@ internal class DiscoveryPage(val fleet: Fleet) : TaskPanel(), PrivatePanel {
             origin = from
             rows = peers
             checkKnown(peers, from, epoch)
-        }
-    }
-
-    fun readFile(context: Context, uri: Uri) {
-        if (!active || busy || mode != DiscoveryMode.Tailscale) return
-        hide()
-        val epoch = generation
-        run(onError = { if (epoch == generation) problem = R.string.discover_file_failed }) {
-            val input = context.document(uri, ComputerDirectory.MAXIMUM)
-            val peers = try {
-                withContext(Dispatchers.Default) { ComputerDirectory.parse(input) }
-            } finally { input.fill(0) }
-            // The offline branch has no route, verification or network call.
-            if (epoch == generation && active) rows = peers
         }
     }
 
@@ -177,7 +163,19 @@ internal class DiscoveryPage(val fleet: Fleet) : TaskPanel(), PrivatePanel {
         choice = AddressHint(row.name, row.address, 22, null)
     }
 
+    /** A computer of the network that this phone is in itself ([PhoneTailnet]). */
+    fun choose(row: Tailnet.Machine) {
+        if (!active) return
+        leaveChoice()
+        saved = on(row)
+        choice = AddressHint(row.name, row.at, 22, null)
+    }
+
+    /** The one of this phone that [row] is. */
+    fun on(row: Tailnet.Machine) = fleet.saved.firstOrNull { row.isAt(it.profile.addresses + it.profile.directAddresses) }
+
     fun openKnown(reviewed: Computer) {
+        if (reviewed === saved && active && reviewed in fleet.saved) return fleet.connect(reviewed)
         val selected = computer ?: return
         if (!authorized || confirm(selected)?.host !== reviewed || reviewed !in sources) return
         fleet.connect(reviewed)
@@ -195,6 +193,7 @@ internal class DiscoveryPage(val fleet: Fleet) : TaskPanel(), PrivatePanel {
     fun leaveChoice() {
         choice = null
         computer = null
+        saved = null
     }
 
     override fun hide() {

@@ -1,7 +1,5 @@
 package com.bgnresearch.moonship
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -10,7 +8,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -22,11 +19,9 @@ internal fun DiscoveryScreen(page: DiscoveryPage) {
     val fleet = page.fleet
     val local = localNetwork()
     val focus = LocalFocusManager.current
-    val context = LocalContext.current
-    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        if (it != null) page.readFile(context.applicationContext, it)
-    }
     val tail = page.mode == DiscoveryMode.Tailscale
+    val tailnet = fleet.app.tailnet.stand()
+    val acts = tailnetActs(fleet)
     val nearby = page.nearby
     val loaded = page.rows
     val search = remember(page.query) { ClientSearch(page.query) }
@@ -91,8 +86,13 @@ internal fun DiscoveryScreen(page: DiscoveryPage) {
                     }
                 }
                 nearby?.problem?.let { problem -> item { ErrorNote(t(problem)) } }
-            } else if (loaded == null) {
-                item { CopyText(t(R.string.discover_tail_hint)) }
+            } else if (tailnet.signedIn) {
+                tailnetComputers(tailnet, acts, page.query, { page.query = it }, { page.on(it) != null }, page::choose) { fleet.open(Panel.Tailscale) }
+            } else item { TailnetSignIn(tailnet, acts) }
+            // As a computer that is connected here lists them, for a phone that is not in the network itself.
+            if (!tail || tailnet.signedIn) Unit
+            else if (loaded == null) {
+                if (page.sources.isNotEmpty()) item { CopyText(t(R.string.discover_tail_hint)) }
                 if (page.busy) {
                     item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     item { Action(t(R.string.cancel), secondary = true) { page.hide() } }
@@ -107,17 +107,11 @@ internal fun DiscoveryScreen(page: DiscoveryPage) {
                             }
                         }
                     }
-                    item {
-                        Action(t(R.string.discover_import), Modifier.testTag("discover-import"), G.FolderOpen,
-                            secondary = page.sources.isNotEmpty(),
-                        ) { file.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
-                    }
-                    item { CopyText(t(R.string.discover_import_hint, "tailscale status --json")) }
                 }
-            } else if (!expired) {
+            } else if (live != null && !expired) {
                 item {
                     Group {
-                        Detail(live?.host?.profile?.name ?: t(R.string.discover_imported),
+                        Detail(live.host.profile.name,
                             Modifier.testTag("discover-change"), subtitle = t(R.string.discover_change), icon = G.RefreshCw,
                         ) { page.hide() }
                     }
@@ -125,12 +119,12 @@ internal fun DiscoveryScreen(page: DiscoveryPage) {
                     Field(page.query, t(R.string.search), Modifier.testTag("discover-filter"),
                         icon = G.Search, submit = { focus.clearFocus() },
                     ) { page.query = it }
-                    if (live != null) Toggle(t(R.string.discover_verified_only), page.onlyVerified,
+                    Toggle(t(R.string.discover_verified_only), page.onlyVerified,
                         Modifier.testTag("discover-verified"), icon = G.ShieldCheck,
                     ) { page.onlyVerified = it }
                     if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                computers(page, loaded, search, live != null)
+                computers(page, loaded, search)
             }
             page.problem?.let { error -> item { ErrorNote(t(error)) } }
             item {
@@ -143,16 +137,16 @@ internal fun DiscoveryScreen(page: DiscoveryPage) {
         }
     }
     if (!expired) page.choice?.let { hint ->
-        val known = page.computer?.let(page::confirm)
+        val known = page.saved ?: page.computer?.let(page::confirm)?.host
         val direct = hint.kind == BroadcastService.Moonship
         Sheet(hint.name, page::leaveChoice) {
             CopyText(hint.address)
             if (known != null) {
-                Action(t(R.string.discover_open, known.host.profile.name), Modifier.testTag("discover-open"),
+                Action(t(R.string.discover_open, known.profile.name), Modifier.testTag("discover-open"),
                     G.Laptop,
                 ) {
-                    if (known.host.profile.needsLan() && !known.host.interactive) local { page.openKnown(known.host) }
-                    else page.openKnown(known.host)
+                    if (known.profile.needsLan() && !known.interactive) local { page.openKnown(known) }
+                    else page.openKnown(known)
                 }
             }
             if (direct) {
@@ -169,23 +163,21 @@ internal fun DiscoveryScreen(page: DiscoveryPage) {
 }
 
 private fun LazyListScope.computers(
-    page: DiscoveryPage, list: List<TailComputer>, search: ClientSearch, live: Boolean,
+    page: DiscoveryPage, list: List<TailComputer>, search: ClientSearch,
 ) {
     val shown = list.filter {
         search.score(it.name, "${it.address} ${it.system} ${it.dns.orEmpty()}") != null &&
             (!page.onlyVerified || page.confirm(it) != null)
     }
     item {
-        Section(t(if (live) R.string.discover_online else R.string.discover_export))
-        if (shown.isEmpty()) CopyText(t(R.string.no_results))
-        else CopyText(t(if (live) R.string.discover_tail_services else R.string.discover_offline))
+        Section(t(R.string.discover_online))
+        CopyText(t(if (shown.isEmpty()) R.string.no_results else R.string.discover_tail_services))
     }
     items(shown, key = { it.address }) { row ->
         val confirmed = page.confirm(row)
         val status = when {
             confirmed != null -> t(R.string.discover_confirmed) +
                 (confirmed.latency?.let { " · " + t(R.string.time_ms, it.roundToLong()) } ?: "")
-            !live -> t(R.string.discover_not_checked)
             row.publishedSSH -> t(R.string.discover_advertised)
             else -> t(R.string.discover_not_checked)
         }
