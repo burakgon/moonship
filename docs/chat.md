@@ -887,7 +887,8 @@ has no `turn`; a message sent into a running turn has it.
             one's, that of the conversation's folder (above them all, the project's first), beside its `id`, `name`
             and `folder`; the rest are in
             `"others":[{"id","name","folder","before"?,"head"?,"after"?,"then"?,"base"?,"unkept"?,"why"?,"files"?,"add"?,"del"?}]`,
-            in the project's order. A client adds them up; one that does not know `others` shows the first. A turn has
+            in the project's order. A client adds them up; one that does not know `others` shows the first. Where one
+            file changed there, `file` in the same place names it by its way in the repository (0.49). A turn has
             the repositories the project had as it began. One whose files could not be kept has its reason in `why`,
             which stands behind its name ("in server: it is in a partial clone, …"), and the turn goes on: the notes
             `unrecorded-TURN-ID`, `unkept-TURN-ID` and `checkpoints-off-ID` name it, ID being the repository's; the

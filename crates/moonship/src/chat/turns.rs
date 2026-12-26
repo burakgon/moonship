@@ -453,6 +453,9 @@ impl One {
             if changed.from != tree {
                 end.set("base", changed.from.as_str());
             }
+            if let Some(file) = &changed.file {
+                end.set("file", file.as_str());
+            }
             counts = Some((changed.files, changed.add, changed.del));
         }
         Some(Ok(End { told: end, counts, unkept, look: repo.look(&after, None) }))
@@ -610,6 +613,7 @@ impl Keeper {
                         of[n].told.remove("before");
                         of[n].told.remove("head");
                         end.told.remove("base");
+                        end.told.remove("file");
                         end.told.set("why", why.as_str());
                         end.counts = None;
                     }

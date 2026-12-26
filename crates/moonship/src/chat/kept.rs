@@ -79,6 +79,8 @@ pub struct Stretch {
     pub base: Option<String>,
     /// The files it changed, the lines added and those removed.
     pub counts: Option<(u64, u64, u64)>,
+    /// The one it changed, where it is one.
+    pub file: Option<String>,
     /// Why there is no `before`.
     pub why: Option<String>,
     /// Files that changed right as it began or ended, before they were kept.
@@ -120,6 +122,7 @@ impl Stretch {
         set("newest", self.look.map(|look| J::from(look.latest)));
         set("whole", self.look.map(|look| J::from(look.whole)));
         set("base", text(&self.base));
+        set("file", text(&self.file));
         if let Some((files, add, del)) = self.counts {
             set("files", Some(files.into()));
             set("add", Some(add.into()));
@@ -149,6 +152,7 @@ impl Stretch {
             look: told.num("newest").map(|latest| Look { latest, whole: told.flag("whole") }),
             base: tree("base"),
             counts: count("files").zip(count("add")).zip(count("del")).map(|((files, add), del)| (files, add, del)),
+            file: text("file"),
             why: text("why"),
             unsure: told.arr("unsure").iter().filter_map(J::as_str).map(str::to_owned).collect(),
             shared: told.flag("shared"),
@@ -727,6 +731,7 @@ impl<'a> Matched<'a> {
             }
             if of.iter().all(|&k| self.turns[k].len() == 1) {
                 if of.len() == 1 {
+                    set("file", &began.file);
                     counts = began.counts;
                 } else if let (Some(before), Some(after)) = (&began.before, &ended.after) {
                     all.push((0, All { folder: self.folder.to_owned(), before: before.clone(), head: began.head.clone(), after: after.clone(), then: ended.then.clone(), began: (began.from / 1000.0) as u64 }));

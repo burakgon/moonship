@@ -409,6 +409,7 @@ impl Open {
         {
             stretch.base = (changed.from != *before).then_some(changed.from);
             stretch.counts = Some((changed.files, changed.add, changed.del));
+            stretch.file = changed.file;
         }
         (stretch.after, stretch.then) = (Some(taken.tree), taken.head);
     }

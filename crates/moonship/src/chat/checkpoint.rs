@@ -134,6 +134,8 @@ pub struct Turn {
     pub files: u64,
     pub add: u64,
     pub del: u64,
+    /// The one it changed, by its way in the repository, where it is one.
+    pub file: Option<String>,
     /// How many files a pull, a merge or a checkout brought in.
     pub brought: usize,
 }
@@ -1101,8 +1103,9 @@ impl Repo {
         for record in numbers.split(|&b| b == 0).filter(|r| !r.is_empty()) {
             let text = String::from_utf8_lossy(record);
             let mut parts = text.splitn(3, '\t');
-            let (Some(add), Some(del), Some(_)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            let (Some(add), Some(del), Some(path)) = (parts.next(), parts.next(), parts.next()) else { continue };
             turn.files += 1;
+            turn.file = (turn.files == 1).then(|| path.to_owned());
             turn.add += add.parse::<u64>().unwrap_or(0);
             turn.del += del.parse::<u64>().unwrap_or(0);
         }
