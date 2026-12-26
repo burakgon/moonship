@@ -62,6 +62,7 @@ mod computer_pages;
 mod floating;
 mod reading;
 mod actions;
+mod plugin_runs;
 mod pull_marks;
 mod pull_page;
 mod writer;

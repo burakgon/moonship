@@ -79,12 +79,14 @@ fn found<'a>(command: Option<&'a Command>, id: &str, named: &str) -> Result<&'a 
     command.ok_or_else(|| format!("{id} has no command {named}."))
 }
 
-/// Whether `input` is what `command` asks for: some where it asks, none
-/// where it does not.
+/// Whether `input` is what `command` asks for: none where it asks for
+/// none; some for a script that asks, while an agent told the skill with
+/// none asks the person itself.
 fn needs(command: &Command, input: &[&str]) -> Result<(), String> {
     let given = input.iter().any(|word| !word.trim().is_empty());
+    let script = matches!(command.run, Run::Script { .. });
     match &command.input {
-        Some(asked) if !given => Err(format!("{} needs: {asked}.", command.name)),
+        Some(asked) if !given && script => Err(format!("{} needs: {asked}.", command.name)),
         None if given => Err(format!("{} takes no input.", command.name)),
         _ => Ok(()),
     }
@@ -307,7 +309,8 @@ mod tests {
         let lab = Lab::new("word-refused");
         let plugins = sweeper(&lab);
         let refused = |argv: &[&str]| resolve(&plugins, &["claude"], "/moonship", &words(argv)).unwrap().unwrap_err();
-        assert_eq!(refused(&["plugin:sweeper:check"]), "Check needs: What.");
+        // An agent asks the person what the command was not given.
+        assert_eq!(resolve(&plugins, &["claude"], "/moonship", &words(&["plugin:sweeper:check"])).unwrap().unwrap(), Resolved::Skill { agent: "claude".into(), text: "/sweeper".into() });
         assert_eq!(refused(&["plugin:sweeper:sweep", "--", "more"]), "Sweep takes no input.");
         assert_eq!(refused(&["plugin:sweeper:gone"]), "sweeper has no command gone.");
         assert_eq!(refused(&["plugin:sweeper"]), "plugin:sweeper names no command.");

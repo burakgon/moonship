@@ -148,6 +148,7 @@ struct Directory {
     set_up: Option<super::setting_up::Told>,
     last_start: Option<super::new_tab::LastStart>,
     actions: Option<HashMap<String, super::actions::Actions>>,
+    plugins: Option<Vec<super::plugins::Plugin>>,
     pulls: bool,
     ports: Option<HashMap<String, u16>>,
     marks: HashMap<String, Mark>,
@@ -402,6 +403,8 @@ fn decode(body: &str) -> Option<Directory> {
         last_start: super::new_tab::LastStart::read(&root),
         // Since 0.29: each project's actions, on the row of its own folder.
         actions: says("actions").then(|| list.iter().filter_map(|v| super::actions::of_row(body, v)).collect()),
+        // Since 0.49: the Plugins of the computer and their commands.
+        plugins: super::plugins::read(&root),
         // Since 0.29: its workspaces' pull requests, and a writer.
         pulls: says("pullRequests"),
         ports: says("ports").then(|| list.iter().filter_map(|v| Some((text(v, "folder")?, u16::try_from(number(body, v.get("port")?)?).ok()?))).collect()),
@@ -551,6 +554,8 @@ pub struct Projects {
     /// Each project's actions, by its folder: none from a computer of
     /// before 0.29, which has none.
     pub actions: Option<HashMap<String, super::actions::Actions>>,
+    /// The Plugins of the computer: none from one of before 0.49.
+    pub plugins: Option<Vec<super::plugins::Plugin>>,
     /// The computer shows its workspaces' pull requests, and has an agent
     /// write a commit message or a pull request: since 0.29.
     pub pulls: bool,
@@ -957,6 +962,7 @@ impl Projects {
         self.temps = rows.temps;
         self.last_start = rows.last_start;
         self.actions = rows.actions;
+        self.plugins = rows.plugins;
         self.agent_models = rows.agent_models;
         self.tasks = rows.tasks;
         self.named_workspaces = rows.named_workspaces;

@@ -463,6 +463,7 @@ impl Viewer {
             menu.add(format!("Stop {}", action.name), Offer::Act(Act::Stop(terminal)));
         }
         menu.rule();
+        self.plugin_items(menu);
         menu.add("Edit Actions…", Offer::Act(Act::Edit(None)));
         true
     }

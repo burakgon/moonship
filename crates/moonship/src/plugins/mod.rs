@@ -10,7 +10,7 @@ pub mod panel;
 mod run;
 mod store;
 
-pub use run::program_of;
+pub use run::{program_of, word};
 
 use crate::json::quoted;
 use data::Place;
