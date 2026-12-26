@@ -62,6 +62,9 @@ internal object ChatSizes {
  * something else. */
 internal val LocalCodeFiles = compositionLocalOf<CodeFiles?> { null }
 
+/** What a press on a link of the chat does, for what stands outside of its list. */
+internal val LocalChatLink = compositionLocalOf<(String) -> Unit> { {} }
+
 /** Spans as one string to draw: code on a quiet ground, links pressable, and room for each formula that is [drawn]. */
 @Composable
 internal fun spans(spans: List<MdSpan>, link: (String) -> Unit, drawn: Set<String> = emptySet()): AnnotatedString {
@@ -324,9 +327,16 @@ internal fun CodeBlock(block: MdBlock.Code, spot: ChatSpot?, one: ChatDrawing? =
 }
 
 /** Between the columns of a table. */
-private val TABLE_GAP = 20.dp
+internal val TABLE_GAP = 20.dp
 /** The longest word a column must hold whole: a path counts as one word, up to this much (CONTRACT §5, a phone). */
-private val TABLE_WORD = 180.dp
+internal val TABLE_WORD = 180.dp
+private val TABLE_TEXT = TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
+internal val TABLE_HEAD = TABLE_TEXT.copy(fontWeight = FontWeight.SemiBold)
+
+/** How wide a table is at the least: no column narrower than its longest word, at most [word]. [measure] gives a word's width. */
+internal fun tableLeast(table: MdBlock.Table, gap: Int, word: Int, measure: (String) -> Int): Int = table.head.indices.sumOf { column ->
+    (listOf(table.head) + table.rows).maxOf { cells -> cells.getOrNull(column).orEmpty().said.split(' ', '\n').maxOf { if (it.isEmpty()) 0 else minOf(measure(it), word) } }
+} + gap * (table.head.size - 1).coerceAtLeast(0)
 
 /** No column narrower than its longest word; what is left over goes to the columns by the length of their text.
  * A table that then needs more than the column has moves sideways alone, its edge fading where more follows. */
@@ -334,8 +344,8 @@ private val TABLE_WORD = 180.dp
 private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit, spot: ChatSpot?) {
     val columns = table.head.size
     val all = listOf(table.head) + table.rows
-    val plain = TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
-    val bold = plain.copy(fontWeight = FontWeight.SemiBold)
+    val plain = TABLE_TEXT
+    val bold = TABLE_HEAD
     val said = remember(table) { all.flatMap { cells -> cells.flatten() } }
     val formulas = textFormulas(said, plain, widestFormula())
     val texts = all.map { cells -> List(columns) { c -> spans(cells.getOrNull(c).orEmpty(), link, formulas?.names.orEmpty()) } }

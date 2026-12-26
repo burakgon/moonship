@@ -79,6 +79,10 @@ public enum ChatMarkdown {
         placed(source, open: open).blocks
     }
 
+    /// Its words as one paragraph: the marks within a line are read, and
+    /// nothing at a line's start makes a list or a heading of it.
+    public static func inline(_ text: String) -> [MarkdownSpan] { Spans(Array(text), pipes: []).read(open: false) }
+
     /// The lines of a text, as they are counted and quoted.
     public static func lines(_ source: String) -> [String] {
         source.components(separatedBy: "\n").map { line in line.hasSuffix("\r") ? String(line.dropLast()) : line }

@@ -36,6 +36,12 @@ internal sealed interface ChatAsk {
         fun at(draft: QuestionDraft): Int = draft.at.coerceIn(0, all.lastIndex)
         fun front(draft: QuestionDraft): JSONObject = all[at(draft)]
 
+        /** Whether question [at] is the last that is asked: of its own, and of those that come one card at a time. Its answer sends what was given for all. */
+        fun last(at: Int): Boolean {
+            val (number, count) = item.json.optInt("number") to item.json.optInt("count")
+            return if (all.size == 1 && number > 0 && count > 0) number >= count else at >= all.lastIndex
+        }
+
         /** Words of one's own for one of its questions are no answer to the next. */
         override fun takes(at: Int): String? = "$print $at".takeIf { all.getOrNull(at)?.optBoolean("own") == true }
     }

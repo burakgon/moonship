@@ -5945,9 +5945,10 @@ final class Flows: XCTestCase {
         let answer = app.buttons["ask-answer"].firstMatch
         XCTAssertFalse(answer.isEnabled)
         XCTAssertFalse(app.buttons["ask-terminal"].exists)
-        button("ask-choice-choice-2").tap()
+        XCTAssertEqual(answer.label, "Next")
         capture("A question asked in a Terminal", fold: false)
-        answer.tap()
+        // Two more are asked after it: once the choice was seen it goes.
+        button("ask-choice-choice-2").tap()
         // It did not go: why, what was chosen still is, and the way there.
         XCTAssertTrue(said("There is an unsent answer in the Terminal.").waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(button("ask-choice-choice-2").isSelected, app.debugDescription)

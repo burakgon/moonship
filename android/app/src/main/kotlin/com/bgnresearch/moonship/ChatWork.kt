@@ -573,13 +573,17 @@ private fun DecidedRow(room: ChatRoom, item: ChatItem) {
     Column(Modifier.testTag("answered-${item.id}").semantics(mergeDescendants = true) {}) {
         for ((index, each) in decisions.withIndex()) Row(Modifier.padding(vertical = Work.over), horizontalArrangement = Arrangement.spacedBy(Work.gap)) {
             AtFirstLine(Type.row, width = Work.sign) { StatusGlyph(Status.Done, size = Work.mark.grown(), silent = true) }
-            val given = each.answer?.let { said(it) } ?: none
+            val asked = remember(each) { each.asked }
+            val given = remember(each) { each.answer }
+            val (asks, gives) = spans(asked, {}) to spans(given, {})
             val words = ink.text
-            Text(buildAnnotatedString {
-                append(each.question + "  ")
-                withStyle(SpanStyle(color = words)) { append(given) }
+            MdText(buildAnnotatedString {
+                append(asks)
+                // After more than a line of what was asked the answer has one of its own.
+                append(if (asked.any { '\n' in it.text }) "\n" else "  ")
+                withStyle(SpanStyle(color = words)) { if (gives.isEmpty()) append(none) else append(gives) }
                 if (index == decisions.lastIndex && who.isNotEmpty()) append("\u00a0· $who")
-            }, color = ink.muted, style = Type.row)
+            }, {}, color = ink.muted, style = Type.row)
         }
         AnsweredFirst(room, item)
     }

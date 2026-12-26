@@ -21,4 +21,8 @@
     <string name="card_dont_go_on">Devam Etme</string>
     <string name="card_continue_with">Şununla Sürdür…</string>
     <string name="card_sign_in">Terminal’de Oturum Aç</string>
+    <!-- A question's arrow, and the line it is folded to, for TalkBack; and the mark of a choice that the agent recommends. -->
+    <string name="card_fold">Soruyu tek satıra katla</string>
+    <string name="card_open">Soruyu aç</string>
+    <string name="card_recommended">Önerilen</string>
 </resources>

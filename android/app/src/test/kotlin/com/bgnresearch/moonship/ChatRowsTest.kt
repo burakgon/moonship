@@ -422,10 +422,11 @@ class ChatRowsTest {
 
     @Test fun aQuestionIsShownWithItsAnswer() {
         fun answered(answer: String) = decisions(item(question(""""state":"answered","answer":$answer""")))
-        assertEquals(listOf(Decision("Which checks?", "Unit tests, and lint")), answered("""{"answers":{"q1":["1","and lint"]}}"""))
+        val given = listOf(Decision.Answer("Unit tests", marked = true), Decision.Answer("and lint", marked = false))
+        assertEquals(listOf(Decision("Which checks?", given)), answered("""{"answers":{"q1":["1","and lint"]}}"""))
         // Passed over, and not told yet.
-        assertEquals(listOf(Decision("Which checks?", null)), answered("""{"answers":{"q1":[]}}"""))
-        assertEquals(listOf(Decision("Which checks?", null)), answered("""{"by":"Terminal"}"""))
+        assertEquals(listOf(Decision("Which checks?", emptyList())), answered("""{"answers":{"q1":[]}}"""))
+        assertEquals(listOf(Decision("Which checks?", emptyList())), answered("""{"by":"Terminal"}"""))
         assertFalse(decided(item(question(""""state":"answered","answer":{"by":"Terminal"}"""))))
     }
 

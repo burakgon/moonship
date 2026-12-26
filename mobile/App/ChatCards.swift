@@ -224,6 +224,17 @@ enum ChatAsk {
         return written
     }
 
+    /// Whether question `index` of a card is the last that is asked: of its own, and of
+    /// those that come one card at a time. Its answer sends what was given for them all.
+    static func last(_ item: ChatItem, index: Int) -> Bool {
+        let questions = item["questions"]?.array?.count ?? 0
+        if questions == 1, let number = item["number"]?.int, let count = item["count"]?.int { return number >= count }
+        return index + 1 >= questions
+    }
+
+    /// How long a choice is seen before the next question comes.
+    static let seen = Duration.milliseconds(200)
+
     /// How long a card takes nothing once it came. While someone types that
     /// is longer, and shows. Else it is the moment in which a press was meant
     /// for what stood in its place: the card before it, answered twice.
@@ -266,7 +277,10 @@ enum ChatAsk {
         let answer = item["answer"]
         var words: String
         if item.state == "gone" {
-            words = ChatWords.local(item["title"]?.string ?? "") + " " + String(localized: "(withdrawn)")
+            let title = ChatWords.local(item["title"]?.string ?? "")
+            words =
+                (item["of"]?.string == "choose" ? ChatMarkdown.line(title) : title) + " "
+                + String(localized: "(withdrawn)")
         } else if item["trust"]?.bool == true {
             // "Trusted orbit", "Not trusted: web and server".
             let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }
@@ -302,8 +316,8 @@ enum ChatAsk {
                     .split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
             if !first.isEmpty && named?["standing"]?.bool != true { words += (yes ? " " : ": ") + first }
         } else {
-            let each = given(item, said: said, me: me, device: device).map { $0.question + " " + $0.answer }
-            words = each.joined(separator: "; ")
+            let each = given(item, said: said, me: me, device: device).map { ($0.asked + [MarkdownSpan(" ")] + $0.answer) }
+            words = each.map { $0.map(\.text).joined() }.joined(separator: "; ")
         }
         if item.state == "gone" { return ChatVisible.text(words) }
         return ChatVisible.text(words) + (who(item, said: said, me: me, device: device).map { " · " + $0 } ?? "")
@@ -321,25 +335,45 @@ enum ChatAsk {
             : String(localized: "you, on the iPhone", bundle: bundle)
     }
 
-    /// A question that was answered, its answer, and, at the last of a card,
-    /// by whom.
+    /// A question that was answered, as it was asked, its answer, and, at the
+    /// last of a card, by whom.
     struct Given: Equatable {
+        /// A choice by its name, whose marks are read, or words as they stand.
+        struct Answer: Equatable {
+            let words: String
+            var marked = false
+        }
+
         let question: String
-        let answer: String
+        let answers: [Answer]
         var who: String?
+
+        /// What was asked, as it is read: a list or code in it line by line.
+        var asked: [MarkdownSpan] {
+            let blocks = ChatMarkdown.blocks(question)
+            if blocks.count == 1, case .paragraph(let spans) = blocks[0] { return spans }
+            return [MarkdownSpan(ChatPiece.of(blocks).map(\.words).joined(separator: "\n"))]
+        }
+        /// What was answered, as it is read.
+        var answer: [MarkdownSpan] {
+            answers.enumerated().flatMap { at, one in
+                (at > 0 ? [MarkdownSpan(", ")] : []) + (one.marked ? ChatMarkdown.inline(one.words) : [MarkdownSpan(one.words)])
+            }
+        }
     }
 
     static func given(_ item: ChatItem, said: String?, me: String, device: String) -> [Given] {
         let answers = item["answer"]?["answers"]
         var all = (item["questions"]?.array ?? []).map { question in
-            let names = (answers?[question["id"]?.string ?? ""]?.strings ?? []).map { value in
-                (question["choices"]?.array ?? []).first { $0["id"]?.string == value }?["name"]?.string ?? value
+            let given = (answers?[question["id"]?.string ?? ""]?.strings ?? []).map { value in
+                let name = (question["choices"]?.array ?? []).first { $0["id"]?.string == value }?["name"]?.string
+                return Given.Answer(words: ChatVisible.text(name ?? value), marked: name != nil)
             }
             // Answered in the Terminal: what, is told once all it asks is answered.
             let none = answers == nil ? String(localized: "Answered") : String(localized: "Skipped")
             return Given(
                 question: ChatVisible.text(question["title"]?.string ?? ""),
-                answer: names.isEmpty ? none : ChatVisible.text(names.joined(separator: ", ")))
+                answers: given.isEmpty ? [.init(words: none)] : given)
         }
         if !all.isEmpty { all[all.count - 1].who = who(item, said: said, me: me, device: device) }
         return all
@@ -792,138 +826,6 @@ struct ProminentWhen: PrimitiveButtonStyle {
             Button(role: configuration.role, action: configuration.trigger) { configuration.label }
                 .buttonStyle(PlainAnswer())
         }
-    }
-}
-
-/// A question, on the plane above the field: one at a time, its choices as
-/// rows, Skip and Answer. What is written in the field under it is the answer
-/// of one's own: Answer, or the field's send, takes it. What stood there
-/// before it came, or was put there otherwise, is no part of the answer.
-struct ChatQuestionCard: View {
-    let item: ChatItem
-    let feed: ChatFeed
-    let typing: Bool
-    var folded = false
-    var unfold: (() -> Void)?
-    /// How tall its choices may stand before they scroll: four or five of
-    /// them at the standard size, and never more than a third of the chat.
-    @ScaledMetric(relativeTo: .body) private var fiveRows: CGFloat = 200
-    @Environment(\.chatHeight) private var chat
-    private var room: CGFloat { min(fiveRows, max(96, chat / 3)) }
-    /// The question in front has stood for the moment in which it takes nothing.
-    private var ready: Bool { feed.stood == feed.stand(item) }
-    /// It came into someone's typing, and shows that it waits.
-    @State private var settles = false
-    /// Its first question came: the next comes to someone who answers them.
-    @State private var came = false
-    @State private var rows = ScrollPosition(edge: .top)
-    @State private var content: CGFloat = 0
-
-    var body: some View {
-        card
-            // Kept from before the app closed, or as it was asked under another id.
-            .onAppear { feed.showOwn(item) }
-            .onChange(of: feed.questions.ask) { feed.showOwn(item) }
-            .onChange(of: feed.given(item).index) { rows.scrollTo(edge: .top) }
-    }
-
-    @ViewBuilder private var card: some View {
-        let question = feed.front(item), given = feed.given(item)
-        let chosen = given.chosen[question["id"]?.string ?? ""] ?? []
-        let many = question["many"]?.bool ?? false
-        let none = !feed.answers(item)
-        let title = ChatVisible.text(question["title"]?.string ?? item["title"]?.string ?? "")
-        let place = ChatAsk.place(item, index: given.index).map { Text("\($0.0) of \($0.1)") }
-        AskPlane(
-            sign: .question, title: Text(verbatim: title).accessibilityLabel(Text("\(feed.agentName) asks: \(title)")),
-            trailing: place, folded: folded, unfold: unfold
-        ) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    let options = question["choices"]?.array ?? []
-                    ForEach(Array(options.enumerated()), id: \.offset) { number, choice in
-                        let choiceID = choice["id"]?.string ?? ""
-                        let on = chosen.contains(choiceID)
-                        Button {
-                            if ready { feed.choose(choiceID, of: item) }
-                        } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Image(
-                                    systemName: many
-                                        ? (on ? "checkmark.square.fill" : "square")
-                                        : (on ? "largecircle.fill.circle" : "circle")
-                                )
-                                .font(.title3).foregroundStyle(on ? Brand.blue : Color.secondary)
-                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                .frame(width: 24)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    // The agent's own words: no table knows them.
-                                    Text(verbatim: ChatVisible.text(choice["name"]?.string ?? ""))
-                                    if let about = choice["about"]?.string {
-                                        Text(verbatim: ChatVisible.text(about)).font(.footnote)
-                                            .foregroundStyle(Ink.secondary)
-                                    }
-                                }
-                                .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.vertical, 6).frame(minHeight: 40).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        // 1–9 choose while nothing is being written.
-                        .keyboardShortcut(
-                            folded || number > 8 ? nil : KeyboardShortcut(KeyEquivalent(Character(String(number + 1))), modifiers: [])
-                        )
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityIdentifier("ask-choice-" + choiceID)
-                        if number < options.count - 1 {
-                            Rectangle().fill(Plane.line).frame(height: 1).padding(.leading, 34)
-                        }
-                    }
-                }
-            }
-            .scrollPosition($rows)
-            .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: CGFloat.self) {
-                $0.contentSize.height
-            } action: { _, height in
-                content = height
-            }
-            .frame(height: min(room, max(content, 1)))
-            if let said = feed.refused[item.id] {
-                Text(verbatim: ChatWords.local(said)).font(.footnote).foregroundStyle(Ink.waitingText)
-            }
-            AnswerPair(
-                // With nothing to go on to, passing it over stops the agent.
-                plain: item["skip"]?.string == "stop" ? Text("Stop") : Text(String(localized: "ask.skip", defaultValue: "Skip")),
-                main: Text("Answer"), mainEnabled: !none, plainID: "ask-skip", mainID: "ask-answer",
-                onPlain: { finish(skip: true) }, onMain: { finish() }
-            )
-            .background {
-                Button("") { finish() }.keyboardShortcut(.defaultAction).disabled(none || folded).opacity(0)
-                    .accessibilityHidden(true)
-            }
-            if item["action"]?["id"]?.string == "terminal" {
-                Button {
-                    feed.showTerminal()
-                } label: {
-                    Text("Show Terminal").frame(maxWidth: .infinity, minHeight: 30)
-                }
-                .buttonStyle(PlainAnswer()).font(.subheadline.weight(.semibold))
-                .accessibilityIdentifier("ask-terminal")
-            }
-        }
-        .disabled(settles || feed.answering.contains(item.id))
-        .task(id: feed.stand(item)) {
-            (feed.stood, settles, came) = (nil, typing && !came, true)
-            try? await Task.sleep(for: ChatAsk.settle(typing: settles))
-            if Task.isCancelled { return }
-            (feed.stood, settles) = (feed.stand(item), false)
-        }
-    }
-
-    private func finish(skip: Bool = false) {
-        if ready { feed.finish(item, skip: skip) }
     }
 }
 

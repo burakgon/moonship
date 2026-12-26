@@ -1210,19 +1210,27 @@ import Testing
                 == "? Keep its last frame, own words · " + String(localized: "you, on the iPad"))
         #expect(
             ChatAsk.given(question, said: nil, me: "y", device: "iPhone")
-                == [ChatAsk.Given(question: "?", answer: "Keep its last frame, own words", who: "x")])
+                == [
+                    ChatAsk.Given(
+                        question: "?",
+                        answers: [.init(words: "Keep its last frame", marked: true), .init(words: "own words")], who: "x")
+                ])
         // Passed over, or answered in the Terminal, where what comes later.
         let passed = item([
             "id": "q", "kind": "ask", "of": "choose", "state": "answered", "questions": [["id": "q1", "title": "Tea?"]],
             "answer": ["by": "Terminal", "answers": ["q1": [String]()]],
         ])
-        #expect(ChatAsk.given(passed, said: nil, me: "x", device: "iPhone")[0].answer == String(localized: "Skipped"))
+        #expect(
+            ChatAsk.given(passed, said: nil, me: "x", device: "iPhone")[0].answers
+                == [.init(words: String(localized: "Skipped"))])
         #expect(ChatAsk.decided(passed))
         let there = item([
             "id": "q", "kind": "ask", "of": "choose", "state": "answered", "questions": [["id": "q1", "title": "Tea?"]],
             "answer": ["by": "Terminal"],
         ])
-        #expect(ChatAsk.given(there, said: nil, me: "x", device: "iPhone")[0].answer == String(localized: "Answered"))
+        #expect(
+            ChatAsk.given(there, said: nil, me: "x", device: "iPhone")[0].answers
+                == [.init(words: String(localized: "Answered"))])
         #expect(!ChatAsk.decided(there))
         let gone = item(["id": "g", "kind": "ask", "of": "allow", "title": "Run this command?", "state": "gone"])
         #expect(

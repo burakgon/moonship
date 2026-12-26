@@ -69,11 +69,25 @@ import org.json.JSONObject
 internal fun ChatItem.objects(name: String): List<JSONObject> =
     json.optJSONArray(name)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
 
-/** What a keyboard's Return does for the card over an empty field: with Ctrl or ⌘ it allows, alone it answers a question. The card in
- * sight says so while it is there. */
+/** What a keyboard's keys do for the card over an empty field. The card in sight says so while it is there. */
 internal class CardKeys {
-    var enter: (() -> Unit)? = null
-    var command: (() -> Unit)? = null
+    class Does(
+        /** Return answers a question. */
+        val enter: (() -> Unit)? = null,
+        /** With Ctrl or ⌘ it allows. */
+        val command: (() -> Unit)? = null,
+        /** ← and → go to the question before, and on again. */
+        val back: (() -> Unit)? = null,
+        val forth: (() -> Unit)? = null,
+        /** Esc folds a question to a line, whatever stands in the field, and opens it. */
+        val fold: (() -> Unit)? = null)
+
+    var does: (() -> Does)? = null
+    val enter get() = does?.invoke()?.enter
+    val command get() = does?.invoke()?.command
+    val back get() = does?.invoke()?.back
+    val forth get() = does?.invoke()?.forth
+    val fold get() = does?.invoke()?.fold
 }
 
 /** A card that comes while words stand in the field takes no press for a moment and a half: whoever writes did not mean it. And none while
@@ -93,14 +107,14 @@ internal fun settled(room: ChatRoom, card: ChatItem): Boolean {
 
 private const val WRITING = 1_500L
 
-/** How high what is asked may stand before it scrolls: [lines] at the size the person reads in, and never more than a third of the window, for
+/** How high what is asked may stand before it scrolls: [lines] at the size the person reads in, and never more than a third of the window ([share]), for
  * its answers stand under it. In a low window they stand beside it, and it is as high as the plane lets it. */
 @Composable
-internal fun most(lines: Dp): Dp {
+internal fun most(lines: Dp, share: Float = 1 / 3f): Dp {
     val density = LocalDensity.current
     val window = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
     val high = lines * density.fontScale
-    return if (lowWindow) high else minOf(high, maxOf(96.dp, window / 3))
+    return if (lowWindow) high else minOf(high, maxOf(96.dp, window * share))
 }
 
 /** Who asks. */
@@ -163,11 +177,11 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
     // The notes on its plan that wait: they go with any answer, and what they are for is another plan. With any, its no leads.
     val notes = if (no == null) 0 else asks.plans.waiting(card)
     val noted = if (notes == 0) null else pluralStringResource(R.plurals.plan_keep_planning, notes, notes)
-    Keyed(keys, enter = null, command = when {
+    Keyed(keys, CardKeys.Does(command = when {
         folded -> null
         no != null && noted != null -> ({ refuse(no.optString("id")) })
         else -> main?.let { { allow(it.optString("id")) } }
-    })
+    }))
     val alone = main == null && no == null && ask.others.isEmpty()
     // The rest of it is on its way.
     val coming = asks.cut && !asks.missed
@@ -220,20 +234,14 @@ private fun NotesGo(count: Int) = Row(Modifier.fillMaxWidth().semantics(mergeDes
     NameText(pluralStringResource(R.plurals.plan_notes_go, count, count), Modifier.weight(1f), ink.muted, Type.second)
 }
 
-/** What Return does here for as long as this stands. */
+/** What the keys do here for as long as this stands. */
 @Composable
-internal fun Keyed(keys: CardKeys, enter: (() -> Unit)?, command: (() -> Unit)?) {
-    val now by rememberUpdatedState(enter)
-    val held by rememberUpdatedState(command)
+internal fun Keyed(keys: CardKeys, does: CardKeys.Does) {
+    val now by rememberUpdatedState(does)
     DisposableEffect(keys) {
-        val alone = { now?.invoke(); Unit }
-        val both = { held?.invoke(); Unit }
-        keys.enter = alone
-        keys.command = both
-        onDispose {
-            if (keys.enter === alone) keys.enter = null
-            if (keys.command === both) keys.command = null
-        }
+        val own = { now }
+        keys.does = own
+        onDispose { if (keys.does === own) keys.does = null }
     }
 }
 

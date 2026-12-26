@@ -1839,6 +1839,9 @@
 "Two versions of this draft differed: both stand here." = "Bu taslağın iki sürümü farklıydı: ikisi de burada.";
 "It waits its turn: it goes once the question above is answered." = "Sırasını bekliyor: yukarıdaki soru yanıtlanınca gider.";
 "Or answer in your own words" = "Ya da kendi sözlerinizle yanıtlayın";
+"Fold the question to a line" = "Soruyu tek satıra katla";
+"Open the question" = "Soruyu aç";
+"Recommended" = "Önerilen";
 "Or write your own" = "Ya da kendiniz yazın";
 "It went to the agent before it could be edited." = "Düzenlenemeden ajana gitti.";
 

@@ -52,6 +52,9 @@ internal object ChatMarkdown {
     /** [open]: the text still streams, so its end is read as what it will most likely be. */
     fun read(markdown: String, open: Boolean = false): List<MdBlock> = placed(markdown, open).first
 
+    /** Its words as one paragraph: the marks within a line are read, and nothing at a line's start makes a list or a heading of it. */
+    fun words(text: String): List<MdSpan> = Inline(text, open = false).read()
+
     /** The lines of a text, as they are counted and quoted. */
     fun lines(markdown: String): List<String> = markdown.split('\n').map { it.removeSuffix("\r") }
 

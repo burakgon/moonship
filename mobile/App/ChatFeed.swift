@@ -137,6 +137,13 @@ final class ChatFeed {
     /// The card that has stood over the field for a moment (`stand`), and
     /// takes a press: until then one was meant for what stood in its place.
     var stood: String?
+    /// The question the person folded to a line by its arrow: the field is
+    /// for a message meanwhile. Of this phone alone, and of no other question.
+    var foldedAsk: String?
+    /// The next question comes once the choice for this one was seen.
+    @ObservationIgnored var goingOn: Task<Void, Never>?
+    /// How far the person came in the questions of a card.
+    @ObservationIgnored var reached: (ask: String, index: Int)?
     @ObservationIgnored private var lingerEnd: Task<Void, Never>?
     /// The one it asked last, as it was told.
     @ObservationIgnored private var askedLast: ChatItem?

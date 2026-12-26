@@ -169,7 +169,7 @@ import Testing
         talk.feed.write("The one on the left")
         try await talk.press("ask-choice-2")
         #expect(talk.feed.draft == "The one on the left")
-        try await talk.press("ask-answer")
+        try await talk.until { talk.feed.questions.draft.index == 1 }
         // They were not taken, and are a message now.
         try await talk.press("ask-choice-1")
         try await talk.press("ask-answer")

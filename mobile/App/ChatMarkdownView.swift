@@ -448,11 +448,25 @@ struct ChatTable: View {
     }
 
     private func widths(_ formulas: [String: ChatDrawing]) -> [CGFloat] {
+        Self.widths(head: head, rows: rows, size: cell, formulas: formulas, share: share)
+    }
+
+    private static func widths(
+        head: [[MarkdownSpan]], rows: [[[MarkdownSpan]]], size: CGFloat, formulas: [String: ChatDrawing] = [:],
+        share: CGFloat = 1
+    ) -> [CGFloat] {
         head.indices.map { column in
             ([head[column]] + rows.map { $0.indices.contains(column) ? $0[column] : [] })
-                .map { ChatSpans.longestWord($0, size: cell, formulas: formulas, share: share) }.max() ?? 40
+                .map { ChatSpans.longestWord($0, size: size, formulas: formulas, share: share) }.max() ?? 40
         }
     }
+
+    /// How wide it is at the least: anything narrower moves it sideways.
+    static func least(head: [[MarkdownSpan]], rows: [[[MarkdownSpan]]], size: CGFloat) -> CGFloat {
+        widths(head: head, rows: rows, size: size).reduce(0, +) + between * CGFloat(max(0, head.count - 1))
+    }
+
+    private static let between: CGFloat = 16
 
     private func words(
         _ spans: [MarkdownSpan], weight: Font.Weight = .regular, _ formulas: [String: ChatDrawing]
@@ -469,7 +483,7 @@ struct ChatTable: View {
     private func table(_ formulas: [String: ChatDrawing]) -> some View {
         let widths = widths(formulas)
         return ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+            Grid(alignment: .leading, horizontalSpacing: Self.between, verticalSpacing: 8) {
                 GridRow {
                     ForEach(head.indices, id: \.self) { column in
                         let words = words(head[column], weight: .semibold, formulas)

@@ -875,16 +875,32 @@ private fun answers(own: List<ChatItem>): Set<ChatItem> {
 internal fun decided(item: ChatItem) = item.kind == "ask" && item.state == "answered" && item.json.optString("of") == "choose" &&
     item.json.optJSONObject("answer")?.has("answers") == true
 
-/** A question that was answered, and its answer: none where it was passed over, or while only its Terminal knows it. */
-internal data class Decision(val question: String, val answer: String?)
+/** A question that was answered, as it was asked, and its answer: none where it was passed over, or while only its Terminal knows it. */
+internal data class Decision(val question: String, val answers: List<Answer>) {
+    /** A choice by its name, whose marks are read, or [words] as they stand. */
+    data class Answer(val words: String, val marked: Boolean)
+
+    /** What was asked, as it is read: a list or code in it line by line. Where a link in it led is of no use any more. */
+    val asked: List<MdSpan> get() {
+        val blocks = ChatMarkdown.read(question)
+        val spans = (blocks.singleOrNull() as? MdBlock.Paragraph)?.spans ?: listOf(MdSpan(ChatPiece.of(blocks).joinToString("\n") { it.words }))
+        return spans.map { it.copy(link = null) }
+    }
+    /** What was answered, as it is read. */
+    val answer: List<MdSpan> get() = answers.flatMapIndexed { at, one ->
+        listOfNotNull(MdSpan(", ").takeIf { at > 0 }) + if (one.marked) ChatMarkdown.words(one.words).map { it.copy(link = null) } else listOf(MdSpan(one.words))
+    }
+}
 
 internal fun decisions(item: ChatItem): List<Decision> {
     val given = item.json.optJSONObject("answer")?.optJSONObject("answers")
     return item.objects("questions").map { question ->
         val chosen = given?.optJSONArray(question.optString("id"))?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
         val choices = question.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
-        val names = chosen.map { id -> choices.firstOrNull { it.optString("id") == id }?.optString("name") ?: id }
-        Decision(visible(question.optString("title"), breaks = false), names.joinToString(", ").ifEmpty { null }?.let { visible(it, breaks = false) })
+        Decision(visible(question.optString("title"), breaks = false), chosen.map { id ->
+            val name = choices.firstOrNull { it.optString("id") == id }?.optString("name")
+            Decision.Answer(visible(name ?: id, breaks = false), marked = name != null)
+        })
     }
 }
 

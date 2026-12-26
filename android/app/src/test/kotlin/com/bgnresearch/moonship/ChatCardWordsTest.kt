@@ -133,6 +133,71 @@ class ChatCardWordsTest {
         assertEquals(LEFT, phone.words)
     }
 
+    // Several questions, and one that is out of the way.
+
+    @Test fun ofSeveralQuestionsAChoiceIsSeenBeforeTheNextComesAndThereIsAWayBack() = test {
+        val phone = phone()
+        program.set(question(then = true))
+        // Another choice in that time is for the same question.
+        phone.asks.choose("1")
+        phone.asks.choose("2")
+        assertEquals(QuestionDraft(0, mapOf("a" to listOf("2"))), phone.draft)
+        delay(400)
+        assertEquals(QuestionDraft(1, mapOf("a" to listOf("2"))), phone.draft)
+        // Words of one's own stay with their question.
+        phone.writing.type(LEFT)
+        phone.asks.back()
+        assertEquals(QuestionDraft(0, mapOf("a" to listOf("2")), mapOf("b" to LEFT)), phone.draft)
+        assertEquals("", phone.words)
+        phone.asks.forth()
+        assertEquals(1, phone.draft.at)
+        assertEquals(LEFT, phone.writing.instead)
+        phone.asks.forth()
+        // The last waits for the button, which sends them all.
+        phone.asks.choose("1")
+        delay(400)
+        assertTrue(given().isEmpty())
+        assertEquals(LEFT, phone.words)
+        phone.asks.finish()
+        settled()
+        assertEquals(listOf(mapOf("a" to listOf("2"), "b" to listOf("1"))), given())
+    }
+
+    /** As they come from a Terminal, each on a card of its own. */
+    @Test fun ofQuestionsThatComeACardAtATimeOnlyTheLastWaitsForItsButton() = test {
+        val phone = phone()
+        for (number in 1..2) {
+            program.set(question("q$number", title = "Which $number?").put("number", number).put("count", 2))
+            phone.asks.choose("1")
+            delay(400)
+            settled()
+            assertEquals(1, given().size)
+        }
+        assertEquals("q2", phone.asked.item.id)
+    }
+
+    @Test fun aFoldedQuestionLeavesTheFieldToAMessage() = test {
+        val phone = phone()
+        program.set(question())
+        phone.writing.type(LEFT)
+        phone.asks.fold(true)
+        assertTrue(phone.asks.folds(phone.asks.card))
+        assertEquals("", phone.words)
+        assertNull(phone.asks.taking)
+        phone.writing.type("Then the string")
+        phone.sends()
+        settled()
+        assertEquals(listOf("Then the string" to "after"), said())
+        assertTrue(given().isEmpty())
+        // Opened again it is as it was left, and one that comes in its place comes open.
+        phone.asks.fold(false)
+        assertEquals(LEFT, phone.writing.instead)
+        phone.asks.fold(true)
+        program.over("q1", "answered")
+        program.set(question("q2", title = "Which lid?"))
+        assertFalse(phone.asks.folds(phone.asks.card))
+    }
+
     @Test fun severalAreChosenAndLetGoAgain() = test {
         val phone = phone()
         program.set(question(many = true))

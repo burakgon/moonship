@@ -218,6 +218,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         changed(words, of)
     }
 
+    /** What stands in the field is no answer to a card any more, but a message. */
+    fun apart() { if (card != null) changed(draft, null) }
+
     private fun show(text: String) {
         if (draft != text) field.setTextAndPlaceCursorAtEnd(text)
     }

@@ -237,7 +237,9 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     val files by remember(room, session) { derivedStateOf { CodeFiles(room.folder(session), session.repositories.map { it.folder } + session.workspaceFolder) } }
     Box(modifier.fillMaxSize().background(chatGround()).testTag("chat").then(marking.around), contentAlignment = Alignment.TopCenter) {
-        OverFoot(list, { stand.follows }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } },
+        OverFoot(list, { stand.follows }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = {
+            CompositionLocalProvider(LocalChatLink provides link, LocalCodeFiles provides files) { Column(Modifier.foot()) { ChatFoot(state, session, room) } }
+        },
             at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + ahead } }) {
             Box(Modifier.fillMaxSize().then(hand.touch)) {
                 LazyColumn(

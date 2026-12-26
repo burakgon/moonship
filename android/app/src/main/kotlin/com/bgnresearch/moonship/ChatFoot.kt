@@ -174,7 +174,14 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         when (over) {
             Over.Net -> FootNet(state, session, room, ended, line)
             Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
-            Over.Card -> if (card != null) CardSlot(room, card, typing, keys, if (typing) line else slot.then(margins)) { focuses.clearFocus() }
+            Over.Card -> if (card != null) {
+                // For the room of the field, or a question by its arrow.
+                val folds = typing || card is FootCard.Asks && room.asks.folds(card.ask)
+                CardSlot(room, card, folds, keys, if (folds) line else slot.then(margins)) {
+                    if (typing) focuses.clearFocus()
+                    room.asks.fold(false)
+                }
+            }
             Over.Ways -> WaysOn(room, saying, does, line)
             Over.Step -> if (changing != null) StepLine(t(changing), line.yields(), "chat-changing") else WorkLine(room, saying.working, going, line.yields(), opens)
             Over.Nothing -> Unit
@@ -303,7 +310,7 @@ private fun FootNet(state: WorkspaceState, session: Session, room: ChatRoom, end
 }
 
 /** What the agent waits on, in the plane's place. While one types in the field it is [folded] to its title, so that the words have the
- * room, and a press on that puts the keyboard down and has all of it back. */
+ * room, and a question also by its arrow. A press on that puts the keyboard down and has all of it back. */
 @Composable
 private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: CardKeys, modifier: Modifier, unfold: () -> Unit) {
     when (card) {

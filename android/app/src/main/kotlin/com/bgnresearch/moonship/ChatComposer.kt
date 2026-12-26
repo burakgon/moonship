@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
@@ -172,8 +173,9 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     }
 
     /** What a keyboard's keys do in the field: Return says it, with Ctrl or ⌘ after the turn, with Shift it begins a line. In an empty field
-     * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows. ↑ in an empty field brings back what was said
-     * last; Esc closes the list over the field, leaves a message that is being changed, and in an empty field stops the agent. */
+     * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows; ← and → go to the question before, and on again. ↑ in an
+     * empty field brings back what was said last. Esc closes the list over the field, leaves a message that is being changed, folds a question to a
+     * line and opens it, and in an empty field stops the agent. */
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val held = event.nativeKeyEvent.repeatCount > 0
@@ -189,10 +191,16 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
                 if (writing.draft.isNotEmpty() || writing.editing != null) return false
                 room.items.lastOrNull { it.kind == "user" && it.text.isNotBlank() }?.let { room.type(it.text) }
             }
+            Key.DirectionLeft, Key.DirectionRight -> {
+                if (!writing.clear || event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
+                val turns = (if (event.key == Key.DirectionLeft) card.back else card.forth) ?: return false
+                if (!held) turns()
+            }
             Key.Escape -> when {
                 held -> Unit
                 offers != null -> writing.shut = Shut(offers.sought.from, writing.draft)
                 writing.editing != null -> writing.leave()
+                card.fold != null -> card.fold?.invoke()
                 writing.empty && says.working && says.stops -> room.stop()
                 else -> return false
             }

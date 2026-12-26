@@ -209,7 +209,8 @@ struct ChatView: View {
     }
 
     /// The card that waits: a question, an approval or a plan, else what
-    /// stops the agent. It folds to its first line while the field is in use.
+    /// stops the agent. It folds to its first line while the field is in use,
+    /// and a question by its arrow.
     @ViewBuilder private var card: some View {
         let ask = asked ?? feed.lingering
         let unfold = { composing = false }
@@ -1341,7 +1342,9 @@ struct ChatAskLine: View {
     /// cell that comes again shows it as it was.
     let whole: Bool
     let toggle: () -> Void
+    @Environment(\.theme) private var theme
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
+    @ScaledMetric(relativeTo: .body) private var size = ChatType.line
 
     var body: some View {
         if item.state == "answered", item["of"]?.string == "choose" {
@@ -1366,7 +1369,7 @@ struct ChatAskLine: View {
                 HStack(alignment: .firstTextBaseline, spacing: ChatType.gap) {
                     Image(systemName: "checkmark.circle").chatFont(size: 14).foregroundStyle(Ink.done)
                         .frame(width: mark)
-                    Text(words(given)).chatFont(size: ChatType.line).fixedSize(horizontal: false, vertical: true)
+                    Text(words(given)).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, 6).frame(minHeight: ChatType.row)
@@ -1377,10 +1380,23 @@ struct ChatAskLine: View {
         .accessibilityIdentifier("ask-line-" + item.id)
     }
 
+    /// After more than a line of what was asked the answer has one of its own. Where a link
+    /// in either led is of no use any more.
     private func words(_ given: ChatAsk.Given) -> AttributedString {
-        var answer = AttributedString(given.answer)
+        func read(_ spans: [MarkdownSpan]) -> AttributedString {
+            let plain = spans.map { span in
+                var span = span
+                span.link = nil
+                return span
+            }
+            return ChatSpans.attributed(plain, theme: theme, size: size)
+        }
+        let asked = given.asked
+        let lines = asked.contains { $0.text.contains("\n") }
+        var answer = read(given.answer)
         answer.foregroundColor = .primary
-        return AttributedString(given.question + "  ") + answer + AttributedString(given.who.map { "\u{a0}· " + $0 } ?? "")
+        return read(asked + [MarkdownSpan(lines ? "\n" : "  ")]) + answer
+            + read([MarkdownSpan(given.who.map { "\u{a0}· " + $0 } ?? "")])
     }
 
     private var line: some View {
