@@ -130,7 +130,9 @@ impl Talk {
         let Some(since) = self.undone() else { return };
         let (back, rest): (Vec<Taken>, Vec<Taken>) = std::mem::take(&mut self.taken).into_iter().partition(|taken| taken.since == since && taken.key.is_none());
         self.taken = rest;
-        let (field, waiting): (Vec<Taken>, Vec<Taken>) = back.into_iter().partition(|taken| taken.into_field);
+        // An older program lets go of all that is held since for it.
+        let lets_go = self.conv.state.str("held").is_some() && !self.can("instead");
+        let (field, waiting): (Vec<Taken>, Vec<Taken>) = back.into_iter().partition(|taken| taken.into_field || lets_go);
         // Each comes before what stands in the field.
         for Taken { message, .. } in field.into_iter().rev() {
             self.allow_again(message.str("access") == Some("edits"));

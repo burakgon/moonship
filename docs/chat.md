@@ -1057,8 +1057,11 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      was taken out of a queue that was held, and goes back
                                                                      as it was. It waits there and lifts no pause, and
                                                                      where that ended as the last was taken out, the queue
-                                                                     is held again, for the same reason. For the Undo of
-                                                                     Don't Send, and for an edited message put back
+                                                                     is held again, for the same reason; where the others
+                                                                     went on meanwhile, so does it. For the Undo of
+                                                                     Don't Send, and for an edited message put back. One
+                                                                     with a `place` alone is no new message either: it
+                                                                     lifts no pause (0.48; it did before)
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did

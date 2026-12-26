@@ -470,7 +470,8 @@ impl Talk {
             gathering: None,
             running: None,
             held: None,
-            was_held: None,
+            // As it may have been before this program began.
+            was_held: Some(RESTARTED.into()),
             waited: None,
             told: J::obj(),
             state_text: String::new(),
@@ -632,6 +633,7 @@ impl Talk {
     /// What waits now is held, for the reason `why`.
     fn hold(&mut self, why: &str) {
         self.held = Some(why.into());
+        self.was_held = None;
         self.past.clear();
     }
 
@@ -2296,10 +2298,10 @@ impl Talk {
             return Ok(J::obj().with("id", id));
         }
         // One taken out of what was held goes back as it was (0.48): it
-        // waits at its place, held, and lifts no pause.
-        if request.flag("hold") {
-            if self.held.is_none() {
-                let why = self.was_held.take().unwrap_or_else(|| PAUSED.into());
+        // waits at its place, held, and lifts no pause. Where the others
+        // went on meanwhile, so does it.
+        if request.flag("hold") && (self.held.is_some() || self.was_held.is_some()) {
+            if self.held.is_none() && let Some(why) = self.was_held.take() {
                 self.hold(&why);
             }
             item.set("state", "waiting");
@@ -2313,8 +2315,9 @@ impl Talk {
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
         // The chat's own "continue" at its plan's reset is no person's, and
-        // a scheduled task's words are not the person's either.
-        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() && !of_task {
+        // a scheduled task's words are not the person's either; and one that
+        // goes back to its place is no new one.
+        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() && !of_task && request.num("place").is_none() {
             self.held = None;
             if self.running.is_none() && waiting && !self.holds() {
                 item.set("state", "waiting");
@@ -4002,6 +4005,32 @@ mod tests {
             ask(&mut t, &mut d, &format!(r#"{{"key":"again-{place}","do":"send","text":"{words}","when":"after","place":0,"hold":true}}"#));
         }
         assert_eq!(held(&t), (Some(PAUSED.to_owned()), vec!["one".to_owned(), "two".to_owned()]));
+        assert_eq!(d.sent, ["runs"]);
+        // After Resume it goes on with the others, and holds none of them.
+        let first = t.queue()[0].clone();
+        ask(&mut t, &mut d, &format!(r#"{{"key":"drop-1","do":"drop","id":"{first}"}}"#));
+        ask(&mut t, &mut d, r#"{"key":"g","do":"go"}"#);
+        ask(&mut t, &mut d, r#"{"key":"back-1","do":"send","text":"one","when":"after","place":0,"hold":true}"#);
+        assert_eq!((held(&t), d.sent.len()), ((None, vec!["one".to_owned()]), 2));
+    }
+
+    /// One taken out before a stop goes back into what the stop held, and
+    /// sends none of that.
+    #[test]
+    fn what_was_taken_out_before_a_stop_goes_back_and_lifts_no_pause() {
+        let (mut t, mut d) = (talk("back-paused"), Taker { turns: true, ..Taker::default() });
+        t.told.set("can", J::Arr(vec!["queue".into()]));
+        let ask = |t: &mut Talk, d: &mut Taker, text: &str| J::parse(&t.request(&person(), &request(text), d)).unwrap();
+        for words in ["runs", "one", "two"] {
+            ask(&mut t, &mut d, &format!(r#"{{"key":"{words}","do":"send","text":"{words}","when":"after"}}"#));
+        }
+        let first = t.queue()[0].clone();
+        ask(&mut t, &mut d, &format!(r#"{{"key":"drop","do":"drop","id":"{first}"}}"#));
+        ask(&mut t, &mut d, r#"{"key":"s","do":"stop"}"#);
+        t.apply(Event::Ended("stopped"), &mut d);
+        ask(&mut t, &mut d, r#"{"key":"back","do":"send","text":"one","when":"after","place":0}"#);
+        let waits: Vec<_> = t.queue().iter().map(|id| t.item(id).unwrap().str("text").unwrap().to_owned()).collect();
+        assert_eq!((t.state().str("held"), waits), (Some(PAUSED), vec!["one".to_owned(), "two".to_owned()]));
         assert_eq!(d.sent, ["runs"]);
     }
 
