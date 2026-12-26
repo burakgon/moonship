@@ -26,6 +26,8 @@ pub struct Taken {
     held: bool,
     /// It comes back into the field, where it cannot wait as it did.
     into_field: bool,
+    /// How much could be undone in the field then.
+    steps: usize,
     dismissed: bool,
 }
 
@@ -52,7 +54,7 @@ impl Talk {
         for id in ids {
             if !self.asked_about(id, &["drop", "edit"]) {
                 let place = queued.iter().position(|queued| queued == id).unwrap_or(queued.len());
-                self.take(id, Taken { key: None, since, message: J::obj(), place, held, into_field: !waits_again, dismissed: false });
+                self.take(id, Taken { key: None, since, message: J::obj(), place, held, into_field: !waits_again, steps: 0, dismissed: false });
             }
         }
     }
@@ -60,7 +62,7 @@ impl Talk {
     /// A message that was not sent goes from the chat.
     pub(super) fn dismiss(&mut self, id: &str) {
         if !self.pressed_twice(id) {
-            self.take(id, Taken { key: None, since: Instant::now(), message: J::obj(), place: 0, held: false, into_field: true, dismissed: true });
+            self.take(id, Taken { key: None, since: Instant::now(), message: J::obj(), place: 0, held: false, into_field: true, steps: 0, dismissed: true });
         }
     }
 
@@ -72,6 +74,7 @@ impl Talk {
         }
         // Another's words are never sent again as if they were the person's.
         taken.into_field |= crate::chat::sender(&item.j).is_some();
+        taken.steps = self.composer.editor.undoable();
         taken.key = Some(self.ask(J::obj().with("do", "drop").with("id", id)));
         self.taken.push(taken);
     }
@@ -105,6 +108,13 @@ impl Talk {
         self.taken.iter().rfind(|taken| taken.key.is_none()).map(|taken| taken.since)
     }
 
+    /// Whether ⌘Z is that Undo: the field is empty, and nothing was written
+    /// and deleted there since, which comes back first.
+    pub(super) fn undo_by_key(&self) -> bool {
+        let steps = self.composer.editor.undoable();
+        self.composer.empty() && self.taken.iter().rfind(|taken| taken.key.is_none()).is_some_and(|taken| steps <= taken.steps)
+    }
+
     /// What the line over the field says of it.
     pub(super) fn undo_words(&self) -> Option<String> {
         let since = self.undone()?;
@@ -118,16 +128,16 @@ impl Talk {
 
     pub(super) fn undo(&mut self) {
         let Some(since) = self.undone() else { return };
-        let (back, rest) = std::mem::take(&mut self.taken).into_iter().partition(|taken| taken.since == since && taken.key.is_none());
+        let (back, rest): (Vec<Taken>, Vec<Taken>) = std::mem::take(&mut self.taken).into_iter().partition(|taken| taken.since == since && taken.key.is_none());
         self.taken = rest;
-        let back: Vec<Taken> = back;
-        for Taken { message, place, held, into_field, .. } in back {
-            if into_field {
-                self.allow_again(message.str("access") == Some("edits"));
-                self.back_in_the_field(&message);
-            } else {
-                self.waits_again(&message, place, held);
-            }
+        let (field, waiting): (Vec<Taken>, Vec<Taken>) = back.into_iter().partition(|taken| taken.into_field);
+        // Each comes before what stands in the field.
+        for Taken { message, .. } in field.into_iter().rev() {
+            self.allow_again(message.str("access") == Some("edits"));
+            self.back_in_the_field(&message);
+        }
+        for Taken { message, place, held, .. } in waiting {
+            self.waits_again(&message, place, held);
         }
     }
 
@@ -144,5 +154,38 @@ impl Talk {
         let key = self.ask(request);
         self.keep_sent(key, J::obj().with("text", message.str("text").unwrap_or_default()).with("files", J::Arr(message.arr("files").to_vec())));
         self.taken = taken;
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::super::asking::tests::heard::{chat, hears};
+    use super::*;
+
+    /// Where the program cannot have them wait again they come back into the
+    /// field, in their order. Command-Z is that Undo until something is
+    /// written, and none is left once the chat shows another conversation.
+    #[test]
+    fn what_was_taken_out_comes_back_into_the_field_in_its_order() {
+        let mut talk = chat();
+        let waits = |n: u32| format!(r#"{{"set":[{{"id":"w{n}","kind":"user","at":{n},"text":"Message {n}","state":"waiting"}}]}}"#);
+        let take = |talk: &mut Talk| {
+            hears(talk, &[r#"{"state":{"can":["queue"]}}"#.into(), waits(1), waits(2), waits(3)]);
+            talk.take_out(&["w1", "w2", "w3"].map(str::to_owned));
+            let asked: Vec<String> = talk.asked.iter().filter(|(_, asked)| asked.str("do") == Some("drop")).map(|(key, _)| key.clone()).collect();
+            asked.iter().for_each(|key| talk.taken_out(key, true));
+        };
+        take(&mut talk);
+        assert_eq!((talk.undo_words().as_deref(), talk.undo_by_key()), (Some("3 messages not sent."), true));
+        talk.composer.editor.insert("Or");
+        assert!(!talk.undo_by_key());
+        talk.composer.set("");
+        talk.undo();
+        assert_eq!(talk.composer.text(), "Message 1\n\nMessage 2\n\nMessage 3");
+        assert!(talk.undo_words().is_none());
+        talk.asked.clear();
+        take(&mut talk);
+        talk.shows_there("another");
+        assert!(talk.undo_words().is_none());
     }
 }

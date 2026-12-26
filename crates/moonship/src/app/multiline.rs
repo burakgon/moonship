@@ -355,6 +355,10 @@ impl Editor {
         }
         self.undo.push(before);
     }
+    /// How many changes Undo can take back.
+    pub fn undoable(&self) -> usize {
+        self.undo.len()
+    }
     pub fn insert(&mut self, text: &str) -> bool {
         self.changed();
         let s: String = text

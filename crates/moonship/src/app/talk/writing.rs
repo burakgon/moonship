@@ -32,6 +32,8 @@ const SAID_MOST: usize = 100;
 const LOOKED_THROUGH: usize = 400;
 /// Between a panel and what stands under it, in points.
 const PANEL_GAP: f64 = 8.;
+/// How long Return before the files are read is a name taken early.
+const TAKEN_EARLY: Duration = Duration::from_secs(1);
 /// What Reply quotes of a message: so many of its first lines.
 const REPLY_LINES: usize = 4;
 /// How long after a press under a message another press there is of the same
@@ -250,7 +252,9 @@ impl Talk {
     fn follow_menu(&mut self) {
         let files = self.files.clone();
         let names = files.as_deref().map(|c| c.paths.as_slice()).ok_or(if self.files_failed > 0 { Names::Failed } else { Names::Coming });
-        let lately = if matches!(self.composer.token(), Some((true, ..))) { self.lately() } else { Vec::new() };
+        let of_files = matches!(self.composer.token(), Some((true, ..)));
+        self.files_awaited = (of_files && names == Err(Names::Coming)).then(|| self.files_awaited.unwrap_or_else(Instant::now));
+        let lately = if of_files { self.lately() } else { Vec::new() };
         let facts = Facts { agent: self.conv.hello.str("agent").unwrap_or_default(), state: &self.conv.state };
         self.composer.follow(names, &lately, &facts);
     }
@@ -1331,8 +1335,8 @@ impl Talk {
             match key.code {
                 // One that neither sends nor takes a row is a new line.
                 // Before the files are read it is a name taken early, and
-                // sends no half of one.
-                RETURN | ENTER if !shift && !primary && self.composer.menu.as_ref().is_some_and(|m| m.names == Names::Coming) => return true,
+                // sends no half of one; where that takes long, it sends.
+                RETURN | ENTER if !shift && !primary && self.composer.menu.is_some() && self.files_awaited.is_some_and(|since| since.elapsed() < TAKEN_EARLY || self.open_ask().is_some()) => return true,
                 RETURN | ENTER if !shift && (sending::sends(key) || self.composer.row_lit()) => {
                     let chosen = (!primary).then(|| self.composer.menu.as_ref().and_then(|m| m.items.get(m.chosen).cloned())).flatten();
                     if !primary && self.composer.accept(false) {
@@ -1344,9 +1348,10 @@ impl Talk {
                         } else {
                             self.follow_menu();
                         }
-                    } else if primary && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() {
+                    } else if primary && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() && !self.folded() {
                         // ⌘Return with nothing written: the first waiting
-                        // message goes now.
+                        // message goes now. Not past a question that is
+                        // folded: the agent would drop that unanswered.
                         self.send_first_now();
                     } else if !key.repeat {
                         // Return as the settings say while it works; ⌘Return
@@ -1414,7 +1419,7 @@ impl Talk {
                 _ => {}
             }
             // ⌘Z in the empty field is the Undo that stands over it.
-            if primary && !shift && !option && key.base.eq_ignore_ascii_case("z") && self.composer.empty() && self.undo_words().is_some() {
+            if primary && !shift && !option && key.base.eq_ignore_ascii_case("z") && self.undo_by_key() {
                 self.undo();
                 return true;
             }

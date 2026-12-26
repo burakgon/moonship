@@ -24,14 +24,30 @@ pub(super) struct Missing {
 }
 
 impl Talk {
+    /// Has the turn that is awaited say that it is coming, once that takes
+    /// long; whether it says so from now on.
+    pub(super) fn turn_is_slow(&mut self) -> bool {
+        let Some((_, turn, since)) = &self.missing.asked else { return false };
+        let says = self.opened.coming.is_none() && since.elapsed() >= SLOW && self.opened.turns.contains(turn);
+        if says {
+            self.opened.coming = Some(turn.clone());
+            self.opened.rev += 1;
+        }
+        says
+    }
+
+    /// Whether more of what is held folds in turns that are still to come.
+    pub(super) fn turns_come(&self) -> bool {
+        let lacking = self.conv.lacking();
+        self.line.is_some() && self.lost.is_none() && self.conv.items.iter().any(|item| item.kind == "turn" && lacking.contains(item.id.as_str()) && !self.missing.refused.contains(&item.id))
+    }
+
     /// Asks for what is missing of the turns that stand open, one after the
-    /// other from the newest on; and of all while something is looked for.
+    /// other from the newest on; and after them of all while something is
+    /// looked for.
     pub(super) fn complete(&mut self) {
-        if let Some((_, turn, since)) = &self.missing.asked {
-            if self.opened.coming.is_none() && since.elapsed() >= SLOW && self.opened.turns.contains(turn) {
-                self.opened.coming = Some(turn.clone());
-                self.opened.rev += 1;
-            }
+        if self.missing.asked.is_some() {
+            self.turn_is_slow();
             return;
         }
         let seeks = self.find.as_ref().is_some_and(|find| !find.query.is_empty());
@@ -45,8 +61,9 @@ impl Talk {
             return;
         }
         let last = self.conv.items.iter().rfind(|item| item.kind == "turn").filter(|_| tells).map(|turn| turn.id.as_str());
-        let wanted = |id: &str| lacking.contains(id) && !self.missing.refused.contains(id) && (seeks || last == Some(id) || self.opened.turns.contains(id) || self.missing.wanted.contains(id));
-        let turn = self.conv.items.iter().rev().find(|item| item.kind == "turn" && wanted(&item.id)).map(|item| item.id.clone());
+        let turns = || self.conv.items.iter().rev().map(|item| (&item.kind, item.id.as_str())).filter(|(kind, id)| *kind == "turn" && lacking.contains(id) && !self.missing.refused.contains(*id));
+        let awaited = |id: &str| last == Some(id) || self.opened.turns.contains(id) || self.missing.wanted.contains(id);
+        let turn = turns().find(|(_, id)| awaited(id)).or_else(|| turns().next().filter(|_| seeks)).map(|(_, id)| id.to_owned());
         if let Some(turn) = turn {
             self.ask_turn(turn, None, Instant::now());
         }

@@ -77,6 +77,8 @@ impl Talk {
         } else if self.there.left.as_deref() != Some(now) {
             self.there.left = None;
             self.session = Some(now.to_owned());
+            // What was taken out waited in the one before.
+            self.taken.clear();
             // Another one, at nobody's word here, has a field of its own.
             if self.changes_there() { self.goes_over() } else { self.conversation_changed() }
         }
@@ -86,6 +88,7 @@ impl Talk {
     pub(super) fn answered_there(&mut self, answer: &J) {
         let Some(now) = answer.str("session").filter(|now| self.followed && self.session.as_deref() != Some(*now)) else { return };
         self.there.left = self.session.replace(now.to_owned());
+        self.taken.clear();
         self.goes_over();
     }
 

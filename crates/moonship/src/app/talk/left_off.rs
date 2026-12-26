@@ -23,6 +23,9 @@ struct Place {
     long: usize,
     /// What the last few messages and answers up to there say.
     said: Vec<u64>,
+    /// The person's messages that waited then: they go by themselves, and
+    /// are no words that come later.
+    waited: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -51,8 +54,18 @@ impl LeftOff {
 }
 
 /// A message of the person's own, wherever they wrote it.
+fn theirs(item: &Item) -> bool {
+    item.kind == "user" && item.j.get("task").is_none() && matches!(item.str("by"), "" | "Terminal")
+}
+
+/// The same, once it stands in the conversation.
 fn own(item: &Item) -> bool {
-    item.kind == "user" && says(item) && item.j.get("task").is_none() && matches!(item.str("by"), "" | "Terminal")
+    theirs(item) && says(item)
+}
+
+/// Those that wait to go or to be read.
+fn waiting(items: &[Item]) -> impl Iterator<Item = String> {
+    items.iter().filter(|item| theirs(item) && (item.str("state") == "waiting" || item.j.flag("unread"))).map(|item| item.id.clone())
 }
 
 /// The messages and answers among `items`, by where each is and what it says.
@@ -69,7 +82,7 @@ impl Place {
     fn at(items: &[Item], at: usize) -> Place {
         let mut said: Vec<u64> = spoken(&items[..=at]).rev().take(KNOWN_BY).map(|(_, print)| print).collect();
         said.reverse();
-        Place { id: items[at].id.clone(), long: items[at].str("text").len(), said }
+        Place { id: items[at].id.clone(), long: items[at].str("text").len(), said, waited: waiting(items).collect() }
     }
 
     /// Where the last words of a chat are.
@@ -89,6 +102,11 @@ impl Place {
         })
     }
 
+    /// Whether the person wrote `item` since.
+    fn wrote(&self, item: &Item) -> bool {
+        own(item) && !self.waited.contains(&item.id)
+    }
+
     /// Whether its words went on since.
     fn grew(&self, item: &Item) -> bool {
         item.id == self.id && item.str("text").len() > self.long
@@ -96,14 +114,15 @@ impl Place {
 
     /// The words the line stands after, for one who saw all up to here: these,
     /// or those they wrote elsewhere since. None where nobody said more.
-    fn seen(self, items: &[Item]) -> Option<Place> {
-        let (here, own_last) = (self.find(items), items.iter().rposition(own));
+    fn seen(mut self, items: &[Item]) -> Option<Place> {
+        let (here, own_last) = (self.find(items), items.iter().rposition(|item| self.wrote(item)));
+        self.waited.extend(waiting(items));
         // Older than all that is held: a page may bring it yet.
         let Some(at) = here.max(own_last) else { return items.iter().any(says).then_some(self) };
         if here == Some(at) && self.grew(&items[at]) {
             return Some(self);
         }
-        items[at + 1..].iter().any(|item| says(item) && !own(item)).then(|| Place::at(items, at))
+        items[at + 1..].iter().any(|item| says(item) && !own(item)).then(|| Place { waited: self.waited, ..Place::at(items, at) })
     }
 
     /// The row the line stands over: the first after these words and what is
@@ -165,7 +184,7 @@ impl Talk {
     /// nothing was, a line from before stays.
     pub(super) fn came_back(&mut self) -> bool {
         // Written or answered elsewhere, in its Terminal or on a phone.
-        let answered = |after: &Place| after.find(&self.conv.items).is_some_and(|at| self.conv.items[at + 1..].iter().any(own));
+        let answered = |after: &Place| after.find(&self.conv.items).is_some_and(|at| self.conv.items[at + 1..].iter().any(|item| after.wrote(item)));
         let mut changed = self.left_off.looks && self.left_off.after.as_ref().is_some_and(answered);
         if changed {
             self.left_off.after = None;
@@ -239,6 +258,27 @@ mod tests {
         assert!(left.clone().seen(&conv.items).is_none());
         told(&mut conv, r#"{"id":"c","kind":"text","at":8,"text":"Gladly."}"#);
         assert_eq!(rows(&conv, &Opened::default(), &left.seen(&conv.items).unwrap()).last_chunk::<3>().unwrap(), &["Thanks", "New", "Gladly."]);
+    }
+
+    /// A message that waited as they looked away goes by itself, after the
+    /// answer that came meanwhile: that is new all the same, also once
+    /// another goes while the line stands.
+    #[test]
+    fn a_message_that_waited_and_went_hides_nothing_that_was_said() {
+        let mut conv = Conversation::default();
+        told(&mut conv, FIRST);
+        let waits = |id: &str, at: u32| format!(r#"{{"id":"{id}","kind":"user","at":{at},"text":"Then this","state":"waiting"}}"#);
+        told(&mut conv, &format!("{},{}", waits("w1", 5), waits("w2", 6)));
+        let left = Place::last(&conv.items).unwrap();
+        assert_eq!((left.id.as_str(), left.waited.len()), ("a", 2));
+        told(&mut conv, r#"{"id":"t","kind":"turn","at":2,"began":0,"ms":60000,"end":"done"},{"id":"b","kind":"text","turn":"t","at":7,"text":"Mended."},{"id":"w1","kind":"user","at":8,"text":"Then this","state":"sent"}"#);
+        let after = left.seen(&conv.items).unwrap();
+        assert_eq!(rows(&conv, &Opened::default(), &after)[..3], ["Mend it", "New", "Worked for 1 m · 1 step"]);
+        told(&mut conv, r#"{"id":"w2","kind":"user","at":9,"text":"Then this","state":"sent"}"#);
+        assert!(!conv.items.iter().any(|item| after.wrote(item) && item.id != "u"));
+        // One they wrote elsewhere since says that they have read it.
+        told(&mut conv, r#"{"id":"u3","kind":"user","at":10,"text":"Thanks","state":"sent"}"#);
+        assert!(conv.items.iter().any(|item| after.wrote(item) && item.id == "u3"));
     }
 
     /// One that streams on, and a program that counts its items anew.

@@ -365,6 +365,8 @@ pub struct Talk {
     pub(super) files_coming: Option<std::sync::mpsc::Receiver<Option<crate::review::files::Catalog>>>,
     pub(super) files_at: Option<usize>,
     pub(super) files_due: Option<Instant>,
+    /// Since when a name is written before they are read.
+    pub(super) files_awaited: Option<Instant>,
     pub(super) files_failed: u32,
     /// Whether it has the keys: the Pane in front.
     pub focused: bool,
@@ -591,6 +593,7 @@ impl Talk {
             files_coming: None,
             files_at: None,
             files_due: None,
+            files_awaited: None,
             files_failed: 0,
             panel: None,
             panel_pointer: None,
@@ -742,7 +745,7 @@ impl Talk {
     pub fn poll(&mut self) -> bool {
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
-        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes();
+        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes() | self.turn_is_slow();
         let drawn = self.drawings.poll();
         if drawn {
             self.look_came();
@@ -1055,11 +1058,12 @@ impl Talk {
     }
 
     /// Which match of its find is shown of how many, and whether there is
-    /// none: that is not said while older items may have one.
+    /// none: that is not said while older items, or the steps of a turn that
+    /// was told folded, may have one.
     pub fn found(&self) -> super::Found {
         let Some(find) = &self.find else { return (None, false) };
         let (count, missing) = find.count();
-        (count, missing && !self.has_older())
+        (count, missing && !self.has_older() && !self.turns_come())
     }
 
     /// Opens what folds the match shown, its turn, its run of steps or its
@@ -1718,7 +1722,7 @@ impl Talk {
                 }
                 p.marks.push(Mark::Clip(Some(frame.feed)));
             }
-            turns |= super::ran::turns(&row.body) || matches!(row.body, Body::Now { .. });
+            turns |= super::ran::turns(&row.body) || matches!(row.body, Body::Now { .. } | Body::Divider { running: true, .. });
             drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
             if let Some((sheet, false)) = &sheet {
                 self.plans.paint_cards(p, t, sheet, on, self.focused);

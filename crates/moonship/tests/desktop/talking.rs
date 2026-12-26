@@ -1176,8 +1176,18 @@ fn what_was_taken_out_of_what_waits_is_put_back_by_undo() {
     }
     see(&mut app, " undo | Not sent: “Then the changelog”");
     std::thread::sleep(std::time::Duration::from_millis(500));
+    // Words written since and deleted come back first.
+    app.ask("commit Or");
+    press(&mut app, 0x00, COMMAND, ["a"; 3]);
+    press(&mut app, 0x33, 0, ["\u{7f}"; 3]);
+    until(|| composer(&mut app).is_empty());
+    let undo = |app: &mut App| press(app, 0x06, COMMAND, ["z"; 3]);
+    undo(&mut app);
+    until(|| composer(&mut app) == "Or");
+    undo(&mut app);
+    until(|| composer(&mut app).is_empty());
     assert_eq!(order(&mut app), all[1..]);
-    press(&mut app, 0x06, COMMAND, ["z"; 3]);
+    undo(&mut app);
     until(|| order(&mut app) == all);
     assert!(!app.scene().contains(" undo | "), "{}", app.scene());
     app.click("talk-dock stop");
@@ -5251,9 +5261,12 @@ fn esc_folds_a_question_to_a_line_and_stops_nothing() {
     press(&mut app, 0x24, 0, ["\r"; 3]);
     see(&mut app, "\ntalk-waiting ");
     see(&mut app, "It waits its turn: it goes once the question above is answered.");
+    // Command-Return in the empty field sends it not past the question.
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(app.scene().contains("\ntalk-waiting "), "{}", app.scene());
     escape(&mut app);
     see(&mut app, "\ntalk-card option-3 ");
-    std::thread::sleep(std::time::Duration::from_millis(500));
     app.click("talk-card fold");
     see(&mut app, "\ntalk-folded i3 ");
     std::thread::sleep(std::time::Duration::from_millis(500));
