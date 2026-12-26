@@ -1258,7 +1258,7 @@ impl NewWorkspace {
     /// follows an "@", asked for of the computer the first time. A "/"
     /// opens nothing here.
     fn follow(&mut self) {
-        let Some((true, at, query)) = self.composer.to_name() else {
+        let Some((true, at, query)) = self.composer.being_named() else {
             self.composer.menu = None;
             return;
         };

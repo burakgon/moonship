@@ -664,7 +664,7 @@ impl Composer {
 
     /// The same, but not the word a person wants as it is: one whose menu
     /// Esc closed, however much more of it is written.
-    pub fn to_name(&mut self) -> Option<(bool, usize, String)> {
+    pub fn being_named(&mut self) -> Option<(bool, usize, String)> {
         self.shut = self.shut.take().and_then(|shut| shut.moved(&self.editor.field.value));
         self.token().filter(|(_, at, _)| self.shut.as_ref().is_none_or(|shut| !shut.is_at(*at)))
     }
@@ -681,7 +681,7 @@ impl Composer {
     /// far as they are read, those of `lately` first, Moonship's commands
     /// the chat has and the agent's own.
     pub fn follow(&mut self, files: Result<&[String], Names>, lately: &[String], facts: &super::slash::Facts<'_>) {
-        let Some((is_files, at, query)) = self.to_name() else {
+        let Some((is_files, at, query)) = self.being_named() else {
             self.menu = None;
             return;
         };

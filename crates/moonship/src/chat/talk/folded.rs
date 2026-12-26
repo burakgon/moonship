@@ -30,7 +30,7 @@ pub(super) fn marks(item: &J) -> u8 {
         "step" => !item.arr("pictures").is_empty() || !inside && (goes || wrong() || says("out").contains("/pull/")),
         _ => !inside,
     };
-    u8::from(inside) * INSIDE | u8::from(stays) * STAYS | u8::from(goes) * GOES
+    (u8::from(inside) * INSIDE) | (u8::from(stays) * STAYS) | (u8::from(goes) * GOES)
 }
 
 /// How a turn is told.
