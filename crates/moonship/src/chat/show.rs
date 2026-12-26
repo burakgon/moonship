@@ -450,9 +450,15 @@ pub fn sentence(markdown: &str) -> String {
             break;
         }
     }
-    // Links as their words; no marks of emphasis or code.
-    let mut text = String::new();
-    let mut rest = plain.as_str();
+    let text = unmarked(&plain);
+    let end = text.char_indices().find(|&(at, c)| matches!(c, '.' | '!' | '?') && text[at + 1..].starts_with(' ')).map_or(text.len(), |(at, _)| at + 1);
+    let first = text[..end].trim();
+    if first.chars().count() > 120 { format!("{}…", first.chars().take(119).collect::<String>()) } else { first.to_owned() }
+}
+
+/// Words without the marks of Markdown within a line, a link by its name.
+fn unmarked(words: &str) -> String {
+    let (mut text, mut rest) = (String::new(), words);
     while let Some(open) = rest.find('[') {
         let Some(close) = rest[open..].find("](").map(|c| open + c) else { break };
         let Some(end) = rest[close..].find(')').map(|e| close + e) else { break };
@@ -461,10 +467,7 @@ pub fn sentence(markdown: &str) -> String {
         rest = &rest[end + 1..];
     }
     text += rest;
-    let text = text.replace("**", "").replace("__", "").replace('`', "");
-    let end = text.char_indices().find(|&(at, c)| matches!(c, '.' | '!' | '?') && text[at + 1..].starts_with(' ')).map_or(text.len(), |(at, _)| at + 1);
-    let first = text[..end].trim();
-    if first.chars().count() > 120 { format!("{}…", first.chars().take(119).collect::<String>()) } else { first.to_owned() }
+    text.replace("**", "").replace("__", "").replace('`', "")
 }
 
 /// What a card asks, in one short line for the list, ⌘J, alerts and
@@ -477,7 +480,7 @@ pub fn asked(ask: &J) -> String {
     };
     let title = ask.str("title").unwrap_or("Needs your answer");
     if ask.str("of") == Some("choose") {
-        return first(title);
+        return first(&unmarked(title));
     }
     let code = ask.str("short").or_else(|| ask.str("code")).map(first).filter(|c| !c.is_empty());
     let what = ask.str("what").map(first).filter(|w| !w.is_empty());
@@ -505,6 +508,8 @@ mod tests {
         assert_eq!(sentence("## Done\n\nSee [the docs](https://x.y/z) for more"), "Done See the docs for more");
         assert_eq!(sentence("Version 3.5 is out! More later."), "Version 3.5 is out!");
         assert_eq!(sentence(&"word ".repeat(60)).chars().count(), 120);
+        let ask = J::obj().with("of", "choose").with("title", "Should `draw()` skip a **hidden** pane?\n\nIt may.");
+        assert_eq!(asked(&ask), "Should draw() skip a hidden pane?");
     }
 
     /// The real lab of 0.29 (C10): `read` says why a message was not sent,

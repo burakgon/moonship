@@ -187,7 +187,7 @@ fn words(item: &Item) -> String {
 }
 
 /// The words of Markdown blocks, a line for each.
-fn shown(blocks: &[Block], out: &mut String) {
+pub(super) fn shown(blocks: &[Block], out: &mut String) {
     let spans = |spans: &[markdown::Span], out: &mut String| {
         for span in spans {
             out.push_str(&span.text);

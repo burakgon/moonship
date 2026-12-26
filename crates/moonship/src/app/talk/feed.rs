@@ -1836,7 +1836,13 @@ fn given(item: &Item, answer: &crate::chat::js::J, by: &str, room: f64) -> (Laid
         }
         tops.push(laid.height);
         let span = |text: String, style: u8| Span { text, style, ..Span::default() };
-        let mut spans = vec![span(format!("{}  ", text::as_is(question.str("title").unwrap_or_default().trim())), ASIDE), span(text::as_is(&answered(question, answer)), 0)];
+        // The marks in what was asked are read; where a link in it led is of
+        // no use any more.
+        let mut spans: Vec<Span> = super::question::in_a_run(question.str("title").unwrap_or_default()).into_iter().map(|s| Span { style: s.style | ASIDE, link: None, ..s }).collect();
+        // After more than a line of it the answer has one of its own.
+        let lines = spans.iter().any(|s| s.text.contains('\n'));
+        spans.push(span(if lines { "\n" } else { "  " }.into(), ASIDE));
+        spans.extend(answered(question, answer));
         if n + 1 == questions.len() && !by.is_empty() {
             spans.push(span(format!(" · {by}"), ASIDE));
         }
@@ -1864,13 +1870,23 @@ fn decided(item: &Item) -> bool {
     item.kind == "ask" && item.str("of") == "choose" && item.str("state") == "answered" && item.j.get("answer").is_some_and(|a| a.get("answers").is_some())
 }
 
-/// What was answered to one question of a card, in words.
-fn answered(question: &crate::chat::js::J, answer: &crate::chat::js::J) -> String {
+/// What was answered to one question of a card, in words: the marks in a
+/// choice's name are read, and a person's own words stand as they are.
+fn answered(question: &crate::chat::js::J, answer: &crate::chat::js::J) -> Vec<Span> {
+    let plain = |text: &str| Span { text: text::as_is(text), ..Span::default() };
     // Answered in the Terminal: what, is told once all it asks is answered.
-    let Some(answers) = answer.get("answers") else { return "Answered".into() };
-    let name = |chosen: &str| question.arr("choices").iter().find(|c| c.str("id") == Some(chosen)).and_then(|c| c.str("name")).unwrap_or(chosen).to_owned();
-    let said: Vec<String> = answers.arr(question.str("id").unwrap_or_default()).iter().filter_map(crate::chat::js::J::as_str).map(name).collect();
-    if said.is_empty() { "Skipped".into() } else { said.join(", ") }
+    let Some(answers) = answer.get("answers") else { return vec![plain("Answered")] };
+    let mut said: Vec<Span> = vec![];
+    for chosen in answers.arr(question.str("id").unwrap_or_default()).iter().filter_map(crate::chat::js::J::as_str) {
+        if !said.is_empty() {
+            said.push(plain(", "));
+        }
+        match question.arr("choices").iter().find(|c| c.str("id") == Some(chosen)).and_then(|c| c.str("name")) {
+            Some(name) => said.extend(super::markdown::words(&text::as_is(name)).into_iter().map(|s| Span { link: None, ..s })),
+            None => said.push(plain(chosen)),
+        }
+    }
+    if said.is_empty() { vec![plain("Skipped")] } else { said }
 }
 
 /// The first `most` lines of a unified diff, numbered, and how many more.
@@ -2603,6 +2619,16 @@ mod tests {
         }
         let messages = shown(Steps::Messages);
         assert!(messages.contains(&"u".to_owned()) && messages.contains(&"a".to_owned()) && !messages.contains(&"x".to_owned()), "{messages:?}");
+    }
+
+    /// The marks in what was asked and in the names of its choices are read;
+    /// a person's own words stand as they were written.
+    #[test]
+    fn a_question_that_was_answered_has_its_marks_read() {
+        let ask = r#"{"id":"a","kind":"ask","of":"choose","state":"answered","questions":[{"id":"q1","title":"Which `parts` count?","choices":[{"id":"h","name":"The **head**"}]}],"answer":{"answers":{"q1":["h","and `mine`"]}}}"#;
+        let item = Item::of(crate::chat::js::J::parse(ask).unwrap(), 1).unwrap();
+        let (laid, _) = given(&item, item.j.get("answer").unwrap(), "you, here", 700.);
+        assert_eq!(laid.lines.iter().map(line_text).collect::<String>(), "Which parts count?  The head, and `mine` · you, here");
     }
 
     #[test]

@@ -427,6 +427,7 @@ impl Talk {
             Some(super::asking::Pick::Fold) if self.folded() => return Some("Open the question (Esc)".to_owned()),
             Some(super::asking::Pick::Fold) => return Some("Fold the question to a line (Esc)".to_owned()),
             Some(super::asking::Pick::Back) => return Some("The question before (←)".to_owned()),
+            Some(super::asking::Pick::Link(to)) => return Some(to),
             _ => {}
         }
         self.card_folders.iter().find(|(r, whole, shown)| whole != shown && r.contains(x, y)).map(|(_, whole, _)| whole.clone())

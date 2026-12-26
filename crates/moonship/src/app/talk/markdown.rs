@@ -643,6 +643,16 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, n
     i
 }
 
+/// The words of `text` as one paragraph: its marks within a line are read,
+/// and nothing at a line's start makes a list or a heading of it.
+pub fn words(text: &str) -> Vec<Span> {
+    let mut mapped = Mapped::default();
+    for (at, c) in text.char_indices() {
+        mapped.push(c, at);
+    }
+    inline(&mapped.end(text.len()), false, 0)
+}
+
 fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];

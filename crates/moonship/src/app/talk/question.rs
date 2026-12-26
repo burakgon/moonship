@@ -7,7 +7,10 @@
 //! above it and of the field, and the agent hears nothing of that.
 
 use super::asking::{Asking, Pick, button, button_width, choices_of, fade_edges, meet};
+use super::feed::line_text;
+use super::markdown::{self, Span};
 use super::model::Item;
+use super::text::Ink;
 use super::{sending, text};
 use super::view::{TERMINAL, Talk};
 use crate::app::{
@@ -102,16 +105,118 @@ impl Asking {
 /// What a question's card says of the words of the field it sent to wait.
 const WAITS_HERE: &str = "Your message waits its turn: it goes once this question is answered.";
 
-/// A question laid out for a column `width` points wide: its title, and
-/// each choice's name and what it says of itself, in lines; what it says
-/// stands beside the name while both go on one line.
+/// A question laid out for a column `width` points wide, its Markdown read:
+/// what it asks, in parts one under the other, each with where it begins;
+/// and its choices.
 pub struct Laid {
-    title: Vec<String>,
-    choices: Vec<(Vec<String>, Vec<String>, bool)>,
+    title: Vec<(f64, text::Laid)>,
+    choices: Vec<Choice>,
 }
 
-/// The room between a choice's name and what it says beside it, in points.
+/// A choice laid out: its name, and what it says of itself, which stands
+/// beside the name while both go on one line. Where the agent recommends it,
+/// in brackets at the name's end, that is a quiet mark after it: the answer
+/// keeps the whole name.
+struct Choice {
+    name: text::Laid,
+    about: text::Laid,
+    /// Where what it says begins, if beside the name.
+    beside: Option<f64>,
+    /// Where its mark stands.
+    mark: Option<(f64, f64)>,
+    /// How high its name is, with the mark.
+    named: f64,
+}
+
+/// The room between a choice's name and what it says beside it, in points;
+/// between two parts of what is asked; and before the mark of one that is
+/// recommended, what that says, how high it is and the room its words have
+/// each side.
 const ABOUT_APART: f64 = 11.;
+const PARTS_APART: f64 = 8.;
+const MARK_APART: f64 = 8.;
+const RECOMMENDED: &str = "Recommended";
+const MARK: f64 = 17.;
+const MARK_ROOM: f64 = 7.;
+
+/// A choice's name as it is shown, and whether the agent recommends it.
+fn recommended(name: &str) -> (&str, bool) {
+    let bare = name.trim_end().strip_suffix(')').and_then(|rest| {
+        let at = rest.rfind('(')?;
+        rest[at + 1..].trim().eq_ignore_ascii_case(RECOMMENDED).then(|| rest[..at].trim_end())
+    });
+    bare.filter(|bare| !bare.is_empty()).map_or((name, false), |bare| (bare, true))
+}
+
+/// The words of a choice laid out, their marks read. Its row is one button:
+/// where a link in it leads is written behind it.
+fn words_laid(words: &str, look: text::Look, room: f64) -> text::Laid {
+    let mut laid = text::Laid::default();
+    if !words.trim().is_empty() {
+        let mut spans = markdown::words(&super::asking::prose(words));
+        for span in &mut spans {
+            if let Some(to) = span.link.take().filter(|to| !to.is_empty() && !to.ends_with(&span.text)) {
+                span.text = format!("{} ({to})", span.text);
+            }
+        }
+        laid.height = text::paragraph(&spans, look, room, 0., 0., &mut laid.lines);
+        laid.widest = laid.lines.iter().map(ends).fold(0., f64::max);
+    }
+    laid
+}
+
+/// A question's words in one run, as they stand in the conversation once it
+/// was answered: a list or code in it line by line.
+pub(super) fn in_a_run(asked: &str) -> Vec<Span> {
+    let blocks = markdown::parse(&super::asking::prose(asked.trim()), false);
+    match &blocks[..] {
+        [markdown::Block::Paragraph(spans)] => spans.clone(),
+        blocks => {
+            let mut text = String::new();
+            super::find::shown(blocks, &mut text);
+            vec![Span { text: text.trim_end().to_owned(), ..Span::default() }]
+        }
+    }
+}
+
+/// Where a line's words end.
+fn ends(line: &text::Line) -> f64 {
+    line.runs.last().map_or(0., |run| run.x + run.width)
+}
+
+/// What is asked, laid out: how it begins as a title, and what comes after a
+/// first paragraph as any message. As it was written where a table in it is
+/// wider than the card: nothing moves sideways there.
+fn title_of(asked: &str, room: f64) -> Vec<(f64, text::Laid)> {
+    let blocks = markdown::parse(&super::asking::prose(asked), false);
+    let parts = parts_of(&blocks, room);
+    if parts.iter().all(|(_, part)| part.pans.is_empty()) {
+        return parts;
+    }
+    parts_of(&[markdown::Block::Paragraph(vec![Span { text: super::asking::prose(asked), ..Span::default() }])], room)
+}
+
+/// Its parts, one under the other. A table has no button of its own here.
+fn parts_of(blocks: &[markdown::Block], room: f64) -> Vec<(f64, text::Laid)> {
+    let (first, rest) = match blocks {
+        [markdown::Block::Paragraph(first), rest @ ..] => (&first[..], rest),
+        all => (&[][..], all),
+    };
+    let mut parts = vec![];
+    let mut y = 0.;
+    if !first.is_empty() {
+        let mut laid = text::Laid::default();
+        laid.height = text::paragraph(first, text::Look { style: Style::Strong, line: 20., ink: Ink::Label }, room, 0., 0., &mut laid.lines);
+        y = laid.height + PARTS_APART;
+        parts.push((0., laid));
+    }
+    if !rest.is_empty() {
+        let mut laid = text::blocks(rest, room, Ink::Label);
+        laid.decos.retain(|deco| !matches!(deco, text::Deco::Table { .. }));
+        parts.push((y, laid));
+    }
+    parts
+}
 
 /// How high a question folded to a line is, in points; and how wide the arrow
 /// is that folds and opens it, with the room before it.
@@ -128,36 +233,57 @@ fn beside_title(aside: Option<&str>) -> f64 {
 impl Laid {
     /// `aside` says which of several it is.
     pub fn of(q: &J, aside: Option<&str>, width: f64) -> Laid {
-        let inner = width - 32.;
-        let title = text::wrap_words(&super::asking::prose(q.str("title").unwrap_or_default()), Style::Strong, inner - 26. - beside_title(aside));
-        let words = width - BESIDE;
+        let title = title_of(q.str("title").unwrap_or_default(), width - 32. - 26. - beside_title(aside));
+        let room = width - BESIDE;
         let choices = q
             .arr("choices")
             .iter()
             .map(|c| {
-                let about = super::asking::prose(c.str("about").unwrap_or_default());
-                let name = text::wrap_words(&super::asking::prose(c.str("name").unwrap_or_default()), Style::Cell, words);
-                let beside = !about.is_empty() && !about.contains('\n') && name.len() == 1 && text::wide(Style::Cell, &name[0]) + ABOUT_APART + text::wide(Style::Cell, &about) <= words;
-                if beside {
-                    (name, vec![about], true)
-                } else {
-                    (name, if about.is_empty() { vec![] } else { text::wrap_words(&about, Style::Entry, words) }, false)
-                }
+                let (named, about) = (c.str("name").unwrap_or_default(), c.str("about").unwrap_or_default());
+                let (named, marked) = recommended(named);
+                let name = words_laid(named, text::Look { style: Style::Cell, line: LINE, ink: Ink::Label }, room);
+                let mut high = name.height.max(LINE);
+                let wide = mark_width();
+                let mark = marked.then(|| {
+                    let after = name.lines.last().map_or(0., ends) + MARK_APART;
+                    if after + wide <= room {
+                        (after, high - LINE)
+                    } else {
+                        high += LINE;
+                        (0., high - LINE)
+                    }
+                });
+                // On one line with the name, in letters as large.
+                let after = mark.map_or(name.widest, |(x, _)| x + wide) + ABOUT_APART;
+                let one = words_laid(about, text::Look { style: Style::Cell, line: LINE, ink: Ink::Secondary }, f64::MAX);
+                let beside = (high == LINE && one.lines.len() == 1 && after + one.widest <= room).then_some(after);
+                let about = if beside.is_some() { one } else { words_laid(about, text::Look { style: Style::Entry, line: 17., ink: Ink::Secondary }, room) };
+                Choice { name, about, beside, mark, named: high }
             })
             .collect();
         Laid { title, choices }
     }
 
+    /// How high what is asked is.
+    fn high(&self) -> f64 {
+        self.title.last().map_or(0., |(y, part)| y + part.height).max(20.)
+    }
+
     /// How high choice `n`'s row is.
     fn row(&self, n: usize) -> f64 {
-        self.choices.get(n).map_or(0., |(name, about, beside)| 18. + LINE * name.len().max(1) as f64 + if *beside { 0. } else { 17. * about.len() as f64 })
+        self.choices.get(n).map_or(0., |choice| 18. + choice.named + if choice.beside.is_some() { 0. } else { choice.about.height })
     }
 
     /// The whole card, with `said` lines that say why an answer did not go.
     pub fn height(&self, said: usize) -> f64 {
         let rows: f64 = (0..self.choices.len()).map(|n| self.row(n)).sum();
-        15. + 20. * self.title.len().max(1) as f64 + 9. + rows + 12. + said_height(said) + 32. + 14.
+        15. + self.high() + 9. + rows + 12. + said_height(said) + 32. + 14.
     }
+}
+
+/// How wide the mark of a choice that is recommended is.
+fn mark_width() -> f64 {
+    text::wide(Style::Note, RECOMMENDED) + 2. * MARK_ROOM
 }
 
 /// Which of several questions a card shows: of its own, or of those asked
@@ -663,11 +789,11 @@ impl Talk {
         let (c, lit) = (t.chrome, self.card_hover == Some(Pick::Fold));
         let line = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: px(20.) };
         let aside = one_of(ask, asking.question);
-        let title = super::asking::prose(ask.j.arr("questions").get(asking.question).and_then(|q| q.str("title")).unwrap_or_default());
-        let begins = title.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+        let asked = title_of(ask.j.arr("questions").get(asking.question).and_then(|q| q.str("title")).unwrap_or_default(), f64::MAX);
+        let begins = asked.iter().flat_map(|(_, part)| &part.lines).map(line_text).find(|line| !line.trim().is_empty()).unwrap_or_default();
         let [edge, begins_at, beside, room] = [16., 26., beside_title(aside.as_deref()), ARROW_ROOM].map(px);
         p.fill(card, 18., tint(c.label, if lit { 0x08 } else { 0 }));
-        p.text(Rect { x: line.x + begins_at, width: line.width - begins_at - beside, ..line }, begins, Style::Strong, Align::Start, c.label);
+        p.text(Rect { x: line.x + begins_at, width: line.width - begins_at - beside, ..line }, &begins, Style::Strong, Align::Start, c.label);
         if let Some(aside) = &aside {
             p.text(Rect { x: line.x + line.width - beside + px(10.), width: beside - room, ..line }, aside, Style::Message, Align::Start, c.tertiary);
         }
@@ -713,7 +839,7 @@ impl Talk {
         // than half of that room to the choices moves with them: a Helper
         // asks at length, with none to choose from.
         let cut = self.card_cap.get().filter(|cap| *cap < natural).map(|cap| natural - cap);
-        let high = 20. * laid.title.len().max(1) as f64;
+        let high = laid.high();
         let moves = cut.is_some() && 2. * high > f64::from(said_y - px(8.) - inner.y) / scale;
         let from = if moves { card.y + px(6.) } else { inner.y + px(high + 2.) };
         let inside = Rect { x: card.x, y: from, width: card.width, height: (said_y - px(6.) - from).max(0) };
@@ -727,8 +853,25 @@ impl Talk {
             p.marks.push(Mark::Clip(Some(inside)));
         }
         let title_y = inner.y - if moves { px(scroll) } else { 0 };
-        for (k, words) in laid.title.iter().enumerate() {
-            p.text(Rect { x: inner.x + px(26.), y: title_y + px(20. * k as f64), width: inner.width - px(26. + beside_title(aside.as_deref())), height: px(20.) }, words, Style::Strong, Align::Start, c.label);
+        for (y, part) in &laid.title {
+            let (left, top, sight) = (inner.x + px(26.), title_y + px(*y), if moves { inside } else { card });
+            let over = hover.as_ref().and_then(|pick| if let Pick::Copy(code) = pick { Some(code.as_str()) } else { None });
+            text::paint(part, p, t, left, top, sight, (over, self.copied.as_ref().map(|(what, _)| what.as_str())), &[]);
+            let mut press = |pick: Pick, x: f64, y: f64, width: f64, height: f64| {
+                let r = Rect { x: left + px(x), y: top + px(y), width: px(width), height: px(height) };
+                if r.y >= sight.y && r.y + r.height <= sight.y + sight.height {
+                    hits.push((pick, r));
+                }
+            };
+            for deco in &part.decos {
+                if let text::Deco::Copy { x, y, width, height, text } = deco {
+                    press(Pick::Copy(text.clone()), *x, *y, *width, *height);
+                }
+            }
+            for (line, run) in part.lines.iter().flat_map(|line| line.runs.iter().map(move |run| (line, run))) {
+                let Some(to) = run.link.as_ref().filter(|to| !to.is_empty()) else { continue };
+                press(Pick::Link(to.clone()), run.x, line.y, run.width, line.height);
+            }
         }
         if cut.is_some() && !moves {
             p.marks.push(Mark::Clip(Some(inside)));
@@ -756,19 +899,15 @@ impl Talk {
             }
             let words = Rect { x: badge.x + px(31.), y: r.y + px(9.), width: r.width - px(51.), height: px(LINE) };
             let seen = if cut.is_some() { meet(r, inside) } else { r };
-            let Some((name, about, beside)) = laid.choices.get(n) else { continue };
-            for (k, l) in name.iter().enumerate() {
-                p.text(Rect { y: words.y + px(LINE * k as f64), ..words }, l, Style::Cell, Align::Start, c.label);
+            let Some(choice) = laid.choices.get(n) else { continue };
+            text::paint(&choice.name, p, t, words.x, words.y, card, (None, None), &[]);
+            if let Some((x, y)) = choice.mark {
+                let mark = Rect { x: words.x + px(x), y: words.y + px(y + (LINE - MARK) / 2.), width: px(mark_width()), height: px(MARK) };
+                p.fill(mark, MARK / 2., tint(c.label, 0x10));
+                p.text(mark, RECOMMENDED, Style::Note, Align::Center, c.secondary);
             }
-            if *beside {
-                let after = px(text::wide(Style::Cell, &name[0]) + ABOUT_APART);
-                p.text(Rect { x: words.x + after, width: (words.width - after).max(0), ..words }, &about[0], Style::Cell, Align::Start, c.secondary);
-            } else {
-                let below = words.y + px(LINE * name.len().max(1) as f64);
-                for (k, l) in about.iter().enumerate() {
-                    p.text(Rect { y: below + px(17. * k as f64), height: px(17.), ..words }, l, Style::Entry, Align::Start, c.secondary);
-                }
-            }
+            let (x, y) = choice.beside.map_or((0., choice.named), |after| (after, 0.));
+            text::paint(&choice.about, p, t, words.x + px(x), words.y + px(y), card, (None, None), &[]);
             if seen.height > 0 {
                 hits.push((pick, seen));
             }
@@ -819,5 +958,30 @@ impl Talk {
         if let Some(a) = &mut self.asking {
             a.reveal = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The marks in a question are read, and none of its words are lost: a
+    /// name that begins as a line of a list stays one line, where a link in a
+    /// choice leads is written out, and a table wider than the card stands as
+    /// it was written. What is recommended has a mark in place of the word.
+    #[test]
+    fn the_marks_in_a_question_are_read() {
+        let words = |laid: &text::Laid| laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n");
+        let q = J::parse(r#"{"title":"Keep `draw.rs` **whole**?\n\n- as it is\n- in two","choices":[{"id":"a","name":"1. Split `it` (recommended)","about":"See [the notes](https://example.com/n)."},{"id":"b","name":"(Recommended)"}]}"#).unwrap();
+        let laid = Laid::of(&q, None, 700.);
+        assert_eq!(words(&laid.title[0].1), "Keep draw.rs whole?");
+        assert!(laid.title[0].1.lines[0].runs.iter().any(|run| run.code && run.text == "draw.rs"));
+        assert!(laid.title.len() == 2 && words(&laid.title[1].1).contains("in two") && laid.high() > 40.);
+        let [split, bare] = &laid.choices[..] else { panic!("two choices") };
+        assert_eq!((words(&split.name), words(&split.about)), ("1. Split it".into(), "See the notes (https://example.com/n).".into()));
+        assert!(split.mark.is_some() && split.beside.is_some());
+        assert_eq!((words(&bare.name).as_str(), bare.mark), ("(Recommended)", None));
+        let wide = format!("Which?\n\n|{0}\n|{1}\n|{0}", " a_long_name_without_a_blank |".repeat(9), "---|".repeat(9));
+        assert!(title_of(&wide, 300.).iter().all(|(_, part)| part.pans.is_empty() && words(part).contains("|---|")));
     }
 }

@@ -343,7 +343,8 @@ pub static PLACES: [Place; 36] = [
             row(&[k(RETURN, COMMAND)], "Answer").when("in your own words").ctrl().command_return_sends(),
             row(&[k(RETURN, SHIFT)], "Begin a new line").when("in your own words").return_sends(),
             row(&[RET, k(RETURN, SHIFT)], "Begin a new line").when("in your own words").command_return_sends(),
-            row(&[ESC], "Leave your own words, or skip the question").when("on a question"),
+            row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the question before, or on again").when("on one of several"),
+            row(&[ESC], "Leave your own words, or fold the question and open it again").when("on a question"),
         ],
     },
     Place {

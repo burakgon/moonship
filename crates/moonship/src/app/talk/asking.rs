@@ -68,6 +68,9 @@ pub enum Pick {
     Back,
     /// The question to a line, or that to the question.
     Fold,
+    /// A link in what is asked, and code in it, to be copied.
+    Link(String),
+    Copy(String),
     /// The agent's own program, to sign in in.
     SignIn,
 }
@@ -579,7 +582,7 @@ impl Talk {
     /// Whether a press on `pick` now is for the card as it is: not for the
     /// one before it, nor for one whose answer is on its way.
     pub(super) fn takes_press(&self, pick: &Pick) -> bool {
-        let elsewhere = matches!(pick, Pick::SignIn) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
+        let elsewhere = matches!(pick, Pick::SignIn | Pick::Link(_) | Pick::Copy(_)) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
         // Back twice goes back by two.
         elsewhere || !self.on_its_way() && !self.under_the_press() && (*pick == Pick::Back || !self.just_came())
     }
@@ -608,6 +611,11 @@ impl Talk {
             Pick::Answer => self.answer_question(),
             Pick::Back => self.turn_question(false),
             Pick::Fold => self.fold_question(!self.folded()),
+            Pick::Link(to) => match super::view::linked(to) {
+                Some((path, line)) => self.press_file(&path, line),
+                None => self.wants.push(super::view::Want::Open(self.terminal, to.clone())),
+            },
+            Pick::Copy(code) => self.copy(code.clone(), code.clone()),
             Pick::SignIn => {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
             }
@@ -964,6 +972,8 @@ impl Talk {
                 Pick::Answer => "answer".into(),
                 Pick::Back => "back".into(),
                 Pick::Fold => "fold".into(),
+                Pick::Link(to) => format!("link {to}"),
+                Pick::Copy(_) => "copy".into(),
                 Pick::SignIn => "sign-in".into(),
             };
             let _ = writeln!(out, "talk-card {name} {} {} {} {}", r.x, r.y, r.width, r.height);

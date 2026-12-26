@@ -1257,7 +1257,7 @@ impl Talk {
     }
 
     /// Puts words into the clipboard; the button of `what` says so.
-    fn copy(&mut self, what: String, text: String) {
+    pub(super) fn copy(&mut self, what: String, text: String) {
         self.wants.push(Want::Clipboard(text));
         self.has_copied(what);
     }
