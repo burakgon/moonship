@@ -339,7 +339,7 @@ pub struct Way {
     pub what: What,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
     /// The Bridge's protocol, from its first byte, as if the phone had
     /// reached that computer itself.
@@ -348,6 +348,9 @@ pub enum What {
     Files,
     /// The web server on this port of that computer.
     Web(u16),
+    /// Whatever that computer reaches under this name or address, at this
+    /// port: what a page loads that the phone shows by way of it (ADR 0075).
+    Reach(String, u16),
     /// Which web servers run there: one message, the `Server`s.
     Servers,
 }
@@ -360,11 +363,18 @@ impl Way {
             "terminal" => What::Terminal,
             "files" => What::Files,
             "web" => What::Web(port(told.num("port")?)?),
+            "reach" => What::Reach(told.str("host").filter(|host| is_host(host))?.to_owned(), port(told.num("port")?)?),
             "servers" => What::Servers,
             _ => return None,
         };
         Some(Self { computer: told.str("computer").filter(|name| !name.is_empty())?.to_owned(), what })
     }
+}
+
+/// Whether it is a name or an address that a connection goes to. A page says
+/// it, and it becomes a word of a command: nothing else is one.
+pub fn is_host(host: &str) -> bool {
+    !host.starts_with('-') && (1..=253).contains(&host.len()) && host.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
 }
 
 fn port(told: f64) -> Option<u16> {
@@ -555,6 +565,10 @@ mod tests {
         assert_eq!(Way::read(sample!("through-terminal.json")), way(What::Terminal));
         assert_eq!(Way::read(sample!("through-files.json")), way(What::Files));
         assert_eq!(Way::read(sample!("through-web.json")), way(What::Web(5173)));
+        assert_eq!(Way::read(sample!("through-reach.json")), way(What::Reach("wiki.acme.example".into(), 8443)));
+        for host in ["", "-oProxyCommand=x", "a b", "a;b", "a/b", "$(id)", "wiki.acme.example\n"] {
+            assert_eq!(Way::read(&J::obj().with("computer", "studio").with("what", "reach").with("host", host).with("port", 80u64).text()), None, "{host:?}");
+        }
         assert_eq!(Way::read(sample!("through-servers.json")), way(What::Servers));
         for text in [
             r#"{"computer":"studio","what":"screen"}"#,

@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "moonship bridge through NAME [files | web PORT | servers] --phone ID is how a phone reaches another computer through this one.";
+const USAGE: &str = "moonship bridge through NAME [files | web PORT | reach HOST PORT | servers] --phone ID is how a phone reaches another computer through this one.";
 
 /// How often it is looked whether the phone may still have its way: one that
 /// was removed, or that lost the computer, is out within a second.
@@ -134,13 +134,18 @@ fn words(way: &[&str]) -> Result<Way, String> {
         [_] | [_, "terminal"] => Some(What::Terminal),
         [_, "files"] => Some(What::Files),
         [_, "servers"] => Some(What::Servers),
-        [_, "web", port] => port.parse::<u16>().ok().filter(|port| *port > 0).map(What::Web),
+        [_, "web", port] => numbered(port).map(What::Web),
+        [_, "reach", host, port] if message::is_host(host) => numbered(port).map(|port| What::Reach((*host).to_owned(), port)),
         _ => None,
     };
     match (way, what) {
         ([name, ..], Some(what)) if super::profile::named(name) => Ok(Way { computer: (*name).to_owned(), what }),
         _ => Err(USAGE.into()),
     }
+}
+
+fn numbered(port: &str) -> Option<u16> {
+    port.parse().ok().filter(|port| *port > 0)
 }
 
 impl Phone {
@@ -167,7 +172,7 @@ impl Phone {
         if let Some(trouble) = waits_for_a_person(&paths) {
             return Err(trouble.says(name, &here));
         }
-        let made = make(&host, &paths, way.what, &here)?;
+        let made = make(&host, &paths, &way.what, &here)?;
         // It may have lost it meanwhile.
         allowed(&id, name, &here)?;
         // The link may wait for its next try, though that computer answers.
@@ -183,7 +188,7 @@ impl Phone {
         self.form = Form::Plain;
         let Some((carrier, reader, writer)) = made.goes_on else { return Ok(()) };
         let _noted = Noted::new(&id, name);
-        self.carries(carrier, reader, writer, if matches!(way.what, What::Web(_)) { ANSWERS } else { LEAVES }, || allowed(&id, name, &here).map(drop))
+        self.carries(carrier, reader, writer, if matches!(way.what, What::Web(_) | What::Reach(..)) { ANSWERS } else { LEAVES }, || allowed(&id, name, &here).map(drop))
     }
 
     /// Carries both directions, each as it comes. `leaves` is how long the
@@ -415,7 +420,7 @@ impl From<io::Error> for Cut {
 }
 
 /// Makes a way, in the time that a link would have; or says why not.
-fn make(host: &Host, paths: &Paths, what: What, here: &str) -> Result<Made, String> {
+fn make(host: &Host, paths: &Paths, what: &What, here: &str) -> Result<Made, String> {
     let until = Instant::now() + worker::DIAL;
     let mut rests = Duration::from_millis(250);
     loop {
@@ -438,7 +443,7 @@ fn make(host: &Host, paths: &Paths, what: What, here: &str) -> Result<Made, Stri
     }
 }
 
-fn dial(host: &Host, paths: &Paths, what: What, until: Instant) -> Result<Made, Cut> {
+fn dial(host: &Host, paths: &Paths, what: &What, until: Instant) -> Result<Made, Cut> {
     // Says when it is let in: before a word of the program there.
     const TELLS: &str = "-oLogLevel=VERBOSE";
     match what {
@@ -471,6 +476,18 @@ fn dial(host: &Host, paths: &Paths, what: What, until: Instant) -> Result<Made, 
         }
         What::Files => stands(Carrier::begin(host, paths, &[TELLS, "-s"], Some("sftp"))?, until),
         What::Web(port) => stands(Carrier::begin(host, paths, &[TELLS, "-W", &format!("localhost:{port}")], None)?, until),
+        What::Reach(there, port) => stands(Carrier::begin(host, paths, &[TELLS, "-W", &at(there, *port)], None)?, until),
+    }
+}
+
+/// A name or an address and its port, as ssh is told them. Every
+/// `….localhost` is the computer itself, which not every system knows.
+fn at(host: &str, port: u16) -> String {
+    let plain = host.trim_end_matches('.').to_ascii_lowercase();
+    match host {
+        _ if plain == "localhost" || plain.ends_with(".localhost") => format!("localhost:{port}"),
+        _ if host.contains(':') => format!("[{host}]:{port}"),
+        _ => format!("{host}:{port}"),
     }
 }
 
@@ -613,15 +630,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_a_phone_asks_for_is_one_of_four_things_of_one_computer() {
+    fn what_a_phone_asks_for_is_one_of_five_things_of_one_computer() {
         let way = |what| Ok(Way { computer: "studio".into(), what });
         assert_eq!(words(&["studio"]), way(What::Terminal));
         assert_eq!(words(&["studio", "terminal"]), way(What::Terminal));
         assert_eq!(words(&["studio", "files"]), way(What::Files));
         assert_eq!(words(&["studio", "servers"]), way(What::Servers));
         assert_eq!(words(&["studio", "web", "5173"]), way(What::Web(5173)));
-        for other in [&[][..], &["studio", "web"], &["studio", "web", "0"], &["studio", "web", "65536"], &["studio", "web", "80", "80"], &["studio", "screen"], &["-oProxyCommand=x"], &["../studio"], &["@0a1b2c3d", "files"], &["files", "studio"]] {
+        assert_eq!(words(&["studio", "reach", "wiki.acme.example", "443"]), way(What::Reach("wiki.acme.example".into(), 443)));
+        for other in [&[][..], &["studio", "web"], &["studio", "web", "0"], &["studio", "web", "65536"], &["studio", "web", "80", "80"], &["studio", "reach", "wiki"], &["studio", "reach", "wiki", "0"], &["studio", "reach", "-oProxyCommand=x", "80"], &["studio", "reach", "a b", "80"], &["studio", "screen"], &["-oProxyCommand=x"], &["../studio"], &["@0a1b2c3d", "files"], &["files", "studio"]] {
             assert!(words(other).is_err(), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_place_there_is_told_as_ssh_reads_it() {
+        for (host, port, told) in [("wiki", 80, "wiki:80"), ("10.0.0.7", 443, "10.0.0.7:443"), ("fd00::5", 5173, "[fd00::5]:5173"), ("app.LocalHost.", 3000, "localhost:3000")] {
+            assert_eq!(at(host, port), told);
         }
     }
 

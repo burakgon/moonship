@@ -21,7 +21,7 @@ bits hold.
 | `answer-failed.json` | One thing the phone wanted could not be done. |
 | `answer-removed.json` | To a phone that was removed on that computer, or has itself forgotten there: no `you`, no `computers`. Only `{"join":true}`, which a person's press sends, makes it known there again. |
 | `answer-later.json` | From a later computer: a `kind` nobody knows is drawn as a desktop, a `state` nobody knows counts as `away`, the rest is skipped. |
-| `through-terminal.json`, `through-files.json`, `through-web.json`, `through-servers.json` | What opens channel 13. Over SSH the same is said as `moonship bridge through NAME [files \| web PORT \| servers] --phone ID`. |
+| `through-terminal.json`, `through-files.json`, `through-web.json`, `through-reach.json`, `through-servers.json` | What opens channel 13. Over SSH the same is said as `moonship bridge through NAME [files \| web PORT \| reach HOST PORT \| servers] --phone ID`. |
 | `through-refused.json` | What follows the `0` on channel 13. Over SSH the sentence is on stderr, and the exit status is 1. |
 | `servers.json` | What `servers` answers after the `1`, as channel 9 does. |
 | `who.json` | How a phone says what it is while it is being connected over Direct, and what may be shown of a name. See below. |
