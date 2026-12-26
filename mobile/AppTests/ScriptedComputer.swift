@@ -67,6 +67,9 @@ import Testing
     /// `moonship`, `version NAME`, `updates WORD…`; nil: that is over already.
     /// Without it, it knows nothing of them.
     var upkeep: (([String]) -> String?)?
+    /// Its answer to what it is asked of its MCP servers, or why it refuses that.
+    var servers: (([String]) -> Result<String, Refused>)?
+    struct Refused: Error { let why: String }
     /// A line not whole yet, by its stream.
     private var begun = [UInt32: String]()
     /// The streams the app has opened to each chat, the last one last.
@@ -133,6 +136,7 @@ import Testing
             return self?.keepsStill == false
         }
         pipe.upkeep = { [weak self] words in self?.upkeep.map { (true, $0(words)) } ?? (false, nil) }
+        pipe.servers = { [weak self] words in self?.servers?(words) }
         pipe.moves = { [weak self] id, place in
             self?.moved.append([id, place])
             return self?.movesNone
@@ -282,6 +286,7 @@ import Testing
         var closes: (@MainActor ([TerminalID]) -> Bool)?
         /// Whether it knows of versions and updates, and what it says.
         var upkeep: (@MainActor ([String]) -> (knows: Bool, said: String?))?
+        var servers: (@MainActor ([String]) -> Result<String, Refused>?)?
         private var bytes = Data()
         private var questions = [UInt32: Data]()
 
@@ -399,6 +404,15 @@ import Testing
                 let receipt =
                     of.count > 4 ? String(decoding: of.dropFirst(4).prefix(Int(number(of))), as: UTF8.self) : nil
                 return reply(id, MainActor.assumeIsolated { tell?(receipt) ?? [] })
+            }
+            // 62 with words after "mcp" is of its MCP servers.
+            let given = all.count > 9 && all[4] == 62 ? Int(number(all.dropFirst(5))) : 0
+            let asked = words(after: all.dropFirst(9), given)
+            if asked.first == "mcp", let told = MainActor.assumeIsolated({ servers?(Array(asked.dropFirst())) }) {
+                switch told {
+                case .success(let text): return reply(id, text, told: true)
+                case .failure(let refused): return reply(id, refused.why)
+                }
             }
             // Of versions and updates 62 asks for its profiles, 65 for the version of one, 69 which Moonship
             // it runs, 131 something of its updates, and 132 how Moonship is set up in its agents.

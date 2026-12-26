@@ -482,5 +482,15 @@
 			<string>“%@” was sent to this phone</string>
 		</dict>
 	</dict>
+	<key>It goes there over your own connections and is kept there as here. This phone keeps none of it.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>It goes there over your own connections and is kept there as here. This iPad keeps none of it.</string>
+			<key>iphone</key>
+			<string>It goes there over your own connections and is kept there as here. This phone keeps none of it.</string>
+		</dict>
+	</dict>
 </dict>
 </plist>

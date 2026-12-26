@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The rows of More: what the window's other places do not hold.
 enum MoreRow: String, CaseIterable, Identifiable {
-    case pulls, projects, computers, usage, updates, settings
+    case pulls, projects, computers, usage, updates, mcp, settings
     var id: Self { self }
 
     var title: LocalizedStringKey {
@@ -13,6 +13,7 @@ enum MoreRow: String, CaseIterable, Identifiable {
         case .computers: "Computers"
         case .usage: "Usage"
         case .updates: "Updates"
+        case .mcp: "MCP Servers"
         case .settings: "Settings"
         }
     }
@@ -24,6 +25,7 @@ enum MoreRow: String, CaseIterable, Identifiable {
         case .computers: "desktopcomputer"
         case .usage: "gauge.with.dots.needle.33percent"
         case .updates: "arrow.down.circle"
+        case .mcp: "puzzlepiece.extension"
         case .settings: "gearshape"
         }
     }
@@ -126,6 +128,8 @@ final class MorePlace {
     private(set) var versions = [UUID: String]()
     /// What of the computers is behind, and the updates on them.
     let updates = Updates()
+    /// The MCP servers of the computers, and those on their way to another.
+    let servers = McpServers()
     /// The computer that Updates was opened for, until its card is in sight.
     var sought: UUID?
 
@@ -153,6 +157,7 @@ final class MorePlace {
         if pull.pages.contains(where: { $0.computer == computer }) { pull.pages = [] }
         (pulls[computer], refused[computer], versions[computer]) = (nil, nil, nil)
         updates.leave(computer)
+        servers.leave(computer)
     }
 
     /// The Terminal that a pull request's pages stand on is closed: they go on
@@ -167,7 +172,7 @@ final class MorePlace {
     }
 
     /// Reads what a computer's own notes say of its pull requests, never
-    /// GitHub, and which Moonship it runs.
+    /// GitHub, and which Moonship it runs; and once which MCP servers it has.
     func read(_ host: Computer) async {
         guard host.canInteract else { return }
         if host.readsPulls {
@@ -184,6 +189,7 @@ final class MorePlace {
             versions[host.id] = version
             updates.runs(version, on: host)
         }
+        await servers.readFirst(host)
     }
 
     /// The open pull requests of a computer's workspaces, the newest first;
@@ -332,6 +338,7 @@ private struct MoreList: View {
                 row(.computers, computers)
                 row(.usage)
                 row(.updates, needs.map { Text($0, format: .number) }, below: goes)
+                if fleet.morePlace.servers.known(fleet.moonships) { row(.mcp, count(servers)) }
             }
             Section { row(.settings) }
         }
@@ -367,6 +374,8 @@ private struct MoreList: View {
         let needs = fleet.morePlace.updates.needs(fleet.moonships)
         return needs > 0 ? needs : nil
     }
+
+    private var servers: Int { fleet.morePlace.servers.names(fleet.moonships).count }
 
     /// That nobody has to look there.
     private var goes: Text? {
@@ -467,6 +476,7 @@ struct MoreFirstPage: View {
         case .computers: ComputersPage()
         case .usage: UsagePage()
         case .updates: UpdatesPage()
+        case .mcp: McpServersPage()
         case .settings: SettingsPage()
         }
     }

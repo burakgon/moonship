@@ -423,7 +423,11 @@ Güncelle** ile hepsini. İstedikleriniz, uygulamayı kapatsanız da orada süre
 **Kendiliğinden Güncelle** baştan açıktır: bilgisayar yeni sürümleri kendisi
 kurar, Diğer’deki satır da yalnızca size kalanları sayar. **Ajanlarınızda
 Moonship**, bir bilgisayardaki hangi ajanların Moonship’i kullanabildiğini
-gösterir; kullanamayan varsa yanında **Kur** durur.
+gösterir; kullanamayan varsa yanında **Kur** durur. **MCP Sunucuları**,
+bilgisayarlarınızın listelerindeki her sunucu için bir kart, her bilgisayar için
+de bir anahtar gösterir: açınca sunucu oraya eklenip denenir, kapatınca oradan
+kaldırılır. **Tümüne Ekle** onu eksik olan her bilgisayara ekler. Sunucunun gizli
+anahtarı yalnızca o anda izin verirseniz birlikte gider, telefonda saklanmaz.
 
 **Ayarlar**’da yazı tipi ve boyutu, renkler (Sistem, Açık, Koyu, OLED veya
 içe aktarılan bir Ghostty ya da iTerm teması), tuş çubuğu, bildirimler,

@@ -482,5 +482,15 @@
 			<string>“%@” bu telefona gönderildi</string>
 		</dict>
 	</dict>
+	<key>It goes there over your own connections and is kept there as here. This phone keeps none of it.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Oraya kendi bağlantılarınızdan gider ve orada da aynı şekilde saklanır. Bu iPad’de saklanmaz.</string>
+			<key>iphone</key>
+			<string>Oraya kendi bağlantılarınızdan gider ve orada da aynı şekilde saklanır. Bu telefonda saklanmaz.</string>
+		</dict>
+	</dict>
 </dict>
 </plist>

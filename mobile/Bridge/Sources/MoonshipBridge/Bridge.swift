@@ -198,6 +198,9 @@ public final class Bridge {
             case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox, .chat, .usage, .versions:
                 blocksRecovery = false
                 blocksUpgrade = single
+            case .profiles where request?.readsServers == true:
+                blocksRecovery = false
+                blocksUpgrade = single
             default:
                 blocksRecovery = single
                 blocksUpgrade = single
@@ -210,6 +213,7 @@ public final class Bridge {
                     // It runs the program and asks its makers for the newest:
                     // each may take its time.
                     case .terminal where request?.readsVersions == true: 45
+                    case .terminal where request?.waitsForServers != nil: request?.waitsForServers ?? 0
                     case .terminal: 20
                     // GitHub's own answers through the computer (0.31): as long as
                     // a window waits for a remote one (`projects/mod.rs`).

@@ -13,16 +13,20 @@ public struct UpdateAbility: Sendable, Equatable {
     /// It tells and updates its own Moonship, and that of the computers it
     /// leads to (0.47).
     public var moonship: Bool
+    /// It has a list of MCP servers that a phone may see and change.
+    public var servers: Bool
 
-    public init(versions: Bool = false, agents: Bool = false, moonship: Bool = false) {
-        (self.versions, self.agents, self.moonship) = (versions, agents, moonship)
+    public init(versions: Bool = false, agents: Bool = false, moonship: Bool = false, servers: Bool = false) {
+        (self.versions, self.agents, self.moonship, self.servers) = (versions, agents, moonship, servers)
     }
 
     /// Out of the answer that lists its profiles; nil where that does not read.
     public init?(reading text: String) {
         guard let told = Loosely.object(text) else { return nil }
         func says(_ word: String) -> Bool { told[word] as? Bool == true }
-        self.init(versions: says("agentVersions"), agents: says("agentUpdates"), moonship: says("moonshipUpdates"))
+        self.init(
+            versions: says("agentVersions"), agents: says("agentUpdates"), moonship: says("moonshipUpdates"),
+            servers: says("mcpServers"))
     }
 }
 

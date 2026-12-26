@@ -80,7 +80,7 @@ agents leads back to it.
 projects. With several computers each has a heading with a green dot, or
 **Offline** and **Connect**. Beside it are **Notifications**, with who waits
 for you and what happened; **Tasks**, the scheduled ones; and **More**, with
-pull requests, projects, computers, Usage, Updates and Settings.
+pull requests, projects, computers, Usage, Updates, MCP Servers and Settings.
 
 Tap a project's name for its page, to start or go on there; nothing starts
 by the tap. The arrow at its right folds the project. The sign of a folded
@@ -410,7 +410,11 @@ or all with **Update All**. What is asked for goes on there with the app closed.
 With **Update by Itself** on, as it is at first, a computer installs new
 versions itself, and the row in More counts only what needs you. **Moonship in
 Your Agents** says which agents of a computer can use Moonship, with **Set Up**
-where one cannot.
+where one cannot. **MCP Servers** has a card for each server in the lists of your
+computers, with a switch for each computer: turn it on and the server goes there
+and is tried, turn it off and it is taken away there. **Put on All** gives it to
+every computer that lacks it. A key goes along only if you say so then, and the
+phone keeps none of it.
 
 **Settings** holds font and size, colors (System, Light, Dark, OLED or an
 imported Ghostty or iTerm theme), the key bar, notifications, lock, and
