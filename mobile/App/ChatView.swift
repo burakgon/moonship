@@ -263,7 +263,7 @@ struct ChatRowView: View {
     /// The width of a step's mark, as large as the type.
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 
-    var body: some View { content.padding(row.room) }
+    var body: some View { content.padding(row.room).environment(\.chatRow, row.id) }
 
     @ViewBuilder private var content: some View {
         switch row {
@@ -327,10 +327,10 @@ struct ChatRowView: View {
                     let over = at > 0 ? shown[at - 1] : folded.last
                     let apart = over != nil && (item.state == "doing" || over?.state == "doing")
                     if item["in"]?.string == nil {
-                        step(item).padding(.top, apart ? ChatType.between : 0)
+                        step(item).padding(.top, apart ? ChatType.between : 0).environment(\.chatPath, [at])
                     } else {
                         // A sub-agent's work, under its line: its marks under the words of that line.
-                        step(item).padding(.leading, mark + ChatType.gap)
+                        step(item).environment(\.chatPath, [at]).padding(.leading, mark + ChatType.gap)
                             .overlay(alignment: .leading) {
                                 Rectangle().fill(Ink.tertiary.opacity(0.4)).frame(width: 1).padding(.leading, mark / 2)
                             }
@@ -655,6 +655,7 @@ struct ChatBubble: View {
     /// The words, on a plane of their own.
     private var said: some View {
         Text(verbatim: item.text).chatFont(size: ChatType.text).lineSpacing(ChatType.leading)
+            .modifier(ChatMarkable(path: [0], words: item.text, begins: false))
             .accessibilityLabel(Text("You said, \(item.text)"))
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(Plane.field, in: .rect(cornerRadius: 18))

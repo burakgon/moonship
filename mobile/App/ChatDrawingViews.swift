@@ -91,6 +91,7 @@ struct ChatNotDrawn: View {
 struct ChatDiagram: View {
     let text: String
     var said: String?
+    var path = [Int]()
     @Environment(\.theme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
@@ -122,7 +123,7 @@ struct ChatDiagram: View {
                 .padding(12)
                 .background(Plane.raised, in: .rect(cornerRadius: 12))
             } else {
-                ChatCode(lang: "mermaid", text: text, said: said, drawing: one)
+                ChatCode(lang: "mermaid", text: text, said: said, drawing: one, path: path)
             }
         }
         .background(ChatDrawingMark())
@@ -183,6 +184,7 @@ struct ChatFormula: View {
     /// All of it as it was written; nil for one in a fence.
     let written: String?
     var said: String?
+    var path = [Int]()
     @Environment(\.theme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.displayScale) private var scale
@@ -200,7 +202,7 @@ struct ChatFormula: View {
                 if let drawn = one.drawn, let picture = one.picture(by: drawn.fit(size) * share, scale: scale) {
                     formula(Image(uiImage: picture))
                 } else if written == nil {
-                    ChatCode(lang: "math", text: text, said: said, drawing: one)
+                    ChatCode(lang: "math", text: text, said: said, drawing: one, path: path)
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         words
@@ -215,7 +217,7 @@ struct ChatFormula: View {
 
     private var words: some View {
         Text(verbatim: written ?? text).chatFont(size: ChatType.text).lineSpacing(ChatType.leading)
-            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            .modifier(ChatMarkable(path: path, words: written ?? text)).fixedSize(horizontal: false, vertical: true)
             .modifier(SaidBy(name: said, words: text))
     }
 

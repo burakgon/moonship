@@ -194,6 +194,8 @@ final class ChatCollectionView: UICollectionView {
     private(set) var settles = false
     /// A message that is held at an end of it takes it along, as a finger does.
     var carried = false
+    /// Some of what it says is marked: it does not go to its end by itself.
+    var isMarked = false
 
     init(_ layout: ChatListLayout) {
         self.layout = layout
@@ -270,7 +272,8 @@ final class ChatListLayout: UICollectionViewLayout {
     /// It goes there now, and nothing in sight is held.
     var pins: Bool {
         guard stand.follows, let view = collectionView else { return stand.follows }
-        return !view.isTracking && !view.isDecelerating && (view as? ChatCollectionView)?.carried != true
+        let list = view as? ChatCollectionView
+        return !view.isTracking && !view.isDecelerating && list?.carried != true && list?.isMarked != true
     }
 
     init(stand: ChatStand) {
@@ -433,6 +436,11 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     let collection: ChatCollectionView
     private var source: UICollectionViewDiffableDataSource<Int, String>!
     private let store = ChatRowStore()
+    private let marks = ChatMarks()
+    private var marking: ChatMarkView!
+    /// How high the rows were, and how far they were moved to hold what is in
+    /// sight, as what is marked was drawn last.
+    private var marked: (rows: CGFloat, held: CGFloat) = (0, 0)
     private let sizer = ChatListCell()
     /// The diagrams and formulas of the rows that were measured, and how far
     /// they were then.
@@ -488,7 +496,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             cell.contentConfiguration = UIHostingConfiguration {
                 ChatListRow(store: store, id: id, host: host, terminal: terminal, feed: feed)
                     .environment(\.theme, theme).environment(fleet).environment(\.chatWidth, width)
-                    .environment(feed.drawings)
+                    .environment(feed.drawings).environment(\.chatMarks, .together(marks))
             }
             .margins(.all, 0).minSize(height: 0)
         }
@@ -500,6 +508,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         tap.delegate = self
         collection.addGestureRecognizer(tap)
         collection.laidOut = { [weak self] in self?.laidOut() }
+        marks.row = { [store] id in store.rows[id] ?? store.live.first { $0.id == id } }
+        marking = ChatMarkView(marks, over: collection)
+        marking.turned = { [weak self] in self?.marked($0) }
         control.toEnd = { [weak self] animated in self?.goToEnd(animated: animated) }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
             self.refit()
@@ -536,12 +547,25 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         report()
     }
 
-    @objc private func tap() { tapped() }
+    /// While something is marked it is for that.
+    @objc private func tap(_ tap: UITapGestureRecognizer) {
+        if marks.stands { marking.tapped(at: tap.location(in: marking)) } else { tapped() }
+    }
+
+    /// Who marks something reads there: the end is not followed until nothing is
+    /// marked any more, and then only from where it is.
+    private func marked(_ stands: Bool) {
+        collection.isMarked = stands
+        feed.stand.stands(stands ? .infinity : end - collection.contentOffset.y)
+        keepPlace()
+        report()
+        if !stands { follow() }
+    }
 
     /// A tap on what opens a menu, as the words of a message that waits do, is
     /// that menu's alone: the keyboard going would close it at once.
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        !store.menus.hears(touch)
+        return !store.menus.hears(touch)
             && !sequence(first: touch.view, next: { $0?.superview }).prefix { $0 != nil && $0 !== collection }
                 .contains { $0 is UIControl }
     }
@@ -774,7 +798,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
                 ChatListColumn { ChatRowView(host: host, terminal: terminal, feed: feed, row: row) }
                     .id(sized)
                     .environment(\.theme, theme).environment(fleet).environment(\.chatWidth, width)
-                    .environment(feed.drawings)
+                    .environment(feed.drawings).environment(\.chatMarks, .never)
             }
             .margins(.all, 0).minSize(height: 0)
             // The size of a cell in the list: what is laid out relative to its container sees the same.
@@ -795,6 +819,11 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             settled = made.settled
         }
         store.live = made.live
+        defer {
+            let running = made.live.map(\.id)
+            if !marks.has(ids.flatMap { $0.hasPrefix(ChatRowStore.running) ? running : [$0] }) { marking.clear() }
+            marking.moved()
+        }
         guard ids != shown else {
             follow()
             seek()
@@ -985,6 +1014,11 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private func laidOut() {
         if !moves { follow() }
         report()
+        let room = CGRect(origin: .zero, size: collection.contentSize)
+        if marking.frame != room { marking.frame = room }
+        let now = (rows: layout.rows, held: layout.held)
+        if marks.stands, now != marked { marking.moved() }
+        marked = now
     }
 
     /// Where the end is followed there is no way to it to show, as under a finger that
@@ -1020,6 +1054,14 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         report()
         loadIfNearTop()
     }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { marking.scrolls() }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate goesOn: Bool) {
+        if !goesOn { marking.rests() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { marking.rests() }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         if feed.stand.follows { pinToEnd() }

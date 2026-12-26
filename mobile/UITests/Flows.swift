@@ -6686,6 +6686,106 @@ final class Flows: XCTestCase {
         capture("The chat again", fold: false)
     }
 
+    /// Words are marked over the paragraphs of a chat, its list, its code and
+    /// its table, and with a finger at an edge over what was not in sight
+    /// (MS_TEST_CHAT_PLAY=mark).
+    func testWordsAreMarkedOverAllOfAChat() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "mark" else {
+            throw XCTSkip("Play the conversation to mark words in in the fixture (MS_TEST_CHAT_PLAY=mark).")
+        }
+        app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 12), app.debugDescription)
+        openShellWorkspace()
+        openTab("Marking")
+        let feed = element("chat-feed")
+        XCTAssertTrue(feed.waitForExistence(timeout: 10), app.debugDescription)
+        let (first, last) = (said("Alpha"), app.staticTexts["Omega"].firstMatch)
+        XCTAssertTrue(last.waitForExistence(timeout: 10), app.debugDescription)
+        let page = app.windows.firstMatch
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            page.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x - page.frame.minX, dy: y - page.frame.minY))
+        }
+        let copy = app.menuItems["Copy"].firstMatch
+        var times = UIPasteboard.general.changeCount
+        func copies(_ what: String) {
+            XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+            capture(what, fold: false)
+            copy.tap()
+            let there = NSPredicate { _, _ in UIPasteboard.general.changeCount != times }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: there, object: nil)], timeout: 5), .completed, what)
+            times = UIPasteboard.general.changeCount
+        }
+        // What was copied is what is pasted; the field is empty again after it.
+        let field = element("chat-field")
+        func pasted() -> String {
+            field.tap()
+            connectSimulatedKeyboard()
+            app.typeKey("v", modifierFlags: .command)
+            sleep(1)
+            let words = field.value as? String ?? ""
+            app.typeKey("a", modifierFlags: .command)
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            keyboardDown()
+            sleep(1)
+            return words
+        }
+        // The last word of the answer, and from there up past the edge.
+        last.press(forDuration: 0.8)
+        copies("A word of the chat")
+        XCTAssertEqual(pasted(), "Omega")
+        last.press(forDuration: 0.8)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+        let word = last.frame
+        point(word.minX, word.minY - 3).press(
+            forDuration: 0.1, thenDragTo: point(word.minX + 60, feed.frame.minY + 4), withVelocity: .slow, thenHoldForDuration: 3)
+        copies("Up past the edge")
+        let up = pasted()
+        XCTAssertTrue(up.hasSuffix("Paragraph 24 is about pane 24: it keeps what it drew, and draws the rest again.\n\nOmega"), up)
+        XCTAssertTrue(up.contains("Paragraph 8 is about"), up)
+        // Down from the first word over everything there is.
+        for _ in 0..<12 where !(first.exists && first.frame.minY > feed.frame.minY + 60) { feed.swipeDown(velocity: .fast) }
+        // All of it down to the table in sight.
+        point(feed.frame.midX, first.frame.midY).press(
+            forDuration: 0.05, thenDragTo: point(feed.frame.midX, feed.frame.minY + 50), withVelocity: .slow, thenHoldForDuration: 0.2)
+        first.press(forDuration: 0.8)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+        let (start, cell) = (first.frame, app.staticTexts["2 ms"].firstMatch.frame)
+        // The last handle hangs under its line, and so does the finger that has it.
+        let end = point(start.minX + 41, start.maxY + 3)
+        end.press(
+            forDuration: 0.1, thenDragTo: point(cell.maxX + 20, cell.maxY + 3), withVelocity: .slow, thenHoldForDuration: 0.3)
+        copies("Over a list, code and a table")
+        XCTAssertEqual(
+            pasted(),
+            """
+            Alpha
+
+            What changed
+
+            The renderer draws only what changed, and dirty says so.
+
+            1. First the rows
+            2. Then the columns
+               - each by itself
+
+            let rows = 4
+            let columns = 2
+
+            Part\tTime
+            Rows\t4 ms
+            Columns\t2 ms
+            """)
+        // A tap elsewhere lets it go, and the chat is scrolled with it still there.
+        first.press(forDuration: 0.8)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+        feed.swipeUp(velocity: .slow)
+        capture("Scrolled with a word marked", fold: false)
+        point(feed.frame.midX, feed.frame.midY).tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), app.debugDescription)
+        capture("Nothing is marked", fold: false)
+    }
+
     /// A Codex tells how full its conversation is and which sub-agents work
     /// on after its answer; a type of them is opened, used and made; and a
     /// Claude Code says why a choice cannot be made (MS_TEST_CHAT_PLAY=helpers).

@@ -54,12 +54,14 @@ private struct ChatBlocks: View {
     let blocks: [MarkdownBlock]
     var said: String?
     var places = [MarkdownPlace]()
+    var path = [Int]()
 
     var body: some View {
         VStack(alignment: .leading, spacing: ChatType.between) {
             ForEach(blocks.indices, id: \.self) { index in
                 let place = places.indices.contains(index) ? places[index] : nil
-                let block = ChatBlockView(block: blocks[index], said: index == 0 ? said : nil, place: place)
+                let block = ChatBlockView(
+                    block: blocks[index], said: index == 0 ? said : nil, place: place, path: path + [index])
                 Group {
                     if let place, !blocks[index].holdsBlocks {
                         PlanBlock(lines: place.lines) { block }
@@ -140,6 +142,8 @@ struct ChatBlockView: View {
     let block: MarkdownBlock
     var said: String?
     var place: MarkdownPlace?
+    /// Where it stands among the blocks of its answer (`ChatPiece`).
+    let path: [Int]
     @Environment(\.theme) private var theme
     @Environment(\.chatWidth) private var width
     @Environment(\.chatInset) private var inset
@@ -161,7 +165,8 @@ struct ChatBlockView: View {
                     spans, theme: theme, size: text, files: files, ink: ink, formulas: formulas, room: room,
                     share: share, scale: scale)
                 words.text.chatFont(size: ChatType.text)
-                    .lineSpacing(ChatType.leading).textSelection(.enabled)
+                    .lineSpacing(ChatType.leading)
+                    .modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn))
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(SaidBy(name: said, words: words.said, links: words.links, drawn: !formulas.isEmpty))
             }
@@ -173,23 +178,25 @@ struct ChatBlockView: View {
                     size: ChatType.heading(level) * text / ChatType.text,
                     weight: .semibold, files: files, ink: ink, formulas: formulas, room: room,
                     share: share, scale: scale)
-                words.text.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                words.text.modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn))
+                    .fixedSize(horizontal: false, vertical: true)
                     .modifier(SaidBy(name: said, words: words.said, drawn: !formulas.isEmpty))
                     .accessibilityAddTraits(.isHeader)
             }
         case .code(let lang, let text, let open):
             // Drawn once its fence is closed.
             switch look == nil || open ? "" : lang.lowercased() {
-            case "mermaid": ChatDiagram(text: text, said: said)
-            case "math": ChatFormula(text: text, written: nil, said: said)
-            default: ChatCode(lang: lang, text: text, said: said)
+            case "mermaid": ChatDiagram(text: text, said: said, path: path)
+            case "math": ChatFormula(text: text, written: nil, said: said, path: path)
+            default: ChatCode(lang: lang, text: text, said: said, path: path)
             }
         case .formula(let text, let written):
-            ChatFormula(text: text, written: written, said: said)
+            ChatFormula(text: text, written: written, said: said, path: path)
         case .quote(let blocks):
             HStack(alignment: .top, spacing: 10) {
                 Capsule().fill(Ink.rule).frame(width: 3)
-                ChatBlocks(blocks: blocks, said: said, places: place?.blocks ?? []).foregroundStyle(Ink.secondary)
+                ChatBlocks(blocks: blocks, said: said, places: place?.blocks ?? [], path: path)
+                    .foregroundStyle(Ink.secondary)
                     .environment(\.chatInset, inset + 13).environment(\.chatInk, Ink.secondary)
             }
         case .list(let ordered, let start, let items):
@@ -205,7 +212,8 @@ struct ChatBlockView: View {
                                         ?? (ordered ? "\(start + index)." : "•")))
                             // Over the ground of a line with a note.
                             .zIndex(1)
-                        ChatBlocks(blocks: items[index].blocks, places: place?.items[index].blocks ?? [])
+                        ChatBlocks(
+                            blocks: items[index].blocks, places: place?.items[index].blocks ?? [], path: path + [index])
                             .environment(\.chatInset, inset + ChatType.mark * text / ChatType.text + 8)
                     }
                 }
@@ -213,7 +221,7 @@ struct ChatBlockView: View {
         case .rule:
             Rectangle().fill(Ink.rule).frame(height: 1).padding(.vertical, 4)
         case .table(let align, let head, let rows):
-            ChatTable(align: align, head: head, rows: rows, said: said)
+            ChatTable(align: align, head: head, rows: rows, said: said, path: path)
         }
     }
 
@@ -282,7 +290,14 @@ enum ChatSpans {
         let text: Text
         let said: String
         let links: [(words: String, url: URL)]
+        /// Character by character as they are shown, and what each formula that
+        /// is drawn there as one was written as.
+        var shown = ""
+        var drawn = [String]()
     }
+
+    /// Stands for a formula that is drawn, where the words are counted.
+    static let drawn: Character = "\u{FFFC}"
 
     /// The same with the formulas that are drawn among them, in the words'
     /// own colour and on their line, none wider than `room`, and all by
@@ -294,10 +309,13 @@ enum ChatSpans {
     ) -> Words {
         guard !formulas.isEmpty else {
             let words = attributed(spans, theme: theme, size: size, weight: weight, files: files, ink: ink)
-            return Words(text: Text(words), said: String(words.characters), links: links(words))
+            let said = String(words.characters)
+            return Words(text: Text(words), said: said, links: links(words), shown: said)
         }
         var parts = [Text]()
         var said = ""
+        var shown = ""
+        var drawings = [String]()
         var links = [(words: String, url: URL)]()
         for span in spans {
             if let formula = span.formula, let one = formulas[formula], let drawn = one.drawn,
@@ -306,14 +324,17 @@ enum ChatSpans {
             {
                 parts.append(Text(Image(uiImage: picture)).baselineOffset((drawn.base - drawn.size.height) * by))
                 said += formula
+                shown.append(Self.drawn)
+                drawings.append(span.text)
             } else {
                 let words = attributed([span], theme: theme, size: size, weight: weight, files: files, ink: ink)
                 parts.append(Text(words))
                 said += String(words.characters)
+                shown += String(words.characters)
                 links += self.links(words)
             }
         }
-        return Words(text: joined(parts), said: said, links: links)
+        return Words(text: joined(parts), said: said, links: links, shown: shown, drawn: drawings)
     }
 
     /// Texts one after another, as one. One made of very many at once shows
@@ -357,6 +378,8 @@ struct ChatCode: View {
     var said: String?
     /// What it is the text of, where it can be drawn.
     var drawing: ChatDrawing?
+    var path = [Int]()
+    @Environment(\.chatMarks) private var marks
 
     static func name(_ lang: String) -> String {
         let names: [String: String] = [
@@ -389,9 +412,10 @@ struct ChatCode: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: text).chatFont(size: ChatType.code, design: .monospaced)
-                    .lineSpacing(4).fixedSize().textSelection(.enabled)
+                    .lineSpacing(4).fixedSize().modifier(ChatMarkable(path: path, words: text))
                     .modifier(SaidBy(name: lang.isEmpty ? said : nil, words: text))
             }
+            .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.x) { _, _ in marks?.list?.changed() }
             if let why = drawing?.why { ChatNotDrawn(why: why) }
         }
         .padding(12)
@@ -406,6 +430,8 @@ struct ChatTable: View {
     let head: [[MarkdownSpan]]
     let rows: [[[MarkdownSpan]]]
     var said: String?
+    var path = [Int]()
+    @Environment(\.chatMarks) private var marks
     @Environment(\.theme) private var theme
     @Environment(\.chatInk) private var ink
     @Environment(\.codeFiles) private var files
@@ -448,7 +474,9 @@ struct ChatTable: View {
                     ForEach(head.indices, id: \.self) { column in
                         let words = words(head[column], weight: .semibold, formulas)
                         let named = SaidBy(name: column == 0 ? said : nil, words: words.said, drawn: !formulas.isEmpty)
-                        words.text.modifier(named)
+                        words.text
+                            .modifier(ChatMarkable(path: path + [0, column], words: words.shown, drawn: words.drawn))
+                            .modifier(named)
                             .frame(minWidth: widths[column], alignment: alignment(column))
                             // The whole column stands on its side: a figure under its head's end.
                             .gridColumnAlignment(alignment(column).horizontal)
@@ -460,15 +488,17 @@ struct ChatTable: View {
                         ForEach(head.indices, id: \.self) { column in
                             let words = words(rows[row][column], formulas)
                             words.text
+                                .modifier(
+                                    ChatMarkable(path: path + [row + 1, column], words: words.shown, drawn: words.drawn))
                                 .modifier(SaidBy(name: nil, words: words.said, drawn: !formulas.isEmpty))
                                 .frame(minWidth: widths[column], alignment: alignment(column))
                         }
                     }
                 }
             }
-            .textSelection(.enabled)
             .padding(.vertical, 4)
         }
+        .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.x) { _, _ in marks?.list?.changed() }
     }
 }
 

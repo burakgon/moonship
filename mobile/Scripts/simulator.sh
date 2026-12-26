@@ -172,6 +172,12 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == copy ]]; then
     played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/copy-chat.jsonl")
     fixture rename "$played" "Copying"
 fi
+# MS_TEST_CHAT_PLAY=mark: one with a long answer, to mark some of it.
+if [[ "${MS_TEST_CHAT_PLAY:-}" == mark ]]; then
+    python3 -I "$copy_chat" "$MS_TEST_DIR/copy-chat.jsonl" long
+    played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/copy-chat.jsonl")
+    fixture rename "$played" "Marking"
+fi
 # MS_TEST_CHAT_PLAY=helpers: a Codex whose sub-agents work on after its
 # answer, with a type of the project's own; and a Claude Code whose choices
 # cannot all be made.

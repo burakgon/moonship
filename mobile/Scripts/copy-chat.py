@@ -1,6 +1,7 @@
 """Writes a finished conversation for `moonship chat --play`: a command of
 more lines than its step shows, what it printed, an answer with code, the
-files the turn changed, and how full the conversation is."""
+files the turn changed, and how full the conversation is. With `long` after
+the file, an answer of many paragraphs, a list, code and a table instead."""
 
 import json
 import sys
@@ -14,6 +15,30 @@ ANSWER = """Idle frames cost **nothing** now: each pane keeps a `dirty` flag.
 ```rust
 if !self.dirty { return self.last.clone() }
 ```"""
+
+LONG = """Alpha
+
+## What changed
+
+The **renderer** draws only what changed, and `dirty` says so.
+
+1. First the rows
+2. Then the columns
+   - each by itself
+
+```swift
+let rows = 4
+let columns = 2
+```
+
+| Part | Time |
+|---|---|
+| Rows | 4 ms |
+| Columns | 2 ms |
+
+""" + "".join(
+    f"Paragraph {n} is about pane {n}: it keeps what it drew, and draws the rest again.\n\n" for n in range(1, 25)
+) + "Omega"
 
 lines = [
     {"agent": "claude", "name": "Claude Code"},
@@ -45,6 +70,14 @@ lines = [
         ],
     },
 ]
+if sys.argv[2:] == ["long"]:
+    rows = lines[-1]["set"]
+    rows[-1]["text"] = LONG
+    rows += [
+        {"id": "u3", "kind": "user", "text": "Good", "state": "sent"},
+        {"id": "t3", "kind": "turn", "began": -4000, "ms": 2000, "end": "done"},
+        {"id": "x3", "kind": "text", "turn": "t3", "text": "It is in the branch."},
+    ]
 with open(sys.argv[1], "w", encoding="utf-8") as out:
     for line in lines:
         out.write(json.dumps(line) + "\n")
