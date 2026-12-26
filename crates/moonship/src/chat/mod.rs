@@ -822,7 +822,7 @@ pub fn claude_line() {
 
 /// `moonship chat follow TERMINAL`: the conversation that goes on in an
 /// agent's own program in Terminal `terminal`, shown as a chat at the
-/// Terminal's socket without stopping it, until a minute after its last
+/// Terminal's socket without stopping it, until half an hour after its last
 /// client. Two started at once: the first serves both.
 fn follow(terminal: &str) -> Result<(), String> {
     let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
