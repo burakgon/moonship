@@ -29,6 +29,8 @@ internal class EngineWords(table: String) {
     private var anyTerminal: String? = null
     /** "%s sent this.": its place is a sender, said by [sender] (0.29). */
     private var sentThis: Placed? = null
+    /** "Recap: %s": its place is the agent's own words. */
+    private var recap: Placed? = null
 
     init {
         for (line in table.lineSequence()) {
@@ -44,6 +46,7 @@ internal class EngineWords(table: String) {
                 continue
             }
             if (english == SENT_THIS) sentThis = key
+            if (english == RECAP) recap = key
             if (key.places == 0) whole[english] = said
             else {
                 placed += key
@@ -92,6 +95,10 @@ internal class EngineWords(table: String) {
         }
         return text
     }
+
+    /** What the agent says a conversation stands at ("Recap: …"): its own words as they are, though one of them may be a sentence of the table, behind the
+     * table's word for that. */
+    fun recap(text: String): String = recap?.let { key -> key.key.matchEntire(text)?.let { found -> key.fill(found) { it } } } ?: text
 
     /** Words of more than one line, each said on its own: one of the engine's may stand under the agent's. */
     fun lines(text: String): String = text.split('\n').joinToString("\n", transform = ::say)
@@ -167,6 +174,8 @@ internal class EngineWords(table: String) {
         private val MAKERS = listOf("%1\$s in Terminal %2\$s", "A program in Terminal %s", "A program in a Terminal")
         /** The note over a message the person did not write (`chat::sent_by`). */
         private const val SENT_THIS = "%s sent this."
+        /** What the agent says a conversation stands at (0.48). */
+        private const val RECAP = "Recap: %s"
 
         /** A row of the table as the reader takes it: none of no place, one `%s`, or `%1$s` … `%n$s` in order, each once in
          * its translation; any other is not read, and its sentence stays as it came. */
@@ -233,6 +242,10 @@ internal fun said(text: String): String {
     if (language != "tr" || text.isEmpty()) return text
     return EngineWords.of(LocalContext.current, language)?.say(text) ?: text
 }
+
+/** What the agent says a conversation stands at, behind the phone's word for that. */
+@Composable
+internal fun saidRecap(text: String): String = saidThere()?.recap(text) ?: text
 
 /** A note of the engine's in the phone's language, sentence by sentence where the whole is not in the table. */
 @Composable

@@ -195,6 +195,16 @@ public struct ChatWords: Sendable {
         return placed(english, in: patterns) ?? english
     }
 
+    /// What the agent says a conversation stands at ("Recap: …"): its own words as they
+    /// are, though one of them may be a sentence of the table, behind the table's word
+    /// for that.
+    public func recap(_ english: String) -> String {
+        guard let key = patterns.first(where: { $0.key == "Recap: %@" }), let words = key.places(in: english) else {
+            return english
+        }
+        return key.said(words)
+    }
+
     /// `english` as a key with places says it, the longest first; a maker
     /// or a sender in a place is said too ("Made by a program in Terminal
     /// 3", "Pull requests sent this."), small where the sentence goes on,
@@ -338,6 +348,7 @@ public struct ChatWords: Sendable {
 
     public static func local(_ english: String) -> String { shared.local(english) }
     public static func sentences(_ english: String) -> String { shared.sentences(english) }
+    public static func recap(_ english: String) -> String { shared.recap(english) }
 }
 
 /// Why a message was not sent, as the window shows it over "Not sent." and

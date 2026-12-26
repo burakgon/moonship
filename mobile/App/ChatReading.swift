@@ -213,7 +213,8 @@ struct ChatRunningRow: View {
 
     var body: some View {
         let command = step["verb"]?.string != "agent"
-        let what = command ? (step["short"]?.string ?? step["what"]?.string ?? "") : (step["what"]?.string ?? "")
+        let about = step.about
+        let what = about ?? (command ? step["short"]?.string : nil) ?? step["what"]?.string ?? ""
         let title = ChatWords.local(step["title"]?.string ?? "")
         // Its title is said once, where nothing says what it does.
         let kind = command ? String(localized: "Command") : what.isEmpty ? nil : title
@@ -233,8 +234,9 @@ struct ChatRunningRow: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: what.isEmpty ? title : what)
-                        .font(command ? .subheadline.monospaced() : .body)
-                        .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                        .font(command && about == nil ? .subheadline.monospaced() : .body)
+                        .lineLimit(size.isAccessibilitySize ? 3 : about == nil ? 1 : 2)
+                        .multilineTextAlignment(.leading)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let time = step["began"]?.number.flatMap { began in
                             ChatTime.duration(Int(context.date.timeIntervalSince1970 * 1000 - began))

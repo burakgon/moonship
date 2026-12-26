@@ -534,12 +534,15 @@ private fun FilesButton(turn: ChatItem, change: ChatTurnChange, files: String, a
 private fun NoteRow(room: ChatRoom, item: ChatItem) {
     if (compacted(item)) return CompactRow(item)
     val tint = when (item.json.optString("tone")) { "bad" -> ink.danger; "warn" -> ink.warning; else -> ink.muted }
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("note-${item.id}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val of = item.json.optString("of")
+    // Why the agent went on by itself, where a message of the person's would stand: close over the turn it is about.
+    val apart = if (of == "why") PaddingValues(top = 18.dp) else PaddingValues(vertical = 8.dp)
+    Column(Modifier.fillMaxWidth().padding(apart).testTag("note-${item.id}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val sleep = sleepOf(item)
         Row(horizontalArrangement = Arrangement.spacedBy(Work.gap)) {
             if (sleep != null) AtFirstLine(Type.row, width = Work.sign) { StatusGlyph(sleep, size = Work.mark.grown(), silent = true) }
-            // A note of taking back is made of several sentences: each is said on its own.
-            Text(saidSentences(item.text), color = tint, style = Type.row)
+            // A note of taking back is made of several sentences: each is said on its own. What the agent named or said in one stays as it is.
+            Text(when (of) { "why" -> said(item.text); "recap" -> saidRecap(item.text); else -> saidSentences(item.text) }, color = tint, style = Type.row)
         }
         item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(saidSentences(it), color = ink.muted, style = Type.row) }
         // What can be done about it stands there while it still applies: "Go On at 18:00" only while the limit holds.

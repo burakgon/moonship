@@ -41,6 +41,14 @@ struct ChatCopyButton: View {
 }
 
 extension ChatItem {
+    /// What the agent says a step is for, in its own words (0.48): the step's line, in
+    /// the place of its title and its command.
+    var about: String? {
+        guard kind == "step", let words = self["about"]?.string else { return nil }
+        let about = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        return about.isEmpty ? nil : about
+    }
+
     /// What is copied of it: its words as they were written, or what a step
     /// ran or looked at. A command leaves out the way into the chat's own
     /// folder, as its line does; one whose line has the way into another

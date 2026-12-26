@@ -285,6 +285,29 @@ Looked at %s	Baktı: %s
 Making a picture %s	Resim yapıyor: %s
 Waiting %s	Bekliyor: %s
 Telling a sub-agent %s	Alt ajana söylüyor: %s
+Watching	İzliyor
+Watched	İzledi
+Sending a message	Mesaj gönderiyor
+Sent a message	Mesaj gönderdi
+Looking for tools	Araç arıyor
+Looked for tools	Araç aradı
+Using a skill	Beceri kullanıyor
+Used a skill	Beceri kullandı
+Stopping a task	Bir işi durduruyor
+Stopped a task	Bir işi durdurdu
+Looking at a task	Bir işe bakıyor
+Looked at a task	Bir işe baktı
+Sending you a notification	Size bildirim gönderiyor
+Sent you a notification	Size bildirim gönderdi
+Looking for other agents	Diğer ajanlara bakıyor
+Looked for other agents	Diğer ajanlara baktı
+Message from a sub-agent	Bir alt ajandan mesaj
+Message from another agent	Başka bir ajandan mesaj
+Watching %s	İzliyor: %s
+Sending a message %s	Mesaj gönderiyor: %s
+Looking for tools %s	Araç arıyor: %s
+Using a skill %s	Beceri kullanıyor: %s
+Sending you a notification %s	Size bildirim gönderiyor: %s
 Review: %s	İnceleme: %s
 Allow in this chat	Bu sohbette izin ver
 Always allow	Her zaman izin ver
@@ -1188,6 +1211,15 @@ Pi was not in front, and it stands unsent in Pi's prompt.	Pi önde değildi; yaz
 %s sent this.	Bunu %s gönderdi.
 Moonship sent this at the plan's reset.	Bunu Moonship, plan sıfırlanınca gönderdi.
 Scheduled task “%s” sent this.	Bunu “%s” zamanlanmış görevi gönderdi.
+“%s” ended.	“%s” bitti.
+News of “%s”.	“%s” hakkında haber var.
+“%s” sent a message.	“%s” bir mesaj gönderdi.
+A sub-agent sent a message.	Bir alt ajan mesaj gönderdi.
+Another agent sent a message.	Başka bir ajan mesaj gönderdi.
+Work in the background ended.	Arka plandaki iş bitti.
+The usage limit was over, so it went on by itself.	Kullanım sınırı yenilenince kendiliğinden devam etti.
+A hook asked it to go on.	Bir kanca devam etmesini istedi.
+Recap: %s	Özet: %s
 Pull requests	Pull request’ler
 Scheduled task “%s”	“%s” zamanlanmış görevi
 Changed elsewhere: the form shows the task as it is now.	Başka bir yerde değiştirildi: form görevi şu anki hâliyle gösteriyor.
@@ -1543,6 +1575,7 @@ They go once the turn under way is over and the chat goes on in the conversation
 They go once the chat goes on in the conversation the Terminal began.	Sohbet, Terminal’in başlattığı konuşmada sürünce gönderilir.
 Its scheduled run ended before its turn came, so it was not sent.	Zamanlanmış çalışması, sırası gelmeden bitti; bu yüzden gönderilmedi.
 There is no such item.	Böyle bir öğe yok.
+There is no such turn.	Böyle bir tur yok.
 There is no such question.	Böyle bir soru yok.
 It was withdrawn.	Geri çekildi.
 This agent has no such option.	Bu ajanda böyle bir seçenek yok.

@@ -206,6 +206,8 @@ Accept: %s
 
 # An agent is told it, or an agent’s own program says it and Moonship only reads it.
 Moonship does not answer %s
+Launching skill
+Stop hook feedback:
 A person said no to this.
 Do not ask for it again before %s have passed, and then only if they want it.
 %s questions wait for an answer already.

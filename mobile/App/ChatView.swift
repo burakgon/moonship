@@ -493,6 +493,9 @@ extension ChatFeed.Row {
     var room: EdgeInsets {
         switch self {
         case .turn, .thought, .steps, .ask, .between, .compacting: EdgeInsets()
+        // Why the agent went on by itself, where a message of the person's would stand:
+        // close over the turn it is about.
+        case .note(let item) where item["of"]?.string == "why": EdgeInsets(top: 18, leading: 0, bottom: 0, trailing: 0)
         case .user: EdgeInsets(top: 18, leading: 0, bottom: 8, trailing: 0)
         case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
         case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
@@ -880,8 +883,9 @@ struct ChatStep: View {
 
     private var running: Bool { item.state == "doing" }
 
-    /// What it acted on: a file, a command, what a sub-agent was asked.
-    private var what: String { item["short"]?.string ?? item["what"]?.string ?? "" }
+    /// What it acted on: a file, a command, what a sub-agent was asked. Nothing beside
+    /// the agent's own words for it.
+    private var what: String { item.about == nil ? item["short"]?.string ?? item["what"]?.string ?? "" : "" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -963,7 +967,7 @@ struct ChatStep: View {
                 // At the largest sizes they stand under one another, each whole.
                 VStack(alignment: .leading, spacing: 2) {
                     title
-                    if !running { acted.lineLimit(2) }
+                    if !running, !what.isEmpty { acted.lineLimit(2) }
                     HStack(spacing: ChatType.gap) {
                         counts
                         if running, item["began"] != nil {
@@ -978,17 +982,22 @@ struct ChatStep: View {
                 .padding(.vertical, 4)
                 Spacer(minLength: 0)
             } else {
-                // The verb keeps its width; what it acted on takes the rest.
-                title.fixedSize()
+                // The verb keeps its width; what it acted on takes the rest. The agent's own
+                // words have all of it, and stand whole once the step is opened.
+                if item.about != nil {
+                    title.lineLimit(open ? nil : 2).padding(.vertical, 4)
+                } else {
+                    title.fixedSize()
+                }
                 if beside {
                     acted.lineLimit(1).fixedSize().accessibilityIdentifier("chat-step-running-what")
-                } else if !running {
+                } else if !running, !what.isEmpty {
                     acted.lineLimit(1)
                 }
                 Spacer(minLength: 6)
                 // Counts and times on one line, whole: what the step acted on gives way.
                 counts
-                if beside {
+                if beside || running && item.about != nil {
                     longest.overlay(alignment: .trailing) { time.fixedSize() }.foregroundStyle(Ink.secondary)
                 } else {
                     time.foregroundStyle(Ink.secondary).fixedSize()
@@ -1000,7 +1009,7 @@ struct ChatStep: View {
     }
 
     private var title: some View {
-        Text(verbatim: ChatWords.local(item["title"]?.string ?? ""))
+        Text(verbatim: item.about ?? ChatWords.local(item["title"]?.string ?? ""))
             .chatFont(size: ChatType.line, weight: running ? .semibold : .medium)
             .multilineTextAlignment(.leading)
     }
@@ -1160,7 +1169,7 @@ struct ChatNote: View {
                     StatusGlyph(state: sign, size: mark).accessibilityHidden(true)
                         .alignmentGuide(.firstTextBaseline) { [mark] in $0[VerticalAlignment.center] + mark * 0.32 }
                 }
-                Text(verbatim: ChatWords.sentences(item.text)).chatFont(size: ChatType.line)
+                Text(verbatim: words).chatFont(size: ChatType.line)
                     .foregroundStyle(
                         // A plain one is quiet, as the window has it.
                         item["tone"]?.string == "bad"
@@ -1179,6 +1188,16 @@ struct ChatNote: View {
                 }
             }
         }
+    /// The engine's sentences in the phone's language; what the agent named or said in
+    /// them stays as it is.
+    private var words: String {
+        switch item["of"]?.string {
+        case "why": ChatWords.local(item.text)
+        case "recap": ChatWords.recap(item.text)
+        default: ChatWords.sentences(item.text)
+        }
+    }
+
     }
 
     /// At most three; a note of before names one in `action`.

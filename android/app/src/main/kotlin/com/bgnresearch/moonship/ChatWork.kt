@@ -138,14 +138,15 @@ internal fun workFit(name: Int, word: Int, what: Int, end: Int, gap: Int, room: 
 
 /** The [name] of what was done, [what] it acted on and what came of it, the [end], laid as [workFit] says. A [path] is one line and keeps its own end, the
  * file's name; what a sub-agent was given is no code but words ([told]). While it [runs], what it acted on is whole beside the name or on two lines under
- * it, and does not move as its time grows: there is room for the widest from the start. [near]: the end comes right after the rest, as in a sentence. */
+ * it, and does not move as its time grows: there is room for the widest from the start. [near]: the end comes right after the rest, as in a sentence. The name
+ * is of two lines at most, or [whole]. */
 @Composable
 internal fun WorkWords(name: String, what: String, modifier: Modifier = Modifier, tint: Color = ink.text, path: Boolean = false, told: Boolean = false, runs: Boolean = false,
-    near: Boolean = false, tag: String = "", end: @Composable () -> Unit) {
+    near: Boolean = false, tag: String = "", whole: Boolean = false, end: @Composable () -> Unit) {
     val style = if (told) Type.row else Type.code
     val widest = if (runs) rememberTextMeasurer().measure(duration(3_599_000), Work.count).size.width else 0
     Layout(listOf(
-        { Text(name, color = tint, style = Work.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        { Text(name, color = tint, style = Work.name, maxLines = if (whole) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis) },
         { if (what.isNotEmpty()) Text(what, Modifier.tagged(tag), color = ink.muted, style = style, maxLines = if (runs && !path) 2 else 1,
             overflow = if (path) TextOverflow.StartEllipsis else TextOverflow.Ellipsis) },
         end,
@@ -344,8 +345,10 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, it
     val open = room.opened[item.id] == true
     val doing = item.state == "doing"
     val stop = doing && stops(item)
-    val title = stepTitle(item)
-    val what = item.acted
+    // The agent's own words for it stand alone: opened, it says what ran.
+    val about = item.about
+    val title = about ?: stepTitle(item)
+    val what = if (about == null) item.acted else ""
     // Beside a Stop the line is as high as that is.
     val over = if (stop) 14.dp else Work.over
     val press = {
@@ -355,7 +358,8 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, it
     Column(Modifier.fillMaxWidth().within(depth)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(item) }, press.takeIf { opens }, if (opens) folded(open) else null, over) {
-                WorkWords(title, what, Modifier.weight(1f), path = verb == "read" || verb == "edit", told = verb == "agent", runs = doing, tag = "step-what-${item.id}") { StepEnd(room, item) }
+                WorkWords(title, what, Modifier.weight(1f), path = verb == "read" || verb == "edit", told = verb == "agent", runs = doing, tag = "step-what-${item.id}",
+                    whole = open && about != null) { StepEnd(room, item) }
             }
             if (stop) Box(Modifier.heightIn(min = with(LocalDensity.current) { Type.row.lineHeight.toDp() } + over * 2), contentAlignment = Alignment.Center) { StepStop(room, item, title) }
         }
