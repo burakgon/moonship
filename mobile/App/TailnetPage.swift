@@ -143,6 +143,7 @@ struct TailnetNeed: View {
         case .expired:
             words(Text("Your sign-in has run out."))
             TailnetSignIn(again: true)
+            if let why = tailnet.trouble { words(Text(verbatim: why)) }
         case .failed:
             if let why = tailnet.trouble { words(Text(verbatim: why)) }
             Button("Try Again") { tailnet.signIn() }.accessibilityIdentifier("tailscale-again")

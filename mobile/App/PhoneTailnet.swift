@@ -53,6 +53,8 @@ final class PhoneTailnet {
     @ObservationIgnored private var following: Task<Void, Never>?
     /// Tailscale's own page, where a person signs in.
     @ObservationIgnored private var page: ASWebAuthenticationSession?
+    /// Ends a sign-in whose page does not come.
+    @ObservationIgnored private var late: Task<Void, Never>?
     @ObservationIgnored private var window: SignInWindow?
 
     /// Signed in, whatever the network says of it now.
@@ -85,7 +87,7 @@ final class PhoneTailnet {
             }
             begin()
             pause(false)
-            signingIn = true
+            expectPage()
             TailnetLibrary.start(setup(key))
             follow()
             turnPage()
@@ -94,7 +96,19 @@ final class PhoneTailnet {
         }
     }
 
-    /// The page was closed before anybody had signed in.
+    /// A sign-in begins, and its page is waited for so `long`: without the
+    /// internet the address of it never comes.
+    func expectPage(for long: Duration = .seconds(30)) {
+        signingIn = true
+        late?.cancel()
+        late = Task { [weak self] in
+            guard (try? await Task.sleep(for: long)) != nil, let self, signingIn, page == nil else { return }
+            giveUp()
+            failure = String(localized: "Tailscale could not be reached.")
+        }
+    }
+
+    /// The page was closed before anybody had signed in, or never came.
     func giveUp() {
         guard signingIn else { return }
         signingIn = false
@@ -143,6 +157,7 @@ final class PhoneTailnet {
     /// phone. Here nothing of it is left in either case.
     func signOut() async -> Bool {
         signingIn = false
+        failure = nil
         turnPage()
         let told = await TailnetLibrary.signOut()
         pause(false)
@@ -189,7 +204,7 @@ final class PhoneTailnet {
                 guard told != stand else { continue }
                 let arrived = told.state == .on && stand.state != .on
                 stand = told
-                if signingIn, [.on, .approval, .locked].contains(told.state) { signingIn = false }
+                if signingIn, [.on, .approval, .locked, .failed].contains(told.state) { signingIn = false }
                 turnPage()
                 if arrived { ProfileWindows.shared.reached(where: Self.leads) }
             }
