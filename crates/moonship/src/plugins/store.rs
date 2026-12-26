@@ -4,7 +4,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-/// What a person allowed of a Plugin, and what is kept of its use.
+/// What a person allowed of a Plugin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kept {
     /// The Git address or the folder it came from.
@@ -13,13 +13,11 @@ pub struct Kept {
     pub commit: String,
     pub sum: String,
     pub on: bool,
-    /// The agent last chosen for each command, by the command's id.
-    pub last: Vec<(String, String)>,
 }
 
 impl Kept {
     pub fn parse(text: &str) -> Option<Kept> {
-        let mut kept = Kept { source: String::new(), commit: String::new(), sum: String::new(), on: true, last: Vec::new() };
+        let mut kept = Kept { source: String::new(), commit: String::new(), sum: String::new(), on: true };
         for line in text.lines() {
             let Some((name, value)) = line.split_once(" = ") else { continue };
             match name {
@@ -27,31 +25,14 @@ impl Kept {
                 "commit" => kept.commit = value.to_owned(),
                 "sum" => kept.sum = value.to_owned(),
                 "on" => kept.on = value == "yes",
-                _ => {
-                    if let Some(command) = name.strip_prefix("last.") {
-                        kept.last.push((command.to_owned(), value.to_owned()));
-                    }
-                }
+                _ => {}
             }
         }
         (!kept.source.is_empty() && kept.sum.len() == 64).then_some(kept)
     }
 
     pub fn text(&self) -> String {
-        let mut text = format!("source = {}\ncommit = {}\nsum = {}\non = {}\n", self.source, self.commit, self.sum, if self.on { "yes" } else { "no" });
-        for (command, agent) in &self.last {
-            text.push_str(&format!("last.{command} = {agent}\n"));
-        }
-        text
-    }
-
-    pub fn last(&self, command: &str) -> Option<&str> {
-        self.last.iter().find(|(of, _)| of == command).map(|(_, agent)| agent.as_str())
-    }
-
-    pub fn chose(&mut self, command: &str, agent: &str) {
-        self.last.retain(|(of, _)| of != command);
-        self.last.push((command.to_owned(), agent.to_owned()));
+        format!("source = {}\ncommit = {}\nsum = {}\non = {}\n", self.source, self.commit, self.sum, if self.on { "yes" } else { "no" })
     }
 }
 
@@ -65,6 +46,7 @@ pub fn sum(root: &Path) -> Result<String, String> {
 /// Every file under `root` but Git's own, by its path, with what is summed
 /// of it, in the order of their paths.
 pub fn files(root: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let root = &root.canonicalize().map_err(|e| format!("{} cannot be read: {e}", root.display()))?;
     let mut files = Vec::new();
     walk(root, root, &mut files)?;
     files.sort();
@@ -205,7 +187,7 @@ pub(super) mod tests {
 
     #[test]
     fn what_was_allowed_reads_back_as_it_was_written() {
-        let kept = Kept { source: "https://github.com/someone/post-quantum-migrate".into(), commit: "0123abcd".into(), sum: "ff".repeat(32), on: false, last: vec![("sweep".into(), "codex".into())] };
+        let kept = Kept { source: "https://github.com/someone/post-quantum-migrate".into(), commit: "0123abcd".into(), sum: "ff".repeat(32), on: false };
         assert_eq!(Kept::parse(&kept.text()), Some(kept));
         assert_eq!(Kept::parse("source = x\n"), None);
     }

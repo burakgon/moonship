@@ -46,27 +46,31 @@ pub struct Offer<'a> {
     pub source: &'a str,
     pub commit: &'a str,
     pub sum: &'a str,
-    pub files: usize,
+    /// Every file, by its path.
+    pub paths: Vec<String>,
     /// Against what was allowed before, each file `+` new, `-` gone or `~`
     /// changed; empty for a Plugin not here before.
     pub changed: Vec<String>,
-    pub before: Option<String>,
+    pub before: Option<&'a Kept>,
 }
 
-/// What came of adding.
+/// What came of adding, or of turning off or on: the places its skills
+/// were linked at, or taken from.
 #[derive(Debug)]
 pub struct Added {
     pub id: String,
+    pub on: bool,
     pub linked: Vec<PathBuf>,
     /// Places where something of the person's is, which stays.
     pub kept_back: Vec<PathBuf>,
 }
 
 impl Plugins {
+    /// Beside Restore's file, as what a person said of agent setup is: of
+    /// this computer, never carried with the settings (ADR-0072).
     pub fn here() -> Result<Plugins, String> {
-        let config = crate::settings::path().and_then(|path| Some(path.parent()?.to_owned())).ok_or("there is no home folder")?;
         let state = crate::restore::path().and_then(|path| Some(path.parent()?.to_owned())).ok_or("there is no home folder")?;
-        Ok(Plugins { folder: config.join("plugins"), data: state.join("plugins"), homes: Homes::here()? })
+        Ok(Plugins { folder: state.join("plugins"), data: state.join("plugin-data"), homes: Homes::here()? })
     }
 
     pub fn root(&self, id: &str) -> PathBuf {
@@ -78,11 +82,37 @@ impl Plugins {
     }
 
     pub fn kept(&self, id: &str) -> Option<Kept> {
+        if !manifest::valid_id(id) {
+            return None;
+        }
         std::fs::read_to_string(self.kept_file(id)).ok().and_then(|text| Kept::parse(&text))
     }
 
     pub fn keep(&self, id: &str, kept: &Kept) -> Result<(), String> {
         write(&self.kept_file(id), kept.text().as_bytes())
+    }
+
+    fn chosen_file(&self, id: &str) -> PathBuf {
+        self.data.join(id).join("chosen")
+    }
+
+    /// The agent last chosen for command `command` of Plugin `id`.
+    pub fn last(&self, id: &str, command: &str) -> Option<String> {
+        let text = std::fs::read_to_string(self.chosen_file(id)).ok()?;
+        text.lines().find_map(|line| Some(line.strip_prefix(command)?.strip_prefix(" = ")?.to_owned()))
+    }
+
+    pub fn chose(&self, id: &str, command: &str, agent: &str) -> Result<(), String> {
+        let text = std::fs::read_to_string(self.chosen_file(id)).unwrap_or_default();
+        let mut lines: Vec<&str> = text.lines().filter(|line| line.split_once(" = ").is_none_or(|(of, _)| of != command)).collect();
+        let line = format!("{command} = {agent}");
+        lines.push(&line);
+        write(&self.chosen_file(id), format!("{}\n", lines.join("\n")).as_bytes())
+    }
+
+    /// Whether Plugin `id` is as it was allowed: its files have the sum kept.
+    pub fn as_allowed(&self, id: &str, kept: &Kept) -> bool {
+        store::sum(&self.root(id)).ok().as_deref() == Some(kept.sum.as_str())
     }
 
     pub fn manifest(&self, id: &str) -> Result<Manifest, String> {
@@ -103,46 +133,52 @@ impl Plugins {
         let manifest = read_manifest(source)?;
         complete(source, &manifest)?;
         let id = manifest.id.clone();
-        std::fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
-        let incoming = self.folder.join(format!(".incoming-{id}"));
-        let _ = std::fs::remove_dir_all(&incoming);
-        let taken = copy(source, &incoming).and_then(|()| store::files(&incoming));
-        let files = match taken {
-            Ok(files) => files,
-            Err(why) => {
-                let _ = std::fs::remove_dir_all(&incoming);
-                return Err(why);
-            }
-        };
+        // What is offered is summed as it is in `source`; only what has
+        // that sum is kept once it is allowed.
+        let files = store::files(source)?;
         let sum = store::sum_of(&files);
         let before = self.kept(&id);
         let changed = match (&before, store::files(&self.root(&id))) {
             (Some(_), Ok(old)) => changes(&old, &files),
             _ => Vec::new(),
         };
-        let offer = Offer { manifest: &manifest, source: from, commit, sum: &sum, files: files.len(), changed, before: before.as_ref().map(|kept| kept.sum.clone()) };
+        let paths: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
+        let offer = Offer { manifest: &manifest, source: from, commit, sum: &sum, paths, changed, before: before.as_ref() };
         if !allow(&offer) {
-            let _ = std::fs::remove_dir_all(&incoming);
             return Err("Nothing was added.".into());
+        }
+        std::fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
+        let incoming = self.folder.join(format!(".incoming-{id}"));
+        let _ = std::fs::remove_dir_all(&incoming);
+        let copied = copy(source, &incoming).and_then(|()| store::sum(&incoming));
+        if copied.as_deref() != Ok(sum.as_str()) {
+            let _ = std::fs::remove_dir_all(&incoming);
+            return Err(copied.err().unwrap_or_else(|| "The plugin changed while it was asked about. Nothing was added.".into()));
         }
         if before.is_some() && let Ok(old) = self.manifest(&id) {
             self.unlink(&old);
         }
         let _ = std::fs::remove_dir_all(self.root(&id));
         std::fs::rename(&incoming, self.root(&id)).map_err(|e| e.to_string())?;
-        let last = before.map(|kept| kept.last).unwrap_or_default();
-        self.keep(&id, &Kept { source: from.to_owned(), commit: commit.to_owned(), sum, on: true, last })?;
-        let (linked, kept_back) = self.link(&manifest);
-        Ok(Added { id, linked, kept_back })
+        // One turned off stays off through an update.
+        let on = before.is_none_or(|kept| kept.on);
+        self.keep(&id, &Kept { source: from.to_owned(), commit: commit.to_owned(), sum, on })?;
+        let (linked, kept_back) = if on { self.link(&manifest) } else { (Vec::new(), Vec::new()) };
+        Ok(Added { id, on, linked, kept_back })
     }
 
-    /// Turns a Plugin off, taking its skills away, or on again.
-    pub fn turn(&self, id: &str, on: bool) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
+    /// Turns a Plugin off, taking its skills away, or on again where it is
+    /// still as it was allowed.
+    pub fn turn(&self, id: &str, on: bool) -> Result<Added, String> {
         let mut kept = self.kept(id).ok_or_else(|| format!("There is no plugin {id} here."))?;
         let manifest = self.manifest(id)?;
+        if on && !self.as_allowed(id, &kept) {
+            return Err(format!("{id} is no longer as it was allowed: a file of it changed. Run moonship plugin update {id}."));
+        }
         kept.on = on;
         self.keep(id, &kept)?;
-        Ok(if on { self.link(&manifest) } else { (self.unlink(&manifest), Vec::new()) })
+        let (linked, kept_back) = if on { self.link(&manifest) } else { (self.unlink(&manifest), Vec::new()) };
+        Ok(Added { id: id.to_owned(), on, linked, kept_back })
     }
 
     /// Takes a Plugin away, and what its commands kept where `data` says.
@@ -278,13 +314,7 @@ fn changes(old: &[(String, Vec<u8>)], new: &[(String, Vec<u8>)]) -> Vec<String> 
 
 /// Writes `bytes` at `path` whole or not at all.
 pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let folder = path.parent().ok_or("it has no folder")?;
-    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let temporary = folder.join(format!(".{}.{}", path.file_name().and_then(|name| name.to_str()).unwrap_or("file"), std::process::id()));
-    std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path)).map_err(|e| {
-        let _ = std::fs::remove_file(&temporary);
-        format!("{} cannot be written: {e}", path.display())
-    })
+    crate::projects::tools::write_whole(path, bytes).map_err(|e| format!("{} cannot be written: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -315,7 +345,7 @@ mod tests {
     fn an_allowed_plugin_is_kept_and_its_skill_is_where_every_agent_reads_skills() {
         let lab = Lab::new("add");
         let plugins = plugins(&lab);
-        let added = plugins.add(&source(&lab, MANIFEST), "/somewhere/sweeper", "", |offer| offer.manifest.id == "sweeper" && offer.files == 3).unwrap();
+        let added = plugins.add(&source(&lab, MANIFEST), "/somewhere/sweeper", "", |offer| offer.manifest.id == "sweeper" && offer.paths.len() == 3).unwrap();
         assert_eq!(added.id, "sweeper");
         let skill = lab.at("config/plugins/sweeper/skills/sweeper");
         assert_eq!(link(&lab, ".claude/skills/sweeper"), Some(skill.clone()));
@@ -381,6 +411,21 @@ mod tests {
         }).unwrap();
         assert_eq!(seen, ["+ skills/sweeper/NEW.md", "~ skills/sweeper/detect.sh"]);
         assert_eq!(std::fs::read_to_string(lab.at("config/plugins/sweeper/skills/sweeper/detect.sh")).unwrap(), "echo more");
+    }
+
+    #[test]
+    fn an_update_keeps_a_plugin_off_and_one_changed_on_the_disk_is_not_turned_on() {
+        let lab = Lab::new("update-off");
+        let plugins = plugins(&lab);
+        plugins.add(&source(&lab, MANIFEST), "/x", "", |_| true).unwrap();
+        plugins.turn("sweeper", false).unwrap();
+        lab.write("source/skills/sweeper/SKILL.md", "---\nname: sweeper\n---\nmore\n");
+        let updated = plugins.add(&lab.at("source"), "/x", "", |_| true).unwrap();
+        assert!(!updated.on && !plugins.kept("sweeper").unwrap().on);
+        assert!(link(&lab, ".claude/skills/sweeper").is_none());
+        lab.write("config/plugins/sweeper/skills/sweeper/SKILL.md", "changed by somebody");
+        assert_eq!(plugins.turn("sweeper", true).unwrap_err(), "sweeper is no longer as it was allowed: a file of it changed. Run moonship plugin update sweeper.");
+        assert!(link(&lab, ".claude/skills/sweeper").is_none());
     }
 
     #[test]

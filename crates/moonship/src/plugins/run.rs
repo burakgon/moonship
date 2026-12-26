@@ -1,9 +1,9 @@
 //! Running a Plugin's command: a skill with the agent the person chose, in
-//! a Tab, or a script of the Plugin there, only as it was allowed.
+//! a Terminal of its own, or a script of the Plugin there, only as it was
+//! allowed.
 
 use super::install::Plugins;
 use super::manifest::{Command, Run};
-use super::store;
 use crate::wire::{Reply, Request};
 use std::path::PathBuf;
 
@@ -69,62 +69,73 @@ fn allowed(plugins: &Plugins, id: &str) -> Result<PathBuf, String> {
     if !kept.on {
         return Err(format!("{id} is off. Run moonship plugin on {id}."));
     }
-    let root = plugins.root(id);
-    if store::sum(&root).ok().as_deref() != Some(kept.sum.as_str()) {
+    if !plugins.as_allowed(id, &kept) {
         return Err(format!("{id} is no longer as it was allowed: a file of it changed. Run moonship plugin update {id}."));
     }
-    Ok(root)
+    Ok(plugins.root(id))
 }
 
 fn found<'a>(command: Option<&'a Command>, id: &str, named: &str) -> Result<&'a Command, String> {
     command.ok_or_else(|| format!("{id} has no command {named}."))
 }
 
+/// Whether `input` is what `command` asks for: some where it asks, none
+/// where it does not.
 fn needs(command: &Command, input: &[&str]) -> Result<(), String> {
+    let given = input.iter().any(|word| !word.trim().is_empty());
     match &command.input {
-        Some(asked) if input.iter().all(|word| word.trim().is_empty()) => Err(format!("{} needs: {asked}.", command.name)),
+        Some(asked) if !given => Err(format!("{} needs: {asked}.", command.name)),
+        None if given => Err(format!("{} takes no input.", command.name)),
         _ => Ok(()),
     }
 }
 
-/// Opens a Tab in this folder that runs command `command` of Plugin `id`:
-/// its skill with `agent`, or the one chosen, or its script. Its number.
-pub fn open(plugins: &Plugins, id: &str, command: &str, agent: Option<&str>, input: &[&str]) -> Result<(u32, String), String> {
+/// A Terminal a command opened.
+#[derive(Debug)]
+pub struct Opened {
+    pub terminal: u32,
+    /// The agent or profile it runs, none for a script.
+    pub agent: Option<String>,
+    /// What the person or the agent that asked should know.
+    pub warning: Option<String>,
+}
+
+/// Opens a Terminal, as a Tab, in this folder that runs command `command`
+/// of Plugin `id`: its skill with `agent`, or the one chosen, or its script.
+pub fn open(plugins: &Plugins, id: &str, command: &str, agent: Option<&str>, input: &[&str]) -> Result<Opened, String> {
     allowed(plugins, id)?;
     let manifest = plugins.manifest(id)?;
     let named = found(manifest.command(command), id, command)?;
     needs(named, input)?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?.display().to_string();
-    let (argv, env, with) = match &named.run {
+    let (argv, env, chosen, warning) = match &named.run {
         Run::Script { .. } => {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
             let mut argv = vec![exe, "plugin".into(), "exec".into(), id.into(), command.into(), "--".into()];
             argv.extend(input.iter().map(|word| word.to_string()));
-            (argv, environment(), String::new())
+            (argv, environment(), None, None)
         }
         Run::Skill { skill, words } => {
             let there = there();
             let there: Vec<&str> = there.iter().map(String::as_str).collect();
-            let mut kept = plugins.kept(id).ok_or_else(|| format!("There is no plugin {id} here."))?;
-            let agent = choose(&manifest.agents, agent, kept.last(command), &there)?;
-            let skill_here = plugins.skill_linked(&manifest, skill, &agent);
-            if !skill_here {
-                eprintln!("moonship: the skill {skill} is not where {agent} reads skills; it may not find it.");
-            }
+            let agent = choose(&manifest.agents, agent, plugins.last(id, command).as_deref(), &there)?;
+            let warning = (!plugins.skill_linked(&manifest, skill, &agent)).then(|| format!("The skill {skill} is not where {agent} reads skills; it may not find it."));
             let text = told(&agent, skill, words, input);
             let word = if agent.contains('@') { format!("agent:{agent}") } else { agent.clone() };
             let (argv, env) = crate::review::workspaces::program(&word, Some(&text), &crate::models::Choice::default()).map_err(|_| format!("{agent} cannot be started here."))?;
-            kept.chose(command, &agent);
-            plugins.keep(id, &kept)?;
-            (argv, env, agent)
+            (argv, env, Some(agent), warning)
         }
     };
-    match crate::cli::ask(&Request::Open { argv, cwd, env }) {
-        Ok(Reply::Opened { id }) => Ok((id, with)),
-        Ok(Reply::Failed { reason }) => Err(reason),
-        Ok(other) => Err(format!("unexpected reply: {other:?}")),
-        Err(e) => Err(e.to_string()),
+    let terminal = match crate::cli::ask(&Request::Open { argv, cwd, env }) {
+        Ok(Reply::Opened { id }) => id,
+        Ok(Reply::Failed { reason }) => return Err(reason),
+        Ok(other) => return Err(format!("unexpected reply: {other:?}")),
+        Err(e) => return Err(e.to_string()),
+    };
+    if let Some(agent) = &chosen {
+        plugins.chose(id, command, agent)?;
     }
+    Ok(Opened { terminal, agent: chosen, warning })
 }
 
 fn environment() -> Vec<String> {

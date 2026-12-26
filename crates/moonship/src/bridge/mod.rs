@@ -181,7 +181,6 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
             | "resize"
             | "status"
             | "skill"
-            | "plugin"
             | "layout"
             | "sidebar"
             | "profiles"

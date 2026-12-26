@@ -50,7 +50,7 @@ impl Manifest {
 
     /// The name a skill of its folder `path` is called by.
     pub fn skill_name(path: &str) -> &str {
-        path.rsplit('/').next().unwrap_or(path)
+        Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path)
     }
 
     pub fn command(&self, id: &str) -> Option<&Command> {
@@ -93,7 +93,7 @@ fn read(text: &str, version: &str) -> Result<Manifest, String> {
         name: string(&value, "name")?,
         version: string(&value, "version")?,
         description: optional(&value, "description")?.unwrap_or_default(),
-        agents: if value.get("agents").is_some() { strings(&value, "agents")? } else { Vec::new() },
+        agents: agents(&value)?,
         icon,
         skills,
         commands,
@@ -136,6 +136,19 @@ fn optional(value: &Value, name: &str) -> Result<Option<String>, String> {
 
 fn string(value: &Value, name: &str) -> Result<String, String> {
     optional(value, name)?.filter(|text| !text.trim().is_empty()).ok_or_else(|| format!("it says no {name}."))
+}
+
+/// The agents a Plugin is for, each one Moonship gives skills to; none
+/// said is every one.
+fn agents(value: &Value) -> Result<Vec<String>, String> {
+    if value.get("agents").is_none() {
+        return Ok(Vec::new());
+    }
+    let agents = strings(value, "agents")?;
+    match agents.iter().find(|agent| !crate::agents::SETS_UP.iter().any(|known| known.name() == agent.as_str())) {
+        Some(unknown) => Err(format!("agents names {unknown}, which is no agent Moonship gives skills to.")),
+        None => Ok(agents),
+    }
 }
 
 fn strings(value: &Value, name: &str) -> Result<Vec<String>, String> {

@@ -16,11 +16,15 @@ pub enum Place {
 }
 
 impl Place {
-    /// The place of the folder a command runs in.
+    /// The place of the folder a command runs in: its Project, as its
+    /// actions have it, so that every workspace of one shares it; the
+    /// computer outside a repository.
     pub fn of(folder: &Path) -> Place {
-        let top = crate::projects::tools::git_command(folder).ok().and_then(|mut git| git.args(["rev-parse", "--show-toplevel"]).stdin(std::process::Stdio::null()).output().ok()).filter(|out| out.status.success()).and_then(|out| String::from_utf8(out.stdout).ok()).map(|text| PathBuf::from(text.trim()));
-        let folder = top.unwrap_or_else(|| folder.to_owned());
-        Place::Folder(folder.canonicalize().unwrap_or(folder))
+        let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
+        match folder.to_str().and_then(crate::projects::repositories::root_of) {
+            Some(root) => Place::Folder(PathBuf::from(root)),
+            None => Place::Computer,
+        }
     }
 
     fn file(&self, data: &Path, id: &str) -> PathBuf {

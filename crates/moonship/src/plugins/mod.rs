@@ -1,5 +1,6 @@
 //! Plugins: repositories of somebody's that a person allowed, whose skills
-//! every agent here reads and whose commands run in a Tab (ADR-0080).
+//! every agent here reads and whose commands run in Terminals of their own
+//! (ADR-0080).
 
 mod data;
 mod install;
@@ -12,6 +13,8 @@ use data::Place;
 use install::{Offer, Plugins};
 use manifest::Run;
 use std::io::{BufRead, IsTerminal, Read, Write};
+use std::os::unix::fs::DirBuilderExt;
+use std::time::Duration;
 use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "usage: moonship plugin list [--json]       the plugins of this computer, their skills
@@ -56,8 +59,14 @@ pub fn command(args: &[&str]) -> Result<(), String> {
         ["remove", id, "--data"] | ["remove", "--data", id] => remove(id, true),
         ["run", id, command, rest @ ..] => {
             let (agent, input) = run_words(rest)?;
-            let (terminal, agent) = run::open(&Plugins::here()?, id, command, agent, &input)?;
-            if agent.is_empty() { println!("{terminal}") } else { println!("{terminal} {agent}") }
+            let opened = run::open(&Plugins::here()?, id, command, agent, &input)?;
+            if let Some(warning) = &opened.warning {
+                eprintln!("moonship: {warning}");
+            }
+            match &opened.agent {
+                Some(agent) => println!("{} {agent}", opened.terminal),
+                None => println!("{}", opened.terminal),
+            }
             Ok(())
         }
         ["exec", id, command, "--", input @ ..] => exec(id, command, input),
@@ -101,7 +110,10 @@ fn place(rest: &[&str]) -> Result<Place, String> {
 
 fn known(id: &str) -> Result<Plugins, String> {
     let plugins = Plugins::here()?;
-    plugins.kept(id).map(|_| plugins.clone()).ok_or_else(|| format!("There is no plugin {id} here."))
+    match plugins.kept(id) {
+        Some(_) => Ok(plugins),
+        None => Err(format!("There is no plugin {id} here.")),
+    }
 }
 
 fn person(cannot: &str) -> Result<(), String> {
@@ -119,7 +131,7 @@ fn list(as_json: bool) -> Result<(), String> {
         println!("No plugins here. Add one with moonship plugin add <git address|folder>.");
     }
     for (manifest, kept) in all {
-        let state = if !kept.on { "off" } else if store::sum(&plugins.root(&manifest.id)).ok().as_deref() == Some(kept.sum.as_str()) { "on" } else { "changed since it was allowed" };
+        let state = if !kept.on { "off" } else if plugins.as_allowed(&manifest.id, &kept) { "on" } else { "changed since it was allowed" };
         println!("{} {} ({state})  {}", manifest.id, manifest.version, manifest.name);
         for command in &manifest.commands {
             println!("    {:<16}{}", command.id, command.name);
@@ -149,10 +161,11 @@ pub fn json() -> Result<String, String> {
     Ok(format!(r#"{{"plugins":[{}]}}"#, items.join(",")))
 }
 
-/// Runs a command for a tool: the Tab it opened, as JSON.
+/// Runs a command for a tool: the Terminal it opened, as JSON.
 pub fn run_json(id: &str, command: &str, agent: Option<&str>, input: &[&str]) -> Result<String, String> {
-    let (terminal, agent) = run::open(&Plugins::here()?, id, command, agent, input)?;
-    Ok(format!(r#"{{"terminal":{terminal},"agent":{}}}"#, if agent.is_empty() { "null".to_owned() } else { quoted(&agent) }))
+    let opened = run::open(&Plugins::here()?, id, command, agent, input)?;
+    let text = |value: &Option<String>| value.as_deref().map_or("null".to_owned(), quoted);
+    Ok(format!(r#"{{"terminal":{},"agent":{},"warning":{}}}"#, opened.terminal, text(&opened.agent), text(&opened.warning)))
 }
 
 /// Whether `source` is a folder here rather than a Git address.
@@ -161,8 +174,11 @@ fn folder(source: &str) -> Option<PathBuf> {
     path.is_dir().then(|| path.canonicalize().unwrap_or_else(|_| path.to_owned()))
 }
 
+/// How long fetching a Plugin may take.
+const FETCHING: Duration = Duration::from_secs(300);
+
 /// Adds or updates from `source`: a folder as it is, or a Git address
-/// fetched into a folder of its own first.
+/// fetched first into a folder of its own that nobody else can open.
 fn fetch_and_add(plugins: &Plugins, source: &str, yes: bool, update_of: Option<&str>) -> Result<(), String> {
     if let Some(folder) = folder(source) {
         let label = folder.display().to_string();
@@ -171,19 +187,23 @@ fn fetch_and_add(plugins: &Plugins, source: &str, yes: bool, update_of: Option<&
     if !(source.starts_with("https://") || source.starts_with("ssh://") || source.starts_with("git@")) {
         return Err(format!("{source} is neither a folder here nor a Git address (https://, ssh:// or git@)."));
     }
-    let fetched = std::env::temp_dir().join(format!("moonship-plugin-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&fetched);
-    let parent = std::env::temp_dir();
-    let mut git = crate::projects::tools::git_command(&parent)?;
-    let cloned = git.args(["clone", "--quiet", "--depth", "1", "--", source]).arg(&fetched).env("GIT_ALLOW_PROTOCOL", "ssh:https").env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes").stdin(std::process::Stdio::null()).status().map_err(|e| format!("git could not start: {e}"))?;
-    let result = if !cloned.success() {
-        Err(format!("git could not fetch {source}."))
-    } else {
-        let commit = crate::projects::tools::git_command(&fetched).ok().and_then(|mut git| git.args(["rev-parse", "HEAD"]).stdin(std::process::Stdio::null()).output().ok()).and_then(|out| String::from_utf8(out.stdout).ok()).map(|text| text.trim().to_owned()).unwrap_or_default();
+    let mut seed = [0u8; 8];
+    crate::sys::random(&mut seed).map_err(|e| e.to_string())?;
+    let around = std::env::temp_dir().join(format!("moonship-plugin-{}", store::hex(&seed)));
+    std::fs::DirBuilder::new().mode(0o700).create(&around).map_err(|e| format!("{} cannot be made: {e}", around.display()))?;
+    let fetched = around.join("plugin");
+    let result = clone(source, &around, &fetched).and_then(|()| {
+        let commit = crate::projects::tools::git(&fetched, &["rev-parse", "HEAD"], Duration::from_secs(10)).map(|text| text.trim().to_owned()).unwrap_or_default();
         keep(plugins, &fetched, source, &commit, yes, update_of)
-    };
-    let _ = std::fs::remove_dir_all(&fetched);
+    });
+    let _ = std::fs::remove_dir_all(&around);
     result
+}
+
+fn clone(source: &str, around: &Path, into: &Path) -> Result<(), String> {
+    let mut git = crate::projects::tools::git_command(around)?;
+    git.args(["clone", "--quiet", "--depth", "1", "--", source]).arg(into).env("GIT_ALLOW_PROTOCOL", "ssh:https").env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    crate::review::capture(&mut git, None, FETCHING, 1 << 20, false, "git").map(drop).map_err(|_| format!("git could not fetch {source}."))
 }
 
 fn keep(plugins: &Plugins, root: &Path, source: &str, commit: &str, yes: bool, update_of: Option<&str>) -> Result<(), String> {
@@ -192,21 +212,28 @@ fn keep(plugins: &Plugins, root: &Path, source: &str, commit: &str, yes: bool, u
             eprintln!("moonship: {source} is now the plugin {}, not {}.", offer.manifest.id, update_of.unwrap_or_default());
             return false;
         }
-        if offer.before.as_deref() == Some(offer.sum) {
+        if offer.before.is_some_and(|kept| kept.sum == offer.sum) {
             println!("{} is as it was allowed; nothing changed.", offer.manifest.id);
         }
         show(offer);
         yes || ask("Allow this plugin?")
     })?;
-    for place in &added.linked {
-        println!("Skill linked at {}", place.display());
-    }
-    for place in &added.kept_back {
-        println!("Left alone: {} is not Moonship's.", place.display());
-    }
-    println!("Added {}.", added.id);
+    told(&added);
+    println!("Added {}{}.", added.id, if added.on { "" } else { ", off as it was" });
     Ok(())
 }
+
+fn told(added: &install::Added) {
+    for place in &added.linked {
+        println!("{} {}", if added.on { "Skill linked at" } else { "Skill taken from" }, place.display());
+    }
+    for place in &added.kept_back {
+        println!("Left alone: {} is not this plugin's.", place.display());
+    }
+}
+
+/// The most files an offer names one by one.
+const SHOWN: usize = 60;
 
 fn show(offer: &Offer) {
     let manifest = offer.manifest;
@@ -215,10 +242,13 @@ fn show(offer: &Offer) {
         println!("{}", manifest.description);
     }
     println!("From:     {}", offer.source);
+    if let Some(before) = offer.before.filter(|before| before.source != offer.source) {
+        println!("          It came from {} before.", before.source);
+    }
     if !offer.commit.is_empty() {
         println!("Commit:   {}", offer.commit);
     }
-    println!("Files:    {}, SHA-256 {}", offer.files, offer.sum);
+    println!("SHA-256:  {}", offer.sum);
     println!("Agents:   {}", if manifest.agents.is_empty() { "every agent".to_owned() } else { manifest.agents.join(", ") });
     for skill in &manifest.skills {
         println!("Skill:    {}", manifest::Manifest::skill_name(skill));
@@ -230,14 +260,17 @@ fn show(offer: &Offer) {
         };
         println!("Command:  {:<12}{} ({})", command.id, command.name, runs.trim());
     }
-    if offer.before.is_some() {
-        println!("Changed since it was allowed: {}", if offer.changed.is_empty() { "nothing".to_owned() } else { offer.changed.len().to_string() });
-        for line in offer.changed.iter().take(60) {
-            println!("    {line}");
-        }
-        if offer.changed.len() > 60 {
-            println!("    and {} more", offer.changed.len() - 60);
-        }
+    let (heading, lines) = match offer.before {
+        Some(_) if offer.changed.is_empty() => ("Changed since it was allowed: nothing".to_owned(), &[][..]),
+        Some(_) => (format!("Changed since it was allowed: {}", offer.changed.len()), &offer.changed[..]),
+        None => (format!("Files: {}", offer.paths.len()), &offer.paths[..]),
+    };
+    println!("{heading}");
+    for line in lines.iter().take(SHOWN) {
+        println!("    {line}");
+    }
+    if lines.len() > SHOWN {
+        println!("    and {} more", lines.len() - SHOWN);
     }
     println!("Its scripts run only when you run their commands. Read them before you allow it: {}", offer.source);
 }
@@ -269,13 +302,7 @@ fn turn(id: &str, on: bool) -> Result<(), String> {
     if on {
         person("turn a plugin on")?;
     }
-    let (changed, kept_back) = Plugins::here()?.turn(id, on)?;
-    for place in changed {
-        println!("{} {}", if on { "Skill linked at" } else { "Skill taken from" }, place.display());
-    }
-    for place in kept_back {
-        println!("Left alone: {} is not Moonship's.", place.display());
-    }
+    told(&Plugins::here()?.turn(id, on)?);
     Ok(())
 }
 
@@ -285,7 +312,7 @@ fn remove(id: &str, data: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// What a Tab of a script command runs: the script, if the Plugin is still
+/// What the Terminal of a script command runs: the script, if the Plugin is still
 /// as it was allowed, in this folder, in place of this program.
 fn exec(id: &str, command: &str, input: &[&str]) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
