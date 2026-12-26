@@ -672,6 +672,17 @@ has no `turn`; a message sent into a running turn has it.
             "Asking a sub-agent" then (0.48). What such a step does and says may come after later turns, `at`
             and all: it belongs under its step (`in`), in the turn that started it.
             One rule finds a sub-agent at work, for every agent: "verb":"agent", `doing`, `background`, and no `in`.
+            `"does":{"text":"Run the tests","since"?}` (0.48) on such a step, or on one its agent waits for, is what the
+            sub-agent does now and since when, in the words `now` has for the agent itself, with no more than the ends of
+            long paths ("Reading …/src/main.rs"). It comes of the steps inside it; of Claude Code's in a Terminal, which
+            tells none, of the end of the record Claude Code keeps of each, looked at once a second and only while a
+            client is there. None while that is not known, and none once it ended: a client says then that it is a
+            sub-agent, and never that it works on something. `came` is what came of one that ended, in one line: why it
+            failed, as its `why` says ("You've hit your weekly limit · resets 9pm"), else how its report begins; none
+            where there is neither, or it was stopped, and `state` says it. A client lists those that ended beside the ones at work.
+            Claude Code tells that one ended while work of its own goes on in the background, after which it may go on by
+            itself: it is `done`, "Its own work in the background goes on." in `why` and `came`, and `doing` again, as the
+            same step, once it writes again.
             Codex and Antigravity end the step that began one at once and the sub-agent goes on in a conversation of
             its own (0.38), so a step of theirs that was `done` is `doing` again, under the title "Asking a
             sub-agent", for as long as the sub-agent works, and once more when it is given more: with Codex the step

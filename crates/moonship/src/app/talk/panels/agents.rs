@@ -18,8 +18,8 @@ pub struct Agents {
     agent: String,
     place: Place,
     told: Option<J>,
-    /// Those at work now: what each does.
-    working: Vec<String>,
+    /// Those at work now: what each was begun for, and what it does.
+    working: Vec<(String, String)>,
 }
 
 impl Agents {
@@ -56,7 +56,7 @@ impl Kind for Agents {
     }
 
     fn follows(&mut self, conv: &Conversation) {
-        self.working = crate::app::talk::reading::works(conv).into_iter().filter(|w| w.agent).map(|w| if w.what.is_empty() { w.title } else { w.what }).collect();
+        self.working = crate::app::talk::reading::works(conv).into_iter().filter(|work| work.agent).map(|work| (work.title, work.under)).collect();
     }
 
     fn lines(&self) -> Vec<Line> {
@@ -65,8 +65,8 @@ impl Kind for Agents {
         let mut lines = vec![];
         if !self.working.is_empty() {
             lines.push(Line::Heading("Working now".into()));
-            for what in &self.working {
-                lines.push(Line::Row(Row { icon: Some(Icon::Agent), dot: Some(Tone::Working), title: what.clone(), ..Row::default() }));
+            for (what, does) in &self.working {
+                lines.push(Line::Row(Row { icon: Some(Icon::Agent), dot: Some(Tone::Working), title: what.clone(), under: does.clone(), ..Row::default() }));
             }
         } else if told.flag("untold") {
             lines.push(Line::Say(format!("{} does not say which sub-agents work now.", self.agent), Tone::Quiet, vec![]));

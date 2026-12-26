@@ -92,3 +92,30 @@ fn the_end_of_a_chat_says_what_the_agent_does_now_and_for_how_long() {
     let scene = app.scene();
     assert!(scene.contains("Worked for ") && scene.contains("\ntalk-line-work ") && !scene.contains("\ntalk-now "), "{scene}");
 }
+
+#[test]
+fn the_list_over_the_field_says_what_each_sub_agent_does_now_and_how_others_ended() {
+    let host = Client::new();
+    let agent = |id: &str, more: &str| format!(r#"{{"id":"{id}","kind":"step","turn":"t1","verb":"agent","title":"Asking a sub-agent","what":"Look at {id}","background":true,{more}}}"#);
+    let mut set = vec![r#"{"id":"u1","kind":"user","text":"Look at all of it","files":[],"state":"sent"},{"id":"t1","kind":"turn","began":-5000}"#.to_owned()];
+    set.push(agent("e1", r#""state":"done","ms":4000,"out":"Nothing is wrong there. It is well tested.""#));
+    set.push(agent("e2", r#""state":"failed","ms":3000,"why":"You’ve hit your weekly limit""#));
+    set.extend((1..=10).map(|k| agent(&format!("a{k}"), r#""state":"doing""#)));
+    set.push(r#"{"id":"s1","kind":"step","turn":"t1","in":"a1","verb":"run","title":"Running","what":"make test","about":"Run the tests","state":"doing"}"#.into());
+    let id = play(&host, &format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n", set.join(",")));
+    let mut app = open(&host);
+    see(&mut app, "10 sub-agents working");
+    app.click(&format!("talk-line-work {id}"));
+    see(&mut app, "\ntalk-works ");
+    let scene = app.scene();
+    assert!(scene.contains("Look at a1 · Run the tests") && scene.contains("Look at a2 · Sub-agent"), "{scene}");
+    assert!(!scene.contains("\ntalk-work a10 "), "more than are seen at once: {scene}");
+    // The wheel over it moves it to those that ended, the worst first.
+    let list = rect_of(&scene, "talk-works ");
+    app.ask(&format!("wheel {} {} -60", list[0] + list[2] / 2, list[1] + list[3] / 2));
+    see(&mut app, "\ntalk-work e1 ");
+    let scene = app.scene();
+    assert!(scene.contains("Look at a10 · Sub-agent") && scene.contains("Look at e2 · You’ve hit your weekly limit ended Failed") && scene.contains("Look at e1 · Nothing is wrong there. ended Done"), "{scene}");
+    assert!(rect_of(&scene, "talk-work e2 ")[1] < rect_of(&scene, "talk-work e1 ")[1], "{scene}");
+    assert!(scene.contains("follow true"), "the chat under it stays: {scene}");
+}

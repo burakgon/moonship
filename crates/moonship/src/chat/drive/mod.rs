@@ -415,6 +415,11 @@ pub enum Event {
     Begins(String),
     /// The agent will never read it: back to the head of the queue.
     Unread(String),
+    /// What the sub-agent of step `step` is at, where what it does is told in
+    /// no items of this chat (0.48): its own steps under way, the newest
+    /// first, each with when it `began`, else what it did last, and when that
+    /// was. With none of them, nothing is known of it.
+    Inside { step: String, own: Vec<J>, last: f64 },
     /// It was never given to the agent, whose process did not start: it
     /// failed, and may be sent again.
     NotSent(String),

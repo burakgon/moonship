@@ -116,6 +116,23 @@ pub(in crate::chat::drive) fn done(item: &J, name: &str, input: &J, folder: &str
     if item.str("verb") == Some("agent") { "Asked a sub-agent".into() } else { describe(name, input, folder).2 }
 }
 
+/// Whether a sub-agent that Claude's notice says ended waits for work of its
+/// own in the background, after which it may go on by itself.
+pub(in crate::chat::drive) fn waits(summary: &str) -> bool {
+    summary.trim_end().ends_with("is waiting on its own background work")
+}
+
+/// What Claude's notice says of a sub-agent beside how it ended: why it
+/// failed, without what only a log needs, or that it waits.
+pub(in crate::chat::drive) fn why_ended(how: &str, summary: &str) -> Option<String> {
+    if how != "failed" {
+        return waits(summary).then(|| "Its own work in the background goes on.".to_owned());
+    }
+    let why = summary.split_once("\" failed: ")?.1;
+    let why = why.strip_prefix("Agent terminated early due to an API error: ").unwrap_or(why);
+    line(why.split(" (error type ").next().unwrap_or(why))
+}
+
 /// The tasks Claude Code keeps a list of (`TaskCreate`, `TaskUpdate`; before
 /// them `TodoWrite`): the plan of the chat.
 #[derive(Debug, Default)]

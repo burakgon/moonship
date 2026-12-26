@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 mod asked;
 mod chosen;
+mod inside;
 pub mod line;
 mod measured;
 mod rests;
@@ -165,6 +166,8 @@ pub struct Follow {
     /// be opened yet.
     copied: Option<shows::Copied>,
     late: Vec<shows::Late>,
+    /// What its sub-agents do, while somebody looks.
+    inside: inside::Inside,
     /// The line to Moonship's mod in this Claude Code, and what it measured.
     line: line::Line,
     measured: measured::Measured,
@@ -186,6 +189,7 @@ impl Follow {
             version: None,
             began: 0,
             behind: false,
+            inside: inside::Inside::default(),
             line: line::Line::new(pid),
             measured: measured::Measured::default(),
             told,
@@ -978,6 +982,7 @@ impl Driver for Follow {
     fn clients(&mut self, count: usize) {
         self.watch.clients(count);
         self.looked_at(count > 0);
+        self.looked_inside(count > 0);
         self.comes(Instant::now());
     }
 
@@ -1040,6 +1045,7 @@ impl Driver for Follow {
         if self.watch.due(now, !self.out.is_empty()) {
             self.hear(now);
         }
+        self.look_inside(now);
     }
 
     fn events(&mut self) -> Vec<Event> {

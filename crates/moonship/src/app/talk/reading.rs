@@ -4,10 +4,12 @@
 //! on by itself above the field, "Jump to Latest", and the card about the
 //! conversation.
 
-use super::feed::{Body, Built, took};
+use super::feed::{Body, Built};
 use super::panels::line::Part;
 use super::model::{Conversation, Item};
 use super::view::{Frame, Talk, Want};
+use super::work::over;
+pub use super::work::{Work, works};
 use crate::app::card::{self, Paint, tint};
 use crate::app::glyphs::Style;
 use crate::app::icons::Icon;
@@ -33,9 +35,8 @@ const MARK_LEAST: f64 = 5.;
 const MARK_WIDE: f64 = 18.;
 /// How far from the rail a press still reaches it.
 const MARK_REACH: f64 = 10.;
-/// The cards: the one about the conversation, the rows of the strip's list.
+/// The card about the conversation.
 const ABOUT_WIDE: f64 = 360.;
-const WORK_ROW: f64 = 40.;
 const PAD: f64 = 14.;
 /// What the card says of the files at most before "Review All Changes".
 const FILES_MOST: usize = 6;
@@ -109,21 +110,6 @@ pub struct Said {
     pub asked: bool,
 }
 
-/// What goes on by itself: a sub-agent, or a command in the background.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Work {
-    pub id: String,
-    pub agent: bool,
-    pub title: String,
-    pub what: String,
-    /// The letters `what` is in.
-    pub letters: Style,
-    pub since: Option<f64>,
-    pub stop: bool,
-    /// It asks the person something now.
-    pub asks: bool,
-}
-
 /// The plan of the turn that runs: each step's words and state, and the
 /// step it is at.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,6 +147,10 @@ pub struct Reading {
     seen: (f64, usize),
     pub marks: Vec<Said>,
     pub works: Vec<Work>,
+    /// The sub-agents that ended beside those that work, and how far the
+    /// list of all is scrolled, in points.
+    pub over: Vec<Work>,
+    pub scrolled: f64,
     /// The plan of the turn that runs, and whether its list is open.
     pub plan: Option<Plan>,
     pub planned: bool,
@@ -181,7 +171,7 @@ impl Reading {
     /// Something was heard: what goes on is counted again; new words while
     /// the view is away from the end are told by "Jump to Latest".
     pub fn heard(&mut self, conv: &Conversation, follow: bool, renewed: bool) {
-        self.works = works(conv);
+        (self.works, self.over) = (works(conv), over(conv));
         if self.works.is_empty() {
             self.listed = false;
         }
@@ -256,28 +246,6 @@ pub fn marks(conv: &Conversation, built: &Built) -> Vec<Said> {
         .collect()
 }
 
-/// What goes on by itself now: sub-agents at work and steps in the
-/// background, in the order they began.
-pub fn works(conv: &Conversation) -> Vec<Work> {
-    let open: HashSet<&str> = conv.items.iter().filter(|i| i.kind == "ask" && i.str("state") == "open").filter_map(|i| i.j.str("in")).collect();
-    conv.items
-        .iter()
-        .filter(|item| item.kind == "step" && item.inside.is_none() && item.str("state") == "doing")
-        .filter(|item| item.j.flag("background") || item.str("verb") == "agent")
-        .map(|item| (item, super::feed::called(item)))
-        .map(|(item, (called, told))| Work {
-            id: item.id.clone(),
-            agent: item.str("verb") == "agent",
-            title: if told { called.clone() } else { item.str("title").to_owned() },
-            what: if told { String::new() } else { called },
-            letters: super::feed::letters(item.str("verb")),
-            since: item.j.num("began").filter(|b| *b > 1e12).or_else(|| conv.doing_since.get(&item.id).copied()),
-            stop: item.j.flag("stop"),
-            asks: open.contains(item.id.as_str()),
-        })
-        .collect()
-}
-
 /// Where the rail's marks are: the rail, and each mark's place down it, in
 /// pixels, with the messages it stands for. None where there is no room
 /// for one, or fewer than two messages.
@@ -311,9 +279,6 @@ fn rail(frame: &Frame, count: usize) -> Option<Rail> {
     }
     Some(Rail { rect, marks })
 }
-
-/// The rows of the strip's list, each with its Stop.
-type WorkRows = Vec<(Rect, Option<Rect>)>;
 
 /// One line of the card about the conversation.
 enum Line {
@@ -572,30 +537,6 @@ impl Talk {
         Some((card, rows))
     }
 
-    /// The strip's list: its card, and each row with its Stop.
-    fn list_place(&self, frame: &Frame) -> Option<(Rect, WorkRows, Option<Rect>)> {
-        if !self.reading.listed || frame.strip.height == 0 {
-            return None;
-        }
-        let n = self.reading.works.len().min(8);
-        let pad = frame.px(6.);
-        let all = self.reading.works.iter().filter(|w| w.stop).count() >= 2;
-        let height = frame.px(WORK_ROW) * (n + usize::from(all)) as i32 + 2 * pad;
-        let card = Rect { x: frame.column.x, y: frame.strip.y - height - frame.px(6.), width: frame.column.width, height };
-        let rows = (0..n)
-            .map(|k| {
-                let row = Rect { x: card.x + pad, y: card.y + pad + frame.px(WORK_ROW) * k as i32, width: card.width - 2 * pad, height: frame.px(WORK_ROW) };
-                let stop = self.reading.works[k].stop.then(|| Rect { x: row.x + row.width - frame.px(62.), y: row.y + (row.height - frame.px(24.)) / 2, width: frame.px(54.), height: frame.px(24.) });
-                (row, stop)
-            })
-            .collect();
-        let all = all.then(|| {
-            let y = card.y + pad + frame.px(WORK_ROW) * n as i32 + (frame.px(WORK_ROW) - frame.px(24.)) / 2;
-            Rect { x: card.x + card.width - pad - frame.px(78.), y, width: frame.px(70.), height: frame.px(24.) }
-        });
-        Some((card, rows, all))
-    }
-
     /// The head's parts: the name, and "…", which also holds how much of
     /// the work shows and the agent's panels. In a split the Pane's mark
     /// stands before the name and its cross after the "…".
@@ -681,22 +622,8 @@ impl Talk {
                 return Some(Spot::Card);
             }
         }
-        if let Some((card, rows, all)) = self.list_place(frame)
-            && has(card)
-        {
-            if all.is_some_and(has) {
-                return Some(Spot::HaltAll);
-            }
-            for (k, (row, stop)) in rows.iter().enumerate() {
-                let Some(work) = self.reading.works.get(k) else { break };
-                if stop.is_some_and(has) {
-                    return Some(Spot::Halt(work.id.clone()));
-                }
-                if has(*row) {
-                    return Some(Spot::Work(work.id.clone()));
-                }
-            }
-            return Some(Spot::Card);
+        if let Some(spot) = self.listed_at(frame, x, y) {
+            return Some(spot);
         }
         if let Some((card, _)) = self.plan_place(frame)
             && has(card)
@@ -754,6 +681,7 @@ impl Talk {
                 self.reading.about = None;
                 self.reading.planned = false;
                 self.reading.listed = !self.reading.listed;
+                self.reading.scrolled = 0.;
             }
             Spot::Line(Part::Todos) => {
                 self.reading.about = None;
@@ -1009,41 +937,7 @@ impl Talk {
                 p.text(line(1), &reply, Style::Note, Align::Start, if said.asked { c.status[2] } else { c.secondary });
             }
         }
-        if let Some((card, rows, all)) = self.list_place(frame) {
-            card::small(card, 12., scale, t, p.marks);
-            if let Some(all) = all {
-                let lit = self.reading.hover == Some(Spot::HaltAll);
-                p.fill(all, 12., tint(c.label, if lit { 0x26 } else { 0x14 }));
-                p.text(all, "Stop All", Style::Note, Align::Center, c.label);
-            }
-            let now = self.conv.now();
-            for ((row, stop), work) in rows.iter().zip(&self.reading.works) {
-                if self.reading.hover == Some(Spot::Work(work.id.clone())) {
-                    p.fill(*row, 8., c.hover);
-                }
-                let icon = Rect { x: row.x + p.px(10.), y: row.y + (row.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
-                p.sized(icon, Icon::Spinner(spin), 14., t.accent());
-                let right = stop.map_or(row.x + row.width - p.px(8.), |s| s.x - p.px(8.));
-                let time = work.since.filter(|s| now - s >= 1000.).map(|s| took(now - s));
-                let time_wide = time.as_ref().map_or(0, |time| p.px(Style::Note.wide(time) + 10.));
-                let x = icon.x + p.px(26.);
-                let title_wide = p.px(Style::Tab.wide(&work.title) + 8.).min(right - time_wide - x);
-                p.text(Rect { x, width: title_wide, ..*row }, &work.title, Style::Tab, Align::Start, c.label);
-                let what = Rect { x: x + title_wide, width: (right - time_wide - x - title_wide).max(0), ..*row };
-                p.text(what, &work.what, work.letters, Align::Start, c.secondary);
-                if work.asks {
-                    p.text(Rect { x: right - time_wide - p.px(70.), width: p.px(66.), ..*row }, "Asks you", Style::Note, Align::End, c.status[2]);
-                }
-                if let Some(time) = &time {
-                    p.text(Rect { x: right - time_wide, width: time_wide, ..*row }, time, Style::Note, Align::End, c.tertiary);
-                }
-                if let Some(stop) = stop {
-                    let lit = self.reading.hover == Some(Spot::Halt(work.id.clone()));
-                    p.fill(*stop, 12., tint(c.label, if lit { 0x26 } else { 0x14 }));
-                    p.text(*stop, "Stop", Style::Note, Align::Center, c.label);
-                }
-            }
-        }
+        self.paint_list(frame, p, t, spin);
         if let (Some((card, rows)), Some(plan)) = (self.plan_place(frame), &self.reading.plan) {
             card::small(card, 12., scale, t, p.marks);
             for (row, (words, state)) in rows.iter().zip(&plan.steps) {
@@ -1221,17 +1115,7 @@ impl Talk {
                 let _ = writeln!(out, "talk-plan-step {id}/{} {} {} {} {} {state} {words}", k + 1, row.x, row.y, row.width, row.height);
             }
         }
-        if let Some((_, rows, all)) = self.list_place(frame) {
-            if let Some(a) = all {
-                let _ = writeln!(out, "talk-work-stop-all {id} {} {} {} {}", a.x, a.y, a.width, a.height);
-            }
-            for ((row, stop), work) in rows.iter().zip(&self.reading.works) {
-                let _ = writeln!(out, "talk-work {} {} {} {} {} {} {}{}", work.id, row.x, row.y, row.width, row.height, work.title, work.what, if work.asks { " asks" } else { "" });
-                if let Some(s) = stop {
-                    let _ = writeln!(out, "talk-work-stop {} {} {} {} {}", work.id, s.x, s.y, s.width, s.height);
-                }
-            }
-        }
+        self.describe_list(frame, out);
         let lines = if self.reading.about.is_some() { self.about_lines() } else { Vec::new() };
         if let Some((card, places)) = self.about_place(frame, &lines) {
             let _ = writeln!(out, "talk-about {id} {} {} {} {}", card.x, card.y, card.width, card.height);

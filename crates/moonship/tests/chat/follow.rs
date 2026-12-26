@@ -159,6 +159,33 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     assert!(kept(&ms).is_empty(), "{:?}", kept(&ms));
 }
 
+/// The conversation tells nothing of what a sub-agent does: Claude Code keeps
+/// a record of each beside it, whose end tells.
+#[test]
+fn a_followed_conversation_says_what_a_sub_agent_does_and_what_came_of_it() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let folder = super::gone_back::transcript(&ms, &super::gone_back::began_with(&ms)).with_extension("").join("subagents");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut own = tool("s1", "toolu_test", "Bash", r#"{"command":"make test","description":"Run the tests"}"#, "01:03") + "\n";
+    let write = |own: &str| std::fs::write(folder.join("agent-a1b2.jsonl"), own).unwrap();
+    write(&own);
+    let (mut client, _) = Client::reach(&ms, &id);
+    let result = |uuid: &str, of: &str, more: &str| format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"{of}","type":"tool_result","content":"ok"}}]}},{more}"uuid":"{uuid}","timestamp":"2026-12-16T15:01:09.000Z"}}"#);
+    let launched = result("r-look", "toolu_look", r#""toolUseResult":{"isAsync":true,"agentId":"a1b2"},"#);
+    records(&ms, "look", &[user("u-look", "Look", "01:00"), tool("a-look", "toolu_look", "Agent", r#"{"description":"Look around"}"#, "01:01"), launched]);
+    say(&ms, &id, "append look", "appended", 1);
+    client.until(|l| l.contains(r#""id":"toolu_look""#) && l.contains(r#""does":{"text":"Run the tests","since":"#));
+    own += &(result("s2", "toolu_test", "") + "\n");
+    write(&own);
+    client.until(|l| l.contains(r#""id":"toolu_look""#) && l.contains(r#""does":{"text":"Thinking","since":"#));
+    let notice = r#"<task-notification>\n<task-id>a1b2</task-id>\n<status>failed</status>\n<summary>Agent \"Look around\" failed: Out of room.</summary>\n</task-notification>"#;
+    records(&ms, "failed", &[format!(r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-16T15:02:00.000Z","content":"{notice}"}}"#)]);
+    say(&ms, &id, "append failed", "appended", 2);
+    let ended = client.until(|l| l.contains(r#""id":"toolu_look""#) && l.contains(r#""state":"failed""#)).pop().unwrap();
+    assert!(ended.contains(r#""came":"Out of room.""#) && !ended.contains("\"does\""), "{ended}");
+}
+
 /// One that a window started runs below no Keeper: who speaks to it is asked
 /// of the Core all the same, as for a chat's own program.
 #[test]

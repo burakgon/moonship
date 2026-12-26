@@ -25,6 +25,7 @@ mod not_sent;
 pub use going_on::reset_came;
 pub mod now;
 mod ran;
+mod subagents;
 mod there;
 pub use there::STAYED;
 mod times;
@@ -301,8 +302,9 @@ pub struct Talk {
     times: Option<times::Times>,
     /// What is noted of the steps for what ran in each turn.
     ran: ran::Notes,
-    /// What the agent does now.
+    /// What the agent does now, and what each of its sub-agents.
     now: now::Now,
+    subagents: subagents::Subagents,
     /// When the folders of the project's repositories were found, for the
     /// lines of commands, and which they are.
     repositories: Option<(Instant, Vec<String>)>,
@@ -487,6 +489,7 @@ impl Talk {
             times: None,
             ran: ran::Notes::default(),
             now: now::Now::default(),
+            subagents: subagents::Subagents::default(),
             repositories: None,
             copying: None,
             keeps_first: false,
@@ -855,6 +858,8 @@ impl Talk {
         let item = self.accessed(self.carry(item));
         let item = self.name_pictures(item);
         let Some(item) = self.normalize(item) else { return false };
+        let item = self.subagents.keeps(item);
+        let item = self.came(item);
         let id = item.str("id").unwrap_or_default().to_owned();
         self.growth.retain(|g| g.id != id);
         let kind = item.str("kind").unwrap_or_default().to_owned();
@@ -1051,6 +1056,11 @@ impl Talk {
             item.set("out", kept);
             item.set("cut", cut);
         }
+        Some(self.in_short(item))
+    }
+
+    /// An item with its command as a line has it.
+    fn in_short(&mut self, mut item: J) -> J {
         // A command that first goes into the chat's own folder is named
         // without that in a step's line, and one that goes into another
         // repository of the project with the way there; `what` stays whole.
@@ -1074,7 +1084,7 @@ impl Talk {
                 None => drop(item.remove("short")),
             }
         }
-        Some(item)
+        item
     }
 
     /// `command` as a line has it, where that is shorter.
@@ -1096,7 +1106,8 @@ impl Talk {
         if let Some(times) = self.times.as_mut() {
             times.note(item);
         }
-        self.now.note(item);
+        let when = self.now.note(item);
+        self.subagents.note(item, when);
         // A message of the person's that this chat sent after the draft
         // was kept, saying its words, took the draft along.
         if item.str("kind") == Some("user")
@@ -1600,6 +1611,7 @@ impl Talk {
             }
             Event::Waits(id, waits) => self.waits_there(&id, waits),
             Event::Begins(id) => self.begins_next(&id),
+            Event::Inside { step, own, last } => self.is_inside(&step, own, last),
             Event::Unread(id) => {
                 let first = self.queue().first().and_then(|q| self.entries.get(self.ids[q]).map(|e| e.at));
                 if let Some(mut item) = self.memory(&id).cloned() {
@@ -1916,6 +1928,7 @@ impl Talk {
 
     /// Tells clients the state when it changed.
     pub fn publish_state(&mut self) {
+        self.look_inside();
         self.look_now();
         let state = self.state();
         let text = state.text();

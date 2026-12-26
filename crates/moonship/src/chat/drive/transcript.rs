@@ -38,7 +38,8 @@ impl Turn {
 
 /// A step whose result has not come, or whose work goes on in the
 /// background: under the name Claude has for that work, and up to when, where
-/// it has a time (a monitor).
+/// it has a time (a monitor). A sub-agent that ended may `wait` since then for
+/// work of its own in the background, and go on after it.
 #[derive(Debug)]
 struct Open {
     item: J,
@@ -49,6 +50,16 @@ struct Open {
     output: Option<String>,
     task: String,
     until: Option<f64>,
+    waits: Option<f64>,
+}
+
+/// A sub-agent at work: its step, and Claude's name for it, "" while that is
+/// not known. One that ended and may go on is one too, since then.
+#[derive(Debug)]
+pub struct Subagent {
+    pub step: String,
+    pub task: String,
+    pub ended: Option<f64>,
 }
 
 /// A message a client sent: its words, the files whose paths went with
@@ -807,7 +818,7 @@ impl Transcript {
             item.set("what", step.map(|open| tools::called(&open.item)).unwrap_or_default());
         }
         self.set(item.clone());
-        self.steps.insert(id, Open { item, name, input, began: when, behind: false, output: None, task: String::new(), until: None });
+        self.steps.insert(id, Open { item, name, input, began: when, behind: false, output: None, task: String::new(), until: None, waits: None });
     }
 
     fn result(&mut self, block: &J, record: &J, when: f64) {
@@ -903,6 +914,7 @@ impl Transcript {
         let Some(name) = name else { return "Work in the background ended.".into() };
         match (tag(words, "status"), tag(words, "event")) {
             (Some("failed"), _) => format!("“{name}” failed."),
+            (Some("completed"), _) if tag(words, "summary").is_some_and(tools::waits) => format!("“{name}” waits for its own work in the background."),
             (Some("killed" | "stopped"), _) => format!("“{name}” was stopped."),
             (None, Some(event)) if !event.trim_start().starts_with("[Monitor expired") => format!("News of “{name}”."),
             _ => format!("“{name}” ended."),
@@ -957,21 +969,42 @@ impl Transcript {
             Some(_) => return,
             // Another sub-agent wrote to it.
             None => {
-                if tag(words, "event").is_none()
-                    && let Some((id, open)) = self.rested.remove(task)
-                {
-                    let mut item = open.item.with("state", "doing").with("title", "Asking a sub-agent").with("background", true).with("began", when.round());
-                    item.remove("ms");
-                    self.set(item.clone());
-                    self.steps.insert(id, Open { item, began: when, ..open });
+                if tag(words, "event").is_none() {
+                    self.works_again(task, Some(when));
                 }
                 return;
             }
         };
         let step = tag(words, "tool-use-id").filter(|id| self.steps.get(*id).is_some_and(|open| open.behind)).map(str::to_owned);
-        if let Some(step) = step.or_else(|| self.of_task(task)) {
+        // One that waited for its own work went on after it, seen or not. The
+        // notice that it waits is heard twice.
+        let waits = tag(words, "summary").is_some_and(tools::waits);
+        let another = |open: &Open| !waits || !self.lean && tag(words, "result").map(str::trim) != open.item.str("out");
+        let went_on = self.rested.get(task).is_some_and(|(_, open)| open.waits.is_some() && another(open));
+        if let Some(step) = step.or_else(|| self.of_task(task)).or_else(|| if went_on { self.works_again(task, None) } else { None }) {
             self.over(&step, how, words, when);
         }
+    }
+
+    /// A sub-agent that had ended works again, since `began`, or goes on with
+    /// what it did: its step, where there is one.
+    pub fn works_again(&mut self, task: &str, began: Option<f64>) -> Option<String> {
+        let (id, open) = self.rested.remove(task)?;
+        let began = began.unwrap_or(open.began);
+        let mut item = open.item.with("state", "doing").with("title", "Asking a sub-agent").with("background", true).with("began", began.round());
+        item.remove("ms");
+        item.remove("why");
+        self.set(item.clone());
+        self.steps.insert(id.clone(), Open { item, began, waits: None, ..open });
+        Some(id)
+    }
+
+    /// The sub-agents at work, and those that may go on.
+    pub fn subagents(&self) -> Vec<Subagent> {
+        let at_work = self.steps.iter().filter(|(_, open)| open.item.str("verb") == Some("agent"));
+        let at_work = at_work.map(|(step, open)| Subagent { step: step.clone(), task: open.task.clone(), ended: None });
+        let waits = self.rested.iter().filter(|(_, (_, open))| open.waits.is_some());
+        at_work.chain(waits.map(|(task, (step, open))| Subagent { step: step.clone(), task: task.clone(), ended: open.waits })).collect()
     }
 
     /// The work of step `id` in the background ended, as `how`: what Claude's
@@ -1001,6 +1034,10 @@ impl Transcript {
                 _ => {}
             }
         }
+        let summary = tag(words, "summary").filter(|_| item.str("verb") == Some("agent"));
+        if let Some(why) = summary.and_then(|summary| tools::why_ended(how, summary)) {
+            item.set("why", why);
+        }
         // Its file may be gone, or not say it.
         if open.name == "Bash"
             && item.get("exit").is_none()
@@ -1010,7 +1047,8 @@ impl Transcript {
         }
         self.set(item.clone().with(ENDED, when));
         if item.str("verb") == Some("agent") && !open.task.is_empty() {
-            self.rested.insert(open.task.clone(), (id.to_owned(), Open { item, ..open }));
+            let waits = summary.is_some_and(tools::waits).then_some(when);
+            self.rested.insert(open.task.clone(), (id.to_owned(), Open { item, waits, ..open }));
         }
     }
 
@@ -1466,6 +1504,38 @@ mod tests {
         assert!(ran("t3", r#"{"stdout":"…","stderr":"","persistedOutputPath":"/tmp/orbit-none/t3.txt","persistedOutputSize":90000}"#).2);
         // The file of one in the background is gone: its notice says it too.
         assert_eq!(ran("t4", r#"{"stdout":"","backgroundTaskId":"b1"}"#), ("failed".into(), Some(3.0), false, ended("2026-12-16T23:14:47.000Z")));
+    }
+
+    #[test]
+    fn a_sub_agent_says_why_it_failed_and_one_that_waits_for_its_own_work_ends_with_its_last_report() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        let notice = |status: &str, summary: &str, result: &str| format!(r#"<task-notification>\n<task-id>a1</task-id>\n<status>{status}</status>\n<summary>Agent \"Look\" {summary}</summary>\n<result>{result}</result>\n</task-notification>"#);
+        let heard = |second: u32, notice: &str| format!(r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-16T23:13:{second}.000Z","content":"{notice}"}}"#);
+        let step = |reader: &mut Transcript, lines: &[String]| {
+            lines.iter().for_each(|line| reader.line(line.as_bytes()));
+            let step = |event: Event| if let Event::Set(item) = event { Some(item).filter(|item| item.str("id") == Some("t1")) } else { None };
+            let step = reader.take().into_iter().filter_map(step).next_back()?;
+            Some([step.str("state"), step.str("why"), step.str("out")].map(|word| word.unwrap_or_default().to_owned()))
+        };
+        let is = |words: [&str; 3]| Some(words.map(str::to_owned));
+        let begun = [
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.000Z","message":{"role":"user","content":"Go"}}"#.to_owned(),
+            r#"{"type":"assistant","uuid":"a1","timestamp":"2026-12-16T23:13:12.000Z","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"Look"}}],"stop_reason":"tool_use"}}"#.to_owned(),
+            r#"{"type":"user","uuid":"r1","timestamp":"2026-12-16T23:13:13.000Z","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"Launched."}]},"toolUseResult":{"isAsync":true,"agentId":"a1"}}"#.to_owned(),
+        ];
+        assert_eq!(step(&mut reader, &begun), is(["doing", "", ""]));
+        // It may go on by itself; that is heard once more as Claude reads it.
+        let waits = notice("completed", "is waiting on its own background work", "So far.");
+        assert_eq!(step(&mut reader, &[heard(20, &waits)]), is(["done", "Its own work in the background goes on.", "So far."]));
+        assert_eq!(step(&mut reader, &[heard(25, &waits)]), None);
+        assert_eq!(reader.subagents().first().and_then(|one| one.ended), iso_ms("2026-12-16T23:13:20.000Z"));
+        // It went on, and nobody saw it.
+        assert_eq!(step(&mut reader, &[heard(40, &notice("completed", "finished", "All of it."))]), is(["done", "", "All of it."]));
+        assert!(reader.subagents().is_empty());
+        reader.works_again("a1", None);
+        assert_eq!(step(&mut reader, &[]), is(["doing", "", "All of it."]));
+        let limit = "failed: Agent terminated early due to an API error: You've hit your weekly limit · resets 9pm (error type rate_limit, HTTP 429)";
+        assert_eq!(step(&mut reader, &[heard(50, &notice("failed", limit, "Now the"))]), is(["failed", "You've hit your weekly limit · resets 9pm", "Now the"]));
     }
 
     #[test]

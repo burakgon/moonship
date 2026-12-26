@@ -24,15 +24,18 @@ pub(super) struct Now {
     /// in the background.
     began: HashMap<String, f64>,
     agents: HashSet<String>,
-    /// What was told last: by what it is known from what is done next, since
-    /// when, and as it is told.
-    does: Option<(String, Option<f64>, J)>,
+    /// What was told last.
+    does: Option<Told>,
 }
+
+/// What is done as it is told: by what it is known from what is done next,
+/// since when, and the member itself.
+pub(super) type Told = (String, Option<f64>, J);
 
 /// Something that is done: by what it is known from what is done next, in
 /// words, the step or thought it is, or how many sub-agents are waited for,
 /// and since when.
-struct Does {
+pub(super) struct Does {
     key: String,
     text: String,
     item: Option<String>,
@@ -51,6 +54,37 @@ impl Does {
         let since = began.iter().copied().fold(f64::MAX, f64::min);
         Does::new(key, words, since).filter(|_| !began.is_empty()).map(|does| Does { agents: began.len(), ..does })
     }
+
+    /// With no more than the ends of long paths: a sub-agent may work in a
+    /// folder far from the chat's.
+    pub(super) fn briefly(mut self) -> Does {
+        let brief = |word: &str| match word.rmatch_indices('/').nth(1) {
+            Some((at, _)) if at > 1 && word.starts_with(['/', '~']) => format!("…{}", &word[at..]),
+            _ => word.to_owned(),
+        };
+        self.text = self.text.split(' ').map(brief).collect::<Vec<_>>().join(" ");
+        self
+    }
+
+    /// As it is told after what was told `before`: its time stays for as long
+    /// as the same goes on. A Helper's record tells no times.
+    pub(super) fn tell(self, before: Option<&Told>, times: bool) -> Told {
+        let since = match before {
+            Some((key, since, _)) if *key == self.key => *since,
+            _ => (times && self.since > 0.).then(|| self.since.round()),
+        };
+        let mut told = J::obj().with("text", self.text.chars().take(LONG).collect::<String>());
+        if let Some(since) = since {
+            told.set("since", since);
+        }
+        if let Some(item) = self.item {
+            told.set("item", item);
+        }
+        if self.agents > 0 {
+            told.set("agents", self.agents as u64);
+        }
+        (self.key, since, told)
+    }
 }
 
 impl Now {
@@ -59,8 +93,8 @@ impl Now {
         self.wrote = when.and_then(|when| when.as_num());
     }
 
-    /// An item as it is put.
-    pub fn note(&mut self, item: &J) {
+    /// An item as it is put, and when that was.
+    pub fn note(&mut self, item: &J) -> f64 {
         let when = self.wrote.take().unwrap_or_else(js::now_ms);
         let id = item.str("id").unwrap_or_default();
         match item.str("kind") {
@@ -76,11 +110,12 @@ impl Now {
             }
             Some("ask") if item.str("state") != Some("open") => self.answered = self.answered.max(when),
             Some("text" | "thought") => {}
-            _ => return,
+            _ => return when,
         }
         if item.get("in").is_none() && !item.flag("background") {
             self.last = self.last.max(when);
         }
+        when
     }
 
     /// As it is told.
@@ -90,29 +125,9 @@ impl Now {
 }
 
 impl Talk {
-    /// Looks anew at what is done now, before the state is told. Its time
-    /// stays for as long as the same goes on.
+    /// Looks anew at what is done now, before the state is told.
     pub(super) fn look_now(&mut self) {
-        let Some(does) = self.does() else {
-            self.now.does = None;
-            return;
-        };
-        let since = match &self.now.does {
-            Some((key, since, _)) if *key == does.key => *since,
-            // A Helper's record tells no times.
-            _ => (!self.helper && does.since > 0.).then(|| does.since.round()),
-        };
-        let mut told = J::obj().with("text", does.text.chars().take(LONG).collect::<String>());
-        if let Some(since) = since {
-            told.set("since", since);
-        }
-        if let Some(item) = does.item {
-            told.set("item", item);
-        }
-        if does.agents > 0 {
-            told.set("agents", does.agents as u64);
-        }
-        self.now.does = Some((does.key, since, told));
+        self.now.does = self.does().map(|does| does.tell(self.now.does.as_ref(), !self.helper));
     }
 
     /// What is done now; nothing where a card says what is asked, while the
@@ -143,7 +158,18 @@ impl Talk {
         let own = self.entries.iter().rev().take_while(|entry| entry.id != turn);
         let own = own.filter(|entry| entry.turn.as_deref() == Some(turn)).filter_map(|entry| entry.item.as_ref());
         let own: Vec<&J> = own.filter(|item| matches!(item.str("kind"), Some("step" | "text" | "thought")) && item.get("in").is_none()).collect();
-        let since = |item: &J| self.now.began.get(item.str("id").unwrap_or_default()).copied().unwrap_or(self.now.last).max(self.now.answered);
+        self.does_by(&own, self.now.last, self.now.answered).or_else(|| {
+            let agent = if self.head.str("agent") == Some("claude") { Some("Claude") } else { self.head.str("name").filter(|name| !name.is_empty()) };
+            Does::new(turn, format!("Waiting for {}", agent.unwrap_or("the agent")), began)
+        })
+    }
+
+    /// What one agent does by its `own` steps, thoughts and words, the newest
+    /// first, of which the last began or ended at `last`; none where it has
+    /// none. A step waited for a card until that was `answered`.
+    pub(super) fn does_by(&self, own: &[&J], last: f64, answered: f64) -> Option<Does> {
+        let began = |item: &J| self.now.began.get(item.str("id").unwrap_or_default()).copied().or_else(|| item.num("began"));
+        let since = |item: &J| began(item).unwrap_or(last).max(answered);
         let under_way: Vec<&J> = own.iter().copied().filter(|item| item.str("state") == Some("doing") && !item.flag("background")).collect();
         if let [newest, others @ ..] = under_way.as_slice() {
             let id = newest.str("id").unwrap_or_default();
@@ -154,16 +180,13 @@ impl Talk {
             let text = if others.is_empty() { words } else { format!("{words} and {} more", others.len()) };
             return Does::new(id, text, since(newest)).map(|does| Does { item: Some(id.to_owned()), ..does });
         }
-        let Some(last) = own.first() else {
-            let agent = if self.head.str("agent") == Some("claude") { Some("Claude") } else { self.head.str("name").filter(|name| !name.is_empty()) };
-            return Does::new(turn, format!("Waiting for {}", agent.unwrap_or("the agent")), began);
-        };
-        let id = last.str("id").unwrap_or_default();
-        match last.str("kind") {
-            Some("text") if last.flag("open") => Does::new(id, "Writing", self.now.last),
-            Some("thought") if last.flag("open") => Does::new(id, "Thinking", self.now.last).map(|does| Does { item: Some(id.to_owned()), ..does }),
+        let newest = own.first()?;
+        let id = newest.str("id").unwrap_or_default();
+        match newest.str("kind") {
+            Some("text") if newest.flag("open") => Does::new(id, "Writing", last),
+            Some("thought") if newest.flag("open") => Does::new(id, "Thinking", last).map(|does| Does { item: Some(id.to_owned()), ..does }),
             // It thinks on after what it did last.
-            _ => Does::new(&format!("after {id}"), "Thinking", self.now.last),
+            _ => Does::new(&format!("after {id}"), "Thinking", last),
         }
     }
 }

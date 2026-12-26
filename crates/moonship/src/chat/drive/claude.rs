@@ -915,6 +915,12 @@ impl Claude {
         {
             item.set("out", report);
         }
+        if matches!(name.as_str(), "Agent" | "Task")
+            && let Some(Said::Summary(said)) = said
+            && let Some(why) = tools::why_ended(how, said)
+        {
+            item.set("why", why);
+        }
         if before.is_none_or(|before| before != item.text()) {
             self.events.push(Event::Set(item.clone()));
         }

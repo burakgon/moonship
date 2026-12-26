@@ -51,6 +51,7 @@ pub(super) mod text;
 mod there;
 mod turns;
 pub(crate) mod view;
+mod work;
 mod writing;
 pub(crate) mod panels;
 
@@ -895,6 +896,10 @@ impl Talks {
                     if !moved {
                         return Some(None);
                     }
+                } else if let Some(moved) = talk.scroll_list(&frame, s.x, s.y, s.dy * step) {
+                    if !moved {
+                        return Some(None);
+                    }
                 } else if talk.panel_at(s.x, s.y) {
                     if let Some(open) = &mut talk.panel
                         && !open.panel.scroll(-s.dy * if s.precise { 1. } else { 24. })
@@ -940,6 +945,9 @@ impl Talks {
                 }
                 // Close Tab closes the chat's own small card alone.
                 Command::CloseTerminal if talk.reading.card_open() => talk.reading.close(),
+                // The list of what goes on has them while it is open.
+                Command::PageUp if talk.page_list(&frame, 1.) => {}
+                Command::PageDown if talk.page_list(&frame, -1.) => {}
                 Command::PageUp => talk.page_by(&frame, 1.),
                 Command::PageDown => talk.page_by(&frame, -1.),
                 Command::PreviousMessage => {
