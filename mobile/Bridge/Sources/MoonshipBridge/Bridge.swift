@@ -195,7 +195,7 @@ public final class Bridge {
             case .document(let call) where call.update == nil:
                 blocksRecovery = false
                 blocksUpgrade = single
-            case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox, .chat, .usage:
+            case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox, .chat, .usage, .versions:
                 blocksRecovery = false
                 blocksUpgrade = single
             default:
@@ -207,6 +207,9 @@ public final class Bridge {
                 // A worktree checkout may have to populate many files.
                 let seconds =
                     switch payload {
+                    // It runs the program and asks its makers for the newest:
+                    // each may take its time.
+                    case .terminal where request?.readsVersions == true: 45
                     case .terminal: 20
                     // GitHub's own answers through the computer (0.31): as long as
                     // a window waits for a remote one (`projects/mod.rs`).

@@ -81,6 +81,9 @@ public struct Sidebar: Sendable, Equatable {
     /// workspaces muted, how the notifications changed and how many are
     /// unread. Nil from a computer of before, or one that holds none of it.
     public var list: ListState?
+    /// The updates it keeps (0.42.2), as they stand now; none where there are
+    /// none.
+    public var updates: [UpdateEntry] = []
     public init() {}
 
     public var ordered: [TerminalID] {
@@ -221,6 +224,14 @@ public enum Request: Sendable {
     /// What the plan behind a profile has left; `fresh`: not a reading of
     /// the last minutes (0.25).
     case usage(String, fresh: Bool)
+    /// The version of a profile's agent and the newest there is (0.26), or of
+    /// Moonship itself (0.47); `fresh`: not what was read in the last hour.
+    /// Asked of a computer that says it tells them: one of before ends the
+    /// talk at it.
+    case versions(String, fresh: Bool)
+    /// The updates the computer keeps (0.42.2): `list`, `start ORDER…`, and by
+    /// an update's number `now`, `out`, `again`, `away` and `show`.
+    case updates([String])
     case review(GitReview)
     case workspace(WorkspaceRequest)
     case projects(ProjectRequest)
@@ -405,6 +416,13 @@ public enum Request: Sendable {
             w.tag(64)
             w.string(profile)
             w.flag(fresh)
+        case .versions(let profile, let fresh):
+            w.tag(65)
+            w.string(profile)
+            w.flag(fresh)
+        case .updates(let words):
+            w.tag(131, UInt32(words.count))
+            for word in words { w.string(word) }
         }
         guard w.data.count <= 16 << 20 else { throw BridgeFailure.overflow }
         return Data(little: UInt32(w.data.count)) + w.data
@@ -673,6 +691,7 @@ struct Reader {
         if available > 0, let list = listState(Set(all)) {
             layout.list = list
             if let awake = list.awake { layout.awake = awake }
+            layout.updates = (try? updates()) ?? []
         }
         guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }
         return layout
@@ -735,6 +754,27 @@ struct Reader {
             offset = start
             return nil
         }
+    }
+
+    /// What stands at the list's very end, each part there only where it or
+    /// one behind it has something to tell, and closed by the awake flag: the
+    /// Helpers a chat shows, the agents asleep, and the updates (0.42.2). The
+    /// first two the phone knows by other ways.
+    mutating func updates() throws -> [UpdateEntry] {
+        guard available >= 4 else { return [] }
+        for _ in 0..<(try count(stride: 8)) {
+            _ = try u32()
+            _ = try string()
+        }
+        _ = try u32()
+        guard available >= 4 else { return [] }
+        for _ in 0..<(try count(stride: 12)) {
+            _ = try u32()
+            _ = try u64()
+        }
+        _ = try u32()
+        guard available >= 4 else { return [] }
+        return UpdateEntry.book(reading: try string())
     }
 
     /// The plans' stops of the Sidebar answer (0.29): each with its
