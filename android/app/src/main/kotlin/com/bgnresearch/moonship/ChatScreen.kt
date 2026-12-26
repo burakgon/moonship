@@ -212,29 +212,20 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             }
         }
     }
-    // A step opened from the strip comes into view.
-    LaunchedEffect(room.goTo, rows) {
-        val key = room.goTo ?: return@LaunchedEffect
+    /** Brings the row [key] to the top, with what comes after it under that; whether it is there. */
+    suspend fun brings(key: String): Boolean {
         val at = rows.indexOfFirst { it.key == key }
-        if (at >= 0) {
-            stand.follows = false
-            list.animateScrollToItem(at + ahead)
-            room.goTo = null
-        }
+        if (at < 0) return false
+        stand.follows = false
+        list.scrollToItem(at + ahead)
+        val seen = list.layoutInfo
+        seen.visibleItemsInfo.firstOrNull { it.key == key }?.let { list.scrollBy(it.offset + it.size - (seen.viewportEndOffset - seen.afterContentPadding).toFloat()) }
+        return true
     }
+    // A step that was pressed among those that go on, and a turn whose commands were asked for.
+    LaunchedEffect(room.goTo, rows) { if (room.goTo?.let { brings(it) } == true) room.goTo = null }
+    LaunchedEffect(room.sought, rows) { if (room.sought?.let { brings(it) } == true) room.sought = null }
     val draws = remember(room, hold) { ChatDraws(ChatDrawings.shared, hold) { room.drawing = it } }
-    // A turn whose commands were asked for has its line at the top, and them under it.
-    LaunchedEffect(room.sought, rows) {
-        val key = room.sought ?: return@LaunchedEffect
-        val at = rows.indexOfFirst { it.key == key }
-        if (at >= 0) {
-            stand.follows = false
-            list.scrollToItem(at + ahead)
-            val seen = list.layoutInfo
-            seen.visibleItemsInfo.firstOrNull { it.key == key }?.let { list.scrollBy(it.offset + it.size - (seen.viewportEndOffset - seen.afterContentPadding).toFloat()) }
-            room.sought = null
-        }
-    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var pressed by remember(room) { mutableStateOf<PressedLink?>(null) }
