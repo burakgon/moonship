@@ -1,5 +1,48 @@
 # Moonship release notes
 
+## 0.50.0 · 2026-12-28
+
+- A chat never turns into another one. In Claude Code, ← on an empty line leaves the conversation for a list of all of them, and what was opened there took the place of yours: two rows then showed one conversation, and what you wrote in the one went to the other’s agent. In conversations that Moonship starts, ← stays where you are now. Where another conversation stands in a terminal all the same, its row and its chat keep their own.
+- A conversation that ← had sent to the background comes back with all that was said there: from its terminal to the chat, as you resume it, and after a restart. Before, it came back as it was when it left.
+- The Sidebar is one list of all your computers. A project stands where you last wrote in it, whichever computer it is on; what agents do moves nothing. While you use the window nothing changes its place: the list is put in order again once nobody touched it for an hour. A project you have not written in for long and write in again comes to the top.
+- A project you have not written in for twelve hours is one row: its name, how many are in it and how long ago that was. It stays open while something in it works, asks, failed or has an answer you have not read. What you open or shut yourself stays so, also after a restart, until you write there or half a day goes by.
+- Press a project’s name and you are where you left off, in the conversation you last wrote in. Its arrow only opens and shuts it, its “+” is New Work, and a sign on a project that is shut leads to the one that asks. What you left for twelve hours inside a project is behind “6 more”.
+- A project of another computer has a small screen and that computer’s name beside its own. A computer that does not answer keeps its places, paler and with its screen crossed out: press a project there and it opens as soon as the computer answers. What each computer told last is kept on yours, so the whole list is there as a window opens.
+- A conversation has one name in the list, on its tab and over its chat: the one you gave it, else its own title, else your first words. A row has a second line only for what is said to you: a question, an answer you have not read, a failure.
+- New Work is one page with three ways at its top: Existing Project, New Project and No Project. Under what you chose stands which computer it is on and which folder it works in. The button says what it does, Create, Clone & Start or Add, and nothing is made before you press it.
+- Begin in a project of any of your computers. Its name opens the list: your projects of all computers, folders that are none yet, and your repositories on GitHub. Type to find, or paste a repository’s address. A link to a branch or to a pull request begins the work from there.
+- A new project needs a name and nothing else. It gets an empty folder of that name with Git, and the agent begins in it at once. A name that is taken is said, with Switch to It. No README and no .gitignore of ours is in it.
+- A repository is cloned with its work waiting in it. The chat is there at once and says how much has arrived; write on meanwhile, change it or take it back, and all of it goes as one message once the folder is there. Stop the clone, or let it fail, and the page comes back with everything you wrote, also from the notification that says so.
+- Choose another computer for a project: where it is there it goes on there, where it is not it is cloned there, and the page says what stays behind. Files with a key in them, such as .env, come along only with your yes. Only you can read the copy, and one that Git would commit is not copied.
+- What you begin, the project, the agent, your words and files, goes to its computer as one thing and is done there once, also when your window or your phone is gone by then.
+- No Project (⌥⌘N, on Linux Ctrl+Alt+Shift+W) begins in your home folder or in any other, with an agent or a shell, and adds nothing to your projects. It has a drawer of its own in the list, and a conversation there comes back after a restart, as every other does.
+- What began as a question can become a project. Turn into Project… goes on with the same conversation in the folder its agent made, in a new one, in a project you have or on a new branch of it. No file is moved or deleted, and Undo stands there until you send something.
+- A message says for which folder it was written. If the conversation works in another one by the time it arrives, it is held and shows both folders.
+- Before an agent works in a folder you have not trusted, the question names the computer, the whole folder and the address it was cloned from. Moonship never asks about a folder it made itself, and another folder in the place of one you trusted is asked about again.
+- Your home folder is no project. Where Moonship had saved it as one it goes on without one, with its conversations, its settings and its scheduled tasks. Nor do Desktop, Documents, Downloads or the folder your projects are in become one because you opened something there, and going on with an old conversation adds no project any more.
+- Dragging in the Sidebar, Move Up and Move Down, and groups are gone; Pin to Top holds a project on top, and tabs are dragged as before. The form that added a project in Settings is gone, with its kinds of .gitignore; a project is published to GitHub from its own page.
+
+### On your phone (iPhone 161, Android 59)
+
+- The same list of all your computers, in the same order and with the same rules as in the window. It is put in order again when you come back from an hour or more away, before you see it.
+- Tap a project’s name and you are in the conversation you last wrote in. A tap on its tile only opens or shuts it.
+- New Work begins everything the window can: a project of any computer, a new one, a repository to clone, or none. A new project and a clone could not be begun from a phone before.
+- Turn into Project… is in the menus of a conversation without a project, and under the answer in which its agent made a folder.
+- Private files that stayed on another computer can be ticked in the question about the folder; the phone brings them over and keeps none.
+- Moving rows with the finger and groups are gone, as in the window. Pin to Top and Archive stay in the menu of a project, and what the heading of a computer had is on the computer’s page.
+
+### Also
+
+- A chat begun in something new says first what was made for it: the folder, with Git or without, and the new branch with what it began from.
+- Names after “@” are looked for again where the work goes now, and one that is not there is named before you start.
+- A folder you choose in a home folder that is itself a Git repository, as with dotfiles, is a project by itself now; the home folder was added in its place. A folder inside any other repository is added as that repository, and New Work says so before you press.
+- A project whose folder was moved is looked for with Find It…, and one that is on no GitHub yet can be published from New Work when you choose another computer for it.
+- “moonship projects” has “places”, “check”, “left”, “look”, “begin”, “coming”, “turn-look”, “turn” and “turn-undo”, “repositories --all” and “--find”. “projects temp FOLDER --agent … --task …” begins an agent without a project. “projects order” and “projects groups” are gone.
+- A clone is one number from beginning to end, not one for each step of Git’s, and says which server it waits for. A server that says nothing for a minute is asked once more, and one that refuses SSH is asked over HTTPS, or the other way round.
+- What a stopped or failed clone made goes from the disk only where nobody else has touched it.
+- While somebody changes a message that waits, on any device, nothing goes until they are done.
+- “/bg” is off with that list in what Moonship starts. The variable “CLAUDE_CODE_DISABLE_AGENT_VIEW” with the value “0”, in a profile or your environment, brings both back.
+
 ## 0.49.0 · 2026-12-27
 
 - A chat stays quick however long it gets. A window with a long conversation used a third of a processor while the agent worked, and typing and scrolling grew heavy; it now uses about a tenth of that, and draws only what changed.
