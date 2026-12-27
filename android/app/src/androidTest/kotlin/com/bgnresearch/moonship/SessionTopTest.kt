@@ -190,7 +190,7 @@ internal class SessionTopTest : Tour() {
     /** What an agent is told to ask or to read a Terminal by: from "…", from a long press on its tab, and on its agent's row in the list. */
     @Test fun theNumberOfATerminalIsCopied() {
         begin()
-        val (talk, _, shell) = three()
+        val (_, other, shell) = three()
         fun copies(id: Int) {
             wait("tab-number")
             tap("tab-number")
@@ -204,9 +204,10 @@ internal class SessionTopTest : Tour() {
         holdTab(shell)
         copies(shell)
         main { fleet.home() }
-        node("workspace-list").performScrollToNode(hasTestTag("agent-row-$talk"))
-        hold("agent-row-$talk")
-        copies(talk)
+        // The first agent of a piece of work has the row of that; any other has one of its own under it.
+        node("workspace-list").performScrollToNode(hasTestTag("agent-row-$other"))
+        hold("agent-row-$other")
+        copies(other)
     }
 
     @Test fun aNameThatIsBeingTypedIsThereAfterAFold() {
