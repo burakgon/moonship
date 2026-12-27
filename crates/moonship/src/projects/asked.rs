@@ -3,6 +3,7 @@
 //! project, publishing, cleanup, and a project that moved or is removed.
 //! Moonship before 0.29 answers each with [`super::UNKNOWN`].
 use super::{Route, address::Protocol, begin, cleanup, cloning, leaving, left, look, making, places, repositories, settings, theirs};
+use crate::tasks::BY_PROGRAM;
 use std::os::unix::net::UnixStream;
 
 /// How this part's commands go, for `args` that begin with one of its
@@ -35,8 +36,9 @@ pub(super) fn ours(args: &[&str]) -> bool {
             // Of a project, by its folder: those it has, and one more or less.
             | ["repositories", _] | ["repositories", _, "add" | "remove", _]
             | ["clone" | "new", _, _, ..]
-            // By the key of a press and what was ordered with it.
-            | ["begin", _, _] | ["begin-file", _, _, _]
+            // By the key of a press and what was ordered with it, which the
+            // Bridge on the way marks where a program gave it.
+            | ["begin", _, _] | ["begin", _, _, BY_PROGRAM] | ["begin-file", _, _, _]
             // What is on its way here, by its id.
             | ["coming" | "coming-stop" | "coming-done", _]
             | ["publish", _, _] | ["publish", _, _, _]
@@ -139,7 +141,7 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["look", address, above @ ..] => look::answer(stream, address, above.first().copied()),
         ["repositories", folder, change @ ..] => root(stream, folder).and_then(|root| repositories::answer(stream, &root, change)),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
-        ["begin", key, order] => begin::answer(stream, key, order),
+        ["begin", key, order, marked @ ..] => begin::answer(stream, key, order, !marked.is_empty()),
         ["begin-file", key, name, path] => begin::coming::file(stream, key, name, path),
         ["coming", id] => begin::coming::answer(stream, id),
         ["coming-stop", id] => begin::coming::stop(stream, id),

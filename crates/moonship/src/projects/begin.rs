@@ -39,8 +39,9 @@ use std::time::{Duration, Instant};
 /// What is said to a key that is none.
 const KEY: &str = "A start is named by a key of 32 hexadecimal digits.";
 
-/// `projects begin KEY ORDER`.
-pub(super) fn answer(core: &mut UnixStream, key: &str, text: &str) -> Result<String, String> {
+/// `projects begin KEY ORDER`, `marked` as a program's by the Bridge of the
+/// computer it was given on, where that is another one.
+pub(super) fn answer(core: &mut UnixStream, key: &str, text: &str, marked: bool) -> Result<String, String> {
     if !super::valid_id(key) {
         return Err(KEY.into());
     }
@@ -53,7 +54,7 @@ pub(super) fn answer(core: &mut UnixStream, key: &str, text: &str) -> Result<Str
     if let Some(mut record) = Record::read(key) {
         return again(core, &mut record);
     }
-    let order = Order::parse(text)?;
+    let mut order = Order::parse(text)?;
     if let Some(start) = &order.start {
         ready(start)?;
     }
@@ -63,10 +64,18 @@ pub(super) fn answer(core: &mut UnixStream, key: &str, text: &str) -> Result<Str
     if order.kind == Kind::Clone {
         told.set("address", address.as_str());
     }
+    // Whose it is: what a person began counts as written by them.
+    let person = !marked && super::granted_here(core, false, "settings-access").is_ok();
+    // Files with a key in them are a person's to offer from another computer:
+    // a program would name any project of theirs there. Its order goes on
+    // without them.
+    if !person {
+        order.from = None;
+        told.remove("from");
+    }
     let mut record = Record::new(key, &told.text());
     record.set("address", super::address::place(&address).map_or(address, |place| place.origin()));
-    // Whose it is: what a person began counts as written by them.
-    record.set("person", super::granted_here(core, false, "settings-access").is_ok());
+    record.set("person", person);
     carry_out(core, &mut record, &order)
 }
 

@@ -393,6 +393,7 @@ work waits for it. No program of the repository runs while it is cloned.
   along with your yes, each by its own tick: only you can read the copy, no file
   that is there is replaced, and Git is told to leave it out. Where Git would
   commit it all the same, it is not copied, and you are told before anything goes.
+  A clone that a program began offers none.
 - **Stop, and a clone that fails,** give back all you wrote. **New Work** comes
   back with the address and every word, also those that had not gone yet, and
   says why, such as “Couldn’t clone it: github.com did not answer.”, with what
@@ -1177,7 +1178,8 @@ moonship projects remove FOLDER [--look | KEY]
   their way: `[{"name":"photo.jpg","from":"iPhone"}]`. A clone of a project that
   another computer has may say so in `from`:
   `{"computer","root","private":[{"path","size"}]}`, the files of `left` there,
-  which the question about its folder then offers.
+  which the question about its folder then offers. Only a person says so: a
+  program’s order is carried out without its `from`.
 - KEY is 32 hexadecimal digits that whoever asks makes up for the press. The same
   key answers what became of that order and does nothing twice, for a day, and for
   as long as its start waits for its person, 30 days at most, also after a

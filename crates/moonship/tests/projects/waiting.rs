@@ -952,3 +952,23 @@ fn a_start_on_another_computer_waits_there_and_is_written_to_from_here() {
     assert!(read.contains(r"You said: Read the README\n\nThen run the tests"), "{read}");
     assert!(here.ok(&["layout"]).is_empty() && here.ok(&["--on", "studio", "projects", "list"]).contains(r#""project":"gum""#));
 }
+
+/// Which project of the person's a file with a key in it comes from is theirs
+/// to say: a program would name any of them, and the question about its own
+/// clone would ask for that.
+#[test]
+fn what_a_program_orders_offers_nothing_that_is_private_on_another_computer_and_is_cloned_all_the_same() {
+    let (here, there) = (Host::new(), at_the_gate());
+    here.bridge_to(&there);
+    opens(&there, "gate");
+    // Where it runs, and from another computer through that one's Bridge.
+    for (n, host, way) in [(1, &there, ""), (2, &here, "--on studio ")] {
+        let folder = there.0.join(format!("gum-{n}"));
+        let order = clone(&folder, &(start("chat:claude", "Read the README", "") + FROM));
+        let said = who::gone_from_its_terminal(host, &format!("{} {way}projects begin {} '{order}' 2>&1", who::moonship(host), key(n)));
+        assert!(said.contains(r#""state":"coming""#), "{said}");
+        let (_mac, _, asked) = asks(&there, integer(&said, "terminal"));
+        assert!(asked.contains(&format!(r#""folder":"{}","address":"github.com/charm/gum""#, folder.display())), "{asked}");
+        assert!(!asked.contains(r#""private":"#) && !asked.contains("/w/gum"), "{asked}");
+    }
+}

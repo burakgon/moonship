@@ -339,6 +339,9 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["upload"], 1, Need::Person("send files to another computer")),
     line(Request::PROJECTS_TAG, &["upload-part"], 1, Need::Person("send files to another computer")),
     line(Request::PROJECTS_TAG, &["left-file"], 1, Need::Person("send files to another computer")),
+    // A project is made, brought or added for anyone. That a program ordered it
+    // goes with it: what is private on another computer it cannot offer.
+    Line { tag: Request::PROJECTS_TAG, words: &["begin"], least: 3, only: Some(begun), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
     // actions. What runs by itself, and a key a repository brings: a person's.
     // The rest of a change of actions a program makes as a program.
     Line { tag: Request::PROJECTS_TAG, words: &["actions-access"], least: 1, only: None, need: Need::Person(crate::projects::actions::CANNOT) },
@@ -473,6 +476,11 @@ fn actions_by_a_person(words: &[&str]) -> bool {
 
 fn actions_changed(words: &[&str]) -> bool {
     !matches!(words[2..], [] | ["run", ..]) && words[2] != crate::projects::actions::BY_PROGRAM
+}
+
+/// An order for a project, not yet marked as a program's.
+fn begun(words: &[&str]) -> bool {
+    !words.contains(&crate::tasks::BY_PROGRAM)
 }
 
 /// A change of scheduled tasks, not yet marked as a program's: what only
@@ -937,7 +945,7 @@ mod tests {
     }
 
     #[test]
-    fn a_programs_change_of_a_scheduled_task_or_an_issue_is_marked_as_one_and_only_a_person_takes_a_runs_turn() {
+    fn a_programs_change_of_a_scheduled_task_or_an_issue_and_its_order_are_marked_as_one_and_only_a_person_takes_a_runs_turn() {
         let projects = |w: &[&str]| Request::Projects(crate::projects::Call(w.iter().map(|word| (*word).to_owned()).collect()));
         // A change goes on marked, after its last word, once.
         let add = projects(&["tasks", "add", "Nightly review", "--words", "Review the commits.", "--may", "ask"]);
@@ -947,6 +955,11 @@ mod tests {
         }
         let marked = projects(&["tasks", "remove", "t1", "--by-program"]);
         assert_eq!(for_program(&marked, Who::Multiplexed), Ok(None));
+        // An order for a project is anyone's, and says so where it goes.
+        let order = projects(&["begin", "0123456789abcdef0123456789abcdef", r#"{"kind":"clone"}"#]);
+        let marked = projects(&["begin", "0123456789abcdef0123456789abcdef", r#"{"kind":"clone"}"#, "--by-program"]);
+        assert_eq!(for_program(&marked, Who::Unseen), Ok(None));
+        assert_eq!(for_program(&order, Who::Program(Some(3))), Ok(Some(marked)));
         // What only reads goes on as it is.
         for read in [&["tasks", "list"][..], &["tasks", "show", "t1"], &["tasks", "history", "t1"], &["tasks", "when", "weekdays", "09:00"], &["tasks", "conversation", "claude", "c1"]] {
             assert_eq!(need(&projects(read)), Need::Anyone, "{read:?}");

@@ -14,7 +14,7 @@ fn workspace(host: &Host, project: &str, name: &str) -> String {
 }
 
 /// `moonship` as a program in a Terminal of `host` calls it, in its home.
-fn moonship(host: &Host) -> String {
+pub fn moonship(host: &Host) -> String {
     format!(
         "HOME='{home}' TMPDIR='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' MOONSHIP_SETTINGS='{home}/config/settings' '{bin}'",
         home = host.0.display(),
@@ -25,7 +25,7 @@ fn moonship(host: &Host) -> String {
 /// Runs `script` in a Terminal of `host`, gone to the background on its
 /// own, its parent ended and MOONSHIP_TERMINAL taken away, while the
 /// Terminal stays open; what it wrote to `out` once it says `end`.
-fn gone_from_its_terminal(host: &Host, script: &str) -> String {
+pub fn gone_from_its_terminal(host: &Host, script: &str) -> String {
     let (path, out) = (host.0.join("asks.sh"), host.0.join("asked"));
     std::fs::write(&path, format!("{script}\necho end\n")).unwrap();
     let line = format!("( env -u MOONSHIP_TERMINAL sh '{}' > '{}' 2>&1 & ); exec cat", path.display(), out.display());
