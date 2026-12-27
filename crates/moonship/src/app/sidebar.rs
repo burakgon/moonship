@@ -1612,6 +1612,13 @@ impl Bar {
         )
     }
 
+    /// The home folder of its computer, as far as that can be told: of
+    /// another one only by what lies in it.
+    pub fn home_there(&self) -> Option<String> {
+        let guessed = || self.projects.workspaces.iter().map(|ws| home_of(&ws.root)).find(|home| !home.is_empty()).unwrap_or_default().to_owned();
+        Some(if self.away { guessed() } else { self.home.clone() }).filter(|home| !home.is_empty())
+    }
+
     pub fn inbox_revision(&self) -> u64 { self.sidebar.inbox_revision }
 
     /// Which edition of its computer's workspaces, tabs, pages and pull

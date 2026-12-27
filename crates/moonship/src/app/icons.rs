@@ -140,6 +140,10 @@ pub enum Icon {
     SpeakerOff,
     /// A page that keeps nothing: a hat over glasses.
     Private,
+    /// The home folder; and a repository that is brought from its server, an
+    /// arrow down into a tray.
+    Home,
+    Bring,
     /// Where the strip is the window's top (Linux): the primary menu, three
     /// lines; and the window's own buttons, drawn in an 11-point box with
     /// one pen: minimize, maximize, restore while maximized, and close.
@@ -489,6 +493,11 @@ fn shape(icon: Icon) -> Vec<Part> {
             round([(3.6, 10.4), (2.8, 10.4), (2.8, 2.8), (10.4, 2.8), (10.4, 3.6)], 1.4),
         ],
         Icon::More => [3.8, 8.0, 12.2].map(|x| disc((x, 8.0), 1.2)).into(),
+        Icon::Home => vec![
+            line([(2.6, 7.7), (8.0, 3.1), (13.4, 7.7)]),
+            round([(4.3, 6.5), (4.3, 12.9), (11.7, 12.9), (11.7, 6.5)], 1.2),
+        ],
+        Icon::Bring => vec![line([(8.0, 2.4), (8.0, 9.6)]), line([(4.9, 6.7), (8.0, 9.8), (11.1, 6.7)]), line([(2.8, 12.9), (13.2, 12.9)])],
         Icon::Left => vec![line([(9.4, 4.8), (6.2, 8.0), (9.4, 11.2)])],
         Icon::Right => vec![line([(6.6, 4.8), (9.8, 8.0), (6.6, 11.2)])],
         Icon::Up => vec![line([(4.8, 9.6), (8.0, 6.4), (11.2, 9.6)])],
@@ -692,7 +701,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 90] = [
+    const ALL: [Icon; 92] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -783,6 +792,8 @@ mod tests {
         Icon::Handset,
         Icon::Foldable,
         Icon::Tablet,
+        Icon::Home,
+        Icon::Bring,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

@@ -53,6 +53,18 @@ impl Bar {
         true
     }
 
+    /// When a person last wrote in the project at `root`, as its computer
+    /// tells it; of one that does not tell that, when something of it was
+    /// looked at last.
+    pub fn written_in(&self, root: &str) -> u64 {
+        use crate::rows::{Place, Row};
+        if self.sidebar.tells_wrote {
+            return self.sidebar.wrote.iter().find(|one| one.kind == Place::Project && one.key == root).map_or(0, |one| one.wrote);
+        }
+        let rows = |ws: &Workspace| std::iter::once(Row::Workspace(ws.id.clone())).chain(ws.terminals.iter().map(|&id| Row::Terminal(id))).collect::<Vec<_>>();
+        self.projects.saved().filter(|ws| ws.root == root).flat_map(rows).filter_map(|row| self.sidebar.list.touched(&row)).max().unwrap_or(0)
+    }
+
     /// Whether a workspace is the one in front: that of what the Main area
     /// shows, or the one new work is written for. Never one that is in
     /// another window, where that is written for its folder here.
