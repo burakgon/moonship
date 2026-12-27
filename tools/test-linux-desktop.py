@@ -362,39 +362,41 @@ def exercise(cli, home, output):
         else:
             dropped = "no files dropped, for want of PyGObject"
 
-        # A project is dragged over another. A second button pressed in the
+        # A tab is dragged before another. A second button pressed in the
         # middle puts it back, and with both let go of nothing stays on the
         # pointer; the next drag moves it.
-        comet = home / "Comet"
-        comet.mkdir()
-        ms("projects", "add", comet)
-        wait_for(lambda: win.rect("workspace local.Comet"))
+        second = ms("open", "--tab", "--", "cat")
+        wait_for(lambda: win.rect(f"tab {second}"))
 
         def order():
-            return [s.split()[1] for s in win.scene() if s.startswith("workspace local.")]
+            return [s.split()[1] for s in win.scene() if s.startswith("tab ")]
 
-        def drag_up():
-            x, y = win.move("workspace local.Comet")
+        def dragged():
+            return any(s.startswith("drop ") for s in win.scene())
+
+        def drag_left():
+            x, y = win.move(f"tab {second}")
             win.xdo("mousedown", 1)
-            # To the upper part of the heading above it.
-            end = win.center("workspace local.Orbit")[1] - win.rect("workspace local.Orbit")[3] * 2 // 5
+            # To the left end of the tab before it.
+            end = win.center(f"tab {ident}")[0] - win.rect(f"tab {ident}")[2] * 2 // 5
             for step in range(1, 9):
-                win.xdo("mousemove", "--window", win.id, x, y + (end - y) * step // 8)
-            wait_for(lambda: win.rect("list-drag project") and win.rect("list-line here"))
+                win.xdo("mousemove", "--window", win.id, x + (end - x) * step // 8, y)
+            wait_for(dragged)
 
-        drag_up()
+        drag_left()
         win.xdo("mousedown", 3)
-        wait_for(lambda: not win.rect("list-drag project"))
+        wait_for(lambda: not dragged())
         win.xdo("mouseup", 3, "mouseup", 1)
-        win.move("workspace local.Comet")
+        win.move(f"tab {second}")
         time.sleep(.2)
-        assert not win.rect("list-drag project") and order() == ["local.Orbit", "local.Comet"], win.scene()
+        assert not dragged() and order() == [ident, second], win.scene()
         win.key("Escape")
-        drag_up()
+        drag_left()
         win.xdo("mouseup", 1)
-        wait_for(lambda: order() == ["local.Comet", "local.Orbit"])
-        ms("projects", "remove", comet)
-        wait_for(lambda: not win.rect("workspace local.Comet"))
+        wait_for(lambda: order() == [second, ident])
+        ms("close", second)
+        wait_for(lambda: not win.rect(f"tab {second}"))
+        ms("focus", ident)
 
         # What a right click and the plus offer. This window tells it, and the
         # other one has shown it.
@@ -435,7 +437,7 @@ def exercise(cli, home, output):
         win.key("ctrl+a")
         win.type("dev@studio")
         win.key("Return")
-        wait_for(lambda: not win.rect("computers card") and win.rect("computer studio"))
+        wait_for(lambda: not win.rect("computers card") and "online" in ms("bridge", "status", "studio").lower())
         assert "demo" not in ms("bridge", "list")
         capture("connected")
 
@@ -447,12 +449,13 @@ def exercise(cli, home, output):
         assert remote == ident, (remote, ident)
         row = wait_for(lambda: next((s.split()[1] for s in win.scene() if s.startswith("workspace studio.") and "Build logs" in s), None))
 
-        # A project's name opens its page; its number goes back to its tab.
+        # The "+" of a project opens its page; its number goes back to its tab.
         def go_back_to(row):
-            rows = [s.split()[1] for s in win.scene() if s.startswith("workspace ")]
+            rows = next(s for s in win.scene() if s.startswith("numbered ")).split()[1:]
             win.key(f"ctrl+shift+{rows.index(row) + 1}")
 
-        win.click(f"workspace {row}")
+        win.move(f"workspace {row}")
+        win.click(f"project-new {row}")
         wait_for(lambda: win.rect("new-workspace page"))
         capture("project")
         go_back_to(row)
@@ -482,7 +485,7 @@ def exercise(cli, home, output):
         go_back_to("local.Orbit")
         wait_for(lambda: "Workspace" in win.xdo("getwindowname", win.id))
 
-        print("GTK window, letters put together, the list's edge and key, a project dragged, " + dropped + ", clipboard, menus, cards, two computers, a lost one and splits passed.")
+        print("GTK window, letters put together, the list's edge and key, a tab dragged, " + dropped + ", clipboard, menus, cards, two computers, a lost one and splits passed.")
     except BaseException:
         capture("failed")
         raise

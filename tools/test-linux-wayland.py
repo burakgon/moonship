@@ -47,10 +47,10 @@ def run(cli, base):
         try:
             for _ in range(100):
                 scene = ask("describe")
-                if "computer lab " in scene and "pane " in scene:
+                if "\nheading local." in scene and "pane " in scene:
                     break
                 time.sleep(.05)
-            assert "computer lab " in scene and "pane " in scene, scene
+            assert "\nheading local." in scene and "pane " in scene, scene
             if shutil.which("kscreen-doctor"):
                 # Always operate on our private compositor, never the desktop.
                 outputs = sp.check_output(["kscreen-doctor", "-o"], env=env, text=True, timeout=8)
