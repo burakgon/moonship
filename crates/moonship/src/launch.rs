@@ -6,6 +6,7 @@ use crate::{
     agents::{self, Agent, folders::Folders},
     capabilities::Snapshot,
     chat::js::J,
+    claude::background,
     codex,
     json::{self, Kind, quoted},
     mcp_list::given,
@@ -114,13 +115,18 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
     let folder = std::env::current_dir().unwrap_or_default();
     // One that went on here from another folder.
     let keeps = home.and_then(|home| home.iter().find(|(name, _)| *name == "CLAUDE_CONFIG_DIR")).and_then(|(_, value)| value.map(std::path::PathBuf::from));
-    crate::conversations::moved::resumed(agent, &mut args, keeps.or_else(crate::chat::claude_home).as_deref(), &folder.to_string_lossy());
+    let keeps = keeps.or_else(crate::chat::claude_home);
+    if agent == Agent::Claude {
+        background::resumed(&mut args, keeps.as_deref());
+    }
+    crate::conversations::moved::resumed(agent, &mut args, keeps.as_deref(), &folder.to_string_lossy());
     let words = [&before[..], &args].concat();
     if agent == Agent::Codex {
         codex::start::apart(&mut command, &words, &folder);
     }
     if agent == Agent::Claude {
         crate::chat::trust::carry(&command, &folder);
+        background::stays_here(&mut command, &args);
     }
     // The person's MCP servers, before every other word. An agent starts as
     // well where they could not be kept for it.
@@ -218,10 +224,15 @@ pub fn exec_here(program: &str, args: &[&str]) -> Result<(), String> {
     let agent = agents::OFFERED.into_iter().find(|agent| Some(agent.name()) == name).ok_or("Unknown agent")?;
     let mut command = Command::new(program);
     command.env_clear().envs(std::env::vars_os());
-    let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let mut words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let folder = std::env::current_dir().unwrap_or_default();
-    if agent == Agent::Codex {
-        codex::start::apart(&mut command, &words, &folder);
+    match agent {
+        Agent::Codex => codex::start::apart(&mut command, &words, &folder),
+        Agent::Claude => {
+            background::resumed(&mut words, crate::chat::claude_home().as_deref());
+            background::stays_here(&mut command, &words);
+        }
+        _ => {}
     }
     let given = given::to_a_terminal(&mut command, agent, &folder, &words, None).unwrap_or_default();
     command.args(given);
@@ -281,6 +292,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     let here = std::env::current_dir().unwrap_or_default();
     if agent == Agent::Claude {
         crate::chat::trust::carry(&command, &here);
+        background::stays_here(&mut command, &words[told.words.len()..]);
     }
     attach(&mut command, exe, agent, options, &here)?;
     let extra = with_folders(&mut command, agent, &here, &told.words, extra.iter().map(|arg| (*arg).to_owned()).collect());

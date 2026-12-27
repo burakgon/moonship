@@ -358,7 +358,7 @@ impl Follow {
             return false;
         }
         let left = || crate::claude::left_from(told.pid, &told.session).as_ref() == Some(ours);
-        let says = || self.path.as_deref().and_then(crate::claude::goes_on_in).as_ref() == Some(&told.session);
+        let says = || self.path.as_deref().and_then(crate::claude::background::goes_on_in).as_ref() == Some(&told.session);
         told.session == *ours || left() || says()
     }
 

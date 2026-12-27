@@ -8,6 +8,8 @@ And a transcript gets an answer when it is whole. A chat of Moonship's own strea
 
 From 0.49 the chat stays with the conversation, not with the process, and hears the answer as it is written.
 
+Since 0.50 what Moonship starts has no such list, and where one is used a Terminal keeps its own conversation also while that of another stands there (ADR-0082).
+
 - **While the list stands, the Terminal still has the conversation it was left from.** Its chat goes on under the id its drafts, its view and its messages are kept by. The follower goes along into the process that runs it now, and reads the new transcript from its first message on; rows it copied from the old one are the items they were.
 - **What is written in the chat goes back to the conversation first.** The list has a field, too, and would begin another conversation with the words. The Core presses the key a person has for going back, only with the list in front and only while nobody types there, and lets the message through once the conversation stands there. Where there is no way back, the message fails and says so.
 - **Moonship's mod tells what is typed and what is written**, over the line it already holds open for the follower. A message is in the chat as it is sent. Words, thoughts and steps come as Claude writes them.

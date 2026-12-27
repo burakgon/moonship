@@ -57,6 +57,18 @@ logged('program', $0);
 logged('pid', $$);
 logged('parent', getppid());
 logged('mark', $ENV{MOONSHIP_CHAT} // '', 'token', defined $ENV{OSC7577_TOKEN} ? 'yes' : 'no');
+# Whether it may show its list of sessions, as the variable that turns it off has it.
+logged('list', $ENV{CLAUDE_CODE_DISABLE_AGENT_VIEW} // 'unsaid');
+# Ends what goes on as a job in the background, as `claude stop` does.
+if (@ARGV == 2 && $ARGV[0] eq 'stop') {
+    for my $told (glob "\"$home\"/sessions/*.json") {
+        open my $from, '<', $told or next;
+        my $one = $json->decode(<$from>);
+        next unless ($one->{jobId} // '') eq $ARGV[1];
+        kill TERM => $one->{pid}; unlink $told; logged('stopped', $ARGV[1]);
+    }
+    exit 0;
+}
 if ($resume && !-e $file) {
     print STDERR "No conversation found with session ID: $session\n";
     exit 1;
@@ -179,6 +191,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     $record->();
     my $written = sub {
         my ($job, %more) = @_;
+        return if $job->{theirs};
         $entry->($job->{pid}, kind => 'bg', sessionId => $job->{session}, jobId => $job->{id}, name => $job->{name}, %more);
     };
     my $keeps = sub {
@@ -216,7 +229,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
             open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null';
             my @own = $terminal->();
             @ENV{qw(CLAUDE_CODE_SESSION_KIND MOONSHIP_TERMINAL)} = ('bg', 99);
-            while (kill 0, $me) {
+            # `outlives` in its home: it goes on where its Terminal ended, as
+            # the real one does.
+            while (kill(0, $me) || -e "$ENV{HOME}/outlives") {
                 if (open my $file, '<', "$home/sessions/behind-$$") { my $line = <$file>; close $file; unlink "$home/sessions/behind-$$"; system '/bin/sh', '-c', $line }
                 select undef, undef, undef, 0.05;
             }
@@ -416,6 +431,18 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $written->($jobs[$shown], unwatched => $JSON::PP::true) if defined $shown;
         ($shown, $list, $name, $typed) = (undef, 1, '', '');
         print "\e]7501;state=clear\e\\"; $title->('claude agents'); $draw->();
+    };
+    # The one that the job JOB goes on with, left there from another Terminal,
+    # which has it open all the while.
+    my $finds = sub {
+        for my $told (glob "\"$home\"/sessions/*.json") {
+            open my $from, '<', $told or next;
+            my $one = $json->decode(<$from>);
+            next unless ($one->{jobId} // '') eq $_[0];
+            push @jobs, { pid => $one->{pid}, session => $one->{sessionId}, name => $one->{name}, id => $_[0], theirs => 1 };
+            return $#jobs;
+        }
+        undef
     };
     my $say = sub { if ($box) { print "\e7\e[" . ($rows - 12) . ";1H\n$_[0]\e8" } else { print "$_[0]\n" } };
     # What was put aside comes back once a message or a command went; a line
@@ -698,6 +725,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 logged("mode $mode"); $draw->(); next
             }
             if ($list) { if ($more ne '') { } elsif ($typed ne '') { $typed = ''; $draw->() } else { logged('back'); $opens->($parked) } next }
+            # Left on an empty line goes to the list, once it left its own there.
+            if ($more eq '[D' && defined $parked && $typed eq '' && !$ask && $menu eq '') { logged('left'); $lists->(); next }
             if ($ask) { $asked->({ '' => 'esc', '[A' => 'up', '[B' => 'down', '[C' => 'right' }->{$more} // ''); next }
             logged('esc');
             # As Claude Code's own: what ran is cut off, in its transcript.
@@ -727,10 +756,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
             next;
         }
         # A number opens the session in that place of the list, and Return the
-        # one that was shown; what is written there begins one.
+        # one that was shown; what is written there begins one, but for `=JOB`,
+        # which stands for the row of that one.
         if ($list) {
             if ($key =~ /^[1-9]$/ && $typed eq '' && $jobs[$key - 1]) { logged("opened $key"); $opens->($key - 1) }
             elsif ($key =~ /[\r\n]/ && $typed eq '') { logged('returned'); $opens->($was) }
+            elsif ($key =~ /[\r\n]/ && $typed =~ /^=(\w+)$/ && defined(my $at = $finds->($1))) { logged("opened $1"); $opens->($at) }
             elsif ($key =~ /[\r\n]/) { logged('task', $typed); $typed = ''; $draw->() }
             else { $typed .= $key; $draw->() }
             next;

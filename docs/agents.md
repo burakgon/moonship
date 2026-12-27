@@ -28,7 +28,7 @@ Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you wor
 
 | In a terminal | Good to know |
 |---|---|
-| Claude Code | Model, effort and mode are changed in the chat too, while Claude Code is quiet, and hold for this conversation alone. **Edit from Here** and **New Conversation** are there as in a chat of its own: going back opens a copy of the conversation in the same terminal, and needs Claude Code 2.1.336. **Full Access** is offered where Claude Code was started with it. After ← has left a session to the background, open another from its list, and that one’s chat is there; it goes back in the terminal alone |
+| Claude Code | Model, effort and mode are changed in the chat too, while Claude Code is quiet, and hold for this conversation alone. **Edit from Here** and **New Conversation** are there as in a chat of its own: going back opens a copy of the conversation in the same terminal, and needs Claude Code 2.1.336. **Full Access** is offered where Claude Code was started with it. Its list of sessions is [off](#claude-codes-own-list-of-sessions) |
 | Codex | From version 0.156 and from the first message on, also when started with options such as `--yolo` or `-m`. Model, effort and mode can be changed in the chat. One that runs by itself stays in the terminal, as with `-c`, `-p` or `--no-daemon`. What a sub-agent asks is answered there |
 | Pi | Model and effort are changed in the chat too, while Pi is quiet, and hold for this conversation alone. **Compact** and **New Conversation** are there, and so is **Edit from Here** once Moonship’s extension is [set up](#set-your-agents-up): Pi goes back in the same conversation, which keeps both ways. What Pi asks is answered in the terminal |
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
@@ -94,6 +94,14 @@ You can also say it at the line you mean. Point at a line of a plan that waits f
 The conversation belongs to its tab, not to the window. It goes on while Moonship is closed, through an update, and over a lost connection, and it is there again after a restart. Moonship keeps it on that computer, for your account alone, until 30 days after its tab is closed.
 
 For programs: [what is said with a chat](chat.md).
+
+### Claude Code’s own list of sessions
+
+In Claude Code, ← on an empty line, or `/bg`, moves the conversation to the background and shows a list of all of them. In Moonship each conversation has its row and goes on with every window closed. So the list is off in what Moonship starts: ← stays where you are, and `/bg` is no command. A `claude` you type in a shell is as Claude Code has it. What an agent runs in its own shell has the list off with it: `claude --bg` says so there, and goes with `CLAUDE_CODE_DISABLE_AGENT_VIEW=0` before it.
+
+If you want the list, give Claude Code the variable `CLAUDE_CODE_DISABLE_AGENT_VIEW` with the value `0`, in a [profile](#profiles) or in your environment. A terminal keeps its own conversation then, too. While the list stands there, or a conversation of another terminal, its row and its chat are of its own, and what you write in the chat brings that back first.
+
+A conversation that was moved to the background comes back with all that was said there: press **Chat**, resume it, or restart Moonship or the computer.
 
 ## Start an agent as you want it
 

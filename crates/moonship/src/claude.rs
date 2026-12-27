@@ -8,6 +8,7 @@
 //! Claude Code left its session to the background. And Moonship's mod, which
 //! Claude Code loads in a Terminal ([`mods`]).
 
+pub mod background;
 pub mod mods;
 
 use crate::{agents, cli, core, hooks, json, resume, sys, wire};
@@ -197,30 +198,43 @@ fn version_in(program: &str) -> Option<crate::update::Version> {
     rest.split('/').take(2).find_map(crate::versions::scan).and_then(crate::update::Version::parse)
 }
 
-/// The session in the background that a Terminal shows whose title is
-/// `title` and whose Claude Code is process `beside`: none where that cannot
-/// be told, as a wrong one misleads. Since 2.1.358 Claude Code writes down
-/// which of them nobody has open: it is the one that somebody has, but for
-/// `others`, those that other Terminals show, or of several the one the title
-/// names. The title alone tells before that; since then one that was started
-/// from the list is titled by its words, and named by its job.
-pub fn shown(beside: sys::Pid, title: &str, others: &[sys::Pid]) -> Option<(sys::Pid, Session)> {
-    which(running(beside, |session| session.background), title.trim(), others)
+/// Which conversation a Terminal shows whose Claude Code left its own to the
+/// background.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// This one, by its process.
+    This(sys::Pid, Session),
+    /// One that the Claude Code of another Terminal left there: it is that
+    /// Terminal's, whoever has it open.
+    Anothers,
+    /// It cannot be told, and a wrong one misleads.
+    Unknown,
 }
 
-fn which(sessions: Vec<(sys::Pid, Session)>, title: &str, others: &[sys::Pid]) -> Option<(sys::Pid, Session)> {
+/// The session in the background that a Terminal shows whose title is
+/// `title` and whose Claude Code is process `beside`, which left its own there
+/// as the job `own`. Since 2.1.358 Claude Code writes down which of them nobody
+/// has open: it is the one that somebody has, but for `others`, those that
+/// other Terminals show, or of several the one the title names. The title
+/// alone tells before that; since then one that was started from the list is
+/// titled by its words, and named by its job. `theirs` are the jobs that the
+/// Claude Code of other Terminals left there.
+pub fn shown(beside: sys::Pid, title: &str, own: &str, others: &[sys::Pid], theirs: &[String]) -> Shown {
+    which(running(beside, |session| session.background), title.trim(), own, others, theirs)
+}
+
+fn which(sessions: Vec<(sys::Pid, Session)>, title: &str, own: &str, others: &[sys::Pid], theirs: &[String]) -> Shown {
     let tells = sessions.iter().any(|(_, session)| session.unwatched);
-    let (named, mut unnamed): (Vec<_>, Vec<_>) = sessions.into_iter().filter(|(_, session)| !session.spare).partition(|(_, session)| !title.is_empty() && session.name.trim() == title);
-    let one = |mut found: Vec<_>| found.pop().filter(|_| found.is_empty());
-    if !tells {
-        return one(named);
+    let (named, unnamed): (Vec<_>, Vec<_>) = sessions.into_iter().filter(|(_, session)| !session.spare).partition(|(_, session)| !title.is_empty() && session.name.trim() == title);
+    let open = if !tells || !named.is_empty() { named } else { unnamed }.into_iter().filter(|(_, session)| !tells || !session.unwatched);
+    let (anothers, mut found): (Vec<_>, Vec<_>) = open.partition(|(_, session)| theirs.contains(&session.job));
+    found.retain(|(pid, session)| !tells || !own.is_empty() && session.job == own || !others.contains(pid));
+    match found.pop() {
+        Some((pid, session)) if found.is_empty() => Shown::This(pid, session),
+        // The only one that it can be.
+        None if !anothers.is_empty() => Shown::Anothers,
+        _ => Shown::Unknown,
     }
-    let open = |(pid, session): &(sys::Pid, Session)| !session.unwatched && !others.contains(pid);
-    if !named.is_empty() {
-        return one(named.into_iter().filter(open).collect());
-    }
-    unnamed.retain(open);
-    one(unnamed)
 }
 
 /// The session in the background that runs as `job`, beside the Claude Code
@@ -230,6 +244,12 @@ pub fn runs(beside: sys::Pid, job: &str) -> Option<(sys::Pid, Session)> {
         return None;
     }
     running(beside, |session| session.background && session.job == job).pop()
+}
+
+/// What the conversation is called that the Claude Code in process `pid` left
+/// to `job`, whether that runs now or not; empty where nothing says.
+pub fn called(pid: sys::Pid, job: &str) -> String {
+    self::job(pid, job).and_then(|job| Some(job.get("name")?.as_str()?.trim().to_owned())).unwrap_or_default()
 }
 
 /// Whether a Terminal titled `title` shows Claude Code's list of its
@@ -261,12 +281,26 @@ pub fn open_beside(pid: sys::Pid, session: &str) -> Option<u64> {
 /// They are written down where the Claude Code in process `beside` keeps its
 /// own.
 fn running(beside: sys::Pid, takes: impl Fn(&Session) -> bool) -> Vec<(sys::Pid, Session)> {
-    let Some(sessions) = home_of(beside).map(|home| home.join("sessions")) else { return Vec::new() };
+    home_of(beside).map(|home| running_in(&home, takes)).unwrap_or_default()
+}
+
+/// The same of the Claude Code that keeps its own in `home`.
+fn running_in(home: &Path, takes: impl Fn(&Session) -> bool) -> Vec<(sys::Pid, Session)> {
+    let sessions = home.join("sessions");
     let files = std::fs::read_dir(&sessions).into_iter().flatten().flatten();
     let pids = files.filter_map(|file| file.file_name().to_str()?.strip_suffix(".json")?.parse::<sys::Pid>().ok());
     let found = pids.filter_map(|pid| Some((pid, written(&sessions.join(format!("{pid}.json")))?)));
-    // One that was killed left its file behind.
-    found.filter(|(pid, session)| takes(session) && sys::process(*pid).is_some()).collect()
+    found.filter(|(pid, session)| takes(session) && writes(*pid, &sessions.join(format!("{pid}.json")))).collect()
+}
+
+/// Whether process `pid` is the one that wrote `file`: one that was killed
+/// left its file behind, and another program may have its number since, as
+/// after a restart of the computer. That one began after the file was written.
+fn writes(pid: sys::Pid, file: &Path) -> bool {
+    // A clock that tells whole seconds, and two that are not read at once.
+    const NEAR: u64 = 2_000_000;
+    let written = std::fs::metadata(file).and_then(|file| file.modified()).ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+    sys::process(pid).is_some_and(|process| written.is_none_or(|at| process.started <= at.as_micros() as u64 + NEAR))
 }
 
 /// The conversation that `session`, which process `pid` has in the
@@ -334,7 +368,7 @@ fn cut_from(transcript: &Path) -> Option<PathBuf> {
         sessions.iter().filter(|session| of(session, "via").as_deref() == Some("compact")).find_map(|session| of(session, "id").filter(|id| id != own && resume::uuid(id)))
     })?;
     // A copy that somebody goes on in beside it is another conversation.
-    Some(transcript.with_file_name(format!("{named}.jsonl"))).filter(|from| goes_on_in(from).as_deref() == Some(own))
+    Some(transcript.with_file_name(format!("{named}.jsonl"))).filter(|from| background::goes_on_in(from).as_deref() == Some(own))
 }
 
 /// Whether a line of a transcript is a message, of the person's or Claude's.
@@ -343,21 +377,6 @@ fn says(line: &[u8]) -> bool {
     let is = |record: &json::Value, key: &str, wanted: &str| record.get(key).is_some_and(|value| line.get(value.start..value.end) == Some(wanted));
     let may = [r#""user""#, r#""assistant""#].iter().any(|who| line.contains(who));
     may && json::parse_lenient(line).is_some_and(|record| [r#""user""#, r#""assistant""#].iter().any(|who| is(&record, "type", who)) && !is(&record, "isSidechain", "true"))
-}
-
-/// The conversation that the one in `transcript` goes on in since it was
-/// left to the background, as its last lines say (2.1.358).
-pub fn goes_on_in(transcript: &Path) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    const END: u64 = 64 << 10;
-    let mut file = std::fs::File::open(transcript).ok()?;
-    let size = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(size.saturating_sub(END))).ok()?;
-    let mut end = Vec::new();
-    file.take(END).read_to_end(&mut end).ok()?;
-    let named = end.split(|byte| *byte == b'\n').rev().find(|line| line.starts_with(b"{\"type\":\"continued-in\""))?;
-    let session = json::parse(std::str::from_utf8(named).ok()?)?.get("continuedInSessionId")?.as_str()?.to_owned();
-    resume::uuid(&session).then_some(session)
 }
 
 pub(crate) fn written(file: &Path) -> Option<Session> {
@@ -454,7 +473,9 @@ pub fn hooks(install: Option<bool>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Session, before, begun, goes_on_in, left, left_running, lists, version_in, which};
+    use super::background::goes_on_in;
+    use super::{Session, Shown, before, begun, left, left_running, lists, running_in, version_in, which};
+    use crate::sys;
     use crate::update::Version;
 
     /// What Claude Code writes down of its sessions in the background: which
@@ -463,7 +484,10 @@ mod tests {
     fn the_session_a_terminal_shows_is_the_open_one_and_none_where_that_cannot_be_told() {
         let is = |pid, name: &str, unwatched| (pid, Session { name: name.into(), background: true, unwatched, ..Session::default() });
         let spare = || (9, Session { spare: true, ..is(9, "Alpha", true).1 });
-        let shown = |sessions: Vec<_>, title: &str, others: &[i32]| which(sessions, title, others).map(|(pid, _)| pid);
+        let shown = |sessions: Vec<_>, title: &str, others: &[i32]| match which(sessions, title, "", others, &[]) {
+            Shown::This(pid, _) => Some(pid),
+            _ => None,
+        };
         // Before: by its name, where one alone has it.
         assert_eq!(shown(vec![is(1, "Alpha", false), is(2, "Burns", false)], "Burns", &[]), Some(2));
         assert_eq!(shown(vec![is(1, "Alpha", false), is(2, "Alpha", false)], "Alpha", &[]), None);
@@ -480,11 +504,51 @@ mod tests {
         assert_eq!(shown(vec![is(1, "Alpha", true), is(2, "Burns", false), spare()], "Alpha", &[]), None);
     }
 
+    /// Two Terminals left theirs there, and one of them has the other's open:
+    /// that stays the other's, by whatever name, also where nobody else has it
+    /// open now; and its own is its own, whoever has it open.
+    #[test]
+    fn a_session_that_another_terminal_left_is_never_the_one_of_this() {
+        let is = |pid, name: &str, job: &str, unwatched| (pid, Session { name: name.into(), background: true, unwatched, job: job.into(), ..Session::default() });
+        let of = |sessions: Vec<_>, title: &str, others: &[i32]| match which(sessions, title, "own", others, &["theirs".to_owned()]) {
+            Shown::This(pid, _) => Ok(pid),
+            other => Err(other == Shown::Anothers),
+        };
+        for name in ["Alpha", "Burns"] {
+            for others in [&[2][..], &[]] {
+                assert_eq!(of(vec![is(1, "Alpha", "own", true), is(2, name, "theirs", false)], name, others), Err(true), "{name} {others:?}");
+            }
+        }
+        // Before Claude Code wrote down who has it open: the name alone.
+        assert_eq!(of(vec![is(1, "Alpha", "own", false), is(2, "Burns", "theirs", false)], "Burns", &[2]), Err(true));
+        assert_eq!(of(vec![is(1, "Alpha", "own", false), is(2, "Alpha", "theirs", false)], "Alpha", &[2]), Ok(1));
+        // Its own again, though another Terminal has that open as well.
+        assert_eq!(of(vec![is(1, "Alpha", "own", false), is(2, "Burns", "theirs", true)], "Alpha", &[1]), Ok(1));
+        // One that no Terminal left is whose it is opened in; of two of them
+        // neither is meant.
+        assert_eq!(of(vec![is(1, "Alpha", "own", true), is(2, "Burns", "theirs", true), is(3, "Delta", "free", false)], "Delta", &[]), Ok(3));
+        assert_eq!(of(vec![is(1, "Alpha", "own", true), is(3, "Delta", "free", false), is(4, "Echo", "other", false)], "claude", &[]), Err(false));
+    }
+
     #[test]
     fn the_list_of_sessions_is_told_by_the_terminals_title() {
         for (title, is) in [("claude agents", true), ("1 awaiting input · claude agents", true), ("2 working · claude agents ", true), ("claude", false), ("claude agents page", false), ("", false)] {
             assert_eq!(lists(title), is, "{title:?}");
         }
+    }
+
+    #[test]
+    fn a_file_that_a_killed_session_left_is_no_other_programs_that_has_its_number() {
+        let home = std::env::temp_dir().join(format!("ms-number-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let pid = std::process::id() as sys::Pid;
+        let file = home.join("sessions").join(format!("{pid}.json"));
+        std::fs::write(&file, format!(r#"{{"pid":{pid},"kind":"bg","sessionId":"0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d","jobId":"0b9a6c1e","cwd":"/"}}"#)).unwrap();
+        assert_eq!(running_in(&home, |_| true).len(), 1);
+        let began = std::time::UNIX_EPOCH + std::time::Duration::from_micros(sys::process(pid).unwrap().started);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(began - std::time::Duration::from_secs(60)).unwrap();
+        assert!(running_in(&home, |_| true).is_empty());
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     /// One that was left to the background ends with where it goes on; that

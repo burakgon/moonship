@@ -519,7 +519,7 @@ pub(in crate::chat::drive) fn context(answer: &J, folder: &str) -> J {
 /// another's while it runs), in a version that writes the session down at
 /// all. Claude Code writes it anew within seconds of `/clear`, and takes it
 /// away as its process ends. One that left its conversation to a job in
-/// the background holds none, as the Core reads it too.
+/// the background has it as that one's since, whatever it shows now.
 pub(super) fn own_record(pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::super::Said> {
     let file = crate::claude::home_of(pid)?.join("sessions").join(format!("{pid}.json"));
     let meta = std::fs::metadata(&file).ok()?;
@@ -533,8 +533,8 @@ pub(super) fn own_record(pid: crate::sys::Pid, begun: std::time::SystemTime) -> 
     if named != Some(f64::from(pid)) || record.str("kind") == Some("bg") {
         return None;
     }
-    if record.str("parkedJobId").is_some_and(|job| !job.is_empty()) {
-        return Some(super::super::Said::Away);
+    if let Some(job) = record.str("parkedJobId").filter(|job| !job.is_empty()) {
+        return Some(super::super::Said::Away(crate::claude::background::session_of(pid, job)));
     }
     let session = record.str("sessionId").filter(|id| crate::resume::uuid(id))?.to_owned();
     // Since the session changed, or else since the process began.

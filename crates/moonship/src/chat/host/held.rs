@@ -2,7 +2,11 @@
 //! (0.29, parity). The chat and its Terminal are one conversation: where the
 //! person began another there by hand (`/clear`, `/new`) or took another up,
 //! the chat goes on in that one, shown from its start after a note, and the
-//! one before stays the agent's to resume.
+//! one before stays the agent's to resume. One that Claude Code's program left
+//! to the background is the same conversation still, by another name: the chat
+//! takes it back from there, where its program would go on beside it, and goes
+//! on where it is by now (0.50). So does one opened again after its Terminal
+//! was gone with it.
 //!
 //! What the agent's own program told of it is asked of the Core (`Held`, by
 //! that program's number), which keeps it aside for the chat. The chat first
@@ -94,6 +98,9 @@ pub(super) struct Holding {
     sent: u64,
     /// The chat said for this return that it cannot tell.
     untold: bool,
+    /// The one it goes on in is the one it knew, which went on in the
+    /// background: nothing of it is said twice.
+    left: bool,
 }
 
 impl Holding {
@@ -112,7 +119,7 @@ impl Holding {
     /// record says that it left that.
     fn holds(&self, (held, untouched): Answer) -> Holds {
         match decide(held, self.agent, self.ended, self.said.as_ref(), &self.knew) {
-            Holds::Untold if untouched && !matches!(self.said, Some(Said::Away)) => Holds::Same,
+            Holds::Untold if untouched && !matches!(self.said, Some(Said::Away(_))) => Holds::Same,
             holds => holds,
         }
     }
@@ -121,9 +128,10 @@ impl Holding {
 /// What the agent's own record of its program in front says, read on a
 /// thread while that program runs: the last good one is kept.
 pub(super) struct Recording {
-    read: mpsc::Receiver<Said>,
+    heard: mpsc::Receiver<Said>,
     last: Option<Said>,
     stop: Arc<AtomicBool>,
+    read: Box<dyn Fn() -> Option<Said> + Send>,
 }
 
 impl Drop for Recording {
@@ -141,10 +149,10 @@ impl Recording {
         let (tell, heard) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
+        let read = move || read(pid, begun).or_else(|| sys::children(pid).into_iter().find_map(|child| read(child, begun)));
         let reads = move || {
             while !stopped.load(Ordering::Relaxed) {
-                let said = read(pid, begun).or_else(|| sys::children(pid).into_iter().find_map(|child| read(child, begun)));
-                if let Some(said) = said
+                if let Some(said) = read()
                     && tell.send(said).is_err()
                 {
                     return;
@@ -153,15 +161,24 @@ impl Recording {
             }
         };
         std::thread::Builder::new().name("chat-record".into()).spawn(reads).ok()?;
-        Some(Self { read: heard, last: None, stop })
+        Some(Self { heard, last: None, stop, read: Box::new(read) })
     }
 
     /// The last good one read.
     fn last(&mut self) -> Option<Said> {
-        while let Ok(said) = self.read.try_recv() {
+        while let Ok(said) = self.heard.try_recv() {
             self.last = Some(said);
         }
         self.last.clone()
+    }
+
+    /// Reads it once more, while its program runs yet: what it holds may be
+    /// another since the last look.
+    fn look(&mut self) {
+        self.last();
+        if let Some(said) = (self.read)() {
+            self.last = Some(said);
+        }
     }
 }
 
@@ -295,8 +312,8 @@ fn session_of(agent: &str, argv: &[String]) -> Option<String> {
 fn decide(held: Held, agent: &str, ended: Option<u64>, said: Option<&Said>, knew: &str) -> Holds {
     let by = |session: &str| if session == knew { Holds::Same } else { Holds::Another(session.to_owned()) };
     let (record, since) = match said {
-        // Left to a job in the background: none here holds it.
-        Some(Said::Away) => return Holds::Untold,
+        // Left to a job in the background: it is what that has by now.
+        Some(Said::Away(there)) => return there.as_deref().map_or(Holds::Untold, by),
         Some(Said::Holds(session, since)) => (Some(session.as_str()), *since),
         None => (None, None),
     };
@@ -336,11 +353,14 @@ impl Host {
     }
 
     /// Before the agent's own program `pid` is told to go: whether it
-    /// ended by itself already (not yet collected, it reads as gone), and
-    /// when it is told.
+    /// ended by itself already (not yet collected, it reads as gone), when it
+    /// is told, and what it holds by its own record now.
     pub(super) fn heed(&mut self, pid: u32) {
         let runs = sys::Pid::try_from(pid).ok().and_then(sys::process).is_some();
         self.ended_front = runs.then(seconds);
+        if let Some(recording) = self.recording.as_mut().filter(|_| runs) {
+            recording.look();
+        }
     }
 
     /// The agent's own program `pid` is gone: the chat marks its own report
@@ -351,7 +371,8 @@ impl Host {
         self.late = None;
         let knew = self.talk.head.str("session").unwrap_or_default().to_owned();
         let ended = self.ended_front.take();
-        let mut holding = Holding { heard: None, then: None, agent: "", said, knew, ended, sent: self.talk.sent(), untold: false };
+        let there = if let Some(Said::Away(there)) = &said { there.clone() } else { None };
+        let mut holding = Holding { heard: None, then: None, agent: "", said, knew, ended, sent: self.talk.sent(), untold: false, left: there.is_some() };
         let (Some(agent), Some(terminal)) = (self.driver.tells(), terminal()) else {
             self.held((Held::Unheard, false), holding);
             return;
@@ -362,7 +383,14 @@ impl Host {
         let mark = if self.show.mark(&self.talk.chat, &folder, mark) { mark } else { 0 };
         let (tell, heard) = mpsc::channel();
         let given = self.given.take();
-        match std::thread::Builder::new().name("chat-held".into()).spawn(move || watch(terminal, pid, mark, given, &tell)) {
+        let asks = move || {
+            // Its program would go on there beside the chat.
+            if let Some(there) = there {
+                crate::claude::background::comes_back(&there, true);
+            }
+            watch(terminal, pid, mark, given, &tell);
+        };
+        match std::thread::Builder::new().name("chat-held".into()).spawn(asks) {
             Ok(_) => {
                 holding.heard = Some(heard);
                 self.holding = Some(holding);
@@ -435,16 +463,34 @@ impl Host {
             return;
         }
         if self.take_up(session, &mut late) {
+            let after = if late.left { self.talk.last_key() } else { None };
             self.settle();
-            self.read_back(None);
+            self.read_back(after);
         }
+    }
+
+    /// The chat is opened again with a conversation that its Terminal form
+    /// left to the background, where no chat took it back from: it goes on in
+    /// what became of it there.
+    pub fn left_behind(&mut self) {
+        if self.driver.tells() != Some("claude") {
+            return;
+        }
+        let knew = self.talk.head.str("session").unwrap_or_default().to_owned();
+        let Some(there) = crate::claude::background::onward(crate::chat::claude_home().as_deref(), &knew) else { return };
+        crate::claude::background::comes_back(&there, true);
+        self.talk.taking_up(true);
+        self.late = Some(Holding { heard: None, then: Some(there), agent: "claude", said: None, knew, ended: None, sent: self.talk.sent(), untold: false, left: true });
     }
 
     /// The Terminal held what the Core told as `held`: the chat goes on in
     /// that conversation, now or once its agent is quiet, or says that it
     /// cannot tell; then what was said there is read.
     fn held(&mut self, held: Answer, mut holding: Holding) {
-        let holds = holding.holds(held);
+        let holds = match holding.holds(held) {
+            Holds::Another(there) if holding.left && !crate::claude::background::went_on(&there) => Holds::Same,
+            holds => holds,
+        };
         let mut after = self.talk.last_key();
         match holds {
             Holds::Same => {}
@@ -467,7 +513,7 @@ impl Host {
                 }
             }
             Holds::Another(session) => {
-                if self.take_up(session, &mut holding) {
+                if self.take_up(session, &mut holding) && !holding.left {
                     after = None;
                 }
             }
@@ -494,8 +540,9 @@ impl Host {
             self.untold(NOT_TAKEN, None);
             return false;
         }
-        // A conversation of the chat's own begun there is no other.
-        if !holding.knew.is_empty() {
+        // A conversation of the chat's own begun there is no other, nor is one
+        // that went on in the background.
+        if !holding.knew.is_empty() && !holding.left {
             let named = if session.is_empty() { crate::chat::journal_id() } else { session };
             let id = format!("note-{}", named.chars().take(8).collect::<String>());
             let note = J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", BEGAN);
@@ -553,7 +600,8 @@ mod tests {
         assert_eq!(decide(told(KNEW, 100), "claude", ended, said(OTHER, Some(100)).as_ref(), KNEW), Holds::Another(OTHER.into()));
         assert_eq!(decide(told(KNEW, 100), "claude", ended, said(OTHER, Some(50)).as_ref(), KNEW), Holds::Untold);
         assert_eq!(decide(told(KNEW, 100), "claude", ended, None, KNEW), Holds::Untold);
-        assert_eq!(decide(told(KNEW, 100), "claude", ended, Some(&Said::Away), KNEW), Holds::Untold);
+        assert_eq!(decide(told(KNEW, 100), "claude", ended, Some(&Said::Away(None)), KNEW), Holds::Untold);
+        assert_eq!(decide(told(KNEW, 100), "claude", ended, Some(&Said::Away(Some(OTHER.into()))), KNEW), Holds::Another(OTHER.into()));
         assert_eq!(decide(told(OTHER, 100), "claude", ended, said(KNEW, None).as_ref(), KNEW), Holds::Another(OTHER.into()));
         assert_eq!(decide(told(OTHER, 100), "claude", ended, None, KNEW), Holds::Another(OTHER.into()));
         assert_eq!(decide(Held::Nothing, "claude", ended, said(KNEW, None).as_ref(), KNEW), Holds::Same);
@@ -582,14 +630,14 @@ mod tests {
     #[test]
     fn a_program_that_nobody_typed_a_word_to_held_what_it_was_started_with() {
         let holds = |held, said, untouched| {
-            let holding = Holding { heard: None, then: None, agent: "claude", said, knew: KNEW.into(), ended: None, sent: 0, untold: false };
+            let holding = Holding { heard: None, then: None, agent: "claude", said, knew: KNEW.into(), ended: None, sent: 0, untold: false, left: false };
             holding.holds((held, untouched))
         };
         for (untouched, same) in [(false, Holds::Untold), (true, Holds::Same)] {
             assert_eq!(holds(Held::Nothing, None, untouched), same);
             assert_eq!(holds(Held::Cleared(100), None, untouched), same);
             assert_eq!(holds(told(KNEW, 100), None, untouched), same);
-            assert_eq!(holds(Held::Nothing, Some(Said::Away), untouched), Holds::Untold);
+            assert_eq!(holds(Held::Nothing, Some(Said::Away(None)), untouched), Holds::Untold);
             assert_eq!(holds(told(OTHER, 100), None, untouched), Holds::Another(OTHER.into()));
             assert_eq!(holds(Held::Earlier, None, untouched), Holds::Earlier);
         }

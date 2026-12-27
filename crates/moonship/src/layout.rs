@@ -62,6 +62,9 @@ struct Away {
     /// `shows` is the one its process told of, which goes on in the
     /// background: it goes by the name it was told by.
     own: bool,
+    /// The conversation of another Terminal stands there, opened from the
+    /// list: this one's own is `shows`, which this calls by its name.
+    anothers: Option<String>,
 }
 
 /// A conversation a Terminal shows that nothing in it told of, as one that
@@ -951,8 +954,26 @@ impl Layout {
     /// in the background.
     pub fn leave(&mut self, id: u32, shows: Option<Untold>, own: bool) {
         if let Some((from, _)) = self.teller(id) {
-            self.away.insert(id, Away { from, shows, listed: false, own });
+            self.away.insert(id, Away { from, shows, listed: false, own, anothers: None });
         }
+    }
+
+    /// Claude Code in Terminal `id` shows a conversation that is another
+    /// Terminal's. Its own, called `name`, is `shows` as long as that runs in
+    /// the background: the Terminal goes back to it before anything is typed
+    /// there for it.
+    pub fn show_anothers(&mut self, id: u32, shows: Option<Untold>, name: String) {
+        let own = shows.is_some();
+        self.list(id, shows, own);
+        if let Some(away) = self.away.get_mut(&id) {
+            away.anothers = Some(name);
+        }
+    }
+
+    /// Whether Terminal `id` shows the conversation of another Terminal, and
+    /// then what its own is called, empty where that is not known.
+    pub fn anothers(&self, id: u32) -> Option<&str> {
+        self.away.get(&id)?.anothers.as_deref()
     }
 
     /// The same with its list of sessions in front, from which it goes back
@@ -970,10 +991,10 @@ impl Layout {
     pub fn listing(&mut self, id: u32) {
         let Some(told) = self.told(id).filter(|told| told.agent == "claude") else { return };
         match self.away.get_mut(&id).filter(|away| away.from == told.pid) {
-            Some(away) => away.listed = true,
+            Some(away) => (away.listed, away.anothers) = (true, None),
             None => {
                 let own = Untold { pid: told.pid, session: told.session, folder: told.folder.unwrap_or_default() };
-                self.away.insert(id, Away { from: told.pid, shows: Some(own), listed: true, own: true });
+                self.away.insert(id, Away { from: told.pid, shows: Some(own), listed: true, own: true, anothers: None });
             }
         }
     }
@@ -2680,7 +2701,17 @@ mod tests {
         // None while it cannot be told which.
         layout.leave(1, None, false);
         assert_eq!(is(&layout), (None, vec![], false));
+        // The one of another Terminal, opened from the list: this one keeps
+        // its own, which it goes back to as from the list, and none once that
+        // runs no more. Its list tells of no other's.
+        layout.show_anothers(1, shows(20, "there"), "Burns".into());
+        assert_eq!((is(&layout), layout.anothers(1)), ((Some((20, "there".into())), named(own), true), Some("Burns")));
+        layout.listing(1);
+        assert_eq!((is(&layout), layout.anothers(1)), ((Some((20, "there".into())), named(own), true), None));
+        layout.show_anothers(1, None, String::new());
+        assert_eq!((is(&layout), layout.anothers(1)), ((None, vec![], true), Some("")));
         layout.come_back(1);
+        assert_eq!(layout.anothers(1), None);
         assert_eq!(is(&layout), (Some((10, own.into())), named(own), false));
         // With its process all of it is gone.
         layout.listing(1);

@@ -26,7 +26,7 @@ mod wrote;
 use crate::agents::Agent;
 use crate::antigravity;
 use crate::chat::prompt;
-use crate::claude;
+use crate::claude::{self, Shown};
 use crate::codex;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
@@ -586,7 +586,7 @@ impl Core {
         }
         let (updates, signing) = (&self.updates, &self.signing);
         for (&id, t) in self.terminals.iter().filter(|(id, _)| !updates.hides(**id) && !signing.hides(**id)) {
-            self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
+            self.layout.judge(id, speaks(id, t, &self.layout).map(|r| r.status));
             // Nothing tells since when one is as it is that the Core before
             // this one did not know of.
             let seen = if self.layout.stamped(id) { seconds() } else { 0 };
@@ -865,12 +865,16 @@ impl Core {
     /// left its own, or goes back to from its list, which has no Status: that
     /// one, in the background by now, or another from there that a person
     /// opened. None where that cannot be told: a chat missed is found in the
-    /// Terminal, a wrong one misleads.
+    /// Terminal, a wrong one misleads. One that the Claude Code of another
+    /// Terminal left there stays that Terminal's, also while it is open here:
+    /// two chats of one conversation were taken for two, and what was written
+    /// in one went to the agent of the other (0.50).
     fn find_shown(&mut self, id: u32) {
         let Some(tries) = self.looks.remove(&id) else { return };
         let (Some((teller, false)), Some(t)) = (self.layout.teller(id), self.terminals.get(&id)) else { return };
         let talks = self.layout.talks();
         let (tells, listed) = (!t.screen.records().is_empty(), self.layout.listed(id));
+        let (mut anothers, had) = (None, self.layout.anothers(id).is_some());
         let left = claude::session(teller).filter(claude::Session::left);
         let found = match left {
             // As after it was suspended.
@@ -885,38 +889,57 @@ impl Core {
             Some(own) => {
                 let last = self.layout.shown_from_background(id).filter(|pid| sys::process(*pid).is_some());
                 let last = last.and_then(|pid| Some((pid, claude::session(pid).filter(|session| session.background)?)));
-                let found = match last {
+                let shown = match last {
                     // The same process goes on, after `/clear` in another
                     // session.
-                    Some(last) if !tells || !listed => Some(last),
-                    _ if tells => claude::shown(teller, t.screen.title(), &self.shown_elsewhere(id)),
+                    Some((pid, session)) if !tells || !listed => Shown::This(pid, session),
+                    _ if tells => claude::shown(teller, t.screen.title(), &own.parked, &self.shown_elsewhere(id), &self.left_elsewhere(id)),
                     // Under tmux no Status tells what is there.
                     _ if !sys::front_group(t.pid).is_some_and(|front| sys::in_group(teller, front)) => {
                         self.layout.leave(id, None, false);
                         self.layout_changed |= self.layout.talks() != talks;
                         return;
                     }
-                    _ => claude::runs(teller, &own.parked),
+                    _ => claude::runs(teller, &own.parked).map_or(Shown::Unknown, |(pid, session)| Shown::This(pid, session)),
+                };
+                // Another Terminal's stands there: this one's is its own.
+                if shown == Shown::Anothers {
+                    anothers = Some(claude::called(teller, &own.parked));
+                }
+                let found = match shown {
+                    Shown::This(pid, session) => Some((pid, session)),
+                    Shown::Anothers => claude::runs(teller, &own.parked),
+                    Shown::Unknown => None,
                 };
                 // Its own, unless another conversation was begun in it since:
                 // a job is named by the session it was made for.
                 found.map(|(pid, session)| (pid, own.parked == session.job && session.id.starts_with(&session.job), session))
             }
         };
-        match &found {
-            Some((pid, ..)) => drop(self.hear_end(*pid)),
+        if let Some((pid, ..)) = &found {
+            self.hear_end(*pid);
+        }
+        if found.is_none() || anothers.is_some() {
             // Just opened, or its process has just gone and it goes on in
             // another: until the next look it is what it was.
-            None if tries == 0 => return self.look_for(id, 1),
-            None => self.look_for(id, tries + 1),
+            self.look_for(id, tries + 1);
+            if tries == 0 {
+                return;
+            }
         }
         let own = found.as_ref().is_some_and(|(_, own, _)| *own);
         let shows = found.map(|(pid, _, session)| Untold { pid, session: session.id, folder: session.folder });
-        if tells {
-            self.backs.remove(&id);
-            self.layout.leave(id, shows, own);
-        } else {
-            self.layout.list(id, shows, own);
+        match anothers {
+            Some(name) => self.layout.show_anothers(id, shows, name),
+            None if tells => {
+                self.backs.remove(&id);
+                self.layout.leave(id, shows, own);
+            }
+            None => self.layout.list(id, shows, own),
+        }
+        // Its row goes by its own, and tells nothing of the other.
+        if self.layout.anothers(id).is_some() != had {
+            self.judge(id);
         }
         self.layout_changed |= self.layout.talks() != talks;
     }
@@ -928,11 +951,21 @@ impl Core {
         others.filter_map(|other| self.layout.shown_from_background(other)).collect()
     }
 
+    /// The jobs that the Claude Code of Terminals other than `id` left its
+    /// conversation to, also that of a chat in Terminal form, which leads the
+    /// group in front there.
+    fn left_elsewhere(&self, id: u32) -> Vec<String> {
+        let others = self.terminals.iter().filter(|(other, t)| **other != id && t.exit_status.is_none());
+        let claudes = others.filter_map(|(other, t)| self.layout.teller(*other).map(|(teller, _)| teller).or_else(|| sys::front_group(t.pid)));
+        claudes.filter_map(claude::session).map(|session| session.parked).filter(|job| !job.is_empty()).collect()
+    }
+
     /// Something is to be typed to the conversation Terminal `id` showed, and
     /// Claude Code's list of sessions is in front, whose field would begin
-    /// another with it: it goes back to that one, by the key a person has for
-    /// it. Until it is there what is to be typed waits; not where there is no
-    /// way back, or it was tried in vain.
+    /// another with it, or another Terminal's conversation, whose agent would
+    /// have it: it goes back to that one, by the keys a person has for it, by
+    /// way of the list. Until it is there what is to be typed waits; not where
+    /// there is no way back, or it was tried in vain.
     fn goes_back(&mut self, id: u32) -> Result<(), &'static str> {
         /// How long the list has to go once it was asked to.
         const GOES: Duration = Duration::from_millis(1500);
@@ -942,7 +975,8 @@ impl Core {
         let Some(t) = self.terminals.get(&id) else { return Err(wire::ELSEWHERE) };
         // What it shows after it is found in a moment.
         let Some(shown) = self.layout.shown_from_background(id).and_then(claude::session) else { return Ok(()) };
-        if !t.screen.records().is_empty() || !claude::lists(t.screen.title()) {
+        let lists = t.screen.records().is_empty() && claude::lists(t.screen.title());
+        if !lists && self.layout.anothers(id).is_none() {
             return Ok(());
         }
         let (at, tries) = self.backs.get(&id).copied().map_or((None, 0), |(at, tries)| (Some(at), tries));
@@ -950,7 +984,8 @@ impl Core {
             return Ok(());
         }
         let own = self.layout.teller(id).and_then(|(teller, _)| claude::session(teller)).is_some_and(|own| own.left() && own.parked == shown.job);
-        let key = prompt::way_back(&t.screen, own).filter(|_| tries < TRIES).ok_or(wire::ELSEWHERE)?;
+        let key = if lists { prompt::way_back(&t.screen, own) } else { prompt::to_the_list(&t.screen) };
+        let key = key.filter(|_| tries < TRIES).ok_or(wire::ELSEWHERE)?;
         self.backs.insert(id, (Instant::now(), tries + 1));
         self.pass_on(id, key);
         Ok(())
@@ -1230,7 +1265,7 @@ impl Core {
             let (does, asks) = claude::doing(pid);
             (status, kind, message) = (does.into(), wire::LISTED.into(), asks);
         }
-        if speaking(terminal.screen.records()).is_some_and(rests) {
+        if speaks(id, terminal, &self.layout).is_some_and(rests) {
             status = status_word(vt::Status::Done).into();
         }
         Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version(), agent: whose.into(), keys: terminal.rest.typed }
@@ -2981,7 +3016,7 @@ impl Core {
             return;
         }
         self.changed.insert(id);
-        let report = self.terminals.get(&id).and_then(|t| speaking(t.screen.records()));
+        let report = self.terminals.get(&id).and_then(|t| speaks(id, t, &self.layout));
         let (status, kind) = (report.map(|r| r.status), report.and_then(|r| r.kind));
         // What an Agent reports needs no guess.
         let uninferred = status.is_some() && self.layout.uninfer(id);
@@ -3109,11 +3144,13 @@ impl Core {
         let mut start = self.launch_argv(called.argv, called.profile.is_some())?;
         // Codex's own program goes through the launcher by its word too, as
         // that shell has it: it is not to run its commands with the
-        // variables and the ports of another project. So does one that the
+        // variables and the ports of another project. So does Claude Code's,
+        // whose conversation is to stay in this Terminal, one that the
         // person's list gives MCP servers, and any where its project may have
         // several repositories: which it has, the launcher looks for.
         let several = |word: &str| crate::agents::launched(word) && self.projects.perhaps_several(called.cwd);
-        let word = start.first().filter(|word| *word == crate::agents::Agent::Codex.name() || crate::mcp_list::given::gives(word) || several(word));
+        let always = [crate::agents::Agent::Codex, crate::agents::Agent::Claude].map(crate::agents::Agent::name);
+        let word = start.first().filter(|word| always.contains(&word.as_str()) || crate::mcp_list::given::gives(word) || several(word));
         if let Some(path) = word.and_then(|word| find_program(word, &env)).as_deref().and_then(Path::to_str) {
             start.splice(..1, [&exe, "exec-agent", "--here", path].map(str::to_owned));
         }
@@ -3589,6 +3626,12 @@ fn speaking(records: &[vt::Record]) -> Option<&vt::Record> {
         .or_else(|| records.last())
 }
 
+/// The same of Terminal `id`, for its own Agent alone: none while the
+/// conversation of another Terminal stands there, which that one tells of.
+fn speaks<'a>(id: u32, t: &'a Terminal, layout: &Layout) -> Option<&'a vt::Record> {
+    speaking(t.screen.records()).filter(|_| layout.anothers(id).is_none())
+}
+
 /// Whether the Agent of this record has ended its turn, though it reports
 /// that it works.
 fn rests(record: &vt::Record) -> bool {
@@ -3621,6 +3664,10 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let (mut title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
     if title.contains('@') && only_tells_the_place(&title, &std::env::var("USER").unwrap_or_default(), &sys::host_name().unwrap_or_default()) {
         title.clear();
+    }
+    // The conversation of another Terminal stands there: the row is its own's.
+    if let Some(own) = layout.anothers(id) {
+        own.clone_into(&mut title);
     }
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
     if let Some(agent) = Agent::offered(if app.is_empty() { &program } else { &app }) {
@@ -3662,7 +3709,7 @@ fn phase(id: u32, t: &Terminal, layout: &Layout) -> Option<Phase> {
     if let Some(sleeper) = t.asleep() {
         return Some(sleeper.phase());
     }
-    let status = speaking(t.screen.records()).map(|r| r.status).or_else(|| layout.inferred(id).map(|(status, _)| status));
+    let status = speaks(id, t, layout).map(|r| r.status).or_else(|| layout.inferred(id).map(|(status, _)| status));
     let status = t.rest.unread_beside(status).map(|(unread, _)| *unread).or(status);
     let asks = layout.questions.count(id) > 0;
     if t.exit_status.is_some() {
@@ -3704,7 +3751,7 @@ fn status_word(status: vt::Status) -> &'static str {
 /// it slept until it tells more than that it stands at its prompt.
 fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
     let told = reported(id, t, layout);
-    let status = speaking(t.screen.records()).map(|record| record.status);
+    let status = speaks(id, t, layout).map(|record| record.status);
     if t.exit_status.is_some() || told.is_some() && status != Some(vt::Status::Idle) {
         return told;
     }
@@ -3720,7 +3767,7 @@ fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
 
 fn reported(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
     let records = t.screen.records();
-    let Some(record) = speaking(records) else {
+    let Some(record) = speaks(id, t, layout) else {
         if layout.questions.count(id) != 0 && layout.inferred(id).is_none() {
             return Some(wire::Agent { id, status: "blocked".into(), kind: "question".into(), app: layout.program(id).into(), message: String::new(), inferred: false });
         }
@@ -3800,6 +3847,11 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     };
     crate::projects::ports::take_out(&mut base);
     crate::projects::variables::take_out(&mut base);
+    // What keeps the conversation of the Claude Code that asks for this one in
+    // its own Terminal is that one's: a shell here may show the list.
+    if base.iter().any(|(k, _)| k == "CLAUDECODE") {
+        base.retain(|(k, _)| k != claude::background::OFF);
+    }
     // What a profile gave the opener's Terminal is that Terminal's: a
     // Helper is given its own, or none.
     let theirs: Vec<String> = base.iter().find(|(k, _)| k == crate::profiles::KEEP).map(|(_, names)| names.split(',').map(str::to_owned).collect()).unwrap_or_default();

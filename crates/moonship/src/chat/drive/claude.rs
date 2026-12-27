@@ -1968,13 +1968,16 @@ impl Driver for Claude {
         command.args(given).args(words);
         // It asks about each itself there.
         Folders::of(Path::new(&self.folder)).give(crate::agents::Agent::Claude, &mut command);
-        if self.begun || transcript(&self.session).is_some() {
-            command.args(["--resume", &self.session]);
+        let how = if self.begun || transcript(&self.session).is_some() {
+            ["--resume", &self.session].map(str::to_owned).to_vec()
         } else if let Some(fork) = copies {
-            command.args(whole(&fork.from, &self.session));
+            whole(&fork.from, &self.session).map(str::to_owned).to_vec()
         } else {
-            command.args(["--session-id", &self.session]);
-        }
+            ["--session-id", &self.session].map(str::to_owned).to_vec()
+        };
+        // The chat and its Terminal are one conversation.
+        crate::claude::background::stays_here(&mut command, &how);
+        command.args(how);
         let mode = if self.current_mode.is_empty() { self.mode.as_ref() } else { Some(&self.current_mode) };
         for (flag, chosen) in [("--model", self.model.as_ref()), ("--effort", self.effort.as_ref()), ("--permission-mode", mode)] {
             if let Some(chosen) = chosen {
@@ -2806,16 +2809,39 @@ pub fn said_since(session: &str, after: Option<&str>, folder: &str) -> Vec<J> {
 /// As `said_since`; none where it cannot be read: no transcript, or one
 /// without the message `after`.
 fn read_since(session: &str, after: Option<&str>, folder: &str) -> Option<Vec<J>> {
-    use std::io::BufRead;
-    let (path, file) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file)))?;
-    let book = file.metadata().ok().map(|meta| crate::chat::pictures::Book::new(&path, &meta));
-    let lines = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
-    let items = super::transcript::items(&mut super::transcript::Transcript::new(folder), book.as_ref(), lines);
+    let path = transcript(session)?;
+    let mut items = items_of(&path, folder)?;
     let Some(after) = after else { return Some(items) };
-    // What follows the turn of that message: it is known already.
+    // One that was left to the background has a copy of what was said since
+    // Claude Code compacted it last: what was said between is in the one it
+    // is of.
+    let mut before = crate::claude::before(&path);
+    loop {
+        if let Some(since) = since(&items, after) {
+            return Some(since);
+        }
+        let mut all = items_of(&before.pop()?, folder)?;
+        let has: std::collections::HashSet<String> = items.iter().filter_map(|item| item.str("id").map(str::to_owned)).collect();
+        all.retain(|item| !item.str("id").is_some_and(|id| has.contains(id)));
+        all.append(&mut items);
+        items = all;
+    }
+}
+
+/// All that the transcript at `path` tells.
+fn items_of(path: &Path, folder: &str) -> Option<Vec<J>> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path).ok()?;
+    let book = file.metadata().ok().map(|meta| crate::chat::pictures::Book::new(path, &meta));
+    let lines = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
+    Some(super::transcript::items(&mut super::transcript::Transcript::new(folder), book.as_ref(), lines))
+}
+
+/// What follows the turn of the message `after`: it is known already.
+fn since(items: &[J], after: &str) -> Option<Vec<J>> {
     let (user, turn) = (format!("u-{after}"), format!("t-{after}"));
     let at = items.iter().position(|item| item.str("id") == Some(user.as_str()))?;
-    Some(items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect())
+    Some(items[at + 1..].iter().filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).cloned().collect())
 }
 
 /// That Claude Code asks its servers again, why where it says so, and how

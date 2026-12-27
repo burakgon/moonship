@@ -830,6 +830,11 @@ fn program(start: Start) -> Result<(), String> {
             if new.agent != "claude" {
                 return Err(format!("a chat with {} is not here yet: claude is", new.agent));
             }
+            // One that was left to the background goes on as what it is there.
+            if let Some(onward) = new.resume.as_deref().and_then(|of| crate::claude::background::onward(claude_home().as_deref(), of)) {
+                crate::claude::background::comes_back(&onward, false);
+                new.resume = Some(onward);
+            }
             // One that runs in a Terminal goes on as it was there.
             if let (Some(session), Some(_)) = (&new.resume, new.after) {
                 let was = drive::claude::as_it_was(session);
@@ -939,6 +944,7 @@ fn shown(talk: talk::Talk, mut driver: Box<dyn drive::Driver>, first: Option<Str
         eprintln!("chat {} at {}", talk.chat, path.display());
     }
     let mut host = host::Host::new(talk, driver, show, listener, path, raw)?;
+    host.left_behind();
     if let Some(text) = first {
         host.say(&text);
     }

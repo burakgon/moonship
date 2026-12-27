@@ -53,6 +53,16 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   another row of the list is meant): the Core presses it only while the list is in front and nobody typed there for a
   moment, answers `Failed` as while the gate is shut elsewhere until the conversation stands there, and says "The
   Terminal shows something else now." where there is no way back. A list opened with nothing left behind has no chat.
+  What Moonship starts is not left there any more (0.50, ADR-0082): its Claude Code has `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`
+  unless the person's environment or profile sets that itself, and then `←` on an empty line moves nothing and `/bg` is no
+  command. Where the list is used all the same, a job that the Claude Code of another Terminal left (the `parkedJobId` in
+  its `sessions/PID.json`) is that Terminal's, whoever has it open: `talks` keeps the one that this Terminal left, `Talk`
+  says "listed" of it, its row has its own name and Status, and what is typed for it brings it back first, by `←` and then
+  `Esc`, only while the line there is empty. Once its own runs no more the Terminal has no chat. A conversation that was
+  left is taken up as the one that the last `continued-in` of its transcript names, as long as something was said there and
+  nothing in the old one since: by `--resume` with the old id, after a restart, in a chat that is opened again, and in one
+  that comes back from its Terminal, which shows it as the same conversation. What keeps it in the background is ended
+  before (`claude stop JOB`) where it rests and nobody has it open; else Claude Code shows it from there.
   It types with `WriteFor { id, pid, bytes }`, tag 67 (0.29), the followers' own request: the Core writes the bytes
   only while the conversation's process `pid` has Terminal `id` in front, or the program there that shows it where it
   runs in the background (in a terminal of its own, 2.1.357), and answers `Failed` with "Claude Code in Terminal 4 is

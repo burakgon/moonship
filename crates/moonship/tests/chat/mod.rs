@@ -7,6 +7,7 @@ mod acp;
 mod agy;
 mod apart;
 mod asleep;
+mod background;
 mod behind;
 mod care;
 mod chosen;

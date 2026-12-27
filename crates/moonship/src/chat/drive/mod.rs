@@ -592,8 +592,8 @@ pub enum Said {
     /// says.
     Holds(String, Option<u64>),
     /// It left its conversation to the background, where a job of its own
-    /// goes on in it: none here holds it.
-    Away,
+    /// goes on in it as this one, where that is known.
+    Away(Option<String>),
 }
 
 /// Reads what the agent's own record of program `pid`, started at `begun`,

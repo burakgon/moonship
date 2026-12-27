@@ -341,6 +341,13 @@ pub fn way_back(screen: &Screen, own: bool) -> Option<&'static [u8]> {
     under(screen, rules(screen)?.1).contains("enter to return").then_some(b"\r")
 }
 
+/// The key by which Claude Code goes from a conversation, which `screen` shows,
+/// to its list of sessions: Left, while nothing is typed on its line. Else none:
+/// there it moves the cursor, or chooses among answers.
+pub fn to_the_list(screen: &Screen) -> Option<&'static [u8]> {
+    prompt(screen).is_some_and(|line| line.draft.is_empty()).then_some(b"\x1b[D")
+}
+
 /// What a command of Moonship's finds there. A paste is a paste only where
 /// the program asked for its marks.
 pub fn stands(screen: &Screen) -> Stands {
@@ -603,6 +610,16 @@ mod tests {
     }
 
     const RULE: &str = "────────────────────────────────────────────────────────────────────────────────";
+
+    #[test]
+    fn left_leaves_for_the_list_only_where_nothing_is_typed_and_nothing_asked() {
+        let rule = format!("\x1b[37m{RULE}");
+        let line = |typed: &str| screen(&["\x1b[2m◐ medium · /effort", &rule, typed, &rule, "  ⏸ manual mode on"]);
+        assert_eq!(to_the_list(&line("❯ \x1b[2mTry \"refactor <filepath>\"")), Some(&b"\x1b[D"[..]));
+        assert_eq!(to_the_list(&line("❯ half a thought")), None);
+        assert_eq!(to_the_list(&screen(&["Do you want to proceed?", "❯ 1. Yes", "  2. No"])), None);
+        assert_eq!(to_the_list(&screen(&["$ "])), None);
+    }
 
     #[test]
     fn the_prompt_is_found_between_its_rules_its_dim_suggestion_is_no_draft() {
