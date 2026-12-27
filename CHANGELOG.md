@@ -1,5 +1,48 @@
 # Moonship release notes
 
+## 0.49.0 · 2026-12-27
+
+- A chat stays quick however long it gets. A window with a long conversation used a third of a processor while the agent worked, and typing and scrolling grew heavy; it now uses about a tenth of that, and draws only what changed.
+- What the agent does now is the last line of the conversation, with how long it has been at it: the command it runs in its own words, what it thinks about, that it waits for you, or that it stops. Press a thought and its words stand open there.
+- The agent’s list stands over the field in one quiet row: the step it is at, how long, and 3/8. A press opens the whole list right there, over the field, and the conversation makes room; it covers nothing and leads to no other page. Sub-agents and commands in the background have the same row beside it.
+- An answer in a chat of Claude Code’s own terminal comes word by word as it is written, and a message you type in the terminal stands in the chat as you send it. Both begin with conversations you start after the update.
+- A conversation that Claude Code moves to its list of background sessions stays the same chat. A message sent while that list was shown was lost from sight; now it goes back to the conversation first and arrives there.
+- A turn that failed or was cut off, by a restart or a lost connection, has a button: Continue. Where the conversation got too long to go on, it is Compact.
+- When you come back after an hour to a conversation of 200,000 tokens or more, the chat offers to compact it first, so that the next steps do not read all of it again and again.
+- A Stop that is not heard says so after ten seconds, and what another press does. A second press on Send, right as the button turned into Stop, no longer stops what it just began; nor does an Esc that only closed a menu.
+- All of what a command printed can be read in the chat: press the lines above it for more, or copy the whole output. What a search found opens from its beginning.
+- A finished turn says what is still wrong, in red, and only that: a test that failed and passed later is not counted. One changed file goes by its name, redirect.rs +12 −4, and each file counts once.
+- Three or more sub-agents are one line, 3 sub-agents, 2 working, 1 failed, which opens to each of them. Under a sub-agent’s name stands what it does, and what it came to.
+- Questions say what they are about and which of several this is: Layout · 1 of 3. A question about a command says which sub-agent asks and which place it needs, and why Claude Code asks though you allowed everything.
+- The marks beside a chat stand for every message you wrote in it, not only the last ones. Point at them to see your messages around that place, each with its day and time; turn the wheel to go on, and press one to go there.
+- Find looks through the whole conversation at once and counts all of it: 1 of 394 in a fifth of a second. It leads to what is far back, and opens the command that has the words.
+- Words you typed into Claude Code’s own prompt in the terminal and did not send stand over the chat’s field: Move Here takes them over. What Claude Code proposes to say next stands in the empty field, too; Tab takes it.
+- A chat you read further up in stays there, with what you opened, when Moonship updates itself. It used to go to its end and fold everything.
+- A list goes on by itself in the field: the next line begins with its sign or its number.
+- When a message or an answer was said stands under it, or beside it as you point at it.
+- What you quote in a message is one quiet line over it that opens to the whole quote. Line breaks, keys and bold words that agents write as HTML in the cells of a table look as they should.
+- Characters that nobody can see, which a copied text may hold to give an agent orders you never read, are left out of your messages, and the chat says so.
+
+### On your phone (iPhone 159, Android 58)
+
+- The bar that said Thinking is gone. What the agent does now is the last line of the conversation, and over the field stand only its list and what works in the background, each a press away and opening right there.
+- A long chat opens in a fraction of the time and scrolls without a stutter, also while the agent writes. On Android the app no longer runs slowly on the day of an update.
+- Find looks through the whole conversation and leads to each match, however long ago it was. Your Messages lists all you wrote in it, and a press goes there.
+- Quote words you marked, or answer an answer with Reply in the menu under it; a quote is one quiet line over your message that opens.
+- When something was said stands under it or in its menu. Code has its colours and the name of its file, a table is copied as Markdown, as CSV or for a spreadsheet, and all of what a command printed can be read.
+- A second tap right after Send no longer stops the agent. A Stop turns as a ring until it is heard, and then offers to end the agent.
+- A line that begins with ! runs as a command. A long paste goes as a file, which can be made words again. A message that waits for its computer says for which, and can be changed or taken back.
+- A choice that shows what it would look like shows it small under it and whole at a tap.
+- Words left unsent in the terminal of Claude Code stand over the field: Move Here takes them over. What it proposes to say next stands in the empty field, with an arrow that takes it.
+- A finger that swipes over the arrow key, or slips on it, sends no arrow: an arrow on an empty prompt moves a conversation of Claude Code to its background.
+
+### Also
+
+- A command is named by what it does, not by the folder it first goes to or the variables it sets.
+- What an agent thinks has its lists, bold words and code as an answer has them.
+- A chat no longer starts one Claude Code after another where that tells of no models.
+- What you open in the last line of a chat, such as what ran, comes into sight; it opened under the end of the view.
+
 ## 0.48.0 · 2026-12-26
 
 - A long conversation reads back turn by turn. Each finished turn of the agent is one line, with your question over it and the answer under it, however many hundred steps it took. Press the line and all of its steps are there. Scrolling back no longer jumps, and Find looks through all of it at once, back to the very first message.
