@@ -54,7 +54,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -138,7 +137,7 @@ internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
             subtitle = if (sent == null) null else listOfNotNull(t(R.string.new_work_kind), host?.takeIf { fleet.saved.size > 1 && source?.project?.isEmpty() != true }?.let { visibleText(it.profile.name) }).joinToString(" · "),
             back = { fleet.back() }, tag = "new-work")
         val claim = now.claim(appWords(), planClock(host?.clockNow ?: 0), away = host?.online != true, sent = sent != null, slow,
-            unread = host?.projects?.let { if (it.legacy) R.string.project_old else it.failure }?.let { t(it) })?.takeUnless { view.tells(it, host) }
+            unread = host?.projects?.let { if (it.legacy) R.string.project_old else it.failure }?.let { t(it) }, names = startNamesGone(draft, view, host))?.takeUnless { view.tells(it, host) }
         val low = crowded()
         StartStage(low, Modifier.weight(1f), rest,
             lead = if (sent != null) null else ({
@@ -346,7 +345,7 @@ private fun StartHave(view: StartView, hands: StartHands) = FlowRow(Modifier.orA
 /** Nothing is chosen, for there is no project yet: folders in which the person's agents have worked, or the ways to a first one. */
 @Composable
 private fun StartFirst(page: NewWork, view: StartView, hands: StartHands) {
-    val tells = StartTells(appWords(), LocalConfiguration.current.locales[0])
+    val tells = startTells()
     val name = view.there?.name.orEmpty()
     val found = StartList(view, "").rows.filter { it.thing is StartThing.Folder }.take(4)
     Column(Modifier.fillMaxWidth().scrolls()) {

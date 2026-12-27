@@ -191,6 +191,9 @@ internal class StartDraft(
     /** There is something to be kept of it. */
     val holds get() = !empty || missing.isNotEmpty() || shot != null
 
+    /** The names after "@" that were files of where these words were to go. */
+    var names = emptySet<String>()
+
     val ask get() = StartAsk(words, files, computer, source, row, agent, chat, model, place, found, ticks, aim, about, name.text.toString(), aside, there)
 
     // The words and their files.
@@ -404,7 +407,7 @@ internal class StartDraft(
     // Kept while the app is closed.
 
     fun json(): JSONObject = JSONObject().put("id", id).put("ask", ask.json()).put("missing", JSONArray(missing)).putOpt("base", base?.kept)
-        .putOpt("shot", shot?.path).putOpt("start", start?.json()).putOpt("asked", asked?.let { JSONArray(it.toList()) })
+        .putOpt("shot", shot?.path).putOpt("start", start?.json()).putOpt("asked", asked?.let { JSONArray(it.toList()) }).putOpt("names", if (names.isEmpty()) null else JSONArray(names))
 
     companion object {
         /** One of before the app was closed, with its files in [folder] of all of them. */
@@ -417,6 +420,7 @@ internal class StartDraft(
                 StartPlace.of(json.opt("base") as? String) as? StartPlace.From, (json.opt("shot") as? String)?.let(::File))
             draft.start = json.optJSONObject("start")?.let { Starting.of(it, draft) }
             draft.asked = json.optJSONArray("asked")?.let { all -> (all.opt(0) as? String)?.let { order -> (all.opt(1) as? String)?.let { order to it } } }
+            draft.names = json.optJSONArray("names")?.let { all -> (0 until all.length()).mapNotNullTo(HashSet()) { all.opt(it) as? String } }.orEmpty()
             return draft
         }
     }
@@ -625,7 +629,8 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
 
     /** Its page is gone, or shows another. It waits for the next time where something is written in it, together with what waits already for the same: none is written over. */
     fun left(draft: StartDraft) {
-        if (draft.start == null) kept.take(draft)
+        // One that has come about is no longer among them, and its kind begins with nothing again.
+        if (draft.start == null && draft in all) kept.take(draft)
         draft.page = null
         if (!all.remove(draft)) return
         if (draft.holds || draft.start != null) {

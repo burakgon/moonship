@@ -12,6 +12,7 @@ import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.util.Locale
 import java.util.TimeZone
 import org.json.JSONObject
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -226,6 +227,29 @@ class NewWorkTest {
         assertEquals(StartClaim.Unread("It could not be read."), claim(waits, slow = true, unread = "It could not be read."))
         assertEquals(StartClaim.Sent, claim(waits, sent = true, slow = true))
         assertEquals(StartClaim.Net, claim(waits, away = true, sent = true))
+    }
+
+    /** Names after "@" go along with the words, and those that are no files where the work goes now are named. */
+    @Test fun aFileThatIsNotWhereTheWorkGoesIsNamed() {
+        assertEquals(listOf("src/draw.rs", "notes.md"), namesIn("Look at @src/draw.rs, then at @notes.md. Ask ada@example.com, or @."))
+        val draft = draft()
+        fun claim(vararg names: String) = StartNow(there(), draft).claim(english, clock, away = false, sent = false, slow = false, unread = null, names = names.toList())
+        assertNull(claim())
+        assertEquals(StartClaim.Stays("Not there: @src/draw.rs, @notes.md"), claim("src/draw.rs", "notes.md"))
+        // Why the last start failed comes first.
+        draft.refused("No room.")
+        assertEquals(StartClaim.Failed("No room."), claim("src/draw.rs"))
+    }
+
+    /** In a folder that is no project each of them is looked for where it would lie, and each of those folders is read once. */
+    @Test fun aFolderIsLookedForTheNamedFilesAlone() = runBlocking<Unit> {
+        val read = mutableListOf<String>()
+        val lies = mapOf<String, Set<String>?>("/home/ada/photos" to setOf("notes.md", "src"), "/home/ada/photos/src" to setOf("a.py"), "/home/ada/photos/old" to emptySet(), "/home/ada/photos/shut" to null)
+        val names = listOf("notes.md", "README.md", "src/a.py", "src/b.py", "src/", "old/c.py", "shut/d.py")
+        assertEquals(listOf("README.md", "src/b.py", "old/c.py"), lost(names, "/home/ada/photos") { read += it; lies.getValue(it) })
+        assertEquals(listOf("/home/ada/photos", "/home/ada/photos/src", "/home/ada/photos/old", "/home/ada/photos/shut"), read)
+        // The home folder, by the name it has for a computer that was not asked for it.
+        assertEquals(listOf("README.md"), lost(listOf("README.md"), ".") { assertEquals(".", it); setOf("notes.md") })
     }
 
     /** Codex's commands go without the project's variables in a Terminal: the page says it of the accounts and the project its computer told, where a chat could be

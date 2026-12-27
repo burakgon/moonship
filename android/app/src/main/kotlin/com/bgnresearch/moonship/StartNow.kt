@@ -380,12 +380,13 @@ internal class StartNow(
     }
 
     /** What is said over the field, the first of all that could be: nothing where nothing is in the way. [away]: the computer cannot be reached. [sent]: what is written
-     * went off. [slow]: the computer lets the page wait for its projects, or could not tell them, and why ([unread]). */
-    fun claim(say: Words, clock: PlanClock, away: Boolean, sent: Boolean, slow: Boolean, unread: String?): StartClaim? = when {
+     * went off. [slow]: the computer lets the page wait for its projects, or could not tell them, and why ([unread]). [names]: those after "@" that are no files where it goes. */
+    fun claim(say: Words, clock: PlanClock, away: Boolean, sent: Boolean, slow: Boolean, unread: String?, names: List<String> = emptyList()): StartClaim? = when {
         away -> StartClaim.Net
         sent -> StartClaim.Sent
         !known -> unread?.let(StartClaim::Unread) ?: StartClaim.Waits.takeIf { slow }
-        else -> draft.problem?.let(StartClaim::Failed) ?: (stays(say) ?: missed(say) ?: out(say))?.let { StartClaim.Stays(it, older) } ?: spent(say, clock)?.let(StartClaim::Spent)
+        else -> draft.problem?.let(StartClaim::Failed) ?: (stays(say) ?: missed(say) ?: out(say))?.let { StartClaim.Stays(it, older) }
+            ?: names.takeIf(List<String>::isNotEmpty)?.let { StartClaim.Stays(say(R.string.start_names_gone, arrayOf(it.joinToString { name -> "@" + visibleText(name) }))) } ?: spent(say, clock)?.let(StartClaim::Spent)
             ?: StartClaim.Withheld.takeIf { withheld }
     }
 
