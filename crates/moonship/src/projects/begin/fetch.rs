@@ -45,15 +45,30 @@ pub(super) fn commit(folder: &Path, name: &str) -> Option<String> {
     refs.iter().flatten().find_map(|name| tools::git(folder, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")], Duration::from_secs(5))).map(|commit| commit.trim().to_owned())
 }
 
-/// Brings the branch `name` of the server.
-pub(super) fn branch(folder: &Path, name: &str, limit: Duration) -> Result<(), String> {
-    let (remote, server) = server(folder).ok_or("It has no server to ask.")?;
-    let said = asked(folder, &["fetch", "--quiet", "--no-tags", "--", &remote, &format!("+refs/heads/{name}:refs/remotes/{remote}/{name}")], limit);
-    match said.ok {
-        true => Ok(()),
-        false if said.err.contains("couldn't find remote ref") => Err(format!("It has no branch {name}.")),
-        false => Err(why(&said, &server)),
+/// The branch that `said` is about, as the repository in `folder` knows them:
+/// what stands behind `tree/` in a link may end with a folder in it.
+fn meant(folder: &Path, said: &str) -> Option<String> {
+    look::branches(said).into_iter().find(|name| commit(folder, name).is_some())
+}
+
+/// Has the repository in `folder` know the branch that `said` is about, as its
+/// server has it: the longest of its names that is one there.
+pub(super) fn branch(folder: &Path, said: &str, limit: Duration) -> Result<(), String> {
+    if commit(folder, said).is_some() {
+        return Ok(());
     }
+    let (remote, server) = server(folder).ok_or("It has no server to ask.")?;
+    let full = |name: &str| format!("refs/heads/{name}");
+    let all = look::branches(said);
+    let refs: Vec<String> = all.iter().map(|name| full(name)).collect();
+    let told = asked(folder, &["ls-remote", "--", &remote].into_iter().chain(refs.iter().map(String::as_str)).collect::<Vec<_>>(), limit);
+    if !told.ok {
+        return Err(why(&told, &server));
+    }
+    let there = |name: &&String| told.out.lines().filter_map(|line| line.split_once('\t')).any(|(_, known)| known == full(name));
+    let name = all.iter().find(there).ok_or_else(|| format!("It has no branch {said}."))?;
+    let got = asked(folder, &["fetch", "--quiet", "--no-tags", "--", &remote, &format!("+refs/heads/{name}:refs/remotes/{remote}/{name}")], limit);
+    if got.ok { Ok(()) } else { Err(why(&got, &server)) }
 }
 
 /// Brings what pull request `number` has, one of a fork too: its commit.
@@ -72,8 +87,9 @@ pub(super) fn pull(folder: &Path, number: u64, limit: Duration) -> Result<String
     if said.ok { Ok(commit.to_owned()) } else { Err(why(&said, &server)) }
 }
 
-/// Has the folder of a repository just cloned stand on the branch `name`.
-pub(super) fn stand_on(folder: &Path, name: &str) -> Result<(), String> {
-    let said = tools::git_said(folder, &["checkout", "--quiet", name, "--"], Duration::from_secs(120));
-    if said.ok { Ok(()) } else { Err(format!("It has no branch {name}, so its folder stands on the usual one.")) }
+/// Has the folder of a repository just cloned stand on the branch that `said`
+/// is about.
+pub(super) fn stand_on(folder: &Path, said: &str) -> Result<(), String> {
+    let stands = |name: String| tools::git_said(folder, &["checkout", "--quiet", &name, "--"], Duration::from_secs(120)).ok;
+    if meant(folder, said).is_some_and(stands) { Ok(()) } else { Err(format!("It has no branch {said}, so its folder stands on the usual one.")) }
 }

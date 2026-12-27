@@ -123,7 +123,7 @@ fn there(core: &mut UnixStream, record: &mut Record, order: &Order, stands: &Sta
     // stay where they were written.
     if let Some(number) = order.pull {
         record.set("at", fetch::pull(&root, number, fetch::ASKED)?);
-    } else if order.apart && !order.branch.is_empty() && fetch::commit(&root, &order.branch).is_none() {
+    } else if order.apart && !order.branch.is_empty() {
         fetch::branch(&root, &order.branch, fetch::ASKED)?;
     }
     let (id, folder) = add(core, &order.folder)?;

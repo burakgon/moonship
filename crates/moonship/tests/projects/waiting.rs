@@ -605,6 +605,44 @@ fn a_pull_request_begins_in_a_branch_of_its_own_from_what_it_has_also_where_the_
     assert_eq!(host.fails(&["projects", "begin", &key(4), &clone(&folder, &format!(r#","branch":"fix/none","place":"branch"{}"#, start("codex", "The login", "")))]).trim_end(), "moonship: It has no branch fix/none.");
 }
 
+/// `tree/fix/login/src` in a link: a branch, and a folder in it. The page
+/// orders what stands there where nobody told it yet which is which.
+#[test]
+fn a_link_to_a_folder_in_a_branch_begins_from_that_branch() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    let (work, bare) = (host.0.join("made/charm-gum.git"), host.0.join("srv/charm/gum.git"));
+    let says = |branch: &str, words: &str| {
+        git(&work, &["checkout", "--quiet", "-B", branch]);
+        git(&work, &["commit", "--quiet", "--allow-empty", "-m", words]);
+        git(&work, &["push", "--quiet", "--force", bare.to_str().unwrap(), branch]);
+    };
+    says("fix/login", "Fix the login");
+    let folder = host.0.join("gum");
+    let apart = |n: u32, branch: &str| ["projects".to_owned(), "begin".into(), key(n), clone(&folder, &format!(r#","branch":"{branch}","place":"branch"{}"#, start("codex", &format!("Look at it, {n}"), "")))];
+    let begun = |n: u32, branch: &str| integer(&host.ok(&apart(n, branch).each_ref().map(String::as_str)), "terminal");
+    let last = |at: &str| said_by_git(Path::new(at), &["log", "-1", "--format=%s"]);
+    let terminal = begun(1, "fix/login/src");
+    drop(trusts(&host, terminal));
+    assert_eq!(last(&runs(&host, terminal)), "Fix the login");
+    arrives(&host);
+    // The same where the repository is there, also of a branch that it does
+    // not know yet.
+    assert_eq!(last(&runs(&host, begun(2, "fix/login/src/app"))), "Fix the login");
+    says("later", "Said later");
+    assert_eq!(last(&runs(&host, begun(3, "later/docs"))), "Said later");
+    assert_eq!(host.fails(&apart(4, "gone/docs").each_ref().map(String::as_str)).trim_end(), "moonship: It has no branch gone/docs.");
+    // And for the project's own folder.
+    let own = host.0.join("gum-too");
+    let said = host.ok(&["projects", "begin", &key(5), &clone(&own, &format!(r#","branch":"fix/login/src"{}"#, start("codex", "Look at it", "")))]);
+    let terminal = integer(&said, "terminal");
+    let (mut mac, ask, asked) = asks(&host, terminal);
+    assert!(!asked.contains("It has no branch"), "{asked}");
+    mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
+    assert_eq!(runs(&host, terminal), own.to_str().unwrap());
+    assert_eq!(said_by_git(&own, &["branch", "--show-current"]), "fix/login");
+}
+
 #[test]
 fn a_start_that_is_ordered_while_its_repository_is_cloned_goes_into_that_clone() {
     let host = at_the_gate();

@@ -5,7 +5,7 @@
 //! place once nothing is awaited any more: the project in the list, a new
 //! branch where one is ordered, and that very Terminal in the row of it.
 use super::super::cloning::{self, Job};
-use super::super::{creation, exchange, making, settings};
+use super::super::{creation, exchange, look, making, settings};
 use super::order::{Behind, Order, Start};
 use super::record::{Record, step};
 use super::{add_as, fetch, private};
@@ -321,20 +321,26 @@ fn again(core: &UnixStream, id: &str, args: &[J], task: Option<&str>) -> Result<
     Ok(made.str("warning").unwrap_or_default().to_owned())
 }
 
-/// How a new branch from `name` is asked for: by that branch of the server's
-/// as the project's list has it, or one of that name here, so that what comes
-/// of it later goes back to it; by its commit where the list is too long.
-fn from_branch(core: UnixStream, id: &str, name: &str) -> Result<Option<(&'static str, String)>, String> {
+/// How a new branch from the one that `said` is about is asked for: by that
+/// branch of the server's as the project's list has it, or one of that name
+/// here, so that what comes of it later goes back to it; by its commit where
+/// the list is too long.
+fn from_branch(core: UnixStream, id: &str, said: &str) -> Result<Option<(&'static str, String)>, String> {
     let told = J::parse(&creation::bases(core, id)?).ok_or(super::super::CHECK)?;
     let bases = told.arr("bases");
-    let of_the_server = |base: &&J| base.str("detail") == Some("Remote branch") && base.str("name").and_then(|told| told.split_once('/')).is_some_and(|(_, branch)| branch == name);
-    let base = bases.iter().find(of_the_server).or_else(|| bases.iter().find(|base| base.str("name") == Some(name)));
-    if let Some(key) = base.and_then(|base| base.str("key")) {
-        return Ok(Some(("--base", key.to_owned())));
-    }
     let mut stream = crate::cli::connect().map_err(|_| super::super::UPDATE)?;
     let folder = super::super::saved_place(&mut stream, id)?;
-    fetch::commit(Path::new(&folder), name).map(|commit| Some(("--commit", commit))).ok_or_else(|| format!("It has no branch {name}."))
+    for name in look::branches(said) {
+        let of_the_server = |base: &&J| base.str("detail") == Some("Remote branch") && base.str("name").and_then(|told| told.split_once('/')).is_some_and(|(_, branch)| branch == name);
+        let base = bases.iter().find(of_the_server).or_else(|| bases.iter().find(|base| base.str("name") == Some(&name)));
+        if let Some(key) = base.and_then(|base| base.str("key")) {
+            return Ok(Some(("--base", key.to_owned())));
+        }
+        if let Some(commit) = fetch::commit(Path::new(&folder), &name) {
+            return Ok(Some(("--commit", commit)));
+        }
+    }
+    Err(format!("It has no branch {said}."))
 }
 
 /// Whether the project of row `id` was cloned alone, and nothing began in it
