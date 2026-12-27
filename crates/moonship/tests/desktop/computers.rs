@@ -1,5 +1,5 @@
-//! One list for every computer: going from one to another, folding one, and
-//! one that is lost while it is in front.
+//! One list for every computer: going from one to another, and one that is
+//! lost while it is in front.
 use super::*;
 
 /// Two workspaces on each computer, and a window on this one. Both use the
@@ -70,29 +70,42 @@ pub(super) fn works_in(app: &mut App, pair: &Pair, name: &str, id: &str, text: &
     }
 }
 
+/// The projects of all computers stand in one list by when each was last
+/// written in or looked at, and the keys for rows count them from its top: by
+/// those one goes from one to the other, and nothing moves meanwhile.
 #[test]
-fn the_keys_for_rows_go_to_a_row_on_whichever_computer_and_keep_their_numbers_when_one_is_folded() {
+fn the_projects_of_all_computers_are_one_list_whose_rows_the_keys_count_also_in_a_shut_drawer() {
     let pair = Pair::new();
-    let mut app = both(&pair);
-    let seen = rows(&mut app);
-    assert_eq!(seen, ["local.Orbit", "local.Atlas", "studio.Orbit", "studio.Atlas"]);
-    for (at, (name, id)) in [("local.Orbit", "1"), ("local.Atlas", "2"), ("studio.Orbit", "1"), ("studio.Atlas", "2")].iter().enumerate().rev() {
+    for (host, folder) in [(&pair.there, "Atlas"), (&pair.here, "Atlas"), (&pair.there, "Orbit"), (&pair.here, "Orbit")] {
+        super::list::a_second_later();
+        terminal_in(host, folder, "Shell");
+    }
+    let mut app = App::launch(pair.here.command(&["app", "--control"]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())));
+    app.ask("resize 1280 800");
+    let list = [("local.Orbit", "2"), ("studio.Orbit", "2"), ("local.Atlas", "1"), ("studio.Atlas", "1")];
+    until(|| rows(&mut app) == list.map(|(name, _)| name) && app.scene().contains("\npane "));
+    // Each that has a namesake says on which computer it is.
+    let scene = app.scene();
+    let on = |name: &str| scene.lines().find_map(|line| line.strip_prefix(&format!("heading {name} "))).map(|line| line.rsplit(' ').next().unwrap().to_owned());
+    let here = if cfg!(target_os = "macos") { "This_Mac" } else { "This_Computer" };
+    assert_eq!(list.map(|(name, _)| on(name).unwrap_or_default()), [here, "studio", here, "studio"], "{scene}");
+    // A press of a key would hold what is shown, as somebody is there then.
+    app.hold_list();
+    for (at, (name, id)) in list.iter().enumerate().rev() {
         app.ask(&format!("command {}", 27 + at));
         works_in(&mut app, &pair, name, id, &format!("key-{at}"));
     }
-    // A ninth row there is not.
-    app.ask("command 35");
-    works_in(&mut app, &pair, "local.Orbit", "1", "still-here");
-    // Put away, the rows of a computer keep their numbers, and one that is
-    // gone to is seen again.
-    app.click("computer studio");
-    assert_eq!(rows(&mut app), ["local.Orbit", "local.Atlas"]);
+    // A fifth row is not there.
+    app.ask("command 31");
+    works_in(&mut app, &pair, "local.Orbit", "2", "still-here");
+    assert_eq!(rows(&mut app), list.map(|(name, _)| name));
+    // With their drawers shut they keep their numbers.
+    let agent = agent_in(&pair.there, "Atlas", &[("idle", "Ready", "Second look")]);
+    see(&mut app, &format!("\nagent studio.{agent} "));
+    app.click("fold studio.Atlas");
+    until(|| !app.scene().contains(&format!("\nagent studio.{agent} ")));
     app.ask("command 30");
-    works_in(&mut app, &pair, "studio.Atlas", "2", "unfolded");
-    app.click("computer local");
-    assert_eq!(rows(&mut app), ["studio.Orbit", "studio.Atlas"]);
-    app.ask("command 29");
-    works_in(&mut app, &pair, "studio.Orbit", "1", "third");
+    works_in(&mut app, &pair, "studio.Atlas", "1", "in-a-shut-one");
 }
 
 #[test]
@@ -133,7 +146,7 @@ fn the_agents_of_another_computer_have_rows_as_the_ones_here_and_lead_to_them() 
     see(&mut app, "active-computer studio ");
     see(&mut app, &format!("\npane {agent} "));
     agent_reads(&mut app, &name, "waiting front now Fix the list | Which port?");
-    // Folded there, it says nothing of the project of that name here.
+    // Shut there, its drawer says nothing of the project of that name here.
     app.click("fold studio.Orbit");
     until(|| agent_row(&mut app, &name).is_none());
     let scene = app.scene();
@@ -141,34 +154,34 @@ fn the_agents_of_another_computer_have_rows_as_the_ones_here_and_lead_to_them() 
     assert!(!scene.contains("\nfold local.Orbit ") && scene.contains("\nworkspace local.Orbit "), "{scene}");
 }
 
+/// Whether the person let go of studio, by which its projects leave the list.
+#[track_caller]
 pub(super) fn offline(app: &mut App) -> bool {
-    app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" offline "))
+    let scene = app.scene();
+    let away = scene.contains("\ncomputer-way studio offline\n");
+    assert!(!away || !scene.contains("\nworkspace studio."), "{scene}");
+    away
 }
 
 #[test]
 fn a_computer_lost_while_in_front_lets_the_user_go_on_elsewhere_and_takes_nothing_typed() {
     let pair = Pair::new();
     let mut app = both(&pair);
-    for way in ["command 28", "button search", "workspace local.Atlas"] {
+    for way in ["number", "button search", "workspace local.Atlas"] {
         app.back_to("studio.Orbit");
         works_in(&mut app, &pair, "studio.Orbit", "1", "before");
         pair.run(&["bridge", "disconnect", "studio"]);
         until(|| offline(&mut app));
-        assert!(app.row("studio.Orbit").is_some_and(|row| row.front), "{}", app.scene());
+        assert!(app.scene().contains("active-computer studio ") && app.scene().contains("\npane 1 "), "{}", app.scene());
         app.ask("commit LOST");
-        match way.split_once(' ') {
-            Some(("command", _)) => drop(app.ask(way)),
+        match way {
+            "number" => app.back_to("local.Atlas"),
             _ => app.click(way),
         }
         if way == "button search" {
             see(&mut app, "picker card ");
             app.ask("commit this atlas");
             app.pick("Atlas");
-        } else if way.starts_with("workspace ") {
-            // Its name opens its page, and Escape leaves that for what was
-            // last in front on this computer.
-            until(|| page_of(&mut app).as_deref() == Some("Atlas"));
-            send_key(&mut app, 0x35, 0);
         }
         works_in(&mut app, &pair, "local.Atlas", "2", "elsewhere");
         pair.run(&["bridge", "connect", "studio"]);
@@ -213,11 +226,10 @@ fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
     until(|| std::fs::read_to_string(&journal).unwrap().lines().count() == 2 && app.scene().contains("bridge studio 0 0 0 0 online"));
     works_in(&mut app, &pair, "studio.Atlas", "2", "-after");
     assert!(pair.there.ok(&["read", "2"]).contains("before-after"), "{}", pair.there.ok(&["read", "2"]));
-    // Disconnected and connected again by hand, with the list.
-    app.menu_of("computer studio");
-    app.choose("Disconnect");
+    // Disconnected by hand and connected again, in the menu of the computers.
+    pair.run(&["bridge", "disconnect", "studio"]);
     until(|| offline(&mut app));
-    app.click("computer studio");
+    choose_computer(&mut app, "studio");
     until(|| !offline(&mut app) && app.scene().contains("bridge studio 0 0 0 0 online"));
     works_in(&mut app, &pair, "studio.Atlas", "2", "-again");
 }
@@ -241,7 +253,7 @@ fn hold_the_next(pair: &Pair) -> std::path::PathBuf {
 pub(super) fn cut_off(app: &mut App, pair: &Pair) -> std::path::PathBuf {
     let gate = hold_the_next(pair);
     pause_bridge(pair).disconnect();
-    until(|| heading(app).contains(" retrying "));
+    until(|| app.way("studio") == "retrying");
     gate
 }
 
@@ -327,12 +339,6 @@ fn what_a_lost_line_cut_off_is_read_by_itself_once_its_computer_is_back() {
     until(|| app.scene().lines().any(|line| line.starts_with("change head ") && line.contains(" notes.txt ")));
 }
 
-/// What the heading of studio tells, after its place.
-fn heading(app: &mut App) -> String {
-    let scene = app.scene();
-    scene.lines().find_map(|line| line.strip_prefix("computer studio ")).map(|line| format!(" {} ", line.splitn(5, ' ').nth(4).unwrap())).unwrap_or_default()
-}
-
 /// A press while the way to a computer is renewed did nothing and said
 /// nothing, and a moment later its rows were gone from under the pointer.
 #[test]
@@ -361,7 +367,7 @@ fn a_press_on_a_row_of_a_computer_whose_way_is_being_renewed_goes_there_once_it_
         std::fs::write(&gate, []).unwrap();
         see(&mut app, "active-computer studio ");
         until(|| app.scene().contains(&format!("\npane {id} ")) && !app.scene().contains("\nopening "));
-        until(|| heading(&mut app).contains(" online "));
+        until(|| app.way("studio") == "online");
         std::fs::remove_file(gate).unwrap();
         // The next cut is that of the way there is now.
         let journal = pair.here.0.join("connections");
@@ -460,15 +466,38 @@ fn a_press_kept_for_a_computer_is_taken_back_by_the_next_and_by_escape() {
     assert!(!app.scene().contains("\nopening "), "{}", app.scene());
     // The computer that answers again changes nothing of that.
     std::fs::write(gate, []).unwrap();
-    until(|| heading(&mut app).contains(" online "));
+    until(|| app.way("studio") == "online");
     std::thread::sleep(std::time::Duration::from_millis(300));
     works_in(&mut app, &pair, "local.Orbit", "1", "still-here");
 }
 
-/// One that is given up is no longer waited for: its heading says so, as of
-/// any that is not connected.
+/// One that is let go of is no longer waited for. The window says so, with
+/// the way to try it again, and its projects leave the list.
 #[test]
 fn a_press_kept_for_a_computer_that_is_disconnected_meanwhile_says_so() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.back_to("local.Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "2", "here");
+    let gate = cut_off(&mut app, &pair);
+    app.back_to("studio.Orbit");
+    see(&mut app, " Connecting to studio…\n");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    see(&mut app, " studio is not connected.\n");
+    until(|| offline(&mut app));
+    let mut here = rows(&mut app);
+    here.sort();
+    assert_eq!(here, ["local.Atlas", "local.Orbit"]);
+    // Pressed again it goes where the press before was meant to.
+    std::fs::write(gate, []).unwrap();
+    app.click("button opening-again");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "there");
+    assert!(!app.scene().contains("\nbutton opening-again "), "{}", app.scene());
+}
+
+/// Escape puts the words away, and one is where one was.
+#[test]
+fn what_is_said_of_a_computer_that_was_not_reached_goes_with_escape() {
     let pair = Pair::new();
     let mut app = both(&pair);
     app.back_to("local.Atlas");
@@ -477,10 +506,9 @@ fn a_press_kept_for_a_computer_that_is_disconnected_meanwhile_says_so() {
     app.back_to("studio.Orbit");
     see(&mut app, " Connecting to studio…\n");
     pair.run(&["bridge", "disconnect", "studio"]);
-    see(&mut app, " Could not connect · input paused\n");
-    assert!(offline(&mut app));
-    assert_eq!(rows(&mut app), ["local.Orbit", "local.Atlas"]);
+    see(&mut app, "\nbutton opening-again ");
     send_key(&mut app, 0x35, 0);
+    assert!(!app.scene().contains("\nopening ") && !app.scene().contains("\nbutton opening-again "), "{}", app.scene());
     works_in(&mut app, &pair, "local.Atlas", "2", "still-here");
 }
 
@@ -494,7 +522,7 @@ fn a_press_that_waits_for_this_computer_calls_it_what_a_person_does() {
     works_in(&mut app, &pair, "studio.Atlas", "2", "there");
     pair.here.ok(&["shutdown"]);
     until(|| app.row("local.Atlas").is_none());
-    app.click("computer-new local");
+    choose_computer(&mut app, THIS);
     let mut waits = Vec::new();
     until(|| {
         let scene = app.scene();
@@ -570,7 +598,7 @@ fn a_press_before_the_list_tells_that_the_way_broke_connects_the_computer_again(
     list.hold();
     pair.run(&["bridge", "disconnect", "studio"]);
     see(&mut app, " studio does not answer. Retrying…\n");
-    assert!(heading(&mut app).contains(" online "), "{}", app.scene());
+    assert_eq!(app.way("studio"), "online", "{}", app.scene());
     app.click("button connect");
     list.release();
     until(|| !app.scene().contains("\nlink ") && app.scene().contains("bridge studio 0 0 0 0 online"));
@@ -589,7 +617,9 @@ fn a_computer_that_is_disconnected_after_such_a_press_is_left_alone() {
     pair.run(&["bridge", "disconnect", "studio"]);
     see(&mut app, " studio does not answer. Retrying…\n");
     app.click("button connect");
-    app.menu_of("computer studio");
+    app.ask("computers");
+    see(&mut app, "\ncomputers-more studio ");
+    app.click("computers-more studio");
     app.choose("Disconnect");
     list.release();
     until(|| offline(&mut app));
@@ -659,7 +689,7 @@ fn a_chat_says_over_its_field_that_its_computer_is_gone_and_nothing_lies_over_wh
 }
 
 #[test]
-fn a_computer_nobody_asked_for_is_not_dialed_and_its_heading_connects_to_it_alone() {
+fn a_computer_nobody_asked_for_is_not_dialed_and_the_menu_of_the_computers_connects_to_one_alone() {
     let pair = Pair::new();
     pair.run(&["bridge", "disconnect", "studio"]);
     pair.here.ok(&["bridge", "add", "spare", "different"]);
@@ -671,12 +701,15 @@ fn a_computer_nobody_asked_for_is_not_dialed_and_its_heading_connects_to_it_alon
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| offline(&mut app) && app.row("local.Orbit").is_some());
-    // To look at its menu is not to ask for it.
-    assert_eq!(app.menu_of("computer spare"), ["Connect", "Computer Settings…"]);
+    // To look at the menu they are all in is not to ask for one.
+    app.still();
+    let menu = app.menu_from("button computers");
+    assert_eq!(menu[..3], [THIS, "spare", "studio"], "{menu:?}");
+    assert_eq!(app.scene().lines().filter(|line| line.starts_with("menu-row ") && line.ends_with(" | Not connected")).count(), 2, "{}", app.scene());
     send_key(&mut app, 0x35, 0);
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(dialed(), 1);
-    app.click("computer studio");
+    choose_computer(&mut app, "studio");
     until(|| !offline(&mut app) && app.row("studio.Atlas").is_some());
     see(&mut app, "active-computer studio ");
     assert_eq!(dialed(), 2);
@@ -703,7 +736,7 @@ fn the_list_put_away_comes_back_while_the_computer_in_front_is_lost() {
 }
 
 #[test]
-fn a_computer_with_nothing_on_it_gets_its_first_folder_from_its_heading() {
+fn a_computer_with_nothing_on_it_gets_its_first_folder_once_it_is_in_front() {
     let pair = Pair::new();
     terminal_in(&pair.there, "Orbit", "Shell");
     std::fs::create_dir(pair.here.0.join("Atlas")).unwrap();
@@ -711,8 +744,9 @@ fn a_computer_with_nothing_on_it_gets_its_first_folder_from_its_heading() {
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     assert!(app.row("local.Orbit").is_none());
-    app.menu_of("computer local");
-    app.choose("Open Folder…");
+    choose_computer(&mut app, THIS);
+    see(&mut app, "active-computer local ");
+    app.ask("command 69"); // Open Folder…
     see(&mut app, "folders local ");
     app.pick("Atlas");
     until(|| app.scene().lines().any(|line| line.starts_with("folders local ") && line.ends_with("/Atlas")));
@@ -729,11 +763,12 @@ fn a_computer_with_nothing_on_it_gets_its_first_folder_from_its_heading() {
     assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 1);
 }
 
-/// A project of another computer opens its page there, connecting first
-/// where it has to, and nothing starts on either. "Open" in the menu of its
+/// The name of a project of another computer leads to what is open of it
+/// there, and to its page where nothing is, as its "+" does, connecting first
+/// where it has to; and nothing starts on either. "Open" in the menu of its
 /// row goes back to its last tab, and to the page where none is open.
 #[test]
-fn a_project_of_another_computer_opens_its_page_there_and_starts_nothing() {
+fn a_project_of_another_computer_opens_there_and_starts_nothing() {
     let pair = Pair::new();
     let mut app = both(&pair);
     std::fs::create_dir(pair.there.0.join("Comet")).unwrap();
@@ -746,10 +781,14 @@ fn a_project_of_another_computer_opens_its_page_there_and_starts_nothing() {
             assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
         }
     };
-    for project in ["Comet", "Atlas"] {
+    app.back_to("local.Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "2", "here");
+    app.click("workspace studio.Atlas");
+    works_in(&mut app, &pair, "studio.Atlas", "2", "over-there");
+    for (row, project) in [("workspace studio.Comet", "Comet"), ("project-new studio.Atlas", "Atlas")] {
         app.back_to("local.Atlas");
-        works_in(&mut app, &pair, "local.Atlas", "2", "here");
-        app.click(&format!("workspace studio.{project}"));
+        works_in(&mut app, &pair, "local.Atlas", "2", "back");
+        app.click(row);
         page(&mut app, project);
     }
     app.back_to("local.Atlas");
@@ -762,59 +801,27 @@ fn a_project_of_another_computer_opens_its_page_there_and_starts_nothing() {
     app.menu_of("workspace studio.Orbit");
     app.choose("Open");
     works_in(&mut app, &pair, "studio.Orbit", "1", "there");
-    // Lost while it is in front, its rows stay: it is connected again, and
-    // then the page opens.
-    pair.run(&["bridge", "disconnect", "studio"]);
-    until(|| offline(&mut app));
+    // While its way is renewed, it opens once that is there.
+    let gate = cut_off(&mut app, &pair);
     app.click("workspace studio.Comet");
+    see(&mut app, " Connecting to studio…\n");
+    std::fs::write(gate, []).unwrap();
     page(&mut app, "Comet");
-    assert!(!offline(&mut app), "{}", app.scene());
-}
-
-/// Add Project is in front, for the computer of that name, which is written
-/// as in the middle of a sentence.
-#[track_caller]
-fn adds_to(app: &mut App, computer: &str) {
-    let on = format!("A folder, a repository to clone, or a new project, on {}.", if computer == THIS { computer.replacen('T', "t", 1) } else { computer.to_owned() });
-    until(|| app.scene().lines().any(|line| line.starts_with("projects-") && line.ends_with(&on)));
-}
-
-/// The "+" beside a computer's name adds a project to that computer, whether
-/// it is the one in front, and starts no work.
-#[test]
-fn the_plus_beside_a_computer_adds_a_project_there() {
-    let pair = Pair::new();
-    let mut app = both(&pair);
-    app.back_to("local.Atlas");
-    see(&mut app, "\npane 2 ");
-    for (computer, called) in [("studio", "studio"), ("local", THIS)] {
-        app.click(&format!("computer-new {computer}"));
-        adds_to(&mut app, called);
-        assert!(page_of(&mut app).is_none(), "{}", app.scene());
-        app.click("setting close");
-        see(&mut app, "\npane 2 ");
-        assert!(app.scene().contains("active-computer local "), "{}", app.scene());
-    }
-    for host in [&pair.here, &pair.there] {
-        assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
-    }
 }
 
 #[test]
-fn a_computer_whose_terminals_were_all_ended_comes_back_with_its_plus_and_its_tabs_with_it() {
+fn a_computer_whose_terminals_were_all_ended_comes_back_as_it_is_chosen_and_its_tabs_with_it() {
     let pair = Pair::new();
     let mut app = both(&pair);
     app.back_to("studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "before");
     pair.here.ok(&["shutdown"]);
     until(|| app.row("local.Orbit").is_none());
-    app.click("computer-new local");
-    adds_to(&mut app, THIS);
+    choose_computer(&mut app, THIS);
     // As when Moonship opens on it.
     until(|| pair.here.ok(&["layout"]).matches("tab ").count() == 2);
     until(|| app.row("local.Orbit").is_some_and(|row| row.terminal == "1"));
-    assert!(app.scene().contains("active-computer local "), "{}", app.scene());
-    app.click("setting close");
+    see(&mut app, "active-computer local ");
     for id in ["1", "2"] {
         pair.here.ok(&["close", id]);
     }
@@ -979,7 +986,7 @@ fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
 
 /// The computers in the computer button's menu, and one of them chosen.
 #[track_caller]
-fn choose_computer(app: &mut App, name: &str) {
+pub(super) fn choose_computer(app: &mut App, name: &str) {
     // The button is as wide as the name of the computer in front.
     app.still();
     let menu = app.menu_from("button computers");
@@ -987,7 +994,7 @@ fn choose_computer(app: &mut App, name: &str) {
     app.choose(name);
 }
 
-const THIS: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+pub(super) const THIS: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
 
 /// What is written on the page new work is written on.
 fn task_written(app: &mut App) -> String {
@@ -1227,9 +1234,9 @@ fn a_computer_chosen_in_the_menu_comes_without_the_page_or_the_file_of_the_one_b
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "Original");
 }
 
-/// One that connects only once it is chosen, in the menu or by its heading,
-/// comes without them too: what was in front is put away as it is chosen and
-/// does not come back over it.
+/// One that connects only once it is chosen, in the menu or in Computers and
+/// Phones, comes without them too: what was in front is put away as it is
+/// chosen and does not come back over it.
 #[test]
 fn a_computer_that_connects_once_it_is_chosen_comes_without_what_was_in_front() {
     let pair = Pair::new();
@@ -1259,7 +1266,9 @@ fn a_computer_that_connects_once_it_is_chosen_comes_without_what_was_in_front() 
         if from_menu {
             choose_computer(&mut app, "studio");
         } else {
-            app.click("computer studio");
+            app.ask("computers");
+            see(&mut app, "\ncomputers-row studio ");
+            app.click("computers-row studio");
         }
         until(|| !app.scene().contains(what));
         see(&mut app, "active-computer studio ");
@@ -1297,7 +1306,7 @@ fn online(pair: &Pair) -> bool {
 /// A window that was there for long enough to begin each link that it would.
 fn started(pair: &Pair) {
     let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.scene().contains("\ncomputer studio "));
+    until(|| !app.way("studio").is_empty());
     std::thread::sleep(std::time::Duration::from_millis(900));
 }
 
@@ -1323,7 +1332,7 @@ fn a_link_of_the_moonship_before_an_update_is_the_new_ones_as_its_window_starts(
     let mut apps = std::thread::scope(|scope| [(); 2].map(|()| scope.spawn(|| App::start(&pair.here, &["app", "--control"]))).map(|app| app.join().unwrap()));
     until(|| dials(&pair).len() > before.len() && !runs(before.last().unwrap()) && online(&pair));
     for app in &mut apps {
-        until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" online")));
+        until(|| app.way("studio") == "online");
     }
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(dials(&pair).len(), before.len() + 1);

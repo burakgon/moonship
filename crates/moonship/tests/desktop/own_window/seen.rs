@@ -37,7 +37,7 @@ pub(super) fn orbit_and_atlas(host: &Client) -> (App, String) {
 /// Where each row and each heading of the list stands.
 fn places(app: &mut App) -> Vec<String> {
     let scene = app.scene();
-    let rows = scene.lines().filter(|line| ["workspace ", "project ", "agent ", "temp ", "computer "].iter().any(|kind| line.starts_with(kind)));
+    let rows = scene.lines().filter(|line| ["workspace ", "project ", "agent ", "temp "].iter().any(|kind| line.starts_with(kind)));
     rows.map(|line| line.split(' ').take(6).collect::<Vec<_>>().join(" ")).collect()
 }
 
@@ -111,15 +111,20 @@ fn a_question_shows_in_the_row_of_a_workspace_in_its_own_window() {
     let (mut app, asks) = orbit_and_atlas(&host);
     let (search, _) = workspace(&host, "Search");
     open(&mut app, &format!("workspace {search}"));
-    let says = |app: &mut App, words: &str| until(|| told(app) == [("local.Search".to_owned(), words.to_owned())]);
-    says(&mut app, SAYS);
+    // Which window it is in stands beside its name also while it asks, with
+    // the question under it.
+    let says = |app: &mut App| until(|| told(app) == [("local.Search".to_owned(), SAYS.to_owned())]);
+    says(&mut app);
+    app.hold_list();
     let before = places(&mut app);
     host.ok(&["write", &asks, "\r"]);
-    says(&mut app, "Allow edit to list.rs?");
-    assert_eq!(app.row("local.Search").unwrap().state, "waiting");
+    until(|| app.row("local.Search").is_some_and(|row| (row.state.as_str(), row.says.as_str()) == ("waiting", "Allow edit to list.rs?")));
+    says(&mut app);
+    assert!(rect_of(&app.scene(), "workspace local.Search ")[3] > rect_of(&app.scene(), "workspace local.Draw ")[3], "{}", app.scene());
     host.ok(&["write", &asks, "\r"]);
-    says(&mut app, SAYS);
-    assert_eq!(places(&mut app), before);
+    until(|| app.row("local.Search").is_some_and(|row| row.state != "waiting"));
+    says(&mut app);
+    until(|| places(&mut app) == before);
 }
 
 /// The heading of a project in a window of its own says so, with its rows
@@ -142,7 +147,7 @@ fn a_project_opened_in_a_new_window_has_its_own_list_there_and_its_heading_says_
     within(&mut app, own, |app| {
         until(|| rows(app) == ["local.Orbit", "local.Search", "local.Draw"] || rows(app) == ["local.Orbit", "local.Draw", "local.Search"]);
         let scene = app.scene();
-        for gone in ["button list-filter ", "button bell ", "button settings ", "button computers ", "computer ", "foot "] {
+        for gone in ["button list-filter ", "button bell ", "button settings ", "button computers ", "computer-way ", "foot "] {
             assert!(!scene.lines().any(|line| line.starts_with(gone)), "{gone}: {scene}");
         }
         // New work is for this project: it is said, and not chosen.
@@ -297,9 +302,10 @@ fn a_window_of_its_own_is_called_by_what_it_holds_and_what_is_in_front_in_it() {
     let own = open(&mut app, &format!("workspace {search}"));
     show(&host, &mut app, own, &asks);
     let title = |app: &mut App, window: u32| within(app, window, |app| app.ask("window-title").trim().trim_start_matches("ok ").to_owned());
-    until(|| title(&mut app, own) == "Search · Fix the list");
+    // The work and the first agent in it have one name, which is said once.
+    until(|| title(&mut app, own) == "Search");
     host.ok(&["rename", &asks, "Second look"]);
-    until(|| title(&mut app, own) == "Search · Second look");
+    until(|| title(&mut app, own) == "Second look");
     assert_eq!(title(&mut app, 1), "Notes");
     // Given another name where it stands in the strip, both have that.
     within(&mut app, own, |app| {
@@ -310,10 +316,10 @@ fn a_window_of_its_own_is_called_by_what_it_holds_and_what_is_in_front_in_it() {
         send_key(app, RETURN, 0);
         until(|| app.scene().lines().any(|line| line.starts_with("own-name strip ") && line.ends_with(" Finder")));
     });
-    until(|| title(&mut app, own) == "Finder · Second look");
+    until(|| title(&mut app, own) == "Finder");
     until(|| app.row("local.Finder").is_some());
     within(&mut app, own, |app| app.ask("quit"));
     let own = open(&mut app, &project(&host, "Orbit"));
     show(&host, &mut app, own, &asks);
-    until(|| title(&mut app, own) == "Finder · Second look");
+    until(|| title(&mut app, own) == "Finder");
 }

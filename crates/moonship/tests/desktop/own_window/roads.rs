@@ -117,20 +117,24 @@ fn a_press_on_a_row_brings_the_window_that_has_it_and_opens_no_second_one() {
 #[test]
 fn every_window_leads_to_the_others() {
     let host = Client::new();
-    let (mut app, _) = orbit_and_atlas(&host);
+    let (mut app, asks) = orbit_and_atlas(&host);
     let (search, _) = workspace(&host, "Search");
     let beside = app.row("local.Atlas").unwrap().terminal;
     let orbit = open(&mut app, &project(&host, "Orbit"));
     leads(&mut app, 1, orbit, "a row of its project", |app| app.click("workspace local.Search"));
     until(|| within(&mut app, orbit, |app| app.row("local.Search")).is_some_and(|row| row.front));
-    for (what, on) in [("its heading", "workspace local.Orbit"), ("its “+”", "project-new local.Orbit")] {
-        leads(&mut app, 1, orbit, what, |app| app.click(on));
-        within(&mut app, orbit, |app| {
-            until(|| writes_for(app).as_deref() == Some("Orbit"));
-            send_key(app, ESCAPE, 0);
-            until(|| writes_for(app).is_none());
-        });
-    }
+    leads(&mut app, 1, orbit, "its “+”", |app| app.click("project-new local.Orbit"));
+    within(&mut app, orbit, |app| {
+        until(|| writes_for(app).as_deref() == Some("Orbit"));
+        send_key(app, ESCAPE, 0);
+        until(|| writes_for(app).is_none());
+    });
+    // Its name leads to the work in it, there as here.
+    leads(&mut app, 1, orbit, "its heading", |app| app.click("workspace local.Orbit"));
+    within(&mut app, orbit, |app| {
+        see(app, &format!("\npane {asks} "));
+        assert!(writes_for(app).is_none(), "{}", app.scene());
+    });
     // Its own workspaces, and what it does not have.
     let own = open(&mut app, &format!("workspace {search}"));
     leads(&mut app, orbit, own, "a row in its project’s window", |app| app.click("workspace local.Search"));

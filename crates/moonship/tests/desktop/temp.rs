@@ -8,18 +8,26 @@ fn temp_row(app: &mut App) -> Option<String> {
     app.scene().lines().find(|line| line.starts_with("temp ")).map(str::to_owned)
 }
 
-/// What the "+" of a computer says while the key is held that makes it open
-/// a temp project.
-fn sign(app: &mut App, computer: &str) -> String {
-    let (code, held) = if cfg!(target_os = "macos") { ("37", "100108") } else { ("3b", "40101") };
-    app.ask(&format!("key flags {code} {held} - - -"));
-    let plus = format!("computer-new {computer}");
-    until(|| app.scene().lines().any(|line| line.starts_with(&format!("{plus} ")) && line.ends_with(" temp-sign")));
-    let (x, y) = app.center_of(&plus);
+/// What its row tells of it under the pointer, where the row itself has its
+/// name alone.
+fn tip(app: &mut App, row: &str) -> String {
+    let (x, y) = app.center_of(row);
     app.ask(&format!("mouse move 0 {x} {y}"));
-    let tip = app.ask("tip").trim().trim_start_matches("ok ").to_owned();
-    app.ask(&format!("key flags {code} 0 - - -"));
-    tip
+    app.ask("tip").trim().trim_start_matches("ok ").replace("\\n", "\n")
+}
+
+/// The name of the row for a press on it, or its menu.
+fn named(row: &str) -> String {
+    row.split(' ').take(2).collect::<Vec<_>>().join(" ")
+}
+
+/// Closes the one there is by the menu of its row, which goes with it.
+#[track_caller]
+fn close(app: &mut App) {
+    let row = named(&temp_row(app).unwrap());
+    app.menu_of(&row);
+    app.choose("Close Temp Project");
+    until(|| temp_row(app).is_none());
 }
 
 /// The row of New Temp Project in Search, which is left open.
@@ -36,8 +44,7 @@ fn found(app: &mut App) -> String {
 }
 
 /// One key always does the same: whatever is in front, and wherever new
-/// Terminals start, the shell stands in the home, and the "+" and Search say
-/// so before.
+/// Terminals start, the shell stands in the home, and Search says so before.
 #[test]
 fn a_temp_project_starts_in_the_home_whatever_is_in_front() {
     let host = Client::new();
@@ -57,7 +64,7 @@ fn a_temp_project_starts_in_the_home_whatever_is_in_front() {
                 see(&mut app, "\ntalk-said i1 ");
             }
             "a page" => {
-                app.click("workspace local.Orbit");
+                app.click("project-new local.Orbit");
                 until(|| page_of(&mut app).as_deref() == Some("Orbit"));
             }
             _ => {
@@ -67,7 +74,6 @@ fn a_temp_project_starts_in_the_home_whatever_is_in_front() {
                 until(|| !host.ok(&["layout"]).contains("tab ") && !app.scene().contains("\npane "));
             }
         }
-        assert_eq!(sign(&mut app, "local"), "New temp project in ~", "{front}");
         let row = found(&mut app);
         assert!(row.starts_with("New Temp Project | Terminal in ~ | "), "{front}: {row}");
         // By its key, and once by its row there.
@@ -83,11 +89,10 @@ fn a_temp_project_starts_in_the_home_whatever_is_in_front() {
         until(|| temp_row(&mut app).is_some_and(|row| row.contains(" front ")));
         let row = temp_row(&mut app).unwrap();
         // "Home 2" where the one before can still be brought back.
-        assert!(row.starts_with("temp local.Home") && row.ends_with(" | ~"), "{front}: {row}");
+        assert!(row.starts_with("temp local.Home") && tip(&mut app, &named(&row)).lines().any(|line| line.ends_with(" · ~")), "{front}: {row}");
         let terminal = row.split(" front ").nth(1).and_then(|rest| rest.split(' ').next()).unwrap().to_owned();
         assert_terminal_folder(&host, &terminal, "");
-        app.click("temp-close");
-        until(|| temp_row(&mut app).is_none());
+        close(&mut app);
     }
 }
 
@@ -101,11 +106,9 @@ fn a_temp_project_starts_in_the_home_of_the_computer_in_front() {
     app.ask("resize 1280 800");
     pair.run(&["bridge", "connect", "studio"]);
     see(&mut app, "\nworkspace studio.Atlas ");
-    assert_eq!(sign(&mut app, "studio"), "New temp project in ~ on studio");
     app.back_to("studio.Atlas");
     see(&mut app, "active-computer studio ");
     see(&mut app, "\npane 1 ");
-    assert_eq!(sign(&mut app, "studio"), "New temp project in ~");
     let row = found(&mut app);
     assert!(row.starts_with("New Temp Project | Terminal in ~ | "), "{row}");
     app.pick("New Temp Project");
@@ -184,13 +187,16 @@ fn a_temp_project_is_a_row_of_its_own_from_its_command_until_its_last_tab_closes
     see(&mut app, "\nworkspace local.Orbit ");
     see(&mut app, "\npane 1 ");
     let before = host.ok(&["projects", "list"]);
-    // New Temp Project: a shell in the home, in front itself, as a row
-    // after the projects. The project there stays as it is.
+    // New Temp Project: a shell in the home, in front itself, as a row of
+    // the drawer with what is in no project. The project there stays as it
+    // is.
     app.ask("command 344");
     until(|| temp_row(&mut app).is_some_and(|row| row.contains(" front 2 | ")));
     let row = temp_row(&mut app).unwrap();
-    assert!(row.starts_with("temp local.Home ") && row.ends_with(" | ~"), "{}", app.scene());
-    assert!(app.scene().contains("\nworkspace local.Orbit "), "{}", app.scene());
+    assert!(row.starts_with("temp local.Home ") && tip(&mut app, "temp local.Home").lines().any(|line| line == "Home · ~"), "{}", app.scene());
+    let scene = app.scene();
+    let (heading, project) = (rect_of(&scene, "project local.No_Project "), rect_of(&scene, "workspace local.Orbit "));
+    assert!(heading[1] + heading[3] <= rect_of(&scene, "temp local.Home ")[1] && heading[1] != project[1], "{scene}");
     app.ask(r#"commit pwd -P > "$HOME/where""#);
     app.ask(RETURN);
     let told = host.0.join("where");
@@ -212,11 +218,9 @@ fn a_temp_project_is_a_row_of_its_own_from_its_command_until_its_last_tab_closes
     app.ask(RETURN);
     see(&mut app, "\ntemp local.Scratch ");
     until(|| host.ok(&["projects", "list"]).contains(r#""name":"Scratch""#));
-    // Closed by the cross of its row, as its menu's Close Temp Project
-    // does: with its last tab the row leaves by itself, and nothing of it
-    // was saved.
-    app.click("temp-close");
-    until(|| temp_row(&mut app).is_none());
+    // Closed by its menu: with its last tab the row leaves by itself, and
+    // nothing of it was saved.
+    close(&mut app);
     until(|| host.ok(&["projects", "list"]) == before);
     assert!(!host.ok(&["layout"]).contains("tab 2"), "{}", host.ok(&["layout"]));
     // Another, in the folder of the project there, kept: the same Terminal,

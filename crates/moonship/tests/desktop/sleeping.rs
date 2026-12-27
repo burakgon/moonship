@@ -534,14 +534,9 @@ fn quiet_agents_sleep_but_the_one_in_front() {
     until(|| [&login, &guide, &works].map(|id| state(&mut app, id)) == ["quiet", "asleep", "working"] && app.row("local.Atlas").unwrap().state == "asleep");
     app.ask(QUIET);
     until(|| toasts(&mut app).iter().any(|toast| toast == "No quiet agent here can be put to sleep."));
-    // A computer's own menu has it above Disconnect, off while none is.
-    app.menu_of("computer local");
-    assert!(menu_rows(&mut app).iter().any(|row| row == "off Put Quiet Agents to Sleep"), "{:?}", menu_rows(&mut app));
-    put_away(&mut app);
     host.ok(&["focus", "1"]);
     see(&mut app, "\npane-keys 1 ");
-    app.menu_of("computer local");
-    app.choose("Put Quiet Agents to Sleep");
+    app.ask(QUIET);
     until(|| state(&mut app, &login) == "asleep");
 }
 
@@ -736,10 +731,22 @@ fn an_agent_of_another_computer_sleeps_there_and_has_no_bar_while_that_is_away()
     until(|| state(&mut app).as_deref() == Some("asleep"));
     app.menu_of(&format!("agent {name}"));
     app.choose("Wake");
-    until_offered(&mut app, "computer studio", "Put Quiet Agents to Sleep");
-    app.menu_of("computer studio");
+    until(|| state(&mut app).as_deref() == Some("quiet"));
+    // The menu of the computer has it for all of its quiet ones, above
+    // Disconnect, and off while there is none.
+    app.ask("computers");
+    see(&mut app, "\ncomputers-row studio ");
+    until_offered(&mut app, "computers-row studio", "Put Quiet Agents to Sleep");
+    app.menu_of("computers-row studio");
     app.choose("Put Quiet Agents to Sleep");
-    until(|| state(&mut app).as_deref() == Some("asleep"));
+    until(|| {
+        app.menu_of("computers-row studio");
+        let offered = menu_rows(&mut app);
+        put_away(&mut app);
+        offered.iter().any(|row| row == "off Put Quiet Agents to Sleep")
+    });
+    send_key(&mut app, ESCAPE, 0);
+    until(|| state(&mut app).as_deref() == Some("asleep") && !app.scene().contains("\ncomputers card "));
     app.click(&format!("agent {name}"));
     see(&mut app, "active-computer studio ");
     bar_says(&mut app, &login, "asleep | Asleep | Press Return to wake it");

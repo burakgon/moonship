@@ -549,7 +549,7 @@ fn notes_on_a_file_go_to_an_agent_in_its_own_program_that_tells_no_status() {
 }
 
 /// A second workspace in the project's folder, with a Codex typed in its
-/// shell, Terminal 2.
+/// shell, Terminal 2. What the person called the workspace is its name.
 fn second_look(host: &Client) {
     let list = host.ok(&["projects", "list"]);
     let orbit = list.split(r#""id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
@@ -570,8 +570,8 @@ fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_an
     app.click("explorer-file notes.txt");
     see(&mut app, "file-line 2 ");
     file_note(&mut app, 2, "Why second?");
-    assert_eq!(app.menu_from("file notesmore"), ["Codex · Typed Codex", "New Terminal with Codex", "Copy Notes as Text"]);
-    app.choose("Codex · Typed Codex");
+    assert_eq!(app.menu_from("file notesmore"), ["Codex · Second look", "New Terminal with Codex", "Copy Notes as Text"]);
+    app.choose("Codex · Second look");
     takes(&mut app, &host, "2", &["notes.txt#2", "Why second?"]);
     until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
 }
@@ -623,8 +623,8 @@ fn notes_for_an_agent_in_another_window_are_given_to_it_there() {
             app.click("explorer-file notes.txt");
             see(app, "file-line 2 ");
             file_note(app, 2, "Why second?");
-            assert_eq!(app.menu_from("file notesmore"), ["Codex · Typed Codex", "New Terminal with Codex", "Copy Notes as Text"]);
-            app.choose("Codex · Typed Codex");
+            assert_eq!(app.menu_from("file notesmore"), ["Codex · Second look", "New Terminal with Codex", "Copy Notes as Text"]);
+            app.choose("Codex · Second look");
         });
         comes_forward(&mut app, agent, "2");
         within(&mut app, agent, |app| {

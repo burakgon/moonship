@@ -459,7 +459,7 @@ fn a_page_opened_from_the_list_stays_as_what_was_started_before_it_opens() {
     app.ask("commit Another one");
     app.ask(RETURN);
     see(&mut app, "\nstarting ");
-    app.click("workspace local.Orbit");
+    app.click("project-new local.Orbit");
     until(|| page_of(&mut app).as_deref() == Some("Orbit"));
     app.ask("commit And a third");
     gate.open();
@@ -948,13 +948,13 @@ fn the_place_of_work_on_another_computer_says_where_it_happens_there() {
     assert_eq!(place(&mut app), format!("Project Folder | Works in {} itself, on studio. Without Git there are no branches.", atlas.display()));
     assert_eq!(halves(&mut app).len(), 1);
     // With it, both: the files are not the ones at hand, and it says so.
-    app.click("workspace studio.Orbit");
+    app.click("project-new studio.Orbit");
     until(|| app.scene().lines().any(|l| l.starts_with("new-lead page ") && l.ends_with(" Orbit on studio")));
     until(|| half(&mut app, "branch") == "New Branch | From main, in a folder of its own");
     assert_eq!(place(&mut app), "Project Folder | On main, in Orbit’s own files on studio");
     std::fs::write(pair.there.0.join("Orbit/one.txt"), "1\n").unwrap();
     app.ask(ESCAPE);
-    app.click("workspace studio.Orbit");
+    app.click("project-new studio.Orbit");
     until(|| place(&mut app) == "Project Folder | On main, with 1 uncommitted file on studio");
 }
 
@@ -2728,10 +2728,11 @@ fn going_to_a_tab_leaves_the_page_and_keeps_what_was_written() {
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
     app.ask("commit Half a thought");
-    // Its own name in the list is the page that is there.
-    app.click("workspace local.Orbit");
+    // The "+" beside its name in the list is the page that is there, and the
+    // name leads to its tab.
+    app.click("project-new local.Orbit");
     assert_eq!((page_of(&mut app).as_deref(), words(&mut app).as_str()), (Some("Orbit"), "Half a thought"));
-    app.back_to("local.Orbit");
+    app.click("workspace local.Orbit");
     until(|| !app.scene().contains("new-workspace page "));
     until(|| app.row("local.Orbit").is_some_and(|row| row.front));
     // Back where it was, with what was written; ⌘N puts the caret back in

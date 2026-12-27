@@ -119,23 +119,15 @@ impl Lab {
     }
 }
 
-/// The word its heading in the list has for how its link stands: none where
-/// it has no heading.
-fn heading(app: &mut App, name: &str) -> String {
-    let scene = app.scene();
-    let line = scene.lines().find(|line| line.starts_with(&format!("computer {name} ")));
-    line.and_then(|line| line.split(' ').nth(6)).unwrap_or_default().to_owned()
-}
-
 #[test]
-fn a_link_whose_process_is_killed_comes_back_by_itself_and_its_heading_never_says_offline() {
+fn a_link_whose_process_is_killed_comes_back_by_itself_and_the_list_never_says_offline() {
     let lab = Lab::connected(&["studio"]);
     let mut app = lab.window();
-    until(|| heading(&mut app, "studio") == "online");
+    until(|| app.way("studio") == "online");
     for tried in 2..4 {
         lab.kill(None);
         until(|| {
-            let says = heading(&mut app, "studio");
+            let says = app.way("studio");
             assert!(["online", "connecting", "retrying"].contains(&says.as_str()), "{says}");
             lab.online("studio") && says == "online"
         });
@@ -150,14 +142,14 @@ fn the_window_after_one_that_ended_with_all_it_began_connects_every_computer_aga
     let lab = Lab::connected(&["studio", "attic", "cellar"]);
     lab.here.ok(&["bridge", "add", "shed", "dev@shed"]);
     let mut app = lab.window();
-    until(|| heading(&mut app, "studio") == "online" && heading(&mut app, "attic") == "online");
+    until(|| app.way("studio") == "online" && app.way("attic") == "online");
     assert_eq!(lab.run(&["bridge", "disconnect", "cellar"]), Ok(()));
     drop(app);
     assert_eq!(lab.held().into_keys().collect::<Vec<_>>(), ["attic", "studio"]);
     lab.kill(None);
     let mut app = lab.window();
     until(|| lab.online("studio") && lab.online("attic"));
-    until(|| heading(&mut app, "studio") == "online" && heading(&mut app, "attic") == "online");
+    until(|| app.way("studio") == "online" && app.way("attic") == "online");
     lab.dials_no_more("cellar");
     assert_eq!(["studio", "attic", "cellar", "shed"].map(|name| lab.dialed(name)), [2, 2, 1, 0]);
     assert!(lab.state("cellar").contains("\toffline\t") && lab.state("shed").contains("\toffline\t"));
@@ -185,7 +177,7 @@ fn a_computer_that_does_not_answer_is_tried_until_it_does_and_its_row_says_why_m
         app.ask("computers");
         says(&mut app, "computers-row studio", &format!("retrying | studio | {says_why}"));
         assert!(line(&mut app, "computers-button studio").ends_with(" Try Again"), "{}", app.scene());
-        assert_eq!(heading(&mut app, "studio"), "retrying");
+        assert_eq!(app.way("studio"), "retrying");
         assert!(saved(&lab.here).contains("\tretrying\t"), "{}", saved(&lab.here));
         // By itself, without a press, and by one process.
         let tried = lab.dialed("studio");
@@ -221,7 +213,7 @@ fn try_again_tries_at_once_a_computer_that_ssh_refused() {
 fn a_computer_that_shows_another_key_waits_for_the_person_and_says_so() {
     let lab = Lab::connected(&["studio"]);
     let mut app = lab.window();
-    until(|| heading(&mut app, "studio") == "online");
+    until(|| app.way("studio") == "online");
     lab.way("studio", "changed");
     lab.kill(None);
     until(|| lab.dialed("studio") == 2);
@@ -267,7 +259,7 @@ fn the_computers_an_earlier_moonship_connected_are_wanted_and_those_disconnected
     words().iter().for_each(|word| std::fs::remove_file(folder.join(word)).unwrap());
     lab.kill(None);
     let mut app = lab.window();
-    until(|| heading(&mut app, "studio") == "online" && heading(&mut app, "attic") == "online");
+    until(|| app.way("studio") == "online" && app.way("attic") == "online");
     lab.dials_no_more("cellar");
     assert_eq!(["studio", "attic", "cellar", "shed"].map(|name| lab.dialed(name)), [2, 2, 1, 0]);
     // What it concluded is kept, as its link's own file goes with a restart.
@@ -306,11 +298,11 @@ fn removing_a_computer_that_is_away_ends_its_link_and_it_never_comes_back() {
     lab.way("studio", "refused");
     lab.kill(None);
     let mut app = lab.window();
-    until(|| heading(&mut app, "studio") == "retrying");
+    until(|| app.way("studio") == "retrying");
     assert_eq!(lab.run(&["bridge", "remove", "studio"]), Ok(()));
     assert!(lab.held().is_empty());
     lab.dials_no_more("studio");
-    until(|| !app.scene().contains("\ncomputer studio "));
+    until(|| app.way("studio").is_empty());
     assert!(std::fs::read_dir(lab.here.0.join("config/bridges")).unwrap().flatten().all(|entry| entry.file_name() != ".studio.link"));
 }
 

@@ -81,7 +81,7 @@ fn the_card_shows_every_computer_dials_none_and_a_disconnect_leaves_its_terminal
     pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2", "--port", "2222", "--identity", "/keys/build"]);
     pair.here.ok(&["open", "--", "cat"]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.scene().contains("\ncomputer studio "));
+    until(|| !app.way("studio").is_empty());
     // The computer button's menu has the card as its last row.
     app.click("button computers");
     app.choose("Computers and Phones…");
@@ -343,11 +343,9 @@ fn changing_an_address_keeps_the_name_and_removing_asks_and_leaves_its_terminals
     pair.here.ok(&["bridge", "add", "build", "b@2001:db8::2"]);
     pair.here.ok(&["open", "--", "cat"]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.scene().contains("\ncomputer build "));
-    // From a computer's heading, with its row marked.
-    app.menu_of("computer build");
-    app.choose("Computer Settings…");
-    says(&mut app, "computers-row build", " marked ");
+    until(|| !app.way("build").is_empty());
+    app.ask("computers");
+    see(&mut app, "\ncomputers-row build ");
     app.click("computers-more build");
     // Itself, how it stands, its settings, and last what takes it away: no
     // red, as nothing there is deleted.

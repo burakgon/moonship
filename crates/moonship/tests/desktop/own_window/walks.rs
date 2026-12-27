@@ -134,7 +134,7 @@ fn windows_walked_at_random_lose_nothing_and_none_waits() {
                 online = !online;
                 println!("studio is there: {online}");
                 pair.run(&["bridge", if online { "connect" } else { "disconnect" }, "studio"]);
-                until(|| !online || !say(&mut app, 1, "describe").contains("\ncomputer studio ") || app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" online")));
+                until(|| !online || ["online", ""].contains(&say(&mut app, 1, "describe").lines().find_map(|line| line.strip_prefix("computer-way studio ")).unwrap_or_default()));
                 sleep(Duration::from_secs(1));
             }
             15 if hold.exists() => goes_on(),

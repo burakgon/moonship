@@ -327,7 +327,7 @@ fn a_narrow_window_still_opens_another_tab_and_leads_to_the_list() {
     // The list comes over the work, and goes once something is chosen.
     app.click("button sidebar");
     see(&mut app, "\nworkspace local.Atlas ");
-    app.click("workspace local.Atlas");
+    app.click("project-new local.Atlas");
     until(|| page_of(&mut app).as_deref() == Some("Atlas"));
     assert!(!app.scene().contains("\nworkspace "), "{}", app.scene());
     send_key(&mut app, 0x35, 0);

@@ -696,7 +696,7 @@ fn a_link_ends_with_the_login_it_was_connected_in_and_the_next_window_connects_i
     let mut app = App::launch(&mut here(&pair, NOW, &["app", "--control"]));
     until(|| state(&pair).contains("online"));
     assert_eq!(tries(&pair).len(), tried + 1);
-    until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" online")));
+    until(|| app.way("studio") == "online");
     drop(app);
     // Another window finds it there, and one the person disconnected stays
     // so, though its login has ended since.
@@ -709,7 +709,7 @@ fn a_link_ends_with_the_login_it_was_connected_in_and_the_next_window_connects_i
     let tried = left_behind(&pair);
     pair.run(&["bridge", "disconnect", "studio"]);
     let mut app = App::launch(&mut here(&pair, NOW, &["app", "--control"]));
-    until(|| app.scene().contains("computer studio "));
+    until(|| !app.way("studio").is_empty());
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(tries(&pair).len(), tried);
     assert!(state(&pair).contains("offline"));
@@ -751,7 +751,7 @@ fn a_link_that_runs_in_another_login_is_begun_anew_in_the_windows() {
     let mut app = App::launch(&mut here(&pair, NOW, &["app", "--control"]));
     until(|| tries(&pair).len() == tried + 1 && state(&pair).contains("online"));
     until(|| !runs(first));
-    until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" online")));
+    until(|| app.way("studio") == "online");
     drop(app);
     // Connected by a command of this login too, not waited for in vain.
     pair.run(&["bridge", "disconnect", "studio"]);

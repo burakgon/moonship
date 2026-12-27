@@ -71,6 +71,8 @@ mod sleeping;
 mod sleeping_pictures;
 #[path = "list.rs"]
 mod list;
+#[path = "list_pictures.rs"]
+mod list_pictures;
 #[path = "mcp_everywhere.rs"]
 mod mcp_everywhere;
 #[path = "mcp_page.rs"]
@@ -236,8 +238,8 @@ fn page_words(app: &mut App) -> String {
     field.split_once(" text ").unwrap().1.to_owned()
 }
 
-/// Takes out the list of a narrow window: its computer's name and "+", as
-/// they are drawn then.
+/// Takes out the list of a narrow window: its Search, which is the same
+/// whatever is in front, as it is drawn then.
 #[track_caller]
 fn list_heading(host: &Client, app: &mut App) -> Vec<u8> {
     app.click("button sidebar");
@@ -248,8 +250,8 @@ fn list_heading(host: &Client, app: &mut App) -> Vec<u8> {
 #[track_caller]
 fn heading_drawn(host: &Client, app: &mut App) -> Vec<u8> {
     let frame = host.0.join("list.png");
-    see(app, "\ncomputer local ");
-    let [x, y, width, height] = rect_of(&app.scene(), "computer local ").map(|side| side as usize);
+    see(app, "\nbutton search ");
+    let [x, y, width, height] = rect_of(&app.scene(), "button search ").map(|side| side as usize);
     app.ask(&format!("frame {}", frame.display()));
     let (wide, _, rgba) = ::desktop::png::read(&frame).unwrap();
     (y..y + height).flat_map(|y| rgba[(y * wide + x) * 4..][..width * 4].to_vec()).collect()
@@ -268,6 +270,11 @@ fn terminal_in(host: &Client, folder: &str, title: &str) -> String {
 /// An agent in a tab of its folder, that says what it does and, at each line
 /// typed to it, the next: a Status, a word for it and a title.
 fn agent_in(host: &Client, folder: &str, says: &[(&str, &str, &str)]) -> String {
+    agent_after(host, folder, says, "read x")
+}
+
+/// The same, whose next comes after what this waits for.
+fn agent_after(host: &Client, folder: &str, says: &[(&str, &str, &str)], waits: &str) -> String {
     let path = host.0.join(folder);
     std::fs::create_dir_all(&path).unwrap();
     let base64 = |text: &str| {
@@ -275,7 +282,7 @@ fn agent_in(host: &Client, folder: &str, says: &[(&str, &str, &str)]) -> String 
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     };
     let lines = says.iter().map(|(state, word, title)| format!(r"printf '\033]0;{title}\007\033]7501;state={state}:app=codex:msg={}\007'", base64(word)));
-    let script = lines.collect::<Vec<_>>().join("; read x; ") + "; read x";
+    let script = lines.collect::<Vec<_>>().join(&format!("; {waits}; ")) + "; read x";
     let output = host.command(&["open", "--tab", "--", "sh", "-c", &script]).current_dir(path).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()

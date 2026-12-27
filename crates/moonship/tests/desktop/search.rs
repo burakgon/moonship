@@ -127,23 +127,23 @@ fn search_finds_who_waits_in_two_languages_and_goes_there() {
 }
 
 #[test]
-fn a_question_on_a_folded_computer_is_answered_before_a_result_on_this_one() {
+fn a_question_in_a_shut_drawer_of_another_computer_is_answered_before_a_result_on_this_one() {
     let pair = Pair::new();
     terminal_in(&pair.here, "Orbit", "Shell");
     agent(&pair.here, "Orbit", "Finished", "done");
     agent(&pair.there, "Orbit", "Asks", "blocked:kind=question");
     pair.here.ok(&["focus", "1"]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.row("studio.Orbit").is_some());
-    app.click("computer studio");
-    until(|| app.row("studio.Orbit").is_none());
+    see(&mut app, "\nagent studio.1 ");
+    app.click("fold studio.Orbit");
+    until(|| !app.scene().contains("\nagent studio.1 "));
     pair.here.ok(&["write", "2", "\r"]);
     pair.there.ok(&["write", "1", "\r"]);
     until(|| app.ask("badge").trim() == "ok 2");
     app.ask("show-waiting-agent");
     see(&mut app, "active-computer studio ");
-    // Gone to, its rows are seen again.
-    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    // Gone to, its row is seen again.
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front) && app.scene().contains("\nagent studio.1 "));
     app.ask("commit remote-answer");
     until(|| pair.there.ok(&["read", "1"]).contains("remote-answer"));
     assert!(!pair.here.ok(&["read", "2"]).contains("remote-answer"));

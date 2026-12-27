@@ -650,11 +650,11 @@ fn what_is_typed_while_a_computer_connects_reaches_neither_computer() {
     );
     std::fs::write(ssh, script).unwrap();
     let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.scene().contains("\ncomputer studio ") && app.scene().contains("\npane 1 "));
+    until(|| app.way("studio") == "offline" && app.scene().contains("\npane 1 "));
     app.ask("commit local-draft");
     until(|| pair.here.ok(&["read", &local]).contains("local-draft"));
-    // Its heading connects to it and goes there.
-    app.click("computer studio");
+    // Chosen in the menu of the computers it is connected to and gone to.
+    super::computers::choose_computer(&mut app, "studio");
     app.ask("commit DO-NOT-SEND");
     send_key(&mut app, 0x24, 0);
     std::fs::write(gate, []).unwrap();

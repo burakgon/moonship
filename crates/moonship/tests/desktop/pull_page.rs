@@ -788,10 +788,9 @@ fn a_reply_begun_on_another_computer_is_there_once_that_is_connected_again() {
     begin_a_reply(&mut app);
     let pull = front(&app.scene());
     app.back_to("local.Atlas");
-    app.menu_of("computer studio");
-    app.choose("Disconnect");
+    pair.run(&["bridge", "disconnect", "studio"]);
     until(|| super::computers::offline(&mut app));
-    app.click("computer studio");
+    super::computers::choose_computer(&mut app, "studio");
     see(&mut app, "active-computer studio ");
     app.click(&pull);
     see(&mut app, " text Half a thought\n");

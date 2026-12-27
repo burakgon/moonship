@@ -289,20 +289,21 @@ fn half_a_thought(host: &Client, folder: &std::path::Path) -> App {
 }
 
 /// What was written in a chat and not sent is in the project's drafts once
-/// its workspace is deleted, and the question says so.
+/// its workspace is deleted, and the question says so. The row goes by the
+/// name of the chat, which is the first agent there.
 #[test]
 fn what_was_written_in_a_chat_of_a_deleted_workspace_is_in_the_projects_drafts() {
     let host = Client::new();
     let folder = searched(&host);
     let mut app = half_a_thought(&host, &folder);
-    ask(&mut app, "local.Search", "Delete…");
+    ask(&mut app, "local.Fix_login", "Delete…");
     see(&mut app, "\ndelete-says Plain What you wrote in “Fix login” and did not send goes to the project’s drafts.\n");
     app.click("delete cancel");
     until(|| !app.scene().contains("\ndelete card "));
     assert!(!kept(&host, "parked").contains("half a thought"));
-    ask(&mut app, "local.Search", "Delete…");
+    ask(&mut app, "local.Fix_login", "Delete…");
     app.click("delete confirm");
-    until(|| app.row("local.Search").is_none() && !folder.exists());
+    until(|| app.row("local.Fix_login").is_none() && !folder.exists());
     until(|| !kept(&host, "drafts").contains("half a thought"));
     assert_eq!(kept(&host, "parked").matches("half a thought").count(), 1);
 }
@@ -317,7 +318,7 @@ fn what_was_written_is_in_the_drafts_also_where_the_folder_of_its_workspace_coul
     // Another Git at work there: nothing goes into the stash.
     std::fs::write(host.0.join("Orbit/.git/worktrees").join(folder.file_name().unwrap()).join("index.lock"), "").unwrap();
     let mut app = half_a_thought(&host, &folder);
-    ask(&mut app, "local.Search", "Delete…");
+    ask(&mut app, "local.Fix_login", "Delete…");
     app.click("delete confirm");
     see(&mut app, "\ndelete-says Busy Git couldn’t put the uncommitted files in its stash. Nothing was deleted. Stop what writes to this folder, then look again.\n");
     assert!(folder.join("later.txt").exists() && !lives(&host, "3"));

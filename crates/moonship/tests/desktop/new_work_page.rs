@@ -5,10 +5,13 @@
 use super::starting::{ESCAPE, RETURN, chip, git, half, half_is, halves, new_card, note_of, orbit, pick, place, words};
 use super::*;
 
-/// Opens the page of a project by a press on its row, with what it says.
+/// Opens the page of a project by the "+" beside its name, or that of a piece
+/// of work no tab of which is open by its row.
 #[track_caller]
 fn page_of_row(app: &mut App, row: &str, project: &str) {
-    app.click(&format!("workspace {row}"));
+    let plus = format!("project-new {row}");
+    let its_own = app.scene().contains(&format!("\n{plus} "));
+    app.click(&if its_own { plus } else { format!("workspace {row}") });
     until(|| page_of(app).as_deref() == Some(project));
 }
 
@@ -199,8 +202,8 @@ fn the_page_of_a_temp_project_has_its_folder_alone() {
     app.ask("command 344"); // New Temp Project
     let temp = |app: &mut App| app.scene().lines().find(|line| line.starts_with("temp local.")).map(str::to_owned);
     until(|| temp(&mut app).is_some_and(|row| row.contains(" front 2 | ")));
-    // Its name in the list opens its page, as a project's does.
-    app.click("temp local.Home");
+    // New work from there is for its folder.
+    app.ask("command 81");
     until(|| place(&mut app) == "Project Folder | Works in this temp project itself. Keep it to start branches.");
     assert_eq!(halves(&mut app).len(), 1);
     assert!(temp(&mut app).unwrap().contains(" front "), "{}", app.scene());
@@ -209,8 +212,9 @@ fn the_page_of_a_temp_project_has_its_folder_alone() {
     app.ask(RETURN);
     until(|| host.ok(&["layout"]).contains("tab 3") && page_of(&mut app).is_none());
     until(|| host.ok(&["read", "3"]).contains("told Read the docs"));
-    // No row of a project came of it: it is the temp project's.
-    until(|| temp(&mut app).is_some_and(|row| row.contains(" front 3 | ")));
+    // No row of a project came of it: it has its own where the shell had
+    // one, among all that stands without a project.
+    until(|| temp(&mut app).is_none() && super::agent_row(&mut app, "local.3").is_some_and(|row| row.contains(" front ")));
     assert_eq!(host.ok(&["projects", "list"]).matches(r#""id":"#).count(), before.matches(r#""id":"#).count());
 }
 
@@ -230,21 +234,28 @@ fn a_temp_project_inside_a_saved_one_has_a_page_of_its_own() {
     page_of_row(&mut app, "local.Orbit", "Orbit");
     app.ask("commit Fix the build");
     app.click("temp local.src");
+    until(|| page_of(&mut app).is_none() && temp(&mut app).is_some_and(|row| row.contains(" front ")));
+    app.ask("command 81");
     until(|| page_of(&mut app).as_deref() == Some("src"));
     assert_eq!((words(&mut app).as_str(), halves(&mut app).len()), ("", 1), "{}", app.scene());
     app.ask("commit Read the docs");
     app.ask(RETURN);
     until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| std::path::Path::new(told.trim()) == src.canonicalize().unwrap()));
-    until(|| page_of(&mut app).is_none() && temp(&mut app).is_some_and(|row| row.contains(" front ")));
+    // The agent has the row by now, where the shell alone had it.
+    let agent = |app: &mut App| app.scene().lines().find(|line| line.starts_with("agent local.")).map(str::to_owned);
+    until(|| page_of(&mut app).is_none() && temp(&mut app).is_none() && agent(&mut app).is_some_and(|row| row.contains(" front ")));
     // From its page the heading goes to the project it lies in, whose words
     // waited there.
-    app.click("temp local.src");
+    app.ask("command 81");
     until(|| page_of(&mut app).as_deref() == Some("src"));
     app.click("chip project");
     app.choose("Orbit");
     until(|| page_of(&mut app).as_deref() == Some("Orbit"));
     assert_eq!(words(&mut app), "Fix the build");
-    app.click("temp local.src");
+    let row = agent(&mut app).unwrap();
+    app.click(&row.split(' ').take(2).collect::<Vec<_>>().join(" "));
+    until(|| page_of(&mut app).is_none());
+    app.ask("command 81");
     until(|| page_of(&mut app).as_deref() == Some("src"));
     let list = host.ok(&["projects", "list"]);
     let id = list.split(r#""temps":["#).nth(1).and_then(|temps| temps.split(r#""id":""#).nth(1)).and_then(|id| id.split('"').next()).unwrap().to_owned();

@@ -217,7 +217,6 @@ fn pictures_of_what_puts_agents_to_sleep() {
         (format!("pane {login}"), "menu-text"),
         ("workspace local.Search".to_owned(), "menu-workspace"),
         ("workspace local.Orbit".to_owned(), "menu-project"),
-        ("computer local".to_owned(), "menu-computer"),
     ] {
         pictures.menu(&mut app, &what, name);
     }
@@ -349,9 +348,12 @@ fn pictures_of_a_sleeper_on_another_computer() {
     let named = |id: &str| format!("studio.{id}");
     until(|| agent_row(&mut app, &named(&login)).is_some_and(|row| row.starts_with("quiet ")));
     pictures.menu(&mut app, &format!("agent {}", named(&login)), "other-menu-row");
-    pictures.menu(&mut app, "computer studio", "other-menu-computer");
-    app.menu_of("computer studio");
+    app.ask("computers");
+    see(&mut app, "\ncomputers-row studio ");
+    pictures.menu(&mut app, "computers-row studio", "other-menu-computer");
+    app.menu_of("computers-row studio");
     app.choose("Put Quiet Agents to Sleep");
+    send_key(&mut app, ESCAPE, 0);
     until(|| [&login, &long].iter().all(|id| agent_row(&mut app, &named(id)).is_some_and(|row| row.starts_with("asleep "))));
     pictures.take(&mut app, "other-list");
     app.click(&format!("agent {}", named(&login)));

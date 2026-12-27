@@ -250,6 +250,11 @@ fn a_temp_project_comes_back_with_its_last_tab() {
     let mut app = window(&host);
     let saved = host.ok(&["projects", "list"]);
     let temp = |app: &mut App| app.scene().lines().any(|line| line.starts_with("temp local."));
+    let close = |app: &mut App| {
+        let row = app.scene().lines().find(|line| line.starts_with("temp local.")).map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap();
+        app.menu_of(&row);
+        app.choose("Close Temp Project");
+    };
     app.ask("command 344");
     until(|| temp(&mut app) && app.scene().contains("\npane 3 "));
     let listed = host.ok(&["projects", "list"]);
@@ -259,16 +264,16 @@ fn a_temp_project_comes_back_with_its_last_tab() {
     app.ask("command 60");
     until(|| temp(&mut app) && app.scene().contains("\npane 3 "));
     assert_eq!(host.ok(&["projects", "list"]), listed);
-    // Two tabs of it, by the cross of its row: named as the row is.
+    // Two tabs of it, by the menu of its row: named as the row is.
     app.add_tab("Terminal");
     until(|| tabs(&mut app).0 == ["3", "4"]);
-    app.click("temp-close");
+    close(&mut app);
     until(|| !temp(&mut app));
     let said = toasts(&mut app);
     assert!(said.len() == 1 && said[0].starts_with("Closed “Home") && said[0].ends_with(" | Undo"), "{said:?}");
     app.ask("command 60");
     until(|| temp(&mut app) && tabs(&mut app).0 == ["3", "4"]);
-    app.click("temp-close");
+    close(&mut app);
     until(|| !temp(&mut app));
     until(|| host.ok(&["projects", "list"]) == saved);
     assert!(!lives(&host, "3") && !lives(&host, "4"));

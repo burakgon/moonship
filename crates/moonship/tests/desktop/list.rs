@@ -1,4 +1,4 @@
-//! The list of workspaces on one computer, and the room it and the panel
+//! The list of the projects on one computer, and the room it and the panel
 //! leave for the work between them.
 use super::closing::{press_offer, toasts};
 use super::*;
@@ -7,6 +7,12 @@ use super::*;
 fn rows(app: &mut App) -> Vec<String> {
     let scene = app.scene();
     scene.lines().filter_map(|line| line.strip_prefix("workspace local.")).map(|line| line.split(' ').next().unwrap().to_owned()).collect()
+}
+
+/// What is opened after this was opened later, also by the whole seconds the
+/// list stands by.
+pub(super) fn a_second_later() {
+    std::thread::sleep(std::time::Duration::from_millis(1010));
 }
 
 fn window(host: &Client, size: &str) -> App {
@@ -24,7 +30,7 @@ pub(super) fn git(host: &Client, folder: &str, args: &[&str]) {
 
 /// One of every kind of row, and the agent that asks: a project with a
 /// shell, one with an agent and a branch of it that has no tab, one with no
-/// tab, one that has only a branch in the list, and a temp project.
+/// tab, one that has only a branch in the list, and a shell in no project.
 fn every_row(host: &Client) -> String {
     terminal_in(host, "Atlas", "Notes");
     github_fixture(host);
@@ -45,10 +51,12 @@ fn every_row(host: &Client) -> String {
     asks
 }
 
-/// What starts a Terminal is asked for by its name: no press in the list
-/// does it by itself, whatever is under a project.
+/// A project's name leads to the conversation there that was last written in,
+/// or to the tab that was last looked at; to its page where nothing is open,
+/// as its "+" does. And no press in the list starts a Terminal by itself,
+/// whatever is under a project.
 #[test]
-fn no_press_in_the_list_starts_a_terminal_by_itself() {
+fn a_projects_name_leads_to_its_work_and_no_press_in_the_list_starts_a_terminal() {
     let host = Client::new();
     let asks = every_row(&host);
     let mut app = window(&host, "1280 900");
@@ -56,17 +64,32 @@ fn no_press_in_the_list_starts_a_terminal_by_itself() {
     let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).map(str::to_owned).collect::<Vec<_>>();
     let before = tabs(&host);
     assert_eq!(before.len(), 4, "{before:?}");
+    let leads = [
+        // In front already: nothing happens.
+        ("workspace local.Atlas", "1"),
+        // The agent that is there, and not the shell beside it.
+        ("workspace local.Orbit", asks.as_str()),
+        ("project local.No_Project", "4"),
+        ("temp local.Loose", "4"),
+    ];
+    for (row, id) in leads {
+        app.click(row);
+        until(|| app.scene().contains(&format!("\npane {id} ")) || page_of(&mut app).is_some() || tabs(&host) != before);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!((page_of(&mut app), tabs(&host)), (None, before.clone()), "{row}: {}", app.scene());
+        assert!(app.scene().contains(&format!("\npane {id} ")), "{row}: {}", app.scene());
+        host.ok(&["focus", "1"]);
+        see(&mut app, "\npane 1 ");
+    }
     let pages = [
-        ("workspace local.Atlas", "Atlas"),
-        ("workspace local.Orbit", "Orbit"),
         // A branch of it without a tab.
         ("workspace local.Flaky", "Orbit"),
         ("workspace local.Comet", "Comet"),
         // Only a branch of it is in the list, and that has no tab either.
         ("project local.Kite", "Kite"),
         ("workspace local.Kite-fix", "Kite"),
-        ("temp local.Loose", "Loose"),
         ("project-new local.Atlas", "Atlas"),
+        ("project-new local.Orbit", "Orbit"),
     ];
     for (row, project) in pages {
         app.click(row);
@@ -77,16 +100,19 @@ fn no_press_in_the_list_starts_a_terminal_by_itself() {
         until(|| page_of(&mut app).is_none());
         assert!(app.scene().contains("\npane 1 "), "{row}: {}", app.scene());
     }
-    // Folded, its name opens the page all the same, and the sign at its end
-    // leads to the agent that asks.
-    app.click("fold local.Orbit");
-    until(|| fold(&mut app, "local.Orbit") == "folded 1 waiting");
-    app.click("workspace local.Orbit");
-    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
-    app.click("project-sign local.Orbit");
-    see(&mut app, &format!("\npane {asks} "));
-    assert_eq!(page_of(&mut app), None);
-    assert_eq!(fold(&mut app, "local.Orbit"), "folded 1 waiting");
+    // Its arrow shuts it and leads nowhere. Then the sign at its end leads to
+    // the agent that asks, and so does its name; either opens it where it is.
+    for way in ["project-sign local.Orbit", "workspace local.Orbit"] {
+        app.click("fold local.Orbit");
+        until(|| fold(&mut app, "local.Orbit") == "folded 2 waiting");
+        assert!(app.scene().contains("\npane 1 ") && app.row("local.Flaky").is_none(), "{}", app.scene());
+        app.click(way);
+        see(&mut app, &format!("\npane {asks} "));
+        until(|| fold(&mut app, "local.Orbit") == "open 2 waiting");
+        assert_eq!(page_of(&mut app), None);
+        host.ok(&["focus", "1"]);
+        see(&mut app, "\npane 1 ");
+    }
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(tabs(&host), before);
 }
@@ -145,7 +171,11 @@ fn projects_of_one_name_show_only_the_parents_that_tell_them_apart() {
         terminal_in(&host, folder, title);
     }
     let mut app = window(&host, "1280 800");
-    until(|| rows(&mut app) == ["Client/src/api", "Server/src/api", "Tools/api", "Notes"]);
+    until(|| {
+        let mut rows = rows(&mut app);
+        rows.sort();
+        rows == ["Client/src/api", "Notes", "Server/src/api", "Tools/api"]
+    });
     app.back_to("local.Client/src/api");
     see(&mut app, "\npane 1 ");
 }
@@ -156,6 +186,7 @@ fn the_menu_of_a_row_opens_a_tab_there_pins_it_and_shows_its_folder() {
     terminal_in(&host, "Atlas", "Notes");
     github_fixture(&host);
     let other = terminal_in(&host, "Orbit", "Server");
+    a_second_later();
     host.ok(&["focus", "1"]);
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app) == ["Atlas", "Orbit"] && app.row("local.Orbit").is_some_and(|row| row.aside == "main"));
@@ -179,22 +210,32 @@ fn the_menu_of_a_row_opens_a_tab_there_pins_it_and_shows_its_folder() {
     until(|| rows(&mut app) == ["Atlas", "Orbit"]);
 }
 
+/// A Terminal that is pinned lifts its row over the others of its project,
+/// also while the list holds still, and stays behind the tab used last.
 #[test]
-fn a_terminal_pinned_elsewhere_lifts_its_workspace_and_leaves_the_last_tab_in_front() {
+fn a_terminal_pinned_elsewhere_lifts_its_row_and_leaves_the_last_tab_in_front() {
     let host = Client::new();
-    terminal_in(&host, "Atlas", "Other");
-    let runner = terminal_in(&host, "Orbit", "Build");
-    let editor = terminal_in(&host, "Orbit", "Editor");
-    host.ok(&["pin", &runner]);
-    host.ok(&["focus", &editor]);
+    two_workspaces(&host);
     let mut app = window(&host, "1280 800");
-    until(|| rows(&mut app) == ["Orbit", "Atlas"]);
-    app.back_to("local.Atlas");
-    see(&mut app, "\npane 1 ");
-    app.back_to("local.Orbit");
+    let works = |app: &mut App| rows(app).into_iter().filter(|name| name != "Orbit").collect::<Vec<_>>();
+    see(&mut app, "\nprojects-ready");
+    until(|| works(&mut app).len() == 2);
+    let (above, below) = (works(&mut app)[0].clone(), works(&mut app)[1].clone());
+    app.back_to(&format!("local.{below}"));
+    until(|| app.row(&format!("local.{below}")).is_some_and(|row| row.front));
+    let runner = app.row(&format!("local.{below}")).unwrap().terminal;
+    app.menu_of(&format!("workspace local.{below}"));
+    app.choose("New Tab");
+    until(|| app.row(&format!("local.{below}")).is_some_and(|row| row.terminal != runner && row.terminal != "0"));
+    let editor = app.row(&format!("local.{below}")).unwrap().terminal;
+    host.ok(&["pin", &runner]);
+    until(|| works(&mut app) == [below.clone(), above.clone()]);
+    app.back_to(&format!("local.{above}"));
+    until(|| app.row(&format!("local.{above}")).is_some_and(|row| row.front));
+    app.back_to(&format!("local.{below}"));
     see(&mut app, &format!("\npane {editor} "));
     host.ok(&["unpin", &runner]);
-    until(|| rows(&mut app) == ["Atlas", "Orbit"]);
+    until(|| app.menu_of(&format!("workspace local.{below}")).contains(&"Pin to Top".to_owned()));
 }
 
 #[test]
@@ -236,18 +277,22 @@ fn two_agents_in_tabs_of_one_folder_each_have_a_row_that_tells_what_they_do() {
     let host = Client::new();
     let shell = terminal_in(&host, "Orbit", "Server");
     let first = agent_in(&host, "Orbit", &[("working", "Reading list.rs", "Fix the list"), ("blocked:kind=permission", "allow edit to list.rs?", "Fix the list"), ("idle", "All done", "Fix the list")]);
+    a_second_later();
     let second = agent_in(&host, "Orbit", &[("idle", "Ready", "Second look")]);
     host.ok(&["focus", &shell]);
     let mut app = window(&host, "1280 800");
     let (one, two) = (format!("local.{first}"), format!("local.{second}"));
     agent_reads(&mut app, &one, "working back now Fix the list | Reading list.rs");
     agent_reads(&mut app, &two, "quiet back now Second look | Ready");
-    // In the order of the tabs, and the shell is not among them.
-    let scene = app.scene();
-    let agents: Vec<_> = scene.lines().filter_map(|line| line.strip_prefix("agent ")?.split(' ').next()).collect();
-    assert_eq!(agents, [&one, &two], "{scene}");
+    // The one begun last on top, and the shell is not among them. While
+    // somebody is at the window nothing moves, whatever is said to one of
+    // them and whatever it asks.
+    let agents = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("agent ")?.split(' ').next()).map(str::to_owned).collect::<Vec<_>>();
+    app.hold_list();
+    assert_eq!(agents(&mut app), [&two[..], &one], "{}", app.scene());
     host.ok(&["write", &first, "\r"]);
     agent_reads(&mut app, &one, "waiting back now Fix the list | Allow edit to list.rs?");
+    assert_eq!(agents(&mut app), [&two[..], &one], "{}", app.scene());
     app.click(&format!("agent {one}"));
     see(&mut app, &format!("\npane {first} "));
     agent_reads(&mut app, &one, "waiting front now Fix the list | Allow edit to list.rs?");
@@ -370,42 +415,50 @@ fn an_agent_typed_to_a_shell_keeps_its_row_while_ctrl_z_stops_it_and_rings_nothi
     until(|| app.ask("alerts").starts_with(&format!("ok done {id} ")));
 }
 
-/// What a project's line says of it: whether it is folded, how many agents
-/// are there and the state that asks most.
+/// What a project's line says of its drawer: whether it is open, how many
+/// rows are in it and the state that asks most.
 fn fold(app: &mut App, name: &str) -> String {
     let scene = app.scene();
     let line = scene.lines().find_map(|line| line.strip_prefix("fold ")?.strip_prefix(name)?.strip_prefix(' '));
     line.unwrap_or_else(|| panic!("no {name}: {scene}")).splitn(5, ' ').nth(4).unwrap().to_owned()
 }
 
+/// A drawer that a hand shut stays shut, in the next window too, whatever an
+/// agent in it does. It tells of a question and leads there, by which it
+/// opens where it stands.
 #[test]
-fn a_folded_project_keeps_one_line_that_tells_and_leads_and_the_next_window_folds_it_too() {
+fn a_drawer_shut_by_hand_tells_of_a_question_and_is_shut_in_the_next_window_too() {
     let host = Client::new();
     terminal_in(&host, "Atlas", "Notes");
     let busy = agent_in(&host, "Orbit", &[("working", "Reading", "Fix the list")]);
-    let asks = agent_in(&host, "Orbit", &[("working", "Reading", "Second look"), ("blocked:kind=question", "Which port?", "Second look")]);
+    // It asks by itself, and nobody wrote to it: that opens a drawer.
+    let asks = agent_after(&host, "Orbit", &[("working", "Reading", "Second look"), ("blocked:kind=question", "Which port?", "Second look")], r#"until [ -e "$HOME/asks" ]; do sleep .1; done"#);
+    a_second_later();
     host.ok(&["focus", "1"]);
     let mut app = window(&host, "1280 800");
     until(|| agent_row(&mut app, &format!("local.{asks}")).is_some() && fold(&mut app, "local.Orbit") == "open 2 working");
+    assert_eq!(rows(&mut app), ["Atlas", "Orbit"]);
     app.click("fold local.Orbit");
     until(|| fold(&mut app, "local.Orbit") == "folded 2 working");
     assert!(agent_row(&mut app, &format!("local.{busy}")).is_none() && app.row("local.Orbit").is_some(), "{}", app.scene());
-    host.ok(&["write", &asks, "\r"]);
+    std::fs::write(host.0.join("asks"), "").unwrap();
     until(|| fold(&mut app, "local.Orbit") == "folded 2 waiting");
     drop(app);
     let mut app = window(&host, "1280 800");
     until(|| app.row("local.Orbit").is_some() && fold(&mut app, "local.Orbit") == "folded 2 waiting");
-    // Its sign leads to the one that wants the user, and it stays folded.
+    assert_eq!(rows(&mut app), ["Atlas", "Orbit"]);
+    // Its sign leads to the one that wants the user, and it opens there.
     app.click("project-sign local.Orbit");
     see(&mut app, &format!("\npane {asks} "));
-    assert_eq!(fold(&mut app, "local.Orbit"), "folded 2 waiting");
-    assert!(!app.menu_of("workspace local.Orbit").contains(&"Fold Project".to_owned()));
-    app.choose("Show Project");
+    until(|| fold(&mut app, "local.Orbit") == "open 2 waiting");
     agent_reads(&mut app, &format!("local.{asks}"), "waiting front now Second look | Which port?");
-    app.menu_of("workspace local.Orbit");
+    assert_eq!(rows(&mut app), ["Atlas", "Orbit"]);
+    // Its menu says what a press on the arrow does now.
+    assert!(!app.menu_of("workspace local.Orbit").contains(&"Show Project".to_owned()));
     app.choose("Fold Project");
     until(|| fold(&mut app, "local.Orbit") == "folded 2 waiting");
-    app.click("fold local.Orbit");
+    assert!(!app.menu_of("workspace local.Orbit").contains(&"Fold Project".to_owned()));
+    app.choose("Show Project");
     until(|| agent_row(&mut app, &format!("local.{busy}")).is_some());
 }
 
@@ -476,7 +529,7 @@ fn in_a_narrow_window_the_list_lies_over_a_projects_page_too() {
     see(&mut app, "\npane 1 ");
     let over_the_terminal = list_heading(&host, &mut app);
     for project in ["Orbit", "Atlas"] {
-        app.click(&format!("workspace local.{project}"));
+        app.click(&format!("project-new local.{project}"));
         until(|| page_of(&mut app).as_deref() == Some(project));
         assert!(!app.scene().contains("\nworkspace "), "{}", app.scene());
         assert!(list_heading(&host, &mut app) == over_the_terminal, "the page of {project} lies over the list");
@@ -533,30 +586,37 @@ fn a_long_list_shows_the_row_gone_to_and_turns_with_the_wheel() {
         terminal_in(&host, &format!("Project-{n:02}"), "Shell");
     }
     host.ok(&["focus", "1"]);
-    let mut app = window(&host, "1280 480");
+    let mut app = window(&host, "1280 440");
     until(|| rows(&mut app).len() == 12 && app.scene().contains("\npane 1 "));
     // Where rows can be seen: under what stays above them, and above the foot.
     let seen = |app: &mut App, name: &str| {
         let scene = app.scene();
-        let [_, y, _, h] = rect_of(&scene, &format!("workspace local.{name} "));
+        let [_, y, _, h] = rect_of(&scene, &format!("workspace {name} "));
         let above = ["button search ", "button sidebar "].into_iter().find(|button| scene.contains(&format!("\n{button}"))).unwrap();
         let below = ["button notice ", "button pull-requests ", "button computers "].into_iter().find(|button| scene.contains(&format!("\n{button}"))).unwrap();
         let [_, top, _, over] = rect_of(&scene, above);
         y >= top + over && y + h <= rect_of(&scene, below)[1]
     };
-    assert!(seen(&mut app, "Project-01") && !seen(&mut app, "Project-09"));
+    // The first and the ninth in the order that stands from now on.
+    app.ask("mouse move 0 2000 700");
+    let scene = app.scene();
+    let numbered: Vec<&str> = scene.lines().find_map(|line| line.strip_prefix("numbered ")).unwrap().split(' ').collect();
+    let (first, ninth) = (numbered[0], numbered[8]);
+    assert!(seen(&mut app, first) && !seen(&mut app, ninth), "{scene}");
     app.ask("command 35"); // ⌘9
-    see(&mut app, "\npane 9 ");
-    assert!(seen(&mut app, "Project-09"), "{}", app.scene());
+    let terminal = app.row(ninth).unwrap().terminal;
+    see(&mut app, &format!("\npane {terminal} "));
+    assert!(seen(&mut app, ninth), "{}", app.scene());
     // A window made lower keeps it in sight.
     app.ask("resize 1280 300");
-    assert!(seen(&mut app, "Project-09"), "{}", app.scene());
-    app.ask("resize 1280 480");
+    assert!(seen(&mut app, ninth), "{}", app.scene());
+    app.ask("resize 1280 440");
     let [x, y, w, h] = rect_of(&app.scene(), "button search ");
     app.ask(&format!("wheel {} {} 40", x + w / 2, y + h + 40));
-    until(|| seen(&mut app, "Project-01"));
-    app.back_to("local.Project-01");
-    see(&mut app, "\npane 1 ");
+    until(|| seen(&mut app, first));
+    app.back_to(first);
+    let terminal = app.row(first).unwrap().terminal;
+    see(&mut app, &format!("\npane {terminal} "));
 }
 
 /// Pictures of a list longer than its window, at its top, on the way and at
@@ -643,6 +703,7 @@ fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
     let host = Client::new();
     terminal_in(&host, "Atlas", "Notes");
     github_fixture(&host);
+    a_second_later();
     host.ok(&["focus", "1"]);
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app) == ["Atlas", "Orbit"] && app.scene().lines().any(|line| line == "projects-ready"));
@@ -1003,20 +1064,20 @@ fn an_archived_workspace_comes_back_by_its_button_or_its_menu_and_by_no_other_pr
 }
 
 #[test]
-fn a_filter_that_leaves_out_every_project_says_so_under_the_computer_and_show_all_brings_them_back() {
+fn a_filter_that_leaves_out_every_project_says_so_in_their_place_and_show_all_brings_them_back() {
     let host = Client::new();
     terminal_in(&host, "Orbit", "Editor");
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app).contains(&"Orbit".to_owned()));
     assert!(app.menu_from("button list-filter").contains(&"Needs You".to_owned()));
     app.choose("Needs You");
-    // None of its projects needs you: under its heading it says so, with
-    // the way back to all of them right under the words.
+    // None of the projects needs you: where they were it says so, with the way
+    // back to all of them right under the words.
     until(|| app.scene().lines().any(|line| line.starts_with("list-nothing local ") && line.ends_with(" Nothing matches Needs You.")));
     assert!(rows(&mut app).is_empty(), "{}", app.scene());
     let scene = app.scene();
-    let (computer, nothing, all) = (rect_of(&scene, "computer local "), rect_of(&scene, "list-nothing local "), rect_of(&scene, "button list-show-all "));
-    assert!(computer[1] + computer[3] <= nothing[1] && nothing[1] + nothing[3] <= all[1], "{}", app.scene());
+    let (search, nothing, all) = (rect_of(&scene, "button search "), rect_of(&scene, "list-nothing local "), rect_of(&scene, "button list-show-all "));
+    assert!(search[1] + search[3] <= nothing[1] && nothing[1] + nothing[3] <= all[1], "{}", app.scene());
     app.click("button list-show-all");
     until(|| rows(&mut app).contains(&"Orbit".to_owned()) && !app.scene().contains("\nlist-nothing "));
     assert!(app.scene().lines().any(|line| line.starts_with("button list-filter ") && line.contains(" all ")), "{}", app.scene());

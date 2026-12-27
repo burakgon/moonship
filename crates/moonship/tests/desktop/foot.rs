@@ -597,7 +597,7 @@ fn the_computer_button_opens_a_menu_of_the_computers_and_goes_to_the_one_chosen(
     let pair = Pair::new();
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.scene().contains("\ncomputer studio "));
+    until(|| !app.way("studio").is_empty());
     let this = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
     assert_eq!(app.menu_from("button computers"), [this, "studio", "Add a Computer…", "Connect a Phone…", "Computers and Phones…"]);
     let scene = app.scene();

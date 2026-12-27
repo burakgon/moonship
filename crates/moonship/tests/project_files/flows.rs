@@ -822,7 +822,7 @@ fn files_and_workspaces_in_sight_take_one_click_from_the_editor_or_a_review() {
     app.back_to("local.Orbit");
     ready(&mut app, "files-lines 1 1 1 false");
     // The page of a project comes over it, and Escape leads back.
-    app.click("workspace local.Atlas");
+    app.click("project-new local.Atlas");
     ready(&mut app, "\nnew-workspace page ");
     assert!(!app.scene().contains("files-lines "));
     send_key(&mut app, 0x35, 0);

@@ -127,7 +127,7 @@ fn a_window_of_its_own_comes_forward_with_what_was_in_front_and_any_window_opens
     let (mut app, asks) = orbit_and_atlas(&host);
     let beside = app.row("local.Atlas").unwrap().terminal;
     keys_to(&mut app, Some(1));
-    app.click("workspace local.Orbit");
+    app.click("project-new local.Orbit");
     until(|| app.scene().contains("\nnew-lead page "));
     app.ask(OPEN);
     until(|| in_front(&mut app) == Some(2));
@@ -895,7 +895,7 @@ fn a_window_of_another_computer_comes_back_once_that_answers() {
     pair.run(&["bridge", "disconnect", "studio"]);
     for _ in 0..2 {
         let mut app = starts(host);
-        until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" offline ")));
+        until(|| app.way("studio") == "offline");
         std::thread::sleep(std::time::Duration::from_millis(1500));
         assert_eq!(numbers(&mut app), [1]);
         assert!(toasts(&mut app).is_empty(), "{:?}", toasts(&mut app));

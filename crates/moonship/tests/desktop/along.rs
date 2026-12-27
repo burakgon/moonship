@@ -667,7 +667,7 @@ fn new_work_written_for_a_project_is_in_the_window_that_has_it() {
     within(&mut app, own, |app| app.ask("quit"));
     until(|| numbers(&mut app) == [1]);
     assert!(!app.scene().contains("new-workspace page "));
-    app.click("workspace local.Orbit");
+    app.click("project-new local.Orbit");
     until(|| page_of(&mut app).as_deref() == Some("Orbit"));
     assert_eq!(words(&mut app), "Fix the build");
 
