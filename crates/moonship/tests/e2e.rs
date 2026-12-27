@@ -461,8 +461,9 @@ impl AppWindow {
         let text = reply.strip_prefix("ok").unwrap_or_else(|| panic!("describe: {reply}")).trim_start().replace("\\n", "\n");
         Described(
             text.lines()
-                // What a question says has no place of its own.
-                .filter(|line| !line.is_empty() && !line.split(' ').next().unwrap().ends_with("-says"))
+                // What a question says has no place of its own, nor have the
+                // rows of the list in the order of their numbers.
+                .filter(|line| !line.is_empty() && !line.starts_with("numbered ") && !line.split(' ').next().unwrap().ends_with("-says"))
                 .filter_map(|line| {
                     let words: Vec<&str> = line.split(' ').collect();
                     // A line with no rectangle, such as `files tree-hidden`,
@@ -491,6 +492,14 @@ impl AppWindow {
             assert!(Instant::now() < deadline, "the App never described it: {:?}", described.0);
             rest(began);
         }
+    }
+
+    /// The rows that ⌘1 to ⌘9 go to, in their order. The pointer moves
+    /// first: from then on each keeps its place in the list.
+    fn numbered(&mut self) -> Vec<String> {
+        assert_eq!(self.ask("mouse move 0 1600 900"), "ok");
+        let text = described_text(self);
+        text.lines().find_map(|line| line.strip_prefix("numbered ")).unwrap_or_else(|| panic!("no row has a number: {text}")).split(' ').map(str::to_owned).collect()
     }
 
     /// Waits until the App has heard of what runs in each Terminal, which
@@ -6974,8 +6983,9 @@ fn the_pointer_shows_what_it_is_over() {
 #[test]
 fn a_new_label_sends_the_gpu_only_the_rows_it_is_drawn_in() {
     let ms = Moonship::new();
+    // What its conversation is called stands in its row and on its tab.
     let script = r"printf '\033]7501;state=working:app=test-agent:msg=UmVhZGluZyBmaWxlcw\033\\'; read x;
-        printf '\033]7501;state=working:msg=V3JpdGluZyB0ZXN0cw\033\\'; read x";
+        printf '\033]0;Writing tests\007'; read x";
     let agent = ms.open(&["sh", "-c", script]);
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("tab", &agent).is_some());
@@ -6988,7 +6998,7 @@ fn a_new_label_sends_the_gpu_only_the_rows_it_is_drawn_in() {
     ms.ok(&["write", &agent, "\r"]);
     let deadline = patience();
     while app.frames() == frames {
-        assert!(Instant::now() < deadline, "the new message is never drawn");
+        assert!(Instant::now() < deadline, "the new name is never drawn");
         std::thread::sleep(Duration::from_millis(10));
     }
     app.settles();
@@ -9915,13 +9925,17 @@ fn the_sidebar_hears_what_a_program_in_front_of_a_shell_asks_and_that_it_left() 
 #[test]
 fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_that_is_not() {
     let ms = Moonship::new();
-    let shells: Vec<String> = (1..=6).map(|n| open_in(&ms, &format!("work-{n}"), &["sh", "-c", "exec cat"])).collect();
     let agent = open_in(&ms, "agent", &["sh", "-c", DONES]);
     wait_for_status(&ms, &agent, "working");
+    // What is opened a second later stands over it in the list.
+    std::thread::sleep(Duration::from_millis(1100));
+    let shells: Vec<String> = (1..=9).map(|n| open_in(&ms, &format!("work-{n}"), &["sh", "-c", "exec cat"])).collect();
     ms.ok(&["focus", &shells[0]]);
     let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("resize 900 700"), "ok");
     app.describe_until(|d| d.find("pane", &shells[0]).is_some() && d.find("workspace", "local.agent").is_some());
+    // The pointer moves: what is written to the agent does not lift it.
+    assert_eq!(app.ask("mouse move 0 1200 900"), "ok");
     // Not asked to turn in a test, it draws nothing of itself.
     app.settles();
     assert_eq!(app.ask("animate on"), "ok");
@@ -9946,15 +9960,23 @@ fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_
     ms.ok(&["write", &agent, "\r"]);
     wait_for_status(&ms, &agent, "working");
     turns(&mut app);
-    // Its computer folded, or its row below the window's bottom, nobody
-    // sees it turn.
-    let heading = app.describe().center("computer", "local");
-    app.click_at(heading);
-    app.describe_until(|d| d.find("workspace", "local.agent").is_none());
-    app.settles();
-    app.click_at(heading);
-    app.describe_until(|d| d.find("workspace", "local.agent").is_some());
+    // In a project that is shut the line of that turns for it.
+    let row = format!("local.{agent}");
+    let arrow = app.describe().center("fold", "local.agent");
+    app.click_at(arrow);
+    app.describe_until(|d| d.find("agent", &row).is_none());
     turns(&mut app);
+    app.click_at(arrow);
+    app.describe_until(|d| d.find("agent", &row).is_some());
+    turns(&mut app);
+    // The list put away, or its row below the window's bottom, nobody sees it
+    // turn.
+    for shown in [false, true] {
+        let away = app.describe().center("button", "sidebar");
+        app.click_at(away);
+        app.describe_until(|d| d.find("edge", "sidebar").is_some() == shown);
+        if shown { turns(&mut app) } else { app.settles() }
+    }
     assert_eq!(app.ask("resize 900 360"), "ok");
     app.describe_until(|d| d.find("workspace", "local.agent").is_some_and(|row| row[1] >= 720));
     app.settles();
@@ -16182,16 +16204,20 @@ fn command_digits_jump_to_the_rows_of_the_list_pinned_first() {
         app.ask(&format!("key-equivalent {code:x} {flags:x} {} {} {}", hex(characters), hex(base), hex(shifted)))
     };
 
-    // Ten workspaces, each with a Terminal under the kitty keyboard
-    // protocol: the tenth is pinned, so that it comes first.
+    // Ten projects, each with a Terminal under the kitty keyboard protocol:
+    // one in the middle is pinned, so that it comes first.
     let program = ["sh", "-c", "printf '\\033[>1u'; stty raw -echo; exec cat -v"];
     let ids: Vec<String> = (0..10).map(|n| open_in(&ms, &format!("work-{n}"), &program)).collect();
-    ms.ok(&["pin", &ids[9]]);
+    let listed = ms.ok(&["projects", "list"]);
+    let pinned = listed.split(r#""root":""#).skip(1).map(|row| row.split('"').next().unwrap()).find(|root| root.ends_with("/work-4")).unwrap();
+    ms.ok(&["projects", "settings", pinned, "pinned", "on"]);
     ms.ok(&["focus", &ids[0]]);
-    let order = [&ids[9], &ids[0], &ids[1], &ids[2], &ids[3], &ids[4], &ids[5], &ids[6], &ids[7], &ids[8]];
     let mut app = AppWindow::open_app(&ms);
     focused(&ms, &mut app, &ids[0]);
     app.describe_until(|d| d.0.iter().filter(|(kind, ..)| kind == "workspace").count() == 10);
+    let terminal = |row: &String| ids[row.strip_prefix("local.work-").unwrap().parse::<usize>().unwrap()].clone();
+    let order: Vec<String> = app.numbered().iter().map(terminal).collect();
+    assert_eq!((order.len(), &order[0]), (9, &ids[4]), "{}", described_text(&mut app));
 
     // The Go menu has hidden items for ⌘1..⌘9 with tags 27..=35.
     let menus = app.ask("menus");
@@ -16219,7 +16245,7 @@ fn command_digits_jump_to_the_rows_of_the_list_pinned_first() {
         for (i, &(code, d, us_shift, tr_shift)) in digits.iter().enumerate() {
             let shifted = if turkish { tr_shift } else { us_shift };
             key(&mut app, "down", code, COMMAND, [d, d, shifted]);
-            focused(&ms, &mut app, order[i]);
+            focused(&ms, &mut app, &order[i]);
         }
     }
 
@@ -16229,18 +16255,18 @@ fn command_digits_jump_to_the_rows_of_the_list_pinned_first() {
     app.describe_until(|d| d.find("setting", "card").is_some());
     key(&mut app, "down", 0x12, COMMAND, ["1", "1", "!"]);
     app.describe_until(|d| d.find("setting", "card").is_none());
-    focused(&ms, &mut app, order[0]);
+    focused(&ms, &mut app, &order[0]);
     assert_eq!(app.ask("settings"), "ok");
     app.describe_until(|d| d.find("setting", "card").is_some());
     key(&mut app, "down", 0x19, COMMAND, ["9", "9", ")"]);
     app.describe_until(|d| d.find("setting", "card").is_none());
-    focused(&ms, &mut app, order[8]);
+    focused(&ms, &mut app, &order[8]);
 
     // Physical-key fallback when a layout does not type digits unshifted (e.g. AZERTY).
     key(&mut app, "down", 0x12, COMMAND, ["&", "&", "1"]);
-    focused(&ms, &mut app, order[0]);
+    focused(&ms, &mut app, &order[0]);
     key(&mut app, "down", 0x19, COMMAND, ["ç", "ç", "9"]);
-    focused(&ms, &mut app, order[8]);
+    focused(&ms, &mut app, &order[8]);
 
     for id in &ids {
         assert_eq!(ms.ok(&["read", id]).trim(), "", "{id} heard a key");
@@ -16254,13 +16280,16 @@ fn command_digits_jump_to_the_rows_of_the_list_pinned_first() {
     let mut app = AppWindow::open_app(&ms);
     focused(&ms, &mut app, &ids[1]);
     app.describe_until(|d| d.0.iter().filter(|(kind, ..)| kind == "workspace").count() == 3);
+    let rows = app.numbered();
+    let last = &ids[rows[2].strip_prefix("local.work-").unwrap().parse::<usize>().unwrap()];
+    assert_ne!(last, &ids[1], "the one in front was looked at last");
     for &(code, d, _, shifted) in &digits[3..] {
         key(&mut app, "down", code, COMMAND, [d, d, shifted]);
         app.describe();
         assert!(ms.ok(&["layout"]).contains(&format!("focus {}", ids[1])), "⌘{d} led away");
     }
     key(&mut app, "down", 0x14, COMMAND, ["3", "3", "^"]);
-    focused(&ms, &mut app, &ids[2]);
+    focused(&ms, &mut app, last);
     assert!(ids.iter().all(|id| ms.ok(&["read", id]).trim().is_empty()));
 }
 
