@@ -400,7 +400,8 @@ impl Bar {
         }
         if let Some(why) = self.list.second(place.kind) {
             let x = r.x + p.px(WORDS);
-            p.text(Rect { x, y: r.y + p.px(25.), width: right - x, height: p.px(15.) }, why, Style::Note, Align::Start, theme.status_label("error"));
+            let ink = if entry.state == State::Failed { theme.status_label("error") } else { c.secondary };
+            p.text(Rect { x, y: r.y + p.px(25.), width: right - x, height: p.px(15.) }, why, Style::Note, Align::Start, ink);
         }
     }
 

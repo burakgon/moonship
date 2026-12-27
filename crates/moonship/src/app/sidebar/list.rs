@@ -1172,6 +1172,8 @@ impl Bar {
         let percent = self.arrivals.get(&one.id).copied();
         let failed = one.stage == Stage::Failed;
         let (state, line) = match one.stage {
+            // The person stopped it themselves.
+            Stage::Failed if one.why.is_empty() => (State::Quiet, "Stopped".to_owned()),
             Stage::Failed => (State::Failed, first_line(&one.why).to_owned()),
             Stage::Trust => (State::Waiting, "Do you trust this folder?".to_owned()),
             Stage::Stopping => (State::Working, "Stopping…".to_owned()),
@@ -3121,6 +3123,9 @@ mod tests {
         (bar.projects.offers.arriving[0].stage, bar.projects.offers.arriving[0].why) = (Stage::Failed, "The server did not answer.".into());
         assert_eq!(coming(&mut bar), "failed | The server did not answer.");
         assert_eq!(bar.arriving_shown(), []);
+        // The person stopped it, which is no failure.
+        bar.projects.offers.arriving[0].why.clear();
+        assert_eq!(coming(&mut bar), "quiet | Stopped");
         // It is a project now.
         bar.projects.offers.arriving.clear();
         assert_eq!(names(&mut bar), ["workspace orbit"]);
