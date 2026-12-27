@@ -88,7 +88,10 @@ internal class IntoProject private constructor(fleet: Fleet, val host: Computer,
                 host.projects.refresh()
                 if (turned.warning.isNotBlank()) fleet.warn(turned.warning)
                 // Whoever left the page is somewhere else by then.
-                if (fleet.pages(fleet.tab).any { it === this@IntoProject }) fleet.show(host, turned.terminal)
+                if (fleet.pages(fleet.tab).any { it === this@IntoProject }) {
+                    // An agent in a Terminal asks there itself whether that folder is trusted, and its chat has no answer for it.
+                    if (turned.trust && host.chat(turned.terminal) == null) terminal() else fleet.show(host, turned.terminal)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -170,7 +173,11 @@ internal fun Computer.movedBy(terminal: Int): MovedThere? = projects.listing.wor
 internal fun Fleet.turnInto(host: Computer, terminal: Int, folder: String? = null) {
     if (locked || host !in saved) return
     val session = host.sessions[terminal] ?: return
-    if (!host.isShell(session)) return open(IntoProject(this, host, terminal, folder))
+    if (!host.isShell(session)) {
+        // Whoever looks at its Terminal is there again afterwards, and not in its chat.
+        if (host.selected == terminal && !session.talk.decided) session.talk.choose(session.talk.chat)
+        return open(IntoProject(this, host, terminal, folder))
+    }
     turns(host, terminal) { api ->
         val look = api.turnLook(terminal)
         if (!look.can) throw StartRefused(StartTells({ id, values -> app.getString(id, *values) }, app.resources.configuration.locales[0]).say(StartSentence.NotNow(inWords(visibleText(look.waits)))))

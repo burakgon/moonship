@@ -117,14 +117,14 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val list = remember(stand) {
         val at = stand.place?.let(rows::holding) ?: -1
         if (at < 0) stand.follows = true
-        if (at < 0) LazyListState() else LazyListState(at + waiting.size + (if (room.state?.moved != null) 1 else 0) + if (last != null) 1 else 0, stand.under)
+        if (at < 0) LazyListState() else LazyListState(at + waiting.size + (if (room.went != null) 1 else 0) + if (last != null) 1 else 0, stand.under)
     }
     val hand = rememberHand(list)
     val held = hand.load != null
     val queue = rememberQueue(room, hand)
     val waits = queue.shown(waiting)
     val cloning = room.state?.clone
-    val moved = room.state?.moved
+    val moved = room.went
     SideEffect { queue.composed(waiting, waits) }
     val ahead = waits.size + (if (moved != null) 1 else 0) + if (last != null) 1 else 0
     val density = LocalDensity.current
@@ -620,8 +620,7 @@ internal fun readCached(text: String, open: Boolean): List<MdBlock> =
 @Composable
 private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Foot) = OneRow {
     val change = row.turn.changed
-    // Not while its agent goes on: the folder may not be done yet.
-    val made = row.turn.made?.takeIf { room.host.canTurn(room.terminal) && room.host.offers(it.folder) }
+    val made = room.made(row.turn, row.newest)
     val ran = ranOf(row.turn)
     val alone = ran?.line?.alone == true
     val tint = if (row.newest) ink.muted else ink.quiet
