@@ -67,6 +67,10 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
     }
 
     private var touched: Long? = null
+    /** How often it was made anew for a person who had used it before: what they saw of it then stands somewhere else, and they see it from its top. */
+    var renewals = 0
+        private set
+    private var held = false
     private val places = mutableListOf<String>()
     private val drawers = HashMap<String, Drawer>()
     private val moved = HashMap(hands)
@@ -75,7 +79,10 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
     val hands: Map<String, Hand> get() = moved
 
     /** The person uses the app: from now on the order holds. */
-    fun touch(now: Long) { touched = now }
+    fun touch(now: Long) {
+        touched = now
+        held = true
+    }
 
     /** Whether the order is free to be made anew. */
     fun free(now: Long) = touched.let { it == null || now - it >= PAUSE }
@@ -101,7 +108,11 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
     fun take(now: Long, told: List<Told>): List<Shown> {
         val by = told.associateBy { it.key }
         drawers.keys.retainAll(by.keys)
-        if (free(now)) make(now, told) else hold(now, told, by)
+        if (free(now)) {
+            if (held) renewals++
+            held = false
+            make(now, told)
+        } else hold(now, told, by)
         return places.mapNotNull { key ->
             val drawer = drawers[key] ?: return@mapNotNull null
             val (rows, older) = shown(drawer)

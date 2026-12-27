@@ -37,6 +37,16 @@ class OrderCasesTest {
         assertEquals(1 to 4, run(case.lines()))
     }
 
+    /** What they saw of the list before is somewhere else once it is made anew: whoever comes back to it sees it from its top, once. */
+    @Test fun whoComesBackAfterAWhileSeesTheListFromItsTop() {
+        val order = Order()
+        fun take(at: Long) = order.take(at, listOf(Order.Told("a", wrote = start), Order.Told("b", wrote = start - 60))).let { order.renewals }
+        assertEquals("nobody used it yet", listOf(0, 0), listOf(take(start), take(start + 2 * Order.PAUSE)))
+        order.touch(start + 2 * Order.PAUSE)
+        assertEquals("it holds", 0, take(start + 3 * Order.PAUSE - 1))
+        assertEquals(listOf(1, 1), listOf(take(start + 3 * Order.PAUSE), take(start + 9 * Order.PAUSE)))
+    }
+
     /** Goes through cases in the words of `docs/cases/order.txt`: how many there were, and how many lists they looked at. */
     private fun run(file: List<String>): Pair<Int, Int> {
         var order = Order()

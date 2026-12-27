@@ -133,6 +133,7 @@ private fun WorkspaceList(fleet: Fleet, all: List<Computer>, hosts: List<Compute
         list.seen(true)
         onDispose { list.seen(false) }
     }
+    val anew = list.anew
     SideEffect { list.keep() }
     val talks = hosts.filter { query.isNotEmpty() && it.conversations.able }.flatMap { host ->
         inSearch(host.conversations.rows.orEmpty(), host.projects.listing, query).map { host to it }
@@ -152,7 +153,7 @@ private fun WorkspaceList(fleet: Fleet, all: List<Computer>, hosts: List<Compute
     }
     val said = line?.takeIf { query.isEmpty() }
     val first = if (said != null) NETWORK else rows.firstOrNull()?.id
-    Stays(state, query, of = filter + "/" + fleet.listOnly.orEmpty(), first)
+    Stays(state, query, of = filter + "/" + fleet.listOnly.orEmpty(), first, anew)
     val foot = lone?.takeIf { it.id in away && !none && query.isEmpty() }
     val bare = none && troubled.isEmpty() && mute.isEmpty()
     val still = query.isNotEmpty() || prefs.reduceMotion
@@ -227,15 +228,15 @@ private fun Reads(fleet: Fleet, query: String) {
 }
 
 /** Where the list stands while its rows change. At its top it stays there, whatever comes in before the row that was the first; a search begins at its first
- * hit, and once it is over the list is where it was. Another choice of what the list is [of] begins at its top. */
+ * hit, and once it is over the list is where it was. Another choice of what the list is [of] begins at its top, and so does one that was put in order [anew]. */
 @Composable
-internal fun Stays(state: LazyListState, query: String, of: String, first: String?) {
+internal fun Stays(state: LazyListState, query: String, of: String, first: String?, anew: Boolean = false) {
     val top = remember { arrayOf(first) }
     var chosen by rememberSaveable { mutableStateOf(of) }
     var looked by rememberSaveable { mutableStateOf("") }
     var before by rememberSaveable { mutableStateOf<List<Int>?>(null) }
     SideEffect {
-        if (chosen != of) {
+        if (chosen != of || anew) {
             chosen = of
             looked = query
             before = null

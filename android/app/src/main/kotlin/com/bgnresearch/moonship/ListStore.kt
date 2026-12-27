@@ -32,6 +32,9 @@ internal class ListStore(private val fleet: Fleet) {
     private var turn by mutableIntStateOf(0)
     /** The list is on the screen, where it takes in by itself what is told. */
     private var seen = 0
+    private var renewals = 0
+    /** The order was made anew since the list was last on the screen, or while it is, for a person who had used it before: they see it from its top. */
+    val anew get() = order.renewals != renewals
     /** The lines at the foot of a project and of the list that were opened, by their rows. */
     val feet = mutableStateMapOf<String, Boolean>()
 
@@ -73,8 +76,9 @@ internal class ListStore(private val fleet: Fleet) {
         keep()
     }
 
-    /** Keeps what a hand did to the drawers, of the computers that are on this phone. */
+    /** The list is on the screen as it is now. Keeps what a hand did to the drawers, of the computers that are on this phone. */
     fun keep() {
+        renewals = order.renewals
         val now = order.hands.toMap()
         if (now == hands) return
         hands = now
