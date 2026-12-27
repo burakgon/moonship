@@ -22,7 +22,7 @@ cd "$HOME/srv" || exit 1
 
 /// A computer that clones charm/gum, which has `trunk`, `fix/login` and pull
 /// request 812, over the gate.
-fn gated() -> Host {
+pub fn gated() -> Host {
     let host = Host::new();
     named(&host);
     served(&host, "charm/gum.git");
@@ -44,29 +44,29 @@ fn gated() -> Host {
     host
 }
 
-fn opens(host: &Host, gate: &str) {
+pub fn opens(host: &Host, gate: &str) {
     let _ = fs::remove_file(host.0.join(gate));
 }
 
 /// Clone gum into `folder`, with `more` of the order.
-fn clone(folder: &Path, more: &str) -> String {
+pub fn clone(folder: &Path, more: &str) -> String {
     format!(r#"{{"kind":"clone","folder":"{}","address":"git@github.com:charm/gum.git"{more}}}"#, folder.display())
 }
 
 /// What the list says of what is on its way: nothing where nothing is.
-fn coming(host: &Host) -> String {
+pub fn coming(host: &Host) -> String {
     let list = host.ok(&["projects", "list"]);
     assert!(list.contains(r#""begin":1"#), "{list}");
     // The first `]` that closes it: no name here has one.
     list.split_once(r#""coming":["#).map_or_else(String::new, |(_, after)| after.split_once(']').unwrap().0.to_owned())
 }
 
-fn told(host: &Host, id: &str) -> String {
+pub fn told(host: &Host, id: &str) -> String {
     host.ok(&["projects", "coming", id])
 }
 
 #[track_caller]
-fn becomes(host: &Host, id: &str, state: &str) -> String {
+pub fn becomes(host: &Host, id: &str, state: &str) -> String {
     let mut last = String::new();
     until(|| {
         last = String::from_utf8_lossy(&host.run(&["projects", "coming", id]).stdout).into_owned();
@@ -77,7 +77,7 @@ fn becomes(host: &Host, id: &str, state: &str) -> String {
 
 /// Until nothing is on its way any more.
 #[track_caller]
-fn arrives(host: &Host) {
+pub fn arrives(host: &Host) {
     until(|| coming(host).is_empty());
 }
 

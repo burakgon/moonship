@@ -9,11 +9,12 @@ use super::drive::{Driver, ELSEWHERE, Event, Message};
 use super::journal::{self, Journal, Seen};
 use super::js::{self, J};
 use super::pictures::{self, Shelf};
-use super::several;
+use super::{several, unseen};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 mod back;
+mod before;
 mod carry_on;
 mod find;
 pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, Stay, anew, begins, up_to};
@@ -361,6 +362,11 @@ pub struct Talk {
     past: Vec<String>,
     /// The person wrote or answered since that was asked last.
     wrote: bool,
+    /// Of what waits, the messages that somebody has in their field to change;
+    /// and whether one came back from there since the agent was last told of
+    /// what waits.
+    edited: Vec<before::Edited>,
+    edited_since: bool,
 }
 
 /// What an answer's text named, by a mark of the text: where its pictures
@@ -534,6 +540,8 @@ impl Talk {
             named: HashMap::new(),
             past: Vec::new(),
             wrote: false,
+            edited: Vec::new(),
+            edited_since: false,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -564,7 +572,9 @@ impl Talk {
                 if let Some(item) = &item
                     && let (Some(key), "user") = (item.str("key"), entry.kind.as_str())
                 {
-                    talk.sends.insert(key.to_owned(), entry.id.clone());
+                    // Several that waited together are one, by each one's key.
+                    let with = item.arr("with").iter().filter_map(J::as_str).map(|key| (key.to_owned(), entry.id.clone()));
+                    talk.sends.extend(with.chain([(key.to_owned(), entry.id.clone())]));
                 }
                 let keep = index >= last_turn.saturating_sub(1)
                     || item.as_ref().is_some_and(|i| matches!(i.str("state"), Some("waiting" | "sending" | "open")));
@@ -643,6 +653,12 @@ impl Talk {
             match (entry.kind.as_str(), item.str("state")) {
                 ("user", Some("sending")) => changes.push(unread::read_by_now(item.clone()).with("state", "unsure").with("why", MAY_HAVE)),
                 ("user", _) if item.flag("unread") => changes.push(unread::read_by_now(item.clone())),
+                // Whoever changed it is gone from here.
+                ("user", _) if item.get("changing").is_some() => {
+                    let mut item = item.clone();
+                    item.remove("changing");
+                    changes.push(item);
+                }
                 ("ask", Some("open")) => changes.push(item.clone().with("state", "gone")),
                 ("turn", _) if item.get("end").is_none() => changes.push(item.clone().with("end", "unknown")),
                 _ => {}
@@ -1449,9 +1465,10 @@ impl Talk {
         }
     }
 
-    /// The waiting messages that wait for the agent, or for a turn, alone.
+    /// The waiting messages that wait for the agent, or for a turn, alone:
+    /// none while somebody changes one of them.
     fn unheld(&self) -> impl Iterator<Item = String> {
-        self.queue().into_iter().filter(|id| self.held.is_none() || self.past.contains(id))
+        self.queue().into_iter().filter(|id| !self.is_edited() && (self.held.is_none() || self.past.contains(id)))
     }
 
     /// The waiting message that would go now if the agent takes one: none
@@ -1473,10 +1490,12 @@ impl Talk {
     /// and what the agent's chat says of the next message goes by that.
     /// Asked once all that the agent told is taken in: what waited for one
     /// that did not wake is not sent then, and waits no more.
-    pub fn rouse(&self, driver: &mut dyn Driver) {
+    pub fn rouse(&mut self, driver: &mut dyn Driver) {
         driver.stays(self.goes_on_later());
         driver.holds(self.held.is_some() && !self.queue().is_empty());
-        if driver.asleep() && self.unheld().next().is_some() {
+        // One that is changed, or put back, waits as one that was sent now.
+        let edited = std::mem::take(&mut self.edited_since) && driver.blocked();
+        if (driver.asleep() || edited) && self.unheld().next().is_some() {
             driver.waiting();
         }
     }
@@ -1773,6 +1792,9 @@ impl Talk {
             return all;
         }
         self.reindex();
+        let edited = self.edited.len();
+        self.edited.retain(|edited| !all.contains(edited.id()));
+        self.edited_since |= self.edited.len() < edited;
         self.running.take_if(|turn| is(turn));
         if let Some(times) = self.times.as_mut() {
             times.gone(&all);
@@ -1902,7 +1924,11 @@ impl Talk {
         let waiting = !queue.is_empty();
         state.set("queue", J::Arr(queue.into_iter().map(J::Str).collect()));
         // Held is told only while something waits to go.
-        let held = if self.helper { self.told.str("held") } else { self.held.as_deref().or_else(|| self.held_by_form()) };
+        let held = match self.told.str("held") {
+            // A Helper's record says it, or what its start waits for first.
+            told if self.helper || told.is_some() => told.map(str::to_owned),
+            _ => self.held.as_deref().or_else(|| self.held_by_form()).or(self.is_edited().then_some("edit")).map(str::to_owned).or_else(|| self.awaited()),
+        };
         if let Some(held) = held.filter(|_| waiting) {
             state.set("held", held);
         }
@@ -1921,15 +1947,18 @@ impl Talk {
         if stuck && self.running.is_some() && !self.told.flag("follows") {
             can.push(J::from("hard"));
         }
-        // A new workspace's setup under way is stopped as a turn is, before
-        // the agent has said what it can.
-        if self.told.get("setup").is_some_and(|s| s.get("doing").is_some()) && !can.iter().any(|c| c.as_str() == Some("stop")) {
+        // A new workspace's setup under way, or the clone of its repository,
+        // is stopped as a turn is, before the agent has said what it can.
+        if self.prepares() && !self.told.get("clone").is_some_and(|clone| clone.flag("stopping")) && !can.iter().any(|c| c.as_str() == Some("stop")) {
             can.push(J::from("stop"));
         }
         // What this program does with the queue and the field (0.29): the
         // record a Helper's waits in has no other places.
         if !self.helper {
             can.push(J::from("move"));
+            // One of them is changed where it stands, and none goes meanwhile
+            // (0.50).
+            can.push(J::from("change"));
         }
         can.push(J::from("draft"));
         // Edit, Dismiss and one that goes again in its own place (0.48).
@@ -1960,7 +1989,7 @@ impl Talk {
         // Of a conversation that goes on in its Terminal: why its program
         // cannot go back here, what it is asked to show now, and what stands
         // in its own prompt.
-        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes"] {
+        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then"] {
             if let Some(value) = self.told.get(key) {
                 state.set(key, value.clone());
             }
@@ -1970,6 +1999,12 @@ impl Talk {
         }
         state.set("form", self.told.str("form").unwrap_or("chat"));
         state
+    }
+
+    /// Whether what comes before the agent goes on: the setup of its
+    /// workspace, or the clone of its repository.
+    fn prepares(&self) -> bool {
+        self.told.get("setup").is_some_and(|setup| setup.get("doing").is_some()) || self.told.get("clone").is_some()
     }
 
     fn phase(&self) -> &str {
@@ -2220,7 +2255,8 @@ impl Talk {
                 "option" => self.option(request, driver),
                 // Its place and its words are the record's: taken out of it,
                 // a message is sent anew.
-                "edit" | "move" | "now" if self.helper => Err("A message that waits for a Helper can only be taken back.".into()),
+                "edit" | "move" | "now" | "change" if self.helper => Err("A message that waits for a Helper can only be taken back.".into()),
+                "change" => self.change(who, request),
                 "edit" => self.edit(who, request),
                 "drop" => self.drop_queued(request, driver),
                 "move" => self.move_queued(request),
@@ -2272,6 +2308,9 @@ impl Talk {
                 // The agent's own program has the conversation meanwhile.
                 "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 "compact" | "clear" | "form" => driver.control(what, request).map(|()| J::obj()),
+                // What stayed behind on another computer, where it is wanted.
+                "bring" if self.told.get("wants").is_some() => driver.control(what, request).map(|()| J::obj()),
+                "bring" => Err("Nothing waits for that file here.".into()),
                 _ if let Some(total) = super::telling::total(&self.head, &self.told, request).filter(|_| !self.helper) => Ok(total),
                 // Nor is the chat's own program asked, which would start a
                 // second beside it (parity): what is read from files is.
@@ -2327,7 +2366,7 @@ impl Talk {
         if let Some(id) = self.sends.get(key) {
             return Ok(J::obj().with("id", id.as_str()));
         }
-        let (text, unseen) = super::unseen::without(request.str("text").unwrap_or_default());
+        let (text, unseen) = unseen::without(request.str("text").unwrap_or_default());
         let ids = request.arr("files");
         if text.trim().is_empty() && ids.is_empty() {
             return Err(NO_WORDS.into());
@@ -2400,15 +2439,16 @@ impl Talk {
             }
         }
         let steer = when == "now" && self.steerable();
+        let back = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None));
         if self.running.is_none() {
             driver.about();
         }
         if steer {
             self.dispatch(item, true, driver);
-        } else if self.running.is_some() || self.gated.is_some() || self.holds() || (when == "after" && (waiting || self.held.is_some())) {
+        } else if self.running.is_some() || self.gated.is_some() || self.holds() || self.is_edited() || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             // A message changed out of the queue goes back to its place.
-            if let Some(at) = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None)) {
+            if let Some(at) = back {
                 item.set("at", at);
             }
             self.put(item);
@@ -2422,6 +2462,8 @@ impl Talk {
             }
             if self.held.is_some() {
                 self.goes_past(&mut item);
+            } else if let Some(at) = back {
+                item.set("at", at);
             }
             item.set("state", "waiting");
             self.put(item);
@@ -2435,9 +2477,9 @@ impl Talk {
     fn stop(&mut self, hard: bool, go_on: bool, driver: &mut dyn Driver) -> Result<J, String> {
         self.going_stopped();
         if self.running.is_none() {
-            // A new workspace's setup under way, or a Terminal's program at
-            // work with no turn written down: Stop ends it.
-            if self.told.get("setup").is_some_and(|s| s.get("doing").is_some()) || (self.told.flag("follows") && self.told.str("phase") == Some("working")) {
+            // What comes before the agent, or a Terminal's program at work
+            // with no turn written down: Stop ends it.
+            if self.prepares() || (self.told.flag("follows") && self.told.str("phase") == Some("working")) {
                 driver.stop(hard)?;
             }
             return Ok(J::obj());
@@ -2509,6 +2551,10 @@ impl Talk {
         }
         if let Some(words) = words {
             answer.set("words", words);
+        }
+        // Of what stayed behind on another computer, what is to come along.
+        if ask.get("private").is_some() && !request.arr("copy").is_empty() {
+            answer.set("copy", J::Arr(request.arr("copy").iter().filter(|path| path.as_str().is_some()).cloned().collect()));
         }
         answer.set("key", key);
         let told = driver.answer(&ask, &answer)?;
@@ -2625,6 +2671,7 @@ impl Talk {
                 };
                 item.remove("at");
                 item.remove("turn");
+                item.remove("changing");
                 // Words with an answer go by what was asked, which the next
                 // chat may count the same way.
                 if let Some(id) = item.str("id").filter(|id| !id.starts_with(&self.own) && !self.taken.iter().any(|taken| taken == id)) {
@@ -2732,12 +2779,14 @@ impl Talk {
         }
     }
 
+    /// Other words for a waiting message, at its place; its files are the ones
+    /// named, where any are, and it awaits those still on their way unless
+    /// `awaits` leaves them out. Whoever had it in their field is done.
     fn edit(&mut self, who: &Who, request: &J) -> Result<J, String> {
-        let (text, unseen) = super::unseen::without(request.str("text").unwrap_or_default());
-        if text.trim().is_empty() || text.len() > TEXT_MAX {
-            return Err("Write something, at most 1 MB.".into());
-        }
+        let (text, unseen) = unseen::without(request.str("text").unwrap_or_default());
         let mut item = self.waiting(request)?;
+        let id = item.str("id").unwrap_or_default().to_owned();
+        self.edited_elsewhere(who, &id)?;
         if unseen > 0 {
             item.set("unseen", unseen);
         }
@@ -2745,6 +2794,17 @@ impl Talk {
             let files = self.files_of(who, request.arr("files"))?;
             item.set("files", J::Arr(files));
         }
+        if request.get("awaits").is_some() {
+            let kept = |one: &&J| request.arr("awaits").iter().any(|kept| kept.str("name") == one.str("name"));
+            let awaits: Vec<J> = item.arr("awaits").iter().filter(kept).cloned().collect();
+            if awaits.is_empty() { drop(item.remove("awaits")) } else { item.set("awaits", J::Arr(awaits)) }
+        }
+        let bare = text.trim().is_empty() && item.arr("files").is_empty() && item.arr("awaits").is_empty();
+        if bare || text.len() > TEXT_MAX {
+            return Err("Write something, at most 1 MB.".into());
+        }
+        self.put_back(&id);
+        item.remove("changing");
         self.put(item.with("text", text));
         Ok(J::obj())
     }
@@ -2846,7 +2906,7 @@ impl Talk {
     pub fn steers(&self, who: &Who, request: &J) -> bool {
         match request.str("do") {
             Some("send") => request.str("when").unwrap_or("now") == "now" && task_of(who, request).is_none() && !request.str("key").is_some_and(|key| self.sends.contains_key(key)) && self.steerable(),
-            Some("now") => self.waiting(request).is_ok() && self.held_by_form().is_none() && self.steerable(),
+            Some("now") => self.waiting(request).is_ok() && self.held_by_form().is_none() && !self.is_edited() && self.steerable(),
             _ => false,
         }
     }
@@ -2856,6 +2916,9 @@ impl Talk {
     /// An agent that sleeps is woken for it.
     fn send_now(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
         let mut item = self.waiting(request)?;
+        if self.is_edited() {
+            return Err("Nothing goes while one of them is being changed.".into());
+        }
         let name = self.head.str("name").filter(|n| !n.is_empty()).unwrap_or("The agent").to_owned();
         let steer = self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if let Some(why) = self.held_by_form() {
@@ -3124,6 +3187,16 @@ mod tests {
         woken: usize,
         /// It types in a Terminal, and tells as a message goes.
         types: bool,
+    }
+
+    impl Taker {
+        /// It takes no message from here on, or takes them again.
+        pub(in crate::chat::talk) fn leaves(&mut self) {
+            self.leaves = true;
+        }
+        pub(in crate::chat::talk) fn takes(&mut self) {
+            self.leaves = false;
+        }
     }
 
     impl Driver for Taker {

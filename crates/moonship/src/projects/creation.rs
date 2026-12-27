@@ -203,11 +203,18 @@ fn options<'a>(args: &[&'a str], usage: &str) -> Result<Options<'a>, String> {
     Ok(result)
 }
 
+/// The agent that `args` of `create`, or of `share`, start, with its first
+/// words and what was chosen for it: once it is known that it can start here.
+pub(super) fn agent_of<'a>(args: &[&'a str], create: bool) -> Result<(&'a str, Option<&'a str>, crate::models::Choice), String> {
+    let Options { agent, task, choice, .. } = options(args, if create { CREATE } else { SHARE })?;
+    workspaces::program(agent, task, &choice).map_err(|issue| issue.message())?;
+    Ok((agent, task, choice))
+}
+
 /// Whether what `args` start can start on this computer: asked before
 /// anything is made for it.
 pub(super) fn checked(args: &[&str]) -> Result<(), String> {
-    let Options { agent, task, choice, .. } = options(args, SHARE)?;
-    workspaces::program(agent, task, &choice).map(drop).map_err(|issue| issue.message().into())
+    agent_of(args, false).map(drop)
 }
 
 pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str]) -> Result<String, String> {

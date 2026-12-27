@@ -660,8 +660,10 @@ fn fail(job: &mut Job, why: &str, words: &str, said: Option<&str>) {
 }
 
 fn tell_over(job: &Job) {
-    if let Ok(mut core) = crate::cli::connect() {
-        over(job, &mut core);
+    if key_of(&job.id).is_some() {
+        let _ = begin::patiently(&["begin-over", &job.id]);
+    } else if let Ok(mut core) = crate::cli::connect() {
+        changed(&mut core);
     }
 }
 

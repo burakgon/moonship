@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod takeback;
+mod begins;
 mod files;
 mod opening;
 mod held;
@@ -218,6 +219,8 @@ pub struct Host {
     path: PathBuf,
     kq: Kqueue,
     clients: HashMap<RawFd, Client>,
+    /// Which waiting message a client has in its field (0.50).
+    editors: HashMap<RawFd, String>,
     interactive: bool,
     watched: Vec<RawFd>,
     /// Who asked what is answered later (0.29), by its key.
@@ -318,6 +321,7 @@ impl Host {
             listener,
             kq,
             clients: HashMap::new(),
+            editors: HashMap::new(),
             interactive,
             watched: Vec::new(),
             quiet,
@@ -436,6 +440,7 @@ impl Host {
             self.talk.tick(now);
             self.late_there(now);
             self.forms(now);
+            self.begins();
             self.settle();
             // Never while files are being taken back: they are put back as
             // they were first, and whoever asked is told.
@@ -765,8 +770,10 @@ impl Host {
         }
         // Sub-agents at work in the background keep it awake as a turn does.
         let behind = self.talk.state().num("background").is_some_and(|n| n > 0.0);
+        // And so does what comes before the agent and needs nobody.
+        let brings = self.driver.begins().is_some_and(|coming| coming.works());
         // A conversation followed is the Terminal's to keep awake.
-        self.awake((working || behind) && !self.driver.follows());
+        self.awake((working || behind || brings) && !self.driver.follows());
         self.talk.publish_state();
         self.tell_all();
         if self.talk.take_wrote() {
@@ -881,6 +888,7 @@ impl Host {
         if let Some(client) = self.clients.remove(&fd) {
             self.taking.left(fd);
             self.opens.left(fd);
+            self.left_editing(fd);
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
             drop(client);
         }
@@ -972,7 +980,11 @@ impl Host {
                     if value.str("do") == Some("send") {
                         self.freshen();
                     }
-                    Some(self.talk.request(&who, &value, self.driver.as_mut()))
+                    let answer = self.talk.request(&who, &value, self.driver.as_mut());
+                    if value.str("do") == Some("change") {
+                        self.edits(fd, &who, &value);
+                    }
+                    Some(answer)
                 };
                 // One answered later goes to whoever asked last by its key:
                 // noted before what the request changed goes out, as its

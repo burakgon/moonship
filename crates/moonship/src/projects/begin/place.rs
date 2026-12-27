@@ -70,16 +70,29 @@ pub(crate) fn waiting(key: &str) -> Option<Waiting> {
         folder: record.str("folder").to_owned(),
         address: record.str("address").to_owned(),
         clone,
-        asks: clone || record.flag("asks"),
+        asks: (clone || record.flag("asks")) && runs(&order),
         apart: order.apart,
-        from: order.from.or_else(first),
+        from: order.from.clone().or_else(first),
         start: order.start?,
     })
 }
 
-/// Its program runs: what waited for it is nobody's no longer.
+/// Whether what an order starts reads what the folder says, or runs it: an
+/// agent, or the setup of a new branch.
+fn runs(order: &Order) -> bool {
+    order.apart || order.start.as_ref().is_some_and(|start| !start.agent.is_empty())
+}
+
+/// Its program runs: what waited for it is nobody's no longer. The Terminal it
+/// runs in has another number after a restart of the computer.
 pub(crate) fn takes(key: &str) {
-    let _ = Record::change(key, |record| record.set("alone", false));
+    let terminal = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|terminal| terminal.parse::<u64>().ok());
+    let _ = Record::change(key, |record| {
+        record.set("alone", false);
+        if let Some(terminal) = terminal {
+            record.set("terminal", terminal);
+        }
+    });
 }
 
 /// How the clone goes that a start waits for.
@@ -130,6 +143,9 @@ pub(crate) fn stands(key: &str) -> Result<(), String> {
         return Ok(());
     }
     let folder = record.str("folder").to_owned();
+    // Until an agent began in it by a person's yes, the next one there asks:
+    // after a no, and where this start is a shell alone.
+    Record::change(key, |record| record.set("asks", true))?;
     let id = add_as(record.str("id"), &folder)?;
     making::note(&folder);
     if let Some(above) = Path::new(&folder).parent().and_then(Path::to_str) {
@@ -177,7 +193,13 @@ pub(crate) fn place(key: &str, words: &str, here: bool, brought: &[String]) -> R
         Some(args) => again(&core, record.str("id"), args, task)?,
         None => {
             let point = if here { Point::Usual } else { point(&record, &order) };
-            put(&core, record.str("id"), &start, task, order.apart && !here, &point)?.1
+            let put = |start: &Start| put(&core, record.str("id"), start, task, order.apart && !here, &point);
+            match put(&start) {
+                // That name was for a branch of its own: in the project's
+                // folder it goes by its words where another has it.
+                Err(why) if here && why == super::super::NAME_USED && !start.name.is_empty() => put(&Start { name: String::new(), ..start.clone() })?.1,
+                made => made?.1,
+            }
         }
     };
     let told = J::parse(&exchange(&mut core, false, &["begin-go"])?).ok_or(super::super::CHECK)?;
@@ -194,18 +216,15 @@ pub(crate) fn place(key: &str, words: &str, here: bool, brought: &[String]) -> R
 }
 
 /// The start is about to be what its Terminal runs: nothing of it is told as
-/// on its way from here on, and nobody asks about its folder again where it
-/// was `asked` about.
-pub(crate) fn begun(key: &str, asked: bool) {
+/// on its way from here on, and where somebody was asked about its folder,
+/// nobody is again.
+pub(crate) fn begun(key: &str) {
     let mut first = None;
     let _ = Record::change(key, |record| {
         record.set("step", step::THERE);
-        if asked {
+        if Order::parse(record.str("order")).is_ok_and(|order| runs(&order)) {
             record.set("asks", false);
             first = Some(record.str("asked").to_owned()).filter(|first| !first.is_empty());
-        } else if record.flag("clone") {
-            // The first agent in it is.
-            record.set("asks", true);
         }
     });
     // The order that brought the project asked nobody, and is answered too.
@@ -214,6 +233,14 @@ pub(crate) fn begun(key: &str, asked: bool) {
     }
     if let Ok(mut core) = crate::cli::connect() {
         let _ = exchange(&mut core, false, &["list-changed"]);
+    }
+}
+
+/// The same, where a program that begins again finds that it was not said:
+/// the one before it ended in that very moment.
+pub(crate) fn begun_by_now(key: &str) {
+    if Record::read(key).is_some_and(|record| record.step() == step::COMING) {
+        begun(key);
     }
 }
 

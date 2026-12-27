@@ -616,6 +616,10 @@ impl Driver for Asleep {
         self.inner().is_some_and(|inner| inner.takes_a_moment(what))
     }
 
+    fn begins(&mut self) -> Option<&mut super::coming::Coming> {
+        self.inner_mut()?.begins()
+    }
+
     fn withdraw(&mut self, id: &str) -> bool {
         self.inner_mut().is_some_and(|inner| inner.withdraw(id))
     }

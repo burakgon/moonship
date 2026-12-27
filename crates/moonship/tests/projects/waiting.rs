@@ -1,0 +1,635 @@
+//! A start whose folder is not there yet, as a person has it: its chat or its
+//! Terminal is there from the press on and takes what is written meanwhile,
+//! asks whether they trust the folder once that is there, and then becomes
+//! what was ordered, with all of it as its first words. What an agent was
+//! given is what its stand-in wrote down.
+use super::begin::{RECORD, key, said_by_git};
+use super::coming::{arrives, becomes, clone, coming, gated, opens, told};
+use super::*;
+use std::fs;
+use std::io::{BufRead, Write};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::mpsc;
+
+/// Another number each time, for the key of a request.
+fn next() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// A window or a phone at the chat of a Terminal, called `by`.
+pub struct Talker {
+    relay: Child,
+    input: Option<ChildStdin>,
+    lines: mpsc::Receiver<String>,
+}
+
+impl Talker {
+    #[track_caller]
+    pub fn at(host: &Host, terminal: u64, by: &str) -> (Self, String) {
+        let socket = host.0.join(format!("r/chat/{terminal}.sock"));
+        assert!(comes(|| std::os::unix::net::UnixStream::connect(&socket).is_ok()), "no chat in it: {}", screen(host, terminal));
+        let mut relay = host.command(&["chat", "connect", &terminal.to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let out = std::io::BufReader::new(relay.stdout.take().unwrap());
+        let (tell, lines) = mpsc::channel();
+        std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
+        let mut talker = Self { input: relay.stdin.take(), relay, lines };
+        writeln!(talker.input.as_mut().unwrap(), r#"{{"hello":1,"app":"test","by":"{by}","last":80}}"#).unwrap();
+        let first = talker.until(|line| line.starts_with(r#"{"ready":true"#));
+        (talker, first)
+    }
+
+    /// All it hears until a line that `wanted` takes, with that.
+    #[track_caller]
+    pub fn until(&mut self, wanted: impl Fn(&str) -> bool) -> String {
+        let mut heard = String::new();
+        loop {
+            let Ok(line) = self.lines.recv_timeout(patience::PATIENCE) else { panic!("it was never told: {heard}") };
+            let done = wanted(&line);
+            heard = heard + &line + "\n";
+            if done {
+                return heard;
+            }
+        }
+    }
+
+    /// Asks `request`, and all it hears until a line that `wanted` takes: that
+    /// may come before the answer.
+    #[track_caller]
+    pub fn until_after(&mut self, request: &str, wanted: impl Fn(&str) -> bool) -> String {
+        writeln!(self.input.as_mut().unwrap(), r#"{{"key":"after-{}",{}"#, next(), &request[1..]).unwrap();
+        self.until(wanted)
+    }
+
+    /// The answer to `request`.
+    #[track_caller]
+    pub fn ask(&mut self, request: &str) -> String {
+        let key = format!("asked-{}", next());
+        writeln!(self.input.as_mut().unwrap(), r#"{{"key":"{key}",{}"#, &request[1..]).unwrap();
+        let re = format!(r#""re":"{key}""#);
+        self.until(|line| line.contains(&re)).lines().last().unwrap().to_owned()
+    }
+
+    #[track_caller]
+    pub fn does(&mut self, request: &str) -> String {
+        let answer = self.ask(request);
+        assert!(answer.contains(r#""ok":true"#), "{request}: {answer}");
+        answer
+    }
+
+    /// The id of the message `text`, sent now.
+    #[track_caller]
+    pub fn sends(&mut self, text: &str) -> String {
+        field(&self.does(&format!(r#"{{"do":"send","text":"{text}","when":"after"}}"#)), "id").to_owned()
+    }
+}
+
+impl Drop for Talker {
+    fn drop(&mut self) {
+        drop(self.input.take());
+        let _ = self.relay.wait();
+    }
+}
+
+/// What stands in `terminal`, for a test that fell.
+fn screen(host: &Host, terminal: u64) -> String {
+    let read = host.run(&["read", &terminal.to_string()]);
+    String::from_utf8_lossy(&[read.stdout, read.stderr].concat()).into_owned()
+}
+
+/// Until `terminal`, whose stand-in is `RECORD`, has started: the folder it
+/// did so in.
+#[track_caller]
+fn runs(host: &Host, terminal: u64) -> String {
+    let ready = host.0.join(format!("{terminal}.ready"));
+    assert!(comes(|| ready.is_file()), "it never started: {}", screen(host, terminal));
+    fs::read_to_string(ready).unwrap().trim_end().to_owned()
+}
+
+/// What the chat of `terminal` shows to one that opens it now: its items and
+/// its state.
+#[track_caller]
+pub fn shown(host: &Host, terminal: u64) -> String {
+    Talker::at(host, terminal, "Another").1
+}
+
+/// Until the chat of `terminal` shows `words`: all it shows then.
+#[track_caller]
+pub fn shows(host: &Host, terminal: u64, words: &str) -> String {
+    let mut last = String::new();
+    // Its program begins anew in the middle of it.
+    let found = comes(|| {
+        last = String::from_utf8_lossy(&host.run(&["chat", "read", &terminal.to_string(), "--json"]).stdout).into_owned();
+        last.contains(words)
+    });
+    assert!(found, "{words} never came: {last} {} {}", shown(host, terminal), screen(host, terminal));
+    last
+}
+
+/// The state in what a chat shows.
+pub fn state(shown: &str) -> &str {
+    shown.rsplit_once(r#""state":{"#).unwrap_or_else(|| panic!("no state: {shown}")).1
+}
+
+/// The card that asks about the folder, by its id.
+#[track_caller]
+pub fn card(shown: &str) -> String {
+    shown.split_once(r#""asks":["trust-"#).map(|(_, id)| format!("trust-{}", id.split('"').next().unwrap())).unwrap_or_else(|| panic!("nobody is asked: {shown}"))
+}
+
+/// `, "start": …` of an order: `agent` with `words`, and `more` beside them.
+fn start(agent: &str, words: &str, more: &str) -> String {
+    format!(r#","start":{{"agent":"{agent}","words":"{words}"{more}}}"#)
+}
+
+/// A computer that clones over the gate, with stand-ins for Claude Code and
+/// Codex.
+fn at_the_gate() -> Host {
+    let host = gated();
+    host.install("bin/claude", include_str!("../chat/claude.pl"));
+    host.install("bin/codex", RECORD);
+    host
+}
+
+#[test]
+fn what_is_written_while_a_repository_is_cloned_waits_and_goes_as_one_once_its_folder_is_trusted() {
+    let host = at_the_gate();
+    let folder = host.0.join("Developer/gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    let (id, terminal) = (field(&said, "id").to_owned(), integer(&said, "terminal"));
+    assert!(said.contains(r#""state":"coming""#), "{said}");
+    let row = coming(&host);
+    assert!(row.contains(&format!(r#""id":"{id}""#)) && row.contains(&format!(r#""terminal":{terminal}"#)) && row.contains(r#""words":true"#), "{row}");
+    // The chat is there at once, and says what goes on.
+    let (mut mac, first) = Talker::at(&host, terminal, "This Mac");
+    let now = state(&first);
+    assert!(now.contains(r#""held":"clone""#) && now.contains(&format!(r#""clone":{{"address":"github.com/charm/gum","folder":"{}","percent":0"#, folder.display())), "{first}");
+    assert!(now.contains(r#""stop""#) && now.contains(r#""change""#), "{first}");
+    assert!(first.contains(r#""text":"Read the README""#) && first.contains(r#""state":"waiting""#), "{first}");
+    // What comes after it waits behind it; one is changed on a phone.
+    let (mut phone, _) = Talker::at(&host, terminal, "iPhone");
+    let second = mac.sends("Then run the tests");
+    mac.sends("And tell me what you think");
+    phone.does(&format!(r#"{{"do":"change","id":"{second}","by":"iPhone"}}"#));
+    assert!(shown(&host, terminal).contains(r#""changing":{"by":"iPhone"}"#));
+    assert!(mac.ask(&format!(r#"{{"do":"change","id":"{second}","by":"This Mac"}}"#)).contains("It is being changed on iPhone."));
+    let told_now = told(&host, &id);
+    assert!(told_now.contains(r#""said":["Read the README","Then run the tests","And tell me what you think"]"#), "{told_now}");
+    // It is there: the folder is asked about, and stands with its address.
+    opens(&host, "gate");
+    let asked = mac.until(|line| line.contains(r#""held":"trust""#));
+    let ask = card(&asked);
+    assert!(asked.contains(r#""title":"Do you trust this folder?""#) && asked.contains(&format!(r#""folder":"{}","address":"github.com/charm/gum""#, folder.display())), "{asked}");
+    assert!(asked.contains(&format!(r#""text":"Cloned charm/gum to ~/Developer/gum","of":"clone","clone":{{"address":"github.com/charm/gum","folder":"{}"}}"#, folder.display())), "{asked}");
+    assert!(coming(&host).contains(r#""state":"trust""#));
+    assert!(!host.0.join("claude.log").exists(), "it started before anybody said yes");
+    // Whoever says yes, nothing goes while one of them is being changed.
+    let trusted = mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
+    assert!(!trusted.is_empty());
+    until(|| state(&shown(&host, terminal)).contains(r#""held":"edit""#));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(!host.0.join("claude.log").exists());
+    phone.does(&format!(r#"{{"do":"edit","id":"{second}","text":"Then run all the tests"}}"#));
+    let read = shows(&host, terminal, r#""end":"done""#);
+    assert!(read.contains(r#"You said: Read the README\n\nThen run all the tests\n\nAnd tell me what you think"#), "{read}");
+    // Once, in the folder, in the row of the project.
+    let log = fs::read_to_string(host.0.join("claude.log")).unwrap();
+    assert_eq!(log.lines().filter(|line| line.starts_with("argv ")).count(), 1, "{log}");
+    assert!(coming(&host).is_empty());
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.contains(&format!(r#""id":"{id}""#)) && list.contains(r#""project":"gum""#), "{list}");
+    assert!(shown(&host, terminal).contains(&format!(r#""folder":"{}""#, folder.display())));
+    // The press is answered as before, by what became of it.
+    let again = host.ok(&["projects", "begin", &key(1), "{}"]);
+    assert!(again.contains(r#""state":"there""#) && integer(&again, "terminal") == terminal, "{again}");
+    // The next chat there asks nobody again.
+    let next = host.ok(&["projects", "share", &id, "", "--agent", "chat:claude", "--task", "Go on"]);
+    let read = shows(&host, integer(&next, "terminal"), "You said: Go on");
+    assert!(!read.contains("Do you trust this folder?"), "{read}");
+}
+
+#[test]
+fn a_clone_that_does_not_end_gives_back_all_that_was_written_and_its_terminal_closes() {
+    let host = at_the_gate();
+    let folder = host.0.join("Developer/gum");
+    for (n, stopped) in [(1, true), (2, false)] {
+        let said = host.ok(&["projects", "begin", &key(n), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+        let (id, terminal) = (field(&said, "id").to_owned(), integer(&said, "terminal"));
+        let (mut mac, _) = Talker::at(&host, terminal, "This Mac");
+        let second = mac.sends("Then run the tests");
+        mac.sends("And tell me");
+        mac.does(&format!(r#"{{"do":"drop","id":"{second}"}}"#));
+        if stopped {
+            mac.does(r#"{"do":"stop"}"#);
+        } else {
+            host.install("bin/ssh", "#!/bin/sh\necho 'ssh: connect to host github.com port 22: Connection refused' >&2\nexit 255\n");
+            super::look::instead(&host, "https://github.com/", &super::look::web(super::look::SIGN_IN));
+            opens(&host, "gate");
+        }
+        let failed = becomes(&host, &id, "failed");
+        assert!(failed.contains(r#""said":["Read the README","And tell me"]"#), "{failed}");
+        assert!(failed.contains(&format!(r#""address":"git@github.com:charm/gum.git""#)) && failed.contains(r#""agent":"chat:claude""#), "{failed}");
+        assert_eq!(failed.contains(r#""stopped":true"#), stopped, "{failed}");
+        until(|| !host.ok(&["layout"]).lines().any(|line| line.split_whitespace().nth(1) == Some(&terminal.to_string())));
+        assert!(!host.0.join("Developer").exists());
+        assert!(!host.0.join("claude.log").exists());
+        host.ok(&["projects", "coming-done", &id]);
+        assert!(coming(&host).is_empty());
+        // Nothing of it stays among the conversations.
+        let chats = host.0.join(".local/state/moonship/chats");
+        assert_eq!(fs::read_dir(&chats).map_or(0, |all| all.flatten().filter(|one| one.path().extension().is_some_and(|e| e == "jsonl")).count()), 0);
+    }
+}
+
+#[test]
+fn in_a_terminal_the_agent_takes_the_place_of_what_waited_with_all_that_was_written() {
+    let host = at_the_gate();
+    let folder = host.0.join("Developer/gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("codex", "Read the README", r#","model":"gpt-5","effort":"high""#))]);
+    let (id, terminal) = (field(&said, "id").to_owned(), integer(&said, "terminal"));
+    let (mut mac, first) = Talker::at(&host, terminal, "This Mac");
+    assert!(state(&first).contains(r#""then":"terminal""#) && state(&first).contains(r#""form":"chat""#), "{first}");
+    mac.sends("Then run the tests");
+    opens(&host, "gate");
+    let asked = mac.until(|line| line.contains(r#""held":"trust""#));
+    assert!(!host.0.join(format!("{terminal}.args")).exists());
+    mac.does(&format!(r#"{{"do":"answer","ask":"{}","choice":"trust"}}"#, card(&asked)));
+    assert_eq!(runs(&host, terminal), folder.to_str().unwrap());
+    let args = fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap();
+    assert!(args.ends_with("--\0Read the README\n\nThen run the tests\0") && args.contains("gpt-5"), "{args:?}");
+    // It is a Terminal as any other: no chat, and no word of one.
+    let layout = host.ok(&["layout"]);
+    assert!(!layout.lines().any(|line| line.starts_with("chat ")), "{layout}");
+    until(|| !host.0.join(format!("r/chat/{terminal}.sock")).exists());
+    assert!(coming(&host).is_empty() && host.ok(&["projects", "list"]).contains(&format!(r#""id":"{id}""#)));
+    host.ok(&["write", &terminal.to_string(), "still here\r"]);
+    until(|| host.ok(&["read", &terminal.to_string()]).contains("still here"));
+}
+
+#[test]
+fn a_no_starts_nothing_and_the_next_message_asks_again() {
+    let host = at_the_gate();
+    let folder = host.0.join("gum");
+    opens(&host, "gate");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    let terminal = integer(&said, "terminal");
+    let (mut mac, first) = Talker::at(&host, terminal, "This Mac");
+    let asked = if first.contains(r#""asks":["trust-"#) { first } else { mac.until(|line| line.contains(r#""asks":["trust-"#)) };
+    mac.does(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny"}}"#, card(&asked)));
+    let now = shown(&host, terminal);
+    assert!(now.contains("Claude Code was not started. Its folder is not trusted.") && now.contains(r#""state":"failed""#) && !state(&now).contains(r#""held""#), "{now}");
+    // The project is one all the same.
+    arrives(&host);
+    assert!(host.ok(&["projects", "list"]).contains(r#""project":"gum""#));
+    mac.sends("Read it now");
+    let asked = shown(&host, terminal);
+    mac.does(&format!(r#"{{"do":"answer","ask":"{}","choice":"trust"}}"#, card(&asked)));
+    let read = shows(&host, terminal, r#""end":"done""#);
+    assert!(read.contains("You said: Read it now") && !read.contains("You said: Read the README"), "{read}");
+}
+
+#[test]
+fn a_start_that_waits_goes_on_after_the_core_began_anew() {
+    let host = at_the_gate();
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    let (id, terminal) = (field(&said, "id").to_owned(), integer(&said, "terminal"));
+    {
+        let (mut mac, _) = Talker::at(&host, terminal, "This Mac");
+        mac.sends("Then run the tests");
+    }
+    host.ok(&["handoff"]);
+    assert!(state(&shown(&host, terminal)).contains(r#""held":"clone""#));
+    // Its program ends with the Core, and the clone goes on.
+    host.ok(&["shutdown"]);
+    opens(&host, "gate");
+    host.ok(&["restore"]);
+    let chat = || host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("chat ")?.split_whitespace().next()?.parse::<u64>().ok());
+    until(|| chat().is_some());
+    let terminal = chat().unwrap();
+    let (mut mac, first) = Talker::at(&host, terminal, "This Mac");
+    let asked = if first.contains(r#""asks":["trust-"#) { first } else { mac.until(|line| line.contains(r#""asks":["trust-"#)) };
+    mac.does(&format!(r#"{{"do":"answer","ask":"{}","choice":"trust"}}"#, card(&asked)));
+    let read = shows(&host, terminal, r#""end":"done""#);
+    assert!(read.contains(r"You said: Read the README\n\nThen run the tests"), "{read}");
+    assert!(host.ok(&["projects", "list"]).contains(&format!(r#""id":"{id}""#)));
+    assert_eq!(said_by_git(&folder, &["branch", "--show-current"]), "trunk");
+}
+
+/// Until the chat of `terminal` asks about its folder: whoever asked, and the
+/// card's id.
+#[track_caller]
+fn asks(host: &Host, terminal: u64) -> (Talker, String, String) {
+    let (mut mac, first) = Talker::at(host, terminal, "This Mac");
+    let asked = if first.contains(r#""asks":["trust-"#) { first } else { mac.until(|line| line.contains(r#""asks":["trust-"#)) };
+    let ask = card(&asked);
+    (mac, ask, asked)
+}
+
+/// A yes to the folder that the chat of `terminal` asks about.
+#[track_caller]
+fn trusts(host: &Host, terminal: u64) -> Talker {
+    let (mut mac, ask, _) = asks(host, terminal);
+    mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
+    mac
+}
+
+/// The folder of the one workspace of the list that is none of the project's
+/// own.
+fn workspace(host: &Host) -> PathBuf {
+    let list = host.ok(&["projects", "list"]);
+    let folders = list.match_indices(r#""folder":""#).map(|(at, key)| list[at + key.len()..].split('"').next().unwrap());
+    PathBuf::from(folders.filter(|folder| folder.contains("Moonship Workspaces")).last().unwrap_or_else(|| panic!("no workspace: {list}")))
+}
+
+/// Has the server's repository say what is not committed, and what is.
+fn ignores(host: &Host, text: &str) {
+    let (work, bare) = (host.0.join("made/charm-gum.git"), host.0.join("srv/charm/gum.git"));
+    fs::write(work.join(".gitignore"), text).unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "--quiet", "-m", "Ignore"]);
+    git(&work, &["push", "--quiet", bare.to_str().unwrap(), "trunk"]);
+}
+
+const FROM: &str = r#","from":{"computer":"This Mac","root":"/w/gum","private":[{"path":".env","size":6},{"path":"config/local.env","size":4},{"path":"keep.env","size":3},{"path":"README","size":9}]}"#;
+
+#[test]
+fn what_stayed_behind_is_copied_after_the_yes_and_never_where_the_repository_would_commit_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = at_the_gate();
+    ignores(&host, "!keep.env\n");
+    opens(&host, "gate");
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &(start("chat:claude", "Read the README", "") + FROM))]);
+    let terminal = integer(&said, "terminal");
+    let (mut mac, ask, asked) = asks(&host, terminal);
+    // What the clone has is none of it.
+    assert!(asked.contains(r#""private":[{"path":".env","size":6},{"path":"config/local.env","size":4},{"path":"keep.env","size":3}],"from":"This Mac","root":"/w/gum""#), "{asked}");
+    let mut told = mac.until_after(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust","copy":[".env","config/local.env","keep.env","/etc/passwd"]}}"#), |line| line.contains(r#""wants":["#));
+    assert!(told.contains(r#""wants":[{"path":".env"},{"path":"config/local.env"},{"path":"keep.env"}]"#) && told.contains(r#""setup":{"doing":"Copying 3 files from This Mac"}"#), "{told}");
+    assert!(mac.ask(r#"{"do":"bring","path":"/etc/passwd","data":""}"#).contains("Nothing waits for that file here."));
+    mac.does(r#"{"do":"bring","path":".env","data":"S0VZPTEK"}"#);
+    mac.does(r#"{"do":"bring","path":"config/local.env","failed":"This Mac did not send it."}"#);
+    assert!(!host.0.join("claude.log").exists());
+    told = mac.until_after(r#"{"do":"bring","path":"keep.env","data":"QT0x"}"#, |line| line.contains("not-copied"));
+    assert!(told.contains(r#""text":"config/local.env was not copied: This Mac did not send it.\nkeep.env was not copied: this repository would commit it.""#), "{told}");
+    assert!(told.contains(r#""actions":[{"id":"copy-again","name":"Try Again"},{"id":"copy-without","name":"Go On Without Them"}]"#), "{told}");
+    assert_eq!(fs::read_to_string(folder.join(".env")).unwrap(), "KEY=1\n");
+    assert_eq!(fs::metadata(folder.join(".env")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(!folder.join("keep.env").exists() && !folder.join("config").exists());
+    // Once more, by whoever pressed it: one comes, the other never can.
+    told = mac.until_after(r#"{"do":"act","id":"not-copied","action":"copy-again"}"#, |line| line.contains(r#""wants":["#));
+    assert!(told.contains(r#""wants":[{"path":"config/local.env"},{"path":"keep.env"}]"#), "{told}");
+    mac.does(r#"{"do":"bring","path":"config/local.env","data":"QT0x"}"#);
+    mac.until_after(r#"{"do":"bring","path":"keep.env","data":"QT0x"}"#, |line| line.contains("not-copied"));
+    assert!(!host.0.join("claude.log").exists(), "it started before it was said what is not there");
+    mac.does(r#"{"do":"act","id":"not-copied","action":"copy-without"}"#);
+    let read = shows(&host, terminal, r#""end":"done""#);
+    assert!(read.contains("You said: Read the README") && read.contains(r#""of":"copied""#) && read.contains("Copied .env and config/local.env from This Mac"), "{read}");
+    assert!(read.contains("keep.env was not copied: this repository would commit it.") && !read.contains("copy-without"), "{read}");
+    assert_eq!(said_by_git(&folder, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_new_branch_begins_where_the_link_was_about_and_has_what_was_copied() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    // The branch of the link has something the usual one has not.
+    let (work, bare) = (host.0.join("made/charm-gum.git"), host.0.join("srv/charm/gum.git"));
+    git(&work, &["checkout", "--quiet", "fix/login"]);
+    git(&work, &["commit", "--quiet", "--allow-empty", "-m", "Fix the login"]);
+    git(&work, &["push", "--quiet", bare.to_str().unwrap(), "fix/login"]);
+    let folder = host.0.join("gum");
+    let order = clone(&folder, &(format!(r#","branch":"fix/login","place":"branch"{}"#, start("chat:claude", "Go on with the login", "")) + FROM));
+    let said = host.ok(&["projects", "begin", &key(1), &order]);
+    let terminal = integer(&said, "terminal");
+    let (mut mac, ask, _) = asks(&host, terminal);
+    mac.until_after(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust","copy":[".env"]}}"#), |line| line.contains(r#""wants":["#));
+    mac.does(r#"{"do":"bring","path":".env","data":"S0VZPTEK"}"#);
+    drop(mac);
+    let read = shows(&host, terminal, r#""end":"done""#);
+    assert!(read.contains("You said: Go on with the login"), "{read}");
+    let place = workspace(&host);
+    assert_eq!(said_by_git(&place, &["log", "-1", "--format=%s"]), "Fix the login");
+    assert_eq!(said_by_git(&folder, &["branch", "--show-current"]), "trunk");
+    assert!(said_by_git(&place, &["branch", "--show-current"]).contains("go-on-with-the-login"));
+    for at in [&folder, &place] {
+        assert_eq!(fs::read_to_string(at.join(".env")).unwrap(), "KEY=1\n", "{}", at.display());
+        assert_eq!(said_by_git(at, &["status", "--porcelain"]), "");
+    }
+    // The chat stands in the row of the work it is for.
+    let shown = shown(&host, terminal);
+    assert!(shown.contains(&format!(r#""folder":"{}""#, place.display())), "{shown}");
+}
+
+#[test]
+fn a_pull_request_begins_in_a_branch_of_its_own_from_what_it_has_also_where_the_project_is_there() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    // It is of a fork: no branch of the repository has it.
+    let (work, bare) = (host.0.join("made/charm-gum.git"), host.0.join("srv/charm/gum.git"));
+    git(&work, &["checkout", "--quiet", "--detach", "fix/login"]);
+    git(&work, &["commit", "--quiet", "--allow-empty", "-m", "From a fork"]);
+    git(&work, &["push", "--quiet", bare.to_str().unwrap(), "+HEAD:refs/pull/812/head"]);
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &format!(r#","pull":812{}"#, start("codex", "Look at it", r#","name":"Pull 812""#)))]);
+    let terminal = integer(&said, "terminal");
+    drop(trusts(&host, terminal));
+    let place = PathBuf::from(runs(&host, terminal));
+    assert_eq!(said_by_git(&place, &["log", "-1", "--format=%s"]), "From a fork");
+    assert!(place.ends_with("pull-812") && fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap().ends_with("--\0Look at it\0"), "{}", place.display());
+    arrives(&host);
+    // The project is there now: nothing is cloned, and nobody asks again.
+    let said = host.ok(&["projects", "begin", &key(2), &clone(&folder, &format!(r#","pull":812,"place":"branch"{}"#, start("codex", "And again", "")))]);
+    assert!(said.contains(r#""state":"there""#), "{said}");
+    let terminal = integer(&said, "terminal");
+    let again = PathBuf::from(runs(&host, terminal));
+    assert_eq!(said_by_git(&again, &["log", "-1", "--format=%s"]), "From a fork");
+    assert_ne!(again, place);
+    // A branch, in the same way, and one that is not there says so.
+    let said = host.ok(&["projects", "begin", &key(3), &clone(&folder, &format!(r#","branch":"fix/login","place":"branch"{}"#, start("codex", "The login", "")))]);
+    let terminal = integer(&said, "terminal");
+    runs(&host, terminal);
+    assert_eq!(host.fails(&["projects", "begin", &key(4), &clone(&folder, &format!(r#","branch":"fix/none","place":"branch"{}"#, start("codex", "The login", "")))]).trim_end(), "moonship: It has no branch fix/none.");
+}
+
+#[test]
+fn a_start_that_is_ordered_while_its_repository_is_cloned_goes_into_that_clone() {
+    let host = at_the_gate();
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, "")]);
+    let id = field(&said, "id").to_owned();
+    assert!(coming(&host).contains(r#""words":false"#));
+    let next = host.ok(&["projects", "begin", &key(2), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    let terminal = integer(&next, "terminal");
+    assert!(next.contains(r#""state":"coming""#) && field(&next, "id") == id, "{next}");
+    let row = coming(&host);
+    assert!(row.contains(&format!(r#""key":"{}""#, key(2))) && row.contains(&format!(r#""terminal":{terminal}"#)) && row.contains(r#""words":true"#), "{row}");
+    // Whoever asks by the first key hears of it, too; a third waits.
+    assert_eq!(integer(&host.ok(&["projects", "begin", &key(1), "{}"]), "terminal"), terminal);
+    assert_eq!(host.fails(&["projects", "begin", &key(3), &clone(&folder, &start("codex", "Me too", ""))]).trim_end(), "moonship: gum is still being cloned.");
+    opens(&host, "gate");
+    drop(trusts(&host, terminal));
+    assert!(shows(&host, terminal, r#""end":"done""#).contains("You said: Read the README"));
+    assert!(host.ok(&["projects", "list"]).contains(&format!(r#""id":"{id}""#)));
+}
+
+#[test]
+fn the_first_agent_in_a_project_that_was_cloned_alone_asks_what_its_clone_would_have() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, FROM)]);
+    let id = field(&said, "id").to_owned();
+    arrives(&host);
+    until(|| host.ok(&["projects", "begin", &key(1), "{}"]).contains(r#""state":"there""#));
+    // A Terminal alone starts nothing that reads it.
+    let shell = host.ok(&["projects", "share", &id, "Terminal"]);
+    assert!(!host.0.join(format!("r/chat/{}.sock", integer(&shell, "terminal"))).exists());
+    let first = host.ok(&["projects", "create", &id, "", "--agent", "codex", "--task", "Read the README"]);
+    let terminal = integer(&first, "terminal");
+    let (mut mac, ask, asked) = asks(&host, terminal);
+    assert!(asked.contains(&format!(r#""folder":"{}","address":"github.com/charm/gum","private":[{{"path":".env""#, folder.display())), "{asked}");
+    mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
+    let at = runs(&host, terminal);
+    let place = workspace(&host);
+    assert_eq!(at, place.to_str().unwrap());
+    assert!(place.ends_with("read-the-readme"), "{}", place.display());
+    // The next one there is a start as any other.
+    let next = host.ok(&["projects", "share", &id, "Next", "--agent", "codex", "--task", "Go on"]);
+    assert!(next.contains(r#""head":"#) || next.contains(r#""name":"Next""#), "{next}");
+    runs(&host, integer(&next, "terminal"));
+}
+
+#[test]
+fn a_file_that_is_on_its_way_is_waited_for_by_its_name() {
+    let host = Host::new();
+    super::begin::named(&host);
+    host.install("bin/claude", include_str!("../chat/claude.pl"));
+    host.install("bin/codex", RECORD);
+    let photo = host.0.join("came.jpg");
+    fs::write(&photo, "a photo").unwrap();
+    for (n, agent) in [(1, "chat:claude"), (2, "codex")] {
+        let folder = host.0.join(format!("orbit-{n}"));
+        let order = format!(r#"{{"kind":"new","folder":"{}"{}}}"#, folder.display(), start(agent, "Look at this", r#","awaits":[{"name":"photo.jpg","from":"iPhone"}]"#));
+        let said = host.ok(&["projects", "begin", &key(n), &order]);
+        assert!(said.contains(r#""state":"there""#), "{said}");
+        let terminal = integer(&said, "terminal");
+        until(|| state(&shown(&host, terminal)).contains(r#""held":"Waits for photo.jpg from iPhone.""#));
+        assert!(host.fails(&["projects", "begin-file", &key(n), "other.jpg", photo.to_str().unwrap()]).contains("Nothing waits for other.jpg there."));
+        assert!(!host.0.join("claude.log").exists() && !host.0.join(format!("{terminal}.args")).exists());
+        host.ok(&["projects", "begin-file", &key(n), "photo.jpg", photo.to_str().unwrap()]);
+        if n == 1 {
+            // Moonship made the folder: nobody is asked about it.
+            let read = shows(&host, terminal, r#""end":"done""#);
+            assert!(read.contains("You said: Look at this") && read.contains(photo.to_str().unwrap()) && !read.contains("Do you trust"), "{read}");
+            fs::remove_file(host.0.join("claude.log")).unwrap();
+        } else {
+            runs(&host, terminal);
+            let args = fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap();
+            assert_eq!(args, format!("--\0Look at this\n\n[Attached file: {}]\0", photo.display()));
+        }
+    }
+}
+
+#[test]
+fn whoever_leaves_with_a_message_in_their_field_holds_nobody_up() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    let terminal = integer(&said, "terminal");
+    let (mut mac, ask, _) = asks(&host, terminal);
+    let second = mac.sends("Then run the tests");
+    let (mut phone, _) = Talker::at(&host, terminal, "iPhone");
+    phone.does(&format!(r#"{{"do":"change","id":"{second}","by":"iPhone"}}"#));
+    mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(!host.0.join("claude.log").exists());
+    drop(phone);
+    let read = shows(&host, terminal, r#""end":"done""#);
+    assert!(read.contains(r"You said: Read the README\n\nThen run the tests"), "{read}");
+}
+
+#[test]
+fn a_start_that_got_no_place_says_why_and_is_tried_again() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    let folder = host.0.join("gum");
+    host.ok(&["projects", "begin", &key(1), &clone(&folder, "")]);
+    arrives(&host);
+    let id = field(&host.ok(&["projects", "list"]), "id").to_owned();
+    host.ok(&["projects", "create", &id, "Login"]);
+    // The name is taken meanwhile.
+    let said = host.ok(&["projects", "begin", &key(2), &clone(&folder, &format!(r#","place":"branch"{}"#, start("codex", "The login", r#","name":"Login""#)))]);
+    let terminal = integer(&said, "terminal");
+    let mut mac = trusts(&host, terminal);
+    until(|| shown(&host, terminal).contains("not-started"));
+    let now = shown(&host, terminal);
+    assert!(now.contains("Codex was not started: ") && now.contains(r#"{"id":"start-again","name":"Try Again"},{"id":"start-here","name":"Start in the Project Folder"}"#), "{now}");
+    assert!(state(&now).contains(r#""setup":{"failed":"It was not started"}"#) && now.contains(r#""text":"The login""#) && now.contains(r#""state":"waiting""#), "{now}");
+    // Its words are changed, and it goes into the folder instead.
+    mac.does(r#"{"do":"act","id":"not-started","action":"start-here"}"#);
+    assert_eq!(runs(&host, terminal), folder.to_str().unwrap());
+}
+
+#[test]
+fn a_terminal_alone_is_a_shell_in_the_folder_once_that_is_there() {
+    let host = at_the_gate();
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, r#","start":{"agent":""}"#)]);
+    let terminal = integer(&said, "terminal").to_string();
+    let (mut mac, first) = Talker::at(&host, integer(&said, "terminal"), "This Mac");
+    assert!(state(&first).contains(r#""clone":"#) && state(&first).contains(r#""then":"terminal""#), "{first}");
+    assert!(coming(&host).contains(r#""words":false"#));
+    // Nobody is there who would read it.
+    assert!(mac.ask(r#"{"do":"send","text":"Read the README"}"#).contains("A shell opens here once the folder is there."));
+    drop(mac);
+    opens(&host, "gate");
+    let shell = format!("in {}.", folder.display());
+    let there = comes(|| {
+        host.ok(&["write", &terminal, "echo \"in $PWD.\"\r"]);
+        host.ok(&["read", &terminal]).contains(&shell)
+    });
+    assert!(there, "no shell in it: {}", screen(&host, integer(&said, "terminal")));
+    // The first agent there asks whether the folder is trusted.
+    let first = host.ok(&["projects", "share", field(&said, "id"), "", "--agent", "codex", "--task", "Go"]);
+    assert!(asks(&host, integer(&first, "terminal")).2.contains("Do you trust this folder?"));
+}
+
+#[test]
+fn a_computer_stays_awake_for_as_long_as_a_start_waits_for_its_clone() {
+    let host = at_the_gate();
+    host.install("holds", "#!/bin/sh\necho $$ >> \"$HOME/held\"\nexec sleep 600\n");
+    let core = host.command(&["layout"]).env("MOONSHIP_AWAKE_TOOL", host.0.join("holds")).env("MOONSHIP_AWAKE_AFTER_MS", "200").status();
+    assert!(core.unwrap().success());
+    let holds = || {
+        let held = fs::read_to_string(host.0.join("held")).unwrap_or_default();
+        held.lines().any(|pid| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success())
+    };
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    assert!(comes(holds), "nothing holds it");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(holds());
+    // It may sleep while it waits for a person.
+    opens(&host, "gate");
+    drop(asks(&host, integer(&said, "terminal")));
+    assert!(comes(|| !holds()), "it is held for a question");
+}
+
+#[test]
+fn a_start_on_another_computer_waits_there_and_is_written_to_from_here() {
+    let (here, there) = (Host::new(), at_the_gate());
+    here.bridge_to(&there);
+    let folder = there.0.join("gum");
+    let said = here.ok(&["--on", "studio", "projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    let terminal = integer(&said, "terminal");
+    assert!(here.ok(&["--on", "studio", "projects", "coming", field(&said, "id")]).contains(r#""state":"cloning""#));
+    here.ok(&["--on", "studio", "chat", "send", &terminal.to_string(), "Then run the tests"]);
+    opens(&there, "gate");
+    drop(trusts(&there, terminal));
+    let read = shows(&there, terminal, r#""end":"done""#);
+    assert!(read.contains(r"You said: Read the README\n\nThen run the tests"), "{read}");
+    assert!(here.ok(&["layout"]).is_empty() && here.ok(&["--on", "studio", "projects", "list"]).contains(r#""project":"gum""#));
+}

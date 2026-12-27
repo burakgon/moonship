@@ -66,8 +66,10 @@ pub struct Awaited {
     pub from: String,
 }
 
-/// So many files go with a start, and so many are told that stayed behind.
-const FILES: usize = 100;
+/// So many files are told that stayed behind.
+const BEHIND: usize = 100;
+/// So many go with a start, those on their way with them: as with a message.
+const FILES: usize = crate::uploads::MOST;
 
 impl Order {
     pub fn parse(text: &str) -> Result<Order, String> {
@@ -105,7 +107,7 @@ impl Order {
                 .arr("private")
                 .iter()
                 .filter_map(|one| Some((one.str("path").filter(|path| super::super::settings::shared_path(path).is_ok())?.to_owned(), one.num("size").unwrap_or(0.).max(0.) as u64)))
-                .take(FILES)
+                .take(BEHIND)
                 .collect(),
         });
         let start = match told.get("start") {
@@ -144,6 +146,12 @@ impl Start {
             return Err("Enter a workspace name on one line, up to 512 bytes.".into());
         }
         Ok(start)
+    }
+
+    /// As an order has it, for one that this computer writes itself.
+    pub fn told(&self) -> J {
+        let start = J::obj().with("agent", self.agent.as_str()).with("words", self.words.as_str());
+        start.with("model", self.choice.model.as_str()).with("effort", self.choice.effort.as_str()).with("default", self.choice.none)
     }
 
     /// Whether anything is to be said to the agent.

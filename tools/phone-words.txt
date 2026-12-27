@@ -359,6 +359,7 @@ Removed directory
 This is about the repository %s, in %s.
 this agent’s turn ended.
 the project folder changed.
+What to do is in this file.
 
 # A command line or a program is answered so: how a command is written, and what a program inside a Terminal may not do.
 That names no agent to update.
@@ -431,11 +432,13 @@ Use add NAME COMMAND, edit ID, remove ID, allow ID, deny ID or run ID.
 %s failed (exit %s).
 %spython manage.py runserver
 Name a project by its folder on that computer.
-Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, publish, locate, relocate or remove as projects help says.
+Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, begin, publish, places, check, look, left, left-file, locate, relocate or remove as projects help says.
 Use projects files ID [KEY].
 Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].
 Use projects join ID REPOSITORY [--from KEY].
 Use projects repositories FOLDER, projects repositories FOLDER add PATH or projects repositories FOLDER remove PATH.
+Use projects repositories --find WORDS.
+A start is named by a key of 32 hexadecimal digits.
 %s gets no branch here.
 Name it in --repositories too.
 Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].
@@ -655,6 +658,7 @@ Goes with %s and %s.
 No space left on device
 Disk quota exceeded
 Could not reset index file
+Begin %s
 
 # A part: the whole sentence it goes into has its rows.
 %s (%s of %s)
@@ -771,6 +775,11 @@ Write another name
 The branch %s is still in %s%s.
 %s and
 %s, %s and %s
+Its setup
+The server
+Moonship started again before it came
+Git could not be asked about it
+%s did not send it
 
 # A name, or the signs around one.
 Moonship Workspaces
@@ -794,3 +803,4 @@ Scheduled task
 %s at %s
 %s ago
 Library/Mobile Documents
+Workspace %s

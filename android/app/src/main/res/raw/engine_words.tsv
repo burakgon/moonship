@@ -245,6 +245,41 @@ Setup of %1$s ended with %2$s.	%1$s kurulumu %2$s koduyla bitti.
 Setup of %s was stopped.	%s kurulumu durduruldu.
 Setup of %s may have run.	%s kurulumu çalışmış olabilir.
 Moonship could not run the setup of %1$s: %2$s	Moonship %1$s kurulumunu çalıştıramadı: %2$s
+Its setup can read, change and run files here, and settings kept in the folder can run commands without asking.	Kurulumu buradaki dosyaları okuyabilir, değiştirebilir ve çalıştırabilir; klasördeki ayarlar sormadan komut çalıştırabilir.
+Its setup was not started. Its folder is not trusted.	Kurulumu başlatılmadı. Klasörüne güvenilmiyor.
+It has not started yet.	Henüz başlamadı.
+Cloned %1$s to %2$s	%1$s klonlandı: %2$s
+Copying %1$s files from %2$s	%2$s bilgisayarından %1$s dosya kopyalanıyor
+Copying %1$s from %2$s	%2$s bilgisayarından %1$s kopyalanıyor
+Could not copy %1$s files from %2$s	%2$s bilgisayarından %1$s dosya kopyalanamadı
+Could not copy %1$s from %2$s	%2$s bilgisayarından %1$s kopyalanamadı
+Copied %1$s from %2$s	%2$s bilgisayarından %1$s kopyalandı
+%s was not copied: this repository would commit it.	%s kopyalanmadı: bu depoda commit’e girerdi.
+%s was not copied: it could not be written.	%s kopyalanmadı: yazılamadı.
+%s was not copied: it is no file of this project.	%s kopyalanmadı: bu projenin bir dosyası değil.
+%s was not copied: one is there already.	%s kopyalanmadı: orada zaten bir tane var.
+%s was not copied: it was stopped.	%s kopyalanmadı: durduruldu.
+%s was not copied: Git could not be asked about it.	%s kopyalanmadı: Git’e sorulamadı.
+%s was not copied: Moonship started again before it came.	%s kopyalanmadı: gelmeden önce Moonship yeniden başladı.
+%1$s was not copied: %2$s did not send it.	%1$s kopyalanmadı: %2$s onu göndermedi.
+%1$s was not copied: %2$s	%1$s kopyalanmadı: %2$s
+Go On Without It	Onsuz Devam Et
+Go On Without Them	Onlarsız Devam Et
+Nothing waits for that file here.	Burada o dosyayı bekleyen bir şey yok.
+That is no file.	Bu bir dosya değil.
+It was not started	Başlatılmadı
+It was not started: %s	Başlatılmadı: %s
+%1$s was not started: %2$s	%1$s başlatılmadı: %2$s
+Start in the Project Folder	Proje Klasöründe Başlat
+Nothing is to start there.	Orada başlatılacak bir şey yok.
+That is over by now.	O artık bitti.
+A shell opens here once the folder is there. Nobody reads a message.	Klasör gelince burada bir kabuk açılır. Mesajları okuyan kimse yok.
+It is being changed on %s.	%s cihazında değiştiriliyor.
+Nothing goes while one of them is being changed.	Biri değiştirilirken hiçbiri gönderilmez.
+Waits for %1$s files from %2$s.	%2$s cihazından %1$s dosya bekleniyor.
+Waits for %1$s from %2$s.	%2$s cihazından %1$s bekleniyor.
+Waits for %s files.	%s dosya bekleniyor.
+Waits for %s.	%s bekleniyor.
 Go On	Devam Et
 Run %s?	%s çalıştırılsın mı?
 Edit %s?	%s düzenlensin mi?
@@ -1349,6 +1384,50 @@ Stopped. Nothing was kept.	Durduruldu. Hiçbir şey saklanmadı.
 Git did not say why.	Git nedenini söylemedi.
 Git ended, but Moonship could not note it, so the project was not added. Its folder is at %s: add it with Add Project…, or remove it and clone again.	Git bitirdi ama Moonship bunu kaydedemedi, bu yüzden proje eklenmedi. Klasörü burada: %s. Proje Ekle… ile ekleyin ya da silip yeniden klonlayın.
 Cloned. Add the folder to Moonship to open it.	Klonlandı. Açmak için klasörü Moonship’e ekleyin.
+Couldn’t clone %s	%s klonlanamadı
+%s is still being cloned.	%s hâlâ klonlanıyor.
+Another clone is just beginning. Try again in a moment.	Şu an başka bir klonlama başlıyor. Birazdan yeniden deneyin.
+The clone is just ending. Ask again in a moment.	Klonlama şu an bitiyor. Birazdan yeniden sorun.
+Nothing was kept.	Hiçbir şey saklanmadı.
+Something else is in %s by now. Moonship left it as it is.	%s içinde artık başka bir şey var. Moonship onu olduğu gibi bıraktı.
+%s is there by now.	%s bu arada oluşturulmuş.
+Its tab was closed.	Sekmesi kapatıldı.
+Moonship could not note it on this computer.	Moonship onu bu bilgisayarda kaydedemedi.
+The server did not answer.	Sunucu yanıt vermedi.
+%s does not let this computer read it.	%s, bu bilgisayarın onu okumasına izin vermiyor.
+%s has no such repository, or does not show it to this computer.	%s üzerinde böyle bir depo yok ya da bu bilgisayara gösterilmiyor.
+It has no server to ask.	Sorulacak bir sunucusu yok.
+It has no branch %s, so its folder stands on the usual one.	%s adında bir dalı yok, bu yüzden klasörü her zamanki dalında duruyor.
+It has no branch %s.	%s adında bir dalı yok.
+It has no pull request #%s that can be fetched.	Alınabilecek #%s numaralı bir pull request’i yok.
+Nothing is on its way there any more.	Oraya gelmekte olan bir şey artık yok.
+It has not stopped yet. Look again in a moment.	Henüz durmadı. Birazdan yeniden bakın.
+It is there, and goes on in its tab.	Geldi ve kendi sekmesinde sürüyor.
+Nothing waits for %s there.	Orada %s için bekleyen bir şey yok.
+Cannot open a Terminal for it. Check the settings on this computer.	Onun için bir Terminal açılamıyor. Bu bilgisayardaki ayarları denetleyin.
+Moonship could not keep the start on this computer, so nothing was made. Look at the room on its disk.	Moonship bu başlatmayı bu bilgisayarda saklayamadı, bu yüzden hiçbir şey oluşturulmadı. Diskindeki boş yere bakın.
+Moonship could not keep the start on this computer.	Moonship bu başlatmayı bu bilgisayarda saklayamadı.
+This start is still being made. Ask again in a moment.	Bu başlatma hâlâ sürüyor. Birazdan yeniden sorun.
+That start does not read. Update Moonship on the computer or phone it comes from.	Bu başlatma isteği okunamıyor. Geldiği bilgisayarda ya da telefonda Moonship’i güncelleyin.
+Its start may have been made. Look at %s.	Zaten başlatılmış olabilir. Buraya bakın: %s.
+That was taken back.	Bu geri alındı.
+That start is not there any more.	Bu başlatma artık yok.
+This start waits in another Terminal.	Bu başlatma başka bir Terminal’de bekliyor.
+This start has no place yet.	Bu başlatmanın henüz bir yeri yok.
+A Terminal without an agent takes no words. Choose an agent for them.	Ajanı olmayan bir Terminal’e mesaj yazılamaz. Mesaj için bir ajan seçin.
+Up to %s files go with a start.	Başlatırken en çok %s dosya eklenebilir.
+What goes with a start is up to 64 KB. Put the rest into a file, and attach that.	Başlatırken en çok 64 KB gönderilebilir. Kalanını bir dosyaya koyup onu ekleyin.
+%s is no file of this computer.	%s bu bilgisayarda bir dosya değil.
+%s is a project already.	%s zaten bir proje.
+Nothing can be written in %s.	%s içine yazılamıyor.
+%s is no folder.	%s bir klasör değil.
+%s is not there any more.	%s artık orada değil.
+%1$s would be a part of %2$s: it is inside it, and Git is not on this computer.	%1$s, %2$s projesinin bir parçası olurdu: onun içinde ve bu bilgisayarda Git yok.
+Choose another name, or add that folder as it is.	Başka bir ad seçin ya da o klasörü olduğu gibi ekleyin.
+Name a folder from / or from ~, as ~/Developer/orbit.	/ ya da ~ ile başlayan bir klasör yazın, örneğin ~/Developer/orbit.
+Made without Git, which is not on this computer: it has no branches and no checkpoints.	Bu bilgisayarda Git olmadığı için Git’siz oluşturuldu: dalı ve kontrol noktası olmaz.
+Made without Git: %s	Git’siz oluşturuldu: %s
+That file is none of those that stay behind.	O dosya geride kalanlardan biri değil.
 Git could not be started.	Git başlatılamadı.
 Git could not be followed.	Git izlenemedi.
 Install GitHub CLI (gh) on this computer to see your repositories.	Depolarınızı görmek için bu bilgisayara GitHub CLI (gh) kurun.

@@ -560,7 +560,7 @@ fn check(task: &str, line: &str, folder: &str) -> Result<(), String> {
 fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result<(u32, String), String> {
     let ask = |args: &[&str]| -> Result<J, String> {
         let stream = crate::cli::connect().map_err(|_| "Moonship does not answer on this computer.")?;
-        let text = crate::projects::run(stream, false, args)?;
+        let text = crate::projects::start_run(stream, args)?;
         J::parse(&text).ok_or_else(|| "Moonship gave an answer this run cannot read.".into())
     };
     let list = ask(&["list"])?;

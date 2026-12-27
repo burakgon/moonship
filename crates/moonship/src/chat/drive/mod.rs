@@ -12,6 +12,7 @@ pub mod back;
 pub mod calls;
 pub mod claude;
 pub mod codex;
+pub mod coming;
 pub mod fields;
 pub mod process;
 pub mod follow;
@@ -410,6 +411,15 @@ impl Gate {
             self.look();
         }
         Some(yes)
+    }
+
+    /// Whether what its card asks was answered with a yes elsewhere, so that
+    /// nothing is left to ask here.
+    pub fn answered(&mut self) -> bool {
+        if self.card.is_some() {
+            self.look();
+        }
+        self.open() && self.card.take().is_some()
     }
 
     /// What these folders are called: none where they are the chat's own alone.
@@ -836,6 +846,11 @@ pub trait Driver {
     /// with its request, and answered once it is done.
     fn takes_a_moment(&self, _what: &str) -> bool {
         false
+    }
+    /// The step of a start that waits before its agent is there (0.50), where
+    /// this is one: the program gives it its place once nothing is awaited.
+    fn begins(&mut self) -> Option<&mut coming::Coming> {
+        None
     }
 }
 

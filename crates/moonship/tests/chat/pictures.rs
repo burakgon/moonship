@@ -64,7 +64,7 @@ fn what_an_agent_looked_at_is_told_with_its_steps_and_kept_with_the_chat() {
     let turn = quiet(&mut client);
     assert!(turn.contains(&format!(r#""pictures":[{}]"#, said(&all[0]))) && turn.contains(&format!(r#""pictures":[{},{}]"#, said(&all[1]), said(&all[2]))), "{turn}");
     // Their bytes go only to who asks for them, and where they are to none.
-    assert!(turn.len() < 60_000 && !turn.contains(r#""from":["#), "{} bytes", turn.len());
+    assert!(turn.len() < 60_000 && !turn.contains(r#"from":["#), "{} bytes", turn.len());
     assert_eq!([fetch(&mut client, "toolu_look", 0), fetch(&mut client, "toolu_shots", 0), fetch(&mut client, "toolu_shots", 1)], all.clone().map(Ok));
     // Asked twice under one key, it is read twice: it is no change.
     let ask = |client: &mut Client, n: usize| {
@@ -170,7 +170,7 @@ fn a_picture_an_acp_agent_s_tool_gave_is_told_and_kept_as_claude_code_s_are() {
     let shot = picture(800, 600, 90);
     send(&mut client, &format!("look {}", encoded(&shot)));
     let turn = quiet(&mut client);
-    assert!(turn.contains(&format!(r#""pictures":[{}]"#, said(&shot))) && turn.contains(r#""out":"The page""#) && !turn.contains(r#""from":["#), "{turn}");
+    assert!(turn.contains(&format!(r#""pictures":[{}]"#, said(&shot))) && turn.contains(r#""out":"The page""#) && !turn.contains(r#"from":["#), "{turn}");
     let step = turn.lines().rev().find(|l| l.contains(r#""pictures":["#)).and_then(|l| l.split(r#"{"id":""#).skip(1).find(|s| s.contains(r#""pictures":["#))).and_then(|s| s.split('"').next()).unwrap().to_owned();
     assert_eq!(fetch(&mut client, &step, 0), Ok(shot));
 }

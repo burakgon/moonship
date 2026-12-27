@@ -105,25 +105,22 @@ impl Show {
         if self.paused {
             return;
         }
-        // A new workspace's setup speaks for the chat while it runs, and
-        // once it failed.
-        if let Some(setup) = state.get("setup") {
-            let (status, msg) = match (setup.str("doing"), setup.str("failed")) {
-                (Some(doing), _) => ("working", doing),
-                (_, Some(failed)) => ("error", failed),
-                _ => ("idle", ""),
-            };
-            if status != "idle" {
-                let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
-                let report = format!("\x1b]7501;state={status}:app={}:msg={msg}\x1b\\", self.app);
-                if report != self.status {
-                    let mut out = io::stdout().lock();
-                    let _ = out.write_all(report.as_bytes());
-                    let _ = out.flush();
-                    self.status = report;
-                }
-                return;
+        // What comes before the agent speaks for the chat while it goes on,
+        // and once it failed: the clone of its repository, a new workspace's
+        // setup.
+        let of_setup = |key: &str| state.get("setup").and_then(|setup| setup.str(key));
+        let clones = state.get("clone").and_then(|clone| clone.str("folder")).map(|folder| format!("Cloning {}", folder.rsplit('/').next().unwrap_or(folder)));
+        let before = clones.as_deref().or_else(|| of_setup("doing")).map(|doing| ("working", doing)).or_else(|| of_setup("failed").map(|failed| ("error", failed)));
+        if let Some((status, msg)) = before {
+            let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
+            let report = format!("\x1b]7501;state={status}:app={}:msg={msg}\x1b\\", self.app);
+            if report != self.status {
+                let mut out = io::stdout().lock();
+                let _ = out.write_all(report.as_bytes());
+                let _ = out.flush();
+                self.status = report;
             }
+            return;
         }
         let stop = crate::plan_stop::PlanStop::of_state(state);
         let phase = state.str("phase").unwrap_or("quiet");
@@ -180,6 +177,23 @@ impl Show {
     /// the agent's own program wrote here before it. Whether it was told.
     pub fn mark(&self, chat: &str, folder: &str, mark: u64) -> bool {
         self.tell_resume(chat, folder, Some(mark))
+    }
+
+    /// The Terminal is another program's from here on, which finds it as a
+    /// new one, but for what a person is to know (`said`): nothing of this
+    /// chat's is told for it any more.
+    pub fn leaves(&mut self, said: &[&str]) {
+        let mut out = io::stdout().lock();
+        let _ = write!(out, "\x1b[?2004l\x1b[H\x1b[2J\x1b[3J\x1b]2;\x1b\\\x1b]7501;state=idle:app={}\x1b\\", self.app);
+        if let Ok(token) = std::env::var("OSC7577_TOKEN") {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let _ = write!(out, "\x1b]7577;{}\x1b\\", String::from_utf8_lossy(&crate::resume::cleared(std::process::id() as i32, now, &token)));
+        }
+        for words in said.iter().filter(|words| !words.is_empty()) {
+            let _ = write!(out, "\x1b[31m! {}\x1b[0m\r\n", clean(words));
+        }
+        let _ = out.flush();
+        self.paused = true;
     }
 
     fn tell_resume(&self, chat: &str, folder: &str, mark: Option<u64>) -> bool {

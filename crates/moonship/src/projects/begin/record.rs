@@ -4,6 +4,7 @@
 //! a file of its own beside the clones', written before the first thing is
 //! made and at every step, and kept for a day; one of a clone that did not end
 //! for as long as that is shown, since what was written is in it.
+use crate::chat::journal;
 use crate::chat::js::J;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -140,6 +141,12 @@ impl Record {
     }
 
     pub fn forget(key: &str) {
+        // All of a conversation that its agent was told at once goes with it.
+        if Self::beside(key, ".chat").is_some_and(|by| by.exists())
+            && let Some(record) = Self::read(key)
+        {
+            journal::forget(record.str("chat"));
+        }
         for path in ["", ".lock", ".chat"].iter().filter_map(|what| Self::beside(key, what)) {
             let _ = std::fs::remove_file(path);
         }

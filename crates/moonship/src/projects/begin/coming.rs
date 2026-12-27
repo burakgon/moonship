@@ -99,9 +99,11 @@ pub(crate) fn over(id: &str) -> Option<Over> {
     Some(Over { name: named(&job.folder).to_owned(), why: job.why })
 }
 
-/// Whether the clone `job` is there, and its start waits for the person.
+/// Whether the clone `job` is there and none of the projects yet: its start
+/// waits for the person.
 pub(super) fn waits(job: &Job) -> bool {
-    state(job, cloning::key_of(&job.id).and_then(|key| Record::read(&key)).as_ref()) == Some("trust")
+    let record = cloning::key_of(&job.id).and_then(|key| Record::read(&key)).filter(|record| !record.flag("stands"));
+    state(job, record.as_ref()) == Some("trust")
 }
 
 /// How a clone stands, as the lists have it: none once nothing of it is on its

@@ -62,6 +62,7 @@ pub use talk::begins;
 pub use talk::{NO_WORDS, valid_key};
 pub mod trust;
 
+use crate::projects::begin::place;
 use js::J;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -375,10 +376,15 @@ pub fn path_of(address: &str) -> String {
 pub fn run(args: &[&str]) -> Result<u8, String> {
     match args {
         ["--play", file] => program(Start::Play(file)).map(|()| 0),
-        ["--open", chat] => program(Start::Open(chat, false)).map(|()| 0),
+        ["--open", chat] => program(Start::Open(chat, As::Before)).map(|()| 0),
         // The same program renewed after an update: it goes on with all the
         // person chose, the mode too.
-        ["--open", chat, "--renew"] => program(Start::Open(chat, true)).map(|()| 0),
+        ["--open", chat, "--renew"] => program(Start::Open(chat, As::Renewed)).map(|()| 0),
+        // And once what its start waited for is there (0.50): what was
+        // written meanwhile goes, or the agent begins as in a new chat.
+        ["--open", chat, "--begun"] => program(Start::Open(chat, As::Begun)).map(|()| 0),
+        // A start that waits for its folder.
+        ["--begin", key] => program(Start::Begin(key)).map(|()| 0),
         ["--guard", group, chat] => drive::process::watch(group, chat).map(|()| 0),
         ["--agent", agent, rest @ ..] => {
             let mut new = New { agent, ..New::default() };
@@ -466,8 +472,20 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
 
 enum Start<'a> {
     Play(&'a str),
-    Open(&'a str, bool),
+    Open(&'a str, As),
     New(New<'a>),
+    /// The start by its key, whose repository is cloned first, or whose
+    /// files are on their way (`drive::coming`).
+    Begin(&'a str),
+}
+
+/// How a conversation that is there is opened.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum As {
+    /// As its program left it.
+    Before,
+    Renewed,
+    Begun,
 }
 
 #[derive(Default)]
@@ -493,6 +511,15 @@ struct New<'a> {
 
 /// The program of a chat's Terminal.
 fn program(start: Start) -> Result<(), String> {
+    let waits = match &start {
+        Start::Begin(key) => Some(place::waiting(key).ok_or("That start is not there any more.")?),
+        _ => None,
+    };
+    // Its conversation is there where its program began before.
+    let start = match &waits {
+        Some(waits) if journal::exists(&waits.chat) => Start::Open(&waits.chat, As::Before),
+        _ => start,
+    };
     let mut folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let mut first = None;
     // A new workspace's setup: kept in the head, run before the agent.
@@ -521,7 +548,11 @@ fn program(start: Start) -> Result<(), String> {
                 .with("play", true);
             (talk::Talk::create(&chat, head)?, Box::new(player))
         }
-        Start::Open(chat, renewed) => {
+        Start::Begin(_) => {
+            let (talk, coming) = drive::coming::Coming::begin(waits.clone().ok_or("That start is not there any more.")?)?;
+            (talk, Box::new(coming))
+        }
+        Start::Open(chat, opened) => {
             if !journal::valid(chat) {
                 return Err(format!("{chat} is no chat: one is 32 hexadecimal digits"));
             }
@@ -529,7 +560,7 @@ fn program(start: Start) -> Result<(), String> {
             // transcript, where it has one (rule 8); else it ends unknown.
             // Codex's server tells it, but for what the chat has already.
             let mut known = Vec::new();
-            let talk = talk::Talk::open_then(chat, |talk| {
+            let mut talk = talk::Talk::open_then(chat, |talk| {
                 if talk.head.str("agent") == Some("codex") {
                     known = talk.known();
                 }
@@ -544,9 +575,23 @@ fn program(start: Start) -> Result<(), String> {
                 let items = items.into_iter().map(|item| item.with("turn", id.as_str())).collect();
                 talk.finish_lost(&turn, items, end);
             })?;
+            // What it waits for goes on without anybody, and so does it.
+            if let Some(waits) = talk.begins().and_then(place::waiting) {
+                let (talk, coming) = drive::coming::Coming::again(waits, talk);
+                return shown(talk, Box::new(coming), None);
+            }
+            if let Some(key) = talk.head.str("placed").filter(|key| !key.is_empty()) {
+                place::begun_by_now(key);
+            }
+            // What was written while it waited goes now; without any of it,
+            // and with no setup before it, the agent begins as in a new chat.
+            let begins = opened == As::Begun && talk.known().is_empty() && talk.head.get("setup").is_none();
+            if opened == As::Begun {
+                talk.waits_on();
+            }
             let agent = talk.head.str("agent").map(str::to_owned);
             let chosen = |id: &str| talk.head.str(id).filter(|v| !v.is_empty()).map(str::to_owned);
-            let mode = if renewed { chosen("mode") } else { None };
+            let mode = if opened == As::Before { None } else { chosen("mode") };
             let driver: Box<dyn drive::Driver> = match agent.as_deref() {
                 _ if talk.head.flag("play") => Box::new(play::load("/dev/null")?.1),
                 Some("claude") => {
@@ -563,6 +608,9 @@ fn program(start: Start) -> Result<(), String> {
                     }
                     claude.forked(drive::back::Fork::of(talk.head.get("fork")));
                     claude.knows(&talk.head);
+                    if begins {
+                        said(claude.start());
+                    }
                     Box::new(claude)
                 }
                 Some("codex") => {
@@ -586,6 +634,9 @@ fn program(start: Start) -> Result<(), String> {
                     let mut pi = drive::pi::Pi::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"));
                     pi.forked(&talk.head);
                     pi.knows(&talk.head);
+                    if begins {
+                        said(pi.start());
+                    }
                     Box::new(pi)
                 }
                 Some(agent) if drive::acp::Acp::agent(agent).is_some() => {
@@ -593,8 +644,11 @@ fn program(start: Start) -> Result<(), String> {
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
                     let mut acp = drive::acp::Acp::new(agent, &talk.chat, &place, &session, chosen("model"), mode);
                     acp.effort(chosen("effort"));
-                    acp.replays(talk.len() == 0);
+                    acp.replays(talk.len() == 0 && opened != As::Begun);
                     acp.knows(&talk.head);
+                    if begins {
+                        said(acp.start());
+                    }
                     Box::new(acp)
                 }
                 Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", env!("CARGO_PKG_VERSION"))),
@@ -798,6 +852,19 @@ fn program(start: Start) -> Result<(), String> {
     // The setup first, before the agent's first process; opened again in
     // the middle of it, it is not run again by itself.
     let driver = if again { drive::setup::Setup::again(driver, &talk) } else { drive::setup::Setup::before(driver, &talk.chat, setups) };
+    shown(talk, driver, first)
+}
+
+/// Says where it is read why an agent did not begin.
+fn said(began: Result<(), String>) {
+    if let Err(why) = began {
+        eprintln!("moonship: {why}");
+    }
+}
+
+/// The conversation `talk` with its agent's `driver` in this Terminal, until
+/// it is over; `first` is said to it at once.
+fn shown(talk: talk::Talk, mut driver: Box<dyn drive::Driver>, first: Option<String>) -> Result<(), String> {
     let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|t| t.parse::<u32>().is_ok()).unwrap_or_else(|| format!("p{}", std::process::id()));
     let path = host::socket_path(&terminal);
     let listener = host::listen(&path, true)?;
@@ -806,7 +873,9 @@ fn program(start: Start) -> Result<(), String> {
     let mut show = show::Show::new(talk.head.str("agent").unwrap_or_default(), interactive);
     let name = talk.head.str("name").unwrap_or_default().to_owned();
     let place = talk.head.str("folder").unwrap_or_default().to_owned();
-    show.resume(&talk.chat, &place);
+    // A folder that is on its way is none to open it in again.
+    let at = driver.begins().map_or_else(|| place.clone(), |coming| coming.at().to_owned());
+    show.resume(&talk.chat, &at);
     show.header(&name, &place, &talk.chat);
     if talk.len() > 20 {
         show.items(vec![J::obj().with("id", "earlier").with("kind", "note").with("tone", "plain").with("text", format!("{} earlier items: moonship chat read", talk.len() - 20))]);

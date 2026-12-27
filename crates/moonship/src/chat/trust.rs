@@ -163,9 +163,12 @@ fn ours_path() -> Option<PathBuf> {
 }
 
 /// The folders of Moonship's own record: those a yes for which may be one for
-/// any of `about`, wherever they lie now; with `made` those it made, too.
+/// any of `about`, wherever they lie now; with `made` those it made, too. A
+/// Core whose state is elsewhere than its programs look has one there as well.
 fn ours(about: &[&Path], made: bool) -> Vec<PathBuf> {
-    ours_path().map(|path| kept::of(&path, about, made)).unwrap_or_default()
+    let (own, cores) = (ours_path(), crate::projects::begin::beside("").and_then(|restore| Some(restore.parent()?.join("trusted"))));
+    let other = cores.filter(|cores| own.as_ref() != Some(cores));
+    own.iter().chain(&other).flat_map(|path| kept::of(path, about, made)).collect()
 }
 
 /// Keeps a person's yes for `folder`.

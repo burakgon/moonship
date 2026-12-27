@@ -135,19 +135,15 @@ pub fn unsent(chat: &str) -> Option<Vec<J>> {
     Some(unsent.collect())
 }
 
-/// Takes away the conversation of `chat`, with its files: never one that a
-/// program has open.
+/// Takes away the conversation of `chat`, with its files, or those alone where
+/// it is somewhere else by now: never one that a program has open.
 pub fn forget(chat: &str) {
     if !valid(chat) || held(chat) {
         return;
     }
-    while let Some(path) = find(&folders(), chat) {
-        if let Some(folder) = path.parent() {
-            let _ = std::fs::remove_dir_all(folder.join(chat));
-        }
-        if std::fs::remove_file(path).is_err() {
-            break;
-        }
+    for folder in folders() {
+        let _ = std::fs::remove_dir_all(folder.join(chat));
+        let _ = std::fs::remove_file(folder.join(format!("{chat}.jsonl")));
     }
 }
 

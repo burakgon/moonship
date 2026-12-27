@@ -261,9 +261,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   value FOLDER NAME                     the value of one of a project's variables
   about FOLDER                          its remote, branches and the folders a new
                                         workspace could bring along
-  places                                where a new project goes here, whether Git and a
-                                        GitHub account are, and the folders that are no
-                                        project yet, those agents worked in first
+  places                                where new projects go here, whether there is Git
+                                        and a GitHub account, and the folders that are
+                                        no project yet, those agents worked in first
   check FOLDER                          what stands at a folder, and what making it there
                                         would do
   left FOLDER | left-file FOLDER PATH   what of a project another computer would not get:
@@ -287,6 +287,14 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         make a project in a folder of its own, spelled
                                         from the name: Git, an empty first commit, and
                                         nothing else in it
+  begin KEY ORDER                       make a new project, clone a repository or add a
+                                        folder, and start in it, as one order in JSON:
+                                        done once for one KEY, which is 32 hexadecimal
+                                        digits of your own, however often you ask
+  begin-file KEY NAME PATH              a file that the start of KEY waits for
+  coming ID | coming-stop ID | coming-done ID
+                                        how far the clone of an order is, with what was
+                                        written for it; stop it; or forget it
   publish FOLDER private|public [NAME]  make its repository on GitHub and push
   cleanup FOLDER|all                    the workspaces that can go, and why; each
                                         goes with delete ID KEY
@@ -618,6 +626,13 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     {
         return creation::files(stream, id, key.first().copied());
     }
+    // The first agent in a project that was cloned alone waits for a yes to
+    // its folder.
+    if !remote && let [how @ ("create" | "share"), id, name, options @ ..] = args
+        && let Some(answer) = begin::first_start(&mut stream, how, id, name, options)
+    {
+        return answer;
+    }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
     }
@@ -642,6 +657,16 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     match args {
         ["add" | "keep", saved] if !remote => Ok(repositories::after_saving(&mut stream, saved, answer)),
         _ => Ok(answer),
+    }
+}
+
+/// The start of a scheduled run, whose words come after it: a project that
+/// was cloned alone has the run's own chat ask about its folder.
+pub(crate) fn start_run(stream: UnixStream, args: &[&str]) -> Result<String, String> {
+    match args {
+        ["create", id, name, options @ ..] => creation::create(stream, id, name, options),
+        ["share", id, name, options @ ..] => creation::share(stream, id, name, options),
+        _ => run(stream, false, args),
     }
 }
 

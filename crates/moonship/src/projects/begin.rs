@@ -25,10 +25,11 @@ use crate::chat::js::J;
 pub(super) use clone::ready_for;
 pub(super) use coming::{abandoned, kept_for, starts};
 use order::{Kind, Order};
+#[cfg(test)]
+pub(crate) use order::{Awaited, Behind};
 pub(crate) use order::Start;
 use record::{Record, now_ns, step};
-pub(super) use record::beside;
-pub(crate) use record::BESIDE;
+pub(crate) use record::{BESIDE, beside};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -189,6 +190,40 @@ fn start_in(core: &mut UnixStream, record: &mut Record, order: &Order) -> Result
     Ok(told(record))
 }
 
+/// The start of an agent in the project of row `id`, as the word `how`
+/// (`share`, `create`) has it, where that was cloned alone and nothing began
+/// in it yet: it waits until a person said whether they trust the folder, as
+/// one that was ordered with its clone does, and begins as it was asked for
+/// then. None where it begins as any other.
+pub(super) fn first_start(core: &mut UnixStream, how: &str, id: &str, title: &str, args: &[&str]) -> Option<Result<String, String>> {
+    let first = place::asks(id)?;
+    let start = match creation::agent_of(args, how == "create") {
+        Ok((agent, _, _)) if agent.is_empty() => return None,
+        Ok((agent, words, choice)) => Start { agent: agent.to_owned(), words: words.unwrap_or_default().to_owned(), choice, ..Start::default() },
+        Err(why) => return Some(Err(why)),
+    };
+    // What is wrong with it is said as of any other.
+    if how == "create" && title.is_empty() && !start.says() || !Path::new(first.str("folder")).is_dir() {
+        return None;
+    }
+    let order = J::obj().with("kind", "add").with("folder", first.str("folder")).with("place", if how == "create" { "branch" } else { "folder" }).with("start", start.told());
+    let key = match crate::consult::receipt() {
+        Ok(key) => key,
+        Err(why) => return Some(Err(why)),
+    };
+    let mut record = Record::new(&key, &order.text());
+    for word in ["id", "folder", "address"] {
+        record.set(word, first.str(word));
+    }
+    let asked = args.chunks(2).filter(|pair| pair[0] != "--task").flatten();
+    record.set("args", J::Arr([how, title].iter().chain(asked).map(|word| J::from(*word)).collect()));
+    record.set("person", super::granted_here(core, false, "settings-access").is_ok());
+    record.set("asks", true);
+    record.set("asked", first.key.as_str());
+    let folder = first.str("folder").to_owned();
+    Some(open(core, &mut record, &start, &folder).map(|()| J::obj().with("version", 1u64).with("terminal", record.num("terminal")).with("name", title).text()))
+}
+
 /// Whether a start cannot begin at once: a file is on its way, a chat has
 /// files to take along, or its words are more than a command takes.
 fn waits(start: &Start) -> bool {
@@ -211,15 +246,19 @@ fn open(core: &mut UnixStream, record: &mut Record, start: &Start, at: &str) -> 
 }
 
 /// Adds `folder` by the id it has had since it was on its way, or finds the
-/// project it is by now: its id. This computer's Moonship may just be taking
-/// an update.
+/// project it is by now: its id.
 pub(super) fn add_as(id: &str, folder: &str) -> Result<String, String> {
+    patiently(&["begin-add", id, folder])
+}
+
+/// Asks this computer's Moonship, and asks again for a while where it does not
+/// answer: it may just be taking an update.
+pub(super) fn patiently(args: &[&str]) -> Result<String, String> {
     let until = Instant::now() + Duration::from_secs(15);
     loop {
-        let core = crate::cli::connect().map_err(|_| None);
-        let added = core.and_then(|mut core| exchange(&mut core, false, &["begin-add", id, folder]).map_err(Some));
-        match added {
-            Ok(id) => return Ok(id),
+        let asked = crate::cli::connect().map_err(|_| None).and_then(|mut core| exchange(&mut core, false, args).map_err(Some));
+        match asked {
+            Ok(answer) => return Ok(answer),
             Err(Some(why)) if why != super::UPDATE => return Err(why),
             Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(300)),
             Err(_) => return Err(super::UPDATE.into()),

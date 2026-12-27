@@ -286,7 +286,6 @@ pub(super) fn named(folder: &str) -> Result<PathBuf, String> {
 pub(super) struct Stands {
     pub folder: PathBuf,
     /// The same by its real path, as the list would have it.
-    #[allow(dead_code)]
     pub real: PathBuf,
     pub taken: Taken,
     /// The folders above it that are not there yet, the topmost first.

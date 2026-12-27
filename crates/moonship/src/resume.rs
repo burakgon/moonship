@@ -35,6 +35,12 @@ pub fn marked(pid: i32, time: u64, mark: u64, argv: &[&str], cwd: Option<&str>, 
     sign(format!("pid={pid}:time={time}:mark={mark}"), argv, cwd, token)
 }
 
+/// Takes back what process `pid` told of how it is resumed.
+pub fn cleared(pid: i32, time: u64, token: &str) -> Vec<u8> {
+    let body = format!("pid={pid}:time={time}:clear=1");
+    authentic(body, token)
+}
+
 /// The mark of a report heard good already, if it has one.
 pub fn mark_of(body: &[u8]) -> Option<u64> {
     body.split(|&b| b == b':').find_map(|pair| pair.strip_prefix(b"mark=")).and_then(number)
@@ -46,6 +52,11 @@ fn sign(head: String, argv: &[&str], cwd: Option<&str>, token: &str) -> Vec<u8> 
     if let Some(cwd) = cwd {
         body = format!("{body}:cwd={}", encoded(cwd.as_bytes()));
     }
+    authentic(body, token)
+}
+
+/// `body` with the signature of whoever has the Terminal's `token`.
+fn authentic(body: String, token: &str) -> Vec<u8> {
     let digest = sys::sha256(format!("{body}:{token}").as_bytes());
     let mac: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("{body}:mac={mac}").into_bytes()

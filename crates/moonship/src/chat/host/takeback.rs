@@ -75,6 +75,10 @@ const SLOW_REST: Duration = Duration::from_secs(5 * 60);
 
 impl Taking {
     pub(super) fn new(talk: &mut Talk, driver: &dyn Driver) -> Taking {
+        // The folder of a start that waits may not be there yet.
+        if talk.begins().is_some() {
+            return Taking::default();
+        }
         let keeps = !talk.head.flag("play") && std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_none();
         let folder = talk.head.str("folder").unwrap_or_default().to_owned();
         // As the checkpoints' thread tells a folder in Git, without Git.

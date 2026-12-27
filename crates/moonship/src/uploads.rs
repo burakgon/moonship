@@ -117,6 +117,15 @@ fn keep_in(all: &Path, path: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(done)
 }
 
+/// Keeps `text` as a file named `name`: where it is.
+pub fn written(name: &str, text: &str) -> Result<PathBuf, String> {
+    let all = folder()?;
+    let own = all.join(begin_in(&all, name, &text.len().to_string())?);
+    let (coming, done) = (own.join(format!("{name}{COMING}")), own.join(name));
+    fs::write(&coming, text).and_then(|()| fs::rename(&coming, &done)).map_err(io)?;
+    Ok(done)
+}
+
 fn begin_in(all: &Path, name: &str, bytes: &str) -> Result<String, String> {
     let Some(name) = clean_name(name) else { return Err("A file needs a name.".into()) };
     let bytes: u64 = bytes.parse().map_err(|_| "A file needs its size.")?;

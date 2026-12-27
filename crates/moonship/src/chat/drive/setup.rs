@@ -719,6 +719,10 @@ impl Driver for Setup {
     fn asleep(&self) -> bool {
         self.inner.asleep()
     }
+
+    fn begins(&mut self) -> Option<&mut super::coming::Coming> {
+        self.inner.begins()
+    }
 }
 
 #[cfg(test)]
