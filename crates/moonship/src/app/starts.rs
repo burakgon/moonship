@@ -60,6 +60,7 @@ pub struct Start {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub id: u64,
+    /// The folder of its project: empty where it is in none.
     pub root: String,
     pub project: String,
     pub name: String,
@@ -178,11 +179,16 @@ impl Start {
         if !self.order.name.trim().is_empty() {
             return self.order.name.trim().to_owned();
         }
-        // What is made or brought first is what one waits for.
-        if let Some(begins) = self.order.begins.as_ref().filter(|begins| self.order.words.trim().is_empty() && !matches!(begins.what, What::Loose(_))) {
-            return super::new_work::leaf(begins.what.folder()).to_owned();
+        if !self.order.words.trim().is_empty() {
+            return first_line(&self.order.words);
         }
-        if self.order.words.trim().is_empty() { "Workspace".into() } else { first_line(&self.order.words) }
+        match &self.order.begins {
+            // Without a project nothing is made: it is who starts.
+            Some(begins) if matches!(begins.what, What::Loose(_)) => Some(self.agent()).filter(|agent| !agent.is_empty()).unwrap_or_else(|| "Terminal".into()),
+            // What is made or brought first is what one waits for.
+            Some(begins) => super::new_work::leaf(begins.what.folder()).to_owned(),
+            None => "Workspace".into(),
+        }
     }
 
     /// Whether the list has it by itself now.
@@ -210,11 +216,16 @@ impl Start {
     }
 
     pub fn row(&self) -> Row {
-        let begins = self.order.begins.as_ref();
+        let (root, project) = match self.order.begins.as_ref().map(|begins| &begins.what) {
+            // It is in no project from the first moment on, wherever it works.
+            Some(What::Loose(_)) => (String::new(), String::new()),
+            Some(what) => (what.folder().to_owned(), super::new_work::leaf(what.folder()).to_owned()),
+            None => (self.order.source.root.clone(), self.order.source.project.clone()),
+        };
         Row {
             id: self.id,
-            root: begins.map_or_else(|| self.order.source.root.clone(), |begins| begins.what.folder().to_owned()),
-            project: begins.map_or_else(|| self.order.source.project.clone(), |begins| super::new_work::leaf(begins.what.folder()).to_owned()),
+            root,
+            project,
             name: self.name(),
             folder: self.order.folder().to_owned(),
             agent: self.agent(),

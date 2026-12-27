@@ -243,12 +243,18 @@ impl Bar {
         let quick = self.quick_places(&places);
         places.extend(quick);
         self.list.most = f64::from((y + px(8.) - bottom).max(0));
-        // The row that is lit.
-        if std::mem::take(&mut self.list.reveal)
-            && let Some(row) = places.iter().find(|place| self.in_front(place.kind))
+        // The row that is lit, with its project's name where that is right over
+        // it. One that is not there yet, as of a chat begun a moment ago in no
+        // project, comes into sight with it.
+        if self.list.reveal
+            && let Some(at) = places.iter().position(|place| self.in_front(place.kind))
         {
-            let fade = self.fade();
-            let (start, end) = (row.rect.y - top - fade, row.rect.y + row.rect.height + fade - bottom);
+            // While one starts the rows around it are not those that stay.
+            self.list.reveal = self.starting.iter().any(|start| start.failed.is_none());
+            let (row, fade) = (places[at].rect, self.fade());
+            let name = places[..at].iter().rfind(|place| matches!(place.kind, Kind::Project(..))).map(|place| place.rect);
+            let from = name.filter(|name| name.y + name.height + px(2.) >= row.y).map_or(row.y, |name| name.y);
+            let (start, end) = (from - top - fade, row.y + row.height + fade - bottom);
             self.list.scroll = self.list.scroll.max(f64::from(end)).min(f64::from(start));
         }
         self.list.scroll = self.list.scroll.clamp(0., self.list.most);

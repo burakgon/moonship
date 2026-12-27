@@ -238,15 +238,30 @@ impl Bar {
             let rows = one.rows.iter().filter_map(|key| kinds.get(key).copied()).collect();
             Some(Drawer { key: one.key, group: *group, first: *first, open: one.open, rows, older: one.older })
         };
-        self.list.drawers = shown.into_iter().filter_map(drawer).collect();
+        let drawers: Vec<Drawer> = shown.into_iter().filter_map(drawer).collect();
+        self.list.reveal |= self.front_moves(&drawers) || self.list.order.free(now) && drawers != self.list.drawers;
+        self.list.drawers = drawers;
         self.list.taken = now;
         self.keep_hands();
+    }
+
+    /// Whether the project in front went up past others, as one does that is
+    /// written in again, or comes into the list only now: it is brought into
+    /// sight there. What comes and goes around it is none of its own.
+    fn front_moves(&self, drawers: &[Drawer]) -> bool {
+        let front = |drawer: &Drawer| {
+            let group = &self.list.groups[drawer.group];
+            group.name == self.list.active && group.block(drawer.first).iter().any(|entry| self.shows(&entry.workspace))
+        };
+        let Some(at) = drawers.iter().position(front) else { return false };
+        let Some(was) = self.list.drawers.iter().position(|drawer| drawer.key == drawers[at].key) else { return true };
+        self.list.drawers[..was].iter().any(|passed| drawers[at..].iter().any(|drawer| drawer.key == passed.key))
     }
 
     /// Whether time alone changed where something stands, as it does where
     /// nobody is at the window.
     pub(super) fn order_moves(&mut self) -> bool {
-        let before = std::mem::take(&mut self.list.drawers);
+        let before = self.list.drawers.clone();
         self.take_order();
         self.list.drawers != before
     }

@@ -1110,7 +1110,8 @@ impl Bar {
         }
         // What is asked for and not made yet belongs to its project too.
         self.begun.borrow_mut().retain(|id, _| self.starting.iter().any(|start| start.id == *id));
-        for start in &self.starting {
+        let (loose, starts): (Vec<_>, Vec<_>) = self.starting.iter().partition(|start| start.root.is_empty());
+        for start in starts {
             let entry = self.starting(start, hues.get(start.root.as_str()).copied().unwrap_or(0));
             let after = entries.iter().rposition(|entry| entry.root == start.root);
             entries.insert(after.map_or(entries.len(), |at| at + 1), entry);
@@ -1122,22 +1123,24 @@ impl Bar {
         // here too.
         let there = |ws: &&Workspace| ws.temp && (ws.terminals.is_empty() || self.open_in(ws).next().is_some());
         entries.extend(listed.iter().filter(there).map(|ws| self.entry(ws, 0, false, &order)));
+        entries.extend(loose.into_iter().map(|start| self.starting(start, 0)));
         self.tell_whole(&mut entries);
         entries
     }
 
     fn starting(&self, start: &starts::Row, hue: usize) -> Entry {
         let begun = *self.begun.borrow_mut().entry(start.id).or_insert_with(crate::core::seconds);
+        let temp = start.root.is_empty();
         Entry {
             workspace: String::new(),
             root: start.root.clone(),
-            project: start.project.clone(),
+            project: if temp { NO_PROJECT.into() } else { start.project.clone() },
             terminal: None,
-            letters: self.badge(&start.root, &start.project),
+            letters: if temp { String::new() } else { self.badge(&start.root, &start.project) },
             hue,
             name: start.name.clone(),
             shared: 0,
-            aside: self.called(&start.root, &start.project),
+            aside: if temp { String::new() } else { self.called(&start.root, &start.project) },
             folder: String::new(),
             apart: false,
             issue: String::new(),
@@ -1153,7 +1156,7 @@ impl Bar {
             last: None,
             own: false,
             archived: false,
-            pinned: self.projects.pinned(&start.root),
+            pinned: !temp && self.projects.pinned(&start.root),
             lifted: false,
             agents: vec![],
             helpers: vec![],
@@ -1164,8 +1167,8 @@ impl Bar {
             muted: false,
             touched: None,
             elsewhere: None,
-            project_windowed: self.project_windowed(&start.root),
-            temp: false,
+            project_windowed: !temp && self.project_windowed(&start.root),
+            temp,
         }
     }
 
@@ -1587,6 +1590,8 @@ impl Bar {
     }
 
     pub fn scroll_list(&mut self, dy: f64, precise: bool) -> bool {
+        // They look for something themselves.
+        self.list.reveal = false;
         let before = self.list.scroll;
         let points = if precise { dy } else { dy * 51. };
         self.list.scroll = (before - points * self.scale).clamp(0., self.list.most);
@@ -2455,6 +2460,69 @@ mod tests {
             let clear = |goes_on: bool| if goes_on { bar.fade() } else { 0 };
             assert!(row.y >= bar.list_top() + clear(above) && row.y + row.height <= bar.list_bottom() - clear(below), "{id}: {row:?}");
         }
+    }
+
+    /// What is in front is not lost from sight as it goes elsewhere in the
+    /// list, and one that has no row yet comes into sight with it. Nothing else
+    /// takes the list from where the person moved it.
+    #[test]
+    fn what_is_in_front_comes_into_sight_where_it_goes_to_and_with_its_row() {
+        let mut bar = long_list();
+        (1..=100).for_each(|id| agent(&mut bar, id, "idle", ""));
+        // All of them rest but for those told: nobody wrote there for a day.
+        let since = |told: &[(u32, u64)]| -> Vec<(u32, u64)> {
+            (1..=100).map(|id| told.iter().find(|one| one.0 == id).copied().unwrap_or((id, 86_400 + 60 * u64::from(id)))).collect()
+        };
+        let lit = |bar: &Bar| {
+            let row = bar.list.places.iter().find(|place| bar.in_front(place.kind))?.rect;
+            Some(row.y >= bar.list_top() && row.y + row.height <= bar.list_bottom())
+        };
+        wrote(&mut bar, &since(&[]));
+        shown(&mut bar);
+        bar.touch(false);
+        bar.look_at(90);
+        shown(&mut bar);
+        assert!(bar.list.scroll > 1000. && lit(&bar) == Some(true));
+        // They shut its drawer and write there: it goes to the top, and the
+        // list goes with it.
+        bar.turn_drawer("local", "/code/p90");
+        shown(&mut bar);
+        assert!(bar.list.scroll > 1000. && lit(&bar) == Some(true));
+        wrote(&mut bar, &since(&[(90, 0)]));
+        shown(&mut bar);
+        assert_eq!((bar.list.scroll, lit(&bar)), (0., Some(true)));
+        // They look for something further down, and meanwhile another goes to
+        // the top, as one that is written in on a phone.
+        assert!(bar.scroll_list(-1500., true));
+        wrote(&mut bar, &since(&[(90, 9), (50, 5)]));
+        shown(&mut bar);
+        assert_eq!((bar.list.scroll, lit(&bar)), (1500., Some(false)));
+        // A chat is begun in no project. It has its row there from the first
+        // moment on, and nothing says that its folder is a project.
+        bar.starting = vec![starts::Row { id: 7, root: String::new(), project: String::new(), name: "Why is the disk full".into(), folder: "/home".into(), agent: "Claude Code".into(), failed: None }];
+        assert_eq!(names(&mut bar)[..3], ["project No_Project", "workspace p50", "agent 50"]);
+        assert!(bar.describe().contains(" working Why is the disk full | Starting…\n"));
+        assert_eq!((bar.list.scroll, lit(&bar)), (1500., Some(false)));
+        // Its Terminal comes, and only then does that row go.
+        let temp = Workspace { id: "t".into(), root: "/home".into(), project: "home".into(), folder: "/home".into(), name: "Home".into(), terminals: vec![200], temp: true, ..bar.projects.workspaces[0].clone() };
+        bar.projects.workspaces.push(temp);
+        bar.sidebar.rows.push(Node::Terminal(200));
+        bar.projects.index();
+        agent(&mut bar, 200, "working", "Reading");
+        bar.look_at(200);
+        shown(&mut bar);
+        assert_eq!(lit(&bar), Some(true));
+        bar.starting.clear();
+        shown(&mut bar);
+        assert_eq!((bar.list.scroll, lit(&bar)), (0., Some(true)));
+        // An hour without a hand on it: whoever comes back finds the list made
+        // anew at what is in front.
+        assert!(bar.scroll_list(-1500., true));
+        bar.list.order.touch(crate::core::seconds() - 3601);
+        wrote(&mut bar, &since(&[(90, 9), (50, 5), (7, 1)]));
+        assert!(bar.order_moves());
+        shown(&mut bar);
+        assert_eq!(lit(&bar), Some(true));
     }
 
     #[test]
