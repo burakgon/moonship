@@ -29,3 +29,29 @@ Since when an agent works, waits or rests is noted by the Core, which keeps it t
 - ⌘1 to ⌘9 still count workspaces, not agents: the numbers don't move while agents come and go.
 - An agent that is typed in a shell has a row as soon as it runs there, before it reports anything: the Core knows it by the program in front of that shell, looked at for the first seconds after output begins. Its row goes when it is left. Through `ssh`, or under a name of its own, an agent is known only once it reports.
 - The rules are one file of cases, `docs/cases/list.txt`, which the tests of the window, the iPhone and Android all read.
+
+## Addendum, 2026-12-27 (0.50): one list of all computers, whose drawers shut by themselves
+
+With several computers the list held several lists. A project stood under the heading of its computer, in the order it was once put in, with every row it had. Most of those rows had not been written in for days, and what a person had just written in was somewhere among them, on a busy day more often out of sight than in it.
+
+The list is now one, of all computers together, by when the person last wrote (ADR-0057). A project in it is a drawer:
+
+- **A drawer is open for twelve hours after its person last wrote there**, and for as long as something in it works, asks, failed or has an answer nobody read. Else it is one line: the project's name, how many rows it has where that is more than one, and when its person last wrote there. Of what is in it such a line tells one thing alone, that something asks, by the sign at its end, which leads there.
+- **Nothing moves under a hand.** The order is made anew, and drawers shut, only once nobody touched the window for an hour. Each window and each phone does that by itself, since only it knows whether it is used. There is one exception: a project that is written in while it is shut comes to the top at once, open.
+- **A hand goes first.** What a person opened stays open as long as if they had written there, what they shut stays shut until they write there, and neither moves. Each window's computer and each phone keeps that for its own list, as it did with what was folded.
+- **The rows of a project stand by the same times.** Two or more that were not written in for twelve hours are under one line at the foot, "6 more". The one in front is never among them, nor one that is pinned, works or asks.
+- **What is done for one task is one piece of work** and keeps its place as a whole. Its row is that of the first agent in the order of its tabs; further ones stand a step in under it. So a second agent does not turn the name into a line of its own any more.
+- **A conversation has one name**: the one its person gave, else its own title, else the first words that were written. It is the same in the list, on its tab and over its chat. Before, the row had the first words and the tab the title, for the same thing. The computer tells which names a person gave, with `"named":true` in `projects list`: all others are only the first words.
+- **A second line stands only where something is said to the person**: a question, an answer nobody read, a failure. What an agent does just now is in the tip of its row and in its chat.
+- **Only what is unusual is told.** A branch where it is not `main` or `master`, an agent's mark where it is not the agent that new work starts with there, a pull request once, on the row of the folder it belongs to. The right edge says how it goes, or else how long ago the person wrote.
+- **A computer has no heading.** A project of another one has that computer's name beside its own. It is cut in its middle, since such names often differ at their end alone, and keeps 62 points, for which the project's name gives way. One here says "This Mac" where a namesake is on another. With one computer no name stands anywhere.
+- **A computer that does not answer keeps its projects in their places**, at half their strength and without a sign of work, which nobody knows. A press waits for it, says so, and offers Try Again. What each computer told last is kept here for that, for the person's own eyes alone and without a word that was said, so that a new window has every place from its start. What the person disconnected leaves the list at once.
+- **What is in no project has a drawer too**, No Project, one for each computer and only while something is in it. A project that is still being cloned has its place from the start, and says how far it is.
+
+⌘1 to ⌘9 count from the top of this list, whether a drawer is open or shut, so what they lead to changes with the order.
+
+What was turned down:
+
+- **The person's own order, with drawers that shut in place**: what one comes back to was in sight on a quiet day, and on a busy one less than half of the time.
+- **The order made anew at every message**: the best in sight, and rows would change places under the pointer five times as often, always while the person works.
+- **The computers' headings, with this order under each**: what was just written in on another computer would stand under everything of this one.

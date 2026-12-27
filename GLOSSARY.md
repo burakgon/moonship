@@ -14,7 +14,7 @@ _Avoid_: session, block, space, workspace, process
 A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Once connected it is kept so, whatever ends it on the way, until you disconnect. Disconnecting keeps the Terminals on that computer running.
 
 **Computers**
-The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the Sidebar's foot or the bar at the bottom, Go ▸ Computers…, a computer's heading, or Computers and Phones in Settings.
+The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the Sidebar's foot or the bar at the bottom, Go ▸ Computers…, or Computers and Phones in Settings.
 
 **Phone**
 A phone or tablet whose app is connected with this computer. Its app gives it an id once, by which the computer knows it from then on, and it goes by its name. It reaches the computers that a person gave it **through** this one: all that are saved here, also one added later, or some of them (ADR-0071).
@@ -63,8 +63,12 @@ Close its Terminals, take its rows off the list and forget what was set for it o
 _Avoid_: delete, forget, archive
 
 **Sidebar**:
-The list on the left. Each computer has a heading, and its Projects stand under it, in the user's own order and in the **Groups** they made. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer, a Group and a Project (ADR-0024). A row **Marked Done** waits folded at its Project's foot, a **Snoozed** one until its time, and an **Archived** workspace on a page of its own. Under the list Pull Requests and Scheduled Tasks each have a row from the first use of their page on, until the user hides it. At the Sidebar's foot stand Computers, the bell of **Notifications** and Settings, unless the **Bar at the bottom** holds them.
+The list on the left: the Projects of all connected computers together, the one the user last wrote in on top (ADR-0057). Each is a **Drawer**. One of another computer has that computer's name beside its own. Under a Project stand the Agents in its own folder and the workspaces made for a task, by the same order. A row shows what its conversation is called and at its end its Status, or how long ago the user wrote there; a second line stands only for a question, an answer nobody read and a failure. A workspace with several Agents has a row for each further one under it. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row (ADR-0024). A row **Marked Done** waits folded at its Project's foot, a **Snoozed** one until its time, and an **Archived** workspace on a page of its own. Under the list Pull Requests and Scheduled Tasks each have a row from the first use of their page on, until the user hides it. At the Sidebar's foot stand Computers, the bell of **Notifications** and Settings, unless the **Bar at the bottom** holds them.
 _Avoid_: tab bar, navigator, folder tree
+
+**Drawer**:
+A **Project** in the list with its rows. It is open for twelve hours after the user last wrote there, and while something in it works, asks, failed or has an answer nobody read. Shut, it is one line that says when the user last wrote there. It shuts by itself only after an hour in which nobody touched the window; the user opens and shuts it with the arrow (ADR-0024). Rows of an open one that are older than twelve hours are under one line, such as “6 more”.
+_Avoid_: folder, group, section, collapsed project
 
 **Main area**:
 The card between the Sidebar and the optional right panel. It shows the tabs and Panes of the workspace in front, its files and its changes.
@@ -111,15 +115,11 @@ A group of Terminals shown side by side. Several Splits can exist at once. Each 
 _Avoid_: layout, window, workspace, folder
 
 **Pin**:
-A mark that keeps a workspace at the top of its computer’s list.
+A mark that keeps a **Project** at the top of the list, or a row at the top of its Project. It is the one thing the user does to the order.
 _Avoid_: favorite, star
 
-**Group**:
-A name and a colour the user gives some **Projects** of one computer, over which it has a heading in the list. A Project is in one Group at most. Folded, a Group shows how many Agents are in it and only the rows that wait for the user. It is kept by the computer that has the Projects, as their order is, and goes with its last Project (ADR-0057).
-_Avoid_: folder, category, section, workspace
-
 **Name**:
-What the user calls a Terminal, shown in place of the title its program sets wherever Moonship calls it. Taking the name away gives the title back. An agent's title is what its conversation is called; Moonship itself names no Terminal.
+What the user calls a Terminal, shown in place of the title its program sets wherever Moonship calls it. Taking the name away gives the title back. An agent's title is what its conversation is called, and a workspace made for a task goes by its first Agent's; Moonship itself names no Terminal.
 _Avoid_: label, alias, title (for the user's word)
 
 **Find bar**:

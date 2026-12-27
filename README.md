@@ -32,7 +32,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="Moonship. At the left a list of two computers: under each project its agents, each with the name of its conversation, what it last said and how it goes. One of them waits for an answer. In the middle Claude Code at work. At the right the four files it changed, under the words for a commit.">
+  <img src="docs/images/hero-light.png" alt="Moonship. At the left the projects of two computers in one list: under each its agents, each with the name of its conversation and how it goes. One of them waits for an answer. In the middle Claude Code at work. At the right the four files it changed, under the words for a commit.">
 </picture>
 
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
@@ -98,7 +98,9 @@ Press **+** beside the tabs. One card has a terminal, your conversations to resu
 
 ## See who needs you
 
-Every agent has a row in the list, under its project and the computer it is on: the one in each tab, the ones you typed into a shell, and the helpers they opened. A row says what the conversation is called, what the agent last said, and since when. A blue ring means it is at work, a green check that it is done, and amber that it waits for you. What rests steps back. Fold a project, and its line still tells how many agents it has and whether one needs you. Drag your projects into the order you want, or one onto another for a group with a name and a colour: every window and phone shows the same. **⌘J** goes to the next one that waits, on whichever computer that is.
+One list has the projects of all your computers, the one you last wrote in on top. Under each every agent has a row: the one in each tab, the ones you typed into a shell, and the helpers they opened. A row says what the conversation is called and how it goes. A blue ring means it is at work, a green check that it is done, and amber that it waits for you, with what it asks under it. Press a project’s name, and you are back in the conversation you left there. **⌘J** goes to the next one that waits, on whichever computer that is.
+
+The list keeps itself in order. A project you haven’t written in since yesterday shuts into one line that says how long ago that was, and opens by itself when something in it needs you. Nothing moves while you work, and every window and phone has the same order. [How the list stands](docs/projects.md#the-order-of-the-list).
 
 Agents tell Moonship what they do themselves. One question is read from the screen: whether you trust a new folder, which an agent asks before it can tell anything.
 

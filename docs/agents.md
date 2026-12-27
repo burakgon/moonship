@@ -4,7 +4,7 @@ Moonship runs the coding agents you already use in their own interface: Claude C
 
 ## What an agent tells
 
-Every agent has a row in the list, under its project: its maker's mark, what its conversation is called, and under that what it last said or asks and since when. Several agents in the tabs of one project each have their own, and so has one you start by typing its name in a shell, such as `claude` or `codex`, from the moment it runs. A workspace made for a task has one row by the task's name, and with a second agent one for each under it. A plain shell has none.
+Every agent has a row in the list, under its project, by what its conversation is called: the name you gave it, else its own title, else the first words you wrote. The same name stands on its tab and over its chat. Under it stands what it asks you, what it answered while you were away, or why it failed; what it does just now is in the tip of its row. Its maker's mark is beside the name where it is not the agent you start new work with. Several agents in the tabs of one project each have a row, and so has one you start by typing its name in a shell, such as `claude` or `codex`, from the moment it runs. A workspace made for a task has one row, and further agents in it one each under that. A plain shell has none. [In which order they stand](projects.md#the-order-of-the-list).
 
 | You see | It means |
 |---|---|
@@ -13,7 +13,8 @@ Every agent has a row in the list, under its project: its maker's mark, what its
 | A green check | It is done, and you haven’t looked yet |
 | A red mark | It stopped with an error |
 | The same marks in grey | The program rang or sent a notification. It doesn’t say what it does |
-| A moon | You put it to sleep: its program has ended, and its conversation is there when you [wake it](#put-to-sleep) |
+| How long ago | Nothing goes on: that is when you last wrote to it |
+| A moon, on its tab | You put it to sleep: its program has ended, and its conversation is there when you [wake it](#put-to-sleep) |
 
 Press **⌘J** on Mac or **Ctrl+Shift+J** on Linux to go to the next agent that waits. When one starts to wait and you are not looking at it, Moonship plays a short sound, sends a notification and puts a number on the Dock icon. Settings › Notifications says what rings.
 
@@ -23,7 +24,7 @@ Claude Code, Codex, OpenCode, Pi and Antigravity report this by themselves. Any 
 
 Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you work with their own program. As a **chat** Moonship shows the conversation as text, steps and cards. Both use your own account, your settings and your agent’s permissions. OpenCode and the agents that speak ACP, such as Gemini CLI, have the chat where you start them as one, and else the terminal.
 
-**An agent you started in a terminal**, also by typing `claude`, `codex`, `pi` or `agy` in a shell, can be read and answered as a chat while it goes on there. Press **Chat** at the right end of the tabs, or **⌥⌘T** on Mac and **Ctrl+Alt+Shift+T** on Linux. **Terminal** brings its own program back, with nothing stopped and nothing lost either way. It is one conversation: what you write or allow in one is in the other at once. Moonship remembers what you chose for each conversation, in every window and after a restart. What can only be chosen in the terminal, such as a list the agent draws itself, has a button that takes you there. The chat is of the conversation the terminal shows: open another one there, and its chat is there. Notes on lines of a file, and Ask an Agent, offer such an agent as they offer a chat, a Codex typed in a shell too, and after the workspace’s own agents those of the other workspaces in the file’s folder; the words go into its prompt once it is in front. An agent you typed in a shell and stopped with Ctrl-Z keeps its row in the list, “Stopped with Ctrl-Z · type fg”, dimmed and ringing nothing. Until `fg` brings it back it takes no words: notes on lines and Ask an Agent pass it by, and a message from its chat waits, saying why.
+**An agent you started in a terminal**, also by typing `claude`, `codex`, `pi` or `agy` in a shell, can be read and answered as a chat while it goes on there. Press **Chat** at the right end of the tabs, or **⌥⌘T** on Mac and **Ctrl+Alt+Shift+T** on Linux. **Terminal** brings its own program back, with nothing stopped and nothing lost either way. It is one conversation: what you write or allow in one is in the other at once. Moonship remembers what you chose for each conversation, in every window and after a restart. What can only be chosen in the terminal, such as a list the agent draws itself, has a button that takes you there. The chat is of the conversation the terminal shows: open another one there, and its chat is there. Notes on lines of a file, and Ask an Agent, offer such an agent as they offer a chat, a Codex typed in a shell too, and after the workspace’s own agents those of the other workspaces in the file’s folder; the words go into its prompt once it is in front. An agent you typed in a shell and stopped with Ctrl-Z keeps its row in the list, dimmed and ringing nothing, and the tip of the row says “Stopped with Ctrl-Z · type fg”. Until `fg` brings it back it takes no words: notes on lines and Ask an Agent pass it by, and a message from its chat waits, saying why.
 
 | In a terminal | Good to know |
 |---|---|
@@ -245,12 +246,12 @@ An agent that has nothing to do holds its memory for as long as its tab is open,
 |---|---|
 | Put one to sleep | **Put to Sleep** in the menu of its row, its tab or its text, or in the File menu |
 | Put several to sleep | The same in the menu of a workspace, or in **…** once you chose rows |
-| Put every quiet one to sleep but the one in front | **Put Quiet Agents to Sleep** in the File menu, or in the menu of a computer |
+| Put every quiet one to sleep but the one in front | **Put Quiet Agents to Sleep** in the File menu, or in the **…** of a computer in **Settings › Computers and Phones** |
 | Wake one | Return in its terminal, **Wake** in the bar there, in its menu or in its chat, or a message to it, also from your phone or with `moonship chat send 7 "Go on"` |
 | Wake those you just put to sleep | **Undo**, beside the words that say how much memory is free again |
 | Do it from a shell | `moonship sleep 7 9`, `moonship sleep --quiet`, `moonship wake 7`. For a computer you connected, `moonship --on studio sleep 7` |
 
-A moon marks an agent that sleeps, in the list, on its tab and in its terminal, and its row keeps what it said last. An answer you have not looked at keeps its green check until you do. You can scroll its last screen, search it and copy from it, and read its whole conversation as a chat. **asleep** in Search finds it, and leads there without waking it; **Resume a Conversation…** goes there and wakes it. Give both commands of the File menu a key in Keyboard Shortcuts… if you like.
+A moon marks an agent that sleeps, on its tab and in its terminal. In the list its row says how long ago you wrote to it, as that of any quiet one, and its tip that it is asleep and what it said last. An answer you have not looked at keeps its green check until you do. You can scroll its last screen, search it and copy from it, and read its whole conversation as a chat. **asleep** in Search finds it, and leads there without waking it; **Resume a Conversation…** goes there and wakes it. Give both commands of the File menu a key in Keyboard Shortcuts… if you like.
 
 **Which can.** Claude Code, Codex, Pi and Antigravity, in a terminal, while they are quiet and once something was said to them. While one works, asks you something, is stopped with Ctrl-Z, goes on by itself when its plan renews or has a Helper at work, the menu says so in place of doing it. An old version that does not tell Moonship what it does is looked at as you press it, and stays awake if it works. So does a Codex while a sub-agent of its goes on after the answer. One that runs in tmux, or in another program that keeps it open, stays awake too, and so does a Claude Code whose conversation went to the background. OpenCode cannot, as of its version 2.6.7: it does not tell Moonship how to open its conversation again. A shell is never put to sleep. A chat of its own has no **Put to Sleep**, for it rests by itself: after ten quiet minutes it lets its agent’s program go, and your next message starts it again.
 

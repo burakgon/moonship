@@ -8,12 +8,12 @@ several agents work on one project without getting in each other’s way.
 ## Add a project
 
 Choose **File → Open Folder…** (⌘O on Mac, Ctrl+Shift+L on Linux), open a
-folder with Moonship from the Finder, the Dock or a file manager, press **+**
-beside a computer in the Sidebar, or run a command in a folder. An empty folder
-works too. The folder joins the list and [its page](#start-a-workspace) comes in
-front; nothing starts in it before you ask. **+** opens **Add Project** for that
-computer, with three ways side by side: **Folder** adds one that is there, as it
-is; **Clone** brings a repository from its address; **New** makes one.
+folder with Moonship from the Finder, the Dock or a file manager, or run a
+command in a folder. An empty folder works too. The folder joins the list and
+[its page](#start-a-workspace) comes in front; nothing starts in it before you
+ask. **File → Add Project…** has three ways side by side, on the computer in
+front: **Folder** adds one that is there, as it is; **Clone** brings a
+repository from its address; **New** makes one.
 
 A command you run in your home folder, Desktop, Documents, Downloads or the
 folder your projects are in adds nothing to the list: it runs [without a
@@ -110,8 +110,8 @@ home folder where you choose no other, and nothing is added to your projects.
 
 **⇧⌘N** on a Mac or **Ctrl+Alt+N** on Linux opens a shell in your home folder at
 once, whatever is in front and wherever new Terminals start; with another
-computer in front, in the home folder there. So does a click on the **+** beside
-the computer in the Sidebar while you hold ⌘ (Ctrl on Linux). For one in another
+computer in front, in the home folder there. So does the **+** beside **No
+Project** in the list, on the computer that heading is for. For one in another
 folder, use the menu of that folder in Files.
 
 It has what a workspace has: tabs, splits, agents, chats, Files and Changes.
@@ -153,7 +153,8 @@ moonship projects keep ID
 
 ## Start a workspace
 
-Choose a project in the list: its name opens its page for new work. **⌘N** on
+The **+** beside a project in the list opens its page for new work, and so does
+its name while nothing is open there. **⌘N** on
 Mac or **Ctrl+Shift+N** on Linux, or **New Work** in the list, opens the page of
 the project you are in. A project of a computer that is not connected connects
 to it first. The page has a tab of its own, **New Work**, and belongs to its
@@ -227,8 +228,8 @@ The card asks three things: what is to be done, who does it, and where.
   no tab open: the page has its folder chosen, and what you start goes on
   there, on its branch. The **×** beside it brings the two places back.
 
-The page goes at once, and the list says **Starting…** until the workspace
-is there. Start another one or go on with something else: you are taken to
+The page goes at once, and the list has a row for the work, with a ring at its
+end until the workspace is there. Start another one or go on with something else: you are taken to
 the new one only if you stayed. What you type meanwhile goes to it. If it
 can’t be made, the row says why. Choose it to get the page back with
 everything you wrote. Escape goes back to where you were. The page keeps the
@@ -253,7 +254,7 @@ links and never replaces a file.
 
 ## The project's page
 
-The gear on a project's row, **Project Settings**, opens its page in
+**Project Settings…** in a project's menu opens its page in
 **Settings › Projects**, one page for each project, with seven tabs: **New
 Work**, **Setup**, **Variables**, **Actions**, **Git Hooks**, **Cleanup** and
 **Name and Mark**. **New Work** says what new work starts with, where it
@@ -417,11 +418,14 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
   work opens with its folder chosen. No press in the list starts a terminal by
   itself. To open one, press **⌘T** (Ctrl+Shift+T on Linux), or choose **New
   Tab** in the menu of a row.
-- A project’s name opens [its page](#start-a-workspace), also while tabs of it
-  are open; Escape goes back to where you were. Its coloured mark folds and
-  unfolds it, the gear has its settings, and **+** does what the name does.
-  Folded, the sign at the end of its line goes to the agent that waits for you.
-- **⌘1** to **⌘9** (Ctrl+Shift+1 to 9 on Linux), and a project in **⌘P**, go
+- A project’s name leads back to your work in it: to the conversation you last
+  wrote in, or, where no agent is, to the terminal you last looked at. With
+  nothing open there it opens [its page](#start-a-workspace), as the **+** beside
+  it always does. The arrow, which its coloured mark becomes under the pointer,
+  only opens and shuts its rows. While they are shut, the sign at the end of its
+  line goes to the agent that waits for you.
+- **⌘1** to **⌘9** (Ctrl+Shift+1 to 9 on Linux) count the list from its top,
+  whether a project's rows are open or shut. They, and a project in **⌘P**, go
   back to the tab you used last there. With none open they open its page.
 - The **+** beside the tabs opens a terminal, an agent or the browser in the
   same workspace, in its folder, wherever a shell has gone since.
@@ -429,9 +433,10 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
   corner, or **⇧⌘T**, puts it where it was, in its split and with its helpers:
   its program went on until then. What you wrote in a chat and did not send
   goes into the project's drafts, and the line in the corner says so.
-- **Rename…** in the menu of a row changes its name. The folder and the branch
-  keep theirs.
-- **Pin to Top** keeps a workspace at the top of its computer.
+- **Rename…** in the menu of a row changes its name, on its tab and over its chat
+  too. The folder and the branch keep theirs.
+- **Pin to Top** keeps a project at the top of the list, and work at the top of
+  its project.
 - **Files** at the right has the files of the workspace. Choose one to read or
   edit it in a tab. **⌘P** finds it by name, with a line if you add one:
   `render.rs:42`. Of several repositories each is a folder at the top, and
@@ -449,6 +454,28 @@ There is nothing to arrange. Each computer keeps when you last wrote in its
 projects, so every window and phone has the same order. **Pin to Top** in a
 project’s menu holds it above the others. [Why it works this
 way](adr/0057-the-lists-order-and-its-groups-are-kept-by-the-computer-that-has-the-projects.md).
+
+A project you did not write in for twelve hours shuts into one line by itself: its
+name, how many rows it has, and when you last wrote there. It stands open for as
+long as something in it works, asks you, failed or has an answer you have not
+read. In an open one, two or more rows that are as old as that are under one line
+at its foot, such as **6 more**. A press on it shows them.
+
+Nothing moves and nothing shuts while you are there. The order is made anew once
+nobody touched the window for an hour, so what you come back to is in the order of
+now. Only a project you write in while it is shut comes to the top at once, open.
+Open or shut one yourself with its arrow, and it stays where it is: shut until you
+write there, or open for twelve hours, also after a restart.
+
+A row says what its conversation is called, and at its end how it goes or how long
+ago you wrote there. A second line stands under it only for a question, an answer
+you have not read, and a failure. What an agent does just now is in the row’s tip,
+with its branch and its issue. The branch of a project’s own folder stands beside
+its name where it is not `main` or `master`.
+
+What you do without a project stands under **No Project**, one for each computer,
+while there is any. A project that is still being cloned has its place from the
+start, and says how far it is.
 
 ## Open it in a window of its own
 

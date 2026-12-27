@@ -52,22 +52,26 @@ into the other by itself.
 
 ## In the window
 
-Each computer has a heading in the list. A green dot means it is connected.
+The projects of all your computers stand in one list, [the one you last wrote in
+on top](projects.md#the-order-of-the-list). One of another computer has that
+computer's name beside its own, behind a small screen. Where two computers have
+a project of the same name, the one here says **This Mac**, or **This Computer**
+on Linux.
 
-- Choose an agent or a task under it to go there, or a project to start work in
-  it. The **+** on the heading [adds a project](projects.md#add-a-project) to
-  that computer.
-- **Connect** stands on the heading of a computer you disconnected, or have not
-  connected yet. Press it once: from then on that computer stays connected until
-  you choose **Disconnect**. Moonship never dials an address you did not ask for.
-- Choose the heading to fold its workspaces away. An agent that waits there
-  still counts, and **⌘J** still finds it.
+- Choose an agent, a task or a project there to go on with it. [New
+  work](projects.md#start-a-workspace) starts on any of your computers.
+- **Connect** a computer in **Computers and Phones**, or choose it in the menu of
+  the computer in front, at the foot of the Sidebar. You do it once: from then on
+  that computer stays connected until you choose **Disconnect**. Moonship never
+  dials an address you did not ask for.
+- An agent that waits there counts as one here does, and **⌘J** finds it.
 - **Open in New Window** in the menu of a project or a workspace gives it [a
   window of its own](projects.md#open-it-in-a-window-of-its-own), to see it beside
   the work on another computer.
-- Right-click the heading to open a folder, disconnect, or change the address
-  in **Computer Settings…**. Disconnecting closes nothing: the programs go on
-  over there.
+- The **…** of a computer in **Computers and Phones** has **Disconnect**, its
+  address under **Edit…**, and **Put Quiet Agents to Sleep**. Disconnecting closes
+  nothing: the programs go on over there, and its projects leave the list until
+  you connect it again.
 
 Drop files on a terminal over there, or paste them or a picture with ⌘V: they go
 over first, with a line in the terminal while they go, and then their paths
@@ -92,11 +96,18 @@ five, then ten, so that it doesn’t shut you out. Only two things wait for you:
 computer that shows another host key or another Moonship than before, and one
 whose saved address can’t be read any more.
 
-The rows of another computer stay in the list for 20 seconds after its
-connection breaks, while Moonship connects again. Press one, or a notification
-from there, and it opens as soon as that computer answers: until then the window
-says that it is connecting. The next thing you press takes that back. If it does
-not answer in that time, the rows go until it is back.
+The projects of a computer that does not answer stay in the list where they are,
+dimmed, with the screen beside its name crossed: nobody knows what goes on there
+now. Point at one, and it says why and how old what you see is. Press one, or a
+notification from there, and it opens as soon as that computer answers: until
+then the window says that it is connecting. The next thing you press takes that
+back. If there is no answer within 20 seconds, the window says why, with **Try
+Again**.
+
+What each of them told last is kept on this computer, readable by you alone: the
+names of its projects and rows and when you wrote there, and no word that was
+said. So a new window has every project in its place before the first of them
+answers.
 
 Your computer keeps its connections when you quit Moonship, and on a Mac also
 when you force it to quit. What ends them all the same, as a restart or a

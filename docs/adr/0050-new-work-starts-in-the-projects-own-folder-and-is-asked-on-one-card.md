@@ -28,3 +28,15 @@ This changes two earlier decisions. ADR-0015 starts new work at a branch's tip: 
 - Work with words has a row of its own in the list, also where it shares the project's folder, since the words name it. Started without words it is a tab of the folder's row. In a temp project, which is one row until it is kept, it is a tab either way.
 - A computer tells where new work goes in `place` of its `lastStart`, and `projects bases` tells how many files are not committed in `changed`. One of before tells neither, and the line has no number. One that keeps a single row for a folder cannot tell two pieces of work there apart: a new branch stays the usual place on it.
 - The workspaces that are there, scheduled tasks and `moonship projects create` are as they were.
+
+## Addendum, 2026-12-27 (0.50): a project's name leads to its work
+
+In the list a project's name opened this page, and so did the "+" beside it: two places that did the same, and none that led back to what the person had been doing in the project. Going on is what a project is pressed for most.
+
+- **The name leads to the conversation its person last wrote in**, or to the Terminal they last looked at where no agent is. If its drawer is shut it opens (ADR-0024). Where that is in front already nothing happens: the name never shuts anything.
+- **With nothing open there it opens this page**, as it did.
+- **"+" is the page**, in its project; so are New Work and ⌘N.
+- **The arrow**, which a project's tile turns into under the pointer, only opens and shuts the drawer, for a look inside without leaving what is in front.
+- **What leads to a row from somewhere else**, Search, a notification or a key, opens its drawer where it stands.
+
+A press in the list still starts no Terminal by itself. A project of a computer that does not answer is gone to once it does, by the same rule.

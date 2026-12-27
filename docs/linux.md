@@ -79,7 +79,7 @@ PATH if needed. Start Moonship from the app menu or run the command below.
 ~/.local/bin/moonship app
 ```
 
-The window is the same as on a Mac: the list of your computers and workspaces
+The window is the same as on a Mac: the list of your projects on all computers
 at the left, the tabs and the terminal in the middle, **Changes** and
 **Files** at the right. Moonship's own strip is the top of the window: the
 system's title bar is gone, and the main menu (**F10**, also in full screen),

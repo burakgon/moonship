@@ -1,6 +1,6 @@
 # What the list shows, as cases (ADR-0024, ADR-0050). The tests of the window
-# (crates/moonship/src/app/sidebar/list.rs), of the iPhone (mobile) and of
-# Android read this one file. Fields are divided by a tab, and - is none.
+# (crates/moonship/src/app/sidebar/list/cases.rs), of the iPhone (mobile) and
+# of Android read this one file. Fields are divided by a tab, and - is none.
 #
 # In which order the list stands and which of its drawers are open is what
 # order.txt says of the times told here, as at the start of a window that
