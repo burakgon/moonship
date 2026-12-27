@@ -53,7 +53,7 @@ internal fun TrustCard(room: ChatRoom, ask: ChatAsk.Allow, trust: ChatTrust, fol
     fun give(choice: JSONObject) {
         if (!ready || !asks.takesPress) return
         val copy = if (choice === main) room.brings.chosen(card.id, trust) else emptyList()
-        if (copy.isNotEmpty()) room.brings.begins(trust)
+        if (copy.isNotEmpty()) room.brings.begins(trust, copy)
         asks.answer(card, choice.optString("id"), copy = copy)
     }
     Keyed(keys, CardKeys.Does(command = if (folded || main == null) null else ({ give(main) })))
@@ -119,8 +119,8 @@ private fun Copy(brings: ChatBrings, card: String, path: String, words: String) 
 internal class ChatBrings(private val line: ChatLine, private val scope: CoroutineScope, private val near: (computer: String) -> (suspend (root: String, path: String) -> ByteArray)?) {
     /** What is ticked, by the question it is ticked under: the next one begins without. */
     private val ticked = mutableStateMapOf<String, Set<String>>()
-    /** It was said here: another device that shows the conversation brings nothing. */
-    private var asked = false
+    /** The files somebody said yes to here, by their paths: no other is ever read, whatever the conversation says it wants. Another device that shows it brings nothing. */
+    private var asked = emptySet<String>()
     /** Something was wanted since. */
     private var wanted = false
     /** Where from, as the question said. */
@@ -138,27 +138,35 @@ internal class ChatBrings(private val line: ChatLine, private val scope: Corouti
     /** What is ticked under [card], in the order it names them. */
     fun chosen(card: String, trust: ChatTrust): List<String> = trust.lacks.map { it.path }.filter { ticks(card, it) }
 
-    fun begins(trust: ChatTrust? = null) {
-        asked = true
+    /** Yes was said to [files] of what [trust] offers. */
+    fun begins(trust: ChatTrust, files: Collection<String>) {
+        asked = files.toSet()
         wanted = false
-        if (trust != null) this.trust = trust
+        this.trust = trust
+    }
+
+    /** Try Again was pressed under a [note] of what was not copied: it is said to those of the offered files that this names, wherever they were ticked. */
+    fun again(note: String) {
+        val trust = trust ?: line.items.lastOrNull { it.trust?.lacks?.isNotEmpty() == true }?.trust ?: return
+        val lines = note.lines()
+        begins(trust, trust.lacks.map { it.path }.filter { path -> lines.any { it.startsWith("$path was not copied") } })
     }
 
     /** The conversation told of itself: what it still wants is read and handed over. */
     fun told() {
         val wants = line.state?.wants.orEmpty()
         handed.retainAll(wants.toSet())
-        if (!asked) return
+        if (asked.isEmpty()) return
         if (wants.isEmpty()) {
-            if (wanted) asked = false
+            if (wanted) asked = emptySet()
             return
         }
         wanted = true
-        if (!line.ready || job?.isActive == true) return
-        val from = trust ?: line.items.lastOrNull { it.trust?.lacks?.isNotEmpty() == true }?.trust ?: return
+        val from = trust
+        if (from == null || !line.ready || job?.isActive == true) return
         job = scope.launch {
             while (true) {
-                val path = line.state?.wants?.firstOrNull { it !in handed } ?: break
+                val path = line.state?.wants?.firstOrNull { it in asked && it !in handed } ?: break
                 handed += path
                 try { hand(path, from) }
                 catch (cancelled: CancellationException) { throw cancelled }

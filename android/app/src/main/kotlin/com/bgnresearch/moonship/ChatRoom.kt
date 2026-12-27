@@ -210,7 +210,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         // Signing in is done in the agent's own program, in the Terminal.
         if (action == "signin" || action == TERMINAL) return showTerminal()
         actProblem.remove(item.id)
-        if (action == ChatBrings.AGAIN) brings.begins()
+        if (action == ChatBrings.AGAIN) brings.again(item.text)
         // The Undo of a going back is the chat's own request (0.29), as the window asks it: why it was not done stands where a going back says so.
         if (action == "undo") return request { inTerminal.undo() }
         host.scope.launch {

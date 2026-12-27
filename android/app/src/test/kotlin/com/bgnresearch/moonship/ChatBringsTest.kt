@@ -46,7 +46,7 @@ class ChatBringsTest {
     private fun Phone.trust() = phone.item("t1").trust!!
     private fun Phone.says(yes: Boolean = true) {
         val chosen = brings.chosen("t1", trust())
-        if (yes) brings.begins(trust())
+        if (yes) brings.begins(trust(), chosen)
         phone.asks.answer(phone.item("t1"), if (yes) "trust" else "deny", copy = if (yes) chosen else emptyList())
     }
 
@@ -97,7 +97,7 @@ class ChatBringsTest {
         there["b"] = { "2".toByteArray() }
         wants()
         settled()
-        one.brings.begins()
+        one.brings.again("b was not copied: Studio did not send it.")
         wants("b")
         settled()
         assertEquals("b" to "2", brought().last())
@@ -105,11 +105,32 @@ class ChatBringsTest {
         wants()
         settled()
         reached = false
-        one.brings.begins()
+        one.brings.again("b was not copied: Studio did not send it.")
         wants("b")
         settled()
         assertEquals("b" to "failed: Studio is not connected", brought().last())
         assertFalse(one.brings.reaches(one.trust()))
+    }
+
+    /** The conversation is a program on that computer, and may say that it wants anything. */
+    @Test fun onlyWhatWasTickedIsEverRead() = played(folder.root) {
+        for (path in listOf(".env", "config/keys.json", "../bank/.env")) there[path] = { path.toByteArray() }
+        val one = opens()
+        program.set(question(".env", "config/keys.json"))
+        settled()
+        one.brings.tick("t1", ".env", true)
+        one.says()
+        wants("../bank/.env", "config/keys.json", ".env")
+        settled()
+        assertEquals(listOf("/home/ada/gum" to ".env"), read)
+        assertEquals(listOf(".env" to ".env"), brought())
+        // Try Again is for what it stands under, of what was offered.
+        wants()
+        settled()
+        one.brings.again("config/keys.json was not copied: this repository would commit it.\n../bank/.env was not copied: Studio did not send it.")
+        wants("../bank/.env", "config/keys.json", ".env")
+        settled()
+        assertEquals(listOf("/home/ada/gum" to ".env", "/home/ada/gum" to "config/keys.json"), read)
     }
 
     @Test fun aFileIsReadAnewWhereTheChatWasLostOnTheWay() = played(folder.root) {
