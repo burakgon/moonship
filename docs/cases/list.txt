@@ -1,11 +1,31 @@
-# What the list shows, as cases (ADR-0024). The tests of the window
+# What the list shows, as cases (ADR-0024, ADR-0050). The tests of the window
 # (crates/moonship/src/app/sidebar/list.rs), of the iPhone (mobile) and of
 # Android read this one file. Fields are divided by a tab, and - is none.
 #
+# In which order the list stands and which of its drawers are open is what
+# order.txt says of the times told here, as at the start of a window that
+# nobody has touched yet.
+#
 # case       what it is about
-# workspace  id, project, name, branch, its Terminals with commas between.
+# computer   name, how it is: what follows is on that one, until the next. The
+#            first is the one the window is on, or the phone is connected with
+#            (here); any other answers (there), does not (lost), or was
+#            disconnected by the person (off). A case that names none is of the
+#            one here alone.
+# usual      the agent new work starts with there, as it calls itself. Where a
+#            case does not say it that is claude-code.
+# workspace  id, project, name, branch, its Terminals with commas between, in
+#            the order of the tabs.
 #            It is the project's own folder, /code/PROJECT, where its name is
-#            the project's, else /ws/ID. Its Terminals work in that folder.
+#            the project's, else it has /ws/ID. Its Terminals work in that
+#            folder.
+# beside     id of a workspace that works in the project's own folder too
+# named      id of a workspace: a person gave it its name. The name of any
+#            other is made of the first words written for it.
+# temp       id, folder, title, its Terminals: work without a project
+# coming     id, name, how it goes (cloning, trust, stopping, failed), its
+#            Terminal, why: a project that is on its way there
+# pull       id of a workspace, number of its branch's pull request
 # terminal   id, program, what the agent calls itself, Status, message,
 #            title, the name a person gave it
 # chat       id: its program is Moonship's and it holds a conversation
@@ -15,27 +35,92 @@
 # ended      id
 # helper     id, the Terminal that opened it
 # unseen     id: what it came to was not looked at yet
-# front      id of the Terminal in front
-# since      id, seconds it has been as it is
-# folded     project
+# front      id of the Terminal in front, the one looked at last there
+# since      id of a Terminal, or of a project that is coming, seconds it has
+#            been as it is
+# wrote      a Terminal, a workspace, a temp or a project (by its name), how
+#            many seconds ago a person last wrote there, how many seconds ago
+#            they last looked at it. A workspace, a temp or a project was
+#            written in when the last of its own was, where a case does not say
+#            it. A computer of which a case says none of it does not tell it.
+# touched    a workspace or a Terminal, how many seconds ago it was looked at:
+#            what a computer says that does not tell when a person wrote
+# shut       project: a hand shut its drawer
 #
 # then what is shown, from the top down:
-# row        how deep, kind, name, state, age, line
+# row        how deep, what it is, its name, how it goes, how long ago, and
+#            of a project: its drawer (open, shut, or - where nothing is in it
+#            to be shown), how many are in it, branch, pull request, computer;
+#            of one that is coming: its line, computer;
+#            of the line of the older ones: nothing, not even how it goes;
+#            of all else: its line, its agent's mark, pull request
 #
-# The line of a project is its branch. Folded, its state is the one that
-# asks most of all under it, and its age says how many agents are there.
+# How deep: a project, the work in it and an agent in its own folder are 0,
+# their names stand in one column. What belongs to a row is one step in under
+# it: the other agents in a piece of work, and a Helper under the agent that
+# opened it.
+#
+# What it is: a project (without one, "No Project"); a task, which is a
+# workspace of the project; an agent in the project's own folder, in work that
+# has another, or without a project; a helper; a folder without a project that
+# has shells alone; older, the line of what was not written in for long; or
+# coming, a project on its way.
+#
+# The name of a conversation is the one a person gave it: its Terminal's, or
+# its workspace's where it is the first agent there. Else it is the title it
+# has; that is none where it says no more than the agent's name, or where the
+# agent was typed to a shell and it is the path that shell set. Else it is the
+# first words its workspace is called by, for the first agent there, and else
+# its agent's name. The tab and the head of the chat say the same. A workspace
+# without an agent goes by its own name, a folder by its title.
+#
+# How it goes: working, waiting, failed, done (an answer nobody read), plan (it
+# waits for its plan), plan-needs-you and waking have a sign at the row's end;
+# quiet and asleep have none; lost is one of a computer that does not answer,
+# of which nobody knows. A project that is shut says what asks most of all in
+# it, where that has a sign.
+#
+# How long ago: with a sign, since when it goes so; without one, when a person
+# last wrote there, or last looked at it where they never wrote or that is not
+# told. A project says it only while its drawer is not open and it has no sign;
+# one with shells alone says when it was last looked at, if that is later.
+#
+# The line of a row stands where something is said to the person: a question,
+# an answer nobody read, a failure, how a plan goes on, or how far a project on
+# its way is.
+#
+# Only what is unusual is told: how many are in a shut drawer where that is
+# more than one, Helpers left out; the branch of the project's own folder where
+# it is not main or master; the mark of an agent that is not the one new work
+# starts with; a pull request on the row of the folder it belongs to and on no
+# other, and none on a drawer that is shut; the computer where it is another
+# than the one here. That one is told as well, "here" in these cases, on a
+# project whose name another computer's has too: it says This Mac, This
+# Computer, or the name a phone knows it by.
 #
 # and what a press there opens:
 # press      what is pressed, which one, what that opens, which one
 #
-# Pressed is a project (its name, and all of its row that is no button), what
-# folds it, the sign of one that is folded, a task, an agent or a helper; one
-# is named by its project, its workspace's id or its Terminal's. It opens the
-# page of a project, where new work is written; that page at the folder of a
-# workspace; or a tab that is there, by its Terminal. It folds a project. Or
-# there is nothing of it to press: none. No press starts a Terminal by itself.
+# Pressed is a project (its name, and all of its row that is no button), its
+# arrow, its +, the sign of one that is shut, a task, an agent, a helper, a
+# folder, the line of the older ones of a project, or a project that is
+# coming. One is named by its project, with @ and its computer where that is
+# not the one here, by its workspace's or temp's id, or by its Terminal's.
+#
+# A project's name leads to the conversation the person last wrote in, or to
+# the Terminal they last looked at where there is none, and opens the drawer;
+# it never shuts one. Its arrow only opens and shuts. It opens a tab that is
+# there, by its Terminal; the page where new work is written (page), at the
+# folder of a workspace that has nothing open (folder), or as it was before a
+# start that failed (back); it opens or shuts a drawer (open, shut); it shows
+# the older ones (more). One of a computer that does not answer opens once that
+# does (later). Or there is nothing of it to press: none. No press starts a
+# Terminal by itself.
+#
+# A piece of work with one agent leads back to the tab they used in it last, or
+# to the one that wants them; with several, each row leads to its own.
 
-case	every agent has a row under its project, in the order of the tabs, and a shell has none
+case	every agent has a row under its project, the one written to last on top, and a shell has none
 workspace	w1	orbit	orbit	main	1,2,3,4
 terminal	1	claude	claude-code	working	Running cargo test	Fix the list	-
 terminal	2	zsh	-	-	-	-	-
@@ -43,83 +128,147 @@ terminal	3	zsh	codex	blocked	allow edit to render.rs?	Review of render.rs	-
 terminal	4	agy	antigravity	idle	The surface is made anew	Why frames drop	-
 since	1	0
 since	3	245
-since	4	7500
+since	4	120
+wrote	1	600	0
+wrote	3	300	300
+wrote	4	7800	60
 front	1
-row	0	project	orbit	-	-	main
-row	0	agent	Fix the list	working	now	Running cargo test
-row	0	agent	Review of render.rs	waiting	4m	Allow edit to render.rs?
-row	0	agent	Why frames drop	quiet	2h	The surface is made anew
-press	project	orbit	page	orbit
-press	agent	3	tab	3
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Review of render.rs	waiting	4m	Allow edit to render.rs?	codex	-
+row	0	agent	Fix the list	working	now	-	-	-
+row	0	agent	Why frames drop	quiet	2h	-	antigravity	-
+press	project	orbit	tab	3
+press	arrow	orbit	shut	orbit
+press	+	orbit	page	orbit
 press	sign	orbit	none	-
-press	fold	orbit	fold	orbit
+press	agent	4	tab	4
 
-case	one that was opened and says nothing yet has a row, and one that is over says so
+case	one that was opened and says nothing yet has a row, and one that is over rests
 workspace	w1	orbit	orbit	main	1,2,3
 terminal	1	codex	-	-	-	-	-
 terminal	2	claude	claude-code	working	Reading	Old work	-
 ended	2
 terminal	3	moonship	-	-	-	-	-
 chat	3
+wrote	1	20	20
+wrote	2	3700	20
+wrote	3	70	70
 front	1
-row	0	project	orbit	-	-	main
-row	0	agent	Codex	quiet	-	-
-row	0	agent	Old work	quiet	-	Ended
-row	0	agent	Chat	quiet	-	-
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Codex	quiet	now	-	codex	-
+row	0	agent	Chat	quiet	1m	-	-	-
+row	0	agent	Old work	quiet	1h	-	-	-
 
-case	an agent typed to a shell has a row before it says a word
+case	an agent typed to a shell has a row before it says a word, and is not called by the shell's title
 workspace	w1	orbit	orbit	main	1,2
 terminal	1	zsh	codex	-	-	-	-
 terminal	2	zsh	claude-code	-	-	~/orbit	-
+wrote	1	60	60
+wrote	2	120	120
 front	1
-row	0	project	orbit	-	-	main
-row	0	agent	Codex	quiet	-	-
-row	0	agent	~/orbit	quiet	-	Claude Code
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Codex	quiet	1m	-	codex	-
+row	0	agent	Claude Code	quiet	2m	-	-	-
 
 case	any program that wants the user has a row while it does
 workspace	w1	orbit	orbit	main	1,2
 terminal	1	make	-	blocked	-	make all	-
 bell	1
 terminal	2	zsh	-	-	-	-	-
+wrote	orbit	-	60
 front	2
-row	0	project	orbit	-	-	main
-row	0	agent	make all	waiting	-	Wants your attention
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	make all	waiting	-	Wants your attention	-	-
+press	project	orbit	tab	2
+press	agent	1	tab	1
 
-case	a task with one agent is one row by the name of the task
+case	a piece of work is one row by the one name of its conversation
 workspace	w1	orbit	orbit	main	-
-workspace	w2	orbit	Flaky test	ms/flaky-test	1
-workspace	w3	orbit	Plain	ms/plain	2
-workspace	w4	orbit	Put away	ms/put-away	-
-terminal	1	claude	claude-code	done	All 14 tests pass	Retry test sleeps	-
+workspace	w2	orbit	Can you look into the flaky bridge	ms/can-you-look	1
+workspace	w3	orbit	Second try	ms/i-want-to	2
+named	w3
+workspace	w4	orbit	Read the log and tell me what	ms/read-the-log	3
+workspace	w5	orbit	Write the notes for the release	ms/write-the-notes	4
+workspace	w6	orbit	Plain	ms/plain	5
+workspace	w7	orbit	Put away	ms/put-away	-
+terminal	1	claude	claude-code	done	All 14 tests pass	Fix the flaky bridge test	-
 unseen	1
 since	1	59
-terminal	2	zsh	-	-	-	-	-
-front	2
-row	0	project	orbit	-	-	main
-row	0	task	Flaky test	done	now	All 14 tests pass
-row	0	task	Plain	quiet	-	-
-row	0	task	Put away	quiet	-	-
-press	project	orbit	page	orbit
+terminal	2	claude	claude-code	idle	Found it	I want to see why it is slow	-
+terminal	3	moonship	claude-code	working	-	Claude Code	-
+chat	3
+since	3	5
+terminal	4	claude	claude-code	idle	Written	Write the release notes	Notes for the release
+terminal	5	zsh	-	-	-	-	-
+wrote	w2	600	600
+wrote	w3	1200	1200
+wrote	w4	5	5
+wrote	w5	1800	1800
+wrote	w6	2400	30
+wrote	w7	3000	3000
+front	5
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	task	Read the log and tell me what	working	now	-	-	-
+row	0	task	Fix the flaky bridge test	done	now	All 14 tests pass	-	-
+row	0	task	Second try	quiet	20m	-	-	-
+row	0	task	Notes for the release	quiet	30m	-	-	-
+row	0	task	Plain	quiet	40m	-	-	-
+row	0	task	Put away	quiet	50m	-	-	-
+press	project	orbit	tab	3
 press	task	w2	tab	1
-press	task	w3	tab	2
-press	task	w4	folder	w4
+press	task	w6	tab	5
+press	task	w7	folder	w7
 
-case	a task with two agents has a line of its own and a row for each, a helper under the one that opened it
+case	a press on a piece of work goes back to where the person was in it, or to its agent where that wants them
+workspace	w1	orbit	Can you look into the flaky bridge	ms/can-you-look	1,2
+workspace	w2	orbit	Read the log and tell me what	ms/read-the-log	3,4
+terminal	1	claude	claude-code	idle	Ready	Fix the flaky bridge test	-
+terminal	2	zsh	-	-	-	-	-
+terminal	3	claude	claude-code	blocked	Which port?	Read the log	-
+since	3	60
+terminal	4	zsh	-	-	-	-	-
+wrote	w1	60	0
+wrote	w2	120	120
+front	2
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	task	Fix the flaky bridge test	quiet	1m	-	-	-
+row	0	task	Read the log	waiting	1m	Which port?	-	-
+press	task	w1	tab	2
+press	task	w2	tab	3
+press	project	orbit	tab	1
+
+case	the other agents in a piece of work stand one step in under it, in the order of its tabs, and a helper under the one that opened it
 workspace	w1	orbit	orbit	main	-
-workspace	w2	orbit	Flaky test	ms/flaky-test	1,2
-terminal	1	claude	claude-code	working	Reading retry.rs	Retry test sleeps	-
+workspace	w2	orbit	Can you look into the flaky bridge	ms/can-you-look	1,2,4
+workspace	w3	orbit	Second try	ms/i-want-to	5,6
+named	w3
+terminal	1	claude	claude-code	working	Reading retry.rs	Fix the flaky bridge test	-
 terminal	2	codex	codex	idle	Found it	Second look	-
 terminal	3	codex	codex	working	Reading socket.rs	Second opinion	-
 helper	3	1
+terminal	4	pi	pi	blocked	Which port?	Try it out	-
+terminal	5	make	-	blocked	-	make all	-
+bell	5
+terminal	6	claude	claude-code	idle	Ready	Why frames drop	-
+since	1	60
+since	4	120
+wrote	1	3600	60
+wrote	2	60	60
+wrote	4	7200	7200
+wrote	6	7200	7200
 front	1
-row	0	project	orbit	-	-	main
-row	0	task	Flaky test	-	-	-
-row	1	agent	Retry test sleeps	working	-	Reading retry.rs
-row	2	helper	Second opinion	working	-	Reading socket.rs
-row	1	agent	Second look	quiet	-	Found it
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	task	Fix the flaky bridge test	working	1m	-	-	-
+row	1	helper	Second opinion	working	-	-	codex	-
+row	1	agent	Second look	quiet	1m	-	codex	-
+row	1	agent	Try it out	waiting	2m	Which port?	pi	-
+row	0	task	Second try	quiet	2h	-	-	-
+row	1	agent	make all	waiting	-	Wants your attention	-	-
+press	project	orbit	tab	2
 press	task	w2	tab	1
 press	agent	2	tab	2
 press	helper	3	tab	3
+press	task	w3	tab	6
 
 case	a helper is there while it works, asks or is in front
 workspace	w1	orbit	orbit	main	1
@@ -128,34 +277,114 @@ terminal	2	codex	codex	idle	Looks right	Second opinion	-
 terminal	3	codex	codex	blocked	Which port?	Try it out	-
 helper	2	1
 helper	3	1
+wrote	1	60	60
 front	1
-row	0	project	orbit	-	-	main
-row	0	agent	Fix the list	working	-	Asking codex
-row	1	helper	Try it out	waiting	-	Which port?
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Fix the list	working	-	-	-	-
+row	1	helper	Try it out	waiting	-	Which port?	codex	-
 
-case	a folded project says how many agents are under it and what asks most
+case	a shut drawer says how many are in it where that is more than one, and when the person last wrote there
 workspace	w1	orbit	orbit	main	1,2
-workspace	w2	orbit	Flaky test	ms/flaky-test	3
-workspace	w3	notes	notes	-	4
+workspace	w2	orbit	Can you look into the flaky bridge	ms/can-you-look	3
+workspace	w3	notes	notes	flight-colour	4
+workspace	w4	atlas	atlas	-	5
+workspace	w5	lumen	lumen	main	-
+workspace	w6	paper	paper	main	6
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+terminal	2	codex	codex	idle	Looks right	Review	-
+terminal	3	claude	claude-code	idle	Ready	Fix the flaky bridge test	-
+terminal	4	claude	claude-code	idle	Pushed	Write the notes	-
+terminal	5	zsh	-	-	-	-	-
+terminal	6	claude	claude-code	idle	Ready	Draw the figures	-
+wrote	1	50000	50000
+wrote	2	180000	50000
+wrote	w2	90000	90000
+wrote	4	100000	100000
+wrote	atlas	400000	54000
+wrote	lumen	900000	900000
+wrote	6	600	600
+front	6
+row	0	project	paper	-	-	open	-	-	-	-
+row	0	agent	Draw the figures	quiet	10m	-	-	-
+row	0	project	orbit	-	13h	shut	3	-	-	-
+row	0	project	atlas	-	15h	-	-	-	-	-
+row	0	project	notes	-	1d	shut	-	flight-colour	-	-
+row	0	project	lumen	-	10d	-	-	-	-	-
+press	project	orbit	tab	1
+press	arrow	orbit	open	orbit
+press	+	orbit	page	orbit
+press	sign	orbit	none	-
+press	project	atlas	tab	5
+press	arrow	atlas	none	-
+press	project	lumen	page	lumen
+press	arrow	lumen	none	-
+
+case	one that was shut by hand tells by its sign what asks most of all in it, and that leads there where it wants the person
+workspace	w1	orbit	orbit	main	1,2
+workspace	w2	orbit	Can you look into the flaky bridge	ms/can-you-look	3
+workspace	w3	atlas	atlas	main	4
+workspace	w4	atlas	Read the log and tell me what	ms/read-the-log	5,6
+workspace	w5	notes	notes	main	7
+workspace	w6	paper	paper	main	8
 terminal	1	claude	claude-code	working	Running cargo test	Fix the list	-
 terminal	2	codex	codex	idle	Looks right	Review	-
-terminal	3	claude	claude-code	blocked	Allow edit?	Retry test sleeps	-
-terminal	4	zsh	-	-	-	-	-
-folded	orbit
-front	4
-row	0	project	orbit	waiting	3	main
-row	0	project	notes	-	-	-
-press	project	orbit	page	orbit
+terminal	3	claude	claude-code	blocked	Allow edit?	Fix the flaky bridge test	-
+terminal	4	claude	claude-code	done	All 14 tests pass	Retry test sleeps	-
+unseen	4
+terminal	5	claude	claude-code	idle	Ready	Read the log	-
+terminal	6	codex	codex	working	Reading socket.rs	Second opinion	-
+helper	6	5
+terminal	7	claude	claude-code	done	Pushed	Write the notes	-
+unseen	7
+terminal	8	claude	claude-code	idle	Ready	Draw the figures	-
+wrote	1	60	60
+wrote	2	120	120
+wrote	3	180	180
+wrote	4	240	240
+wrote	5	300	300
+wrote	7	360	360
+wrote	8	420	420
+shut	orbit
+shut	atlas
+shut	notes
+shut	paper
+row	0	project	orbit	waiting	-	shut	3	-	-	-
+row	0	project	atlas	working	-	shut	2	-	-	-
+row	0	project	notes	done	-	shut	-	-	-	-
+row	0	project	paper	-	7m	shut	-	-	-	-
+press	project	orbit	tab	1
 press	sign	orbit	tab	3
-press	fold	orbit	fold	orbit
-press	project	notes	page	notes
-press	fold	notes	none	-
+press	sign	atlas	none	-
+press	sign	notes	tab	7
+press	sign	paper	none	-
+press	arrow	orbit	open	orbit
 
-case	an agent put to sleep keeps its row and its last words, and says that it wakes, or why it did not
+case	two or more that were not written in for twelve hours stand under one line, and never the one in front
+workspace	w1	orbit	orbit	main	1,2,3,4
+workspace	w2	orbit	Can you look into the flaky bridge	ms/can-you-look	5
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+terminal	2	claude	claude-code	idle	Ready	Review	-
+terminal	3	claude	claude-code	idle	Ready	Why frames drop	-
+terminal	4	claude	claude-code	idle	Ready	Read the log	-
+terminal	5	claude	claude-code	idle	Ready	Fix the flaky bridge test	-
+wrote	1	600	600
+wrote	2	90000	90000
+wrote	3	180000	0
+wrote	4	270000	270000
+wrote	w2	360000	360000
+front	3
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Fix the list	quiet	10m	-	-	-
+row	0	agent	Why frames drop	quiet	2d	-	-	-
+row	0	older	3 more
+press	older	orbit	more	orbit
+press	project	orbit	tab	1
+
+case	an agent put to sleep rests as any other, and says why it did not wake
 workspace	w1	orbit	orbit	main	1,2,3,4,5
 terminal	1	claude	claude-code	idle	Asleep · Press Return to wake it	Fix the list	-
 sleep	1	asleep	All 14 tests pass
-since	1	7500
+since	1	60
 terminal	2	codex	codex	idle	Asleep · Press Return to wake it	Review	-
 sleep	2	asleep	-
 terminal	3	pi	pi	idle	Asleep · Press Return to wake it	Read the log	-
@@ -163,13 +392,18 @@ sleep	3	waking	-
 terminal	4	claude	claude-code	error	Its conversation is gone.	Write the notes	-
 sleep	4	not-woken	Its conversation is gone.
 terminal	5	claude	claude-code	idle	Ready	Why frames drop	-
+wrote	1	7500	7500
+wrote	2	7600	7600
+wrote	3	7700	7700
+wrote	4	7800	7800
+wrote	5	7900	7900
 front	5
-row	0	project	orbit	-	-	main
-row	0	agent	Fix the list	asleep	2h	Asleep · All 14 tests pass
-row	0	agent	Review	asleep	-	Asleep
-row	0	agent	Read the log	waking	-	Waking…
-row	0	agent	Write the notes	failed	-	It did not wake: Its conversation is gone.
-row	0	agent	Why frames drop	quiet	-	Ready
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Fix the list	asleep	2h	-	-	-
+row	0	agent	Review	asleep	2h	-	codex	-
+row	0	agent	Read the log	waking	-	-	pi	-
+row	0	agent	Write the notes	failed	-	It did not wake: Its conversation is gone.	-	-
+row	0	agent	Why frames drop	quiet	2h	-	-	-
 press	agent	1	tab	1
 
 case	what an agent asleep came to keeps its sign until somebody looked at it
@@ -180,82 +414,211 @@ unseen	1
 terminal	2	codex	codex	error	Asleep · Press Return to wake it	Review	-
 sleep	2	asleep	The stream was cut off
 unseen	2
-row	0	project	orbit	-	-	main
-row	0	agent	Fix the list	done	-	Asleep · All 14 tests pass
-row	0	agent	Review	failed	-	Asleep · The stream was cut off
+wrote	1	90000	90000
+wrote	2	90060	90060
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Fix the list	done	-	Asleep · All 14 tests pass	-	-
+row	0	agent	Review	failed	-	Asleep · The stream was cut off	codex	-
 
-case	a task and a folded project sleep only where every agent in them does, whatever shell is beside it
-workspace	w1	orbit	orbit	main	1,2
-workspace	w2	atlas	atlas	main	3
-workspace	w3	atlas	Flaky test	ms/flaky-test	4
-workspace	w4	notes	notes	main	5,6
-workspace	w5	paper	Figures	ms/figures	7,8
-terminal	1	claude	claude-code	idle	Asleep · Press Return to wake it	Fix the list	-
-sleep	1	asleep	All 14 tests pass
-terminal	2	zsh	-	-	-	-	-
-terminal	3	claude	claude-code	idle	Asleep · Press Return to wake it	Read the log	-
-sleep	3	asleep	Found it
-terminal	4	codex	codex	idle	Looks right	Review	-
-terminal	5	claude	claude-code	idle	Asleep · Press Return to wake it	Write the notes	-
-sleep	5	asleep	Pushed
-terminal	6	codex	codex	idle	Asleep · Press Return to wake it	Read them	-
-sleep	6	waking	-
-terminal	7	claude	claude-code	idle	Asleep · Press Return to wake it	Draw the figures	-
-sleep	7	asleep	Three are drawn
-terminal	8	zsh	-	-	-	-	-
-folded	orbit
-folded	atlas
-folded	notes
-front	8
-row	0	project	orbit	asleep	1	main
-row	0	project	atlas	quiet	2	main
-row	0	project	notes	waking	2	main
-row	0	project	paper	-	-	-
-row	0	task	Figures	asleep	-	Asleep · Three are drawn
-press	sign	orbit	none	-
-press	sign	notes	none	-
-press	task	w5	tab	8
-
-case	the project's own folder stands first, whenever it was added
-workspace	w2	orbit	Flaky test	ms/flaky-test	1
-workspace	w1	orbit	orbit	main	2
+case	the heading is that of the project's own folder, whenever that was added, and stands without it where only other work is there
+workspace	w2	orbit	Can you look into the flaky bridge	ms/can-you-look	1
+workspace	w1	orbit	orbit	flight-colour	2
 workspace	w3	atlas	Other	ms/other	3
-terminal	1	claude	claude-code	working	Reading retry.rs	Retry test sleeps	-
+named	w3
+terminal	1	claude	claude-code	working	Reading retry.rs	Fix the flaky bridge test	-
 terminal	2	claude	claude-code	idle	Ready	Fix the list	-
 terminal	3	pi	-	-	-	-	-
+wrote	w2	60	60
+wrote	2	120	120
+wrote	w3	180	180
 front	1
-row	0	project	orbit	-	-	main
-row	0	agent	Fix the list	quiet	-	Ready
-row	0	task	Flaky test	working	-	Reading retry.rs
-row	0	project	atlas	-	-	-
-row	0	task	Other	quiet	-	-
-press	project	orbit	page	orbit
-press	project	atlas	page	atlas
-press	task	w3	tab	3
+row	0	project	orbit	-	-	open	-	flight-colour	-	-
+row	0	task	Fix the flaky bridge test	working	-	-	-	-
+row	0	agent	Fix the list	quiet	2m	-	-	-
+row	0	project	atlas	-	-	open	-	-	-	-
+row	0	task	Other	quiet	3m	-	pi	-
+press	project	atlas	tab	3
+press	+	atlas	page	atlas
 
-case	the sign of a folded project leads to the one it tells of, where that one wants the user
-workspace	w1	orbit	orbit	main	1,2
-workspace	w2	atlas	atlas	main	3
-workspace	w3	atlas	Other	ms/other	4,5
-workspace	w4	notes	notes	main	6
-terminal	1	claude	claude-code	working	Running cargo test	Fix the list	-
-terminal	2	codex	codex	idle	Looks right	Review	-
-terminal	3	claude	claude-code	done	All 14 tests pass	Retry test sleeps	-
-unseen	3
+case	a pull request is told once, on the row of the folder it belongs to
+workspace	w1	orbit	orbit	paid-plan	1
+workspace	w2	orbit	Can you look into the flaky bridge	ms/can-you-look	2
+workspace	w3	orbit	Write the notes for the release	paid-plan	3
+beside	w3
+workspace	w4	atlas	atlas	paid-plan	4
+pull	w1	9
+pull	w2	12
+pull	w3	9
+pull	w4	7
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+terminal	2	claude	claude-code	idle	Ready	Fix the flaky bridge test	-
+terminal	3	claude	claude-code	idle	Ready	Write the release notes	-
 terminal	4	claude	claude-code	idle	Ready	Read the log	-
-terminal	5	codex	codex	working	Reading socket.rs	Second opinion	-
-helper	5	4
-terminal	6	claude	claude-code	done	Pushed	Write the notes	-
-unseen	6
-folded	orbit
-folded	atlas
-folded	notes
+wrote	1	60	60
+wrote	w2	120	120
+wrote	w3	180	180
+wrote	4	90000	90000
+front	1
+row	0	project	orbit	-	-	open	-	paid-plan	9	-
+row	0	agent	Fix the list	quiet	1m	-	-	-
+row	0	task	Fix the flaky bridge test	quiet	2m	-	-	12
+row	0	task	Write the release notes	quiet	3m	-	-	-
+row	0	project	atlas	-	1d	shut	-	paid-plan	-	-
+
+case	the agent new work starts with has no mark, whichever it is
+usual	codex
+workspace	w1	orbit	orbit	main	1,2
+terminal	1	codex	codex	idle	Looks right	Review	-
+terminal	2	claude	claude-code	idle	Ready	Fix the list	-
+wrote	1	60	60
+wrote	2	120	120
+front	1
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Review	quiet	1m	-	-	-
+row	0	agent	Fix the list	quiet	2m	-	claude-code	-
+
+case	one list of all computers, each project of another with that one's name, and the one here with its own where they share a name
+computer	Studio	here
+workspace	w1	orbit	orbit	main	1
+workspace	w2	notes	notes	main	2
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+terminal	2	claude	claude-code	working	Reading	Write the notes	-
+wrote	1	7200	7200
+wrote	2	600	600
+since	2	600
 front	2
-row	0	project	orbit	working	2	main
-row	0	project	atlas	working	2	main
-row	0	project	notes	done	1	main
-press	project	orbit	page	orbit
-press	sign	orbit	none	-
-press	sign	atlas	none	-
-press	project	notes	page	notes
-press	sign	notes	tab	6
+computer	workbench	there
+workspace	w3	orbit	orbit	main	3
+workspace	w4	lumen	lumen	-	-
+terminal	3	claude	claude-code	blocked	Which port?	Try it out	-
+since	3	60
+wrote	3	3600	3600
+wrote	lumen	90000	90000
+row	0	project	notes	-	-	open	-	-	-	-
+row	0	agent	Write the notes	working	10m	-	-	-
+row	0	project	orbit	-	-	open	-	-	-	workbench
+row	0	agent	Try it out	waiting	1m	Which port?	-	-
+row	0	project	orbit	-	-	open	-	-	-	here
+row	0	agent	Fix the list	quiet	2h	-	-	-
+row	0	project	lumen	-	1d	-	-	-	-	workbench
+press	project	orbit	tab	1
+press	project	orbit@workbench	tab	3
+press	+	orbit@workbench	page	orbit@workbench
+press	project	lumen@workbench	page	lumen@workbench
+
+case	one that does not answer keeps its places without a sign of work, and one the person disconnected leaves
+computer	Studio	here
+workspace	w1	orbit	orbit	main	1
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+wrote	1	3600	3600
+front	1
+computer	workbench	lost
+workspace	w2	notes	notes	flight-colour	2,3
+workspace	w3	atlas	atlas	main	4
+terminal	2	claude	claude-code	working	Reading	Write the notes	-
+terminal	3	claude	claude-code	blocked	Which port?	Try it out	-
+terminal	4	claude	claude-code	idle	Ready	Read the log	-
+since	2	60
+since	3	60
+wrote	2	600	600
+wrote	3	1200	1200
+wrote	4	90000	90000
+computer	attic	off
+workspace	w4	orbit	orbit	main	5
+terminal	5	claude	claude-code	working	Reading	Draw the figures	-
+wrote	5	60	60
+row	0	project	notes	lost	-	open	-	flight-colour	-	workbench
+row	0	agent	Write the notes	lost	10m	-	-	-
+row	0	agent	Try it out	lost	20m	-	-	-
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Fix the list	quiet	1h	-	-	-
+row	0	project	atlas	lost	1d	shut	-	-	-	workbench
+press	project	notes@workbench	later	2
+press	agent	3	later	3
+press	arrow	notes@workbench	shut	notes@workbench
+press	+	notes@workbench	page	notes@workbench
+
+case	a computer that does not tell when a person wrote stands by when they last looked
+computer	Studio	here
+workspace	w1	orbit	orbit	main	1
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+wrote	1	3600	3600
+front	1
+computer	workbench	there
+workspace	w2	notes	notes	main	2,3
+workspace	w3	atlas	Can you look into the flaky bridge	ms/can-you-look	4
+terminal	2	claude	claude-code	idle	Ready	Write the notes	-
+terminal	3	claude	claude-code	idle	Ready	Try it out	-
+terminal	4	claude	claude-code	idle	Ready	Fix the flaky bridge test	-
+since	2	60
+since	3	7200
+since	4	60
+touched	2	600
+touched	w3	90000
+row	0	project	notes	-	-	open	-	-	-	workbench
+row	0	agent	Write the notes	quiet	10m	-	-	-
+row	0	agent	Try it out	quiet	2h	-	-	-
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Fix the list	quiet	1h	-	-	-
+row	0	project	atlas	-	1d	shut	-	-	-	workbench
+press	project	notes@workbench	tab	2
+
+case	work without a project stands in one drawer of its computer, each agent by its conversation and shells alone by their folder
+computer	Studio	here
+workspace	w1	orbit	orbit	main	1
+temp	t1	/home/guest	Home	2,3
+temp	t2	/home/guest/Downloads	Downloads	4
+temp	t3	/srv/logs	logs	5,6
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+terminal	2	claude	claude-code	working	Reading	Name the pictures	-
+terminal	3	zsh	-	-	-	-	-
+terminal	4	zsh	-	-	-	-	-
+terminal	5	zsh	-	-	-	-	-
+terminal	6	codex	codex	idle	Found it	Read the log	-
+since	2	60
+wrote	1	3600	3600
+wrote	2	600	60
+wrote	t2	-	1200
+wrote	6	7200	7200
+front	2
+computer	workbench	there
+temp	t4	/home/guest	Home	7
+terminal	7	claude	claude-code	idle	Ready	Clean up the disk	-
+wrote	7	90000	90000
+row	0	project	No Project	-	-	open	-	-	-	here
+row	0	agent	Name the pictures	working	1m	-	-	-
+row	0	folder	Downloads	quiet	20m	-	-	-
+row	0	agent	Read the log	quiet	2h	-	codex	-
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Fix the list	quiet	1h	-	-	-
+row	0	project	No Project	-	1d	shut	-	-	-	workbench
+press	project	No Project	tab	2
+press	+	No Project	page	No Project
+press	folder	t2	tab	4
+press	project	No Project@workbench	tab	7
+
+case	a project on its way has a row and nothing to begin there, and one that failed gives its page back
+workspace	w1	orbit	orbit	main	1
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+wrote	1	3600	3600
+front	1
+coming	c1	gum	cloning	-	-
+coming	c2	lipgloss	cloning	2	-
+coming	c3	bubbletea	failed	-	github.com did not answer.
+terminal	2	moonship	claude-code	working	-	Explain the layout to me	-
+chat	2
+since	2	5
+since	c1	5
+since	c2	10
+since	c3	600
+row	0	coming	gum	working	-	-	-
+row	0	coming	lipgloss	-	-	-	-
+row	0	agent	Explain the layout to me	working	now	Cloning…	-	-
+row	0	coming	bubbletea	failed	-	github.com did not answer.	-
+row	0	project	orbit	-	-	open	-	-	-	-
+row	0	agent	Fix the list	quiet	1h	-	-	-
+press	coming	gum	page	gum
+press	coming	lipgloss	tab	2
+press	agent	2	tab	2
+press	coming	bubbletea	back	bubbletea
+press	+	gum	none	-
