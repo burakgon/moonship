@@ -634,8 +634,10 @@ impl Far {
         let mut app = super::computers::both(&pair);
         let atlas = app.row("studio.Atlas").unwrap().terminal;
         // The other end tells of itself meanwhile, as one does that is slow
-        // and not gone.
-        pair.there.ok(&["open", "--tab", "--", "sh", "-c", r"while :; do printf '\033]0;%s\007' $((i=i+1)); sleep 0.2; done"]);
+        // and not gone. It stands in a project of its own, which comes over
+        // the others: in the list before their numbers are pressed.
+        let tells = pair.there.ok(&["open", "--tab", "--", "sh", "-c", r"while :; do printf '\033]0;%s\007' $((i=i+1)); sleep 0.2; done"]);
+        until(|| app.scene().lines().any(|line| line.starts_with("workspace studio.") && line.split(' ').nth(8) == Some(tells.trim())));
         pair.there.ok(&["focus", &id]);
         app.back_to("studio.Orbit");
         see(&mut app, &format!("\npane {id} "));
