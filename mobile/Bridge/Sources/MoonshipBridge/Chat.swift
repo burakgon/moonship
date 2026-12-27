@@ -276,6 +276,10 @@ public struct ChatClone: Sendable, Equatable {
 extension ChatItem {
     /// The repository that was cloned for the chat, as the note of that says it (0.50).
     public var clone: ChatClone? { self["of"]?.string == "clone" ? ChatClone(self["clone"]) : nil }
+    /// It only says what was made for the chat, or where one without a project is: nothing was said in it by that (0.50).
+    public var tellsPlace: Bool {
+        kind == "note" && ["made", "added", "place", "branch"].contains(self["of"]?.string ?? "")
+    }
     /// The question whether a folder is trusted; none of any other card, nor of several folders.
     public var trust: ChatTrust? { ChatTrust(self) }
 }

@@ -332,7 +332,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     if (cloning != null) item(CLONE, CLONE) { CloneLine(state.fleet, room, cloning) }
                     if (room.loadingOlder) item("older") { Older() }
                 }
-                if (room.items.isEmpty() && waits.isEmpty() && cloning == null) NothingSaid(room, session)
+                if (room.items.all { it.tellsPlace } && waits.isEmpty() && cloning == null) NothingSaid(room, session, list)
                 // Not over the one line a phone held sideways keeps while one writes.
                 if (!stand.follows && !atEnd && !nearEnd && rows.isNotEmpty() && !crowdedWhileWriting())
                     ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp), new = stand.unseen) {
@@ -433,18 +433,20 @@ private fun Modifier.ends(ground: Color, length: Dp) = drawWithContent {
 /** The place of a conversation in which there is nothing: why it cannot be had, that it is being read, or who is there to be talked to. That its computer
  * is away its foot says. */
 @Composable
-internal fun NothingSaid(room: ChatRoom, session: Session) {
+internal fun NothingSaid(room: ChatRoom, session: Session, list: LazyListState? = null) {
     val refused = room.refused
+    // What was made for it is said at the foot of the list, and never under this.
+    val told by remember(list) { derivedStateOf { list?.layoutInfo?.visibleItemsInfo.orEmpty().sumOf { it.size } } }
     when {
         refused != null -> PlaceState(PlaceState.Failed, "", tag = "chat-place", failed = said(refused), empty = PlaceWords(""))
-        room.ready -> Beginning(room, session)
-        room.host.online -> PlaceState(PlaceState.Reading, "", tag = "chat-place", failed = "", empty = PlaceWords(""))
+        room.ready -> Beginning(room, session, if (told > 0) with(LocalDensity.current) { told.toDp() } + ENDS else 0.dp)
+        room.host.online && room.items.isEmpty() -> PlaceState(PlaceState.Reading, "", tag = "chat-place", failed = "", empty = PlaceWords(""))
     }
 }
 
 /** A conversation nothing was said in yet: who answers, where it works and with which model, in the middle of the room; as much of it as has a place there. */
 @Composable
-private fun Beginning(room: ChatRoom, session: Session) {
+private fun Beginning(room: ChatRoom, session: Session, above: Dp) {
     val host = room.host
     val workspace = host.projects.listing.workspace(session.id)
     val folder = room.line.folder?.ifEmpty { null } ?: session.workspaceFolder
@@ -456,7 +458,7 @@ private fun Beginning(room: ChatRoom, session: Session) {
             if (place.isNotEmpty()) NameText(visibleText(place.joinToString(" · ")), color = ink.muted, style = Type.row, align = TextAlign.Center)
             if (model.isNotEmpty()) Text(model, color = ink.muted, style = Type.row, textAlign = TextAlign.Center)
         }
-    }), Modifier.fillMaxSize().padding(horizontal = 32.dp).semantics(mergeDescendants = true) {}.testTag("chat-beginning")) { (tiles, words), constraints ->
+    }), Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = above).semantics(mergeDescendants = true) {}.testTag("chat-beginning")) { (tiles, words), constraints ->
         val own = Constraints(maxWidth = constraints.maxWidth)
         val who = words.first().measure(own)
         val tile = tiles.first().measure(own)

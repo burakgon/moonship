@@ -36,6 +36,8 @@ class ChatItem internal constructor(val json: JSONObject, val text: String, val 
     val made: ChatMade? get() = if (kind == "turn") json.optJSONObject("made")?.let(ChatMade::of) else null
     /** Of the note that says so: the repository that was brought for this conversation, and where it is (0.50). */
     val cloned: ChatClone? get() = if (kind == "note" && json.opt("of") == "clone") json.optJSONObject("clone")?.let(ChatClone::of)?.takeIf { it.folder.isNotEmpty() } else null
+    /** Whether it only says what was made for the conversation, or where one without a project is: nothing was said in it by that (0.50). */
+    val tellsPlace: Boolean get() = kind == "note" && json.opt("of") in PLACES
     /** Of a question whether an agent may work in a folder: which folder that is and what is told of it (0.50). */
     val trust: ChatTrust? get() = if (kind == "ask") ChatTrust.of(json) else null
     /** Whether it is not over: a question waits for its answer, a message for its turn, or a step goes on. What stands over the composer tells of these. */
@@ -48,6 +50,7 @@ class ChatItem internal constructor(val json: JSONObject, val text: String, val 
     override fun toString() = "$kind $id"
 
     companion object {
+        private val PLACES = setOf("made", "added", "place", "branch")
         internal fun of(json: JSONObject): ChatItem {
             verify(json.optString("id").isNotEmpty())
             return ChatItem(json, json.optString("text"), json.optString("out"))

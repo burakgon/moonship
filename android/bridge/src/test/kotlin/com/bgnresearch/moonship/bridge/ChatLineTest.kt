@@ -335,12 +335,14 @@ class ChatGrowthTest {
             """{"n":1,"set":[{"id":"u1","kind":"user","at":1,"state":"waiting","text":"Look","awaits":[{"name":"photo.jpg","from":"iPhone"},{"name":"","from":"iPhone"}]},""" +
                 """{"id":"n1","kind":"note","at":2,"of":"clone","text":"Cloned charmbracelet/gum to ~/gum","clone":{"address":"github.com/charmbracelet/gum","folder":"/home/ada/gum"}},""" +
                 """{"id":"n2","kind":"note","at":3,"of":"clone","text":"Cloned"},""" +
+                """{"id":"n3","kind":"note","at":3,"of":"place","text":"In ~, without a project","place":{"folder":"/home/ada"}},""" +
                 """{"id":"t1","kind":"ask","at":4,"state":"open","title":"Do you trust this folder?","folder":"/home/ada/gum","address":"github.com/charmbracelet/gum","private":[{"path":".env","size":812}],"from":"Studio","root":"/home/ada/Developer/gum"},""" +
                 """{"id":"t2","kind":"ask","at":5,"state":"open","title":"Run this?"},{"id":"t3","kind":"ask","at":6,"state":"open","folder":"/home/ada/photo-names","made":true}]}""",
             """{"n":2,"state":{"phase":"quiet","held":"clone","then":"terminal","queue":["u1"]}}""")
         assertEquals(listOf(BeginOrder.Awaited("photo.jpg", "iPhone")), line.item("u1")!!.awaits)
         assertEquals("/home/ada/gum" to "github.com/charmbracelet/gum", line.item("n1")!!.cloned!!.let { it.folder to it.address })
         assertNull(line.item("n2")!!.cloned)
+        assertEquals("only what was made for it, or where it is, says nothing yet", listOf("n3"), listOf("u1", "n1", "n2", "n3", "t1").filter { line.item(it)!!.tellsPlace })
         line.item("t1")!!.trust!!.run {
             assertEquals(listOf("", "/home/ada/gum", "github.com/charmbracelet/gum", false, "Studio", "/home/ada/Developer/gum"), listOf(computer, folder, address, made, from, root))
             assertEquals(listOf(SecretFile(".env", 812)), lacks)

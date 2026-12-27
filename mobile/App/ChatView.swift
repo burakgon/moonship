@@ -65,10 +65,10 @@ struct ChatView: View {
                 .overlay {
                     if let problem = feed.problem {
                         ContentUnavailableView(problem, systemImage: "bubble.left.and.exclamationmark.bubble.right")
-                    } else if feed.items.isEmpty && feed.outbox.isEmpty {
+                    } else if feed.outbox.isEmpty && feed.items.allSatisfy(\.tellsPlace) {
                         if feed.ready {
                             ChatBeginning(host: host, terminal: terminal, feed: feed)
-                        } else {
+                        } else if feed.items.isEmpty {
                             ProgressView()
                         }
                     }
@@ -527,6 +527,8 @@ private struct ChatBeginning: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
+    /// Room for two lines of a note, and what stands around them.
+    @ScaledMetric(relativeTo: .subheadline) private var note: CGFloat = 64
 
     private var agent: String {
         host.facts[terminal.id].flatMap(AgentName.maker)?.program ?? ChatStart.agent(feed.hello?.agent ?? "")
@@ -555,6 +557,8 @@ private struct ChatBeginning: View {
             Color.clear
         }
         .padding(.horizontal, Measure.edge * 2)
+        // What was made for the chat is said at the foot, and never under it.
+        .padding(.vertical, CGFloat(feed.items.count) * note)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)

@@ -5,8 +5,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performTextInput
+import com.bgnresearch.moonship.bridge.BeginOrder
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.bridge.begin
 import com.bgnresearch.moonship.terminal.TerminalKey
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -221,6 +223,35 @@ internal class BeginFlowTest : Tour() {
         assertEquals("KEY=1\n", read(at, "$HOME/Developer/orbit/.env"))
         waitFor("that it was brought", 20_000) { room.items.any { it.cloned == null && ".env" in it.text } }
         shot("begin-behind-there", 400)
+    }
+
+    /** Begun without a word it says who is there, and at its foot where it is; neither stands on the other, also where the keyboard leaves them little room. */
+    @Test fun aConversationBegunWithoutWordsSaysWhoIsThereAndWhereItIs() {
+        computers()
+        val at = studio
+        // Here a chat begins with words. The window begins one without any, and the list leads to it here.
+        val order = BeginOrder(BeginOrder.Kind.New, "$HOME/Developer/tide-table", "Tide Table", start = BeginOrder.First("chat:claude"))
+        val terminal = checkNotNull(runBlocking(Dispatchers.Main) { ProjectDirectory(at::answerTo).begin("0".repeat(31) + "e", order) }.terminal)
+        waitFor("it in the list", 20_000) { terminal in at.sessions }
+        main { fleet.leave(); fleet.home(); fleet.show(at, terminal) }
+        val room = chat(at)
+        waitFor("what was made for it", 15_000) { room.items.any { it.tellsPlace } }
+        val made = "note-" + ui.runOnUiThread<String> { room.items.first { it.tellsPlace }.id }
+        fun apart() {
+            val (page, note) = listOf("chat-beginning", made).map { there(it); node(it).fetchSemanticsNode().boundsInRoot }
+            assertTrue("$page over $note", page.bottom <= note.top + 1)
+        }
+        apart()
+        shot("begin-none-empty", 400)
+        go("chat-field")
+        Thread.sleep(1_000)
+        apart()
+        shot("begin-none-empty-keyboard")
+        node("chat-field").performTextInput("Say hello to the house")
+        go("chat-send")
+        room.answers("Say hello to the house")
+        assertFalse(exists("chat-beginning"))
+        there(made)
     }
 
     @Test fun aConversationWithoutAProjectBecomesOneAndComesBack() {

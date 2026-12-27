@@ -106,6 +106,23 @@ import Testing
         #expect(chat.label("ask-place") == "workbench · ~/Developer/gum")
     }
 
+    /// What was made for a chat, or where one without a project is, says nothing in it yet:
+    /// who answers there stands in its middle until something is said.
+    @Test func whereAChatBeganLeavesItsPageThere() async throws {
+        let asked = try await Asked()
+        defer { asked.close() }
+        let chat = asked.chat
+        let place: [String: Any] = [
+            "id": "place", "kind": "note", "tone": "plain", "text": "In ~, without a project", "of": "place",
+            "place": ["folder": "/home/ada"],
+        ]
+        let words = ChatWords.sentences("In ~, without a project")
+        chat.begin(with: [place])
+        try await chat.until { chat.shows("chat-beginning") && chat.reads(words) }
+        chat.begin(with: [place, ["id": "u1", "kind": "user", "text": "Look around"]])
+        try await chat.until { !chat.shows("chat-beginning") && chat.reads("Look around") && chat.reads(words) }
+    }
+
     @Test func whatIsTickedIsBroughtFromTheComputerItStayedOn() async throws {
         let asked = try await Asked()
         defer { asked.close() }
