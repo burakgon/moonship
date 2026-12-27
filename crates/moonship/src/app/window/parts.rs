@@ -95,7 +95,6 @@ impl Viewer {
         if self.renaming.as_ref().is_some_and(|renaming| here && match &renaming.what {
             Named::Tab(id) | Named::Row(id) => goes.has(*id),
             Named::Workspace(id) => goes.workspace(id),
-            Named::Group { .. } => goes.all(),
         }) {
             self.keep_name(view);
         }

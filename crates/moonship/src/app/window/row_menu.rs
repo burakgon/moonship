@@ -1,13 +1,12 @@
 //! The menus of the list's rows: a project's heading and a workspace's row.
 //! Each has its rows in one order: what the row does itself; what holds of
-//! it (pinned, done, snoozed, muted, archived); where it stands in the list
-//! (its group, a step up or down); where else it opens; its settings; and
-//! last what takes it away. What only a project has is only in the
+//! it (pinned, done, snoozed, muted, archived); where else it opens; its
+//! settings; and last what takes it away. What only a project has is only in the
 //! project's menu, and no row is listed that can never be chosen.
 use super::menu::{Menu, Offer, REVEAL};
 use super::*;
 use crate::app::projects::{Projects, Workspace};
-use crate::app::sidebar::{Action, Heading, Holds, Thing};
+use crate::app::sidebar::{Action, Heading, Holds};
 
 impl Viewer {
     /// The menu of a project's heading: the project's, through its own
@@ -57,9 +56,6 @@ impl Viewer {
             self.flag_items(menu, projects, computer, root, whole);
         }
         self.fold_item(menu, computer, root);
-        if whole {
-            self.group_items(menu, computer, root);
-        }
     }
 
     /// Fold Project, or Show Project where it is folded, where the heading
@@ -143,8 +139,6 @@ impl Viewer {
             open.first().map(|&first| ("Pin to Top", Offer::Pin(vec![first], true)))
         };
         self.tidy_items(&mut menu, computer, crate::rows::Row::Workspace(ws.id.clone()), pin);
-        menu.rule();
-        self.step_items(&mut menu, computer, &Thing::Workspace(ws.id.clone()));
         menu.rule();
         self.window_items(&mut menu, computer, Holds::Workspace(ws.id.clone()));
         self.where_items(&mut menu, ws.whole());

@@ -20,9 +20,7 @@ impl Viewer {
             | Command::GoToSymbol
             | Command::AddNote
             | Command::WordWrap => "Open a file first.",
-            Command::MoveUp | Command::MoveDown if self.bar.as_ref().is_some_and(|bar| !bar.shows_all()) => "Choose All in the list’s filter first.",
-            Command::MoveUp | Command::MoveDown if self.bar.as_ref().is_some_and(|bar| bar.picks().len() > 1) => "Rows move one at a time: choose one.",
-            Command::MoveUp | Command::MoveDown | Command::OpenInNewWindow | Command::OpenInMainWindow => "Choose a project or a workspace in the list first.",
+            Command::OpenInNewWindow | Command::OpenInMainWindow => "Choose a project or a workspace in the list first.",
             Command::ShowWaitingAgent => "No agent waits.",
             Command::ReopenTab => "There is no closed tab to bring back.",
             Command::PrivateBrowser => "A private page goes out from this computer: open one in a workspace of it.",

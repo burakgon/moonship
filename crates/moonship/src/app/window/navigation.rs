@@ -99,13 +99,12 @@ impl Viewer {
 
     /// Esc while the pointer holds a tab, an edge, a button or something of
     /// the list, or while the list or the panel lies over a narrow window: a
-    /// tab, an edge and what is dragged in the list go back to where they
-    /// were, a button is not pressed, and the list or the panel
-    /// goes away. Whether there was any of these: what is behind them has no
+    /// tab and an edge go back to where they were, a button is not pressed,
+    /// and the list or the panel goes away. Whether there was any of these: what is behind them has no
     /// Esc then, which stops an agent or refuses what it asks.
     pub(super) fn let_go(&mut self, view: View) -> bool {
         let Some(bar) = &mut self.bar else { return false };
-        let mut had = bar.cancel_drag() | bar.put_back() | self.held.take().is_some();
+        let mut had = bar.cancel_drag() | self.held.take().is_some();
         match self.pressed {
             Some(Pressed::Edge { width, right, .. }) => {
                 had = true;
@@ -266,7 +265,7 @@ impl Viewer {
     /// sides: before anything the card shows gets the event.
     pub(super) fn chrome_input(&mut self, view: View, event: &Event) -> bool {
         if matches!(event, Event::Focus(false) | Event::Resized { .. } | Event::Command(_)) || self.chrome_blocked() {
-            self.hold_nothing(view);
+            self.held = None;
             return false;
         }
         let Event::Mouse(m) = event else { return false };
@@ -280,12 +279,10 @@ impl Viewer {
         // A second click on a temp project's name opens it in place.
         let twice = m.kind == MouseKind::Up && m.button == 0 && m.clicks == 2;
         let named = twice.then(|| bar.temp_name_at(m.x, m.y)).flatten();
-        // And so does one on a group's.
-        let band = twice.then(|| bar.band_name_at(m.x, m.y)).flatten();
         let left = m.button == 0 && !(cfg!(target_os = "macos") && m.modifiers & modifiers::CONTROL != 0);
         match m.kind {
             MouseKind::Moved => {
-                self.hold_nothing(view);
+                self.held = None;
                 if hit.is_none() || self.pressed.is_some() {
                     return false;
                 }
@@ -296,7 +293,7 @@ impl Viewer {
                 true
             }
             MouseKind::Down => {
-                self.hold_nothing(view);
+                self.held = None;
                 // Another button while a tab, an edge or a divider is held
                 // ends that too: the menu it shows has the release of both.
                 if !left && matches!(self.pressed, Some(Pressed::Tab { .. } | Pressed::Edge { .. } | Pressed::Divider(_) | Pressed::BrowserDivider(_))) {
@@ -324,9 +321,6 @@ impl Viewer {
                 if hit.is_none() {
                     return false;
                 }
-                if let Some(bar) = &mut self.bar {
-                    bar.take_hold(m.x, m.y);
-                }
                 self.pressed = None;
                 self.context = None;
                 self.held = hit;
@@ -335,11 +329,6 @@ impl Viewer {
             }
             MouseKind::Up => {
                 let Some(held) = self.held.take() else { return false };
-                // What was dragged is let go of where it is, and no press.
-                if self.drags_on(view, m.x, m.y) {
-                    self.drop_dragged(view);
-                    return true;
-                }
                 // The second click of a double click does nothing more:
                 // where the first one's was, something else may be now.
                 if left && m.clicks <= 1 && hit.as_ref() == Some(&held) {
@@ -352,17 +341,10 @@ impl Viewer {
                     }
                 } else if let Some(id) = named {
                     self.rename_workspace(view, id);
-                } else if let Some(band) = band {
-                    self.click_group_name(view, &band);
                 }
                 true
             }
-            MouseKind::Dragged => {
-                self.held.is_some() && {
-                    self.drags_on(view, m.x, m.y);
-                    true
-                }
-            }
+            MouseKind::Dragged => self.held.is_some(),
         }
     }
 

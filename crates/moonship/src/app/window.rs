@@ -87,7 +87,6 @@ mod page_split;
 mod project_flags;
 mod repositories;
 mod row_menu;
-mod arranging;
 mod again;
 mod ended;
 mod own;
@@ -2199,9 +2198,6 @@ impl Viewer {
     /// it was pressed in, wherever it goes: over the Sidebar and the panel
     /// what it chooses there goes on, and is let go there.
     fn held_there(&mut self, view: View, event: &Event) -> bool {
-        if self.puts_back(view, event) {
-            return true;
-        }
         let Event::Mouse(mouse) = event else { return false };
         match mouse.kind {
             MouseKind::Down => {
@@ -2376,7 +2372,6 @@ impl Viewer {
                 self.tend_copying(view);
                 self.tend_project_flags(view);
                 self.tend_repositories(view);
-                self.tend_arranging(view);
                 self.tend_drops(view);
                 self.tend_requests(view);
                 self.tend_pull_page(view);
@@ -2533,7 +2528,6 @@ impl Viewer {
                             self.tidy_command(view, command);
                         }
                         Command::Sleep | Command::SleepQuiet => self.sleep_command(view, command),
-                        Command::MoveUp | Command::MoveDown => self.step_in_front(view, command),
                         Command::NewFile | Command::NewFolder | Command::ShowHiddenFiles | Command::CollapseFolders => {
                             self.tree_command(view, command);
                         }
@@ -2731,7 +2725,7 @@ impl Viewer {
                 if mouse.kind == MouseKind::Moved {
                     native::set_pointer(if field.inside(mouse.x, mouse.y) { Pointer::Text } else { Pointer::Arrow });
                 } else if mouse.kind == MouseKind::Down && !field.inside(mouse.x, mouse.y) {
-                    self.settle_name(view, true);
+                    self.keep_name(view);
                 } else if let Some(renaming) = &mut self.renaming
                     && renaming.edit(|name| name.mouse(&mut self.glyphs, field.text(), field.rect(), &mouse))
                 {
@@ -4206,15 +4200,12 @@ impl Viewer {
     /// The name as it is written by now is the new one.
     fn keep_name(&mut self, view: View) {
         let Some(renaming) = self.renaming.take() else { return };
-        if matches!(renaming.what, Named::Group { .. }) {
-            return self.keep_group_name(view, renaming, false);
-        }
         match renaming.given() {
             Some((Named::Tab(id) | Named::Row(id), name)) => {
                 let _ = self.requests.send((Request::Rename { id, name }, None));
             }
             Some((Named::Workspace(id), name)) => self.name_workspace(view, id, name),
-            Some((Named::Group { .. }, _)) | None => {}
+            None => {}
         }
         view.request_frame();
     }
@@ -4235,16 +4226,7 @@ impl Viewer {
     /// The card that names a Terminal, laid out over the Main area, while
     /// it shows and its Terminal is still there.
     fn name_field(&self) -> Option<Field> {
-        let what = &self.renaming.as_ref()?.what;
-        let bar = self.bar.as_ref()?;
-        let (rect, style) = match what {
-            // One made here goes by another id until its computer has it.
-            Named::Group { computer, id } => {
-                let id = self.projects_of(computer)?.group(id)?.id.clone();
-                bar.name_place(&Named::Group { computer: computer.clone(), id })?
-            }
-            _ => bar.name_place(what)?,
-        };
+        let (rect, style) = self.bar.as_ref()?.name_place(&self.renaming.as_ref()?.what)?;
         Some(Field::new(rect, style, self.glyphs.scale))
     }
 
@@ -4262,8 +4244,8 @@ impl Viewer {
             return;
         }
         match key.code {
-            ESCAPE => self.give_up_name(view),
-            RETURN | ENTER => self.settle_name(view, false),
+            ESCAPE => self.renaming = None,
+            RETURN | ENTER => self.keep_name(view),
             _ => {
                 renaming.edit(|name| name.edit_key(view, key));
             }
@@ -4291,7 +4273,6 @@ impl Viewer {
         self.voice_frame();
         self.sync_explorer(view);
         self.follow_plus();
-        self.tend_dragged(view);
         // A selection held past its Terminal's edge goes on in the history.
         if let Some(Pressed::Pane(i)) = self.pressed && let Some(pane) = self.panes.get_mut(i) {
             pane.pull_on(view);
@@ -4498,12 +4479,9 @@ impl Viewer {
             let caret = field.cursor(&name);
             let empty = match renaming.what {
                 Named::Tab(id) | Named::Row(id) => bar.untitled(id),
-                Named::Workspace(_) | Named::Group { .. } => "".into(),
+                Named::Workspace(_) => "".into(),
             };
             field.marks(&self.theme, name, empty, &mut over);
-            if let Some(why) = &renaming.wrong {
-                field.wrong_marks(why, self.size, &self.theme, &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
-            }
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
         }
         self.draw_settings(view, &mut over);
@@ -4535,7 +4513,6 @@ impl Viewer {
         if covers && !middle && self.renaming.is_none() && let Some(bar) = self.bar.as_ref().filter(|bar| bar.peeking()) {
             bar.list_over(&self.theme, &mut over);
             bar.frame_marks(&self.theme, &mut over);
-            bar.grip_marks(&self.theme, &mut over);
             framed = over.len();
         }
         if veiled && self.screen.is_none() && let Some(bar) = &self.bar {
@@ -4578,7 +4555,6 @@ impl Viewer {
         if self.middle_open() && let Some(bar) = &self.bar {
             bar.list_over(&self.theme, &mut over);
             bar.frame_marks(&self.theme, &mut over);
-            bar.grip_marks(&self.theme, &mut over);
             framed = over.len();
         }
         self.draw_actions_page(view, &mut over);

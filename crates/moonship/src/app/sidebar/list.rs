@@ -9,15 +9,8 @@ use crate::app::projects::{self, Workspace};
 use crate::rows::{Mark as Placed, Put, Row};
 use std::fmt::Write as _;
 
-mod bands;
-mod dragging;
-mod moving;
 mod temp;
 mod windowed;
-
-pub use bands::Banded;
-pub use dragging::Landing;
-pub use moving::Thing;
 
 /// What goes on in a workspace or a Terminal, by how much it asks of the
 /// user.
@@ -119,11 +112,6 @@ pub struct Agent {
     pub(super) touched: Option<u64>,
     /// Whether the person muted it, as an agent of a project's own folder.
     pub(super) muted: bool,
-    /// The tab it is in, by the first Terminal there: those of a Split share
-    /// one. None for one that another agent opened, which stands where that
-    /// one's tab does. And whether that tab is pinned.
-    pub(super) tab: Option<u32>,
-    pub(super) pinned: bool,
 }
 
 impl Agent {
@@ -134,18 +122,6 @@ impl Agent {
     /// Whether there is something for the second line of its row.
     fn says(&self) -> bool {
         !self.line.is_empty() || !self.age.is_empty()
-    }
-
-    /// Whether it is a row a person moves: with a tab to move, and not put
-    /// away.
-    pub(super) fn moves(&self) -> bool {
-        self.tab.is_some() && self.put.is_none()
-    }
-
-    /// Whether it goes along with another one of its folder: the two share a
-    /// tab, and neither is put away without the other.
-    pub(super) fn goes_with(&self, other: &Agent) -> bool {
-        self.terminal == other.terminal || self.tab.is_some() && self.tab == other.tab && self.put.is_some() == other.put.is_some()
     }
 }
 
@@ -199,14 +175,6 @@ pub struct Entry {
     pub(super) own: bool,
     /// Its project is archived out of the list (0.31).
     pub(super) archived: bool,
-    /// The group its project stands under, by its place among those of its
-    /// computer: none for a project in no group, and for one on top of the
-    /// list for a pin.
-    pub(super) grouped: Option<usize>,
-    /// Why its project stands on top of the list, if it does; and whether a
-    /// Terminal of its own is pinned, which lifts it among its project's.
-    top: Option<moving::Top>,
-    pinned: bool,
     /// In the order of their tabs.
     pub(super) agents: Vec<Agent>,
     pub helpers: Vec<Helper>,
@@ -315,15 +283,11 @@ pub struct Group {
     pub bare: bool,
     /// It opens temp projects: its "+" does with the modifier held.
     pub temps: bool,
-    /// The groups a person put its projects in, and whether it keeps them,
-    /// and the order they give its list.
-    pub bands: Vec<projects::ProjectGroup>,
-    pub arranges: bool,
 }
 
 impl Group {
     pub fn local() -> Self {
-        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false, temps: false, bands: vec![], arranges: false }
+        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false, temps: false }
     }
 
     pub fn title(&self) -> &str {
@@ -362,18 +326,13 @@ impl Group {
     }
 
     /// All that goes on in a project, told as one.
+    /// Asleep only where every agent there is. What was archived has no row
+    /// and is not among them: once its agent asks something, it is back.
     fn sum(&self, first: usize) -> Sum {
-        self.sum_of(first..first + self.block(first).len())
-    }
-
-    /// The same of any rows, by their places. Asleep only where every agent
-    /// there is. What was archived has no row and is not among them: once
-    /// its agent asks something, it is back.
-    fn sum_of(&self, rows: impl Iterator<Item = usize>) -> Sum {
         let mut sum = Sum { agents: 0, state: State::Asleep, inferred: false, wants: None };
         let mut told = false;
         let listed = |put: Option<Placed>| put.is_none_or(|mark| mark.put != Put::Archived);
-        for (at, entry) in rows.filter_map(|at| Some((at, self.rows.get(at)?))).filter(|(_, entry)| listed(entry.put)) {
+        for (at, entry) in (first..).zip(self.block(first)).filter(|(_, entry)| listed(entry.put)) {
             let agents = entry.agents.iter().filter(|agent| listed(agent.put));
             sum.agents += agents.clone().count();
             let agents = agents.map(|agent| (agent.terminal, agent.state, agent.inferred));
@@ -436,8 +395,7 @@ pub enum Action {
     Open { computer: String, workspace: String, terminal: Option<u32> },
     /// The page for new work at the folder of a workspace.
     Work { computer: String, workspace: String },
-    /// Puts away what is under a project's heading, or shows it again; or
-    /// under a group's, by its id.
+    /// Puts away what is under a project's heading, or shows it again.
     Fold { computer: String, project: String },
     /// The page of a project, where new work is written.
     Add { computer: String, project: String },
@@ -548,10 +506,6 @@ pub(super) enum Kind {
     /// The sign at the end of a folded project, where it tells of one that
     /// wants the user: a press on it goes there.
     Sign(usize, usize),
-    /// The heading of a group of projects, by its place among those of its
-    /// computer, and the same sign there.
-    Band(usize, usize),
-    BandSign(usize, usize),
     /// A workspace made for a task.
     Entry(usize, usize),
     Agent(usize, usize, usize),
@@ -649,8 +603,6 @@ pub struct List {
     /// The projects folded, each by its computer's name and its folder.
     away: HashSet<(String, String)>,
     pub(super) places: Vec<Place>,
-    /// The lines that end a group, before a project in none.
-    rules: Vec<Rect>,
     scroll: f64,
     most: f64,
     /// Bring the row in front into view once.
@@ -671,11 +623,6 @@ pub struct List {
     /// What is kept of temp projects: whether the "+" shows their sign, and
     /// when each was first seen.
     temps: temp::Temps,
-    /// The heading whose fold was changed last: by its computer, and by what
-    /// it is folded by.
-    turned: Option<(String, String)>,
-    /// What a press on a heading or a row holds, dragged or not yet.
-    grip: Option<dragging::Grip>,
 }
 
 impl Default for List {
@@ -686,7 +633,6 @@ impl Default for List {
             folded: HashSet::new(),
             away: HashSet::new(),
             places: Vec::new(),
-            rules: Vec::new(),
             scroll: 0.,
             most: 0.,
             reveal: true,
@@ -697,8 +643,6 @@ impl Default for List {
             picked: Vec::new(),
             anchor: None,
             temps: Default::default(),
-            turned: None,
-            grip: None,
         }
     }
 }
@@ -773,14 +717,6 @@ impl List {
                 }
             }
             Kind::Gear(..) => Action::ProjectSettings(self.entry(kind)?.1.workspace.clone()),
-            Kind::Band(group, band) => Action::Fold { computer: name(group)?, project: self.groups.get(group)?.bands.get(band)?.id.clone() },
-            Kind::BandSign(at, band) => {
-                let group = self.groups.get(at)?;
-                match group.band_sum(band, self.archived.contains(&group.name)).wants? {
-                    (_, Some(terminal)) => Action::Agent { computer: group.name.clone(), terminal },
-                    (row, None) => Action::Starting(group.rows.get(row)?.start?),
-                }
-            }
             Kind::Entry(..) => {
                 let (group, row) = self.entry(kind)?;
                 if let Some(id) = row.start {
@@ -1099,12 +1035,6 @@ impl Bar {
         // another workspace goes with its opener's.
         let row = Row::Terminal(self.root(id));
         let (put, touched, muted) = (self.sidebar.list.mark(&row), self.sidebar.list.touched(&row), self.sidebar.list.muted(&row));
-        let tab = self.sidebar.rows.iter().find(|row| row.contains(id)).and_then(|row| {
-            let mut members = Vec::new();
-            row.terminals(&mut members);
-            let pinned = self.sidebar.pinned.iter().any(|&pin| row.contains(self.root(pin)));
-            members.first().map(|&first| (first, pinned))
-        });
         Agent {
             terminal: id,
             icon: self.kind(id),
@@ -1117,8 +1047,6 @@ impl Bar {
             put,
             touched,
             muted,
-            tab: tab.map(|(first, _)| first),
-            pinned: tab.is_some_and(|(_, pinned)| pinned),
         }
     }
 
@@ -1160,9 +1088,6 @@ impl Bar {
         }
         // A pinned project stands first (0.31), the rest as they were.
         roots.sort_by_key(|(root, _)| !self.projects.pinned(root));
-        let lifted = |ws: &Workspace| pinned(ws) != usize::MAX;
-        let tops: HashMap<&str, moving::Top> = roots.iter().filter_map(|(root, all)| Some((*root, self.top_of(root, all.iter().any(|ws| lifted(ws)))?))).collect();
-        let bands = self.bands_of(&tops);
         let rows: Vec<_> = roots.into_iter().flat_map(|(_, all)| all).collect();
         let order: HashMap<_, _> = self.ids().into_iter().enumerate().map(|(at, id)| (id, at)).collect();
         let mut entries = Vec::with_capacity(rows.len());
@@ -1170,12 +1095,11 @@ impl Bar {
             // One folder stands for its project: any other is a row under it.
             let own = own(ws) && entries.last().is_none_or(|before: &Entry| before.root != ws.root);
             let root = ws.root.as_str();
-            entries.push(Entry { grouped: bands.get(root).copied(), top: tops.get(root).copied(), pinned: lifted(ws), ..self.entry(ws, hues[root], own, &order) });
+            entries.push(self.entry(ws, hues[root], own, &order));
         }
         // One on its way stands where it will be: last of its project.
         for start in &self.starting {
-            let mut entry = self.starting(start, hues.get(start.root.as_str()).copied().unwrap_or(0));
-            (entry.grouped, entry.top) = (bands.get(start.root.as_str()).copied(), tops.get(start.root.as_str()).copied());
+            let entry = self.starting(start, hues.get(start.root.as_str()).copied().unwrap_or(0));
             let after = rows.iter().rposition(|ws| ws.root == start.root);
             let at = after.map_or(entries.len(), |at| {
                 let last = &rows[at].id;
@@ -1212,9 +1136,6 @@ impl Bar {
             last: None,
             own: false,
             archived: false,
-            grouped: None,
-            top: None,
-            pinned: false,
             agents: vec![],
             helpers: vec![],
             waiting: 0,
@@ -1313,9 +1234,6 @@ impl Bar {
             last,
             own,
             archived: self.projects.archived(&ws.root),
-            grouped: None,
-            top: None,
-            pinned: false,
             agents,
             helpers,
             waiting,
@@ -1331,15 +1249,15 @@ impl Bar {
     }
 
     /// What the window tells of this computer to the others' lists. The
-    /// list of a window that holds less than all has the rows of that, under
-    /// no group's heading, and also where their project is archived.
+    /// list of a window that holds less than all has the rows of that, also
+    /// where their project is archived.
     pub fn group(&self, name: &str, status: &str, detail: &str) -> Group {
         let all = self.holds == Holds::Everything;
         let mut rows = self.entries();
         if !all {
             rows.retain(|entry| self.holds.lists(entry));
             for entry in &mut rows {
-                (entry.grouped, entry.archived) = (None, false);
+                entry.archived = false;
             }
         }
         Group {
@@ -1349,8 +1267,6 @@ impl Bar {
             rows,
             bare: all && self.projects.ready && !self.projects.saved().any(Workspace::has_git),
             temps: self.projects.ready && self.projects.temps,
-            bands: if all { self.projects.groups.clone() } else { Vec::new() },
-            arranges: self.projects.arranges,
         }
     }
 
@@ -1365,7 +1281,6 @@ impl Bar {
         if self.list.active == active && self.list.groups == groups {
             return false;
         }
-        self.folds_follow(&groups);
         self.list.active = active.to_owned();
         self.list.groups = groups;
         self.list.folded.retain(|name| self.list.groups.iter().any(|group| &group.name == name));
@@ -1373,17 +1288,15 @@ impl Bar {
         true
     }
 
-    /// Folds a project or a group of them, by its id, or shows what is under
-    /// it again.
+    /// Folds a project, or shows what is under it again.
     pub fn fold_project(&mut self, computer: &str, project: &str) {
         let one = (computer.to_owned(), project.to_owned());
-        self.list.turned = Some(one.clone());
         if !self.list.away.remove(&one) {
             // Those that are gone are forgotten.
             let List { groups, away, .. } = &mut self.list;
             away.retain(|(computer, project)| {
                 let group = groups.iter().find(|group| &group.name == computer && group.connected() && !group.rows.is_empty());
-                group.is_none_or(|group| group.rows.iter().any(|row| &row.root == project) || group.bands.iter().any(|band| &band.id == project))
+                group.is_none_or(|group| group.rows.iter().any(|row| &row.root == project))
             });
             away.insert(one);
         }
@@ -1546,17 +1459,15 @@ impl Bar {
         if let Some(at) = self.list.groups.iter().position(|group| group.name == self.list.active) {
             let (status, detail) = (&self.list.groups[at].status, &self.list.groups[at].detail);
             let group = self.group(&self.list.active, status, detail);
-            self.folds_follow(std::slice::from_ref(&group));
             self.list.groups[at] = group;
         }
         self.list.places.clear();
-        self.list.rules.clear();
         if !self.listed() {
             return;
         }
         let (px, side) = (|n: f64| (n * self.scale).round() as i32, self.side());
         let (top, bottom) = (self.list_top(), self.list_bottom());
-        let (mut places, mut rules) = (Vec::new(), Vec::new());
+        let mut places = Vec::new();
         let mut y = top;
         let mut put = |y: &mut i32, left: f64, height: f64, kind| {
             places.push(Place { rect: Rect { x: px(left), y: *y, width: side - px(left + 10.), height: px(height) }, kind });
@@ -1579,12 +1490,6 @@ impl Bar {
             let (mut hidden, mut shown_any) = (0, false);
             // Whether the block before left room under it.
             let mut spaced = false;
-            // Whether anything stands under the computer's heading yet; the
-            // group whose heading was put last, and whether that is what
-            // stands right above.
-            let (mut begun, mut told, mut headed) = (false, None, false);
-            // Whether the block before is of a group.
-            let mut within = false;
             while row < group.rows.len() {
                 let block = group.block(row);
                 // An archived project is left out, unless they are shown
@@ -1602,8 +1507,8 @@ impl Bar {
                     let shown = block.iter().enumerate().filter(|(_, entry)| !self.task_hides(at, entry));
                     shown.flat_map(|(n, entry)| self.rows_seen(entry, rows_of(entry, at, row + n), midnight, seeing)).collect()
                 };
-                let mut seen = rows(self.list.seeing);
-                let mut tasks = if self.list.seeing.filter == tidy::Filter::All { self.tasks_in(at, row) } else { Vec::new() };
+                let seen = rows(self.list.seeing);
+                let tasks = if self.list.seeing.filter == tidy::Filter::All { self.tasks_in(at, row) } else { Vec::new() };
                 // While the list shows less than all, a project with none of
                 // it shown has no heading either.
                 if self.list.seeing.filter != tidy::Filter::All && seen.is_empty() {
@@ -1612,38 +1517,6 @@ impl Bar {
                     continue;
                 }
                 shown_any = true;
-                // The first of a group that shows has the group's heading
-                // over it: right under its computer's, else a bit apart.
-                if let Some(band) = block[0].grouped.filter(|&band| told != Some(band)) {
-                    y += px(if !begun { 0. } else if spaced { 1. } else { 7. });
-                    put(&mut y, 10., bands::HEIGHT, Kind::Band(at, band));
-                    (told, headed, spaced) = (Some(band), true, false);
-                }
-                begun = true;
-                // Folded, it shows no more than what needs the person, each
-                // row under its project.
-                if block[0].grouped.is_some_and(|band| self.list.away(&group.name, &group.bands[band].id)) {
-                    let asks = rows(tidy::Seeing { filter: tidy::Filter::NeedsYou, ..self.list.seeing });
-                    let passes = |kind: Kind| seen.iter().any(|one| one.kind == kind);
-                    seen = asks.into_iter().filter(|one| passes(one.kind)).collect();
-                    tasks.clear();
-                    if seen.is_empty() {
-                        row += block.len();
-                        continue;
-                    }
-                }
-                // One in no group is not taken for one of the group right
-                // above it: it stands apart from its folded heading, and
-                // under a line from the last of those that show.
-                let alone = block[0].grouped.is_none() && !block[0].temp;
-                let under = std::mem::replace(&mut within, block[0].grouped.is_some());
-                if std::mem::take(&mut headed) && alone {
-                    y += px(7.);
-                } else if under && alone {
-                    y += px(if spaced { 0. } else { 6. });
-                    rules.push(Rect { x: px(18.), y, width: side - px(36.), height: px(1.) });
-                    y += px(7.);
-                }
                 // A temp project is a row of two lines: eight points under
                 // the projects, and four under the one before it.
                 let apart = block[0].temp;
@@ -1694,7 +1567,6 @@ impl Bar {
                 y += px(6.);
             }
             if archived > 0 && !archived_told {
-                y += px(if headed { 7. } else { 0. });
                 put(&mut y, 10., 26., Kind::Archived(at, archived));
             }
             if group.bare && group.connected() {
@@ -1762,7 +1634,6 @@ impl Bar {
             })
             .collect();
         places.extend(signs);
-        places.extend(self.band_signs(&places));
         places.extend(adds);
         places.extend(gears);
         let ends = self.temp_ends(&places);
@@ -1770,11 +1641,9 @@ impl Bar {
         let quick = self.quick_places(&places);
         places.extend(quick);
         self.list.most = f64::from((y + px(8.) - bottom).max(0));
-        // The row that is lit, or the heading of the folded group it is in.
-        let reveal = std::mem::take(&mut self.list.reveal);
-        let lit = |place: &&Place| self.in_front(place.kind);
-        if reveal
-            && let Some(row) = places.iter().filter(|place| !matches!(place.kind, Kind::Band(..))).find(lit).or_else(|| places.iter().find(lit))
+        // The row that is lit.
+        if std::mem::take(&mut self.list.reveal)
+            && let Some(row) = places.iter().find(|place| self.in_front(place.kind))
         {
             let fade = self.fade();
             let (start, end) = (row.rect.y - top - fade, row.rect.y + row.rect.height + fade - bottom);
@@ -1782,10 +1651,10 @@ impl Bar {
         }
         self.list.scroll = self.list.scroll.clamp(0., self.list.most);
         let offset = self.list.scroll.round() as i32;
-        for rect in places.iter_mut().map(|place| &mut place.rect).chain(&mut rules) {
-            rect.y -= offset;
+        for place in &mut places {
+            place.rect.y -= offset;
         }
-        (self.list.places, self.list.rules) = (places, rules);
+        self.list.places = places;
     }
 
     pub fn scroll_list(&mut self, dy: f64, precise: bool) -> bool {
@@ -1803,9 +1672,6 @@ impl Bar {
     /// a Helper stands for itself; its workspace's does for everything else
     /// there, as a page or a shell, and a folded project's for all of it.
     pub(super) fn in_front(&self, kind: Kind) -> bool {
-        if let Kind::Band(at, band) = kind {
-            return self.band_holds_front(at, band);
-        }
         if matches!(kind, Kind::Sign(..) | Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::Task(..) | Kind::TempMore(..) | Kind::TempClose(..)) {
             return false;
         }
@@ -1918,7 +1784,6 @@ impl Bar {
                     let (group, _) = self.list.entry(place.kind)?;
                     group.leads_to(&group.sum(first))?
                 }
-                Kind::Band(..) | Kind::BandSign(..) => self.band_tip(place.kind)?,
                 Kind::Agent(_, _, at) => {
                     // The profile it runs in, where the row does not say it.
                     let agent = self.list.entry(place.kind)?.1.agents.get(at)?;
@@ -1976,10 +1841,6 @@ impl Bar {
                 self.place_marks(place, hovered, theme, marks);
             }
         }
-        for rule in self.list.rules.iter().filter(|rule| (top..bottom).contains(&rule.y)) {
-            marks.push(filled(*rule, 0., self.scale, theme.chrome.rule));
-        }
-        self.aim_marks(theme, marks);
         // Rows pass under the lines that stay, and end in the list's box:
         // what stands under it covers all of a row that reaches past it,
         // as no row is higher than it.
@@ -2066,11 +1927,6 @@ impl Bar {
             }
             // Drawn with its heading.
             Kind::Fold(..) => {}
-            Kind::Band(at, band) => {
-                let over = over || hovered == Some(Kind::BandSign(at, band));
-                self.band_marks(at, band, r, over, theme, &mut p);
-            }
-            Kind::BandSign(at, band) => self.band_sign_marks(at, band, r, over, theme, &mut p),
             Kind::Add(..) if hovered.and_then(Kind::heading) == place.kind.heading() => {
                 if over {
                     p.fill(r, 8., c.hover);
@@ -2518,8 +2374,7 @@ impl Bar {
                 let style = if row.own { Style::Name } else { Style::Tab };
                 [(style, row.name.as_str()), (Style::Name, row.project.as_str()), (Style::Age, row.age.as_str())].into_iter().chain(agents).chain(helpers)
             });
-            let bands = group.bands.iter().map(|band| (Style::Name, band.name.as_str()));
-            std::iter::once((Style::Section, group.title())).chain(bands).chain(names)
+            std::iter::once((Style::Section, group.title())).chain(names)
         }).chain(self.held.iter().map(|(_, word, _)| (Style::Note, word.as_str()))).chain(temp::TEXTS).chain(tidy::TEXTS).chain(windowed::TEXTS)
     }
 
@@ -2529,9 +2384,6 @@ impl Bar {
         let (top, bottom) = (self.list_top(), self.list_bottom());
         let seen = self.list.places.iter().filter(|place| place.rect.y < bottom && place.rect.y + place.rect.height > top);
         let mut works = seen.filter_map(|place| {
-            if let Kind::Band(..) = place.kind {
-                return self.band_state(place.kind);
-            }
             let (group, entry) = self.list.entry(place.kind)?;
             match place.kind {
                 Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
@@ -2595,7 +2447,6 @@ impl Bar {
                     let _ = writeln!(out, "computer-new {} {rect}{temp}", self.list.groups[at].name);
                 }
                 Kind::Temp(..) => self.describe_temp(place, out),
-                Kind::Band(..) | Kind::BandSign(..) => self.describe_band(place, out),
                 Kind::TempMore(..) => {
                     let _ = writeln!(out, "temp-more {rect}");
                 }
@@ -2674,7 +2525,6 @@ impl Bar {
             }
         }
         self.describe_tidy(out);
-        self.describe_grip(out);
     }
 }
 

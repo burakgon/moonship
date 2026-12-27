@@ -52,7 +52,7 @@ use super::starts;
 use super::browser_pane::{Dock, Place, Was};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
-pub use list::{Action, Banded, Group, Heading, How, Landing, Notice, Thing, State};
+pub use list::{Action, Group, Heading, How, Notice, State};
 pub use tidy::{Filter, Seeing};
 pub use panel::Panel;
 pub use tabs::Tab;
@@ -2738,7 +2738,6 @@ impl Bar {
                 None => Some((self.own_name_field(id)?, Style::Tab)),
             },
             Named::Row(id) => Some((self.agent_name(*id)?, Style::Tab)),
-            Named::Group { computer, id } => Some((self.band_name(computer, id)?, Style::Name)),
             Named::Tab(id) => {
                 // On a chat's head, where its name is.
                 if let Some(line) = self.chat_line(*id) {
@@ -2819,7 +2818,6 @@ impl Bar {
             marks.push(filled(rect, 8., self.scale, tint(c.lifted, 255)));
             self.tab_face(&if drag.whole { self.split_of(drag.id) } else { vec![drag.id] }, rect, c.label, theme, &mut marks);
         }
-        self.grip_marks(theme, &mut marks);
         marks
     }
 

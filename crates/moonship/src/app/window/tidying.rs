@@ -6,7 +6,6 @@
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::icons::Icon;
-use crate::app::projects::ProjectGroup;
 use crate::app::sidebar::{Action, Filter, How, Seeing};
 use crate::app::tidy::{self, Floating, Line, Notices, Outcome, Until, UntilOutcome};
 use crate::notifications::{Kind, Read, Ways};
@@ -146,8 +145,6 @@ type Asks = Vec<(Connection, Vec<String>)>;
 /// The way back from what was done to the list of a computer.
 pub(super) enum Back {
     Rows(Asks),
-    /// The group that was taken apart there is made again.
-    Group(String, ProjectGroup),
     /// The project with this folder that was archived there is shown again.
     Project(String, String),
     /// A repository that was put into a project there leaves it, or one that
@@ -767,7 +764,6 @@ impl Viewer {
         {
             match self.tidying.undos.remove(at).1 {
                 Back::Rows(asks) => self.tidying.sending.push(tidy::send(asks, view.waker())),
-                Back::Group(computer, group) => self.group_again(view, &computer, &group),
                 Back::Project(computer, root) => self.project_flag(view, &computer, &root, "archived", false),
                 Back::Repository(computer, what) => self.repository_back(view, &computer, what),
             }

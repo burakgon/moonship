@@ -305,7 +305,6 @@ mod tests {
     use super::super::list::Group;
     use super::super::task_lines::TaskLine;
     use super::*;
-    use crate::app::projects::ProjectGroup;
     use crate::layout::Layout;
 
     const MAIN: Holds = Holds::Everything;
@@ -889,14 +888,12 @@ mod tests {
         let see = |holds: &Holds| {
             let mut bar = window(&core, holds.clone(), &[orbit.clone(), fix.clone()]);
             bar.projects.archived_roots.insert("/code/orbit".into());
-            bar.projects.groups = vec![ProjectGroup { id: "g".into(), name: "Mine".into(), hue: None, projects: vec!["/code/atlas".into(), "/code/orbit".into()] }];
             let task = TaskLine { id: "nightly".into(), folder: "/code/orbit".into(), workspaces: vec!["id-fix".into()], makes: true, ..TaskLine::default() };
             bar.tell_tasks(vec![task]);
             rows(&mut bar)
         };
-        // Archived, its project is not in the main window's list; that of a
-        // group stands under the group's name.
-        assert_eq!(see(&MAIN), ["list-group Mine", "workspace atlas*", "workspace port", "temp api", "temp notes"]);
+        // Archived, its project is not in the main window's list.
+        assert_eq!(see(&MAIN), ["workspace atlas*", "workspace port", "temp api", "temp notes"]);
         // A task's row stands for the workspaces its runs made, but in the
         // window of one of them.
         assert_eq!(see(&orbit), ["workspace orbit*", "workspace skip", "task nightly"]);

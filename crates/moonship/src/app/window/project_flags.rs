@@ -4,6 +4,7 @@
 //! is said, with Undo, as an archived workspace is.
 use super::tidying::Back;
 use super::*;
+use crate::app::projects::Projects;
 use crate::app::windows::Each;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +20,14 @@ type Left = Mutex<Vec<(String, String)>>;
 static LEFT: Each<Arc<Left>> = Each::new();
 
 impl Viewer {
+    /// The projects of a computer whose list is here.
+    pub(super) fn projects_of(&self, computer: &str) -> Option<&Projects> {
+        if computer == self.connection.name() {
+            return self.bar.as_ref().map(|bar| &bar.projects);
+        }
+        self.fleet.ready_bars().find(|(name, _)| *name == computer).map(|(_, bar)| &bar.projects)
+    }
+
     pub(super) fn project_flag(&mut self, view: View, computer: &str, root: &str, key: &'static str, on: bool) {
         let route = if computer == self.connection.name() { Some(self.connection.clone()) } else { self.fleet.routes().into_iter().find(|route| route.name() == computer) };
         let Some(route) = route else { return };

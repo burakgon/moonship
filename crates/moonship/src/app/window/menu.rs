@@ -7,7 +7,7 @@ use crate::app::changes;
 use crate::app::computers::Choice;
 use crate::app::new_workspace::Change;
 use crate::app::shipping::{Step, Steps};
-use crate::app::sidebar::{Action, Holds, Thing, Tab, documents::Action as Document, own_name::Shows};
+use crate::app::sidebar::{Action, Holds, Tab, documents::Action as Document, own_name::Shows};
 use crate::app::talk::Hit;
 use std::rc::Rc;
 
@@ -176,8 +176,6 @@ pub(super) enum Offer {
     Message(u32, String, String),
     /// A project pinned or archived, on its computer (0.31).
     ProjectFlag(String, String, &'static str, bool),
-    /// The order of a computer's list and its groups.
-    Arrange(String, super::arranging::Arrange),
     /// What a menu of the browser's profiles, elements or a project's
     /// pages chose.
     Browser(super::browser_more::Do),
@@ -289,15 +287,6 @@ impl Menu {
     pub(super) fn tile(&mut self, tile: (String, usize)) {
         if let Some(look) = self.last_look() {
             look.tile = Some(tile);
-        }
-    }
-
-    /// The last item stands for a colour, or a group that has it: its dot,
-    /// in the column before the words, or a quiet one for none. What holds
-    /// has its tick at the end then.
-    pub(super) fn dot(&mut self, hue: Option<usize>) {
-        if let Some(look) = self.last_look() {
-            look.dot = Some(hue);
         }
     }
 
@@ -869,11 +858,6 @@ impl Viewer {
             self.offer(view, menu);
             return true;
         }
-        if let Some(band) = bar.band_at(x, y) {
-            let menu = self.group_menu(&band);
-            self.offer(view, menu);
-            return true;
-        }
         if let Some(action) = bar.list_action_at(x, y) {
             let menu = self.list_menu(action);
             self.offer(view, menu);
@@ -1152,8 +1136,6 @@ impl Viewer {
                 menu.add("Open", Offer::List(away.clone()));
                 self.tidy_items(&mut menu, computer, row, None);
                 menu.rule();
-                self.step_items(&mut menu, computer, &Thing::Workspace(workspace.clone()));
-                menu.rule();
                 self.far_window_items(&mut menu, computer, workspace);
             }
             Action::Open { computer, workspace, .. } | Action::Work { computer, workspace } => {
@@ -1303,7 +1285,6 @@ impl Viewer {
             Offer::Tab(Tab::File(key)) => self.show_document(view, key),
             Offer::From(workspace) => self.new_workspace(view, &workspace),
             Offer::ProjectFlag(computer, root, key, on) => self.project_flag(view, &computer, &root, key, on),
-            Offer::Arrange(computer, what) => self.take_arrange(view, &computer, what),
             Offer::ProjectPage(workspace) => self.open_project_of(view, &workspace),
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
             Offer::AddProjectOn(computer) => self.add_project_on(view, computer),

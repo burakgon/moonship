@@ -9,8 +9,6 @@ mod agent_picker;
 mod along;
 #[path = "another_login.rs"]
 mod another_login;
-#[path = "arranging.rs"]
-mod arranging;
 #[path = "attention.rs"]
 mod attention;
 #[path = "carrying_on.rs"]

@@ -405,7 +405,10 @@ fn an_agent_rings_as_its_own_window_has_it_with_the_main_one_at_another_computer
     within(&mut app, far, |app| {
         see(app, "\nworkspace studio.Draw ");
         app.menu_of("workspace studio.Draw");
-        app.choose("Move Up");
+        app.choose("Rename…");
+        app.ask("commit Drawings");
+        send_key(app, 0x24, 0);
+        see(app, "\nworkspace studio.Drawings ");
         let list = app.scene();
         assert!(list.contains("\nworkspace studio.Orbit ") && !list.contains(" local"), "{list}");
     });
@@ -860,13 +863,15 @@ fn what_is_refused_is_said_in_the_window_that_asked_for_it() {
     let beside = terminal_in(&host, "Atlas", "Notes");
     let mut app = main_window(&host, &beside);
     let own = open(&mut app, &project(&host, "Orbit"));
-    // Their order cannot be kept: there is a folder where its file goes.
-    std::fs::create_dir_all(host.0.join("state/restore.projects.order/mine")).unwrap();
+    // No name can be kept: there is a folder where their file goes.
+    std::fs::create_dir_all(host.0.join("state/restore.projects.names/mine")).unwrap();
     let says = "Cannot save Projects. Check your Moonship state folder";
-    for _ in 0..6 {
+    for name in ["a", "b", "c", "d", "e", "f"] {
         within(&mut app, own, |app| {
             app.menu_of("workspace local.Draw");
-            app.choose("Move Up");
+            app.choose("Rename…");
+            app.ask(&format!("commit {name}"));
+            send_key(app, 0x24, 0);
         });
         let busy = std::time::Instant::now() + std::time::Duration::from_millis(300);
         while std::time::Instant::now() < busy {

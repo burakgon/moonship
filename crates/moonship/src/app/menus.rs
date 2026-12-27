@@ -198,10 +198,8 @@ pub enum Command {
     SleepQuiet = 310,
     /// The page of what rings.
     NotificationSettings = 306,
-    /// The workspace, project or group whose row of the list is lit, moved
-    /// past the one over it or under it.
-    MoveUp = 307,
-    MoveDown = 308,
+    // 307 and 308 moved what the lit row of the list was of up and down in
+    // it. Never used again.
     /// The Welcome page: the first minutes, from agents to a first project.
     Welcome = 360,
     /// Talk instead of typing into the field or Terminal in front, or
@@ -263,7 +261,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 145] = [
+    const ALL: [Command; 143] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -378,8 +376,6 @@ impl Command {
         Command::MuteWorkspace,
         Command::Sleep,
         Command::SleepQuiet,
-        Command::MoveUp,
-        Command::MoveDown,
         Command::NotificationSettings,
         Command::Welcome,
         Command::Talk,
@@ -455,7 +451,7 @@ impl Command {
             GoToLine | FindAndReplace | BlameLine | NextChange | PreviousChange | GoToSymbol => Reach::Document,
             AddNote => Reach::Document,
             WordWrap => Reach::Document,
-            NewFile | NewFolder | ShowHiddenFiles | CollapseFolders | MoveUp | MoveDown => Reach::Window,
+            NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk | CopyTerminalNumber => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
@@ -698,8 +694,6 @@ pub const APP: [Menu; 7] = [
             Do("Put Quiet Agents to Sleep", Command::SleepQuiet as isize, "", 0),
             Do("Archive", Command::Archive as isize, "a", CONTROL | COMMAND),
             Do("Mute Notifications", Command::MuteWorkspace as isize, "", 0),
-            Do("Move Up in Sidebar", Command::MoveUp as isize, mac_key("\u{f700}"), CONTROL | OPTION | COMMAND),
-            Do("Move Down in Sidebar", Command::MoveDown as isize, mac_key("\u{f701}"), CONTROL | OPTION | COMMAND),
             Separator,
             Do("New File…", Command::NewFile as isize, "", 0),
             Do("New Folder…", Command::NewFolder as isize, "", 0),

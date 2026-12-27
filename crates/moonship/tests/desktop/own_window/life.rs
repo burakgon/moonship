@@ -996,12 +996,12 @@ fn windows_that_closed_leave_nothing_running() {
     until(|| runs(&app) == before);
 }
 
-/// A window goes by what it is for, however that is named and wherever it
-/// stands: named anew from outside, its project in a group, which is folded,
-/// and archived. What leads to it leads there all the while, also the next
+/// A window goes by what it is for, however that is named and whatever the
+/// list shows of it: named anew from outside, its project's drawer shut, and
+/// archived. What leads to it leads there all the while, also the next
 /// start of the App.
 #[test]
-fn a_window_goes_on_as_what_it_is_for_is_named_anew_grouped_and_archived() {
+fn a_window_goes_on_as_what_it_is_for_is_named_anew_folded_and_archived() {
     let host = Client::new();
     let (mut app, asks) = orbit_and_atlas(&host);
     let (search, folder) = workspace(&host, "Search");
@@ -1013,13 +1013,8 @@ fn a_window_goes_on_as_what_it_is_for_is_named_anew_grouped_and_archived() {
     until(|| app.row("local.Finder").is_some());
     within(&mut app, rest, |app| until(|| app.row("local.Finder").is_some()));
 
-    app.menu_of("workspace local.Orbit");
-    app.choose("New Group…");
-    app.ask("commit Work");
-    send_key(&mut app, 0x24, 0);
-    see(&mut app, "\nlist-group local.Work ");
-    app.click("list-group local.Work");
-    until(|| app.row("local.Orbit").is_none());
+    app.click("fold local.Orbit");
+    until(|| app.row("local.Draw").is_none());
     let tab = host.command(&["open", "--tab", "--", "cat"]).current_dir(&folder).output().unwrap();
     let tab = String::from_utf8(tab.stdout).unwrap().trim().to_owned();
     for terminal in [&tab, &asks] {

@@ -10,10 +10,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Weak};
 use std::time::{Duration, Instant};
 
-mod arranged;
 mod offers;
 mod several;
-pub use arranged::{not_there, older_there, ProjectGroup, NAMING};
 pub use offers::{Arriving, Made, Moved, Offers, Origin, Stage};
 pub use several::{GONE, Out, Repository, plain, way};
 #[cfg(test)]
@@ -22,8 +20,8 @@ pub(crate) use several::told;
 #[derive(Clone)]
 pub struct Workspace {
     pub id: String,
-    /// Its place in the order they were added, whatever order the person
-    /// gave the list.
+    /// Its place in the order they were added, whatever order they are told
+    /// in.
     pub added: usize,
     pub root: String,
     pub project: String,
@@ -157,8 +155,6 @@ struct Directory {
     formerly: HashMap<String, String>,
     pinned: HashSet<String>,
     archived: HashSet<String>,
-    arranges: bool,
-    groups: Vec<ProjectGroup>,
     several: bool,
     repositories_unread: bool,
     offers: Offers,
@@ -352,7 +348,7 @@ fn decode(body: &str) -> Option<Directory> {
     for temp in &mut temps {
         temp.keep_in.take_if(|id| !workspaces.iter().any(|ws| ws.id == *id));
     }
-    // Until something was moved they are listed as they were added.
+    // One that does not tell it lists them as they were added.
     for (at, ws) in workspaces.iter_mut().enumerate().filter(|(_, ws)| ws.added == usize::MAX) {
         ws.added = at;
     }
@@ -365,7 +361,6 @@ fn decode(body: &str) -> Option<Directory> {
         ws.own = folders.get(&ws.folder) == Some(&ws.added);
     }
     distinguish_projects(&mut workspaces);
-    let groups = ProjectGroup::all(&root, &workspaces);
     workspaces.extend(temps);
     let names = |key: &str| {
         let name = |v: &Value| {
@@ -415,8 +410,6 @@ fn decode(body: &str) -> Option<Directory> {
         formerly,
         pinned,
         archived,
-        arranges: says("projectOrder"),
-        groups,
         several: says("projectRepositories"),
         repositories_unread: says("repositoriesUnread"),
         offers: Offers::read(body, &root),
@@ -587,10 +580,6 @@ pub struct Projects {
     /// [`Projects::pinned`] and [`Projects::archived`].
     pub pinned_roots: HashSet<String>,
     pub archived_roots: HashSet<String>,
-    /// The computer keeps the order a person gives its list, and groups of
-    /// its projects.
-    pub arranges: bool,
-    pub groups: Vec<ProjectGroup>,
     /// The computer keeps several Git repositories in a project; and what it
     /// keeps of them could not be read, so that each project has one.
     pub several: bool,
@@ -601,8 +590,6 @@ pub struct Projects {
     /// The repositories that were taken out of a project which is there
     /// still, until each is back.
     out: Vec<Out>,
-    /// What is changed of those here, until the computer has it.
-    changes: arranged::Changes,
     /// A listing brought a workspace, or one is gone: until this is taken.
     pub others: bool,
     requested: bool,
@@ -624,6 +611,17 @@ impl Projects {
     /// its folder and workspaces stay.
     pub fn archived(&self, root: &str) -> bool {
         self.archived_roots.contains(root)
+    }
+
+    /// Each project by the workspace of it that was added first, in the
+    /// order they were added: what goes by it, as a project's colour, stays
+    /// as it is wherever the project stands in the list.
+    pub fn firsts(&self) -> Vec<&Workspace> {
+        let mut firsts: Vec<_> = self.saved().collect();
+        firsts.sort_by_key(|ws| ws.added);
+        let mut seen = HashSet::new();
+        firsts.retain(|ws| seen.insert(ws.root.as_str()));
+        firsts
     }
 
     /// Whether an id is of a row that only stands for its Terminals.
@@ -972,7 +970,6 @@ impl Projects {
         self.missing = rows.missing;
         self.formerly = rows.formerly;
         (self.pinned_roots, self.archived_roots) = (rows.pinned, rows.archived);
-        (self.arranges, self.groups) = (rows.arranges, rows.groups);
         (self.several, self.repositories_unread) = (rows.several, rows.repositories_unread);
         self.offers = rows.offers;
         self.ready = true;
@@ -980,20 +977,17 @@ impl Projects {
         self.note_taken_out(&rows.workspaces);
         self.workspaces = rows.workspaces;
         self.index();
-        self.name_on();
     }
 
     /// Only re-list when terminals appear or disappear, never on every
     /// prompt, status change, animation or change of working directory.
     pub fn sync(&mut self, computer: &Connection, view: View) -> bool {
-        let mut changed = self.tend_changes(computer, view);
-        // A listing asked for before a change would put back what the
-        // person moved: another is asked for after it.
-        if self.changing() || computer.stale() || computer.retired() {
+        if computer.stale() || computer.retired() {
             self.pending = None;
             self.refresh();
-            return changed;
+            return false;
         }
+        let mut changed = false;
         if let Some(job) = &self.pending {
             let result = match job.try_recv() {
                 Ok(result) => result,
