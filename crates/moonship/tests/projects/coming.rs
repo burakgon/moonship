@@ -304,26 +304,29 @@ fn a_clone_goes_on_without_the_core_and_one_whose_own_process_ended_says_so_and_
 
 #[test]
 fn a_clone_that_ends_after_moonship_was_shut_down_begins_none_for_the_news() {
-    for (comes, state) in [(true, "done"), (false, "failed")] {
+    // One whose start ended with Moonship, and one that nothing waits for and
+    // whose server is away.
+    for (start, state) in [(r#","start":{"agent":"","name":"Look"}"#, "stopped"), ("", "failed")] {
         let host = gated();
         instead(&host, "https://github.com/", &web(SIGN_IN));
         let folder = host.0.join("gum");
-        let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, r#","start":{"agent":"","name":"Look"}"#)]);
+        let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, start)]);
+        let id = field(&said, "id").to_owned();
         host.ok(&["shutdown"]);
-        if !comes {
+        if start.is_empty() {
             fs::rename(host.0.join("srv"), host.0.join("away")).unwrap();
+            opens(&host, "gate");
         }
-        opens(&host, "gate");
-        let job = host.0.join("state/restore.projects.clones").join(field(&said, "id"));
-        until(|| fs::read_to_string(&job).is_ok_and(|job| job.contains(&format!(r#""state":"{state}""#))));
+        let job = || fs::read_to_string(host.0.join("state/restore.projects.clones").join(&id)).unwrap_or_default();
+        assert!(comes(|| job().contains(&format!(r#""state":"{state}""#))), "{}", job());
         // Long enough for one that was begun to be there.
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(100));
             assert!(UnixStream::connect(host.0.join("r/core.sock")).is_err(), "{state}");
         }
-        assert_eq!(folder.join("noise").is_file(), comes);
-        // Whoever begins Moonship again finds it in the list.
-        let on_its_way = coming(&host);
-        assert!(on_its_way.contains(r#""key":"00000000000000000000000000000001""#) && on_its_way.contains(r#""state":"failed""#) != comes, "{on_its_way}");
+        assert!(!folder.exists());
+        // Whoever begins Moonship again finds it in the list, to try it again.
+        let failed = coming(&host);
+        assert!(failed.contains(&format!(r#""id":"{id}""#)) && failed.contains(r#""state":"failed""#), "{failed}");
     }
 }
