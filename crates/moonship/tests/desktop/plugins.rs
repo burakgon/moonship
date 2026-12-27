@@ -10,18 +10,25 @@ const MANIFEST: &str = r#"{"api": 1, "moonship": ">=0.48", "id": "sweeper", "nam
 /// Adds the Plugin in `source` as a person: from a process that left every
 /// session it was below, as the tests may run in a Moonship's Terminal.
 fn added(host: &Client, source: &Path) {
-    let asked = host.command(&["plugin", "add", source.to_str().unwrap(), "--yes"]);
     let out = host.0.join("added");
+    let mut asked = host.command(&["plugin", "add", source.to_str().unwrap(), "--yes"]);
+    assert!(apart(&mut asked, Some(&out)).status().unwrap().success());
+    until(|| std::fs::read_to_string(&out).is_ok_and(|said| said.contains("Added sweeper.")));
+}
+
+/// `command` run from a process that left every session it was below, its
+/// output in `out` or where it would go.
+fn apart(command: &mut Command, out: Option<&Path>) -> Command {
     let mut apart = Command::new("/usr/bin/perl");
-    apart.args(["-MPOSIX", "-e", "exit 0 if fork; POSIX::setsid(); exit 0 if fork; open STDOUT, '>', shift; open STDERR, '>&STDOUT'; exec @ARGV or die"]).arg(&out).arg(asked.get_program()).args(asked.get_args());
-    for (name, value) in asked.get_envs() {
+    let to = if out.is_some() { "open STDOUT, '>', shift; open STDERR, '>&STDOUT'; " } else { "" };
+    apart.args(["-MPOSIX", "-e", &format!("exit 0 if fork; POSIX::setsid(); exit 0 if fork; {to}exec @ARGV or die")]).args(out).arg(command.get_program()).args(command.get_args());
+    for (name, value) in command.get_envs() {
         match value {
             Some(value) => apart.env(name, value),
             None => apart.env_remove(name),
         };
     }
-    assert!(apart.status().unwrap().success());
-    until(|| std::fs::read_to_string(&out).is_ok_and(|said| said.contains("Added sweeper.")));
+    apart
 }
 
 /// Orbit, and Sweeper added with what a sweep of it kept.
@@ -40,6 +47,44 @@ fn swept(host: &Client) -> App {
     app.ask("resize 1500 800");
     until(|| app.scene().lines().any(|line| line == "projects-ready"));
     app
+}
+
+#[test]
+fn a_person_adds_a_plugin_in_settings_once_they_read_what_it_offers_and_turns_it_off() {
+    let host = Client::new();
+    let source = host.0.join("sweeper");
+    std::fs::create_dir_all(source.join("skills/sweeper")).unwrap();
+    std::fs::write(source.join("moonship-plugin.json"), MANIFEST).unwrap();
+    std::fs::write(source.join("skills/sweeper/SKILL.md"), "---\nname: sweeper\n---\n").unwrap();
+    // The window as a person opens it, outside every Terminal.
+    let mut window = host.command(&["app", "--control"]);
+    window.env("PATH", format!("{}:/usr/bin:/bin", host.0.display()));
+    let mut app = App::launch(&mut apart(&mut window, None));
+    app.ask("resize 1500 800");
+    app.ask("settings plugins");
+    until(|| app.scene().contains("\nplugins page "));
+    assert!(app.scene().contains("\nbutton plugins-look ") && app.scene().contains(" off | Look\n"), "{}", app.scene());
+    app.click("field plugins-source");
+    app.ask(&format!("paste {}", source.display()));
+    app.click("button plugins-look");
+    until(|| app.scene().contains("\nplugins-offer Sweeper 0.1.0 (sweeper)\n"));
+    assert!(app.scene().contains("\nplugins-offer Skill:    sweeper\n"), "{}", app.scene());
+    if let Some(dir) = std::env::var_os("PLUGIN_PICTURES") {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        app.ask(&format!("frame {}", Path::new(&dir).join("plugins-offer.png").display()));
+    }
+    assert!(!host.ok(&["plugin", "list"]).contains("sweeper"), "nothing is kept before the person allows it");
+    app.click("button plugins-allow");
+    until(|| app.scene().contains("\nplugins-says Added sweeper.\n"));
+    assert!(app.scene().contains("\nplugins-row sweeper ") && app.scene().contains("\nbutton plugins-switch sweeper ") , "{}", app.scene());
+    assert!(host.ok(&["plugin", "list"]).contains("sweeper 0.1.0 (on)"));
+    app.click("button plugins-switch sweeper");
+    until(|| app.scene().contains("\nplugins-says Turned sweeper off.\n"));
+    assert!(host.ok(&["plugin", "list"]).contains("sweeper 0.1.0 (off)"));
+    if let Some(dir) = std::env::var_os("PLUGIN_PICTURES") {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        app.ask(&format!("frame {}", Path::new(&dir).join("plugins-list.png").display()));
+    }
 }
 
 #[test]

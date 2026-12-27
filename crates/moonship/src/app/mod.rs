@@ -78,6 +78,7 @@ mod servers;
 mod trail;
 pub mod updater;
 mod updates_page;
+mod plugins_page;
 pub mod theme;
 mod text_field;
 mod text_keys;

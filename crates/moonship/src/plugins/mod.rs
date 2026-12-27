@@ -235,9 +235,15 @@ const FETCHING: Duration = Duration::from_secs(300);
 /// Adds or updates from `source`: a folder as it is, or a Git address
 /// fetched first into a folder of its own that nobody else can open.
 fn fetch_and_add(plugins: &Plugins, source: &str, yes: bool, update_of: Option<&str>) -> Result<(), String> {
+    fetched(source, |root, label, commit| keep(plugins, root, label, commit, yes, update_of))
+}
+
+/// Has `with` read `source`: a folder as it is, by its own path, or a Git
+/// address fetched into a folder of its own, gone after.
+fn fetched<T>(source: &str, with: impl FnOnce(&Path, &str, &str) -> Result<T, String>) -> Result<T, String> {
     if let Some(folder) = folder(source) {
         let label = folder.display().to_string();
-        return keep(plugins, &folder, &label, "", yes, update_of);
+        return with(&folder, &label, "");
     }
     if !(source.starts_with("https://") || source.starts_with("ssh://") || source.starts_with("git@")) {
         return Err(format!("{source} is neither a folder here nor a Git address (https://, ssh:// or git@)."));
@@ -249,10 +255,99 @@ fn fetch_and_add(plugins: &Plugins, source: &str, yes: bool, update_of: Option<&
     let fetched = around.join("plugin");
     let result = clone(source, &around, &fetched).and_then(|()| {
         let commit = crate::projects::tools::git(&fetched, &["rev-parse", "HEAD"], Duration::from_secs(10)).map(|text| text.trim().to_owned()).unwrap_or_default();
-        keep(plugins, &fetched, source, &commit, yes, update_of)
+        with(&fetched, source, &commit)
     });
     let _ = std::fs::remove_dir_all(&around);
     result
+}
+
+/// What the window shows of a Plugin before a person allows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub id: String,
+    /// Where it comes from, as it is fetched again once it is allowed.
+    pub source: String,
+    pub sum: String,
+    /// Its name and version, then what the command line shows of it.
+    pub lines: Vec<String>,
+}
+
+/// A Plugin of this computer as Settings lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Here {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub source: String,
+    pub on: bool,
+    /// A file of it changed since it was allowed.
+    pub changed: bool,
+}
+
+/// Every Plugin of this computer, each summed again.
+pub fn here() -> Result<Vec<Here>, String> {
+    let plugins = Plugins::here()?;
+    Ok(plugins.list().into_iter().map(|(manifest, kept)| Here { changed: !plugins.as_allowed(&manifest.id, &kept), id: manifest.id, name: manifest.name, version: manifest.version, source: kept.source, on: kept.on }).collect())
+}
+
+/// What `source` offers, kept nowhere; of Plugin `update_of` where it is
+/// an update.
+pub fn offer(source: &str, update_of: Option<&str>) -> Result<Shown, String> {
+    let plugins = Plugins::here()?;
+    let source = match update_of {
+        Some(id) => plugins.kept(id).ok_or_else(|| format!("There is no plugin {id} here."))?.source,
+        None => source.to_owned(),
+    };
+    fetched(&source, |root, label, commit| {
+        let mut shown = None;
+        let added = plugins.add(root, label, commit, |offer| {
+            shown = Some(Shown { id: offer.manifest.id.clone(), source: label.to_owned(), sum: offer.sum.to_owned(), lines: offer_lines(offer) });
+            false
+        });
+        match (shown, added) {
+            (Some(shown), _) if update_of.is_some_and(|id| id != shown.id) => Err(format!("{label} is now the plugin {}, not {}.", shown.id, update_of.unwrap_or_default())),
+            (Some(shown), _) => Ok(shown),
+            (None, Err(why)) => Err(why),
+            (None, Ok(_)) => Err("Nothing was added.".into()),
+        }
+    })
+}
+
+/// Adds what `shown` offered, fetched again, where it still has the sum
+/// the person saw.
+pub fn allow(shown: &Shown) -> Result<String, String> {
+    person("add a plugin")?;
+    let plugins = Plugins::here()?;
+    let mut same = true;
+    let added = fetched(&shown.source, |root, label, commit| {
+        plugins.add(root, label, commit, |offer| {
+            same = offer.sum == shown.sum && offer.manifest.id == shown.id;
+            same
+        })
+    });
+    let added = match added {
+        Err(_) if !same => return Err(format!("{} changed since you looked at it. Look at it again.", shown.id)),
+        added => added?,
+    };
+    told_the_core();
+    Ok(format!("Added {}{}.", added.id, if added.on { "" } else { ", off as it was" }))
+}
+
+/// Turns Plugin `id` on or off.
+pub fn set_on(id: &str, on: bool) -> Result<(), String> {
+    if on {
+        person("turn a plugin on")?;
+    }
+    Plugins::here()?.turn(id, on)?;
+    told_the_core();
+    Ok(())
+}
+
+/// Takes Plugin `id` away, and leaves what its commands kept.
+pub fn take_away(id: &str) -> Result<(), String> {
+    Plugins::here()?.remove(id, false)?;
+    told_the_core();
+    Ok(())
 }
 
 fn clone(source: &str, around: &Path, into: &Path) -> Result<(), String> {
@@ -291,43 +386,49 @@ fn told(added: &install::Added) {
 const SHOWN: usize = 60;
 
 fn show(offer: &Offer) {
-    let manifest = offer.manifest;
-    println!("{} {} ({})", manifest.name, manifest.version, manifest.id);
-    if !manifest.description.is_empty() {
-        println!("{}", manifest.description);
+    for line in offer_lines(offer) {
+        println!("{line}");
     }
-    println!("From:     {}", offer.source);
+}
+
+/// What a person reads of an offer before allowing it.
+fn offer_lines(offer: &Offer) -> Vec<String> {
+    let manifest = offer.manifest;
+    let mut out = vec![format!("{} {} ({})", manifest.name, manifest.version, manifest.id)];
+    if !manifest.description.is_empty() {
+        out.push(manifest.description.clone());
+    }
+    out.push(format!("From:     {}", offer.source));
     if let Some(before) = offer.before.filter(|before| before.source != offer.source) {
-        println!("          It came from {} before.", before.source);
+        out.push(format!("          It came from {} before.", before.source));
     }
     if !offer.commit.is_empty() {
-        println!("Commit:   {}", offer.commit);
+        out.push(format!("Commit:   {}", offer.commit));
     }
-    println!("SHA-256:  {}", offer.sum);
-    println!("Agents:   {}", if manifest.agents.is_empty() { "every agent".to_owned() } else { manifest.agents.join(", ") });
+    out.push(format!("SHA-256:  {}", offer.sum));
+    out.push(format!("Agents:   {}", if manifest.agents.is_empty() { "every agent".to_owned() } else { manifest.agents.join(", ") }));
     for skill in &manifest.skills {
-        println!("Skill:    {}", manifest::Manifest::skill_name(skill));
+        out.push(format!("Skill:    {}", manifest::Manifest::skill_name(skill)));
     }
     for command in &manifest.commands {
         let runs = match &command.run {
             Run::Skill { skill, words } => format!("skill {skill} {words}"),
             Run::Script { path } => format!("script {path}"),
         };
-        println!("Command:  {:<12}{} ({})", command.id, command.name, runs.trim());
+        out.push(format!("Command:  {:<12}{} ({})", command.id, command.name, runs.trim()));
     }
     let (heading, lines) = match offer.before {
         Some(_) if offer.changed.is_empty() => ("Changed since it was allowed: nothing".to_owned(), &[][..]),
         Some(_) => (format!("Changed since it was allowed: {}", offer.changed.len()), &offer.changed[..]),
         None => (format!("Files: {}", offer.paths.len()), &offer.paths[..]),
     };
-    println!("{heading}");
-    for line in lines.iter().take(SHOWN) {
-        println!("    {line}");
-    }
+    out.push(heading);
+    out.extend(lines.iter().take(SHOWN).map(|line| format!("    {line}")));
     if lines.len() > SHOWN {
-        println!("    and {} more", lines.len() - SHOWN);
+        out.push(format!("    and {} more", lines.len() - SHOWN));
     }
-    println!("Its scripts run only when you run their commands. Read them before you allow it: {}", offer.source);
+    out.push(format!("Its scripts run only when you run their commands. Read them before you allow it: {}", offer.source));
+    out
 }
 
 fn ask(question: &str) -> bool {

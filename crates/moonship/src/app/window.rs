@@ -33,6 +33,7 @@ mod agent_picker;
 mod agent_chosen;
 mod agents_card;
 mod updates_card;
+mod plugins_card;
 mod elsewhere;
 mod tasks_page;
 mod middle;
@@ -611,6 +612,7 @@ fn open(
         agent_picker: None,
         agents_card: None,
         updates_card: updates_card::UpdatesCard::default(),
+        plugins_card: plugins_card::PluginsCard::default(),
         signing_in: None,
         sign_in_held: false,
         tasks_page: None,
@@ -1340,6 +1342,8 @@ pub(super) struct Viewer {
     agents_card: Option<super::agents::Agents>,
     /// The page Updates of Settings, while that shows it.
     updates_card: updates_card::UpdatesCard,
+    /// The page Plugins of Settings, while that shows it.
+    plugins_card: plugins_card::PluginsCard,
     /// The Terminal of the sign-in its card for another computer shows, and
     /// whether the pointer is held down in it.
     signing_in: Option<elsewhere::SignIn>,
@@ -1701,6 +1705,7 @@ impl Handler for Viewer {
         }
         if wake {
             self.updates_woken(view);
+            self.hear_plugins(view);
         }
         if claim_after && !navigating {
             self.claim_size();
@@ -4165,6 +4170,7 @@ impl Viewer {
         rows.push_str(&self.describe_fall());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_updates_page());
+        rows.push_str(&self.describe_plugins_page());
         rows.push_str(&self.describe_tasks_page());
         rows.push_str(&self.describe_pulls_page());
         rows.push_str(&self.describe_actions_page());
@@ -4581,6 +4587,7 @@ impl Viewer {
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         self.draw_updates_page(&mut over);
+        self.draw_plugins_page(view, &mut over);
         self.draw_sign_in(sign_in, &mut over);
         self.draw_tasks_page(view, &mut over);
         self.draw_pulls_page(view, &mut over);
