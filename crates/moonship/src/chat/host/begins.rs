@@ -85,11 +85,17 @@ impl Host {
         self.talk.keep_files();
         let mut argv = placed.argv.clone();
         let words = self.talk.waiting_words(true).replace('\0', "");
-        if let Some(last) = argv.last_mut()
-            && let Some(before) = last.strip_suffix(placed.task.as_str()).filter(|_| !placed.task.is_empty()).map(str::to_owned)
+        let words = if words.len() > ARGUMENT { in_a_file(&words).unwrap_or(words) } else { words };
+        if !placed.task.is_empty()
+            && let Some(last) = argv.last_mut()
+            && let Some(before) = last.strip_suffix(placed.task.as_str()).map(str::to_owned)
         {
-            let words = if words.len() > ARGUMENT { in_a_file(&words).unwrap_or(words) } else { words };
             *last = before + &words;
+        } else if !words.is_empty()
+            && let Some(coming) = self.driver.begins()
+        {
+            // It got its place without any: they were written meanwhile.
+            argv.extend(coming.given(&words));
         }
         let amiss = self.driver.begins().map(|coming| coming.amiss().to_owned()).unwrap_or_default();
         self.leaves();

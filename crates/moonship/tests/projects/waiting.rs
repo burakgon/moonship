@@ -8,6 +8,7 @@ use super::coming::{arrives, becomes, clone, coming, gated, opens, told};
 use super::*;
 use std::fs;
 use std::io::{BufRead, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc;
 
@@ -718,6 +719,31 @@ fn a_start_that_waits_for_days_is_not_forgotten_when_something_else_begins() {
     passes(&host, 31);
     new(6, "");
     assert!(!kept(4));
+}
+
+/// By a phone that is not updated yet, or from the command line: the others
+/// show no field there.
+#[test]
+fn what_is_written_while_the_place_of_a_start_without_words_is_made_goes_to_its_agent() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, r#","place":"branch","start":{"agent":"codex","words":""}"#)]);
+    let terminal = integer(&said, "terminal");
+    let (mut mac, ask, _) = asks(&host, terminal);
+    // Git reads this file as it fills the new folder, and waits there: it is a
+    // pipe, and nobody writes to it yet.
+    let (pipe, beside) = (folder.join(".git/info/attributes"), host.0.join("pipe"));
+    fs::create_dir_all(pipe.parent().unwrap()).unwrap();
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
+    let all = |folder: &Path| fs::read_dir(folder).map_or_else(|_| Vec::new(), |all| all.flatten().map(|one| one.path()).collect());
+    until(|| all(&host.0.join("Moonship Workspaces")).iter().any(|of| !all(of).is_empty()));
+    mac.sends("Read the README");
+    fs::rename(&pipe, &beside).unwrap();
+    drop(fs::File::options().read(true).write(true).open(&beside).unwrap());
+    assert_eq!(runs(&host, terminal), workspace(&host).to_str().unwrap());
+    assert_eq!(fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap(), "--\0Read the README\0");
 }
 
 #[test]

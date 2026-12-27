@@ -115,6 +115,14 @@ fn counted<'a>(mut paths: impl ExactSizeIterator<Item = &'a String>) -> String {
     }
 }
 
+/// The agent that a start's word is for, and what that calls it: none for a
+/// shell.
+fn known(word: &str) -> (&str, Option<crate::agents::Agent>) {
+    let named = word.strip_prefix("chat:").or_else(|| word.strip_prefix("agent:")).unwrap_or(word);
+    let named = named.split_once('@').map_or(named, |(agent, _)| agent);
+    (named, crate::agents::OFFERED.into_iter().find(|agent| agent.name() == named || agent.chat_name() == named))
+}
+
 fn note(id: &str, tone: &str, text: &str) -> J {
     J::obj().with("id", id).with("kind", "note").with("tone", tone).with("text", text)
 }
@@ -130,10 +138,7 @@ impl Coming {
     /// The conversation of a start that waits, and what brings it on: a new
     /// one with the words it was ordered with.
     pub fn begin(waits: Waiting) -> Result<(Talk, Coming), String> {
-        let agent = waits.start.agent.as_str();
-        let named = agent.strip_prefix("chat:").or_else(|| agent.strip_prefix("agent:")).unwrap_or(agent);
-        let named = named.split_once('@').map_or(named, |(agent, _)| agent);
-        let known = crate::agents::OFFERED.into_iter().find(|agent| agent.name() == named || agent.chat_name() == named);
+        let (named, known) = known(&waits.start.agent);
         let agent = known.map_or(named, |known| known.chat_name());
         // Those whose conversations are named before they begin.
         let session = if matches!(agent, "claude" | "pi") { super::claude::uuid_of(&journal::new_id()?) } else { String::new() };
@@ -219,6 +224,13 @@ impl Coming {
     /// Whether it goes on as a chat, and not in the agent's own program.
     pub fn chats(&self) -> bool {
         self.waits.start.chats()
+    }
+
+    /// How its agent's own program is given `words` as it starts, where that
+    /// was asked for without any.
+    pub fn given(&self, words: &str) -> Vec<String> {
+        let (named, known) = known(&self.waits.start.agent);
+        crate::review::workspaces::first_words(known.map_or(named, |known| known.name()), words)
     }
 
     /// What is not as it was ordered, for a person to read.
