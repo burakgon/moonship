@@ -146,6 +146,8 @@ pub enum Part {
     Tidy,
     /// The Browser Profiles page.
     Browser,
+    /// The Plugins page.
+    Plugins,
     /// The Projects page: where projects and workspaces go, and cleanup.
     Projects,
     /// The profile that writes commit messages and pull requests.
@@ -286,6 +288,8 @@ enum Row {
     Tidy,
     /// The browser's profiles and the cookies brought into them.
     Browser,
+    /// Plugins: added by their address, turned off and on, updated.
+    Plugins,
     Projects,
     Computers,
     Version,
@@ -345,6 +349,7 @@ pub enum Section {
     Voice,
     Profiles,
     Mcp,
+    Plugins,
     Notifications,
     Projects,
     Git,
@@ -356,7 +361,7 @@ pub enum Section {
 
 /// The sections in their order, each under the caption it is listed
 /// under: none for the first few.
-const SECTIONS: [(Section, Option<&str>); 15] = [
+const SECTIONS: [(Section, Option<&str>); 16] = [
     (Section::General, None),
     (Section::Appearance, None),
     (Section::Notifications, None),
@@ -364,6 +369,7 @@ const SECTIONS: [(Section, Option<&str>); 15] = [
     (Section::Voice, None),
     (Section::Profiles, Some("Agents")),
     (Section::Mcp, Some("Agents")),
+    (Section::Plugins, Some("Agents")),
     (Section::Chat, Some("Agents")),
     (Section::Terminal, Some("Agents")),
     (Section::Projects, Some("Code")),
@@ -403,6 +409,7 @@ impl Section {
             Section::Git => "Git and Pull Requests",
             Section::Profiles => "Agents",
             Section::Mcp => "MCP Servers",
+            Section::Plugins => "Plugins",
             Section::Notifications => "Notifications",
             Section::Computers => "Computers and Phones",
             Section::Updates => "Updates",
@@ -423,6 +430,7 @@ impl Section {
             Section::Git => Icon::Branch,
             Section::Profiles => Icon::User,
             Section::Mcp => Icon::Server,
+            Section::Plugins => Icon::Flask,
             Section::Notifications => Icon::Bell,
             Section::Computers => Icon::Computers,
             Section::Updates => Icon::Refresh,
@@ -458,6 +466,7 @@ impl Section {
             // in the page itself.
             Section::Profiles => &[("Agents", &[Row::Profiles])],
             Section::Mcp => &[("MCP Servers", &[Row::Mcp])],
+            Section::Plugins => &[("Plugins", &[Row::Plugins])],
             Section::Notifications => &[
                 // Three groups (0.31), the columns named over the first.
                 (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2)]),
@@ -479,7 +488,7 @@ impl Section {
     /// Agents, MCP Servers, Keyboard Shortcuts, Projects, Browser,
     /// Computers and Phones, Updates.
     pub fn page(self) -> bool {
-        matches!(self, Section::Profiles | Section::Mcp | Section::Shortcuts | Section::Projects | Section::Browser | Section::Computers | Section::Updates)
+        matches!(self, Section::Profiles | Section::Mcp | Section::Plugins | Section::Shortcuts | Section::Projects | Section::Browser | Section::Computers | Section::Updates)
     }
 
     /// Whether this computer has it.
@@ -680,6 +689,7 @@ impl Row {
             Row::Tidy => "Tidy the text",
             Row::Browser if cfg!(not(target_os = "macos")) => "Browsers of other computers",
             Row::Browser => "Profiles and cookies",
+            Row::Plugins => "Plugins",
             Row::Projects => "Projects and workspaces",
             Row::Computers => "Computers and phones",
             Row::Version => "Version",
@@ -735,6 +745,7 @@ impl Row {
             Row::Tidy => "tidy clean cleanup filler words punctuation rewrite format model",
             Row::Browser if cfg!(not(target_os = "macos")) => "browser cookies data sign in out login web",
             Row::Browser => "browser profiles cookies chrome safari firefox sign in login web",
+            Row::Plugins => "plugins plugin extensions add skills commands git allow update remove",
             Row::Projects => "projects workspaces folders branches cleanup worktrees",
             Row::Writer => "writer commit message pull request generate sparkle text agent model",
             Row::PullWatch => "pull requests github checks ci review merge watch poll status",
@@ -803,6 +814,7 @@ impl Row {
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
             Row::Browser if cfg!(not(target_os = "macos")) => "What you sign in to there is kept on this computer, for each of them apart.".into(),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
+            Row::Plugins => "Skills and commands for your agents, from a Git repository you allow.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
             Row::Writer => "When the message is left empty, or you press the star beside it. By default the workspace's own agent.".into(),
             Row::PullWatch => "Looks at GitHub every two minutes for every open pull request of a workspace, its chat or Terminal open or not: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
@@ -989,6 +1001,7 @@ impl Row {
             Part::Microphone | Part::Test => Row::Microphone,
             Part::Tidy => Row::Tidy,
             Part::Browser => Row::Browser,
+            Part::Plugins => Row::Plugins,
             Part::Projects => Row::Projects,
             Part::Computers => Row::Computers,
             Part::CheckUpdates => Row::Version,
@@ -2069,6 +2082,7 @@ impl SettingsScreen {
             Part::Return => return_label(settings.return_waits).into(),
             Part::Shortcuts => "Show".into(),
             Part::Browser => "Show".into(),
+            Part::Plugins => "Show".into(),
             Part::Projects => "Show".into(),
             Part::Play => "Play".into(),
             Part::SoundFile => visible(&settings.rings.sound_file),
@@ -2198,7 +2212,7 @@ impl SettingsScreen {
         // In a short window the list of icons closes up to stay on the
         // page, every section in it down to the smallest window: the gaps
         // between its groups go first, then the rows are lower, at least
-        // 12 points.
+        // 10 points.
         let listed = listed();
         let (mut groups, mut was) = (0, None);
         for (_, caption) in &listed {
@@ -2209,7 +2223,7 @@ impl SettingsScreen {
         }
         let rows = listed.len().max(1) as i32;
         let room = (nav.y + nav.height - y - px(8.)).max(0);
-        let step = if narrow { ((room - groups * px(8.)) / rows).min(room / rows).clamp(px(12.), px(28.)) } else { px(28.) };
+        let step = if narrow { ((room - groups * px(8.)) / rows).min(room / rows).clamp(px(10.), px(28.)) } else { px(28.) };
         let gap = if groups > 0 { ((room - step * rows) / groups).clamp(0, px(8.)) } else { 0 };
         let mut under = None;
         for (section, caption) in listed.into_iter().filter(|_| !bare) {
@@ -2327,6 +2341,7 @@ impl SettingsScreen {
                     }
                     Row::Shortcuts => controls.push(button(Part::Shortcuts)),
                     Row::Browser => controls.push(button(Part::Browser)),
+                    Row::Plugins => controls.push(button(Part::Plugins)),
                     Row::Projects => controls.push(button(Part::Projects)),
                     Row::SendWith => controls.push(pop(Part::SendWith)),
                     Row::Return => controls.push(pop(Part::Return)),
@@ -2586,6 +2601,7 @@ impl SettingsScreen {
                     Row::Microphone => vec![Part::Microphone, Part::Test],
                     Row::Tidy => vec![Part::Tidy],
                     Row::Browser => vec![Part::Browser],
+                    Row::Plugins => vec![Part::Plugins],
                     Row::Projects => vec![Part::Projects],
                     Row::Writer => vec![Part::Writer],
                     Row::PullWatch => vec![Part::PullWatch],
@@ -2881,7 +2897,7 @@ impl SettingsScreen {
                 write(ring_name(*kind), ways.with(*way, !ways.has(*way)).words())
             }
             // A page of Settings: Search's row shows its section.
-            Part::Shortcuts | Part::Browser | Part::Projects | Part::Profiles | Part::Mcp | Part::Computers => {
+            Part::Shortcuts | Part::Browser | Part::Plugins | Part::Projects | Part::Profiles | Part::Mcp | Part::Computers => {
                 let section = Section::of(Row::of(part).unwrap_or(Row::Profiles));
                 self.show_section(section);
                 self.query = TextField::new(String::new(), false);
@@ -3402,7 +3418,7 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Mcp | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::AddKey(_) | Part::Wants | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
+            Part::Agents | Part::Profiles | Part::Mcp | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Plugins | Part::Projects | Part::Play | Part::AddKey(_) | Part::Wants | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
             Part::Advanced => {
@@ -3545,6 +3561,7 @@ impl SettingsScreen {
                 Part::Test => "voice-test".to_owned(),
                 Part::Tidy => "voice-tidy".to_owned(),
                 Part::Browser => "browser-profiles".to_owned(),
+                Part::Plugins => "plugins".to_owned(),
                 Part::Projects => "projects".to_owned(),
             };
             let shown = match part {

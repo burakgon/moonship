@@ -21,6 +21,12 @@ const LAST: isize = (1 << 18) + 4095;
 #[derive(Clone)]
 pub(super) enum Offer {
     Command(Command),
+    /// A command of a Plugin to run (ADR-0081).
+    Plugin(super::plugin_runs::PluginAct),
+    /// A Plugin's screen of the project in front, by its id.
+    PluginScreen(String),
+    /// Who sweeps on the Plugin's screen.
+    PluginScreenBy(crate::app::plugin_screen::By),
     List(Action),
     /// Another tab of a workspace, with its shell.
     Shell(String),
@@ -1277,6 +1283,9 @@ impl Viewer {
         let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
         match offer {
             Offer::Act(act) => self.take_act(view, act),
+            Offer::Plugin(act) => self.take_plugin_act(view, act),
+            Offer::PluginScreen(id) => self.open_plugin_screen(view, &id),
+            Offer::PluginScreenBy(by) => self.plugin_screen_by(view, by),
             Offer::Window(computer, holds, main) => self.open_apart(view, &computer, holds, main),
             Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
             Offer::Sleep(agents, alone) => {

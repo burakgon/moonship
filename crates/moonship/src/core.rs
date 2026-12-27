@@ -2989,6 +2989,11 @@ impl Core {
         if let Some(running) = installs.as_deref().and_then(|agent| self.install_running(agent)) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("It is being installed in Terminal {running}.")));
         }
+        // `plugin:sweeper:sweep`: a Plugin's command, its skill told to the
+        // agent chosen, or its script, while it is as it was allowed
+        // (ADR-0081). What it comes to may be a profile's word.
+        let plugin = self.exe.to_str().and_then(|exe| crate::plugins::program_of(exe, argv)).transpose().map_err(io::Error::other)?;
+        let argv = plugin.as_deref().unwrap_or(argv);
         // `claude@work`, from any client and over a Bridge: the agent as
         // it was set up on this computer, the one place its file is read.
         let opener = parent.map_or("", |parent| self.layout.profile(parent));
@@ -3704,8 +3709,9 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     // A chat's own program keeps the computer awake as the settings this
     // Core reads say, where they are not the person's own file, as in a
     // test; with the stand-in tests give for what holds, and for the login
-    // all this is of.
-    for name in ["MOONSHIP_SETTINGS", crate::awake::TOOL, crate::login::STAND_IN] {
+    // all this is of. A Plugin's script finds what was allowed of it
+    // beside the restore file this Core reads.
+    for name in ["MOONSHIP_SETTINGS", "MOONSHIP_RESTORE", crate::awake::TOOL, crate::login::STAND_IN] {
         if let Some(value) = std::env::var_os(name).and_then(|value| value.into_string().ok()) {
             env.push((name.into(), value));
         }

@@ -33,8 +33,10 @@ mod agent_picker;
 mod agent_chosen;
 mod agents_card;
 mod updates_card;
+mod plugins_card;
 mod elsewhere;
 mod tasks_page;
+mod plugin_screen;
 mod middle;
 mod bar_account;
 mod pull_tabs;
@@ -62,6 +64,7 @@ mod computer_pages;
 mod floating;
 mod reading;
 mod actions;
+mod plugin_runs;
 mod pull_marks;
 mod pull_page;
 mod writer;
@@ -610,9 +613,11 @@ fn open(
         agent_picker: None,
         agents_card: None,
         updates_card: updates_card::UpdatesCard::default(),
+        plugins_card: plugins_card::PluginsCard::default(),
         signing_in: None,
         sign_in_held: false,
         tasks_page: None,
+        plugin_screen: plugin_screen::ScreenCard::default(),
         pulls: Default::default(),
         pulls_page: None,
         pulls_begun: Vec::new(),
@@ -620,6 +625,7 @@ fn open(
         usage_popover: None,
         awake_card: None,
         desk: Default::default(),
+        plugin_panels: Default::default(),
         tidying: Default::default(),
         sleeping: Default::default(),
         carry: Default::default(),
@@ -1338,11 +1344,15 @@ pub(super) struct Viewer {
     agents_card: Option<super::agents::Agents>,
     /// The page Updates of Settings, while that shows it.
     updates_card: updates_card::UpdatesCard,
+    /// The page Plugins of Settings, while that shows it.
+    plugins_card: plugins_card::PluginsCard,
     /// The Terminal of the sign-in its card for another computer shows, and
     /// whether the pointer is held down in it.
     signing_in: Option<elsewhere::SignIn>,
     sign_in_held: bool,
     tasks_page: Option<super::tasks_page::TasksPage>,
+    /// A Plugin's screen in the middle, while it stands.
+    plugin_screen: plugin_screen::ScreenCard,
     /// The open pull requests of the computer in front, read now and then
     /// for the Sidebar's count, and the page of them (0.30).
     pulls: super::pulls_page::PullList,
@@ -1359,6 +1369,8 @@ pub(super) struct Viewer {
     awake_card: Option<awake_card::Awaking>,
     /// A project's actions and Open In: what they found and asked.
     desk: actions::Desk,
+    /// The rows of the Plugins' panels of the project in front.
+    plugin_panels: plugin_runs::Panels,
     /// What is done to keep the list tidy, and the bell's list.
     tidying: tidying::Tidying,
     /// Agents that were put to sleep or woken here, and the bars of those
@@ -1697,6 +1709,7 @@ impl Handler for Viewer {
         }
         if wake {
             self.updates_woken(view);
+            self.hear_plugins(view);
         }
         if claim_after && !navigating {
             self.claim_size();
@@ -2295,7 +2308,7 @@ impl Viewer {
         if self.held_there(view, &event) {
             return;
         }
-        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.plugin_screen_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -2309,7 +2322,7 @@ impl Viewer {
         if self.writer_input(view, &event) || self.shipping_input(view, &event) { return; }
         self.step_from_pull(&event);
         if self.document_input(view,&event) {return;}
-        if self.explorer_input(view, &event) || self.pull_page_input(view, &event) { return; }
+        if self.explorer_input(view, &event) || self.plugin_side_input(view, &event) || self.pull_page_input(view, &event) { return; }
         if self.file_input(view, &event)
             || self.changes_input(view, &event)
         {
@@ -2394,6 +2407,7 @@ impl Viewer {
                 self.tend_empty(view);
                 self.sync_explorer(view);
                 self.tend_actions(view);
+                self.tend_plugin_panels(view);
                 self.search_follows(view);
             }
             // Taken before a computer that does not answer keeps the rest.
@@ -3425,6 +3439,7 @@ impl Viewer {
         self.tasks_page = None;
         self.pulls_page = None;
         self.usage_popover = None;
+        self.plugin_screen = plugin_screen::ScreenCard::default();
         self.awake_card = None;
         self.computers = None;
         self.notes = None;
@@ -4112,6 +4127,13 @@ impl Viewer {
         {
             self.explorer.describe(panel, self.glyphs.scale, &mut rows);
         }
+        if self.bar.as_ref().is_some_and(|bar| bar.panel == sidebar::Panel::Plugins && bar.panel_area().is_some()) {
+            for (name, told) in &self.plugin_panels.shown {
+                for row in told {
+                    rows.push_str(&format!("plugin-row {name}\t{}\t{}\t{:?}\t{}\n", row.label, row.value, row.tone, row.detail));
+                }
+            }
+        }
         if let Some(host) = self.connection.host() {
             let state = host.state();
             let waits = |live: &pane::Live| live.accepting().is_none() && !live.over();
@@ -4153,7 +4175,9 @@ impl Viewer {
         rows.push_str(&self.describe_fall());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_updates_page());
+        rows.push_str(&self.describe_plugins_page());
         rows.push_str(&self.describe_tasks_page());
+        rows.push_str(&self.describe_plugin_screen());
         rows.push_str(&self.describe_pulls_page());
         rows.push_str(&self.describe_actions_page());
         rows.push_str(&self.describe_pull_page());
@@ -4570,8 +4594,10 @@ impl Viewer {
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         self.draw_updates_page(&mut over);
+        self.draw_plugins_page(view, &mut over);
         self.draw_sign_in(sign_in, &mut over);
         self.draw_tasks_page(view, &mut over);
+        self.draw_plugin_screen(view, &mut over);
         self.draw_pulls_page(view, &mut over);
         // They stand on the head of a page in the middle as on the strip,
         // and the list of a narrow window lies over it.
@@ -4675,7 +4701,11 @@ impl Viewer {
     fn draw_panel(&self, view: View, behind: Option<u64>, marks: &mut Vec<Mark<'_>>) {
         let Some(bar) = &self.bar else { return };
         let Some(panel) = bar.panel_area() else { return };
-        if bar.panel == sidebar::Panel::Files {
+        if bar.panel == sidebar::Panel::Plugins {
+            if !self.draw_plugin_side(view, panel, marks) {
+                self.draw_plugin_panels(panel, marks);
+            }
+        } else if bar.panel == sidebar::Panel::Files {
             let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
             let selected = file.filter(|f| f.attached).and_then(|f| self.explorer.path_of(&f.folder, f.path()?));
             self.explorer.draw(view, panel, selected.as_deref(), self.glyphs.scale, &self.theme, marks);

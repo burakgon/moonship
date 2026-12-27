@@ -59,6 +59,9 @@ pub enum Goal {
     Resume(Connection, Conversation, Option<bool>),
     /// A project's action to run in a workspace, by their ids.
     Action(String, String),
+    /// A Plugin's command to run in a workspace: their ids, the Plugin's and
+    /// the command's.
+    Plugin(String, String, String),
     /// The page of a workspace's pull request, by its number and address.
     Pull(String, u64, String),
     /// The same, found by what was said in it: with where that is.
@@ -110,6 +113,15 @@ pub struct Run {
     pub icon: Icon,
     /// Of the workspace in front: found by its name alone.
     pub front: bool,
+}
+
+/// A Plugin's command Search offers to run in the workspace in front.
+pub struct PluginRun {
+    pub workspace: String,
+    pub plugin: String,
+    pub plugin_name: String,
+    pub command: String,
+    pub name: String,
 }
 
 /// What is looked through: each a tab under the field.
@@ -482,6 +494,27 @@ impl Listed {
                 words,
                 tab: false,
                 group: "Actions",
+            });
+        }
+        self
+    }
+
+    /// The commands of the Plugins of the workspace in front's computer:
+    /// "Post-Quantum Sweep", beside its Plugin's name.
+    pub fn with_plugins(mut self, runs: Vec<PluginRun>) -> Self {
+        for PluginRun { workspace, plugin, plugin_name, command, name } in runs {
+            let words = [fold(&name), fold(&format!("plugin {plugin_name}")), fold(&plugin)];
+            self.commands.push(Entry {
+                goal: Goal::Plugin(workspace, plugin, command),
+                face: Face::Icon(Icon::Play),
+                name,
+                aside: plugin_name,
+                end: String::new(),
+                state: Default::default(),
+                inferred: false,
+                words,
+                tab: false,
+                group: "Plugins",
             });
         }
         self
@@ -2434,6 +2467,19 @@ mod tests {
         finder.list.reset();
         assert!(finder.list_again(Listed { places: vec![workspace("c", 3, "Comet", "main")], commands: vec![] }, as_it_was));
         assert!(finder.list.went_to().is_none());
+    }
+
+    #[test]
+    fn a_plugins_command_is_found_by_its_name_or_its_plugins_and_runs_in_the_workspace_in_front() {
+        let runs = vec![PluginRun { workspace: "a".into(), plugin: "post-quantum-migrate".into(), plugin_name: "Post-Quantum Migrate".into(), command: "sweep".into(), name: "Post-Quantum Sweep".into() }];
+        let mut finder = Finder::open(Scope::Commands, Listed { places: vec![], commands: vec![] }.with_plugins(runs));
+        type_in(&mut finder, "quantum");
+        assert_eq!(names(&finder), ["Post-Quantum Sweep"]);
+        let entry = finder.commands.iter().find(|entry| entry.name == "Post-Quantum Sweep").unwrap();
+        assert_eq!((entry.aside.as_str(), entry.group), ("Post-Quantum Migrate", "Plugins"));
+        assert!(entry.goal == Goal::Plugin("a".into(), "post-quantum-migrate".into(), "sweep".into()));
+        type_in(&mut finder, "plugin migrate");
+        assert_eq!(names(&finder), ["Post-Quantum Sweep"]);
     }
 
     #[test]

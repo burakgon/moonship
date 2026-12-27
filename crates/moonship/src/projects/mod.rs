@@ -538,6 +538,27 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             return awake_request(change);
         }
     }
+    // What a Plugin's commands kept for the project of a folder, for its
+    // panel (0.49): read on the computer that has the folder, by anyone.
+    if let ["plugin-data", id, folder, name] = args
+        && !remote
+    {
+        return Ok(crate::plugins::kept_value(id, folder, name));
+    }
+    // The run of a Plugin for the project of a folder, for its screen
+    // (ADR-0082): "same" where it is as the window last read it.
+    // The address of an HTML page of a Plugin or of the project's reports,
+    // served on this computer's loopback (ADR-0082).
+    if let ["plugin-page", id, folder, path] = args
+        && !remote
+    {
+        return crate::plugins::page_address(id, folder, path);
+    }
+    if let ["plugin-run", id, folder, have] = args
+        && !remote
+    {
+        return Ok(crate::plugins::kept_run(id, folder, have));
+    }
     // An agent is put to sleep and woken on its own computer, by who asks
     // there.
     if matches!(args, ["sleep" | "wake", ..]) && !remote {

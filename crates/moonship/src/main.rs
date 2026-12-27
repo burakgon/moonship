@@ -59,6 +59,7 @@ mod network;
 mod notifications;
 mod palette;
 mod plan_stop;
+mod plugins;
 mod projects;
 mod profiles;
 mod questions;
@@ -190,6 +191,7 @@ fn main() -> ExitCode {
         ["exec-agent", "--back", args @ ..] => launch::exec_back(args),
         ["exec-agent", program, args @ ..] => launch::exec(program, args),
         ["begin", args @ ..] => begin::run(args),
+        ["plugin", args @ ..] => plugins::command(args),
         ["act", args @ ..] => match projects::actions::act(args) {
             Ok(code) => return ExitCode::from(code),
             Err(message) => Err(message),
@@ -353,7 +355,7 @@ fn bundled()->bool{update::running_bundle().is_some()}
 /// lines there, and for `assign` those of `ask`, whose options it takes. None
 /// for what is no command, or answers for itself.
 fn help_of(words: &[&str]) -> Option<String> {
-    const OWN: [&str; 10] = ["agent", "bridge", "browser", "hear", "help", "mcp", "network", "projects", "review", "tasks"];
+    const OWN: [&str; 11] = ["agent", "bridge", "browser", "hear", "help", "mcp", "network", "plugin", "projects", "review", "tasks"];
     if !matches!(words.len(), 1 | 2) || OWN.contains(&words[0]) {
         return None;
     }
@@ -410,6 +412,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship projects help            create, share and delete workspaces
        moonship tasks list               scheduled tasks on this computer as JSON
        moonship tasks help               schedule words for an agent, run and pause them
+       moonship plugin help              add a plugin, run its commands, keep its data
        moonship network [--json]         computers and phones, and what is connected
        moonship network help             connect a phone with other computers of here
        moonship review [changes|patch|revisions|worktrees] [--json]

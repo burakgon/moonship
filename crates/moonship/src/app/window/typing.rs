@@ -110,6 +110,7 @@ impl Viewer {
             || self.desk.page.as_ref().is_some_and(|page| page.typing())
             || self.browser_card_typing()
             || self.mcp_page.typing()
+            || self.plugins_typing()
     }
 
     /// Whether the keyboard moves through what nothing is typed in: What's

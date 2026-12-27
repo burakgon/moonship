@@ -166,6 +166,7 @@ impl Viewer {
         self.agent_picker = None;
         self.agents_card = None;
         self.tasks_page = None;
+        self.plugin_screen = super::plugin_screen::ScreenCard::default();
         self.finding = None;
         self.screen = None;
         if !waits {

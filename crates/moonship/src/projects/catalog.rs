@@ -574,6 +574,9 @@ impl Snapshot {
                 whole += &started.computer(&settings, super::started::opens_on(&settings.new_work_agent, &read.offered(&installed)));
                 // Since 0.29 a project's actions are listed and run.
                 whole += r#","actions":true"#;
+                // Since 0.49 the Plugins of the computer and their commands,
+                // which run by the word `plugin:<id>:<command>` (ADR-0081).
+                whole += &format!(r#","plugins":{}"#, crate::plugins::listed());
                 // Since 0.29 its workspaces' pull requests, and an agent
                 // that writes a commit message or a pull request.
                 whole += r#","pullRequests":true"#;

@@ -444,6 +444,7 @@ impl Viewer {
                 Section::Updates => drop(self.updates_input(view, event)),
                 Section::Browser => drop(self.browser_page_input(view, event)),
                 Section::Mcp => drop(self.mcp_page_input(view, event)),
+                Section::Plugins => drop(self.plugins_input(view, event)),
                 _ => {}
             }
             return false;
@@ -459,6 +460,7 @@ impl Viewer {
             Section::Updates => self.updates_input(view, event),
             Section::Browser => self.browser_page_input(view, event),
             Section::Mcp => self.mcp_page_input(view, event),
+            Section::Plugins => self.plugins_input(view, event),
             _ => false,
         }
     }
@@ -543,6 +545,8 @@ impl Viewer {
         self.tend_browser_in_settings(view, shown == Some(Section::Browser), place);
         // MCP Servers, the same, but that it is kept.
         self.tend_mcp_in_settings(view, place.filter(|_| shown == Some(Section::Mcp)));
+        // Plugins, the same.
+        self.tend_plugins_page(view, place.filter(|_| shown == Some(Section::Plugins)));
         // Projects, the same.
         match (self.projects_page.as_ref().map(|page| page.inside.is_some()), shown == Some(Section::Projects)) {
             (None, true) => self.open_projects(view, crate::app::projects_page::Pick::All, None),

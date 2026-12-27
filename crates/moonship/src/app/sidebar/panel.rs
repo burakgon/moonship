@@ -10,18 +10,21 @@ pub enum Panel {
     #[default]
     Changes,
     Files,
+    /// The rows of the panels of the computer's Plugins (ADR-0081).
+    Plugins,
 }
 
 /// The type of its tabs.
 const SECTION: Style = Style::Title;
 
 impl Panel {
-    const ALL: [Panel; 2] = [Panel::Changes, Panel::Files];
+    const ALL: [Panel; 3] = [Panel::Changes, Panel::Files, Panel::Plugins];
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Panel::Changes => "changes",
             Panel::Files => "files",
+            Panel::Plugins => "plugins",
         }
     }
 
@@ -30,6 +33,7 @@ impl Panel {
         match self {
             Panel::Changes => "Changes",
             Panel::Files => "Files",
+            Panel::Plugins => "Plugins",
         }
     }
 
@@ -37,6 +41,7 @@ impl Panel {
         match self {
             Panel::Changes => crate::app::shortcuts::hint("What changed in this workspace", crate::app::menus::Command::Review).into(),
             Panel::Files => "The files of this workspace".into(),
+            Panel::Plugins => "What the plugins found in this project".into(),
         }
     }
 }
@@ -197,17 +202,25 @@ impl Bar {
         self.section_tabs().into_iter().map(|(section, rect)| (Button::Section(section), rect)).collect()
     }
 
+    /// The panel's sides: Plugins only while one that is on names a panel or
+    /// a screen.
+    pub fn panels(&self) -> Vec<Panel> {
+        let plugins = self.projects.plugins.iter().flatten().any(|plugin| plugin.on && (plugin.panel.is_some() || plugin.screen.is_some()));
+        Panel::ALL.into_iter().filter(|panel| *panel != Panel::Plugins || plugins).collect()
+    }
+
     /// Each side's tab.
     fn section_tabs(&self) -> Vec<(Panel, Rect)> {
         let Some(panel) = self.panel() else { return Vec::new() };
         let (height, gap) = (self.px(size::TAB), self.px(4.));
-        let words = Panel::ALL.map(|section| self.wide(SECTION, section.label()));
+        let shown = self.panels();
+        let words: Vec<i32> = shown.iter().map(|section| self.wide(SECTION, section.label())).collect();
         // Each has room round its words: less in a narrow panel, so that the
         // last ends before the window's own buttons.
         let room = panel.width - self.frame_panel_room() - gap;
         let pad = ((room - words.iter().sum::<i32>()) / 2).clamp(self.px(8.), self.px(20.));
         let mut x = panel.x;
-        Panel::ALL
+        shown
             .into_iter()
             .zip(words)
             .map(|(section, words)| {

@@ -104,7 +104,7 @@ impl Viewer {
                 .map(|agent| Starts { title: agent.title().to_owned(), agent, chat: can_chat(agent), profile: None })
                 .collect(),
         };
-        let listed = Listed::new(self.searched(), &self.beyond.places, !self.has_browser(), &self.windows_unfit()).with_computers(self.search_computers()).with_updates(self.search_updates()).with_elsewhere(self.search_elsewhere()).with_agents(&agents).with_actions(self.action_runs());
+        let listed = Listed::new(self.searched(), &self.beyond.places, !self.has_browser(), &self.windows_unfit()).with_computers(self.search_computers()).with_updates(self.search_updates()).with_elsewhere(self.search_elsewhere()).with_agents(&agents).with_actions(self.action_runs()).with_plugins(self.plugin_runs());
         Some(listed.with_temps(bar.projects.temps).with_repositories_of(self.repositories_go_to()))
     }
 
@@ -378,6 +378,7 @@ impl Viewer {
                 }
             }
             Goal::Action(workspace, id) => self.run_found(view, &workspace, &id),
+            Goal::Plugin(workspace, plugin, command) => self.run_plugin_found(view, &workspace, &plugin, &command),
             Goal::Pull(workspace, number, url) => self.open_pull_page_of(view, workspace, number, url),
             Goal::Said(route, conversation, place) => self.go_to_said(view, route, conversation, place),
             Goal::Setting(word) => self.show_setting(view, &word),

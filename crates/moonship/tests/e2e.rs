@@ -17303,6 +17303,7 @@ mod hangup;
 mod chat;
 mod consultations;
 mod mcp_list;
+mod plugins;
 #[path = "harness/brought.rs"]
 mod brought;
 #[cfg(target_os = "macos")]
