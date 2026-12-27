@@ -62,3 +62,29 @@ Two lines of the first decision no longer hold: something of it does come back a
 - **All of them come back, the shells too**: a list full of empty prompts in folders one looked into once.
 - **Bring back in the home folder what lost its own**, as a saved project's Terminals do: an agent that was asked to sort a drive would find a person's whole home there instead.
 - **This one** (chosen).
+
+## Addendum, 2026-12-27 (0.50): a conversation goes on in a project, and Keep is for scripts
+
+**Keep as Project** saved the folder that work stood in. For a shell that is the folder one means. A conversation mostly stands in the home folder, which is to be no project, and what came of it is a folder its agent made there: `~/photo-names`, with a script and a README. Kept, a person had their home folder as a project; or they opened the folder that was made as one, and began anew there with an agent that knew nothing of how it came to be. What they want is the conversation, in the folder it is about.
+
+- **The conversation goes, not the record.** Its Terminal and its chat keep their ids, and belong to a workspace of the project from then on. The row without a project stays for what is left in it, or goes with its last Terminal as ever. Where it goes is chosen: the folder it made or works in, a new one, a project of this computer, a workspace of it or a new branch.
+- **First trust, then the agent, then the list.** The agent's own program says where it works, so nothing here says it before that program is there. Until then all can be taken back: what was made for it goes, and the row never moved. So a person never finds a conversation in a project whose agent still writes into the home folder.
+- **Each agent goes by the way its maker gives it.** Claude Code finds a conversation by the folder it was begun in: a chat begins there as a copy of all of it (`--resume ID --fork-session --session-id NEW`), and its own program is told `/cd`, which the same process carries out. Codex takes the folder with the next turn, or with `-C` as its program begins again. Pi copies a whole conversation into another folder (`--fork`). The others stay in the folder they began a conversation in, whatever they are told: they begin another with a summary that names both folders. Where the folder stays the same no agent is touched, whichever it is.
+- **Where a conversation went is written down here**, in a small file of its own for each beside the chats (`moved`). The agents' records are theirs and go on naming the folder of before: by them alone the conversation would be listed without a project after the move, listed twice once a copy had something said in it, and opened again in the home folder.
+- **Undo is the Core's to decide**, as it alone hears every window and phone. It can be had until something is sent there or begun in the project: whichever comes first holds for everybody. It takes away what the move made and nobody has used: a folder with nothing but Git's own in it, a branch and its folder with nothing changed. So a branch's setup waits for the first message.
+- **A message says for which folder it was written.** One screen may show the folder before while another has just moved the conversation. "Delete the old ones" means other files there. Such a message is taken and held, with both folders named, and goes only by its own Send. What waited in the queue is held the same way.
+- **Keep stays as a word**, `projects keep`, for scripts and for windows and phones of before. No person is shown it any more.
+
+### Considered options
+
+- **Move the files along** into the project: the paths in all that was said would be wrong, other conversations and running programs have them open, and to undo it would be a second move through a person's home folder.
+- **Begin a new conversation in the project with a summary, for every agent**: three of them can take all of it along, and a summary loses what was agreed on.
+- **Write the new folder into the agents' own records**: their form is theirs and changes with their versions, and a program that runs writes over it.
+- **Move the row at once and let the agent follow with its next message**: simple, and wrong for as long as nothing is said; if the agent then cannot begin there, the row is in a project that the conversation is not in.
+- **This one** (chosen).
+
+### Consequences
+
+- New words: `projects turn-look`, `turn` and `turn-undo`, with `"turns":1` in the list, and in a chat `in` and `for` with a message, `state.moved` and a turn's `made`. An older window or phone knows none of them: its messages say no folder and go where the conversation works, as ever, and it finds the conversation in the project like any other.
+- Claude Code's copy has another id than the conversation it was made of. Whatever knows the old one, as a link or a script with `projects resume`, is led to the copy.
+- An agent's program is begun once more than before in a chat with Claude Code or Pi: to see that it takes the conversation up there before the list changes. It is told nothing and says nothing to its maker's servers but that it began.

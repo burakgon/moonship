@@ -804,3 +804,7 @@ Scheduled task
 %s ago
 Library/Mobile Documents
 Workspace %s
+Moved to
+The person turns a conversation into a project themselves.
+A program can do this for its own Terminal alone.
+Use turn-look TERMINAL, turn TERMINAL KEY WHERE or turn-undo TERMINAL.

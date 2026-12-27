@@ -31,8 +31,12 @@ _Avoid_: repo, subproject, module, root; submodule (Git's own, which comes with 
 A task’s saved place on one computer: its name, the folder it starts in and its Terminals. It works in the project's own folder, or in a Git repository on a branch in a folder of its own; in a project with several **Repositories**, in a folder with a worktree of each, all on a branch of one name. One left out can **join** later. It can share the folder of another workspace. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
 
 **No Project**
-Where work stands that nobody called a project: a question, a script or a shell in a folder as it is. Each computer has one, in the list for as long as something is in it. One folder has one row in it on its computer, with the Terminals begun there as its tabs, and has what a workspace has: splits, agents, chats, Files and Changes. A conversation with an agent comes back after a restart, in its own folder and in no other; a shell alone does not. None of it is in the saved lists, and its folder is never touched. **Keep as Project** saves it with its Terminals; where its folder is in a saved project, **Keep as Workspace** saves it as a workspace of that project.
+Where work stands that nobody called a project: a question, a script or a shell in a folder as it is. Each computer has one, in the list for as long as something is in it. One folder has one row in it on its computer, with the Terminals begun there as its tabs, and has what a workspace has: splits, agents, chats, Files and Changes. A conversation with an agent comes back after a restart, in its own folder and in no other; a shell alone does not. None of it is in the saved lists, and its folder is never touched. What becomes of it can go on in a project: **Turn into Project**.
 _Avoid_: temp project, temporary workspace, quick terminal, scratch project
+
+**Turn into Project**
+To have a conversation with an agent, or a shell, go on in a **Project** where it began with **No Project**: in the folder it made or works in, in a new one, or in a project that is there. It is the same conversation, with its name, its model and its history, listed once and in the project from then on. No file is moved. **Undo** takes it back until something is sent there.
+_Avoid_: keep as project, convert, promote, move to a project
 
 **General folder**
 A folder for files of every kind: the home folder and those above it, Desktop, Documents and Downloads in it, and the folder that the projects of the computer are in. It is no project because something is opened there, only where a person adds it as one.

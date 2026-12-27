@@ -2302,3 +2302,37 @@ Another change of your MCP servers did not end. Try again.	MCP sunucularınızda
 %1$s is out of your list, but still in %2$s: %3$s.	%1$s listenizden çıkarıldı ama hâlâ %2$s içinde: %3$s.
 Moonship could not see who asked to change your MCP servers, so it took this for a program.	Moonship, MCP sunucularınızı değiştirmeyi kimin istediğini göremedi ve bunu bir programın isteği saydı.
 Use the App.	Bilgisayardaki Moonship uygulamasını kullanın.
+A command it started	Başlattığı bir komut
+%s commands it started	Başlattığı %s komut
+The name of %s cannot be typed in the Terminal.	%s adı Terminal’e yazılamıyor.
+Claude Code stays where it is: %s	Claude Code olduğu yerde kalıyor: %s
+Claude Code did not say that it went there.	Claude Code oraya geçtiğini söylemedi.
+Pi has no record of this conversation on this computer.	Pi’nin bu bilgisayarda bu konuşmaya dair kaydı yok.
+It changes now: a moment.	Şu an değişiyor: bir an bekleyin.
+%s is not trusted.	%s klasörüne güvenilmiyor.
+%1$s did not begin there in %2$s seconds.	%1$s orada %2$s saniye içinde başlamadı.
+It goes to another folder now: a moment.	Şu an başka bir klasöre geçiyor: bir an bekleyin.
+It works in %1$s now, and this was written for %2$s.	Şimdi %1$s klasöründe çalışıyor; bu ise %2$s için yazılmıştı.
+its files were in %s then.	dosyaları o zaman %s klasöründeydi.
+It is in a project already.	Zaten bir projede.
+It is on its way to a project already.	Zaten bir projeye geçiyor.
+Its agent is at work	Ajanı çalışıyor
+Its agent is stopped with Ctrl-Z	Ajanı Ctrl-Z ile durduruldu
+It goes on by itself later	Daha sonra kendiliğinden sürecek
+Its Helper is at work	Yardımcısı çalışıyor
+It goes on in the background	Arka planda sürüyor
+Its agent is starting	Ajanı başlıyor
+Not now	Şimdi değil
+It has gone on there since, so it cannot be taken back.	O zamandan beri orada sürdü, bu yüzden geri alınamaz.
+%1$s and %2$s other files	%1$s ve %2$s dosya daha
+It did not wake in %s seconds.	%s saniye içinde uyanmadı.
+Moonship cannot read what was said to %s, so it goes on in no other folder than the one it works in.	Moonship %s ile konuşulanları okuyamıyor; bu yüzden konuşma yalnızca çalıştığı klasörde sürebilir.
+A Helper goes with the conversation it helps.	Yardımcı, yardım ettiği konuşmayla birlikte gider.
+It stands in no folder of its own	Kendine ait bir klasörde değil
+%s has files of all kinds, so it becomes no project.	%s her türden dosyanın durduğu bir klasör, bu yüzden proje olmaz.
+Choose a folder in it, or a new one.	İçinden bir klasör ya da yeni bir klasör seçin.
+Choose another name.	Başka bir ad seçin.
+%s cannot be made: this account may not write there.	%s oluşturulamıyor: bu hesap oraya yazamıyor.
+Say on the project’s page where it is now.	Şimdi nerede olduğunu projenin sayfasında söyleyin.
+That project is not in the list any more.	O proje artık listede değil.
+A shell goes to the project of the folder it stands in, and to no other.	Kabuk, bulunduğu klasörün projesine gider, başkasına değil.

@@ -33,7 +33,7 @@ So a folder is a project because of what a person did for it:
 
 - **They add it, make it anew or clone it**: on the page of new work, with Open Folder, from the Finder or a file manager, or with `moonship projects`.
 - **They open a Terminal in it by its path**, from outside Moonship. A folder for files of every kind, as the home folder or Downloads, is none by that.
-- **They keep as one what was without a project.**
+- **They turn what was without a project into one.**
 
 A scheduled task makes none, nor does an old conversation that goes on: where its folder is no project it is without one, in the same list (ADR-0048).
 

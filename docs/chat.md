@@ -623,6 +623,7 @@ STATE:
                                           start, "Copying .env from This Mac", or why it did not start, "It was not started"
      "wants":[{"path":".env"}]?,          files the person ticked in the question: the client whose answer had them, or
                                           that pressed Try Again, brings each with `bring` (0.50)
+     "begins":true?,                      its start still waits for what it was ordered with (0.50): no agent is there yet
      "then":"terminal"?,                  this program only stands in for an agent that opens in this Terminal (0.50): a
                                           client shows all of a chat but its field, which is there only while a message
                                           that waits is being changed

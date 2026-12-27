@@ -134,13 +134,8 @@ repository opened at the folder.
   itself. It goes on without one, with its conversations, its settings and its
   scheduled tasks. One that you gave repositories stays a project.
 
-To make a project of such work, choose **Keep as Project** in its menu: it is
-saved with its tabs as they are. Where its folder is inside a project you already
-have, the menu says **Keep as Workspace in** that project instead, and it becomes
-a workspace there that shares the project’s folder. **Rename…**, or a second
-click on its name, gives it a name of its own; kept as a project of its own
-folder, the project takes that name. The folder is never changed or deleted. [Why
-it works this
+**Rename…**, or a second click on its name, gives such work a name of its own.
+[Why it works this
 way](adr/0048-a-temp-project-is-held-in-the-runtime-folder-and-never-in-the-catalog.md).
 
 ```sh
@@ -148,8 +143,67 @@ moonship projects temp
 moonship projects temp ~/Downloads
 moonship projects temp ~/Downloads --agent chat:claude --task "Sort these by month"
 moonship --on studio projects temp '~/work/orbit'
-moonship projects keep ID
 ```
+
+### Turn it into a project
+
+What began as a question can become a project, with all that was said in it.
+Choose **Turn into Project…** in the **…** of the conversation or in the menu of
+its row: for a chat and for an agent in its own program alike, in the window and
+on the phones. Where an agent made a folder, the end of that turn offers it for
+that very folder; for an agent in a Terminal the offer stands at the right end of
+the tabs. The page of every start opens, with the conversation in the card:
+
+- **New Project** has the folder the conversation works in, or the one that was
+  made in it, as it is; or a new folder, empty, with Git.
+- **Existing Project** has the projects and the folders of this computer. The
+  conversation goes on in the project’s own folder, in one of its workspaces or on
+  a new branch. It stays on its computer.
+
+You are asked first whether you trust a folder that you or an agent made, unless
+you said yes to it before; a new one that Moonship makes is not asked about. Then
+the agent takes the conversation up there, and only then the row leaves No Project
+for the project. After Don’t Trust, or if anything goes wrong on the way, all is
+as it was, and the conversation says why.
+
+- **All of the conversation goes along** with Claude Code, Codex and Pi, and with
+  every agent its name, its model and the words you have not sent. The other
+  agents go on with a summary that names both folders, and what was said stays
+  there to read. An agent whose folder stays the same is not touched, and the
+  other conversations without a project in that folder come along.
+- **No file is moved, renamed or deleted.** What the agent left in your home
+  folder stays there. A command it left running, as a server, stops where the
+  agent has to begin again. The page names both before you press.
+- **A message that waits to be sent** was written for the folder before. It waits
+  on, with both folders named, and goes once you press its Send. So does one that
+  is sent from a screen that still shows the folder before.
+- **Undo** stands beside “Goes on in …” until something is sent there, or begun
+  in it. It brings back the conversation and those that came along, and takes
+  away only what the move made: a new folder that nothing was put into, a new
+  branch that nothing was changed on. A new branch is therefore set up with the
+  first message.
+- **To go back to a turn from before** takes back words and no files, since they
+  are in the folder before.
+
+In its own program Claude Code goes there by its command `/cd`, without
+beginning again, and may ask there itself whether you trust the folder. Codex, Pi
+and Antigravity begin again in the same tab; a conversation in another agent’s
+own program stays where it is. Words that stand at the program’s prompt are in
+the way: send or clear them first.
+
+**A shell** that stands in a folder of its own has it too: that folder becomes a
+project at once, or, where it lies in one, the shell goes to that project. In a
+[general folder](#work-without-a-project) it does not.
+
+```sh
+moonship projects turn-look 7
+moonship projects turn 7 a1b2c3 '{"to":"own","folder":"/Users/ada/photo-names"}'
+moonship projects turn-undo 7
+```
+
+[Going on in another folder](chat.md#going-on-in-another-folder) has what these
+answer. `moonship projects keep ID` still saves the work in a folder as a project
+of that folder, for scripts and for a window or a phone from before 0.50.
 
 ## Start a workspace
 
@@ -660,6 +714,9 @@ same computer for the whole job.
 moonship projects list
 moonship projects temp [FOLDER] [--agent PROGRAM] [--task TEXT]
 moonship projects keep ID
+moonship projects turn-look TERMINAL
+moonship projects turn TERMINAL KEY WHERE
+moonship projects turn-undo TERMINAL
 moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Search tests" --latest KEY --agent codex --task 'Test the new filters'
 moonship projects create WORKSPACE "" --agent claude --model claude-haiku-5-5 --effort high --task - < task.txt
