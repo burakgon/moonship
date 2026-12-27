@@ -404,6 +404,11 @@ impl Viewer {
     /// and its button adds it. One that is a project here already is that.
     pub(super) fn work_in_folder(&mut self, view: View, computer: &str, folder: &str) {
         let spot = self.world().find(computer).and_then(|there| there.taken(folder));
+        let home = self.world().find(computer).and_then(|there| there.home());
+        // One's home is no project: work in it is work without one.
+        if home.as_deref() == Some(folder.trim_end_matches('/')) {
+            return self.new_work_without_project(view, computer, Some(folder));
+        }
         let to = match spot {
             Some(worlds::Spot::Project(root)) => Do::Project(computer.to_owned(), root),
             _ => Do::Folder(computer.to_owned(), folder.trim_end_matches('/').to_owned()),
@@ -411,6 +416,9 @@ impl Viewer {
         if self.starting.writing() {
             return self.page_does(view, to);
         }
+        // Whatever it was chosen from makes room for the page.
+        self.clear_front(view);
+        self.leave_pages(view);
         let mut aim = self.starting.aim_on(self.connection.name());
         match &to {
             Do::Project(computer, root) => aim.project(computer, root),

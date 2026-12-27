@@ -33,6 +33,9 @@ pub struct Made {
     /// Its chat never got the first message: the words and the files go into
     /// its field.
     pub unsent: bool,
+    /// The project it was to begin with is there, in this folder, and nobody
+    /// started in it: there is no Terminal then, and `warning` says why.
+    pub stands: Option<String>,
 }
 
 enum State {
@@ -134,6 +137,14 @@ impl Start {
             Ok(answer) => answer,
         };
         Some(match answer {
+            // What is written goes on in what was made for it.
+            Ok(Made { stands: Some(folder), warning, .. }) => {
+                if let Some(begins) = &mut self.order.begins {
+                    begins.stands(&folder);
+                }
+                self.state = State::Failed(warning.unwrap_or_default());
+                News::Failed(self.id)
+            }
             Ok(made) => {
                 self.state = State::Made(made.terminal);
                 News::Made(self.id, made)
@@ -401,8 +412,11 @@ fn begun(connection: &Connection, order: &Order, begins: &begin::Begins) -> Resu
     let (files, awaits) = if far { (vec![], awaited(connection, order).into_iter().map(|(name, _)| name).collect()) } else { (order.files.iter().map(|path| goes(path)).collect(), vec![]) };
     let me = crate::sys::host_name().unwrap_or_else(|| "this computer".into());
     let answer = begin::ask(connection, &begins.key, &begins.what.order(Some(begin::start(order, &files, &awaits, &me))))?;
-    let terminal = answer.terminal.ok_or_else(|| Issue::Check.message().to_owned())?;
-    Ok(Made { terminal, warning: answer.warning, unsent: false })
+    match answer.terminal {
+        Some(terminal) => Ok(Made { terminal, warning: answer.warning, ..Made::default() }),
+        None if answer.coming => Err(Issue::Check.message().to_owned()),
+        None => Ok(Made { warning: answer.warning, stands: Some(answer.folder), ..Made::default() }),
+    }
 }
 
 /// The file at `path` as an agent gets it: of a picture no model is shown as
@@ -466,7 +480,7 @@ pub fn behind(words: &str, files: &[String]) -> String {
 fn read(body: &str) -> Option<Made> {
     let answer = projects::read(body)?;
     let terminal = projects::number(body, answer.get("terminal")?).filter(|id| *id != 0)?;
-    Some(Made { terminal, warning: projects::text(&answer, "warning"), unsent: false })
+    Some(Made { terminal, warning: projects::text(&answer, "warning"), ..Made::default() })
 }
 
 #[cfg(test)]
@@ -500,7 +514,7 @@ mod tests {
     #[test]
     fn an_answer_tells_the_terminal_and_what_went_wrong_on_the_way() {
         let made = read(r#"{"version":1,"terminal":7,"name":"Search","head":"12","baseStatus":"cached","warning":"Some files stayed."}"#);
-        assert_eq!(made, Some(Made { terminal: 7, warning: Some("Some files stayed.".into()), unsent: false }));
+        assert_eq!(made, Some(Made { terminal: 7, warning: Some("Some files stayed.".into()), ..Made::default() }));
         assert_eq!(read(r#"{"version":1,"terminal":8}"#), Some(Made { terminal: 8, ..Made::default() }));
         for wrong in ["", "{}", r#"{"version":1}"#, r#"{"version":1,"terminal":0}"#, r#"{"version":2,"terminal":8}"#] {
             assert_eq!(read(wrong), None, "{wrong}");

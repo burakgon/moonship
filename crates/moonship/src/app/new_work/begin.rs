@@ -73,6 +73,16 @@ impl Begins {
             _ => "",
         }
     }
+
+    /// It is there by now, in `folder`, and nobody started in it: the page
+    /// goes on with that, and what is pressed next is no longer the same.
+    pub fn stands(&mut self, folder: &str) {
+        let note = if matches!(self.what, What::New { .. }) { "Made just now, empty." } else { "In your projects now." };
+        let fresh = matches!(self.what, What::Add { fresh: true, .. });
+        self.aim.made(folder, note);
+        self.aim.fresh = fresh;
+        self.what = What::Add { folder: folder.to_owned(), fresh };
+    }
 }
 
 impl What {
@@ -184,7 +194,8 @@ impl Unanswered {
 /// Whether what is said of a request is that its answer did not come: then
 /// it may have been done.
 pub fn unanswered(why: &str) -> bool {
-    [crate::projects::CHECK, crate::projects::UPDATE].contains(&why) || why.is_empty() || why.starts_with("Cannot reach") || why.starts_with("Reconnect")
+    let waits = ["Cannot reach", "Reconnect", "This start is still being made"];
+    [crate::projects::CHECK, crate::projects::UPDATE].contains(&why) || why.is_empty() || waits.iter().any(|begins| why.starts_with(begins))
 }
 
 /// What its computer answered: what is there now, or on its way.
@@ -411,8 +422,26 @@ mod tests {
         assert_ne!(last.key_for("a"), first);
         last.fell("a".into(), &first, crate::projects::CHECK);
         assert_eq!(last.clone().key_for("a"), first);
+        // One that is still at it is asked again as well.
+        last.fell("a".into(), &first, "This start is still being made. Ask again in a moment.");
+        assert_eq!(last.clone().key_for("a"), first);
         // What was changed since is another order.
         assert_ne!(last.key_for("b"), first);
+    }
+
+    #[test]
+    fn a_project_that_stands_without_its_start_is_what_the_page_goes_on_with() {
+        let all = made::four();
+        let world = made::world(&all);
+        let mut aim = Aim::at("local");
+        aim.begin_named("Hava Durumu");
+        let what = aim.begins(&world, &Asked::default()).unwrap();
+        let mut begins = Begins { what, key: "k".into(), aim };
+        begins.stands("/Users/ada/Developer/hava-durumu");
+        assert_eq!((&begins.what, begins.aim.kind, &begins.aim.on), (&What::Add { folder: "/Users/ada/Developer/hava-durumu".into(), fresh: false }, Kind::Existing, &On::Folder("/Users/ada/Developer/hava-durumu".into())));
+        // The name was used: the next new project has one of its own.
+        assert!(begins.aim.name.value.is_empty() && !begins.aim.note.is_empty());
+        assert_eq!(begins.aim.begins(&world, &Asked::default()).as_ref(), Some(&begins.what));
     }
 
     #[test]

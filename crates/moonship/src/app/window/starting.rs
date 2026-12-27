@@ -1142,7 +1142,7 @@ impl Viewer {
         self.list_starts(view);
     }
 
-    fn start_made(&mut self, view: View, id: u64, Made { terminal, warning, unsent }: Made) {
+    fn start_made(&mut self, view: View, id: u64, Made { terminal, warning, unsent, .. }: Made) {
         let Some(start) = self.starting.starts.iter().find(|start| start.id == id) else { return };
         let route = start.connection.clone();
         if unsent {
