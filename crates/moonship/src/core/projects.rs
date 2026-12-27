@@ -12,7 +12,7 @@ const COMES: Duration = Duration::from_secs(30);
 
 /// The profile a new workspace's agent word names; empty for a Terminal
 /// only, none for a program that is no agent's.
-fn started(agent: &str) -> Option<String> {
+pub(super) fn started(agent: &str) -> Option<String> {
     if agent.is_empty() { Some(String::new()) } else { crate::projects::started::word(agent) }
 }
 
@@ -553,7 +553,7 @@ impl Core {
 
     /// Opens row `id` with its program, asked by `client`: in a Terminal of its
     /// own, or in the one that a start waits in which this client places.
-    fn open_workspace(&mut self, client: RawFd, id: &str, (argv, env): Startup) -> Result<u32, String> {
+    pub(super) fn open_workspace(&mut self, client: RawFd, id: &str, (argv, env): Startup) -> Result<u32, String> {
         let folder = self.projects.folder(id)?;
         let terminal = self
             .stand_there(client, id, &folder, &argv, &env)

@@ -374,6 +374,11 @@ pub(super) fn share(mut core: UnixStream, id: &str, title: &str, options: &[&str
     begin(&mut core, &["share", id, title], &self::options(options, SHARE)?)
 }
 
+/// One more Terminal of the row `id` itself, begun with an agent, or a shell.
+pub(super) fn tab(mut core: UnixStream, id: &str, options: &[&str]) -> Result<String, String> {
+    begin(&mut core, &["begin-tab", id], &self::options(options, SHARE)?)
+}
+
 /// Work without a project in `folder`, begun with an agent, or a shell.
 pub(super) fn temp(mut core: UnixStream, folder: &str, options: &[&str]) -> Result<String, String> {
     begin(&mut core, &["temp", folder], &self::options(options, TEMP)?)

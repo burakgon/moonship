@@ -622,6 +622,9 @@ fn a_terminal_alone_is_a_shell_in_the_folder_once_that_is_there() {
         host.ok(&["read", &terminal]).contains(&shell)
     });
     assert!(there, "no shell in it: {}", screen(&host, integer(&said, "terminal")));
+    // It is in the row of the project itself, which nothing stands beside.
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.contains(&format!(r#""terminals":[{terminal}]"#)) && list.matches(r#""folder":"#).count() == 1, "{list}");
     // The first agent there asks whether the folder is trusted.
     let first = host.ok(&["projects", "share", field(&said, "id"), "", "--agent", "codex", "--task", "Go"]);
     assert!(asks(&host, integer(&first, "terminal")).2.contains("Do you trust this folder?"));

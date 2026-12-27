@@ -273,8 +273,9 @@ pub(super) fn point(record: &Record, order: &Order) -> Point {
 }
 
 /// Puts a start to work in the project `id`: in its folder, or `apart` in a
-/// new branch from `point`, named after `task` where nobody named it. The
-/// Terminal it runs in, and what could not be brought along.
+/// new branch from `point`, named after `task` where nobody named it. Without
+/// a name and without words it is one more of what the project's folder has
+/// already. The Terminal it runs in, and what could not be brought along.
 pub(super) fn put(core: &UnixStream, id: &str, start: &Start, task: Option<&str>, apart: bool, point: &Point) -> Result<(u64, String), String> {
     let stream = || core.try_clone().map_err(|_| super::super::UPDATE.to_owned());
     let mut options = start.options(task);
@@ -286,16 +287,21 @@ pub(super) fn put(core: &UnixStream, id: &str, start: &Start, task: Option<&str>
     if let Some((flag, value)) = &from {
         options.extend([*flag, value]);
     }
+    let answered = |made: String| {
+        let made = J::parse(&made).ok_or(super::super::CHECK)?;
+        Ok((made.num("terminal").map_or(0, |n| n as u64), made.str("warning").unwrap_or_default().to_owned()))
+    };
+    let nameless = start.name.is_empty() && task.is_none();
+    if nameless && !apart {
+        return answered(creation::tab(stream()?, id, &options)?);
+    }
     // Without words the computer has nothing to name it after.
-    let names: Vec<String> = if !start.name.is_empty() || task.is_some() { vec![start.name.clone()] } else { (1..=200).map(|n| format!("Workspace {n}")).collect() };
+    let names: Vec<String> = if !nameless { vec![start.name.clone()] } else { (1..=200).map(|n| format!("Workspace {n}")).collect() };
     let mut why = super::super::NAME_USED.to_owned();
     for name in names {
         let made = if apart { creation::create(stream()?, id, &name, &options) } else { creation::share(stream()?, id, &name, &options) };
         match made {
-            Ok(made) => {
-                let made = J::parse(&made).ok_or(super::super::CHECK)?;
-                return Ok((made.num("terminal").map_or(0, |n| n as u64), made.str("warning").unwrap_or_default().to_owned()));
-            }
+            Ok(made) => return answered(made),
             Err(taken) if taken == super::super::NAME_USED || taken == crate::review::workspaces::Issue::Conflict.message() => why = taken,
             Err(why) => return Err(why),
         }

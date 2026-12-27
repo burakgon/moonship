@@ -34,9 +34,20 @@ impl Core {
             ["begin-here", key] => self.places(client, key).map(|()| text(String::new())),
             ["begin-go"] => self.goes_on_there(client).map(text),
             ["begin-add", id, folder] => self.projects.save_folder_as(Some(id), folder).map(text),
+            ["begin-tab", id, agent, executable, after @ ..] => self.one_more_of(client, id, agent, executable, after).map(text),
             ["begin-over", id] => self.clone_over(id).map(|()| text(String::new())),
             _ => return None,
         })
+    }
+
+    /// A start with nothing that tells it from another: one more Terminal of
+    /// the project's own row, as a tab opened there by hand.
+    fn one_more_of(&mut self, client: RawFd, id: &str, agent: &str, executable: &str, after: &[&str]) -> Result<String, String> {
+        let (task, choice) = crate::projects::first_after(after).ok_or(crate::projects::CHECK)?;
+        let program = projects::startup(agent, executable, task, &choice)?;
+        let terminal = self.open_workspace(client, id, program)?;
+        self.note_tab(terminal, projects::started(agent));
+        Ok(format!(r#"{{"version":1,"terminal":{terminal}}}"#))
     }
 
     /// Opens the program that waits with the start `key`.

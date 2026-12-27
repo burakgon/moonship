@@ -150,14 +150,15 @@ fn a_folder_that_is_there_becomes_a_project_and_the_start_goes_into_it() {
     assert!(integer(&made, "terminal") > 0 && list.contains(r#""name":"Look""#), "{made} {list}");
     assert_ne!(host.ok(&["projects", "list"]).matches(r#""folder":"#).count(), 1);
     // One that is a project by now is no reason: the start goes there. With
-    // no words the computer names it.
+    // nothing to tell it by it is one more of the project's own row.
     let order = format!(r#"{{"kind":"add","folder":"{}/src","start":{{"agent":""}}}}"#, repo.display());
     let first = host.ok(&["projects", "begin", &key(2), &order]);
     let second = host.ok(&["projects", "begin", &key(3), &order]);
     assert_eq!((field(&first, "id"), field(&first, "folder")), (field(&made, "id"), repo.to_str().unwrap()));
-    assert_ne!(integer(&first, "terminal"), integer(&second, "terminal"));
+    let rows = list.matches(r#""folder":"#).count();
     let list = host.ok(&["projects", "list"]);
-    assert!(list.contains(r#""name":"Workspace 1""#) && list.contains(r#""name":"Workspace 2""#), "{list}");
+    let both = format!(r#""terminals":[{},{}]"#, integer(&first, "terminal"), integer(&second, "terminal"));
+    assert!(list.contains(&both) && list.matches(r#""folder":"#).count() == rows, "{both} {list}");
     assert_eq!(host.fails(&["projects", "begin", &key(4), r#"{"kind":"add","folder":"~/gone"}"#]).trim_end(), "moonship: ~/gone is not there any more.");
 }
 

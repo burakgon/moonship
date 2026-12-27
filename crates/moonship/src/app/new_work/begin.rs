@@ -154,8 +154,9 @@ pub fn start(order: &Order, files: &[String], awaits: &[String], by: &str) -> J 
     } else if order.default {
         start.set("default", true);
     }
-    // Words that nobody is told are its name.
-    let name = if order.name.trim().is_empty() && !order.task { crate::projects::first_line(&order.words) } else { order.name.trim().to_owned() };
+    // Words that nobody is told are its name, where there are any.
+    let unsaid = order.name.trim().is_empty() && !order.task && !order.words.trim().is_empty();
+    let name = if unsaid { crate::projects::first_line(&order.words) } else { order.name.trim().to_owned() };
     if !name.is_empty() {
         start.set("name", name);
     }
@@ -451,6 +452,8 @@ mod tests {
         assert_eq!(start(&order, &["/up/a.jpg".into()], &[], "").text(), r#"{"agent":"chat:claude@work","words":"Fix the login\nand its test","model":"opus","effort":"high","files":["/up/a.jpg"]}"#);
         let plain = Order { words: "Server\nlogs".into(), ..Order::none() };
         assert_eq!(start(&plain, &[], &[], "").text(), r#"{"agent":"","words":"","name":"Server"}"#);
+        // With nothing written it is called nothing.
+        assert_eq!(start(&Order { words: " \n".into(), ..Order::none() }, &[], &[], "").text(), r#"{"agent":"","words":""}"#);
         let waits = Order { agent: "agent:codex".into(), task: true, default: true, ..Order::none() };
         assert_eq!(start(&waits, &[], &["photo.jpg".into()], "Workshop").text(), r#"{"agent":"agent:codex","words":"","default":true,"awaits":[{"name":"photo.jpg","from":"Workshop"}]}"#);
     }
