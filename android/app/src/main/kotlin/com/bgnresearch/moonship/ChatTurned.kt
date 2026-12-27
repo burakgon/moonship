@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -33,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatMade
 import com.bgnresearch.moonship.bridge.ChatMoved
 import com.bgnresearch.moonship.bridge.MadeThere
@@ -54,6 +54,13 @@ import com.bgnresearch.moonship.kit.tells
 
 /** The key of the line that tells of it in a chat's list. */
 internal const val MOVED = "moved"
+
+/** Where the conversation goes on since it has a project. Of one in a Terminal that is shown as a chat its computer's list alone tells. */
+internal val ChatRoom.went: ChatMoved? get() = state?.moved ?: if (!follows) null else host.movedBy(terminal)?.let { ChatMoved(it.folder, it.left, undo = true, it.loose, it.from) }
+
+/** The folder that was made in a [turn] and could be its project: not while its agent goes on, for that may not be done yet. */
+internal fun ChatRoom.made(turn: ChatItem, newest: Boolean): ChatMade? =
+    (turn.made ?: if (follows && newest) host.madeBy(terminal)?.let { ChatMade(it.folder, it.name) } else null)?.takeIf { host.canTurn(terminal) && host.offers(it.folder) }
 
 /** The way into a project, first in every menu that such a conversation has; grey, with why, while it is not for now. */
 internal fun MenuRows.turnRows(offer: TurnOffer?, computer: String, run: () -> Unit) {
@@ -88,7 +95,7 @@ internal fun MadeButton(fleet: Fleet, room: ChatRoom, made: ChatMade) {
 @Composable
 internal fun MovedLine(moved: ChatMoved, busy: Boolean, undo: () -> Unit) {
     val path = visibleText(abbreviate(moved.folder))
-    val stayed = StartTells(appWords(), LocalConfiguration.current.locales[0]).stayed(moved.loose, moved.from)
+    val stayed = startTells().stayed(moved.loose, moved.from)
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("chat-moved"), Arrangement.spacedBy(Work.gap)) {
         AtFirstLine(Type.row, width = Work.sign) { Glyph(G.Folder, tint = ink.muted, size = Work.mark.grown()) }
         Column(Modifier.weight(1f)) {
@@ -146,7 +153,7 @@ private fun TurnedMenu(state: WorkspaceState, session: Session, moved: MovedTher
 /** Where it goes on and what stayed, as one says it. */
 @Composable
 private fun goesOn(moved: MovedThere): String {
-    val stayed = StartTells(appWords(), LocalConfiguration.current.locales[0]).stayed(moved.loose, moved.from)
+    val stayed = startTells().stayed(moved.loose, moved.from)
     return listOfNotNull(t(R.string.turn_goes_on) + " " + visibleText(abbreviate(moved.folder)) + if (stayed == null) "" else ".", stayed).joinToString(" ")
 }
 

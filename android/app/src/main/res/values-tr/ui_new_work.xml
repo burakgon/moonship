@@ -93,7 +93,6 @@
     <string name="branch_commit">Şu anki commit</string>
     <!-- Ne yazıldığı -->
     <string name="new_work_ask">%1$s ne yapsın?</string>
-    <string name="new_work_name">Ad verin ya da hemen başlatın</string>
     <string name="new_work_message">Mesaj</string>
     <string name="new_work_name_short">Ad</string>
     <string name="new_work_start">Başlat</string>
@@ -106,8 +105,6 @@
     <string name="new_work_left_short">%%%1$d</string>
     <string name="new_work_used_up">bitti</string>
     <!-- Proje yokken -->
-    <string name="new_work_no_project">Henüz proje yok</string>
-    <string name="new_work_no_project_way">Çalışmak için %1$s üzerinde bir klasör açın.</string>
     <!-- Alanın üzerinde söylenenler -->
     <string name="new_work_starting">Başlatılıyor</string>
     <string name="new_work_waits">Bilgisayar bekleniyor</string>

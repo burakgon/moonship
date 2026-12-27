@@ -1,6 +1,8 @@
 package com.bgnresearch.moonship
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
 import com.bgnresearch.moonship.bridge.LeftBehind
 import java.util.Locale
 
@@ -145,8 +147,15 @@ internal data class StartSays(
     val address: Boolean = false,
 )
 
-/** The page's sentences in the phone's language. */
-internal class StartTells(private val words: Words, locale: Locale) {
+/** The page's sentences as the phone says them. */
+@Composable
+internal fun startTells(): StartTells {
+    val there = saidThere()
+    return StartTells(appWords(), LocalConfiguration.current.locales[0]) { there?.sentences(it) ?: it }
+}
+
+/** The page's sentences in the phone's language; [there]: so what the computer itself says in one of them. */
+internal class StartTells(private val words: Words, locale: Locale, private val there: (String) -> String = { it }) {
     private val turkish = locale.language == "tr"
 
     private fun say(@StringRes id: Int, vararg values: Any) = words(id, values)
@@ -157,7 +166,7 @@ internal class StartTells(private val words: Words, locale: Locale) {
     fun say(sentence: StartSentence): String = when (sentence) {
         StartSentence.Connecting -> say(R.string.start_connecting)
         StartSentence.Off -> say(R.string.start_off)
-        is StartSentence.Older -> say(R.string.start_older, on(sentence.computer))
+        is StartSentence.Older -> say(R.string.start_older, visibleText(sentence.computer))
         is StartSentence.NothingFound -> say(R.string.start_nothing_found, on(sentence.computer))
         is StartSentence.Did -> say(when (sentence.note) {
             StartNote.Made -> R.string.start_did_make
@@ -175,7 +184,7 @@ internal class StartTells(private val words: Words, locale: Locale) {
         StartSentence.Nowhere -> say(R.string.start_nowhere)
         is StartSentence.NowhereAndOff -> say(R.string.start_nowhere_off, visibleText(sentence.computer), visibleText(sentence.name))
         StartSentence.NotAdded -> say(R.string.start_not_added)
-        is StartSentence.Failed -> say(R.string.start_failed, visibleText(sentence.why))
+        is StartSentence.Failed -> say(R.string.start_failed, there(visibleText(sentence.why)))
         is StartSentence.Unreadable -> say(R.string.start_unreadable, visibleText(sentence.computer), visibleText(sentence.whose))
         is StartSentence.NoGit -> say(R.string.start_no_git, on(sentence.computer))
         is StartSentence.Has -> sentence.computer?.let { say(R.string.start_has_on, on(it)) } ?: say(R.string.start_has)
@@ -200,17 +209,23 @@ internal class StartTells(private val words: Words, locale: Locale) {
         StartSentence.WorksThere -> say(R.string.turn_works)
         StartSentence.MadeThere -> say(R.string.turn_made)
         is StartSentence.Ends -> say(sentence.before) + " " + sentence.ends.let { all ->
-            if (all.size == 1) say(R.string.turn_ends_one, visibleText(all[0])) else say(R.string.turn_ends_some, visibleText(all[0]), all.size - 1)
+            val first = there(visibleText(all[0]))
+            when {
+                all.size > 1 -> say(R.string.turn_ends_some, first, all.size - 1)
+                // "3 commands it started": the computer cannot name them.
+                all[0].firstOrNull()?.isDigit() == true && all[0].endsWith(UNNAMED) -> say(R.string.turn_ends_many, first)
+                else -> say(R.string.turn_ends_one, first)
+            }
         }
         StartSentence.Unsent -> say(R.string.turn_unsent)
-        is StartSentence.NotNow -> visibleText(sentence.why).trimEnd('.').let { if (it.isEmpty()) say(R.string.turn_not_now) else "$it." }
+        is StartSentence.NotNow -> there(visibleText(sentence.why)).trimEnd('.').let { if (it.isEmpty()) say(R.string.turn_not_now) else "$it." }
     }
 
     /** "From charmbracelet/gum". */
     fun from(whose: String) = say(R.string.start_from, visibleText(whose))
 
     private fun new(of: StartSentence.New): String {
-        val stays = of.stay.ifEmpty { null }?.let { files(it, on(abbreviate(of.from)), R.string.turn_stays_one, R.string.turn_stays_some) }
+        val stays = of.stay.ifEmpty { null }?.let { files(it, visibleText(abbreviate(of.from)), R.string.turn_stays_one, R.string.turn_stays_some) }
         val made = if (stays == null) say(if (of.git) R.string.start_new else R.string.start_new_plain) else say(if (of.git) R.string.turn_new else R.string.turn_new_plain)
         val beside = of.inside?.let { say(R.string.start_new_inside, visibleText(it)) } ?: of.makes?.let { say(R.string.start_new_makes, visibleText(abbreviate(it))) }
         return listOfNotNull(made, beside, stays).joinToString(" ")
@@ -230,7 +245,7 @@ internal class StartTells(private val words: Words, locale: Locale) {
 
     /** "rename_photos.py stayed in ~.", once the conversation of these files goes on elsewhere; none where nothing stayed. */
     fun stayed(names: List<String>, folder: String): String? =
-        if (names.isEmpty() || folder.isEmpty()) null else files(names, on(abbreviate(folder)), R.string.turn_stayed_one, R.string.turn_stayed_some)
+        if (names.isEmpty() || folder.isEmpty()) null else files(names, visibleText(abbreviate(folder)), R.string.turn_stayed_one, R.string.turn_stayed_some)
 
     /** Files that stay somewhere, by their names or, from three on, by how many they are. */
     private fun files(names: List<String>, where: String, one: Int, some: Int): String {
@@ -253,6 +268,8 @@ internal class StartTells(private val words: Words, locale: Locale) {
     fun findThere(computer: String) = say(R.string.start_find_there, on(computer))
     /** Over one's repositories on GitHub, those that this computer does not have. */
     fun hub(computer: String) = say(R.string.start_group_hub, on(computer))
+    /** Who was chosen is not there, and nobody starts in their place. */
+    fun lacks(agent: String, computer: String) = say(R.string.start_lacks, agent, on(computer))
     /** Why a conversation that becomes a project is offered this computer's alone. */
     fun hereOnly(computer: String) = say(R.string.turn_here_only, visibleText(computer))
     fun onIt(computer: String) = say(R.string.start_group_there, on(computer))
@@ -283,4 +300,8 @@ internal class StartTells(private val words: Words, locale: Locale) {
 
     /** Where something goes, by a computer's name. */
     private fun to(name: String) = BranchWords.to(visibleText(name), turkish)
+
+    private companion object {
+        const val UNNAMED = " commands it started"
+    }
 }

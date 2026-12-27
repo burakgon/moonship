@@ -28,7 +28,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -109,7 +108,7 @@ internal fun IntoProjectScreen(fleet: Fleet, page: IntoProject) {
         val problem = page.draft.problem ?: page.unheard.takeIf { turn == null }
         val line = when {
             problem != null -> said(problem)
-            turn == null && older -> StartTells(appWords(), LocalConfiguration.current.locales[0]).say(StartSentence.Older(host.profile.name))
+            turn == null && older -> startTells().say(StartSentence.Older(host.profile.name))
             else -> null
         }
         PageFoot(line = line, tag = "into-project-foot", holds = page.field != null) {

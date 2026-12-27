@@ -89,9 +89,9 @@ internal fun TrustCard(room: ChatRoom, ask: ChatAsk.Allow, trust: ChatTrust, fol
 @Composable
 private fun Copies(brings: ChatBrings, card: String, trust: ChatTrust) {
     val turkish = LocalConfiguration.current.locales[0].language == "tr"
-    val there = BranchWords.on(visibleText(trust.from), turkish)
+    val there = BranchWords.its(visibleText(trust.from), turkish)
     val one = trust.lacks.singleOrNull()
-    if (one != null) return Copy(brings, card, one.path, t(R.string.trust_copy, BranchWords.it(visibleText(one.path), turkish), there))
+    if (one != null) return Copy(brings, card, one.path, t(R.string.trust_copy, visibleText(one.path), there))
     var open by remember(card) { mutableStateOf(false) }
     val said = folded(open)
     Column(Modifier.fillMaxWidth()) {

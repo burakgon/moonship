@@ -28,6 +28,7 @@
         <item quantity="other">%1$d files</item>
     </plurals>
     <string name="turn_ends_one">%1$s stops with it.</string>
+    <string name="turn_ends_many">%1$s stop with it.</string>
     <string name="turn_ends_some">%1$s and %2$d more stop with it.</string>
     <string name="turn_unsent">There is unsent text in the Terminal’s own prompt.</string>
     <string name="turn_not_now">It can’t now.</string>

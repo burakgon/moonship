@@ -6,7 +6,6 @@
     <string name="start_new_kind">Yeni Proje</string>
     <string name="start_none">Projesiz</string>
     <string name="start_name">Projenin Adı</string>
-    <string name="start_home">Ev Klasörü</string>
     <string name="start_another">Başka Klasör…</string>
     <string name="start_change_project">Başka bir proje seç</string>
     <string name="start_change_computer">Başka bir bilgisayar seç</string>
@@ -26,14 +25,14 @@
     <string name="start_step_connecting">Bağlanıyor…</string>
     <string name="start_step_connect">Bağlan</string>
     <string name="start_step_update">Güncelle</string>
-    <string name="start_step_choose">Proje Seç</string>
+    <string name="start_step_choose">Bir Proje Seçin</string>
     <string name="start_step_go">Ona Git</string>
     <string name="start_step_find">Bul…</string>
     <string name="start_step_find_folder">Klasörü Bul…</string>
-    <string name="start_step_sign_in">Orada Oturum Aç…</string>
+    <string name="start_step_sign_in">Orada Giriş Yap…</string>
     <string name="start_step_again">Tekrar Dene</string>
     <string name="start_step_change_folder">Klasörü Değiştir…</string>
-    <string name="start_step_name">Ad Ver</string>
+    <string name="start_step_name">Adını Yaz</string>
     <string name="start_step_clone">Klonla…</string>
     <string name="start_step_change_name">Adı Değiştir</string>
     <string name="start_step_agent">Ajan Seç…</string>
@@ -42,16 +41,16 @@
     <string name="start_stop">Durdur</string>
     <string name="start_details">Ayrıntılar</string>
     <string name="start_publish">Yayımla…</string>
-    <string name="start_already_there">Zaten Orada…</string>
-    <string name="start_install_git">Git’i Yükle…</string>
+    <string name="start_already_there">Orada Zaten Var…</string>
+    <string name="start_install_git">Git’i Kur…</string>
     <string name="start_clone_here">%1$s Klonla</string>
     <!-- Tek cümle. Bilgisayarın adı yer bildiren ekiyle gelir. -->
     <string name="start_connecting">Bağlanıyor… Henüz bir şey gönderilmedi.</string>
     <string name="start_off">Bağlı değil.</string>
-    <string name="start_older">%1$s daha eski bir Moonship var.</string>
+    <string name="start_older">%1$s bilgisayarında daha eski bir Moonship var.</string>
     <string name="start_nothing_found">%1$s henüz bir şey bulunamadı.</string>
     <string name="start_did_make">Az önce oluşturuldu, boş, Git’li.</string>
-    <string name="start_did_make_plain">Az önce oluşturuldu, boş.</string>
+    <string name="start_did_make_plain">Az önce oluşturuldu, boş, Git’siz.</string>
     <string name="start_did_make_bare">Az önce oluşturuldu, boş, Git’li ama ilk commit’i yok.</string>
     <string name="start_did_add">Artık projelerinizde.</string>
     <string name="start_did_clone">Az önce klonlandı.</string>
@@ -61,22 +60,22 @@
     <string name="start_waiting">%1$s bekleniyor…</string>
     <string name="start_percent">%%%1$d</string>
     <string name="start_gone">Klasörü artık orada değil.</string>
-    <string name="start_nowhere">Orada bulunamadı ve klonlanacak bir adresi yok.</string>
-    <string name="start_nowhere_off">%1$s bağlı değil ve %2$s için klonlanacak bir adres yok.</string>
+    <string name="start_nowhere">Orada bulunamadı, klonlanacak bir adresi de yok.</string>
+    <string name="start_nowhere_off">%1$s bağlı değil, %2$s projesinin de klonlanacak bir adresi yok.</string>
     <string name="start_not_added">Henüz projelerinizde değil.</string>
     <string name="start_failed">Klonlanamadı: %1$s</string>
-    <string name="start_unreadable">%1$s bilgisayarı %2$s deposunu okuyamıyor.</string>
+    <string name="start_unreadable">%1$s, %2$s deposunu okuyamıyor.</string>
     <string name="start_no_git">%1$s Git yüklü değil.</string>
-    <string name="start_has_on">Bu depo %1$s zaten var.</string>
-    <string name="start_has">Bu depo sizde zaten var.</string>
+    <string name="start_has_on">%1$s zaten var.</string>
+    <string name="start_has">Zaten sizde var.</string>
     <string name="start_folder_taken">Bu adda başka bir klasör var.</string>
     <string name="start_hollow">%1$s. İçinde henüz bir şey yok.</string>
-    <string name="start_unpushed">%1$s bağlı değil. Oradan gönderilmemiş olanlar eksik kalacak.</string>
+    <string name="start_unpushed">%1$s bağlı değil. Oradan gönderilmemiş olanlar eksik kalır.</string>
     <string name="start_from">%1$s deposundan</string>
     <!-- Aynısı, adresin götürdüğü yerle: bir dal ya da numarasıyla bir pull request. -->
     <string name="start_from_branch">%1$s deposundan, %2$s dalında</string>
     <string name="start_from_pull">%1$s deposundan, #%2$d numaralı pull request</string>
-    <string name="start_pull">#%1$d numaralı pull request</string>
+    <string name="start_pull">pull request %1$s</string>
     <!-- "2 commit, 5 değişmiş dosya ve .env MacBook Pro’da kalır." -->
     <string name="start_stays_one">%1$s %2$s kalır.</string>
     <string name="start_stays_some">%1$s %2$s kalır.</string>
@@ -85,8 +84,8 @@
         <item quantity="other">%1$d commit</item>
     </plurals>
     <plurals name="start_left_changed">
-        <item quantity="one">%1$d değişmiş dosya</item>
-        <item quantity="other">%1$d değişmiş dosya</item>
+        <item quantity="one">%1$d değişen dosya</item>
+        <item quantity="other">%1$d değişen dosya</item>
     </plurals>
     <plurals name="start_left_private">
         <item quantity="one">%1$d özel dosya</item>
@@ -95,10 +94,10 @@
     <string name="start_new">Yeni klasör, boş, Git’li.</string>
     <string name="start_new_plain">Yeni klasör, boş, Git’siz: dal ve kontrol noktası olmaz.</string>
     <string name="start_new_inside">%1$s klasörünün içinde.</string>
-    <string name="start_new_makes">%1$s klasörü de oluşturulur.</string>
+    <string name="start_new_makes">%1$s da oluşturulur.</string>
     <string name="start_unnamed">Adında bir harf ya da rakam olsun.</string>
-    <string name="start_repository">Bu bir deponun adresi.</string>
-    <string name="start_address">Bu bir adres, ad değil.</string>
+    <string name="start_repository">Bu, bir deponun adresi.</string>
+    <string name="start_address">Bu bir ad değil, adres.</string>
     <string name="start_taken_on">Bu ad %1$s alınmış.</string>
     <string name="start_taken">Bu ad alınmış.</string>
     <string name="start_elsewhere">%1$s bu adda bir proje var.</string>
@@ -114,24 +113,24 @@
     <string name="start_find_there">%1$s proje ya da klasör arayın</string>
     <string name="start_which">Hangi bilgisayar?</string>
     <string name="start_group_found">Projelerinizde olmayan klasörler</string>
-    <string name="start_group_hub">GitHub’ınızda olup %1$s olmayanlar</string>
+    <string name="start_group_hub">GitHub’ınızda var, %1$s yok</string>
     <string name="start_group_address">Bir deponun adresi</string>
-    <string name="start_group_there">%1$s bulunan projeleriniz</string>
-    <string name="start_public">Herkese Açık</string>
+    <string name="start_group_there">%1$s olan projeleriniz</string>
+    <string name="start_public">Herkese açık</string>
     <string name="start_private">Özel</string>
-    <string name="start_also_on">%1$s var</string>
+    <string name="start_also_on">%1$s</string>
     <plurals name="start_also_on_more">
-        <item quantity="one">%2$s ve %1$d yerde daha</item>
-        <item quantity="other">%2$s ve %1$d yerde daha</item>
+        <item quantity="one">%2$s ve %1$d bilgisayarda daha</item>
+        <item quantity="other">%2$s ve %1$d bilgisayarda daha</item>
     </plurals>
     <string name="start_nothing">“%1$s” için bir şey bulunamadı.</string>
     <string name="start_silent">%1$s bağlı değil.</string>
     <string name="start_silent_some">%1$s bağlı değil.</string>
-    <string name="start_no_account">Bir deponun adresini yapıştırın. GitHub’da oturum açtığınızda kendi depolarınız burada listelenir.</string>
+    <string name="start_no_account">Bir deponun adresini yapıştırın. GitHub’a giriş yaptığınızda kendi depolarınız da burada listelenir.</string>
     <string name="start_asks_hub">GitHub’da aranıyor…</string>
     <string name="start_new_project">Yeni Proje…</string>
-    <string name="start_new_named">Yeni Proje “%1$s”…</string>
-    <string name="start_sign_in">GitHub’da Oturum Aç…</string>
+    <string name="start_new_named">Yeni Proje: “%1$s”…</string>
+    <string name="start_sign_in">GitHub’a Giriş Yap…</string>
     <string name="start_all">Tüm Projeler</string>
     <string name="start_clone_asked">Depo Klonla…</string>
     <!-- Hangi bilgisayarda, ve bunun seçilen için ne demek olduğu -->
@@ -140,9 +139,9 @@
     <string name="start_on_not">Orada bulunamadı</string>
     <string name="start_on_fork">%1$s, %2$s deposundan</string>
     <!-- Yeni klasörün konacağı yer -->
-    <string name="start_put">Konacağı yer</string>
+    <string name="start_put">İçine konacağı yer</string>
     <string name="start_path">Yolun tamamı</string>
-    <string name="start_path_wrong">Klasör yolu / ya da ~ ile başlar.</string>
+    <string name="start_path_wrong">Klasörün yolu / ya da ~ ile başlar.</string>
     <!-- Bir bilgisayarın klasörleri, birini seçmek için -->
     <string name="start_choose_folder">Klasörü Seç</string>
     <string name="start_find_folder">Klasör arayın ya da yol yazın</string>
@@ -156,9 +155,9 @@
     <string name="start_folder_gone">Bu klasör artık orada değil.</string>
     <!-- Her yerin oradaki dosyalar için ne demek olduğu -->
     <string name="start_half_home">Kendi dosyalarınız. Değişiklikler geri alınamaz</string>
-    <string name="start_half_another">%1$s, İndirilenler ya da başka biri</string>
+    <string name="start_half_another">%1$s, Downloads ya da başka bir klasör</string>
     <string name="start_half_any">Başka herhangi biri</string>
-    <string name="start_half_pushed">%1$s deposuna gönderildiği gibi</string>
+    <string name="start_half_pushed">%1$s deposundaki hâliyle</string>
     <string name="start_half_on">%1$s</string>
     <string name="start_half_default">Varsayılan dalında</string>
     <string name="start_half_from_default">varsayılan dalından</string>
@@ -167,12 +166,12 @@
     <!-- Sürmeden önce sorulanlar -->
     <string name="start_publish_title">%1$s GitHub’da yayımlansın mı?</string>
     <string name="start_publish_private">Özel Olarak Yayımla</string>
-    <string name="start_publish_public">Herkes Görebilsin Diye Yayımla</string>
-    <string name="start_publish_about">GitHub hesabınızda “%1$s” adlı bir depo oluşturulur ve commit’lenmiş olanlar oraya gönderilir. Adını sonra GitHub’da değiştirebilirsiniz.</string>
+    <string name="start_publish_public">Herkesin Göreceği Şekilde Yayımla</string>
+    <string name="start_publish_about">GitHub hesabınızda “%1$s” adında bir depo oluşturur, commit edilmiş olanlar oraya gönderilir. Adı sonra GitHub’da değiştirilebilir.</string>
     <string name="start_publish_keys">Commit’lerinde anahtara benzeyen dosyalar var: %1$s. Bunlar da GitHub’a gider ve geçmişinde kalır.</string>
     <string name="start_publish_more">%1$d dosya daha</string>
     <string name="start_several">%1$s bunlardan hangisi?</string>
-    <string name="start_differs">Bu başka bir depo olabilir</string>
+    <string name="start_differs">Bu, başka bir depo olabilir</string>
     <string name="start_differs_anyway">Yine de Kullan</string>
     <!-- Sayfanın altında: zaten olanlar -->
     <string name="start_found">%1$s bulunanlar</string>
@@ -180,14 +179,14 @@
     <string name="start_begin">Şununla başlayın</string>
     <string name="start_begin_new">Boş bir klasör, Git’li</string>
     <string name="start_begin_open">%1$s herhangi bir klasör, Git’li ya da Git’siz</string>
-    <string name="start_begin_clone">GitHub’ınızdan ya da herhangi bir adresten</string>
+    <string name="start_begin_clone">GitHub’ınızdan ya da bir adresten</string>
     <string name="start_have">Zaten var mı?</string>
-    <string name="start_recent">Son işler</string>
     <!-- Uygulamanın, orada başlatılan oturumun üzerinde geçerken söyledikleri. %1$s: klasör, %2$s: bilgisayar. -->
     <string name="start_made">%1$s, %2$s yapıldı, Git’li.</string>
     <string name="start_made_bare">%1$s, %2$s yapıldı, Git’li, ilk commit’siz.</string>
     <string name="start_made_plain">%1$s, %2$s yapıldı, Git’siz.</string>
     <string name="start_added">%1$s, %2$s projelerinize eklendi.</string>
+    <string name="start_names_gone">Orada yok: %s</string>
     <string name="start_stands">Proje yerinde, ama içinde bir şey başlatılamadı.</string>
     <string name="start_file_lost">%1$s, %2$s bilgisayarına ulaşmadı: %3$s</string>
 </resources>

@@ -251,7 +251,7 @@ class StartWalkTest {
         kind(StartKind.New)
         button("Create")
         press()
-        says("Made just now, empty.")
+        says("Made just now, empty, without Git.")
         assertEquals(listOf("Project Folder"), view.now.halves(StartWords(NewTabTest.english, java.util.Locale.ENGLISH)).map { it.title })
     }
 

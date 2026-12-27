@@ -112,7 +112,7 @@ internal class CommitHostTest : ProjectClient() {
         ui.runOnUiThread { fleet.back(); fleet.openProject(host, host.projects.active!!) }
         waitFor("the page of new work") { fleet.panel is NewWork }
         assertFalse(ui.runOnUiThread { host.projects.listing.workspaceTasks })
-        ui.onNodeWithText(context.getString(R.string.new_work_name)).assertExists()
+        ui.onNodeWithText(context.getString(R.string.start_name_hint)).assertExists()
         capture("older-new")
     }
 

@@ -6,7 +6,6 @@
     <string name="start_new_kind">New Project</string>
     <string name="start_none">No Project</string>
     <string name="start_name">Project Name</string>
-    <string name="start_home">Home Folder</string>
     <string name="start_another">Another Folder…</string>
     <string name="start_change_project">Choose another project</string>
     <string name="start_change_computer">Choose another computer</string>
@@ -51,7 +50,7 @@
     <string name="start_older">%1$s has an older Moonship.</string>
     <string name="start_nothing_found">Nothing found on %1$s yet.</string>
     <string name="start_did_make">Made just now, empty, with Git.</string>
-    <string name="start_did_make_plain">Made just now, empty.</string>
+    <string name="start_did_make_plain">Made just now, empty, without Git.</string>
     <string name="start_did_make_bare">Made just now, empty, with Git but without a first commit.</string>
     <string name="start_did_add">In your projects now.</string>
     <string name="start_did_clone">Cloned just now.</string>
@@ -76,7 +75,7 @@
     <!-- The same, with what the address leads to: a branch, or a pull request by its number. -->
     <string name="start_from_branch">From %1$s, on %2$s</string>
     <string name="start_from_pull">From %1$s, pull request #%2$d</string>
-    <string name="start_pull">pull request #%1$d</string>
+    <string name="start_pull">pull request %1$s</string>
     <!-- "2 commits, 5 changed files and .env stay on This Mac." -->
     <string name="start_stays_one">%1$s stays on %2$s.</string>
     <string name="start_stays_some">%1$s stay on %2$s.</string>
@@ -182,12 +181,12 @@
     <string name="start_begin_open">Any folder on %1$s, with or without Git</string>
     <string name="start_begin_clone">From your GitHub or any address</string>
     <string name="start_have">Have it already?</string>
-    <string name="start_recent">Recent</string>
     <!-- What the app says in passing over the session that was begun there. %1$s: the folder, %2$s: the computer. -->
     <string name="start_made">Made %1$s on %2$s, with Git.</string>
     <string name="start_made_bare">Made %1$s on %2$s, with Git, without a first commit.</string>
     <string name="start_made_plain">Made %1$s on %2$s, without Git.</string>
     <string name="start_added">Added %1$s on %2$s to your projects.</string>
+    <string name="start_names_gone">Not there: %s</string>
     <string name="start_stands">The project is there, but nothing started in it.</string>
     <string name="start_file_lost">%1$s did not reach %2$s: %3$s</string>
 </resources>

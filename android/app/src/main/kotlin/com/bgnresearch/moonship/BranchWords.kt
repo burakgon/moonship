@@ -11,17 +11,8 @@ internal object BranchWords {
     /** The same as the place something goes to: "main’e", "orbit-2’ye". */
     fun to(name: String, turkish: Boolean) = if (turkish) name + "’" + (if (open(name)) "y" else "") + (if (ending(name).endsWith("an")) "a" else "e") else name
 
-    /** The same as what something is done to: ".env’i", "notes’u", "orbit-2’yi". */
-    fun it(name: String, turkish: Boolean): String {
-        if (!turkish) return name
-        val digits = last(name).takeLastWhile(Char::isDigit)
-        val sound = if (digits.isEmpty()) vowel(name) else when {
-            digits.length > 1 && digits.endsWith("00") -> 'ü'
-            digits.length > 1 && digits.last() == '0' -> when (digits[digits.length - 2]) { '1', '3' -> 'o'; '4', '6', '9' -> 'ı'; else -> 'i' }
-            else -> when (digits.last()) { '3', '4' -> 'ü'; '6', '0' -> 'ı'; '9' -> 'u'; else -> 'i' }
-        }
-        return name + "’" + (if (open(name)) "y" else "") + when (sound) { 'a', 'ı', 'â' -> "ı"; 'o', 'u', 'û' -> "u"; 'ö', 'ü' -> "ü"; else -> "i" }
-    }
+    /** The same of what is there: "main’deki", "Studio’daki". */
+    fun its(name: String, turkish: Boolean) = if (turkish) on(name, true) + "ki" else name
 
     private const val VOWELS = "aeıioöuüâîû"
 

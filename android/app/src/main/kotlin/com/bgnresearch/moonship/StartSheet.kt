@@ -29,7 +29,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -118,7 +117,7 @@ internal fun StartSheetScreen(fleet: Fleet, sheet: StartSheet) {
             val list = StartList(view, stop.field.text.toString(), place.within, turns = page.stays)
             StartRowsOf(fleet, list, place.within, stop.field, open = {
                 // Why there is nothing of the other computers.
-                if (page.stays && view.world.many) Note(StartTells(appWords(), LocalConfiguration.current.locales[0]).hereOnly(list.there), "start-find-here")
+                if (page.stays && view.world.many) Note(startTells().hereOnly(list.there), "start-find-here")
                 if (keyboardUp()) StartPills(list, it) else StartFeet(list, view, it)
             }, stays = page.stays, pick = { one ->
                 val thing = one.thing
@@ -148,7 +147,7 @@ internal fun StartSheetScreen(fleet: Fleet, sheet: StartSheet) {
 @Composable
 internal fun ColumnScope.StartRowsOf(fleet: Fleet, list: StartList, within: StartIn, field: TextFieldState, open: @Composable ((StartWay) -> Unit) -> Unit, stays: Boolean = false,
     pick: (StartItem) -> Unit, way: (StartWay) -> Unit) {
-    val tells = StartTells(appWords(), LocalConfiguration.current.locales[0])
+    val tells = startTells()
     val focus = remember { FocusRequester() }
     val find = list.text
     // Of a few computers nobody types the name.

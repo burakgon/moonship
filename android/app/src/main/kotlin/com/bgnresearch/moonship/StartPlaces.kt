@@ -99,8 +99,8 @@ internal class StartWords(private val words: Words, locale: Locale) {
     private fun from(name: String) = BranchWords.from(short(name), turkish)
     private fun on(name: String) = BranchWords.on(short(name), turkish)
 
-    /** A pull request as what a branch starts from. */
-    fun pull(number: Int) = say(R.string.start_pull, number)
+    /** A pull request as what a branch starts from, by its name: "pull request #812". */
+    fun pull(number: Int) = say(R.string.start_pull, "#$number")
 
     val folder get() = say(R.string.place_folder)
     val branch get() = say(R.string.place_branch)
@@ -183,7 +183,7 @@ internal class StartWords(private val words: Words, locale: Locale) {
 
     // What is no project of the list.
 
-    val home get() = say(R.string.start_home)
+    val home get() = say(R.string.folder_home)
     val homeAbout get() = say(R.string.start_half_home)
     val another get() = say(R.string.start_another)
     fun anotherAbout(usual: String?) = usual?.let { say(R.string.start_half_another, it) } ?: say(R.string.start_half_any)

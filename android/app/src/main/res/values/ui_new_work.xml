@@ -93,7 +93,6 @@
     <string name="branch_commit">Current commit</string>
     <!-- What is written for it -->
     <string name="new_work_ask">What should %1$s do?</string>
-    <string name="new_work_name">Name it, or just start</string>
     <string name="new_work_message">Message</string>
     <string name="new_work_name_short">Name</string>
     <string name="new_work_start">Start</string>
@@ -106,8 +105,6 @@
     <string name="new_work_left_short">%1$d%%</string>
     <string name="new_work_used_up">used up</string>
     <!-- Where there is no project -->
-    <string name="new_work_no_project">No project yet</string>
-    <string name="new_work_no_project_way">Open a folder on %1$s to work in.</string>
     <!-- What is said over the field -->
     <string name="new_work_starting">Starting</string>
     <string name="new_work_waits">Waiting for the computer</string>

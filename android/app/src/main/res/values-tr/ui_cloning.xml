@@ -4,16 +4,16 @@
     <string name="clone_on">%1$s klonlanıyor</string>
     <string name="clone_done">%1$s klonlandı</string>
     <!-- Klasöre güven sorusunun altında, orada eksik olanlar -->
-    <string name="trust_copy">%2$ski %1$s de kopyala</string>
-    <string name="trust_copies">%2$ski %1$d dosyayı da kopyala</string>
-    <string name="trust_copies_asked">%2$ski %1$d dosyayı da kopyala…</string>
+    <string name="trust_copy">%2$s %1$s dosyasını da kopyala</string>
+    <string name="trust_copies">%2$s %1$d dosyayı da kopyala</string>
+    <string name="trust_copies_asked">%2$s %1$d dosyayı da kopyala…</string>
     <!-- Bir mesaj neyi bekliyor -->
-    <string name="wait_yours">Değiştirdiğiniz mesajı bekliyor</string>
-    <string name="wait_changed_on">%1$s değiştiriliyor</string>
-    <string name="wait_file">%2$s %1$s bekleniyor</string>
+    <string name="wait_yours">Düzenlediğiniz mesajı bekliyor.</string>
+    <string name="wait_changed_on">%1$s düzenleniyor</string>
+    <string name="wait_file">%2$s gelecek %1$s bekleniyor</string>
     <plurals name="wait_files">
         <item quantity="one">%2$s %1$d dosya bekleniyor</item>
-        <item quantity="other">%2$s %1$d dosya bekleniyor</item>
+        <item quantity="other">%2$s gelecek %1$d dosya bekleniyor</item>
     </plurals>
-    <string name="wait_meant">%1$s için yazıldı. Şimdi %2$s içinde çalışıyor.</string>
+    <string name="wait_meant">Artık şurada çalışıyor: %2$s. Bu, şurası için yazıldı: %1$s.</string>
 </resources>

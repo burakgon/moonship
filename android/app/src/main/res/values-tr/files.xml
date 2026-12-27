@@ -1,5 +1,5 @@
 <resources>
-    <string name="folder_home">Ana Klasör</string>
+    <string name="folder_home">Ev Klasörü</string>
     <string name="folder_current">Terminal Klasörü</string>
     <string name="folder_up">Üst Klasör</string>
     <string name="folder_goto">Klasöre Git</string>

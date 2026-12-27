@@ -7,7 +7,7 @@
     <string name="turn_when_done">Bitince</string>
     <string name="turn_when_answered">Yanıtlanınca</string>
     <string name="turn_whole">Konuşmanın tamamı onunla gider.</string>
-    <string name="turn_summary">%1$s konuşmanın özetiyle sürdürür. Söylenenler burada okunabilir kalır.</string>
+    <string name="turn_summary">%1$s konuşmanın özetiyle sürdürür. Söylenenler okunmak üzere burada kalır.</string>
     <string name="turn_where_works">Şimdi çalıştığı yer</string>
     <string name="turn_where_made">Bu konuşmada yapıldı</string>
     <string name="turn_more">%1$s, %2$d tane daha</string>
@@ -21,22 +21,23 @@
     <string name="turn_made">Bu konuşmada yapıldı. Olduğu gibi proje olur.</string>
     <string name="turn_new">Yeni klasör, Git’li.</string>
     <string name="turn_new_plain">Yeni klasör, Git’siz: dal ve kontrol noktası olmaz.</string>
-    <string name="turn_stays_one">%1$s %2$s kalır.</string>
-    <string name="turn_stays_some">%1$s %2$s kalır.</string>
+    <string name="turn_stays_one">%1$s %2$s klasöründe kalır.</string>
+    <string name="turn_stays_some">%1$s %2$s klasöründe kalır.</string>
     <plurals name="turn_files">
         <item quantity="one">%1$d dosya</item>
         <item quantity="other">%1$d dosya</item>
     </plurals>
     <string name="turn_ends_one">%1$s onunla birlikte durur.</string>
+    <string name="turn_ends_many">%1$s onunla birlikte durur.</string>
     <string name="turn_ends_some">%1$s ve %2$d komut daha onunla birlikte durur.</string>
     <string name="turn_unsent">Terminal’in kendi satırında gönderilmemiş yazı var.</string>
     <string name="turn_not_now">Şimdi olmuyor.</string>
     <string name="turn_folder_gone">%1$s klasörü artık orada değil.</string>
     <string name="turn_find">Proje ya da klasör arayın</string>
     <string name="turn_group">Projeleriniz</string>
-    <string name="turn_here_only">Bir konuşma kendi bilgisayarında kalır; bu yüzden burada yalnız %1$s var.</string>
+    <string name="turn_here_only">Bir konuşma kendi bilgisayarında kalır, bu yüzden burada yalnızca %1$s var.</string>
     <!-- Orada sürerken -->
     <string name="turn_goes_on">Artık burada sürüyor:</string>
-    <string name="turn_stayed_one">%1$s %2$s kaldı.</string>
-    <string name="turn_stayed_some">%1$s %2$s kaldı.</string>
+    <string name="turn_stayed_one">%1$s %2$s klasöründe kaldı.</string>
+    <string name="turn_stayed_some">%1$s %2$s klasöründe kaldı.</string>
 </resources>

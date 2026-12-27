@@ -4,6 +4,8 @@ import com.bgnresearch.moonship.bridge.Places
 import com.bgnresearch.moonship.bridge.TurnLook
 import com.bgnresearch.moonship.bridge.TurnTo
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import java.io.File
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -136,11 +138,28 @@ class TurnWalkTest {
         says("Made in this conversation. It becomes a project as it is. npm run dev stops with it.")
         turn(told(*made("photo-names").toTypedArray(), ends = listOf("npm run dev", "cargo watch", "make")))
         says("Made in this conversation. It becomes a project as it is. npm run dev and 2 more stop with it.")
+        // What nobody can name is told by how many it is.
+        turn(told(*made("photo-names").toTypedArray(), ends = listOf("A command it started")))
+        says("Made in this conversation. It becomes a project as it is. A command it started stops with it.")
+        turn(told(*made("photo-names").toTypedArray(), ends = listOf("3 commands it started")))
+        says("Made in this conversation. It becomes a project as it is. 3 commands it started stop with it.")
         // Where its folder stays the same nothing of it is touched.
         turn(told(*made("photo-names", works = "photo-names").toTypedArray(), now = "$USUAL/photo-names", ends = listOf("npm run dev"), prompt = "yarım"))
         says("The conversation works there now. It becomes a project as it is.")
         assertEquals(listOf("✓ photo-names: Where it works now", "New Folder: Empty, with Git"), halves())
         button("Turn into Project")
+    }
+
+    @Test fun whatTheComputerSaysOfItIsInThePhonesLanguageToo() {
+        val table = EngineWords(File("src/main/res/raw/engine_words.tsv").readText())
+        val tells = StartTells(NewTabTest.turkish, Locale.forLanguageTag("tr")) { table.sentences(it) }
+        assertEquals("Klonlanamadı: github.com yanıt vermedi.", tells.say(StartSentence.Failed("github.com did not answer.")))
+        assertEquals("Ajanı başlıyor.", tells.say(StartSentence.NotNow("Its agent is starting")))
+        assertEquals("Kendine ait bir klasörde değil.", tells.say(StartSentence.NotNow("It stands in no folder of its own")))
+        val made = tells.say(StartSentence.MadeThere)
+        assertEquals("$made Başlattığı bir komut onunla birlikte durur.", tells.say(StartSentence.Ends(StartSentence.MadeThere, listOf("A command it started"))))
+        assertEquals("$made Başlattığı 3 komut onunla birlikte durur.", tells.say(StartSentence.Ends(StartSentence.MadeThere, listOf("3 commands it started"))))
+        assertEquals("$made npm run dev onunla birlikte durur.", tells.say(StartSentence.Ends(StartSentence.MadeThere, listOf("npm run dev"))))
     }
 
     @Test fun wordsThatStandUnsentInTheTerminalAreInTheWay() = walk {
