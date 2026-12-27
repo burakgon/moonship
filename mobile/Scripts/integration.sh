@@ -251,6 +251,44 @@ LAST
     export PATH="$fixture_path/usr/bin:/bin:/usr/sbin:/sbin"
     [[ "$(command -v claude)" == "$dir/.local/bin/claude" && -z "$(command -v agy opencode $others)" ]] || exit 2
 fi
+if [[ "${MS_TEST_STARTS:-}" == 1 ]]; then
+    # github.com/ada/gum can be cloned here: Git finds it in a folder of the
+    # test computer, and GitHub is not asked. ada/slow is the same, but says
+    # nothing until there is a file `go` beside them, and ada/broken lets
+    # itself be read and not cloned. Any other is nowhere.
+    # They are found with and without the `.git` at the end of an address.
+    far="$dir/far/ada/gum.git"
+    mkdir -p "$far"
+    git -C "$far" init -q -b main
+    printf '# gum\n\nMade to be cloned.\n' >"$far/README.md"
+    printf '.env\n' >"$far/.gitignore"
+    git -C "$far" add README.md .gitignore
+    git -C "$far" -c user.name=ada -c user.email=ada@example.invalid commit -q -m "Begin"
+    cp -R "$far" "$dir/far/ada/slow.git"
+    cp -R "$far" "$dir/far/ada/broken.git"
+    cat >"$dir/far/pack" <<PACK
+#!/bin/sh
+case "\$PWD" in
+*/slow*) while [ ! -e "$dir/far/go" ]; do sleep .1; done ;;
+*/broken*) exit 1 ;;
+esac
+exec "\$@"
+PACK
+    chmod 700 "$dir/far/pack"
+    cat >"$dir/.gitconfig" <<GIT
+[url "file://$dir/far/"]
+	insteadOf = https://github.com/
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
+[uploadpack]
+	packObjectsHook = $dir/far/pack
+[protocol "file"]
+	allow = always
+[user]
+	name = ada
+	email = ada@example.invalid
+GIT
+fi
 if [[ -n "${MS_TEST_MUX_BIN:-}" ]]; then
     [[ -x "$MS_TEST_MUX_BIN/tmux" && -x "$MS_TEST_MUX_BIN/zellij" ]] || exit 2
     mkdir -p "$dir/.config/tmux"

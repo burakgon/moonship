@@ -54,6 +54,12 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
     if [[ -n "${MS_TEST_CHAT_AGENT:-}" ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_CHAT_AGENT -string "$MS_TEST_CHAT_AGENT" "$tests"
     fi
+    if [[ "${MS_TEST_STARTS:-}" == 1 ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_STARTS -string 1 "$tests"
+    fi
+    if [[ "${MS_TEST_FAR:-}" == 1 ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_FAR -string 1 "$tests"
+    fi
     if [[ "${MS_TEST_CONVERSATIONS:-}" == 1 ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_CONVERSATIONS -string 1 "$tests"
     fi
@@ -92,6 +98,9 @@ if [[ -n "${MS_TEST_POSTURES:-}" || -n "${MS_TEST_FIXED_POSTURE:-}" ]]; then
     runner=(python3 -I mobile/Scripts/duo.py "$sim" "${runner[@]}")
 fi
 swift build --package-path mobile/Host --disable-automatic-resolution
-mobile/Scripts/integration.sh mobile/Scripts/direct-fixture.sh mobile/Scripts/simulator.sh "$sim" \
+# MS_TEST_FAR=1: the app knows another computer too.
+far=()
+if [[ "${MS_TEST_FAR:-}" == 1 ]]; then far=(mobile/Scripts/integration.sh mobile/Scripts/far-fixture.sh); fi
+${far[@]+"${far[@]}"} mobile/Scripts/integration.sh mobile/Scripts/direct-fixture.sh mobile/Scripts/simulator.sh "$sim" \
     "${runner[@]}" test-without-building -xctestrun "${tests:?Missing test runner}" -derivedDataPath "$PWD/target/ios" \
     -destination "platform=iOS Simulator,id=$sim" -parallel-testing-enabled NO "$@"

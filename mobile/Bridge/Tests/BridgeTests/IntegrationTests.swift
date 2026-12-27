@@ -818,6 +818,96 @@ private func credentials() throws -> (Endpoint, Credential) {
         #expect(try await client.request(.close(again, [])) == .done)
     }
 
+    /// What the page of a start asks a computer, as that answers it: an order
+    /// is carried out once however often it is given, a clone is followed and
+    /// stopped, and what stays behind is told and read there.
+    @Test(.enabled(if: env["MS_TEST_STARTS"] == "1")) @MainActor
+    func aStartIsOrderedOnceAndFollowedUntilItIsThere() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let home = try #require(env["MS_TEST_DIR"])
+        func asked(_ words: String...) async throws -> ChatValue { try await client.projectAnswer(words) }
+        func ordered(_ order: BeginOrder, _ key: String) async throws -> Begun {
+            try #require(Begun(try await client.projectAnswer(order.words(key: key))))
+        }
+
+        let places = try #require(ComputerPlaces(try await asked("places")))
+        #expect(places.home == home && places.git && places.usual.hasPrefix(home))
+        var new = BeginOrder(kind: .new, folder: home + "/hava-durumu")
+        new.title = "Hava Durumu"
+        let key = BeginOrder.key()
+        let made = try await ordered(new, key)
+        #expect(made.there && made.terminal == nil && made.git && made.commit && made.folder == new.folder)
+        #expect(try await ordered(new, key) == made)
+        var list = try await client.projects()
+        #expect(list.begins && list.turns)
+        #expect(list.workspaces.filter { $0.folder == new.folder }.map(\.id.word) == [made.id])
+        #expect(FolderCheck(try await asked("check", new.folder))?.taken == .project)
+        // Before it is published it is said what looks like a key: nothing here.
+        #expect(try await asked("publish", made.id)["secrets"]?.strings == [])
+
+        let look = try #require(AddressLook(try await asked("look", "https://github.com/ada/gum")))
+        #expect(look.state == .open && look.main == "main" && look.place?.shown == "ada/gum" && !look.refuses)
+        #expect(AddressLook(try await asked("look", "https://github.com/ada/nowhere"))?.refuses == true)
+        var clone = BeginOrder(kind: .clone, folder: home + "/gum")
+        clone.address = "https://github.com/ada/gum"
+        let coming = try await ordered(clone, BeginOrder.key())
+        #expect(!coming.there && coming.terminal == nil)
+        for _ in 0..<200 {
+            list = try await client.projects()
+            if list.coming.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let gum = try #require(list.workspaces.first { $0.folder == clone.folder })
+        #expect(gum.id.word == coming.id && gum.repository == look.place)
+        _ = try await link.session.run("printf 'KEY=1\\n' >" + Shell.quote(clone.folder + "/.env"))
+        let behind = StaysBehind(try await asked("left", clone.folder))
+        #expect(behind.files.map(\.path) == [".env"] && behind.commits == 0 && behind.changed == 0)
+        let file = try await asked("left-file", clone.folder, ".env")["data"]?.string
+        #expect(file.flatMap { Data(base64Encoded: $0) } == Data("KEY=1\n".utf8))
+
+        // Its server keeps it waiting until it is stopped.
+        clone.folder = home + "/slow"
+        clone.address = "https://github.com/ada/slow"
+        let slow = try await ordered(clone, BeginOrder.key())
+        #expect(CloneProgress(try await asked("coming", slow.id))?.state == .cloning)
+        #expect(try await client.projects().coming.map(\.title) == ["slow"])
+        let stopped = try #require(CloneProgress(try await asked("coming-stop", slow.id)))
+        #expect(stopped.state == .failed && stopped.why.isEmpty && stopped.order == clone)
+        _ = try await asked("coming-done", slow.id)
+        #expect(try await client.projects().coming.isEmpty)
+    }
+
+    /// The folder of a shell in no project becomes one, once, and is none
+    /// again.
+    @Test(.enabled(if: env["MS_TEST_STARTS"] == "1")) @MainActor
+    func theFolderOfAShellBecomesAProjectAndIsNoneAgain() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let client = link.client
+        let folder = try #require(env["MS_TEST_DIR"]) + "/sketches"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+        let opened = try await client.projectAnswer(["temp", folder])["terminal"]?.int
+        let terminal = try #require(opened.flatMap(TerminalID.init(exactly:)))
+        func rows() async throws -> [ProjectWorkspace] {
+            try await client.projects().workspaces.filter { $0.folder == folder }
+        }
+        #expect(try await rows().isEmpty)
+        let look = try #require(TurnLook(try await client.projectAnswer(["turn-look", String(terminal)])))
+        #expect(look.can && look.isShell && look.own.map(\.folder) == [folder] && look.own[0].goes == .stays)
+        let words = try TurnTo.own(folder).words(terminal, key: BeginOrder.key())
+        let turned = try #require(Turned(try await client.projectAnswer(words)))
+        #expect(!turned.asks && turned.terminal == terminal)
+        #expect(Turned(try await client.projectAnswer(words)) == turned)
+        let its = try #require(try await rows().first { $0.terminals == [terminal] })
+        #expect(its.id.word == turned.id && its.moved.map(\.terminal) == [terminal])
+        _ = try await client.projectAnswer(["turn-undo", String(terminal)])
+        #expect(try await rows().isEmpty)
+        #expect(try await client.projects().temps.filter { $0.folder == folder }.map(\.terminals) == [[terminal]])
+        #expect(try await client.request(.close(terminal, [])) == .done)
+    }
+
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
     func aNewWorkspaceIsCalledAsWrittenAndStartsWhereTheProjectGoesOn() async throws {
         let link = try await Link.connect()

@@ -2556,32 +2556,28 @@ final class Flows: XCTestCase {
         leaveFiles()
     }
 
-    /// The folder of a project to be added is chosen as in Files: a folder is
-    /// a page, back goes up, and the name in the bar leads elsewhere from
-    /// however deep it is (MS_TEST_PROJECT_FILES=1).
+    /// The folder of new work is chosen as in Files: a folder is a page, back
+    /// goes up, and the name in the bar leads to those over it from however
+    /// deep it is. The page of new work stands on it then
+    /// (MS_TEST_PROJECT_FILES=1).
     func testAProjectsFolderIsChosenThroughItsPages() throws {
         guard ProcessInfo.processInfo.environment["MS_TEST_PROJECT_FILES"] == "1" else {
             throw XCTSkip("Run with the isolated project files fixture.")
         }
         continueAfterFailure = false
         app.launchArguments = [
-            "-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-MoonshipTestOpen", "sheet:add-project",
+            "-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-MoonshipTestOpen",
+            "sheet:new-workspace,sheet:start-folders",
         ]
         app.launch()
-        XCTAssertTrue(app.buttons["project-browse"].waitForExistence(timeout: 15), app.debugDescription)
-        let form = app.navigationBars["Open Folder"]
-        let short = settledTop(form)
-        XCTAssertEqual(button("project-browse").label, "Browse Folders")
-        button("project-browse").tap()
-        button("project-folder-Projects").tap()
-        // They have the sheet's whole height, not that of the short form under them.
-        XCTAssertTrue(button("project-folder-Config").waitForExistence(timeout: 6), app.debugDescription)
-        XCTAssertLessThan(settledTop(app.navigationBars["Projects"]), short - 40)
+        XCTAssertTrue(button("start-folder-Projects").waitForExistence(timeout: 15), app.debugDescription)
+        button("start-folder-Projects").tap()
+        XCTAssertTrue(button("start-folder-Config").waitForExistence(timeout: 6), app.debugDescription)
         for name in ["Config", "Docs", "Sources"] {
-            XCTAssertTrue(app.buttons["project-folder-" + name].firstMatch.isHittable, name + app.debugDescription)
+            XCTAssertTrue(app.buttons["start-folder-" + name].firstMatch.isHittable, name + app.debugDescription)
         }
-        button("project-folder-Sources").tap()
-        XCTAssertTrue(button("project-folder-Views").waitForExistence(timeout: 6), app.debugDescription)
+        button("start-folder-Sources").tap()
+        XCTAssertTrue(button("start-folder-Views").waitForExistence(timeout: 6), app.debugDescription)
         capture("A folder in a folder")
         func leadTo(_ place: String, from name: String) {
             app.navigationBars[name].buttons[name].firstMatch.tap()
@@ -2589,17 +2585,17 @@ final class Flows: XCTestCase {
             XCTAssertTrue(app.navigationBars[place].waitForExistence(timeout: 6), app.debugDescription)
             XCTAssertTrue(app.navigationBars[name].waitForNonExistence(timeout: 4), app.debugDescription)
         }
-        leadTo("Terminal’s Folder", from: "Sources")
-        button("project-folder-Docs").tap()
+        leadTo("Projects", from: "Sources")
+        button("start-folder-Docs").tap()
         XCTAssertTrue(app.navigationBars["Docs"].waitForExistence(timeout: 6), app.debugDescription)
         leadTo("Home", from: "Docs")
-        button("project-folder-Projects").tap()
-        XCTAssertTrue(button("project-folder-Docs").waitForExistence(timeout: 6), app.debugDescription)
-        button("project-choose").tap()
-        let chosen = element("project-path")
+        button("start-folder-Projects").tap()
+        XCTAssertTrue(button("start-folder-Docs").waitForExistence(timeout: 6), app.debugDescription)
+        button("start-folder-choose").tap()
+        let chosen = button("new-workspace-name")
         XCTAssertTrue(chosen.waitForExistence(timeout: 6), app.debugDescription)
-        XCTAssertTrue(((chosen.value as? String) ?? "").hasSuffix("/Projects"), app.debugDescription)
-        XCTAssertEqual(settledTop(form), short, accuracy: 2, "The form is short again")
+        XCTAssertTrue(holds(chosen, "Projects") || chosen.label.contains("Projects"), app.debugDescription)
+        XCTAssertTrue(app.buttons["start-folder-choose"].waitForNonExistence(timeout: 4), app.debugDescription)
     }
 
     /// A sheet as short as its first page has its whole height for the pages
@@ -5351,7 +5347,7 @@ final class Flows: XCTestCase {
         try startProjectFixture(list: true)
         let field = newWork()
         // The session's own frame: who does it and where it starts stand over its field.
-        XCTAssertTrue(app.staticTexts["New work"].firstMatch.exists, app.debugDescription)
+        XCTAssertTrue(app.navigationBars["New Work"].firstMatch.exists, app.debugDescription)
         XCTAssertTrue(element("new-workspace-agent").exists, app.debugDescription)
         // Where nobody says otherwise it goes in the project's folder.
         let folder = workspacePlace("folder")
@@ -5372,6 +5368,260 @@ final class Flows: XCTestCase {
         // The branch was for that work alone.
         newWork()
         XCTAssertTrue(folder.isSelected && !workspacePlace("branch").isSelected, app.debugDescription)
+    }
+
+    /// Another way to begin new work, over what the page stands on.
+    private func startWay(_ kind: String) {
+        // At the largest letters the three are one menu.
+        let menu = app.buttons["new-workspace-kind"].firstMatch
+        if menu.exists {
+            menu.tap()
+            menuButton(["project": "Existing Project", "new": "New Project", "none": "No Project"][kind] ?? kind).tap()
+        } else {
+            button("new-workspace-kind-" + kind).tap()
+        }
+    }
+
+    /// Where the page says that the folder is, once it says so.
+    @discardableResult private func startsIn(_ path: String) -> Bool { holds(element("new-workspace-path"), path) }
+
+    /// The page of ada/NAME, which is chosen by its address.
+    private func repository(_ name: String) {
+        button("new-workspace-name").tap()
+        button("start-find-clone").tap()
+        let find = app.textFields["start-find"].firstMatch
+        XCTAssertTrue(find.waitForExistence(timeout: 5), app.debugDescription)
+        find.typeText("github.com/ada/" + name)
+        capture("A repository by its address", fold: false)
+        button("start-find-ada/" + name).tap()
+        XCTAssertTrue(holds(button("new-workspace-name"), name) && startsIn("/" + name), app.debugDescription)
+    }
+
+    /// The question about a folder is answered, where it is asked.
+    private func trustIfAsked(before words: String) {
+        let (allow, answer) = (element("ask-allow"), said(words))
+        for _ in 0..<60 where !allow.exists && !answer.exists { usleep(500_000) }
+        if allow.exists && !answer.exists { press(allow) }
+        XCTAssertTrue(answer.waitForExistence(timeout: 30), app.debugDescription)
+    }
+
+    /// A project that is not there yet is made with the words that begin in it:
+    /// its name is all that is asked, and nobody is asked about a folder that was
+    /// made just now (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1 MS_TEST_STARTS=1).
+    func testANewProjectIsMadeWithTheWordsThatBeginInIt() throws {
+        try startsFixture()
+        newWork()
+        startWay("new")
+        let name = element("new-workspace-project-name")
+        XCTAssertTrue(name.waitForExistence(timeout: 5), app.debugDescription)
+        // The keyboard is in the name: nothing else is missing.
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertEqual(button("start-workspace").label, "Name It")
+        name.typeText("Hava Durumu")
+        XCTAssertTrue(startsIn("/hava-durumu"), app.debugDescription)
+        XCTAssertEqual(button("start-workspace").label, "Create")
+        capture("A new project, named", fold: false)
+        let field = element("new-workspace-task")
+        field.tap()
+        field.typeText("Show the weather")
+        XCTAssertEqual(button("start-workspace").label, "Create & Start")
+        capture("A new project with words", fold: false)
+        button("start-workspace").tap()
+        XCTAssertTrue(said("You said: Show the weather").waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertFalse(element("ask-allow").exists, app.debugDescription)
+        capture("Begun in a new project", fold: false)
+        showList()
+        let row = app.buttons["workspace-row-Hava Durumu"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        // The name is there once: the page says so, and leads to it.
+        newWork()
+        startWay("new")
+        name.typeText("Hava Durumu")
+        XCTAssertTrue(holds(element("new-workspace-says"), "That name is taken"), app.debugDescription)
+        capture("A name that is taken", fold: false)
+        button("new-workspace-act-switchTo").tap()
+        XCTAssertTrue(holds(button("new-workspace-name"), "Hava Durumu"), app.debugDescription)
+    }
+
+    /// A repository's address is all that is needed for work in it: it is cloned,
+    /// its chat stands there meanwhile, and the words go once its folder is
+    /// trusted (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1 MS_TEST_STARTS=1).
+    func testARepositoryIsClonedWithTheWordsThatBeginInIt() throws {
+        try startsFixture()
+        newWork()
+        repository("gum")
+        let field = element("new-workspace-task")
+        field.tap()
+        field.typeText("Read it")
+        XCTAssertEqual(button("start-workspace").label, "Clone & Start")
+        capture("A repository with words", fold: false)
+        button("start-workspace").tap()
+        // The words stand in the chat from the press on.
+        let allow = element("ask-allow")
+        XCTAssertTrue(allow.waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(said("Read it").exists, app.debugDescription)
+        XCTAssertTrue(holds(element("ask-from"), "ada/gum"), app.debugDescription)
+        capture("Asked about a clone", fold: false)
+        press(allow)
+        XCTAssertTrue(said("You said: Read it").waitForExistence(timeout: 30), app.debugDescription)
+        showList()
+        XCTAssertTrue(app.buttons["workspace-row-gum"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        // Asked for again, it is there already.
+        newWork()
+        button("new-workspace-name").tap()
+        XCTAssertTrue(button("start-find-gum").waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// Without words a repository is cloned on its page, which is that project's
+    /// from then on. One that is stopped, or cannot be cloned, gives the page
+    /// back with everything that was written for it, in its chat too
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1 MS_TEST_STARTS=1).
+    func testAClonesPageStandsUntilItIsThereOrComesBackWithItsWords() throws {
+        try startsFixture()
+        newWork()
+        repository("gum")
+        let (start, says) = (button("start-workspace"), element("new-workspace-says"))
+        XCTAssertEqual(start.label, "Clone")
+        start.tap()
+        XCTAssertTrue(holds(says, "Cloned just now."), app.debugDescription)
+        XCTAssertEqual(start.label, "Start")
+        capture("Cloned without words", fold: false)
+
+        // One whose server keeps it waiting, stopped on its page.
+        repository("slow")
+        start.tap()
+        let stop = button("new-workspace-act-stop")
+        capture("Being cloned on its page", fold: false)
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(holds(button("new-workspace-name"), "slow"), app.debugDescription)
+        XCTAssertEqual(start.label, "Clone")
+
+        // Stopped in its chat, with what was written there meanwhile.
+        let field = element("new-workspace-task")
+        field.tap()
+        field.typeText("Read it")
+        start.tap()
+        let cloning = element("chat-cloning")
+        XCTAssertTrue(cloning.waitForExistence(timeout: 30), app.debugDescription)
+        write("And run it", in: element("chat-field"))
+        XCTAssertTrue(element("chat-queue-edit-1").waitForExistence(timeout: 10), app.debugDescription)
+        capture("Being cloned in its chat", fold: false)
+        button("chat-cloning-stop").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(holds(field, "Read it") && holds(field, "And run it"), app.debugDescription)
+        XCTAssertEqual(start.label, "Clone & Start")
+        XCTAssertFalse(element("new-workspace-problem").exists, app.debugDescription)
+        capture("Stopped, with its words", fold: false)
+
+        // One that this computer cannot read is not begun with.
+        repository("nowhere")
+        XCTAssertTrue(holds(says, "Studio can’t read ada/nowhere."), app.debugDescription)
+        XCTAssertFalse(["Clone", "Clone & Start"].contains(start.label), start.label)
+        capture("Not to be read", fold: false)
+
+        // One that fails on its way says why, and has the words that go along with it.
+        repository("broken")
+        XCTAssertEqual(start.label, "Clone & Start")
+        start.tap()
+        XCTAssertTrue(holds(says, "Couldn’t clone it", timeout: 60), app.debugDescription)
+        XCTAssertTrue(holds(field, "Read it") && holds(field, "And run it"), app.debugDescription)
+        capture("Not cloned", fold: false)
+        showList()
+        for name in ["slow", "broken"] {
+            XCTAssertTrue(
+                app.buttons["workspace-row-" + name].firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+        }
+    }
+
+    /// A project of another computer goes on with here: it is cloned, and its
+    /// private file is brought from there with the yes to its folder
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1 MS_TEST_STARTS=1 MS_TEST_FAR=1).
+    func testAPrivateFileComesFromTheOtherComputerWithTheYes() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_FAR"] == "1" else {
+            throw XCTSkip("Use two computers (MS_TEST_FAR=1 beside MS_TEST_STARTS=1).")
+        }
+        try startsFixture()
+        newWork()
+        button("new-workspace-name").tap()
+        let gum = app.buttons["start-find-gum"].firstMatch
+        XCTAssertTrue(gum.waitForExistence(timeout: 30), app.debugDescription)
+        capture("The projects of both computers", fold: false)
+        gum.tap()
+        let (computer, says) = (button("new-workspace-computer"), element("new-workspace-says"))
+        XCTAssertTrue(holds(computer, "workbench"), app.debugDescription)
+        computer.tap()
+        capture("What it means on each computer", fold: false)
+        menuButton("Studio").tap()
+        XCTAssertTrue(holds(computer, "Studio") && startsIn("/gum"), app.debugDescription)
+        XCTAssertTrue(holds(says, ".env stays on workbench."), app.debugDescription)
+        let field = element("new-workspace-task")
+        field.tap()
+        field.typeText("Read it")
+        XCTAssertEqual(button("start-workspace").label, "Clone & Start")
+        capture("What stays behind", fold: false)
+        button("start-workspace").tap()
+        let allow = element("ask-allow")
+        XCTAssertTrue(allow.waitForExistence(timeout: 60), app.debugDescription)
+        // Nothing is brought that nobody asked for.
+        let env = element("ask-copy-.env")
+        XCTAssertTrue(env.waitForExistence(timeout: 10), app.debugDescription)
+        env.tap()
+        capture("Asked with its private file", fold: false)
+        press(allow)
+        XCTAssertTrue(said("You said: Read it").waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(
+            self.computer("sed 's/^KEY/found/' ~/Developer/gum/.env ~/gum/.env 2>&1", shows: "found=workbench"),
+            app.debugDescription)
+    }
+
+    /// Work in no project goes on in one: its page asks for a name, the
+    /// conversation goes along whole, and Undo brings it back
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1 MS_TEST_STARTS=1).
+    func testAConversationInNoProjectBecomesOneAndComesBack() throws {
+        try startsFixture()
+        let field = newWork()
+        startWay("none")
+        XCTAssertTrue(said("Nothing is added to your projects.").waitForExistence(timeout: 5), app.debugDescription)
+        capture("No project", fold: false)
+        field.tap()
+        field.typeText("Name my photos")
+        button("start-workspace").tap()
+        trustIfAsked(before: "You said: Name my photos")
+        sessionMenu().tap()
+        menuButton("Turn into Project…").tap()
+        let name = element("new-workspace-project-name")
+        XCTAssertTrue(name.waitForExistence(timeout: 10), app.debugDescription)
+        // Its computer is said, and what it is now is not offered.
+        XCTAssertFalse(app.buttons["new-workspace-kind-none"].exists, app.debugDescription)
+        capture("A conversation to turn into a project", fold: false)
+        name.typeText("Photo names")
+        XCTAssertTrue(startsIn("/photo-names"), app.debugDescription)
+        XCTAssertEqual(button("start-workspace").label, "Turn into Project")
+        button("start-workspace").tap()
+        let moved = element("turned-into")
+        XCTAssertTrue(moved.waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(moved.label.contains("photo-names"), moved.label)
+        XCTAssertTrue(said("You said: Name my photos").exists, app.debugDescription)
+        capture("It goes on in its project", fold: false)
+        showList()
+        let row = app.buttons["workspace-row-Photo names"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        row.tap()
+        button("turn-back").tap()
+        XCTAssertTrue(moved.waitForNonExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(said("You said: Name my photos").waitForExistence(timeout: 10), app.debugDescription)
+        showList()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// A computer with a repository to be cloned, and nothing in its list that
+    /// these flows make.
+    private func startsFixture() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_STARTS"] == "1" else {
+            throw XCTSkip("Use a computer with a repository to clone (MS_TEST_STARTS=1, PROJECTS, CHAT_AGENT).")
+        }
+        try startProjectFixture(list: true)
     }
 
     /// What is written for new work stays: while its page is left, and where
@@ -5660,8 +5910,9 @@ final class Flows: XCTestCase {
         // behind the question; only its buttons answer it.
         let allow = element("ask-allow")
         XCTAssertTrue(allow.waitForExistence(timeout: 30), app.debugDescription)
-        // Who asks, and where: the folder's last part, as the fixture names it.
-        XCTAssertTrue(said("Claude Code asks whether it may work in ").exists, app.debugDescription)
+        // What is asked, and about which folder: on which computer, and whole.
+        XCTAssertTrue(said("Do you trust this folder?").exists, app.debugDescription)
+        XCTAssertTrue(element("ask-place").label.hasPrefix("Studio · "), element("ask-place").debugDescription)
         XCTAssertEqual(allow.label, "Trust and Go On")
         XCTAssertTrue(button("ask-deny").label == "Don’t Trust")
         capture("Trust", fold: false)
@@ -9092,29 +9343,22 @@ final class Flows: XCTestCase {
         // With the keyboard down: over one that is up the last conversations
         // are the first to go.
         openPage(of: "Projects")
-        // The title chooses the project, and its conversations stand under it:
-        // here one a folder is opened for, then the one that was there.
-        let title = app.navigationBars.buttons
-        func choose(_ item: String) {
-            let shown = title.matching(NSPredicate(format: "label IN {'Projects', 'Orbit'}")).firstMatch
-            XCTAssertTrue(shown.waitForExistence(timeout: 5), app.debugDescription)
-            shown.tap()
-            menuButton(item).tap()
-        }
+        // Its name leads to the others, and its conversations stand under it: a
+        // folder that is no project yet has none.
+        let name = button("new-workspace-name")
         let rows = app.buttons.matching(identifier: "new-workspace-resume")
         let row = rows.matching(NSPredicate(format: "label BEGINSWITH 'Skip idle frames'")).firstMatch
-        choose("Open Folder…")
-        let path = element("project-path")
-        XCTAssertTrue(path.waitForExistence(timeout: 5), app.debugDescription)
-        path.tap()
-        path.typeText("~/Orbit")
-        button("project-save").tap()
-        XCTAssertTrue(title["Orbit"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        name.tap()
+        button("start-find-open-folder").tap()
+        button("start-folder-Orbit").tap()
+        button("start-folder-choose").tap()
+        XCTAssertTrue(holds(name, "Orbit", timeout: 10), app.debugDescription)
         XCTAssertTrue(row.waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        capture("New work in a folder opened for it", fold: false)
-        choose("Projects")
-        XCTAssertTrue(title["Projects"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        capture("New work in a folder that is no project yet", fold: false)
+        name.tap()
+        button("start-find-Projects").tap()
+        XCTAssertTrue(holds(name, "Projects", timeout: 10), app.debugDescription)
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         // Of this project alone, and none that runs elsewhere.
         XCTAssertFalse(rows.matching(NSPredicate(format: "label BEGINSWITH 'Outline the talk'")).firstMatch.exists)
@@ -9486,7 +9730,7 @@ final class Flows: XCTestCase {
                 write("day 1", in: field)
                 let allow = element("ask-allow")
                 // On a low screen the keys leave only a line of the question.
-                let line = app.buttons.matching(NSPredicate(format: "label CONTAINS 'asks whether it may work in'"))
+                let line = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Do you trust this folder?'"))
                 if !allow.waitForExistence(timeout: 6), line.firstMatch.exists { line.firstMatch.tap() }
                 if allow.waitForExistence(timeout: 4) { press(allow) }
                 _ = said("Paragraph 20 of turn 1").waitForExistence(timeout: 40)
@@ -10296,14 +10540,18 @@ final class Flows: XCTestCase {
         let add = button("project-add")
         XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
         add.tap()
-        let path = app.textFields["project-path"].firstMatch
-        XCTAssertTrue(path.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(button("project-save").isEnabled, "Nothing was written yet")
-        path.tap()
-        path.typeText("~/Sketchbook")
+        button("start-folder-Sketchbook").tap()
+        XCTAssertTrue(app.navigationBars["Sketchbook"].waitForExistence(timeout: 6), app.debugDescription)
         capture("Open a folder", fold: false)
-        button("project-save").tap()
-        XCTAssertTrue(path.waitForNonExistence(timeout: 10), app.debugDescription)
+        button("start-folder-choose").tap()
+        // The page of new work stands on it. Without a word it is only added.
+        XCTAssertTrue(holds(button("new-workspace-name"), "Sketchbook", timeout: 10), app.debugDescription)
+        keyboardDown()
+        XCTAssertEqual(button("start-workspace").label, "Add")
+        button("start-workspace").tap()
+        XCTAssertTrue(said("In your projects now.").waitForExistence(timeout: 10), app.debugDescription)
+        showList()
+        openMore("more-projects")
         let row = app.buttons["project-Sketchbook"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.swipeLeft()
@@ -11445,10 +11693,10 @@ final class Flows: XCTestCase {
         sleep(2)
         capture("New work, keyboard", fold: false)
         print("MEASURE new work: \(app.buttons.matching(identifier: "new-workspace-resume").count) conversations")
-        // The projects to start in stand in the title's menu, each with its tile.
-        let title = app.navigationBars.staticTexts["New work"].firstMatch
-        if title.exists && title.isHittable {
-            title.tap()
+        // The projects to start in stand in a sheet of their own, each with its tile.
+        let name = button("new-workspace-name")
+        if name.exists && name.isHittable {
+            name.tap()
             sleep(2)
             capture("New work, the projects", fold: false)
         }

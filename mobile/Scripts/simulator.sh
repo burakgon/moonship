@@ -498,6 +498,8 @@ env=os.environ
 card=dict(port=int(env["MS_TEST_PORT"]),user=env["MS_TEST_USER"],name="Studio",mode=env.get("MS_TEST_MODE","Moonship"),
           preview=int(pathlib.Path(env["MS_TEST_DIR"],"preview-port").read_text()),
           fingerprint=env["MS_TEST_HOST_KEY"],key=pathlib.Path(env["MS_TEST_DIR"],"viewer").read_text())
+# Another computer, made by far-fixture.sh.
+if env.get("MS_TEST_FAR"): card["others"]=[json.loads(pathlib.Path(env["MS_TEST_FAR"]).read_text())]
 pathlib.Path(sys.argv[1]).write_text(json.dumps(card))
 PY
 arguments=(-MoonshipTestHost)
