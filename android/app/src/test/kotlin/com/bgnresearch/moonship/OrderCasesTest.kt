@@ -1,0 +1,107 @@
+package com.bgnresearch.moonship
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The list stands, and its drawers are open, as `docs/cases/order.txt` says, the same table the window and the iPhone read. */
+class OrderCasesTest {
+    private val start = 1_000_000_000L
+
+    @Test fun theListStandsAsTheCasesSay() {
+        var order = Order()
+        var now = start
+        var case = ""
+        var cases = 0
+        var lists = 0
+        val told = mutableListOf<Order.Told>()
+        fun ago(word: String) = if (word == "-") 0 else now - span(word)
+        for ((at, text) in File("../../docs/cases/order.txt").readLines().withIndex()) {
+            if (text.isEmpty() || text.startsWith('#')) continue
+            val words = text.split('\t')
+            val line = "line ${at + 1} of $case"
+            fun find(key: String) = told.indexOfFirst { it.key == key }.also { assertTrue("$line: $key", it >= 0) }
+            fun row(project: String, key: String, change: (Order.Line) -> Order.Line) = find(project).let { one ->
+                assertTrue("$line: $key", told[one].rows.any { it.key == key })
+                told[one] = told[one].copy(rows = told[one].rows.map { if (it.key == key) change(it) else it })
+            }
+            // What stands before the first thing that happens is one telling.
+            if (words[0] !in setOf("case", "project", "row", "new")) order.take(now, told.toList())
+            when (words[0]) {
+                "case" -> {
+                    order = Order()
+                    told.clear()
+                    now = start
+                    case = words[1]
+                    cases++
+                }
+                "project" -> told += Order.Told(words[1], ago(words[2]), ago(words[3]), pinned = words[4] == "pin", shells = words[4] == "shells")
+                "row" -> find(words[1]).let { one ->
+                    val row = so(Order.Line(words[2], ago(words[3]), ago(words[4])), words[5])
+                    told[one] = told[one].copy(wrote = maxOf(told[one].wrote, row.wrote), rows = told[one].rows + row)
+                }
+                "new" -> {}
+                "wait" -> now += span(words[1])
+                "touch" -> order.touch(now)
+                "write" -> {
+                    // Two of one second are one after the other.
+                    now++
+                    row(words[1], words[2]) { it.copy(wrote = now, looked = now) }
+                    find(words[1]).let { told[it] = told[it].copy(wrote = now) }
+                }
+                "is" -> row(words[1], words[2]) { so(it, words[3]) }
+                "gone" -> if (words.size == 2) told.removeAt(find(words[1])) else find(words[1]).let { one ->
+                    told[one] = told[one].copy(rows = told[one].rows.filter { it.key != words[2] })
+                }
+                "open" -> order.open(words[1], now)
+                "shut" -> order.shut(words[1])
+                "more" -> order.more(words[1])
+                "go" -> {
+                    for ((n, one) in told.withIndex()) told[n] = one.copy(rows = one.rows.map { it.copy(front = one.key == words[1] && it.key == words[2]) })
+                    order.open(words[1], now)
+                }
+                "pin", "unpin" -> find(words[1]).let { told[it] = told[it].copy(pinned = words[0] == "pin") }
+                "list" -> {
+                    assertEquals(line, words.drop(1), order.take(now, told.toList()).map(::written))
+                    lists++
+                }
+                else -> throw AssertionError("$line: $text")
+            }
+        }
+        assertTrue("$cases cases, $lists lists", cases >= 25 && lists >= 35)
+    }
+
+    /** What a hand did to a drawer is there again with the app, and goes once they write there. */
+    @Test fun whatAHandDidIsThereAgain() {
+        fun told(wrote: Long) = listOf(Order.Told("a", wrote, rows = listOf(Order.Line("a1", wrote))))
+        val order = Order()
+        order.take(start, told(start - 60))
+        order.touch(start)
+        order.shut("a")
+        val again = Order(order.hands.toMap())
+        assertFalse(again.take(start + 9, told(start - 60)).single().open)
+        assertTrue("they wrote there", again.take(start + 9, told(start + 8)).single().open)
+        assertTrue(again.hands.isEmpty())
+    }
+
+    private fun span(word: String) = word.dropLast(1).toLong() * when (word.last()) {
+        'm' -> 60
+        'h' -> 3_600
+        'd' -> 86_400
+        else -> throw AssertionError(word)
+    }
+
+    private fun so(row: Order.Line, what: String): Order.Line {
+        val words = what.split(',').filter { it != "-" }
+        assertTrue(what, words.all { it in setOf("works", "asks", "failed", "unread", "front", "pin") })
+        return row.copy(alive = words.any { it != "front" && it != "pin" }, front = "front" in words, pinned = "pin" in words)
+    }
+
+    private fun written(shown: Order.Shown): String {
+        if (!shown.open) return "${shown.key}=-"
+        val rows = shown.rows.dropLast(shown.older) + if (shown.older > 0) listOf("+${shown.older}") else emptyList()
+        return "${shown.key}=${rows.joinToString(",")}"
+    }
+}
