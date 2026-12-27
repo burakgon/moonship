@@ -155,6 +155,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         editing?.takeIf { it.out }?.let(::takeOut)
     }
 
+    /** The chat keeps a waiting message for whoever changes it, and nothing of the queue goes meanwhile. */
+    private val keeps get() = line.state?.can?.contains("change") == true
+
     // The field's words.
 
     /** What a person types: begun under a card, it is written for that one ([wordsFor]). */
@@ -407,6 +410,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         telling.heardAll()
         remember()
         if (telling.contested) takeLater() else say()
+        // With the line before it that ended.
+        editing?.takeIf { !it.out && keeps }?.let(::begins)
     }
 
     /** The chat told something new: the card a message waits for may have its answer, and a message that is changed where it waits may
@@ -568,7 +573,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** What it was said for is over, and may come anew. */
     fun over(once: String) { if (outbox.none { it.once == once }) this.once.remove(once) }
 
-    private fun put(outgoing: Outgoing) {
+    private fun put(said: Outgoing) {
+        val outgoing = if (said.within == null) said.with(why = said.why, within = line.folder) else said
         outbox.add(outgoing)
         fresh += outgoing.key
         keep.outbox = outbox.toList()
@@ -609,7 +615,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         if (changes == null || moves) request.put("files", JSONArray(ids + outgoing.kept))
         return if (changes != null) request.put("do", "edit").put("id", changes)
             else request.put("do", "send").put("when", if (outgoing.now) "now" else "after").putOpt("place", outgoing.place).putOpt("instead", outgoing.instead)
-                .apply { if (outgoing.hold) put("hold", true) }
+                .apply { if (outgoing.hold) put("hold", true) }.putOpt("in", outgoing.within)
     }
 
     /** It is said again only where the person says so, and then with another key: the chat answers one it refused as it did. */
@@ -711,6 +717,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     }
 
     private fun gone(outgoing: Outgoing) {
+        // The one it was changed from waits as it was, and may go.
+        if (outgoing.place == null) outgoing.takes?.let(::ends)
         delivering.remove(outgoing.key)?.cancel()
         outgoing.once?.let(once::remove)
         outbox.removeAll { it.key == outgoing.key }
@@ -758,20 +766,36 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     // A waiting message, changed in the field.
 
-    /** Takes [item] into the field to be changed. It leaves the queue meanwhile and goes back to its place, where the chat has places and
-     * the queue moves on; else it is changed where it waits, as is one that somebody else sent: put back it would be this person's. What
+    /** Takes [item] into the field to be changed. Where the chat keeps it meanwhile it stays where it waits. Else it leaves the queue and goes back to its place,
+     * where the chat has places and the queue moves on, or is changed where it waits, as is one that somebody else sent: put back it would be this person's. What
      * stood in the field is there again afterwards. */
     fun change(item: ChatItem) {
         val state = line.state ?: return
         if (editing != null) return
         val changing = ChatEditing(UUID.randomUUID().toString(), item.id, state.queue.indexOf(item.id).coerceAtLeast(0), item.text,
-            item.onComputer(), moves && state.held == null && sender(item) == null, written())
+            item.onComputer(), !keeps && moves && state.held == null && sender(item) == null, written())
         editing = changing
         keep.editing = changing
         problem = null
         put(ChatWritten(item.text, kept = changing.files))
-        if (changing.out) takeOut(changing)
+        if (changing.out) takeOut(changing) else if (keeps) begins(changing)
         call()
+    }
+
+    /** The chat is told that it is changed here: refused, somebody else does so already, or it went. */
+    private fun begins(changing: ChatEditing) {
+        scope.launch {
+            try { line.change(changing.item) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (refusal: ChatRefusal) { editing?.takeIf { it.key == changing.key }?.let { went(it, refusal.words) } }
+            catch (_: Exception) {}
+        }
+    }
+
+    /** It is changed here no more, and waits as it was. */
+    private fun ends(item: String) {
+        if (!keeps || !line.ready || line.item(item)?.state != "waiting") return
+        scope.launch { try { line.endChange(item) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
     }
 
     private suspend fun drop(key: String, item: String) {
@@ -807,6 +831,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     private fun back(changing: ChatEditing, text: String, files: List<ChatFile>, kept: List<JSONObject>, why: String? = null) {
         if (changing.out || text != changing.text || files.isNotEmpty() || kept != changing.files)
             put(Outgoing(changing.key, text, files, now = false, kept.map(::named), changing.item, changing.place.takeIf { changing.out }, why = why))
+        else ends(changing.item)
         end(changing.before)
     }
 

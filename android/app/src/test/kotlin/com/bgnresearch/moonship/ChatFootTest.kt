@@ -326,6 +326,10 @@ class ChatFootTest {
         assertFalse("it reads nothing while it works", goes("working", null, "queue", "move"))
         assertTrue("past what holds them", goes("idle", "Paused since you stopped it.", "queue", "move"))
         assertFalse("an older chat only lets the queue go on", goes("working", null, "queue", "steer"))
+        // What is on its way, asked or changed comes by itself or from a person: nothing goes past it.
+        for (word in listOf("clone", "trust", "edit")) assertFalse(word, goes("working", word, "queue", "move", "steer"))
+        assertTrue("one written for another folder holds up no other", goes("working", "folder", "queue", "move", "steer"))
+        assertFalse(goes("quiet", "folder", "queue", "move", "steer"))
     }
 
     private fun mode(value: String, before: String? = null) = JSONObject().put("options", JSONArray(listOf(JSONObject().put("id", "mode").put("name", "Mode").put("value", value)

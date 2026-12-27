@@ -68,6 +68,19 @@ class StartPlacesTest {
         assertEquals("canary’da", BranchWords.on("canary", turkish = true))
     }
 
+    /** Computers, folders and files take the endings too, and a name that is not read as it is written takes those of how it is read. */
+    @Test fun aNameTakesTheEndingOfHowItIsRead() {
+        for ((name, on, to, it) in listOf(
+            listOf("Studio", "Studio’da", "Studio’ya", "Studio’yu"), listOf("workbench", "workbench’te", "workbench’e", "workbench’i"), listOf("laptop", "laptop’ta", "laptop’a", "laptop’u"),
+            listOf("Ada’s Mac", "Ada’s Mac’te", "Ada’s Mac’e", "Ada’s Mac’i"), listOf("iPhone", "iPhone’da", "iPhone’a", "iPhone’u"), listOf("iPad", "iPad’de", "iPad’e", "iPad’i"),
+            listOf("PC", "PC’de", "PC’ye", "PC’yi"), listOf(".env", ".env’de", ".env’e", ".env’i"), listOf("notes", "notes’te", "notes’e", "notes’i"),
+            listOf("orbit-2", "orbit-2’de", "orbit-2’ye", "orbit-2’yi"), listOf("orbit-6", "orbit-6’da", "orbit-6’ya", "orbit-6’yı"), listOf("orbit-3", "orbit-3’te", "orbit-3’e", "orbit-3’ü"),
+            listOf("mac-40", "mac-40’ta", "mac-40’a", "mac-40’ı"), listOf("mac-100", "mac-100’de", "mac-100’e", "mac-100’ü"))) {
+            assertEquals(listOf(on, to, it), listOf(BranchWords.on(name, true), BranchWords.to(name, true), BranchWords.it(name, true)))
+            assertEquals(List(3) { name }, listOf(BranchWords.on(name, false), BranchWords.to(name, false), BranchWords.it(name, false)))
+        }
+    }
+
     @Test fun eachPlaceSaysWhatHappensToTheFilesThere() {
         val long = "feature/rewrite-the-retry-loop-of-the-bridge"
         for ((head, changed, said) in listOf(

@@ -289,6 +289,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     private fun add(item: Profile): Computer {
         val value = Computer(app, item, ::lookup)
         value.onAttention = { alert() }
+        value.near = { name -> saved.firstOrNull { it.interactive && it.profile.name == name } }
         value.neighbours.onHeard = { answer, wishes, name -> network.heard(value, answer, wishes, name) }
         saved.add(value)
         list.watch(value)

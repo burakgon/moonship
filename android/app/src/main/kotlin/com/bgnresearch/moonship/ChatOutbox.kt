@@ -37,21 +37,23 @@ internal class Outgoing(val key: String, val text: String, val files: List<ChatF
     /** It was taken out of a queue that was held, and goes back as it was: it lets nothing go (0.48). */
     val hold: Boolean = false,
     /** The message that was not sent, in whose place it goes (0.48). */
-    val instead: String? = null) {
+    val instead: String? = null,
+    /** The folder the conversation worked in as it was written (0.50): by the time it arrives that may be another. */
+    val within: String? = null) {
     /** What it says where it can only be told of: its words, or by their names the files it was without any. */
     val told get() = text.trim().ifEmpty { (files.map { it.name } + kept.map { it.optString("name") }).joinToString("\n") }
 
-    fun with(key: String = this.key, takes: String? = this.takes, place: Int? = this.place, why: String? = null) =
-        Outgoing(key, text, files, now, kept, takes, place, once, first, why, hold, instead)
+    fun with(key: String = this.key, takes: String? = this.takes, place: Int? = this.place, why: String? = null, within: String? = this.within) =
+        Outgoing(key, text, files, now, kept, takes, place, once, first, why, hold, instead, within)
 
     fun json(): JSONObject = JSONObject().put("key", key).put("text", text).put("now", now).put("files", JSONArray(files.map { it.json() }))
         .put("kept", JSONArray(kept)).putOpt("takes", takes).putOpt("place", place).putOpt("once", once).putOpt("first", first).putOpt("why", why)
-        .apply { if (hold) put("hold", true) }.putOpt("instead", instead)
+        .apply { if (hold) put("hold", true) }.putOpt("instead", instead).putOpt("in", within)
 
     companion object {
         fun of(json: JSONObject) = Outgoing(json.getString("key"), json.optString("text"), json.list("files").map(ChatFile::of),
             json.optBoolean("now", true), json.list("kept"), json.opt("takes") as? String, (json.opt("place") as? Number)?.toInt(),
-            json.opt("once") as? String, json.optJSONObject("first"), json.opt("why") as? String, json.optBoolean("hold"), json.opt("instead") as? String)
+            json.opt("once") as? String, json.optJSONObject("first"), json.opt("why") as? String, json.optBoolean("hold"), json.opt("instead") as? String, json.opt("in") as? String)
     }
 }
 

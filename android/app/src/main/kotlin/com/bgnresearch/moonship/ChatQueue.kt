@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.ChatHold
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.kit.AtFirstLine
@@ -69,8 +71,11 @@ import com.bgnresearch.moonship.kit.liftedIn
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-/** One that waits can go before its turn: into the turn at work, where the agent reads what is said meanwhile, or past what holds them all. */
-internal val ChatState.goes: Boolean get() = "move" in can && (working && "steer" in can || held != null)
+/** One that waits can go before its turn: into the turn at work, where the agent reads what is said meanwhile, or past what holds them all. Past what is on its way, as a
+ * repository, nothing can. */
+internal val ChatState.goes: Boolean get() = "move" in can && (stands != null || working && "steer" in can && (waitsFor == null || waitsFor == ChatHold.Folder))
+/** What waits does so for its repository, or for the yes to its folder: that is told over the conversation or asked over the field. */
+internal val ChatState.brought: Boolean get() = waitsFor == ChatHold.Clone || waitsFor == ChatHold.Trust
 
 /** What waits at the end of a conversation, row by row in the order it will be said. */
 internal sealed interface WaitRow {
@@ -112,8 +117,12 @@ internal fun waitRows(queue: List<ChatItem>, held: String?, changing: Pair<Strin
 /** Whether all that waits is shown, for as long as the chat is open. */
 private const val ALL = "waits"
 
-internal fun ChatRoom.waitRows(most: Int): List<WaitRow> =
-    waitRows(waiting, state?.held, editing?.let { it.item to it.place }, outbox, opened[ALL] == true, most)
+internal fun ChatRoom.waitRows(most: Int): List<WaitRow> {
+    val all = waiting
+    // What waits for a file says so itself.
+    val stands = state?.stands?.takeUnless { why -> why.startsWith("Waits for ") && all.any { it.awaits.isNotEmpty() } }
+    return waitRows(all, stands, editing?.let { it.item to it.place }, outbox, opened[ALL] == true, most)
+}
 
 /** [rows] at the end of a list that is laid out from its end; [carry] moves the messages among them. */
 internal fun LazyListScope.waits(room: ChatRoom, rows: List<WaitRow>, carry: QueueCarry? = null) = items(rows.asReversed(), key = { it.key }, contentType = { it::class }) { row ->
@@ -177,9 +186,17 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry
     val can = room.state?.can.orEmpty()
     val each = "move" in can
     val lost = message.state == "failed"
-    val held = room.state?.held != null
-    val goes = room.state?.goes == true
+    val state = room.state
+    val held = state?.held != null
+    val goes = state?.goes == true
+    val brought = state?.brought == true
     val count = room.waiting.size
+    val other = room.editing != null
+    val takes = {
+        room.taken.open(message.id, false)
+        room.writing.change(message)
+    }
+    val leaves = { room.taken.takeOut(listOf(message)) }
     // While the chat has not answered what was asked about it, nothing is asked again.
     val asked = room.taken.asks(message)
     val names = message.objects("files").map { it.optString("name").ifEmpty { it.optString("path").substringAfterLast('/') } }
@@ -193,23 +210,34 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry
         down.takeIf { row.place < count - 1 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place + 1); true } })
     WaitBubble(message.text, names, "waiting-${message.id}", more = "waiting-more-${message.id}", lifted = lifted, steps = steps,
         meant = { room.taken.meant() }, quiet = asked, hold = { close -> carry?.lift(row, close) }, whole = room.taken.opened(message.id),
-        turn = { room.taken.open(message.id, it) }, who = who, menu = {
-        val other = room.editing != null
+        turn = { room.taken.open(message.id, it) }, who = who, dots = !brought, menu = {
         group {
-            if (!lost) item(t(R.string.queue_edit), G.Pencil, "waiting-change-${message.id}", note = if (other) t(R.string.wait_change_first) else null, enabled = !other && !asked) {
-                room.taken.open(message.id, false)
-                room.writing.change(message)
-            }
+            if (!lost) item(t(R.string.queue_edit), G.Pencil, "waiting-change-${message.id}", note = if (other) t(R.string.wait_change_first) else null, enabled = !other && !asked, onClick = takes)
             if (message.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "waiting-copy") { context.copy(message.text) }
         }
-        group { item(t(R.string.queue_remove), G.Trash, "waiting-remove-${message.id}", danger = true, enabled = !asked) { room.taken.takeOut(listOf(message)) } }
+        group { item(t(R.string.queue_remove), G.Trash, "waiting-remove-${message.id}", danger = true, enabled = !asked, onClick = leaves) }
     }) {
-        WaitState(when {
+        val meant = message.meant
+        // In a language whose names take an ending, that of where they are.
+        val turkish = LocalConfiguration.current.locales[0].language == "tr"
+        val why = when {
             lost -> said(message.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }
-            held || room.sleeps || room.state?.asksFirst == true -> t(R.string.wait_held)
+            message.changing != null -> t(R.string.wait_changed_on, BranchWords.on(visibleText(message.changing!!), turkish))
+            message.awaits.isNotEmpty() -> message.awaits.let { all ->
+                val from = BranchWords.from(visibleText(all[0].from), turkish)
+                if (all.size == 1) t(R.string.wait_file, visibleText(all[0].name), from) else pluralStringResource(R.plurals.wait_files, all.size, all.size, from)
+            }
+            meant != null -> t(R.string.wait_meant, visibleText(abbreviate(meant)), visibleText(abbreviate(room.line.folder.orEmpty())))
+            state?.waitsFor == ChatHold.Edit && other -> t(R.string.wait_yours)
+            brought -> null
+            held || room.sleeps || state?.asksFirst == true -> t(R.string.wait_held)
             else -> t(R.string.wait_turn)
-        }, if (lost) ink.danger else ink.muted, "waiting-state-${message.id}")
-        if (goes && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}", enabled = !asked) { if (room.taken.meant()) room.taken.now(listOf(message)) }
+        }
+        if (why != null) WaitState(why, if (lost) ink.danger else if (meant != null) ink.warning else ink.muted, "waiting-state-${message.id}")
+        if (brought && !lost && message.changing == null) WaitAction(t(R.string.queue_edit), "waiting-change-${message.id}", quiet = true, enabled = !other && !asked, press = takes)
+        if (brought) WaitAction(t(R.string.queue_remove), "waiting-remove-${message.id}", quiet = true, enabled = !asked, press = leaves)
+        else if (meant != null) WaitAction(t(R.string.chat_send), "waiting-now-${message.id}", enabled = !asked) { if (room.taken.meant()) room.taken.now(listOf(message)) }
+        else if (goes && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}", enabled = !asked) { if (room.taken.meant()) room.taken.now(listOf(message)) }
     }
 }
 
@@ -275,12 +303,13 @@ internal fun Unsent(host: Computer, notices: Notices) {
 /** Words that have not been said yet, in the place of a message at the right: its outline dashed. Under them what they wait for, with what can
  * be done at once, and the rest in the [menu] at "…". Held, the words are taken up ([hold]) with their menu; TalkBack has [steps] for that. [lifted], they are as wide as they
  * need, and stand off from nothing. A touch that is not [meant] for them does nothing; [quiet], something is asked about them already. Of a long one the first rows stand, and an
- * arrow at their end opens it where it stands ([turn]), to about as much as the screen has ([whole]). [who] sent it, where that is not the person. */
+ * arrow at their end opens it where it stands ([turn]), to about as much as the screen has ([whole]). [who] sent it, where that is not the person. Without [dots] what the menu
+ * has stands under it by its name, and the menu comes at the words alone. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Color = ink.text, more: String = "", lifted: Boolean = false,
     steps: List<CustomAccessibilityAction> = emptyList(), meant: () -> Boolean = { true }, quiet: Boolean = false, hold: ((close: () -> Unit) -> Unit)? = null,
-    whole: Boolean = false, turn: (whole: Boolean) -> Unit = {}, who: String? = null, menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
+    whole: Boolean = false, turn: (whole: Boolean) -> Unit = {}, who: String? = null, dots: Boolean = true, menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     // The same menu, beside the words themselves: who holds them sees what is held.
     var shown by remember { mutableStateOf(false) }
@@ -319,7 +348,7 @@ private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Co
         // Its height is one whatever stands in it, but for large words, which may take a second row.
         FlowRow(horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
             under()
-            if (menu != null) Box {
+            if (menu != null && dots) Box {
                 HeadControl(G.Ellipsis, opens, tag = more, enabled = !quiet) { if (meant()) open = true }
                 MenuPopup(open, { open = false }, rows = menu)
             }

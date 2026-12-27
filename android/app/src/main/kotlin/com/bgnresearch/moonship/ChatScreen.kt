@@ -123,6 +123,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val held = hand.load != null
     val queue = rememberQueue(room, hand)
     val waits = queue.shown(waiting)
+    val cloning = room.state?.clone
     SideEffect { queue.composed(waiting, waits) }
     val ahead = waits.size + if (last != null) 1 else 0
     val density = LocalDensity.current
@@ -312,6 +313,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             Box(Modifier.fillMaxSize().then(hand.touch).lowersKeyboard(up)) {
                 LazyColumn(
                     Modifier.fillMaxSize().then(marking.touch).onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
+                    verticalArrangement = if (cloning != null || (rows.lastOrNull() as? ChatRow.Note)?.item?.cloned != null) UnderClone else Arrangement.Bottom,
                     contentPadding = PaddingValues(horizontal = SIDES, vertical = ENDS),
                 ) {
                     waits(room, waits, queue)
@@ -325,9 +327,10 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                             }
                         }
                     }
+                    if (cloning != null) item(CLONE, CLONE) { CloneLine(state.fleet, room, cloning) }
                     if (room.loadingOlder) item("older") { Older() }
                 }
-                if (room.items.isEmpty() && waits.isEmpty()) NothingSaid(room, session)
+                if (room.items.isEmpty() && waits.isEmpty() && cloning == null) NothingSaid(room, session)
                 // Not over the one line a phone held sideways keeps while one writes.
                 if (!stand.follows && !atEnd && !nearEnd && rows.isNotEmpty() && !crowdedWhileWriting())
                     ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp), new = stand.unseen) {
@@ -442,7 +445,7 @@ internal fun NothingSaid(room: ChatRoom, session: Session) {
 private fun Beginning(room: ChatRoom, session: Session) {
     val host = room.host
     val workspace = host.projects.listing.workspace(session.id)
-    val folder = room.hello?.folder?.ifEmpty { null } ?: session.workspaceFolder
+    val folder = room.line.folder?.ifEmpty { null } ?: session.workspaceFolder
     val place = listOf(workspace?.project?.ifEmpty { null } ?: folder.trimEnd('/').substringAfterLast('/'), workspace?.on.orEmpty()).filter { it.isNotEmpty() }
     val model = modelWords(room.state)
     Layout(listOf({ AgentTile(ChatStart.agent(host.facts[room.terminal], room.hello?.agent), 52.dp) }, {
@@ -744,6 +747,7 @@ internal fun noteWords(item: ChatItem, words: EngineWords?): List<String> {
 @Composable
 private fun NoteRow(room: ChatRoom, item: ChatItem, spot: ChatSpot?) {
     if (compacted(item)) return CompactRow(item)
+    item.cloned?.let { return ClonedLine(room, it) }
     val tint = when (item.json.optString("tone")) { "bad" -> ink.danger; "warn" -> ink.warning; else -> ink.muted }
     val of = item.json.optString("of")
     // Why the agent went on by itself, where a message of the person's would stand: close over the turn it is about.

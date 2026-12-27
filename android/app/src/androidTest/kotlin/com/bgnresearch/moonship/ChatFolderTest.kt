@@ -1,0 +1,164 @@
+package com.bgnresearch.moonship
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.test.platform.app.InstrumentationRegistry
+import com.bgnresearch.moonship.kit.Look
+import com.bgnresearch.moonship.kit.LookRule
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+/** What a chat says of the folder it works in: that its repository is on its way there, whether it is trusted and what comes along, what waits meanwhile and for what, and that the conversation
+ * goes on in another one. No computer is needed: the test tells the chat ([ToldChat]). `look=dark-tr-2.0` names the look, and `capture=yes` leaves a picture of each. */
+internal class ChatFolderTest {
+    private val asked = InstrumentationRegistry.getArguments()
+    private val look = (asked.getString("look") ?: "light-en-1.0").split('-').let { (theme, language, text) -> Look(theme, language, text) }
+
+    @get:Rule(order = 0) val around = LookRule(look)
+    @get:Rule(order = 1) val ui = createAndroidComposeRule<ComponentActivity>()
+    private lateinit var chat: ToldChat
+    private var shown by mutableStateOf<ToldChat?>(null)
+    private var turn by mutableIntStateOf(0)
+
+    @Before fun moves() = motion(on = true)
+    @After fun rests() = motion(on = false)
+
+    private fun main(run: () -> Unit) {
+        ui.runOnUiThread(run)
+        ui.waitForIdle()
+    }
+    private fun exists(tag: String) = ui.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, tag)).fetchSemanticsNodes().isNotEmpty()
+    private fun press(tag: String) {
+        ui.onNodeWithTag(tag).performClick()
+        ui.waitForIdle()
+    }
+    private fun heard(what: String, count: Int = 1): List<JSONObject> {
+        ui.waitUntil("$what is asked", 5_000) { chat.heard(what).size >= count }
+        return chat.heard(what)
+    }
+
+    private fun all(vararg of: Any?) = JSONArray(of.toList())
+    private fun of(vararg fields: Pair<String, Any?>) = JSONObject().apply { for ((name, value) in fields) putOpt(name, value) }
+    private fun waits(id: String, text: String, vararg more: Pair<String, Any?>) = of("id" to id, "kind" to "user", "text" to text, "state" to "waiting", *more)
+    private fun note(id: String, text: String, vararg more: Pair<String, Any?>) = of("id" to id, "kind" to "note", "text" to text, *more)
+    private val folder = "/home/ada/Developer/gum"
+    private fun coming(vararg more: Pair<String, Any?>) = of("address" to "github.com/charmbracelet/gum", "folder" to folder, *more)
+    private val cloned = note("n1", "Cloned charmbracelet/gum to ~/Developer/gum", "of" to "clone", "clone" to coming())
+    private fun question(vararg more: Pair<String, Any?>) = of("id" to "t1", "kind" to "ask", "of" to "allow", "title" to "Do you trust this folder?", "trust" to true, "what" to folder, "folder" to folder,
+        "why" to "Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.", "state" to "open",
+        "choices" to all(of("id" to "trust", "name" to "Trust and Go On", "main" to true), of("id" to "deny", "name" to "Don’t Trust", "no" to true)), *more)
+    private fun behind(vararg paths: String) = arrayOf("address" to "github.com/charmbracelet/gum", "private" to JSONArray(paths.map { of("path" to it, "size" to 212) }), "from" to "Studio", "root" to "/home/ada/Developer/gum")
+    private val first = waits("u1", "Run the tests, and tell me what is broken.")
+    private val second = waits("u2", "Then measure how long they take.")
+    private fun state(vararg more: Pair<String, Any?>) = of("phase" to "quiet", "folder" to folder, *more)
+    private val words = of("id" to "w1", "kind" to "text", "at" to 3.0, "text" to "The script is ready: `rename_photos.py`. It lists first which names would change, and changes them with `--write`.", "of" to "answer")
+
+    /** A chat that is told anew, in a window of its own. */
+    private fun tell(vararg can: String, what: ToldChat.() -> Unit) {
+        main {
+            chat = ToldChat(ui.activity, "queue", "edit", "drop", "move", "change", "stop", *can, version = "0.50.0")
+            chat.host.near = { name -> chat.host.takeIf { name == "Studio" } }
+            chat.tells()
+            shown = chat
+            turn++
+        }
+        main { chat.isThere() }
+        main { chat.what() }
+        ui.waitForIdle()
+    }
+
+    private val states: Map<String, () -> Unit> = linkedMapOf(
+        "cloning" to { tell { tells(first, second, more = state("clone" to coming("percent" to 43), "held" to "clone", "queue" to all("u1", "u2"))) } },
+        "waits" to { tell { tells(first, more = state("clone" to coming("waits" to "github.com"), "held" to "clone", "queue" to all("u1"))) } },
+        "stopping" to { tell { tells(first, more = state("clone" to coming("percent" to 43, "stopping" to true), "held" to "clone", "queue" to all("u1"))) } },
+        "terminal" to { tell { tells(first, more = state("then" to "terminal", "clone" to coming("percent" to 71), "held" to "clone", "queue" to all("u1"))) } },
+        "trust" to { tell { tells(cloned, first, question(*behind(".env")), more = state("phase" to "asking", "held" to "trust", "queue" to all("u1"), "asks" to all("t1"))) } },
+        "trust-several" to {
+            tell { tells(cloned, first, question(*behind(".env", ".env.local", "config/keys/service-account.json")), more = state("phase" to "asking", "held" to "trust", "queue" to all("u1"), "asks" to all("t1"))) }
+            press("trust-copies")
+            press("trust-copy-.env.local")
+        },
+        "trust-made" to { tell { tells(said("Write a small script that names photos."), words, question("made" to true), more = state("phase" to "asking", "held" to "trust", "asks" to all("t1"))) } },
+        "not-copied" to {
+            tell {
+                tells(cloned, first, note("n2", ".env was not copied: this repository would commit it.", "tone" to "bad", "actions" to all(of("id" to "copy-again", "name" to "Try Again"), of("id" to "copy-without", "name" to "Go On Without It"))),
+                    more = state("held" to "clone", "queue" to all("u1")))
+            }
+        },
+        "changed-elsewhere" to {
+            tell {
+                tells(waits("u1", "Run the tests, and tell me what is broken.", "changing" to of("by" to "iPad")), waits("u2", "This is what it looks like.", "awaits" to all(of("name" to "photo.jpg", "from" to "iPhone"))), second.let { JSONObject(it.toString()).put("id", "u3") },
+                    more = state("held" to "edit", "queue" to all("u1", "u2", "u3")))
+            }
+        },
+        "changing" to {
+            tell { tells(first, second, more = state("clone" to coming("percent" to 43), "held" to "clone", "queue" to all("u1", "u2"))) }
+            press("waiting-change-u1")
+            main { chat.tells(JSONObject(first.toString()).put("changing", of("by" to chat.room.by)), more = state("clone" to coming("percent" to 43), "held" to "edit", "queue" to all("u1", "u2"))) }
+        },
+        "meant" to {
+            tell {
+                tells(said("Write a small script that names photos."), words, waits("u1", "Make a second one for the videos.", "for" to "/home/ada"),
+                    more = state("folder" to "/home/ada/Developer/photo-names", "held" to "folder", "queue" to all("u1")))
+            }
+        },
+        "moved" to {
+            tell {
+                tells(said("Write a small script that names photos."), words,
+                    more = state("folder" to "/home/ada/Developer/photo-names", "moved" to of("folder" to "/home/ada/Developer/photo-names", "left" to "rename_photos.py", "loose" to all("rename_photos.py"), "from" to "/home/ada", "undo" to true)))
+            }
+        },
+    )
+    private fun said(text: String) = of("id" to "m1", "kind" to "user", "at" to 1.0, "text" to text)
+
+    private fun begin() {
+        val settings = Preferences(ui.activity)
+        settings.selectTheme(look.theme)
+        ui.setContent { MoonTheme(settings) { shown?.let { key(turn) { it.Screen() } } } }
+        ui.waitForIdle()
+    }
+
+    /** What can be pressed is large enough for a finger, and no word is cut nor ends a line in itself. */
+    @Test fun everyStateInThisLook() {
+        begin()
+        val wrong = mutableListOf<String>()
+        for ((name, goes) in states) {
+            if (asked.getString("pages")?.split(',')?.let { name in it } == false) continue
+            goes()
+            Thread.sleep(300)
+            ui.waitForIdle()
+            val dp = ui.density.density
+            for (node in ui.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
+                val tag = node.config.getOrNull(SemanticsProperties.TestTag) ?: continue
+                val touch = node.touchBoundsInRoot
+                if (!touch.isEmpty && (touch.height < 43.5f * dp || touch.width < 43.5f * dp)) wrong += "$name: $tag is too small for a finger, ${touch.size / dp}"
+            }
+            for (words in ui.brokenIn("chat")) wrong += "$name: “$words” ends a line in a word"
+            if (look.text == "1.0") for (words in ui.cutIn("chat")) wrong += "$name: “$words” is cut"
+            if (asked.getString("capture") == "yes") {
+                val image = ui.picture()
+                File(ui.activity.cacheDir, "test-chat-folder-$look-$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                image.recycle()
+            }
+        }
+        assertEquals("", wrong.joinToString("\n"))
+    }
+}

@@ -21,6 +21,8 @@ import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.ChatUnsent
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Project
+import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.bridge.leftFile
 import com.bgnresearch.moonship.kit.Status
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -152,6 +154,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     val inTerminal: ChatThere = ChatThere(line, keep, writing, host.scope)
     /** What is done with the messages that wait and those that were not sent, and what of them can be brought back. */
     val taken: ChatTaken = ChatTaken(line, writing, host.scope) { android.os.SystemClock.elapsedRealtime() }
+    /** What its folder lacks of a project on another computer, brought by way of this phone. */
+    val brings: ChatBrings = ChatBrings(line, host.scope) { name -> host.near(name)?.let { there -> { root, path -> ProjectDirectory(there::answerTo).leftFile(root, path) } } }
     val draft: String get() = writing.draft
     val files get() = writing.files
     val outbox get() = writing.outbox
@@ -206,6 +210,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         // Signing in is done in the agent's own program, in the Terminal.
         if (action == "signin" || action == TERMINAL) return showTerminal()
         actProblem.remove(item.id)
+        if (action == ChatBrings.AGAIN) brings.begins()
         // The Undo of a going back is the chat's own request (0.29), as the window asks it: why it was not done stands where a going back says so.
         if (action == "undo") return request { inTerminal.undo() }
         host.scope.launch {
@@ -269,6 +274,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** The oldest card that waits for an answer. */
     val asking: ChatItem? get() = openAsks(state?.asks.orEmpty(), items).firstOrNull()
 
+    /** What it waits for is stopped, where no turn runs that a stop would be for. */
+    fun halt() { host.scope.launch { try { line.stop(false) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} } }
+
     val stops = ChatStop(line, host.scope)
     fun stop() { if (stops.stop()) writing.feels(Felt.Heard) }
 
@@ -296,8 +304,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     val readsPaths get() = named.reads
     val pathsFailed get() = named.failed
 
-    /** Where its agent works, and names files from: its Terminal's folder, where it does not tell. */
-    fun folder(session: Session): String = hello?.folder?.ifEmpty { null } ?: session.facts.folder
+    /** Where its agent works now, as its program tells it: a conversation can go on in another folder. */
+    private var folder by mutableStateOf<String?>(null)
+    /** The same, and where it does not tell its Terminal's folder; it names files from there. */
+    fun folder(session: Session): String = folder ?: session.facts.folder
 
     /** Those a person is likely to name, the likeliest first: opened lately on this phone, and what the conversation is about. */
     fun lately(session: Session) = host.projects.opened.from(folder(session)) + usedIn(items)
@@ -306,7 +316,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     fun readPaths(session: Session) {
         val greeting = host.profile.greeting
         // The chat's own folder, once its hello says which; the Terminal's where it names none.
-        val folder = (hello ?: return).folder.ifEmpty { null } ?: session.facts.folder.ifEmpty { null }
+        if (hello == null) return
+        val folder = this.folder ?: session.facts.folder.ifEmpty { null }
             ?: host.projects.listing.workspace(session.id)?.folder.orEmpty()
         if (folder.isEmpty() || greeting == null) return
         val all = session.repositories
@@ -370,6 +381,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             endFind()
         }
         hello = line.hello
+        val works = line.folder?.ifEmpty { null }
+        // The files that "@" names are those of the folder before it.
+        if (folder != null && works != folder) named.forget()
+        folder = works
         ready = line.ready
         more = line.more
         floor = line.floor
@@ -395,6 +410,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         taken.told()
         asks.told(change)
         inTerminal.told()
+        brings.told()
         if (over) asks.end()
         if (change.ready) {
             missed = 0

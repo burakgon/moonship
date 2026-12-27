@@ -319,6 +319,35 @@ class ChatGrowthTest {
         next.cancel()
     }
 
+    /** What a chat says of a folder that is still to come: what waits for whose files, the repository that was brought, and the question whether it is trusted. */
+    @Test fun whatAChatTellsOfAFolderThatIsBroughtForItIsRead() {
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        line.connect { _, got, _ -> receive = got; Loop() }
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"claude","name":"Claude Code","folder":"/f"}""",
+            """{"n":1,"set":[{"id":"u1","kind":"user","at":1,"state":"waiting","text":"Look","awaits":[{"name":"photo.jpg","from":"iPhone"},{"name":"","from":"iPhone"}]},""" +
+                """{"id":"n1","kind":"note","at":2,"of":"clone","text":"Cloned charmbracelet/gum to ~/gum","clone":{"address":"github.com/charmbracelet/gum","folder":"/home/ada/gum"}},""" +
+                """{"id":"n2","kind":"note","at":3,"of":"clone","text":"Cloned"},""" +
+                """{"id":"t1","kind":"ask","at":4,"state":"open","title":"Do you trust this folder?","folder":"/home/ada/gum","address":"github.com/charmbracelet/gum","private":[{"path":".env","size":812}],"from":"Studio","root":"/home/ada/Developer/gum"},""" +
+                """{"id":"t2","kind":"ask","at":5,"state":"open","title":"Run this?"},{"id":"t3","kind":"ask","at":6,"state":"open","folder":"/home/ada/photo-names","made":true}]}""",
+            """{"n":2,"state":{"phase":"quiet","held":"clone","then":"terminal","queue":["u1"]}}""")
+        assertEquals(listOf(BeginOrder.Awaited("photo.jpg", "iPhone")), line.item("u1")!!.awaits)
+        assertEquals("/home/ada/gum" to "github.com/charmbracelet/gum", line.item("n1")!!.cloned!!.let { it.folder to it.address })
+        assertNull(line.item("n2")!!.cloned)
+        line.item("t1")!!.trust!!.run {
+            assertEquals(listOf("", "/home/ada/gum", "github.com/charmbracelet/gum", false, "Studio", "/home/ada/Developer/gum"), listOf(computer, folder, address, made, from, root))
+            assertEquals(listOf(SecretFile(".env", 812)), lacks)
+        }
+        assertNull(line.item("t2")!!.trust)
+        assertTrue(line.item("t3")!!.trust!!.run { made && lacks.isEmpty() && address.isEmpty() })
+        assertTrue(line.state!!.standsIn)
+        // What comes by itself is no reason to be read; what a person has to end is.
+        assertNull(line.state!!.stands)
+        say("""{"n":3,"state":{"phase":"quiet","held":"Paused since you stopped it."}}""")
+        assertEquals("Paused since you stopped it." to false, line.state!!.stands to line.state!!.standsIn)
+    }
+
     @Test fun whatStoodInTheFieldAndWhatNobodyWaitsForAreNotSaidAgain() = runBlocking<Unit> {
         val loop = Loop()
         val line = ChatLine(4, "test", "phone")

@@ -85,7 +85,7 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
     /** Don't Send, on one or on all that wait. */
     fun takeOut(messages: List<ChatItem>) {
         val state = line.state ?: return
-        val held = state.held != null
+        val held = state.stands != null
         val helper = state.json.optBoolean("helper")
         val waits = if (held) again && !helper else helper || "move" in state.can
         val press = ++presses
@@ -155,7 +155,7 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
         // A second touch is for this Undo, too, and not for what went before it.
         if (!once()) return
         // A message to an older program lets go of all that is held by now.
-        val field = line.state?.held != null && !again
+        val field = line.state?.stands != null && !again
         val back = last.sortedBy { it.place }
         gone -= back.toSet()
         for (one in back) if (one.outgoing != null) writing.again(one.outgoing)

@@ -31,6 +31,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     var began = 1L
     var held: String? = null
     var draft: JSONObject? = null
+    /** The folder its agent works in, as it tells it with each state; nothing of it where it only said so with its first line. */
+    var works: String? = null
     /** What else it tells of itself: its options, how full the conversation is. */
     var tells = JSONObject()
     /** It tells which files an answer names in plain words. */
@@ -122,7 +124,7 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
         if (what == null) tells.remove("going") else tells.put("going", what)
         tellState()
     }
-    private fun state() = JSONObject(tells.toString()).put("phase", phase).put("can", JSONArray(can)).put("queue", JSONArray(queue)).putOpt("held", held)
+    private fun state() = JSONObject(tells.toString()).put("phase", phase).put("can", JSONArray(can)).put("queue", JSONArray(queue)).putOpt("held", held).putOpt("folder", works)
         .put("asks", JSONArray(items.values.filter { it.optString("kind") == "ask" && it.optString("state") == "open" }.map { it.getString("id") }.filter { it !in passed }))
         .put("turn", JSONObject().put("began", began))
 
@@ -222,11 +224,24 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
             "edit" -> {
                 val item = JSONObject(waitingItem(request).toString()).put("text", request.getString("text"))
                 request.optJSONArray("files")?.let { item.put("files", it) }
+                if (item.remove("changing") != null) held = null
+                set(item)
+            }
+            "change" -> {
+                val item = JSONObject(waitingItem(request).toString())
+                if (request.optBoolean("end")) {
+                    item.remove("changing")
+                    held = null
+                } else {
+                    item.optJSONObject("changing")?.getString("by")?.takeIf { it != request.getString("by") }?.let { throw Refused("It is being changed on $it.") }
+                    item.put("changing", JSONObject().put("by", request.getString("by")))
+                    held = "edit"
+                }
                 set(item)
             }
             "drop" -> {
                 val id = request.getString("id").takeIf { items[it]?.optString("state") in setOf("failed", "unsure") } ?: waitingItem(request).getString("id")
-                items.remove(id)
+                if (items.remove(id)?.has("changing") == true) held = null
                 queue -= id
                 // Nothing is held where nothing waits.
                 if (queue.isEmpty()) held = null

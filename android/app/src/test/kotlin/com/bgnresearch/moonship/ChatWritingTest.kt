@@ -769,6 +769,111 @@ class ChatWritingTest {
         assertEquals(listOf("Run the bench", "Then tag it and push"), program.queue.map { program.items.getValue(it).getString("text") })
     }
 
+    private val keeps = arrayOf("queue", "steer", "move", "draft", "rewind", "change")
+
+    @Test fun aChatThatKeepsAMessageWhileItIsChangedLeavesItWhereItWaits() = test(*keeps) {
+        val phone = phone()
+        val first = program.waiting("Run the bench")
+        val second = program.waiting("Then tag it", files = listOf(onComputer("a.png")))
+        phone.writing.type("Half-written")
+        phone.writing.change(phone.item(second))
+        settled()
+        // Nobody takes it out, and nothing of the queue goes meanwhile.
+        assertEquals(listOf(first, second) to "edit", program.queue to program.held)
+        assertEquals("Ada's phone", phone.item(second).changing)
+        assertTrue(program.did("drop").isEmpty())
+        phone.writing.type("Then tag it and push")
+        phone.writing.send(now = false)
+        assertEquals("Half-written", phone.words)
+        settled()
+        assertEquals("Then tag it and push", program.items.getValue(second).getString("text"))
+        assertEquals(listOf("change", "edit"), program.did.map { it.getString("do") }.filter { it != "draft" })
+        assertNull(program.held)
+        assertNull(phone.item(second).changing)
+        // Left as it was, it waits as it did.
+        phone.writing.change(phone.item(first))
+        settled()
+        phone.writing.leave()
+        settled()
+        assertTrue(program.did("change").last().getBoolean("end"))
+        assertEquals("Run the bench" to null, program.items.getValue(first).getString("text") to program.held)
+        // Taken away while it is changed it holds nothing any more.
+        phone.writing.change(phone.item(first))
+        phone.writing.type("Run the bench twice")
+        settled()
+        assertEquals("edit", program.held)
+        phone.writing.leave()
+        settled()
+        assertEquals(listOf(null, listOf("Run the bench", "Then tag it and push")), listOf(program.held, program.queue.map { program.items.getValue(it).getString("text") }))
+    }
+
+    @Test fun aMessageThatSomebodyElseChangesIsNotChangedHereAndWhatWasWrittenStays() = test(*keeps) {
+        val phone = phone()
+        val id = program.waiting("Run the bench")
+        program.set(JSONObject(program.items.getValue(id).toString()).put("changing", JSONObject().put("by", "iPad")))
+        phone.writing.type("Half-written")
+        phone.writing.change(phone.item(id))
+        settled()
+        assertNull(phone.writing.editing)
+        assertEquals("Half-written", phone.words)
+        assertEquals("Run the bench", program.items.getValue(id).getString("text"))
+        assertEquals("iPad", phone.item(id).changing)
+        assertTrue(program.did("edit").isEmpty() && program.did("send").isEmpty())
+    }
+
+    @Test fun aChangeIsSaidOnceMoreAfterTheLineWasLost() = test(*keeps) {
+        val phone = phone()
+        val id = program.waiting("Run the bench")
+        phone.writing.change(phone.item(id))
+        phone.writing.type("Run the bench tw")
+        settled()
+        // The chat took the phone for gone with its line, and let the message wait as before.
+        program.lose()
+        program.held = null
+        program.items[id] = JSONObject(program.items.getValue(id).toString()).apply { remove("changing") }
+        program.connect(phone.line)
+        settled()
+        assertEquals("edit" to "Ada's phone", program.held to phone.item(id).changing)
+        assertEquals("Run the bench tw", phone.words)
+    }
+
+    // For the folder it was written for.
+
+    @Test fun aMessageNamesTheFolderItsScreenShowedAlsoWhereItGoesLater() = test {
+        val phone = phone()
+        program.phase = "quiet"
+        phone.writing.type("Name them by day")
+        phone.writing.send(now = true)
+        settled()
+        assertEquals("/orbit", program.did("send").single().getString("in"))
+        // Said while nobody hears it, before the conversation went on in another folder: it is for the one it was written in.
+        program.lose()
+        phone.writing.type("And the videos")
+        phone.writing.send(now = true)
+        settled()
+        program.works = "/home/ada/Developer/photo-names"
+        program.connect(phone.line)
+        settled()
+        phone.writing.type("Now the README")
+        phone.writing.send(now = true)
+        settled()
+        assertEquals(listOf("And the videos" to "/orbit", "Now the README" to "/home/ada/Developer/photo-names"),
+            program.did("send").drop(1).map { it.getString("text") to it.getString("in") })
+    }
+
+    @Test fun theFolderOfAMessageIsKnownAfterTheAppEnded() = test {
+        val phone = phone()
+        program.phase = "quiet"
+        program.lose()
+        phone.writing.type("And the videos")
+        phone.writing.send(now = true)
+        settled()
+        program.works = "/home/ada/Developer/photo-names"
+        phone(phone.store)
+        settled()
+        assertEquals("/orbit", program.did("send").single().getString("in"))
+    }
+
     // Over a card.
 
     @Test fun aRefusedNoGivesTheWordsBackForTheSameCard() = test {

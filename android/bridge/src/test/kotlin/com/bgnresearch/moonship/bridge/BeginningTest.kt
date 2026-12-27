@@ -135,6 +135,10 @@ class BeginningTest {
         val failed = api("""{"version":1,"state":"failed","waits":"github.com","why":"github.com did not answer.","detail":"fatal"}""").coming("one")
         assertEquals(Coming.State.Failed, failed.state)
         assertNull(failed.percent)
+        assertFalse(failed.stopped)
+        // Stopped by a person it says no reason, and what had reached the computer of its words' files is named.
+        val stopped = api("""{"version":1,"state":"failed","stopped":true,"said":["Bak"],"attached":[{"name":"photo.jpg","path":"/h/.cache/photo.jpg","type":"image/jpeg","bytes":9},{"name":"lost"}]}""").coming("one")
+        assertEquals(listOf(true, "", listOf("/h/.cache/photo.jpg")), listOf(stopped.stopped, stopped.why, stopped.files))
         assertFalse(api("""{"version":1}""").comingStop("one"))
         assertTrue(api("""{"version":1,"late":true}""").comingStop("one"))
         assertEquals(listOf("coming-stop", "one"), words())

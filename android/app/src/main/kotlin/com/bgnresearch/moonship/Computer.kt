@@ -150,6 +150,8 @@ internal class Computer(
     var hasLogin by mutableStateOf(initial.login != null)
         private set
     var onAttention: (Facts) -> Unit = {}
+    /** The computer that this phone calls so, while it is connected to it. */
+    var near: (name: String) -> Computer? = { null }
 
     /** The attention tone for Terminal [id] as it is now, unless it was muted on the computer, or its plan stopped it and it goes on by
      * itself at the reset. */

@@ -296,16 +296,17 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         }
     }
 
-    /** The answer [choice] to an approval; [words] are the field's, begun under it, and go with its no. The notes on the plan it asks about go with any. */
-    fun answer(card: ChatItem, choice: String, words: String? = null) {
+    /** The answer [choice] to an approval; [words] are the field's, begun under it, and go with its no. The notes on the plan it asks about go with any. [copy]: with the yes to a
+     * folder, what of the files it lacks is to come along. */
+    fun answer(card: ChatItem, choice: String, words: String? = null, copy: List<String> = emptyList()) {
         if (card.id in answering) return
         val told = plans.message(card, words) ?: return notTaken.set(card.id, ChatPlans.TOO_MUCH)
         writing.feels(Felt.Heard)
         answering.add(card.id)
         notTaken.remove(card.id)
         onAnswer()
-        if (words != null) return writing.give(JSONObject().put("do", "answer").put("ask", card.id).put("choice", choice).put("words", told), card.id)
-        scope.launch { answered(card.id, ask { line.answer(card.id, choice, told) }, told) }
+        if (words != null) return writing.give(JSONObject().put("do", "answer").put("ask", card.id).put("choice", choice).put("words", told).putOpt("in", line.folder), card.id)
+        scope.launch { answered(card.id, ask { line.answer(card.id, choice, told, copy) }, told) }
     }
 
     /** The chat answered to what was given for [card] with [words]: where it refused, those of the field are there again. */

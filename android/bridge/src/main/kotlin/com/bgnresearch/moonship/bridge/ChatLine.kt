@@ -30,8 +30,14 @@ class ChatItem internal constructor(val json: JSONObject, val text: String, val 
     val changing: String? get() = json.optJSONObject("changing")?.let { it.written("by") }
     /** Of a message that waits: the folder it was written for, where the conversation works in another by now (0.50). It goes only when a person sends it. */
     val meant: String? get() = if (kind == "user") json.folder("for").ifEmpty { null } else null
+    /** Of a message that waits: its files that are not there yet, each with whoever sends it (0.50). It goes with the last of them. */
+    val awaits: List<BeginOrder.Awaited> get() = if (kind == "user") json.optJSONArray("awaits").objects().map { BeginOrder.Awaited(it.written("name"), it.written("from")) }.filter { it.name.isNotEmpty() } else emptyList()
     /** Of a turn that is over: a folder its agent made in it, in a conversation without a project, that could be one (0.50). */
     val made: ChatMade? get() = if (kind == "turn") json.optJSONObject("made")?.let(ChatMade::of) else null
+    /** Of the note that says so: the repository that was brought for this conversation, and where it is (0.50). */
+    val cloned: ChatClone? get() = if (kind == "note" && json.opt("of") == "clone") json.optJSONObject("clone")?.let(ChatClone::of)?.takeIf { it.folder.isNotEmpty() } else null
+    /** Of a question whether an agent may work in a folder: which folder that is and what is told of it (0.50). */
+    val trust: ChatTrust? get() = if (kind == "ask") ChatTrust.of(json) else null
     /** Whether it is not over: a question waits for its answer, a message for its turn, or a step goes on. What stands over the composer tells of these. */
     val unsettled: Boolean get() = kind == "ask" && state == "open" || kind == "user" && state == "waiting" || kind == "step" && state == "doing"
     /** Whether more of it may come: words that are written, a thought, or a step at work. */
@@ -150,10 +156,14 @@ class ChatState internal constructor(val json: JSONObject) {
     val paused get() = held?.startsWith("Paused") == true
     /** What the queue waits for that is no turn (0.50); [held] is that word then, and nothing to read. */
     val waitsFor: ChatHold? = ChatHold.entries.firstOrNull { it.word == held }
+    /** Why the queue stands still, in a sentence: it goes on once somebody says so. None where it waits for something that comes by itself. */
+    val stands: String? = held.takeIf { waitsFor == null }
     /** Its repository is being brought to its computer; until it is there nothing written goes (0.50). */
     val clone: ChatClone? = json.optJSONObject("clone")?.let(ChatClone::of)
     /** Files that were not pushed and that whoever answered said to bring along: what the chat still waits for (0.50). */
     val wants: List<String> = json.optJSONArray("wants").objects().map { it.written("path", 4096) }.filter { it.isNotEmpty() }
+    /** It only stands in for its agent's own program in the Terminal, which starts once what it waits for is over: until then a person changes what waits here, and says nothing new (0.50). */
+    val standsIn: Boolean = json.opt("then") == "terminal"
     /** It came into another folder, and that can still be taken back (0.50). */
     val moved: ChatMoved? = json.optJSONObject("moved")?.let(ChatMoved::of)
     /** Where its agent works now, where that is told (0.50): it can change, as the conversation becomes a project. */
@@ -172,6 +182,28 @@ enum class ChatHold(internal val word: String) {
     Edit("edit"),
     /** One of it was written for the folder the conversation worked in before. */
     Folder("folder")
+}
+
+/** What a question whether a folder is trusted tells of that (0.50). */
+data class ChatTrust(
+    /** The computer it is on, by the name that has for itself. */
+    val computer: String,
+    val folder: String,
+    /** Where it was brought from, as "github.com/charmbracelet/gum"; "" where it was not. */
+    val address: String,
+    /** Its agent made it, in this conversation. */
+    val made: Boolean,
+    /** The computer it was chosen from, by its name, and the project's folder there: that one has [lacks], */
+    val from: String,
+    val root: String,
+    /** the files that Git leaves out and a clone lacks. */
+    val lacks: List<SecretFile>,
+) {
+    internal companion object {
+        fun of(json: JSONObject) = json.folder("folder").ifEmpty { null }?.let { folder ->
+            ChatTrust(json.written("computer"), folder, json.written("address"), json.opt("made") == true, json.written("from"), json.folder("root"), SecretFile.list(json.optJSONArray("private")))
+        }
+    }
 }
 
 /** A repository on its way to the computer of a chat, which waits for it (0.50). */

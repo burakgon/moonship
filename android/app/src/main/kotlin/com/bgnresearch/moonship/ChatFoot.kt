@@ -247,7 +247,8 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         if (finding == null) FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
         // What is written stays in sight also where the conversation takes no words any more.
         if (finding != null) ChatFindRow(room, finding)
-        else if (room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens) { focused = it }
+        // What waits for an agent that is to start in the Terminal can be changed here, and nothing else written: that has its own prompt.
+        else if (if (room.state?.standsIn == true) writing.editing != null else room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens) { focused = it }
         else StopRow(state, session, room, saying, over)
     }
     when (page) {
@@ -346,7 +347,7 @@ internal fun crowded(): Boolean {
 
 /** Is there only where there is room for all of it or, where it [scrolls], for one row: a strip of it would say nothing and take no press. It is
  * not taken apart meanwhile. */
-private fun Modifier.orAway(scrolls: Boolean = false) = layout { measurable, constraints ->
+internal fun Modifier.orAway(scrolls: Boolean = false) = layout { measurable, constraints ->
     val most = constraints.maxHeight
     val row = (Measure.target + 4.dp).roundToPx()
     val placed = measurable.measure(constraints.copy(minHeight = 0, maxHeight = if (scrolls) maxOf(most, row) else Constraints.Infinity))
@@ -377,7 +378,7 @@ private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: Card
         is FootCard.Asks -> key(card.turn) {
             LaunchedEffect(folded) { if (!folded) room.asks.opens() }
             when (val ask = card.ask) {
-                is ChatAsk.Allow -> AllowCard(room, ask, folded, keys, modifier, unfold)
+                is ChatAsk.Allow -> ask.item.trust?.let { TrustCard(room, ask, it, folded, keys, modifier, unfold) } ?: AllowCard(room, ask, folded, keys, modifier, unfold)
                 is ChatAsk.Question -> QuestionCard(room, ask, folded, keys, modifier, unfold)
             }
         }
