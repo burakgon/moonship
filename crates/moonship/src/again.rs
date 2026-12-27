@@ -110,8 +110,8 @@ pub fn held(keeper: Keeper) -> Held {
 /// What is kept on the disk of the Terminals of `keeper`: none, where the file
 /// tells of another's.
 fn kept(keeper: Keeper) -> Option<Layout> {
-    let (owner, layout) = restore::read(&restore::path()?)?;
-    ((owner.0 as sys::Pid, owner.1) == (keeper.pid, keeper.started)).then_some(layout)
+    let saved = restore::read(&restore::path()?)?;
+    ((saved.owner.0 as sys::Pid, saved.owner.1) == (keeper.pid, keeper.started)).then_some(saved.layout)
 }
 
 fn read(keeper: Keeper) -> io::Result<Held> {

@@ -28,9 +28,10 @@ struct Seen {
     route: Connection,
     since: Instant,
     step: Step,
-    /// How many Terminals it held, and how many of them in temp projects.
+    /// How many Terminals it held, and how many of them do not come back:
+    /// those without a project where no agent has a conversation.
     held: usize,
-    temps: usize,
+    shells: usize,
     /// Nobody meant it to end.
     killed: bool,
 }
@@ -91,12 +92,13 @@ impl Viewer {
         let front = self.connection.same(&route);
         let bar = if front { self.bar.as_ref() } else { self.fleet.bar(&route) };
         let held: Vec<u32> = bar.map(|bar| bar.ids().into_iter().filter(|&id| bar.terminal_facts(id).is_some()).collect()).unwrap_or_default();
-        let temps = held.iter().filter(|&&id| bar.is_some_and(|bar| bar.workspace_of(id).is_some_and(|ws| ws.temp))).count();
+        let alone = |bar: &Bar, id: u32| bar.workspace_of(id).is_some_and(|ws| ws.temp && !bar.projects.offers.kept(&ws.id));
+        let shells = held.iter().filter(|&&id| bar.is_some_and(|bar| alone(bar, id))).count();
         let killed = route.killed();
         let step = if killed && self.ended.began.is_none_or(|at| at.elapsed() > SOON) { Step::Rests } else { Step::Waits };
         eprintln!("moonship: the Keeper of this computer ended, {}", if killed { "killed" } else { "shut down" });
         self.terminals_ended(view, &route);
-        self.ended.seen = Some(Seen { route, since: Instant::now(), step, held: held.len(), temps, killed });
+        self.ended.seen = Some(Seen { route, since: Instant::now(), step, held: held.len(), shells, killed });
         view.request_frame();
     }
 
@@ -144,7 +146,7 @@ impl Viewer {
         }
         let Some(seen) = self.ended.seen.take() else { return };
         if seen.killed && seen.held > 0 {
-            let says = lines(seen.held, seen.temps);
+            let says = lines(seen.held, seen.shells);
             // A person who has a window of its own of this computer before
             // them reads it there, once that is at the next one too.
             match windows::front_beside(view, seen.route.name()) {
@@ -203,15 +205,15 @@ impl Viewer {
 }
 
 /// What ended, what is gone with it, and what is back.
-fn lines(held: usize, temps: usize) -> Vec<(Tone, String)> {
+fn lines(held: usize, shells: usize) -> Vec<(Tone, String)> {
     let mut lines = vec![(Tone::Plain, "Every program in the Terminals ended with it, and the text in them is gone.".to_owned())];
-    match temps {
+    match shells {
         0 => {}
-        1 => lines.push((Tone::Plain, "The tab of a temp project did not come back. Its folder is still there.".into())),
-        n => lines.push((Tone::Plain, format!("The {n} tabs of temp projects did not come back. Their folders are still there."))),
+        1 => lines.push((Tone::Plain, "The tab of a shell without a project did not come back. Its folder is still there.".into())),
+        n => lines.push((Tone::Plain, format!("The {n} tabs of shells without a project did not come back. Their folders are still there."))),
     }
-    if held > temps {
-        let tabs = if temps == 0 { "Your tabs" } else { "Your other tabs" };
+    if held > shells {
+        let tabs = if shells == 0 { "Your tabs" } else { "Your other tabs" };
         lines.push((Tone::Plain, format!("{tabs} and chats are back, with what you had written there and not sent. Agents are back in their conversations where they can be.")));
     }
     lines
@@ -223,10 +225,10 @@ mod tests {
 
     #[test]
     fn what_ended_is_said_with_what_is_back_and_no_tab_is_promised_that_is_not() {
-        let said = |held, temps| lines(held, temps).into_iter().skip(1).map(|(_, line)| line).collect::<Vec<_>>();
+        let said = |held, shells| lines(held, shells).into_iter().skip(1).map(|(_, line)| line).collect::<Vec<_>>();
         let rest = "and chats are back, with what you had written there and not sent. Agents are back in their conversations where they can be.";
         assert_eq!(said(3, 0), [format!("Your tabs {rest}")]);
-        assert_eq!(said(3, 1), ["The tab of a temp project did not come back. Its folder is still there.".to_owned(), format!("Your other tabs {rest}")]);
-        assert_eq!(said(2, 2), ["The 2 tabs of temp projects did not come back. Their folders are still there."]);
+        assert_eq!(said(3, 1), ["The tab of a shell without a project did not come back. Its folder is still there.".to_owned(), format!("Your other tabs {rest}")]);
+        assert_eq!(said(2, 2), ["The 2 tabs of shells without a project did not come back. Their folders are still there."]);
     }
 }

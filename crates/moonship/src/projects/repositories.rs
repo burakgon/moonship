@@ -520,8 +520,8 @@ pub(super) type Row<'a> = (&'a str, &'a str, Option<&'a str>);
 pub(crate) struct KeptRow {
     id: String,
     folder: String,
-    /// It is a temp project's, whose folder may be in a repository: that is
-    /// the one it has.
+    /// It is without a project, in a folder that may be in a repository: that
+    /// is the one it has.
     temp: bool,
     /// The project's folder and the work's place, of a piece of work that
     /// Moonship laid out.
@@ -530,11 +530,11 @@ pub(crate) struct KeptRow {
     others: Vec<[String; 3]>,
 }
 
-/// Said of a temp project where a work's folders stand.
+/// Said of what is without a project where a work's folders stand.
 const TEMP: &str = "temp";
 
 impl KeptRow {
-    /// The row of a temp project, which has no other repository.
+    /// The row of a folder without a project, which has no other repository.
     pub fn temp(id: &str, folder: &str) -> Self {
         Self { id: id.to_owned(), folder: folder.to_owned(), temp: true, work: None, others: Vec::new() }
     }

@@ -490,19 +490,21 @@ fn servers(app: &mut App) -> Option<([i32; 4], String)> {
     Some((rect_of(line, "foot-servers servers "), line.splitn(7, ' ').nth(6).unwrap().to_owned()))
 }
 
-/// A Terminal opened in the home folder makes Home a workspace of the
-/// list: a server outside every Terminal counts by a folder below the home
-/// folder that is a project's, and the home folder itself makes none the
-/// work's, as it would every daemon that works under it.
+/// The home folder is in the list without a project where a Terminal is open
+/// there, and as one where a person added it: a server outside every Terminal
+/// counts by a folder below the home folder that is a project's, and the home
+/// folder itself makes none the work's, as it would every daemon that works
+/// under it.
 #[test]
 fn a_workspace_at_home_makes_no_server_that_works_under_the_home_folder_the_works() {
     let host = Client::new();
     computer(&host, "");
     terminal_in(&host, "", "Home");
+    host.ok(&["projects", "add", host.0.to_str().unwrap()]);
     let in_project = Serving::python(&host.0.join("Orbit/web"));
     let daemon = Serving::java(&host, &host.0.join("daemons"));
     let mut app = window(&host, true);
-    until(|| app.row("local.Home").is_some());
+    until(|| app.row("local.Home").is_some() && app.scene().contains("\ntemp local.Home "));
     until(|| servers(&mut app).is_some());
     let (rect, words) = servers(&mut app).unwrap();
     let tip = tip_of(&mut app, rect);

@@ -110,6 +110,11 @@ pub(super) fn folder() -> Option<PathBuf> {
 pub(super) fn key() -> Option<String> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder()?).ok()?;
+    new_key()
+}
+
+/// Such a name for one whose files may have no room yet.
+pub(super) fn new_key() -> Option<String> {
     let mut bytes = [0; 8];
     sys::random(&mut bytes).ok()?;
     Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect())

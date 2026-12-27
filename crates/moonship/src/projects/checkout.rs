@@ -218,7 +218,7 @@ impl Head {
 
 /// A folder whose branch is followed.
 struct Folder {
-    /// The checkout may be around it: a temp project's folder.
+    /// The checkout may be around it: a folder without a project.
     within: bool,
     open: bool,
     head: Option<Head>,

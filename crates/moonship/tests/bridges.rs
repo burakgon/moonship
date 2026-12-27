@@ -428,11 +428,25 @@ push @tells, "lastStart" if $version lt "0.27";
 # Before 0.28 a window is told no value of a profile's variables, and no
 # variable is called anew: those words are refused.
 my $before28 = $before27 || $version eq "0.27";
-# Before 0.26 a Core tells not whether it keeps its computer awake: the
-# flag that ends its Sidebar while it does, 4 bytes before the end of a
-# reply 13, is told as not, in each channel's stream of replies.
+# Before 0.50 none tells when its person wrote: what stands last in its
+# Sidebar, a reply 13, between two of its flags, is given a count that nothing
+# fits. Before 0.26 a Core tells not whether it keeps its computer awake: the
+# flag that ends its Sidebar while it does, and each before it that ends an
+# empty part, is told as not. Both in each channel's stream of replies.
 my $held = $version eq "0.24" || $version eq "0.25"; my (%head, %left, %size, %tag);
-sub unheld {
+sub unwritten {
+    my $told = shift; my $end = length($told) - 4; my $flag = substr($told, -4);
+    for my $at (1 .. $end - 8) {
+        next if substr($told, $at, 4) ne $flag;
+        my ($n, $i) = (unpack("V", substr($told, $at + 4, 4)), $at + 8);
+        next if $n * 24 > $end - $i;
+        for (1 .. $n) { $i += 24 + ($i + 8 > $end ? $end : unpack "V", substr($told, $i + 4, 4)) }
+        if ($i == $end) { substr($told, $at + 4, 4) = "\xff" x 4; last }
+    }
+    $told =~ s/((?:\x01\0{7}){2,}\x01\0{3})/"\0" x length $1/e if $held;
+    $told
+}
+sub before {
     my ($c, $data) = @_; my $i = 0;
     while ($i < length $data) {
         my $rest = length($data) - $i;
@@ -444,8 +458,9 @@ sub unheld {
         }
         my $at = $size{$c} - $left{$c}; my $k = $left{$c}; $k = $rest if $k > $rest;
         $tag{$c} = ord substr($data, $i, 1) if $at == 0;
+        if ($tag{$c} == 13 && $k == $size{$c}) { substr($data, $i, $k) = unwritten(substr($data, $i, $k)) }
         my $flag = $size{$c} - 4 - $at;
-        if ($tag{$c} == 13 && $flag >= 0 && $flag < $k && substr($data, $i + $flag, 1) eq "\x01") { substr($data, $i + $flag, 1) = "\0" }
+        if ($held && $tag{$c} == 13 && $flag >= 0 && $flag < $k && substr($data, $i + $flag, 1) eq "\x01") { substr($data, $i + $flag, 1) = "\0" }
         $i += $k; $left{$c} -= $k;
     }
     $data
@@ -462,7 +477,7 @@ while (1) {
         # Before 0.38 none tells whose conversations it reads.
         $data =~ s/"agents"(:\[\{"name":"claude","title":)/"-gents"$1/g;
         my ($kind, $c) = unpack "CV", $head;
-        if ($held && $kind == 2) { $data = unheld($c, $data) } elsif ($kind == 3) { delete $head{$c}; delete $left{$c} }
+        if ($kind == 2) { $data = before($c, $data) } elsif ($kind == 3) { delete $head{$c}; delete $left{$c} }
     }
     # Before 0.40 the list knows no answer that was seen.
     elsif ($data =~ /^.{4}\x82/s) { $data =~ s/^(.{9}\x04\0\0\0)seen/$1-een/s; $data =~ s/(\x05\0\0\0)kinds/$1-inds/g if $before31 }

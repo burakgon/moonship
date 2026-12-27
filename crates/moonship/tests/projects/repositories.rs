@@ -318,7 +318,7 @@ fn read_by_0_39(frame: &[u8]) -> (Vec<(String, String, String)>, Vec<u32>) {
         let tag = at.u32();
         let mut part = At(at.bytes());
         match tag {
-            // The temp projects.
+            // What is without a project.
             1 => {
                 for _ in 0..part.u32() {
                     let _row = (part.str(), part.str(), part.str());
@@ -383,7 +383,7 @@ fn a_list_with_section_four_is_read_by_a_window_from_before() {
         number(&mut whole, told.len());
         whole.extend(told);
         assert!(frame.ends_with(&last) || frame.ends_with(&whole), "{case}");
-        // And one from before temp projects is told nothing of it at all.
+        // And one that asks for no more than the saved is told nothing of it.
         for word in ["with-tasks", "with-titles"] {
             let (read, known) = read_by_0_39(&host.core(&[word, "list"]));
             assert_eq!((read.len(), known), (rows(&list).len(), vec![]), "{case}");

@@ -59,6 +59,49 @@ fn each_interactive_agent_gets_one_literal_first_message_on_its_computer() {
     assert!(!repo.join("escaped").exists());
 }
 
+/// The same without a project: in the very folder it is asked for, on the
+/// computer that has it, and one more tab where something is there already.
+#[test]
+fn work_without_a_project_starts_with_its_agent_its_model_and_its_first_words() {
+    let (here, there) = (Host::new(), Host::new());
+    for name in ["claude", "codex"] {
+        there.install(&format!("bin/{name}"), RECORD);
+    }
+    here.bridge_to(&there);
+    let notes = there.0.join("Notes");
+    fs::create_dir(&notes).unwrap();
+    let temp = |words: &[&str]| here.ok(&[&["--on", "studio", "projects", "temp"], words].concat());
+    let folder = |answer: &str| fs::read_to_string(there.0.join(format!("{}.ready", integer(answer, "terminal")))).unwrap().trim_end().to_owned();
+    let first = temp(&[notes.to_str().unwrap(), "--agent", "claude", "--model", "fable", "--effort", "high", "--task", "--sort them"]);
+    assert_eq!(first, format!(r#"{{"version":1,"terminal":1,"id":"{}"}}"#, field(&first, "id")));
+    assert_eq!(recorded(&there, 1), "--model\0fable\0--effort\0high\0--\0--sort them\0");
+    assert_eq!(folder(&first), notes.to_str().unwrap());
+    // Its words from the standard input, and with no folder in the home.
+    let read = |words: &[&str]| {
+        let mut child = here.command(&[&["--on", "studio", "projects", "temp"], words].concat()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"and those").unwrap();
+        let answer = child.wait_with_output().unwrap();
+        assert!(answer.status.success());
+        String::from_utf8(answer.stdout).unwrap()
+    };
+    let second = read(&["~/Notes", "--agent", "codex", "--task", "-"]);
+    assert_eq!(field(&second, "id"), field(&first, "id"));
+    assert_eq!((recorded(&there, 2).as_str(), folder(&second).as_str()), ("--\0and those\0", notes.to_str().unwrap()));
+    let home = read(&["--agent", "codex", "--task", "-"]);
+    assert_eq!((recorded(&there, 3).as_str(), folder(&home).as_str()), ("--\0and those\0", there.0.to_str().unwrap()));
+    let list = there.ok(&["projects", "list"]);
+    assert!(list.contains(r#""workspaces":[]"#) && super::temps::temps(&list).contains(r#""terminals":[1,2]"#) && super::temps::temps(&list).contains(r#""terminals":[3]"#), "{list}");
+    // What cannot start leaves nothing behind.
+    let other = there.0.join("Other");
+    fs::create_dir(&other).unwrap();
+    for words in [&["--agent", "pi"][..], &["--agent", "claude", "--model", "a b"], &["--task", "test"], &["--agent", "codex", "--base", &"a".repeat(64)], &["--agent"], &["--name", "Sort"]] {
+        there.fails(&[&["projects", "temp", other.to_str().unwrap()], words].concat());
+    }
+    assert_eq!(there.core(&["temp", other.to_str().unwrap(), "codex", "/bin/sh", "test"])[0], 4);
+    assert_eq!(there.ok(&["projects", "list"]), list);
+    assert_eq!(here.ok(&["layout"]), "");
+}
+
 #[test]
 fn stdin_and_a_lost_reply_never_send_the_task_again_after_handoff_or_restore() {
     let host = Host::new();

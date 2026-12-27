@@ -1004,9 +1004,10 @@ mod tests {
             assert_eq!(need(&projects(&[with, "settings", "/p", "set", "a", "b"])), Need::Person("change a project's settings or read its variables"));
             assert_eq!(need(&projects(&[with, "list"])), Need::Anyone);
         }
-        // A temp project is anyone's to make and to keep, as a project is
-        // anyone's to add.
+        // Work without a project is anyone's to begin and to keep as one, as
+        // a project is anyone's to add.
         assert_eq!(need(&projects(&["temp", "/p"])), Need::Anyone);
+        assert_eq!(need(&projects(&["temp", "/p", "codex", "/bin/codex", "Fix it"])), Need::Anyone);
         assert_eq!(need(&projects(&["keep", "ws"])), Need::Anyone);
         assert_eq!(need(&projects(&["actions", "/p"])), Need::Anyone);
         assert_eq!(need(&projects(&["actions", "/p", "run", "Dev"])), Need::Anyone);

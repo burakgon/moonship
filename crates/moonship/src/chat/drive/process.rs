@@ -177,7 +177,11 @@ impl Process {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        let mut child = command.spawn()?;
+        let mut child = command.spawn().map_err(|e| match command.get_current_dir() {
+            // As on a drive that is away: the program may well be there.
+            Some(folder) if !folder.is_dir() => io::Error::new(e.kind(), format!("its folder is not there: {}", folder.display())),
+            _ => e,
+        })?;
         let pid = child.id() as sys::Pid;
         let out = child.stdout.take();
         let err = child.stderr.take();

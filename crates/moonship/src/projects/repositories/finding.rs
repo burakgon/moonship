@@ -104,8 +104,8 @@ pub(in crate::projects) fn look_in(core: &mut UnixStream, folder: &str) -> bool 
     !now().row("", folder).repositories.is_empty()
 }
 
-/// After a folder was saved, by its path or by the id of the temp project
-/// it was: what is in it is looked for. `list` is what the Core answered,
+/// After a folder was saved, by its path or by the id it had without a
+/// project: what is in it is looked for. `list` is what the Core answered,
 /// which is told anew where there is any.
 pub(in crate::projects) fn after_saving(core: &mut UnixStream, saved: &str, list: String) -> String {
     let folder = if valid_id(saved) { saved_place(core, saved).ok() } else { expand(saved).and_then(|path| asked::real(path.to_str()?)) };

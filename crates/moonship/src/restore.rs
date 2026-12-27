@@ -21,6 +21,15 @@ use crate::wire::{Reader, Writer};
 /// it started, which tells it from any process given the number later.
 pub type Owner = (u32, u64);
 
+/// What a file tells.
+pub struct Saved {
+    pub owner: Owner,
+    pub layout: Layout,
+    /// Which of its Terminals are without a project, and in which folder, as
+    /// the catalog of projects keeps it (0.50): nothing where none are.
+    pub temps: Vec<u8>,
+}
+
 /// Where the file is: `MOONSHIP_RESTORE`, as tests say, or
 /// `moonship/restore` in the user's state folder.
 pub fn path() -> Option<PathBuf> {
@@ -56,16 +65,19 @@ pub(crate) fn account_path_of(home: Option<&OsStr>, account: Option<&Path>, stat
     Some(state.join("moonship").join("restore"))
 }
 
-pub fn encode(owner: Owner, layout: &Layout) -> Vec<u8> {
+pub fn encode(owner: Owner, layout: &Layout, temps: &[u8]) -> Vec<u8> {
     let mut w = Writer::default();
     w.tag(VERSION).u32(owner.0).u64(owner.1).bytes(&layout.encode());
+    if !temps.is_empty() {
+        w.bytes(temps);
+    }
     w.finish()
 }
 
 /// What a file tells, if it is one this version reads: as anything may
 /// have written it, one whose layout does not read is none. What a later
 /// version adds at its end is left unread.
-pub fn decode(bytes: &[u8]) -> Option<(Owner, Layout)> {
+pub fn decode(bytes: &[u8]) -> Option<Saved> {
     let len = u32::from_le_bytes(*bytes.first_chunk::<4>()?) as usize;
     let mut r = Reader(&bytes[4..]);
     if len != r.0.len() || r.u8()? != VERSION {
@@ -73,13 +85,14 @@ pub fn decode(bytes: &[u8]) -> Option<(Owner, Layout)> {
     }
     let owner = (r.u32()?, r.u64()?);
     let layout = Layout::decode(r.bytes()?)?;
-    Some((owner, layout))
+    let temps = r.bytes().unwrap_or_default().to_vec();
+    Some(Saved { owner, layout, temps })
 }
 
 /// What the file at `path` tells, if anything: one larger than this
 /// version ever writes is none. Of one that a power cut left empty or short,
 /// what was flushed last.
-pub fn read(path: &Path) -> Option<(Owner, Layout)> {
+pub fn read(path: &Path) -> Option<Saved> {
     let bytes = held(path)?;
     if whole(&bytes) { decode(&bytes) } else { decode(&held(&beside(path, FLUSHED))?) }
 }
@@ -208,11 +221,11 @@ mod tests {
     fn tabs(ids: &[u32]) -> Vec<u8> {
         let mut layout = Layout::default();
         layout.reconcile(ids);
-        encode(OWNER, &layout)
+        encode(OWNER, &layout, &[])
     }
 
     fn told(path: &Path) -> Option<Vec<u32>> {
-        read(path).map(|(_, layout)| layout.terminals())
+        read(path).map(|saved| saved.layout.terminals())
     }
 
     #[test]
@@ -246,6 +259,27 @@ mod tests {
         left.sort();
         assert_eq!(left, ["restore", "restore.flushed"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Which of them are without a project stands behind the layout, where a
+    /// version of before stops, and only where any is: the file is as it was
+    /// else.
+    #[test]
+    fn what_is_without_a_project_is_told_behind_the_layout_and_only_where_there_is_any() {
+        let mut layout = Layout::default();
+        layout.reconcile(&[1, 2]);
+        let of_before = {
+            let mut w = Writer::default();
+            w.tag(VERSION).u32(OWNER.0).u64(OWNER.1).bytes(&layout.encode());
+            w.finish()
+        };
+        assert_eq!(encode(OWNER, &layout, &[]), of_before);
+        let with = encode(OWNER, &layout, b"three rows");
+        assert_eq!(with[4..of_before.len()], of_before[4..]);
+        for (file, temps) in [(&of_before, &b""[..]), (&with, b"three rows")] {
+            let saved = decode(file).unwrap();
+            assert_eq!((saved.owner, saved.layout.terminals(), saved.temps.as_slice()), (OWNER, vec![1, 2], temps));
+        }
     }
 
     #[test]

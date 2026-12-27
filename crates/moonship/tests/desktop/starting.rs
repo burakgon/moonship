@@ -255,8 +255,9 @@ pub(super) fn words(app: &mut App) -> String {
 #[test]
 fn the_card_calls_the_home_folder_home_as_the_list_does() {
     let host = Client::new();
-    let out = host.command(&["open", "--", "cat"]).current_dir(&host.0).output().unwrap();
-    assert!(out.status.success(), "{out:?}");
+    // A project only as a person adds it.
+    let list = host.ok(&["projects", "add", host.0.to_str().unwrap()]);
+    host.ok(&["projects", "open", first_workspace(&list)]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Home ");
@@ -2109,7 +2110,7 @@ pub(super) fn heading(app: &mut App) -> String {
 }
 
 #[test]
-fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which_is_a_project_then() {
+fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which_is_no_project_by_it() {
     let host = Client::new();
     let mut app = first_run(&host);
     // Nothing was started, nothing was made a project; the page is headed
@@ -2133,19 +2134,22 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which
     assert_eq!(host.ok(&["layout"]), "");
     assert!(host.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
     // That key, as the keyboard sends it: the shell in the home folder,
-    // which is a project from then on.
+    // which stands in the list without a project.
     for kind in ["down", "up"] {
         app.ask(&format!("key {kind} {key}"));
     }
     until(|| app.scene().contains("\npane ") && !app.scene().contains("new-workspace page "));
     let terminal = host.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("tab ")).map(str::to_owned).unwrap();
     assert_terminal_folder(&host, &terminal, ".");
-    until(|| host.ok(&["projects", "list"]).matches(r#""project":"#).count() == 1);
-    // Closed, the page stands on it, and says no more of ⌘T.
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.contains(r#""workspaces":[]"#) && list.contains(r#""general":true"#), "{list}");
+    see(&mut app, "\ntemp local.Home ");
+    // Closed, it is as it was: the page asks for a folder, and says where a
+    // shell is.
     host.ok(&["close", &terminal]);
     see(&mut app, "new-workspace page ");
-    until(|| halves(&mut app).iter().any(|half| half.0 == "folder"));
-    assert!(!app.scene().contains("\nnew-shell "), "{}", app.scene());
+    until(|| half(&mut app, "choose") == asks_for_a_folder() && app.scene().contains("\nnew-shell "));
+    assert!(!app.scene().contains("\ntemp "), "{}", app.scene());
 }
 
 #[test]

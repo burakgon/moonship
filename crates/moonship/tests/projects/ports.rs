@@ -66,7 +66,7 @@ fn each_workspace_has_ten_ports_of_its_own_and_the_same_after_a_restart() {
     assert_ne!(one.2, two.2);
     assert!(host.ok(&["projects", "list"]).contains(r#""ports":true"#));
     // The project's own folder keeps the ports its servers always had, and
-    // so does a temp project, though it is in a workspace's folder.
+    // so does work without a project, though it is in a workspace's folder.
     assert_eq!(told(&host, &repo), NONE);
     assert_eq!(row(&host, "main").2, None);
     let temp = host.ok(&["projects", "temp", one.1.to_str().unwrap()]);

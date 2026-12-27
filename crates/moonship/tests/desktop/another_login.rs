@@ -260,7 +260,7 @@ fn agents_at_work_words_not_sent_and_a_temp_project_are_named_and_conversations_
         WHERE,
         "Busy Claude Code is still working.",
         "Lost What you typed in “Fix login” and did not send is lost.",
-        "Lost The tab of a temp project does not come back. Its folder stays.",
+        "Lost The tab of a shell without a project does not come back. Its folder stays.",
         "Plain The conversation in “Rebase” does not come back by itself.",
         "Plain Your other tabs and your other agents’ conversations come back. The text in the Terminals does not.",
     ]);

@@ -758,7 +758,7 @@ impl Keeper {
     fn restore(runtime: Runtime, fd: RawFd) -> io::Result<Self> {
         #[cfg(target_os = "linux")]
         sys::keep_boot(|| {
-            let ((pid, started), _) = crate::restore::read(&crate::restore::path()?)?;
+            let (pid, started) = crate::restore::read(&crate::restore::path()?)?.owner;
             (pid == std::process::id()).then_some(started)
         });
         let bytes = handoff::read_state(fd)?;

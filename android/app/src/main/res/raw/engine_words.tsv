@@ -1311,6 +1311,10 @@ Too many temp projects are open. Close one first.	Çok fazla geçici proje açı
 Cannot start a temp project. Check Moonship’s runtime folder on this computer.	Geçici proje başlatılamıyor. Bu bilgisayarda Moonship’in çalışma klasörünü denetleyin.
 Keep this temp project first.	Önce bu geçici projeyi saklayın.
 This is not a temp project. Refresh Projects.	Bu, geçici bir proje değil. Projeler’i yenileyin.
+Too many folders without a project are open. Close one first.	Projesiz olarak çok fazla klasör açık. Önce birini kapatın.
+Cannot start work without a project. Check Moonship’s runtime folder on this computer.	Projesiz bir iş başlatılamıyor. Bu bilgisayarda Moonship’in çalışma klasörünü denetleyin.
+Turn it into a project first.	Önce onu bir projeye dönüştürün.
+This is a project already, or gone. Refresh Projects.	Bu zaten bir proje ya da artık yok. Projeler’i yenileyin.
 Close this workspace’s Terminals before forgetting it.	Unutmadan önce bu çalışma alanının Terminallerini kapatın.
 Enter a workspace name on one line, up to 512 bytes.	Çalışma alanına tek satırlık, en çok 512 baytlık bir ad verin.
 This workspace folder moved or is unavailable. Check the folder on this computer.	Bu çalışma alanının klasörü taşınmış ya da ona ulaşılamıyor. Klasöre bu bilgisayarda bakın.

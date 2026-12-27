@@ -162,12 +162,12 @@ fn changes_says_what_it_leaves_out_of_a_home_that_is_a_repository() {
 #[test]
 fn new_temp_project_here_opens_in_the_folder_of_the_menu() {
     let host = Client::new();
-    terminal_in(&host, "Orbit/crates", "Inner");
     terminal_in(&host, "Orbit", "Console");
+    terminal_in(&host, "Orbit/crates", "Inner");
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    host.ok(&["focus", "2"]);
-    see(&mut app, "\npane 2 ");
+    host.ok(&["focus", "1"]);
+    see(&mut app, "\npane 1 ");
     app.show_files("folder crates");
     app.menu_of("explorer-folder crates");
     app.choose("New Temp Project Here");

@@ -6,6 +6,7 @@ mod checkout;
 mod creation;
 mod deletion;
 pub(crate) mod leaving;
+mod general;
 mod github;
 pub(crate) mod issues;
 mod github_pull;
@@ -121,11 +122,14 @@ pub(crate) fn valid_title(s: &str) -> bool {
 
 const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
 
-  list                                  show saved workspaces, temp projects and agents
+  list                                  show saved workspaces, work without a project
+                                        and agents
   add PATH                              remember a folder on this computer
-  temp [FOLDER]                         start a shell in a folder as it is, as a temp
-                                        project: never saved, gone with its last tab
-  keep ID                               save a temp project: as a project, or as a
+  temp [FOLDER] [--agent PROGRAM] [--task TEXT]
+                                        work in a folder as it is, without a project:
+                                        a shell, which goes with its last tab, or an
+                                        agent, which comes back after a restart
+  keep ID                               make a project of what has none, or a
                                         workspace of the project its folder is in
   open ID                               start a shell in this workspace
   share ID NAME [--agent PROGRAM] [--task TEXT]
@@ -325,8 +329,9 @@ fn typed(args: &[&str]) -> Result<(), String> {
     if let ["commit" | "amend", _, _, text] | ["commit" | "amend", _, _, text, "--", ..] | ["pr", _, _, _, _, text, ..] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] | ["pull-do", _, _, "line", _, _, _, _, text, ..] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
-    } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
-        && let Some(pair) = options.as_chunks_mut::<2>().0.iter_mut().find(|pair| **pair == ["--task", "-"])
+    } else if let ["create" | "share", _, _, options @ ..] | ["temp", options @ ..] = args.as_mut_slice()
+        && let at = options.iter().position(|word| word.starts_with("--")).unwrap_or(options.len())
+        && let Some(pair) = options[at..].as_chunks_mut::<2>().0.iter_mut().find(|pair| **pair == ["--task", "-"])
     {
         use std::io::Read;
         std::io::stdin().take(TASK_LIMIT as u64 + 1).read_to_string(&mut input).map_err(|e| e.to_string())?;
@@ -361,18 +366,20 @@ fn typed(args: &[&str]) -> Result<(), String> {
             owned.extend_from_slice(rest);
             return run(stream, false, &owned).map(|text| print(&text));
         }
-        // A temp project in the folder this was typed in, or in one named
-        // from here; on another computer, with no folder, in its home.
-        ["temp"] if !remote => {
-            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
-            absolute = cwd.to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-            return run(stream, false, &["temp", &absolute]).map(|text| print(&text));
-        }
-        ["temp"] => return run(stream, true, &["temp", "~"]).map(|text| print(&text)),
-        ["temp", folder] if !remote && !folder.starts_with(['/', '~']) => {
-            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
-            absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-            return run(stream, false, &["temp", absolute.trim_end_matches("/.")]).map(|text| print(&text));
+        // Work without a project in the folder this was typed in, or in one
+        // named from here; on another computer, with no folder, in its home.
+        ["temp", rest @ ..] => {
+            let (folder, options) = rest.split_first().filter(|(first, _)| !first.starts_with("--")).map_or((None, rest), |(folder, options)| (Some(*folder), options));
+            let folder = match folder {
+                Some(folder) if remote || folder.starts_with(['/', '~']) => folder,
+                None if remote => "~",
+                named => {
+                    let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+                    absolute = named.map_or(cwd.clone(), |folder| cwd.join(folder)).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+                    absolute.trim_end_matches("/.")
+                }
+            };
+            return run(stream, remote, &[&["temp", folder], options].concat()).map(|text| print(&text));
         }
         // Where a clone or a new project goes, named from here.
         [word @ ("clone" | "new"), first, folder, rest @ ..] if !remote && !folder.starts_with(['/', '~']) => {
@@ -600,6 +607,11 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     if !remote && let ["share", id, name, options @ ..] = args {
         return creation::share(stream, id, name, options);
+    }
+    if !remote && let ["temp", folder, options @ ..] = args
+        && !options.is_empty()
+    {
+        return creation::temp(stream, folder, options);
     }
     if !remote && let ["delete", id] = args {
         return deletion::delete(stream, id, None);

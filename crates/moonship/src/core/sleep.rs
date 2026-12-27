@@ -977,12 +977,44 @@ impl Core {
     /// the Terminals that wait to be brought back stay, and those of another
     /// Keeper that lives.
     pub(super) fn clear_sleepers(&self) {
-        let waits = self.restore_path.as_deref().and_then(restore::read).map(|(owner, _)| owner);
+        let waits = self.restore_path.as_deref().and_then(restore::read).map(|saved| saved.owner);
         let here = |sleeper: &Sleeper| self.terminals.get(&sleeper.terminal).is_some_and(|t| t.rest.sleeper.is_some());
         sleeper::clear(|sleeper| {
             let owner = sleeper.owner;
             if owner == self.owner { here(sleeper) } else { waits == Some(owner) || sys::process(owner.0 as Pid).is_some_and(|keeper| keeper.started == owner.1) }
         });
+    }
+
+    /// Lays an agent down that was awake before a reboot and whose `folder` is
+    /// not there now: it says so, in a Terminal of `workspace`, and nothing is
+    /// started. It goes on in its conversation once that is there again and a
+    /// person wakes it. Which Terminal, if `command` opens a conversation of
+    /// an agent that can sleep.
+    pub(super) fn lay_down(&mut self, command: Vec<String>, folder: String, shell: Option<&str>, profile: (&str, &str), workspace: Option<String>) -> Option<u32> {
+        let agent = Agent::offered(command.first()?).filter(|agent| SLEEP.contains(agent))?;
+        let sleeper = Sleeper {
+            owner: self.owner,
+            terminal: 0,
+            key: sleeper::new_key()?,
+            since: seconds(),
+            agent,
+            said: String::new(),
+            called: String::new(),
+            session: command.get(2)?.clone(),
+            command,
+            words: Vec::new(),
+            folder,
+            home: Vec::new(),
+            typed: true,
+            followed: false,
+            there: false,
+            failed: false,
+            quiet: 0,
+            size: (COLS, ROWS),
+            programs: Vec::new(),
+            state: State::NotWoken(asleep::FOLDER_GONE.into()),
+        };
+        Some(self.lay_back(sleeper, shell, profile, workspace))
     }
 
     /// Lays the sleeper of a Terminal of before a reboot down in a new one of

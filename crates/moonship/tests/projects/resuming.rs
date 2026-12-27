@@ -79,9 +79,10 @@ fn conversations_are_listed_newest_first_and_resumed_in_their_own_folder_never_t
     let runs = |terminal: u64| format!(r#","running":true{}"#, at(terminal));
     until(|| host.ok(&["projects", "conversations"]) == all([&runs(one), "", "", ""]));
     assert_eq!(host.ok(&["projects", "resume", "claude", ONE]), format!(r#"{{"version":1,"terminal":{one},"open":true}}"#));
-    // It opened as a project, as Open Folder… does.
+    // Its folder becomes no project by that: it is there without one.
     let list = host.ok(&["projects", "list"]);
-    assert!(list.contains(&format!(r#""folder":{orbit:?},"git":false,"branch":"","stage":"doing","terminals":[{one}]"#)), "{list}");
+    assert!(list.contains(r#""workspaces":[]"#), "{list}");
+    assert!(super::temps::temps(&list).contains(&format!(r#""folder":{orbit:?},"git":false,"branch":"","stage":"doing","terminals":[{one}]"#)), "{list}");
     let codex = integer(&host.ok(&["projects", "resume", "codex", codex_id]), "terminal");
     until(|| host.ok(&["read", &codex.to_string()]).contains(&format!("resumed codex {codex_id}")));
     assert!(started(&host.0).contains(&format!("codex resume {codex_id} in {atlas}\n")), "{}", started(&host.0));
@@ -102,6 +103,42 @@ fn conversations_are_listed_newest_first_and_resumed_in_their_own_folder_never_t
     until(|| host.ok(&["projects", "conversations"]) == all([&runs(one), &at(codex), &at(agy), &at(chat)]));
     assert_eq!(host.ok(&["projects", "resume", "claude", TWO]), format!(r#"{{"version":1,"terminal":{chat},"open":true}}"#));
     assert_eq!(started(&host.0).lines().count(), 3, "{}", started(&host.0));
+}
+
+/// An old conversation goes on in the project it was had in, also in a
+/// worktree of that which the list had not, and in a folder of none without
+/// one, the home among them. Nothing is saved for it but that worktree.
+#[test]
+fn a_conversation_goes_on_in_the_project_it_was_had_in_and_else_without_one() {
+    let host = Host::new();
+    claude(&host.0);
+    let (repo, own) = host.saved_repo();
+    let inner = repo.join("src");
+    let tree = host.0.join("trees/fix");
+    let notes = host.0.join("Notes");
+    fs::create_dir_all(host.0.join("trees")).unwrap();
+    for folder in [&inner, &notes] {
+        fs::create_dir(folder).unwrap();
+    }
+    git(&repo, &["worktree", "add", "-b", "fix", tree.to_str().unwrap()]);
+    let places = [(&inner, ONE), (&tree, TWO), (&notes, GONE), (&host.0, HELD)];
+    let trusted: Vec<String> = places.iter().map(|(folder, _)| format!(r#"{folder:?}:{{"hasTrustDialogAccepted":true}}"#)).collect();
+    fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{}}}}}"#, trusted.join(","))).unwrap();
+    for (folder, id) in places {
+        claude_conversation(&host.0, folder.to_str().unwrap(), id, "Go on", "Go on", 1_797_000_400_000);
+    }
+    let [inner, tree, notes, home] = places.map(|(_, id)| integer(&host.ok(&["projects", "resume", "claude", id]), "terminal"));
+    let list = host.ok(&["projects", "list"]);
+    let (saved, temps) = (super::temps::saved(&list), super::temps::temps(&list));
+    let terminal = |row: &str| row.split_once(r#""terminals":["#).unwrap().1.split_once(']').unwrap().0.parse().unwrap();
+    let rows = |part: &str| part.split(r#"{"id":""#).filter(|row| row.contains(r#""stage""#)).map(|row| (field(row, "folder").to_owned(), terminal(row))).collect::<Vec<(String, u64)>>();
+    let at = |folder: &std::path::Path, id: u64| (folder.to_str().unwrap().to_owned(), id);
+    assert_eq!(rows(saved), [at(&repo, inner), at(places[1].0, tree)], "{list}");
+    assert!(saved.contains(&own) && saved.matches(&format!(r#""root":{repo:?}"#)).count() == 2, "{list}");
+    assert_eq!(rows(temps), [at(places[2].0, notes), at(&host.0, home)], "{list}");
+    // It leaves with its Terminal.
+    host.ok(&["close", &notes.to_string()]);
+    assert_eq!(rows(super::temps::temps(&host.ok(&["projects", "list"]))), [at(&host.0, home)]);
 }
 
 #[test]

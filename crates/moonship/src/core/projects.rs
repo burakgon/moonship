@@ -25,6 +25,18 @@ pub(super) fn startup(agent: &str, executable: &str, task: Option<&str>, choice:
     Ok(program)
 }
 
+/// The name of a row that is another's now stays with its first Terminal, as
+/// the row stood for the conversation in it, unless a person named that.
+pub(super) fn keep_names(projects: &mut crate::projects::Catalog, layout: &mut Layout) {
+    for id in layout.terminals() {
+        if layout.name(id).is_empty()
+            && let Some(name) = layout.workspaces.get(&id).and_then(|row| projects.take_name(row))
+        {
+            let _ = layout.rename(id, &name.chars().take(crate::layout::NAME_MAX).collect::<String>());
+        }
+    }
+}
+
 impl Core {
     pub(super) fn project_request(&mut self, client: RawFd, call: Call) -> Reply {
         // A provider's own Ask is never permission to read or administer
@@ -39,7 +51,7 @@ impl Core {
         }
         let args: Vec<_> = call.0.iter().map(String::as_str).collect();
         // What the worker that asks can read of a list: the names people
-        // gave, and since temp projects those too.
+        // gave, and what is without a project.
         let (titles, temps, args) = match args.as_slice() {
             ["with-temps", rest @ ..] => (true, true, rest),
             ["with-titles" | "with-tasks", rest @ ..] => (true, false, rest),
@@ -165,7 +177,11 @@ impl Core {
                 self.resume_conversation(agent, id, folder, how.first() == Some(&"chat"), through)
             }
             ["resumed", agent, chat, folder, "journal", through @ ..] if matches!(through, [] | ["through", _]) => self.open_chat_again(agent, chat, folder, through.last().copied()),
-            ["temp", folder] => self.temp_project(folder),
+            ["temp", folder] => startup("", "", None, &Default::default()).and_then(|program| self.temp_project(folder, program)),
+            ["temp", folder, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
+                let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
+                startup(agent, executable, task, &choice).and_then(|program| self.temp_project(folder, program))
+            }
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 // Nothing is saved for an agent that this computer cannot
@@ -219,9 +235,9 @@ impl Core {
             ["repository-join", row, id, folder] => self.join_repository(row, id, folder),
             _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
         };
-        // A temp project kept: its Terminals come back after a reboot from
-        // now, so what comes back is written at once, not with the next
-        // change of the layout.
+        // One without a project kept as one: its Terminals come back after a
+        // reboot from now, so what comes back is written at once, not with
+        // the next change of the layout.
         if let (["keep", id], Ok(Reply::ProjectSnapshot(_))) = (args, &result) {
             self.restore_changed = true;
             self.wrote_as(id);
@@ -239,19 +255,18 @@ impl Core {
         }
     }
 
-    /// A temp project in `folder` as it is, with a shell of its own there:
-    /// nothing of it is saved, and it is gone with its last Terminal. One
-    /// whose shell cannot start is not left standing.
-    fn temp_project(&mut self, folder: &str) -> Result<Reply, String> {
-        let program = startup("", "", None, &Default::default())?;
+    /// Work without a project in `folder` as it is, begun with `program`: one
+    /// more tab where something is there already. Nothing of it is in the
+    /// catalog, and what cannot start is not left standing.
+    fn temp_project(&mut self, folder: &str, program: Startup) -> Result<Reply, String> {
         let id = self.projects.temp(folder)?;
-        match self.open_workspace(&id, program) {
-            Ok(terminal) => Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal},"id":{}}}"#, crate::json::quoted(&id)) }),
-            Err(reason) => {
-                self.projects.drop_temp(&id);
-                Err(reason)
-            }
-        }
+        let terminal = self.open_workspace(&id, program).inspect_err(|_| self.leave_empty())?;
+        Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal},"id":{}}}"#, crate::json::quoted(&id)) })
+    }
+
+    /// Work without a project goes with its last Terminal.
+    pub(super) fn leave_empty(&mut self) {
+        self.projects.sweep(&self.layout.workspaces);
     }
 
     /// The process behind `client` is a scheduled task's run, which took
@@ -289,7 +304,7 @@ impl Core {
     /// A tab a person opened that runs an agent: its profile is noted for
     /// the project of its workspace. A shell or another program, nothing.
     pub(super) fn note_tab(&mut self, id: u32, profile: Option<String>) {
-        // What a temp project starts is noted nowhere that lasts.
+        // What starts without a project is noted for none.
         let Some(folder) = self.layout.workspaces.get(&id).filter(|workspace| !self.projects.is_temp(workspace)).and_then(|workspace| self.projects.folder(workspace).ok()) else { return };
         if profile.is_some() {
             self.note_start(&folder, profile, None);
@@ -303,7 +318,8 @@ impl Core {
     }
 
     /// The workspace a Terminal opened in `folder` is of: that of `parent`,
-    /// or the folder's own, saved now where it was not.
+    /// or the folder's own, saved now where it was not, unless the folder is
+    /// one for files of all kinds.
     pub(super) fn workspace_for(&mut self, parent: Option<u32>, folder: &str) -> Option<String> {
         parent.and_then(|p| self.layout.workspaces.get(&p)).cloned().or_else(|| self.projects.remember(folder).ok())
     }
@@ -457,9 +473,9 @@ impl Core {
     }
 
     /// A conversation the worker found closed, resumed in a new Terminal in
-    /// its own folder, of the workspace there or of the folder opened as a
-    /// project: by the command ADR 0006 knows, or as a chat. `through` is
-    /// the profile whose own folder keeps it, where one does.
+    /// its own folder, of the workspace there or without a project: by the
+    /// command ADR 0006 knows, or as a chat. `through` is the profile whose
+    /// own folder keeps it, where one does.
     fn resume_conversation(&mut self, agent: &str, id: &str, folder: &str, chat: bool, through: Option<&str>) -> Result<Reply, String> {
         let (Some(trusted), Some(agent)) = (crate::conversations::command(agent, id), crate::conversations::named(agent)) else {
             return Err(crate::conversations::GONE.into());
@@ -467,7 +483,6 @@ impl Core {
         if !Path::new(folder).is_absolute() || !Path::new(folder).is_dir() {
             return Err(crate::conversations::gone(folder));
         }
-        let workspace = self.projects.remember(folder)?;
         let (shell, env) = startup("", "", None, &Default::default())?;
         // It goes on where it is kept: through the profile whose folder has
         // it, and else as the agent was set up, where that leaves it in its
@@ -489,7 +504,9 @@ impl Core {
             false => self.resumed(trusted, &shell, &env, &theirs).ok_or("Cannot start the shell. Check the settings on this computer.")?,
         };
         let through = profile.filter(|_| !chat).map(|profile| profile.id());
-        let terminal = self.open_in(&argv, folder, &env, None, Some(&workspace), through.as_deref().map(crate::profiles::Through::plain)).map_err(|e| match e.kind() {
+        let workspace = self.projects.at(folder)?;
+        let opened = self.open_in(&argv, folder, &env, None, Some(&workspace), through.as_deref().map(crate::profiles::Through::plain));
+        let terminal = opened.inspect_err(|_| self.leave_empty()).map_err(|e| match e.kind() {
             std::io::ErrorKind::Other => e.to_string(),
             _ => "Cannot start the shell. Check the settings on this computer.".into(),
         })?;
@@ -511,13 +528,14 @@ impl Core {
         if !Path::new(folder).is_absolute() || !Path::new(folder).is_dir() {
             return Err(crate::conversations::gone(folder));
         }
-        let workspace = self.projects.remember(folder)?;
         let (_, env) = startup("", "", None, &Default::default())?;
         let exe = self.exe.to_str().ok_or("Use a UTF-8 executable path")?.to_owned();
         let own = crate::agents::Agent::offered(agent).map_or(agent, crate::agents::Agent::name);
         let through = crate::profiles::Through::plain(through.unwrap_or(own));
-        let terminal = self
-            .open_in(&[exe, "chat".into(), "--open".into(), chat.into()], folder, &env, None, Some(&workspace), Some(through))
+        let workspace = self.projects.at(folder)?;
+        let opened = self.open_in(&[exe, "chat".into(), "--open".into(), chat.into()], folder, &env, None, Some(&workspace), Some(through));
+        let terminal = opened
+            .inspect_err(|_| self.leave_empty())
             .map_err(|e| if e.kind() == std::io::ErrorKind::Other { e.to_string() } else { "The chat could not be opened. Try again.".into() })?;
         self.resuming.insert(terminal, (agent, chat.to_owned(), Instant::now()));
         self.keep_layout_now();

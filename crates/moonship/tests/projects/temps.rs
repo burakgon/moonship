@@ -1,11 +1,16 @@
-//! Temp projects: a shell in a folder as it is, as a project of its own
-//! that no file of the catalog ever holds and that goes with its last
+//! Work without a project: a Terminal in a folder as it is, in a row of its
+//! own that no file of the catalog ever holds and that goes with its last
 //! Terminal.
 use super::*;
 
-/// The part of a list that tells of the temp projects.
-fn temps(list: &str) -> &str {
+/// The part of a list that tells of what is without a project.
+pub(super) fn temps(list: &str) -> &str {
     list.split_once(r#""temps":["#).unwrap().1
+}
+
+/// And the part that tells of what is saved.
+pub(super) fn saved(list: &str) -> &str {
+    list.split_once(r#""bots":"#).unwrap().0
 }
 
 fn temp_in(host: &Host, folder: &std::path::Path) -> String {
@@ -15,7 +20,7 @@ fn temp_in(host: &Host, folder: &std::path::Path) -> String {
 }
 
 #[test]
-fn a_temp_project_is_a_shell_in_the_folder_as_it_is_and_nothing_of_it_is_saved() {
+fn a_shell_without_a_project_is_in_the_folder_as_it_is_and_nothing_of_it_is_saved() {
     let host = Host::new();
     let repo = host.repo();
     let inner = repo.join("crates/api");
@@ -41,8 +46,8 @@ fn a_temp_project_is_a_shell_in_the_folder_as_it_is_and_nothing_of_it_is_saved()
     // Changes reads the repository the folder is in, not the folder alone.
     let ship = host.ok(&["projects", "ship", id]);
     assert!(ship.contains(r#""git":true"#), "{ship}");
-    // Nothing branches from it or shares its folder before it is kept.
-    assert_eq!(host.fails(&["projects", "share", id, "Review"]).trim_end(), "moonship: Keep this temp project first.");
+    // Nothing branches from it or shares its folder.
+    assert_eq!(host.fails(&["projects", "share", id, "Review"]).trim_end(), "moonship: Turn it into a project first.");
     assert!(!host.0.join("state/restore.projects").exists() && !host.0.join("state/restore.projects.names").exists());
     // Nor is it deleted as a workspace is: its folder is none of Moonship's.
     assert!(!host.run(&["projects", "delete", id]).status.success());
@@ -56,7 +61,7 @@ fn a_temp_project_is_a_shell_in_the_folder_as_it_is_and_nothing_of_it_is_saved()
 /// Git names what changed from the top of the checkout a folder is in: the
 /// repository's own, or that of a linked worktree, which can lie inside it.
 #[test]
-fn a_temp_project_tells_the_checkout_its_folder_is_in() {
+fn a_folder_without_a_project_tells_the_checkout_it_is_in() {
     let host = Host::new();
     let repo = host.repo();
     std::fs::create_dir(repo.join("src")).unwrap();
@@ -74,7 +79,7 @@ fn a_temp_project_tells_the_checkout_its_folder_is_in() {
 }
 
 #[test]
-fn a_temp_project_outlives_the_core_and_never_becomes_a_saved_one() {
+fn work_without_a_project_outlives_the_core_and_never_becomes_a_saved_one() {
     let host = Host::new();
     let folder = host.0.join("Notes");
     std::fs::create_dir(&folder).unwrap();
@@ -98,7 +103,7 @@ fn a_temp_project_outlives_the_core_and_never_becomes_a_saved_one() {
 }
 
 #[test]
-fn nothing_of_a_temp_project_comes_back_once_its_keeper_is_gone() {
+fn a_shell_without_a_project_does_not_come_back_once_its_keeper_is_gone() {
     let host = Host::new();
     let saved = host.0.join("Saved");
     let scratch = host.0.join("Scratch");
@@ -116,7 +121,7 @@ fn nothing_of_a_temp_project_comes_back_once_its_keeper_is_gone() {
 }
 
 #[test]
-fn keeping_a_temp_project_saves_it_with_its_terminals_as_a_project_or_as_a_workspace_of_the_project_it_is_in() {
+fn keeping_one_without_a_project_saves_it_with_its_terminals_as_a_project_or_as_a_workspace_of_the_project_it_is_in() {
     let host = Host::new();
     // A folder of no saved project becomes a project.
     let folder = host.0.join("Notes");
@@ -128,11 +133,11 @@ fn keeping_a_temp_project_saves_it_with_its_terminals_as_a_project_or_as_a_works
     assert_eq!(field(&kept, "id"), id);
     assert_eq!(field(&kept, "folder"), folder.to_str().unwrap());
     assert!(kept.contains(r#""terminals":[1]"#) && !kept.contains(r#""temp":true"#), "{kept}");
-    // Saved, it stays when its Terminal closes, and is no temp project to
-    // keep a second time.
+    // Saved, it stays when its Terminal closes, and is none to keep a second
+    // time.
     host.ok(&["close", "1"]);
     assert!(host.ok(&["projects", "list"]).contains(&id));
-    assert_eq!(host.fails(&["projects", "keep", &id]).trim_end(), "moonship: This is not a temp project. Refresh Projects.");
+    assert_eq!(host.fails(&["projects", "keep", &id]).trim_end(), "moonship: This is a project already, or gone. Refresh Projects.");
     host.ok(&["projects", "forget", &id]);
     // A folder inside a saved project becomes a workspace of that project,
     // which shares the project's folder.
@@ -154,23 +159,27 @@ fn keeping_a_temp_project_saves_it_with_its_terminals_as_a_project_or_as_a_works
 }
 
 #[test]
-fn temp_projects_of_one_folder_are_told_apart_by_a_number_and_take_a_name() {
+fn a_folder_has_one_row_without_a_project_and_another_of_its_name_a_number_until_it_takes_one() {
     let host = Host::new();
-    let folder = host.0.join("Orbit");
-    std::fs::create_dir(&folder).unwrap();
+    let [folder, other] = ["first/Orbit", "second/Orbit"].map(|at| host.0.join(at));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
     let first = temp_in(&host, &folder);
-    let second = temp_in(&host, &folder);
+    // Asked for once more, it is one more tab there.
+    assert_eq!(temp_in(&host, &folder), first.replace(r#""terminal":1"#, r#""terminal":2"#));
+    let second = temp_in(&host, &other);
     let list = host.ok(&["projects", "list"]);
     let rows = temps(&list);
-    assert!(rows.contains(r#""name":"Orbit","#) && rows.contains(r#""name":"Orbit 2","#), "{list}");
+    assert_eq!(rows.matches(r#""temp":true"#).count(), 2, "{list}");
+    assert!(rows.contains(r#""name":"Orbit","#) && rows.contains(r#""terminals":[1,2]"#) && rows.contains(r#""name":"Orbit 2","#), "{list}");
     assert!(list.contains(r#""workspaces":[]"#), "{list}");
     let renamed = host.ok(&["projects", "rename", field(&second, "id"), "load test"]);
     assert!(temps(&renamed).contains(r#""name":"load test","#) && !renamed.contains("Orbit 2"), "{renamed}");
-    // Only the one a person named says so: whoever keeps it can give the
-    // project that name.
+    // Only the one a person named says so: whoever keeps it as a project can
+    // give that the name.
     assert_eq!(temps(&renamed).matches(r#""named":true"#).count(), 1, "{renamed}");
     assert!(host.fails(&["projects", "rename", field(&second, "id"), "orbit"]).contains("already in use"));
-    // The name is kept for the next Core as the project is.
+    // The name is kept for the next Core as the row is.
     host.ok(&["handoff"]);
     assert_eq!(host.ok(&["projects", "list"]), renamed);
     assert!(host.fails(&["projects", "temp", "/no/such/folder"]).contains("Choose an existing folder"));
@@ -178,7 +187,7 @@ fn temp_projects_of_one_folder_are_told_apart_by_a_number_and_take_a_name() {
 }
 
 #[test]
-fn a_window_of_before_reads_its_list_as_it_did_while_a_temp_project_is_open() {
+fn a_window_of_before_reads_its_list_as_it_did_while_something_is_open_without_a_project() {
     let host = Host::new();
     let folder = host.0.join("Notes");
     std::fs::create_dir(&folder).unwrap();
@@ -191,7 +200,7 @@ fn a_window_of_before_reads_its_list_as_it_did_while_a_temp_project_is_open() {
 }
 
 #[test]
-fn another_computer_makes_a_temp_project_in_its_home_and_tells_of_it() {
+fn another_computer_opens_one_without_a_project_in_its_home_and_tells_of_it() {
     let here = Host::new();
     let there = Host::new();
     here.bridge_to(&there);
@@ -200,12 +209,12 @@ fn another_computer_makes_a_temp_project_in_its_home_and_tells_of_it() {
     let list = here.ok(&["--on", "studio", "projects", "list"]);
     let row = temps(&list);
     assert_eq!(field(row, "id"), field(&made, "id"));
-    assert!(row.contains(r#""name":"Home""#) && row.contains(r#""terminals":[1]"#), "{list}");
+    assert!(row.contains(r#""name":"Home""#) && row.contains(r#""terminals":[1]"#) && row.contains(r#""general":true"#), "{list}");
     assert!(list.contains(r#""workspaces":[]"#) && list.contains(r#""tempProjects":true"#), "{list}");
 }
 
 #[test]
-fn a_kept_temp_project_comes_back_after_a_reboot_at_once() {
+fn one_kept_as_a_project_comes_back_after_a_reboot_at_once() {
     let host = Host::new();
     let folder = host.0.join("Notes");
     std::fs::create_dir(&folder).unwrap();
@@ -227,9 +236,9 @@ fn a_kept_temp_project_comes_back_after_a_reboot_at_once() {
     assert!(list.contains(&id) && list.contains(r#""terminals":[1]"#) && list.ends_with(r#""temps":[]}"#), "{list}");
 }
 
-/// The home is where a temp project usually starts. Where a person typed
-/// `git init` in it, Changes tells of the files Git follows alone, and says
-/// so: to look for new ones Git would read all of the home.
+/// The home is where work without a project usually starts. Where a person
+/// typed `git init` in it, Changes tells of the files Git follows alone, and
+/// says so: to look for new ones Git would read all of the home.
 #[test]
 fn changes_of_a_home_that_is_a_repository_leaves_out_its_new_files_and_says_so() {
     const LEFT_OUT: &str = "New files in your home folder are not listed until you add them to Git in Terminal.";
@@ -254,4 +263,43 @@ fn changes_of_a_home_that_is_a_repository_leaves_out_its_new_files_and_says_so()
     std::fs::write(home.join(".gitignore"), "/*\n!/.zshrc\n!/notes.txt\n").unwrap();
     let ignoring = ship();
     assert!(ignoring.contains(r#""files":2,"#) && ignoring.contains(r#""path":"notes.txt""#) && !ignoring.contains(LEFT_OUT), "{ignoring}");
+}
+
+/// A Terminal opened where nobody said of what is in the project of its
+/// folder, which is saved now. A folder for files of all kinds becomes no
+/// project by that, only by a person who adds it.
+#[test]
+fn a_terminal_in_a_folder_for_files_of_all_kinds_makes_no_project_of_it() {
+    let host = Host::new();
+    let home = host.0.clone();
+    for name in ["Downloads", "Documents", "Desktop", "work/atlas", "work/notes", "work/orbit"] {
+        std::fs::create_dir_all(home.join(name)).unwrap();
+    }
+    let open = |folder: &std::path::Path| {
+        let opened = host.command(&["open", "--", "/bin/sh"]).current_dir(folder).output().unwrap();
+        assert!(opened.status.success(), "{}", String::from_utf8_lossy(&opened.stderr));
+    };
+    host.ok(&["projects", "add", home.join("work/atlas").to_str().unwrap()]);
+    host.ok(&["projects", "add", home.join("work/notes").to_str().unwrap()]);
+    let before = host.ok(&["projects", "list"]);
+    // The home, one above it, those every home has, and the one most of the
+    // projects are in.
+    let general = [home.clone(), home.parent().unwrap().to_owned(), home.join("Downloads"), home.join("Documents"), home.join("Desktop"), home.join("work")];
+    general.iter().for_each(|folder| open(folder));
+    let list = host.ok(&["projects", "list"]);
+    assert_eq!(saved(&list), saved(&before));
+    let rows = temps(&list);
+    let told: Vec<_> = rows.split(r#"{"id":""#).skip(1).map(|row| (field(row, "folder"), row.contains(r#""general":true"#))).collect();
+    assert_eq!(told, general.iter().map(|folder| (folder.to_str().unwrap(), true)).collect::<Vec<_>>(), "{list}");
+    // Any other is saved, and one of these where a person adds it.
+    open(&home.join("work/orbit"));
+    let list = host.ok(&["projects", "list"]);
+    assert_eq!((saved(&list).matches(r#""stage""#).count(), temps(&list).matches(r#""stage""#).count()), (3, 6), "{list}");
+    let list = host.ok(&["projects", "add", home.join("Downloads").to_str().unwrap()]);
+    assert!(saved(&list).contains(&format!(r#""folder":{:?}"#, home.join("Downloads"))), "{list}");
+    // Settings may say where the projects are, and that one is it then.
+    host.ok(&["projects", "settings", "all", "projects", home.join("work/atlas").to_str().unwrap()]);
+    let list = host.ok(&["projects", "list"]);
+    let work = temps(&list).split(r#"{"id":""#).find(|row| row.contains(r#""name":"work""#)).unwrap();
+    assert!(!work.contains(r#""general""#), "{list}");
 }

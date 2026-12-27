@@ -8850,8 +8850,8 @@ fn a_field_of_the_settings_screen_takes_what_a_turkish_keyboard_types() {
     // A key held with Control types nothing in it, though macOS makes
     // text of some: of Control, Option and N, the ~ that Option and N type.
     key(&mut app, "down", 0x0b, CONTROL, ["\u{2}", "b", "B"]);
-    // On Linux Ctrl+Alt+N is New Temp Project's, and types nothing by
-    // being a command: the key is a Mac's to try.
+    // On Linux Ctrl+Alt+N is a command of the window's, and types nothing
+    // by being one: the key is a Mac's to try.
     if cfg!(target_os = "macos") {
         key(&mut app, "down", 0x2d, CONTROL | OPTION, ["~", "n", "N"]);
     }
@@ -9162,7 +9162,7 @@ fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_t
 }
 
 #[test]
-fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder() {
+fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which_is_no_project_by_it() {
     let ms = Moonship::new();
     let mut app = AppWindow::open_app(&ms);
     // Wide enough for the folder's path to stay on one line.
@@ -9194,14 +9194,13 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder() {
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
     let shown = app.describe_until(|d| tabs(d).len() == 2 && d.find("pane", &tabs(d)[1]).is_some());
     assert_eq!(tabs(&shown)[0], first[0]);
-    // With none left, the page stands there on the folder the shell made
-    // a project, and says no more of ⌘T.
+    // With none left, the page asks for a folder as before, and says where a
+    // shell is: the home folder became no project.
     for id in tabs(&shown) {
         ms.ok(&["close", &id]);
     }
-    let shown = app.describe_until(|d| d.find("new-workspace", "page").is_some() && tabs(d).is_empty());
-    assert!(shown.find("button", "start-folder").is_none() && shown.find("chip", "project").is_some(), "{:?}", shown.0);
-    assert!(shown.find("new-shell", "page").is_none(), "{:?}", shown.0);
+    let shown = app.describe_until(|d| d.find("new-workspace", "page").is_some() && tabs(d).is_empty() && d.find("new-shell", "page").is_some());
+    assert!(shown.find("chip", "project").is_none(), "{:?}", shown.0);
 }
 
 #[test]

@@ -439,6 +439,7 @@ Use projects repositories FOLDER, projects repositories FOLDER add PATH or proje
 %s gets no branch here.
 Name it in --repositories too.
 Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].
+Use projects temp [FOLDER] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].
 Choose a starting point from projects bases.
 Say private or public.
 Bots, the Board and GitHub Tasks left Moonship in 0.17.

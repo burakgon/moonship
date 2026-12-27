@@ -252,11 +252,17 @@ fn behind(shell: &str, command: Vec<String>, after: &str, theirs: &[String], the
 /// How the sh begins that waits for an agent which came back.
 const WAITS: &str = r#"trap : INT; "$@"; "#;
 
+/// Whether process `pid` is an sh that `behind` made: once its program has
+/// ended it is the shell that follows.
+pub fn waits(pid: sys::Pid) -> bool {
+    matches!(&sys::arguments(pid)[..], [_, flag, script, ..] if flag == "-c" && script.starts_with(WAITS))
+}
+
 /// The program an sh in process `pid` waits for that `behind` made: none once
 /// it has ended, nor of any other shell. It runs in the group of that sh, which
 /// has the terminal all the while, as a shell has at its prompt.
 pub fn waited_for(pid: sys::Pid) -> Option<sys::Pid> {
-    if !matches!(&sys::arguments(pid)[..], [_, flag, script, ..] if flag == "-c" && script.starts_with(WAITS)) {
+    if !waits(pid) {
         return None;
     }
     sys::children(pid).into_iter().find(|&child| sys::process(child).is_some_and(|child| child.parent == pid && child.group == pid))

@@ -4,7 +4,7 @@
 use super::made_up;
 use super::*;
 
-const WORKSPACE: u32 = 0;
+pub(super) const WORKSPACE: u32 = 0;
 const TERMINAL: u32 = 1;
 const PROJECT: u32 = 2;
 
@@ -34,7 +34,7 @@ fn told(host: &Host) -> Vec<(u32, String, u64, u64)> {
 }
 
 /// When they last wrote there and looked, or nothing where none is told.
-fn at(host: &Host, kind: u32, key: &str) -> Option<(u64, u64)> {
+pub(super) fn at(host: &Host, kind: u32, key: &str) -> Option<(u64, u64)> {
     told(host).into_iter().find(|one| (one.0, one.1.as_str()) == (kind, key)).map(|one| (one.2, one.3))
 }
 

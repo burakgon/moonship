@@ -184,8 +184,8 @@ fn lines(held: &Held, named: impl Fn(u32) -> String, own: Own, blocked: bool, fa
     }
     match held.gone.len() {
         0 => {}
-        1 => lines.push((Tone::Lost, "The tab of a temp project does not come back. Its folder stays.".into())),
-        n => lines.push((Tone::Lost, format!("The {n} tabs of temp projects do not come back. Their folders stay."))),
+        1 => lines.push((Tone::Lost, "The tab of a shell without a project does not come back. Its folder stays.".into())),
+        n => lines.push((Tone::Lost, format!("The {n} tabs of shells without a project do not come back. Their folders stay."))),
     }
     match held.apart[..] {
         [] => {}
@@ -251,10 +251,10 @@ mod tests {
 
     #[test]
     fn what_does_not_come_back_is_said_and_nothing_is_promised_that_is_not_kept() {
-        let temps = |ids: &[u32]| said(&Held { gone: ids.to_vec(), ..quiet() }).swap_remove(0);
-        assert_eq!(temps(&[3]), "The tab of a temp project does not come back. Its folder stays.");
-        assert_eq!(temps(&[3, 4]), "The 2 tabs of temp projects do not come back. Their folders stay.");
-        // Of temp projects alone, no tab is said to come back.
+        let shells = |ids: &[u32]| said(&Held { gone: ids.to_vec(), ..quiet() }).swap_remove(0);
+        assert_eq!(shells(&[3]), "The tab of a shell without a project does not come back. Its folder stays.");
+        assert_eq!(shells(&[3, 4]), "The 2 tabs of shells without a project do not come back. Their folders stay.");
+        // Of these alone, no tab is said to come back.
         assert_eq!(said(&Held { gone: vec![3], back: vec![], ..quiet() }).len(), 1);
         let unsent = |ids: &[u32]| lines(&Held { unsent: ids.to_vec(), ..quiet() }, named, Own::default(), false, None).swap_remove(1);
         assert_eq!(unsent(&[1]), (Tone::Lost, "What you typed in “Fix login” and did not send is lost.".to_owned()));

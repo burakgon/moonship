@@ -101,6 +101,7 @@ pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result
 
 const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
+const TEMP: &str = "Use projects temp [FOLDER] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 
 #[derive(Default)]
 pub(super) struct Options<'a> {
@@ -135,8 +136,9 @@ fn key(text: &str) -> Result<Key, String> {
     Ok(bytes)
 }
 
-fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
-    let usage = if create { CREATE } else { SHARE };
+/// What the words after a name say, those of `usage`.
+fn options<'a>(args: &[&'a str], usage: &str) -> Result<Options<'a>, String> {
+    let create = usage == CREATE;
     let mut result = Options::default();
     let mut rest = args;
     while let [flag, value, after @ ..] = rest {
@@ -202,7 +204,7 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
 }
 
 pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str]) -> Result<String, String> {
-    let mut options = options(args, true)?;
+    let mut options = options(args, CREATE)?;
     if (title.is_empty() && options.task.is_none()) || !super::valid_label(title, 512) {
         return Err(Issue::Invalid.message().into());
     }
@@ -293,13 +295,21 @@ pub(crate) fn in_each(core: &mut UnixStream, id: &str, title: &str, base: Key, a
 
 /// The computer that has the folder finds the agent, as for a checkout.
 pub(super) fn share(mut core: UnixStream, id: &str, title: &str, options: &[&str]) -> Result<String, String> {
-    let Options { agent, task, choice, .. } = self::options(options, false)?;
-    let (argv, _) = workspaces::program(agent, task, &choice).map_err(Issue::message)?;
+    begin(&mut core, &["share", id, title], &self::options(options, SHARE)?)
+}
+
+/// Work without a project in `folder`, begun with an agent, or a shell.
+pub(super) fn temp(mut core: UnixStream, folder: &str, options: &[&str]) -> Result<String, String> {
+    begin(&mut core, &["temp", folder], &self::options(options, TEMP)?)
+}
+
+/// Asks the Core to begin `what` with the agent the options say, which is
+/// looked for here.
+fn begin(core: &mut UnixStream, what: &[&str], Options { agent, task, choice, .. }: &Options<'_>) -> Result<String, String> {
+    let (argv, _) = workspaces::program(agent, *task, choice).map_err(Issue::message)?;
     let executable = if agent.is_empty() { "" } else { &argv[0] };
-    let mut args = vec!["share", id, title, agent, executable];
-    let first = First { agent, executable, task, choice: &choice };
-    args.extend(first.told());
-    super::exchange(&mut core, false, &args)
+    let first = First { agent, executable, task: *task, choice };
+    super::exchange(core, false, &[what, &[agent, executable], &first.told()].concat())
 }
 
 /// Only the worker and its Core see the resolved executable. The first
