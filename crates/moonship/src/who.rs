@@ -333,6 +333,7 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["sleep-look", "*", "knowing"], 3, Need::Person("put an agent to sleep that would lose something")),
     line(Request::PROJECTS_TAG, &["upload"], 1, Need::Person("send files to another computer")),
     line(Request::PROJECTS_TAG, &["upload-part"], 1, Need::Person("send files to another computer")),
+    line(Request::PROJECTS_TAG, &["left-file"], 1, Need::Person("send files to another computer")),
     // actions. What runs by itself, and a key a repository brings: a person's.
     // The rest of a change of actions a program makes as a program.
     Line { tag: Request::PROJECTS_TAG, words: &["actions-access"], least: 1, only: None, need: Need::Person(crate::projects::actions::CANNOT) },

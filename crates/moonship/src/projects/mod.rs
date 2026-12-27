@@ -28,9 +28,11 @@ mod asked;
 pub(crate) mod bring;
 mod cleanup;
 mod cloning;
+mod left;
 mod loose;
 mod making;
 mod order;
+mod places;
 pub(crate) mod ports;
 pub(crate) mod repositories;
 pub(crate) mod settings;
@@ -256,6 +258,14 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   value FOLDER NAME                     the value of one of a project's variables
   about FOLDER                          its remote, branches and the folders a new
                                         workspace could bring along
+  places                                where a new project goes here, whether Git and a
+                                        GitHub account are, and the folders that are no
+                                        project yet, those agents worked in first
+  check FOLDER                          what stands at a folder, and what making it there
+                                        would do
+  left FOLDER | left-file FOLDER PATH   what of a project another computer would not get:
+                                        commits, changed files, and those with a key in
+                                        them; or one of these, in base64
   clone ADDRESS FOLDER [--by-owner] [--ssh|--https]
                                         clone a URL or owner/name into FOLDER in the
                                         background and add it; clones tells how far
@@ -356,8 +366,8 @@ fn typed(args: &[&str]) -> Result<(), String> {
         }
         // A folder named from here, as `add` takes it.
         // A workspace's publish names its id, not a folder (0.31).
-        [word @ ("setup" | "actions" | "settings" | "value" | "about" | "cleanup" | "publish" | "locate" | "remove" | "relocate"), folder, rest @ ..]
-            if !remote && !folder.starts_with('/') && *folder != "all" && !matches!(args, ["publish", _, _, "private" | "public"]) =>
+        [word @ ("setup" | "actions" | "settings" | "value" | "about" | "cleanup" | "publish" | "locate" | "remove" | "relocate" | "check" | "left" | "left-file"), folder, rest @ ..]
+            if !remote && !folder.starts_with('/') && *folder != "all" && !matches!(args, ["publish", _, _, "private" | "public"]) && !(*word == "check" && folder.starts_with('~')) =>
         {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
@@ -860,7 +870,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     }
     let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
-        || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
+        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left", _] | ["clones" | "repositories" | "places"] | ["value" | "left-file", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     ready(stream, Some(patience(remote, args))).map_err(|_| UPDATE)?;
     wire::send(stream, &frame).map_err(|_| fail)?;

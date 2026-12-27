@@ -393,8 +393,13 @@ fn secret_specs() -> Vec<String> {
 
 /// Whether a path's name is one of `SECRETS`.
 pub(crate) fn secret_like(path: &str) -> bool {
+    called(SECRETS, path)
+}
+
+/// Whether a path's name is one of `names`, each a glob.
+pub(crate) fn called(names: &[&str], path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    SECRETS.iter().any(|pattern| matches(pattern.as_bytes(), name.as_bytes()))
+    names.iter().any(|pattern| matches(pattern.as_bytes(), name.as_bytes()))
 }
 
 /// `*` of a glob, at any place, over one name.

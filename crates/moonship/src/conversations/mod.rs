@@ -268,6 +268,15 @@ pub fn list(others: &[Elsewhere]) -> (Vec<Conversation>, bool) {
     (all, memo.unread)
 }
 
+/// Each folder here that an agent worked in, by its newest conversations: with
+/// the agent and when it last did, in milliseconds, the newest first. Which of
+/// them goes on is not looked at.
+pub fn worked_in(others: &[Elsewhere]) -> Vec<(String, &'static str, u64)> {
+    let all = all_in(&places(others), &crate::chat::journal::folders(), &mut memo());
+    let mut seen = HashSet::new();
+    all.into_iter().filter(|c| seen.insert((c.folder.clone(), c.agent))).map(|c| (c.folder, c.agent, c.used)).collect()
+}
+
 /// The same, of the agents' folders `homes` and the journals in `chats`.
 fn list_in(homes: &[Place], chats: &[PathBuf], memo: &mut Memo) -> Vec<Conversation> {
     let mut all = all_in(homes, chats, memo);

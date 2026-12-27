@@ -467,7 +467,7 @@ impl Snapshot {
         // What each project is called and marked with, where it says.
         // And which are pinned or archived (0.31), which of them give their
         // workspaces no ports, and which moved here from another folder.
-        let super::settings::Told { shelf, marks, without_ports, formerly } = super::settings::told();
+        let super::settings::Told { shelf, marks, without_ports, formerly, addresses } = super::settings::told();
         let list = |of: &Self| {
             let rows: Vec<_> = of.saved().enumerate().map(|(n, (w, ids))| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -502,8 +502,24 @@ impl Snapshot {
                 // Since 0.29: its folder is gone, moved or deleted. A piece of
                 // work may stand below a link, as where all are on another disk.
                 let lost = |folder: &str| if w.additional { !Path::new(folder).exists() } else { gone(folder) };
-                if of.titles && !checkout.git && lost(&w.folder) {
+                let lost = of.titles && !checkout.git && lost(&w.folder);
+                if lost {
                     flags += r#","missing":true"#;
+                }
+                // Since 0.50, on the row of the project's own folder: the
+                // addresses of its repository, by which it is the same on
+                // another computer; of one that is gone the last one known.
+                if of.titles && !w.additional && root == w.folder {
+                    let (origin, remotes) = if checkout.git { super::places::addresses(root) } else { (addresses.get(root).filter(|_| lost).and_then(|url| super::address::place(url)).map(|place| place.origin()), Vec::new()) };
+                    if let Some(origin) = origin {
+                        flags += &format!(r#","origin":{}"#, quoted(&origin));
+                    }
+                    if !remotes.is_empty() {
+                        flags += &format!(r#","remotes":[{}]"#, remotes.iter().map(|remote| quoted(remote)).collect::<Vec<_>>().join(","));
+                    }
+                    if lost {
+                        flags += r#","gone":true"#;
+                    }
                 }
                 // Since 0.29: the colour and the mark its project chose.
                 let marked = marks.get(root);
@@ -571,6 +587,9 @@ impl Snapshot {
                 // Since 0.29 its workspaces' pull requests, and an agent
                 // that writes a commit message or a pull request.
                 whole += r#","pullRequests":true"#;
+                // Since 0.50 what there is to start with is told, and a
+                // start can make, bring or add its project first.
+                whole += r#","begin":1"#;
                 // Another number after every change that concerns the phone
                 // this end serves: it asks then what changed (`network`).
                 // That there is one at all tells that it can ask.

@@ -110,6 +110,101 @@ fn from_page(url: &str) -> String {
     }
 }
 
+/// A repository by the server that has it, whichever way its address is
+/// written, and what of it the address of one of its pages leads to.
+/// `docs/cases/addresses.txt` has the rules, and the iPhone and Android read
+/// the same.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Place {
+    /// In small letters, without a login and without a port.
+    pub server: String,
+    /// With a slash in it where the server has groups in groups.
+    pub owner: String,
+    pub name: String,
+    /// All that stands behind `/tree/`: a branch, or one and a folder in it.
+    pub branch: Option<String>,
+    /// The number of a pull request.
+    pub pull: Option<u64>,
+}
+
+impl Place {
+    /// `server/owner/name`, as the list tells a project's.
+    pub fn origin(&self) -> String {
+        format!("{}/{}/{}", self.server, self.owner, self.name)
+    }
+}
+
+/// Whether two of [`Place::origin`] are one repository: capital and small
+/// letters are alike.
+pub(crate) fn same(one: &str, other: &str) -> bool {
+    one.to_lowercase() == other.to_lowercase()
+}
+
+/// These have an owner and a name, and never a group in a group.
+fn flat(server: &str) -> bool {
+    matches!(server, "github.com" | "bitbucket.org" | "codeberg.org")
+}
+
+/// The repository that the address `url` of Git's or of a page names: none
+/// where it has no owner or no name, as a folder on a disk.
+pub(crate) fn place(url: &str) -> Option<Place> {
+    if url.chars().any(char::is_control) || url.len() > 2048 {
+        return None;
+    }
+    let parsed = parse(url)?;
+    let server = parsed.host.to_ascii_lowercase();
+    let server = match server.strip_prefix("www.").unwrap_or(&server) {
+        // What a server is called where port 22 is closed, or for SSH alone.
+        "ssh.github.com" => "github.com",
+        "altssh.gitlab.com" => "gitlab.com",
+        "ssh.bitbucket.org" | "altssh.bitbucket.org" => "bitbucket.org",
+        server => server,
+    };
+    let path = parsed.path.split(['?', '#']).next()?;
+    // GitLab puts the page's own words after `/-/`.
+    let (path, page) = path.split_once("/-/").map_or((path, None), |(path, page)| (path, Some(page)));
+    let whole = |path: &str| -> Vec<String> { path.split('/').filter(|part| !part.is_empty()).map(|part| percent_decoded(part).unwrap_or_else(|| part.to_owned())).collect() };
+    let mut parts = whole(path);
+    let mut page = page.map(whole);
+    let words = parts.len() > 3 && matches!(parts[2].as_str(), "tree" | "blob" | "pull" | "pull-requests");
+    if page.is_none() && parts.len() > 2 && (flat(server) || words) {
+        page = Some(parts.split_off(2));
+    }
+    let name = parts.pop()?;
+    let name = name.strip_suffix(".git").unwrap_or(&name).to_owned();
+    if name.is_empty() || parts.is_empty() || parts.iter().chain([&name]).any(|part| matches!(part.as_str(), "." | "..") || part.chars().any(char::is_control)) {
+        return None;
+    }
+    let mut place = Place { server: server.to_owned(), owner: parts.join("/"), name, branch: None, pull: None };
+    match page.unwrap_or_default().as_slice() {
+        [tree, branch @ ..] if tree == "tree" && !branch.is_empty() => place.branch = Some(branch.join("/")),
+        [word, number, ..] if matches!(word.as_str(), "pull" | "pull-requests" | "merge_requests") => place.pull = number.parse().ok(),
+        _ => {}
+    }
+    Some(place)
+}
+
+/// The repository that a text a person pasted names, where it is an address
+/// and no name: `://` or `git@` makes it one, and so does the name of a server
+/// with two parts after it.
+#[cfg(test)]
+pub(crate) fn pasted(text: &str) -> Option<Place> {
+    let text = text.trim();
+    if text.contains("://") || text.contains("git@") {
+        return place(text);
+    }
+    let (server, rest) = text.split_once('/')?;
+    let named = server.contains('.') && !server.starts_with('.') && server.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b));
+    (named && rest.split('/').filter(|part| !part.is_empty()).count() > 1).then(|| place(&format!("https://{text}")))?
+}
+
+/// The same where a repository is looked for: `owner/name` alone is GitHub's.
+#[cfg(test)]
+pub(crate) fn sought(text: &str) -> Option<Place> {
+    let short = || shorthand(text.trim()).map(|(owner, name)| Place { server: SHORTHAND_HOST.into(), owner: owner.into(), name: name.into(), ..Place::default() });
+    pasted(text).or_else(short)
+}
+
 /// Takes out of `url` what may be a login: a password or token of HTTPS,
 /// and a query, which no clone URL needs.
 pub(crate) fn without_credentials(url: &str) -> String {
@@ -362,6 +457,45 @@ mod tests {
         let local = super::read("/private/tmp/lab/orbit.git", Protocol::Https).unwrap();
         assert!(local.local);
         assert_eq!(local.name, "orbit");
+    }
+
+    /// Every row of the cases the iPhone and Android read too.
+    #[test]
+    fn an_address_names_the_repository_the_shared_cases_say() {
+        let file = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/cases/addresses.txt"));
+        let mut seen = std::collections::BTreeMap::new();
+        for line in file.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+            let words: Vec<&str> = line.split('\t').collect();
+            *seen.entry(words[0]).or_insert(0) += 1;
+            let some = |word: &str| (word != "-").then(|| word.to_owned());
+            match words.as_slice() {
+                [kind @ ("address" | "short"), text, server, owner, name, branch, pull] => {
+                    let place = Place { server: (*server).into(), owner: (*owner).into(), name: (*name).into(), branch: some(branch), pull: some(pull).map(|n| n.parse().unwrap()) };
+                    assert_eq!(sought(text).as_ref(), Some(&place), "{text}");
+                    assert_eq!(pasted(text).is_some(), *kind == "address", "{text}");
+                }
+                ["not", text] => assert_eq!((pasted(text), sought(text)), (None, None), "{text}"),
+                [kind @ ("same" | "other"), one, two] => {
+                    let of = |text: &str| pasted(text).unwrap().origin();
+                    assert_eq!(same(&of(one), &of(two)), *kind == "same", "{one} {two}");
+                }
+                _ => panic!("{line}"),
+            }
+        }
+        assert!(seen["address"] > 15 && seen["short"] > 1 && seen["not"] > 8 && seen["same"] > 1 && seen["other"] > 2, "{seen:?}");
+    }
+
+    #[test]
+    fn a_remote_of_any_shape_is_told_by_its_server_owner_and_name_and_a_folder_is_none() {
+        let origin = |url: &str| place(url).map(|place| place.origin());
+        assert_eq!(origin("dev@git.example.com:team/app.git").as_deref(), Some("git.example.com/team/app"));
+        assert_eq!(origin("git@ssh.bitbucket.org:team/app.git").as_deref(), Some("bitbucket.org/team/app"));
+        assert_eq!(origin("https://git.example.com/acme/orbit/pull/12"), Some("git.example.com/acme/orbit".into()));
+        assert_eq!(place("https://git.example.com/acme/orbit/pull/12").and_then(|place| place.pull), Some(12));
+        assert_eq!(origin("https://git.example.com/a/b/c/orbit.git").as_deref(), Some("git.example.com/a/b/c/orbit"));
+        for none in ["/srv/git/orbit.git", "file:///srv/git/orbit.git", "../orbit", "git@host.example:orbit.git", "https://github.com/a/..", ""] {
+            assert_eq!(origin(none), None, "{none}");
+        }
     }
 
     #[test]

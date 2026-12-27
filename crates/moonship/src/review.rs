@@ -382,7 +382,7 @@ pub(crate) fn uncommitted(folder: &Path) -> Option<usize> {
 /// The folders of a home that a Mac asks about before a program reads what
 /// is in them, or in one of them. Of Library it is only some: a home may well
 /// ignore those and follow others.
-const GUARDED: [&str; 10] =
+pub(crate) const GUARDED: [&str; 10] =
     ["Desktop", "Documents", "Downloads", "Library/CloudStorage", "Library/Containers", "Library/Mobile Documents", "Movies", "Music", "Pictures", "Public"];
 
 /// Where Changes leaves out the new files of a `whole_home`, it says so, after

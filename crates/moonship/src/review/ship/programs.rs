@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 /// The one Git Moonship runs.
-const GIT: &str = "/usr/bin/git";
+pub(crate) const GIT: &str = "/usr/bin/git";
 
 /// Why no Git runs in a repository whose settings could not be read: each
 /// says what was in the way.

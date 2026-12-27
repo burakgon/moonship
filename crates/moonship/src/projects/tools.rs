@@ -24,6 +24,30 @@ pub(crate) fn git_command(folder: &Path) -> Result<Command, &'static str> {
     Ok(command)
 }
 
+/// Whether Git is on this computer. On a Mac the program is there from the
+/// start and only asks for the developer's tools where those are not, in a
+/// window of its own: so it is looked for in them, and not started.
+pub(crate) fn has_git() -> bool {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("MOONSHIP_TEST_WITHOUT_GIT").is_some() {
+        return false;
+    }
+    let tools = ["/var/db/xcode_select_link", "/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer"];
+    let real = !cfg!(target_os = "macos") || tools.iter().any(|tools| crate::sys::executable(&Path::new(tools).join("usr/bin/git")));
+    real && crate::sys::executable(Path::new(crate::review::ship::programs::GIT))
+}
+
+/// The line that installs Git here, as a person runs it in a Terminal: empty
+/// where none is known.
+pub(crate) fn git_install() -> &'static str {
+    if cfg!(target_os = "macos") {
+        return "xcode-select --install";
+    }
+    let known = [("apt-get", "sudo apt-get install git"), ("dnf", "sudo dnf install git"), ("pacman", "sudo pacman -S git"), ("zypper", "sudo zypper install git"), ("apk", "sudo apk add git")];
+    let there = |program: &str| ["/usr/bin", "/sbin", "/usr/sbin"].iter().any(|at| crate::sys::executable(&Path::new(at).join(program)));
+    known.iter().find(|(program, _)| there(program)).map_or("", |(_, line)| line)
+}
+
 /// So many repositories of a project are asked together, each by one Git
 /// after another.
 const AT_ONCE: usize = 4;

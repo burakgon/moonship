@@ -19,6 +19,8 @@ pub const WORKSPACES: &str = "~/Moonship Workspaces";
 /// The most variables a project has, and the longest value.
 pub const MOST_VARIABLES: usize = 200;
 const VALUE_MOST: usize = 16 << 10;
+/// How many of the folders a project was last put in are kept.
+pub const LAST: usize = 3;
 /// The most folders a new workspace brings along.
 pub const MOST_SHARED: usize = 32;
 /// Untouched this many days, a workspace is proposed for cleanup unless
@@ -116,6 +118,9 @@ pub struct All {
     pub cleanup: Rule,
     /// The person's name on GitHub, as it was found once: for `{user}`.
     pub user: String,
+    /// The folders a new or a cloned project was last put in, the newest
+    /// first, but for the usual one (0.50).
+    pub last: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -131,12 +136,13 @@ fn path() -> Option<PathBuf> {
     Some(name.into())
 }
 
-/// Where cloned and new projects go where nothing says: `~/Developer` where
-/// it is, as Xcode makes it, else `~/Projects`.
+/// Where cloned and new projects go where nothing says and there is no other
+/// to go beside: on a Mac `~/Developer`, which the Finder draws as the folder
+/// for them, elsewhere `~/Projects` where that is there.
 pub fn projects_default() -> String {
-    match expand("~/Developer") {
-        Some(folder) if folder.is_dir() => "~/Developer".into(),
-        _ => "~/Projects".into(),
+    match expand("~/Projects") {
+        Some(folder) if !cfg!(target_os = "macos") && folder.is_dir() => "~/Projects".into(),
+        _ => "~/Developer".into(),
     }
 }
 
@@ -207,6 +213,10 @@ impl Store {
                 branch: all.get("branch").and_then(Value::as_str).map(str::to_owned),
                 cleanup: rule_of(all.get("cleanup"), text),
                 user: string(all, "user"),
+                last: match all.get("last").map(|v| &v.kind) {
+                    Some(Kind::Array(folders)) => folders.iter().filter_map(Value::as_str).filter(|folder| folder_ok(folder).is_ok()).map(str::to_owned).take(LAST).collect(),
+                    _ => Vec::new(),
+                },
             };
         }
         let Some(Value { kind: Kind::Object(members), .. }) = value.get("projects") else { return store };
@@ -272,8 +282,8 @@ impl Store {
         let all = &self.all;
         let branch = |b: &Option<String>| b.as_ref().map(|b| format!(r#","branch":{}"#, quoted(b))).unwrap_or_default();
         let mut text = format!(
-            r#"{{"version":1,"all":{{"projects":{},"byOwner":{},"workspaces":{}{},"cleanup":{},"user":{}}},"projects":{{"#,
-            quoted(&all.projects), all.by_owner, quoted(&all.workspaces), branch(&all.branch), rule_json(&all.cleanup), quoted(&all.user)
+            r#"{{"version":1,"all":{{"projects":{},"byOwner":{},"workspaces":{}{},"cleanup":{},"user":{},"last":[{}]}},"projects":{{"#,
+            quoted(&all.projects), all.by_owner, quoted(&all.workspaces), branch(&all.branch), rule_json(&all.cleanup), quoted(&all.user), all.last.iter().map(|folder| quoted(folder)).collect::<Vec<_>>().join(",")
         );
         let rows: Vec<String> = self
             .projects
@@ -829,6 +839,21 @@ pub fn identity_of(store: &Store, root: &str) -> Identity {
     store.projects.get(root).map(|p| Identity { first: p.first.clone(), remote: p.remote.clone(), device: p.device, inode: p.inode, tips: p.tips.clone() }).unwrap_or_default()
 }
 
+/// Notes that a new or a cloned project was put in the folder `above`.
+#[allow(dead_code)]
+pub fn note_place(above: &str) {
+    if load().all.last.first().is_some_and(|last| last == above) {
+        return;
+    }
+    let _ = update(|store| {
+        let last = &mut store.all.last;
+        last.retain(|known| known != above);
+        last.insert(0, above.to_owned());
+        last.truncate(LAST);
+        Ok(())
+    });
+}
+
 /// Each project's own name, colour and mark, by its root.
 pub type Marks = BTreeMap<String, (String, String, String)>;
 
@@ -842,6 +867,9 @@ pub struct Told {
     pub without_ports: BTreeSet<String>,
     /// The names of those whose folder moved, as [`formerly`] has them.
     pub formerly: BTreeMap<String, Vec<String>>,
+    /// The address each repository was last known to have, by which a project
+    /// whose folder is gone is still told from another.
+    pub addresses: BTreeMap<String, String>,
 }
 
 /// The same from one reading of the file.
@@ -850,13 +878,14 @@ pub fn told() -> Told {
     let without_ports = store.projects.iter().filter(|(_, p)| p.without_ports).map(|(root, _)| root.clone()).collect();
     let shelf = store.projects.iter().filter(|(_, p)| p.pinned || p.archived).map(|(root, p)| (root.clone(), (p.pinned, p.archived))).collect();
     let formerly = store.projects.iter().filter(|(_, p)| !p.formerly.is_empty()).map(|(root, p)| (root.clone(), p.formerly.clone())).collect();
+    let addresses = store.projects.iter().filter(|(_, p)| !p.remote.is_empty()).map(|(root, p)| (root.clone(), p.remote.clone())).collect();
     let marks = store
         .projects
         .into_iter()
         .filter(|(_, p)| !p.name.is_empty() || !p.color.is_empty() || !p.mark.is_empty())
         .map(|(root, p)| (root, (p.name, p.color, p.mark)))
         .collect();
-    Told { shelf, marks, without_ports, formerly }
+    Told { shelf, marks, without_ports, formerly, addresses }
 }
 
 /// The folder a project's new workspaces go into, on this computer, where

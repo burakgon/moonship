@@ -626,6 +626,9 @@ mod wrote;
 
 #[path = "projects/repositories.rs"]
 mod repositories;
+
+#[path = "projects/places.rs"]
+mod places;
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]

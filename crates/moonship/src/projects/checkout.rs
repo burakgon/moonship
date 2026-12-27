@@ -137,6 +137,101 @@ fn common(folder: &str) -> Option<PathBuf> {
     }
 }
 
+/// The most of a repository's own settings that is read.
+const SETTINGS_MOST: u64 = 1 << 20;
+
+/// The addresses of the remotes that the repository in `folder` has, by their
+/// names and in the order its own settings have them, where Git fetches from:
+/// read from the file, as no program is started for a list of folders.
+pub(super) fn remotes(folder: &str) -> Vec<(String, String)> {
+    let kept = || match git_dir(Path::new(folder))? {
+        (git, None) => Some(git),
+        // Of a worktree they are in the repository's, of a submodule in its own.
+        (git, Some(private)) => match read(&git, "commondir") {
+            Some(common) => document::folder(&private.join(common).canonicalize().ok()?).ok(),
+            None => Some(git),
+        },
+    };
+    let Some(file) = kept().and_then(|git| document::read(&git, "config").ok()).filter(|file| file.metadata().is_ok_and(|meta| meta.is_file())) else { return Vec::new() };
+    let mut bytes = Vec::new();
+    let _ = file.take(SETTINGS_MOST).read_to_end(&mut bytes);
+    remotes_in(&String::from_utf8_lossy(&bytes))
+}
+
+/// The remotes that `settings` have, as Git writes and reads such a file.
+fn remotes_in(settings: &str) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = Vec::new();
+    let mut remote: Option<String> = None;
+    let mut lines = settings.lines();
+    while let Some(line) = lines.next() {
+        let mut line = line.trim_start();
+        if line.starts_with('[') {
+            let (name, rest) = header(line).unwrap_or_default();
+            (remote, line) = (name, rest.trim_start());
+        }
+        let Some(name) = &remote else { continue };
+        let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.starts_with(['#', ';'])) else { continue };
+        if key.trim().eq_ignore_ascii_case("url")
+            && let Some(url) = setting(value, &mut lines).filter(|url| !url.is_empty())
+            // The first is the one that is fetched from.
+            && !all.iter().any(|(known, _)| known == name)
+        {
+            all.push((name.clone(), url));
+        }
+    }
+    all
+}
+
+/// The remote that a header names, where it is of one, and what stands behind
+/// it on its line.
+fn header(line: &str) -> Option<(Option<String>, &str)> {
+    let line = line.strip_prefix('[')?;
+    let Some((section, rest)) = line.split_once('"').filter(|(section, _)| !section.contains(']')) else {
+        return line.split_once(']').map(|(_, rest)| (None, rest));
+    };
+    let mut name = String::new();
+    let mut letters = rest.char_indices();
+    while let Some((at, letter)) = letters.next() {
+        match letter {
+            '\\' => name.push(letters.next()?.1),
+            '"' => return Some((section.trim().eq_ignore_ascii_case("remote").then_some(name), rest[at + 1..].trim_start().strip_prefix(']')?)),
+            letter => name.push(letter),
+        }
+    }
+    None
+}
+
+/// A value as Git reads it: without what is a comment and the blanks around
+/// it, what stands in quotes as it is, and on through a line that ends in `\`.
+fn setting<'a>(value: &'a str, lines: &mut impl Iterator<Item = &'a str>) -> Option<String> {
+    let (mut said, mut kept, mut quoted) = (String::new(), 0, false);
+    let mut value = value.trim_start();
+    'lines: loop {
+        let mut letters = value.chars();
+        while let Some(letter) = letters.next() {
+            match letter {
+                '"' => quoted = !quoted,
+                '#' | ';' if !quoted => break,
+                '\\' => match letters.next() {
+                    None => {
+                        value = lines.next()?;
+                        continue 'lines;
+                    }
+                    Some('n') => said.push('\n'),
+                    Some('t') => said.push('\t'),
+                    Some(other) => said.push(other),
+                },
+                letter => said.push(letter),
+            }
+            if quoted || !letter.is_whitespace() {
+                kept = said.len();
+            }
+        }
+        said.truncate(kept);
+        return (!quoted).then_some(said);
+    }
+}
+
 /// Whether `folder` is a worktree that Git keeps beside a main checkout or in
 /// a bare repository.
 pub(super) fn linked(folder: &str) -> bool {
@@ -384,6 +479,52 @@ impl Heads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As Git itself reads the same file.
+    #[test]
+    fn the_remotes_of_a_repository_are_read_from_its_settings_as_git_reads_them() {
+        let settings = "[core]\n\turl = none\n[remote \"origin\"]\n\turl = git@github.com:ada/orbit.git # mine\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\turl = https://second.example/orbit\n\
+            [Remote \"up \\\"stream\\\"\"] URL = \"https://github.com/charm/orbit;x\"  ; theirs\n[branch \"main\"]\n\tremote = origin\n\turl = none\n[remote \"far\"]\n\turl = https://far.example/\\\nteam/orbit.git\n\
+            [remote \"without\"]\n\tpushurl = https://push.example/orbit\n; url = none\n[remote \"broken\n\turl = none\n";
+        let read = remotes_in(settings);
+        let expected = [("origin", "git@github.com:ada/orbit.git"), ("up \"stream\"", "https://github.com/charm/orbit;x"), ("far", "https://far.example/team/orbit.git")];
+        assert_eq!(read, expected.map(|(name, url)| (name.to_owned(), url.to_owned())));
+        // Git says the same of it, but for the last header, which it refuses.
+        let at = std::env::temp_dir().join(format!("moonship-remotes-{}", std::process::id()));
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("config"), settings.split("[remote \"broken").next().unwrap()).unwrap();
+        let said = std::process::Command::new("/usr/bin/git").env_clear().env("HOME", &at).args(["config", "--null", "--file"]).arg(at.join("config")).args(["--get-regexp", r"^remote\..*\.url$"]).output().unwrap();
+        let said = String::from_utf8(said.stdout).unwrap();
+        let said: Vec<(&str, &str)> = said.split('\0').filter_map(|row| row.split_once('\n')).map(|(key, url)| (key.strip_prefix("remote.").unwrap().strip_suffix(".url").unwrap(), url)).collect();
+        assert_eq!(said, [expected[0], ("origin", "https://second.example/orbit"), expected[1], expected[2]]);
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_worktree_has_the_remotes_of_its_repository_and_a_submodule_its_own() {
+        let at = std::env::temp_dir().canonicalize().unwrap().join(format!("moonship-remotes-of-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        let git = |folder: &Path, args: &[&str]| {
+            let mut git = std::process::Command::new("/usr/bin/git");
+            git.env_clear().env("HOME", &at).env("GIT_CONFIG_NOSYSTEM", "1").current_dir(folder).args(["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "protocol.file.allow=always"]).args(args);
+            assert!(git.output().unwrap().status.success(), "{args:?}");
+        };
+        let [orbit, inner] = ["orbit", "inner"].map(|name| at.join(name));
+        for folder in [&orbit, &inner] {
+            std::fs::create_dir_all(folder).unwrap();
+            git(folder, &["init", "-q"]);
+            git(folder, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+        }
+        git(&orbit, &["remote", "add", "origin", "git@github.com:ada/orbit.git"]);
+        git(&orbit, &["worktree", "add", "-q", "../fix"]);
+        git(&orbit, &["submodule", "add", "-q", inner.to_str().unwrap(), "inner"]);
+        let of = |folder: PathBuf| remotes(folder.to_str().unwrap()).into_iter().map(|(_, url)| url).collect::<Vec<_>>();
+        assert_eq!(of(orbit.clone()), ["git@github.com:ada/orbit.git"]);
+        assert_eq!(of(at.join("fix")), ["git@github.com:ada/orbit.git"]);
+        assert_eq!(of(orbit.join("inner")), [inner.to_str().unwrap()]);
+        assert_eq!(of(at.clone()), Vec::<String>::new());
+        std::fs::remove_dir_all(&at).unwrap();
+    }
 
     #[test]
     fn a_branch_is_news_whenever_its_head_was_replaced_since_the_list_was_told() {
