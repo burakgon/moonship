@@ -38,6 +38,10 @@ _Avoid_: temp project, temporary workspace, quick terminal, scratch project
 A folder for files of every kind: the home folder and those above it, Desktop, Documents and Downloads in it, and the folder that the projects of the computer are in. It is no project because something is opened there, only where a person adds it as one.
 _Avoid_: system folder, root
 
+**Clone** (a project on its way)
+A repository that is being brought from its server to a computer, to be a **Project** there. It stands in the list from the press on, with how much of it is there, and what is to start in it waits with everything written for it. It is a Project once all of it is there; one that failed or was stopped gives back what was written.
+_Avoid_: import, download, checkout
+
 **Task**
 What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it. Not a **Scheduled task**, said on a clock.
 _Avoid_: prompt, issue, ticket
@@ -257,6 +261,10 @@ _Avoid_: held, blocked (Blocked is a Status)
 **Draft put aside**:
 The words of a **Chat**'s field kept in its Project's list, with ⌘S or as its tab closes with them unsent, for any Chat of that Project to take up.
 _Avoid_: saved prompt, snippet, template
+
+**Trust** (of a folder):
+A person's yes that Agents may start in a folder, asked before the first one does. It is for that very folder, not for another in its place, and covers its **Repository** with all its worktrees. What Moonship made itself with nothing in it needs none (ADR-0081).
+_Avoid_: permission, approval (an Agent asks for that)
 
 **Quote**:
 A selection that goes with the next message as a quoted block, shown in the field as a chip that says where it is from. Add to Chat makes one.

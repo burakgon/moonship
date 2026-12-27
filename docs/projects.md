@@ -252,6 +252,53 @@ in the form of `.gitignore`: then exactly those come along, and an empty file
 takes none. Moonship copies only files that Git ignores in both folders, skips
 links and never replaces a file.
 
+## Make or clone the project first
+
+A start need not have its project yet. It can make a new one, clone one from a
+server, or take a folder that is no project, and begin in it. That is one order:
+the project, the agent, your words and your files. The computer it is for has all
+of it before it answers, and carries it out once, also where the window or the
+phone you gave it in is gone by then. Asked again because the answer was lost,
+it does nothing twice. It makes exactly the folder you were shown, or one
+sentence says why not. [Why it works this
+way](adr/0081-a-start-that-makes-or-brings-something-first-is-carried-out-once-by-its-computer.md).
+
+**A new project** has its folder, with those above it where they are missing, and
+Git with an empty first commit called after it, “Begin Weather Station”. The
+commit is not signed and no hook runs for it. There is nothing else: no README
+and no `.gitignore`. What should never be committed, such as `.env` or
+`node_modules`, Git leaves out by a list of its own on that computer,
+`.git/info/exclude`, which you can change or empty. Without Git it is a plain
+folder, and where Git has no name for you, there is no first commit until you
+make one: the answer says which.
+
+**A clone** goes over the address you gave, and where that is refused, over the
+other way too, SSH or HTTPS. Where a server says nothing for a minute, it is asked
+once more, and then the clone has failed. The computer stays awake for as long as
+work waits for it. No program of the repository runs while it is cloned.
+
+- **Its chat is there from the press on**, and says how much of the repository is
+  there, with **Stop**. What you write meanwhile waits, can be changed and taken
+  back, and goes as one message with your first words, once the folder is there
+  and you trust it. For an agent that opens in a terminal the same stands in its
+  tab, until the agent’s own program takes that place.
+- **A branch or a pull request** that the address is about is where the work
+  begins: in the project’s folder on that branch, or in a branch of its own that
+  starts there. One of a fork is fetched by its number.
+- **You are asked whether you trust the folder** once it is there, before
+  anything is put into it, a setup runs or an agent starts. Files with a key in
+  them that stayed behind on another of your computers, such as `.env`, can come
+  along with your yes, each by its own tick: only you can read the copy, no file
+  that is there is replaced, and Git is told to leave it out. Where Git would
+  commit it all the same, it is not copied, and you are told before anything goes.
+- **Stop, and a clone that fails,** give back all you wrote. What the clone made
+  goes from the disk, and only where nobody else has touched it.
+
+A project that was cloned with nothing to do asks about its folder when the first
+agent starts there. Moonship does not ask about a folder that it made itself,
+unless that lies inside another repository, whose settings an agent reads too. [More
+on trust](agents.md#as-a-chat-or-in-a-terminal).
+
 ## The project's page
 
 **Project Settings…** in a project's menu opens its page in
@@ -642,11 +689,21 @@ moonship projects resume AGENT ID [chat]
 moonship projects settings FOLDER|all [KEY VALUE]
 moonship projects value FOLDER NAME
 moonship projects about FOLDER
+moonship projects places
+moonship projects check FOLDER
+moonship projects left FOLDER
+moonship projects left-file FOLDER PATH
 moonship projects clone owner/name '~/Developer' [--by-owner] [--ssh|--https]
 moonship projects clones
-moonship projects repositories
+moonship projects look ADDRESS [FOLDER]
+moonship projects repositories [--all | --find WORDS]
 moonship projects repositories FOLDER [add PATH | remove PATH]
-moonship projects new "Weather Station" '~/Developer' --ignore node --github private
+moonship projects new "Weather Station" '~/Developer' --github private
+moonship projects begin KEY ORDER
+moonship projects begin-file KEY NAME PATH
+moonship projects coming ID
+moonship projects coming-stop ID
+moonship projects coming-done ID
 moonship projects publish FOLDER private|public [NAME]
 moonship projects cleanup FOLDER|all
 moonship projects locate FOLDER
@@ -917,24 +974,61 @@ moonship projects remove FOLDER [--look | KEY]
   `"moved":true` where it is the very folder that moved and not a copy
   (Git's own folder on the same disk with the same number), or the
   `copies` among which it cannot tell.
+- `places` says what a computer offers whoever starts work on it (0.50): `home`,
+  `usual`, the folder that new projects go in, and whether it is there
+  (`usualThere`), `last`, where the last ones went, `general`, the folders for
+  files of every kind, `git` with how a computer without it gets it
+  (`gitInstall`), and `github`, the account its `gh` is signed in with: empty for
+  none, and left out where there is no `gh`. `folders` are up to 500 that are no
+  project yet, those that agents worked in first, each as
+  `{"folder","git","origin","remotes","agents","last"}`; what is not known of one
+  is left out.
+- `check FOLDER` says what stands at a folder that is to be made: `taken` is
+  empty where nothing does, else `folder`, `file`, or `project` with that row’s id
+  in `project`. `makes` are the folders above it that would be made too, `writes`
+  says whether it can be, `inside` the repository or project around it
+  (`{"root","name"}`), and `empty`, of a folder that is there, whether nothing is
+  in it.
+- `left FOLDER` says what of a project another computer does not get by cloning
+  it: `commits` that are on no remote, `changed` files, and `private`, the paths
+  and sizes of files such as `.env` that hold a key and that Git leaves out.
+  `left-file FOLDER PATH` answers one of exactly those in base64, to a person
+  alone.
+- `list` says of each project where its repository is from: `origin`, such as
+  `github.com/ada/orbit`, without a protocol or a login, and in `remotes` those of
+  its other remotes. The same address is the same project on every computer,
+  whatever case it is written in. One whose folder is gone keeps the last that was
+  known. `"begin":1` says that the computer takes all of this (0.50).
+- `look ADDRESS [FOLDER]` asks the server what it says of a repository, on the
+  computer that would clone it and in the way the clone would ask: `state` is
+  `open`, `empty` where nothing is in it, `refused` or `missing` with the server’s
+  reason in `why`, `silent` where it did not answer, or `nogit` where the computer
+  has no Git. It has `origin`, `server`, `owner`, `name`, the address as it is
+  `shown`, the branch it begins with (`default`), and what the address leads to:
+  `branch`, or `pull` as `{"number","title","branch","from"}`, or in `why` that it
+  has none of that name. `signIn` says what would help: `github`, `key` for SSH,
+  or nothing. `folder` is where a clone goes, in FOLDER or in the usual one, with
+  `"byOwner":true` where another of that name is there and it goes in a folder of
+  its owner.
 - `clone` takes an HTTPS or SSH address, or `owner/name` for GitHub, and
   clones it in the background into a folder named after it, or after its
   host, owner and name with `--by-owner`. `clones` tells how far each is:
   `{"id","address","folder","state","stage","percent","said"}`, where
   `state` is `running`, `done`, `failed` or `stopped` and `said` is what
-  Git said last. A refused SSH address is tried again over HTTPS.
+  Git said last. A refused address is tried again over the other protocol, and
+  one whose server says nothing for a minute once more.
   `clone-stop` ends one and takes away the very folder its Git made, by
   its disk, number and birth, while Git has not ended well; a folder
-  there that Git did not make stays, as does one on a disk that tells no
-  birth, and `said` names it; `"left":true` says a folder is at the
-  place of one that did not end. Its row in the App shows it in Finder
-  (on Linux in the file manager), and Try Again asks to remove or rename
-  it first: Moonship takes no such folder away. A clone is added as a project only once its
-  file says Git ended well: where that cannot be written, it fails, and
-  its folder stays for Add Project…;
+  there that Git did not make stays, as does one that anybody else wrote into
+  and one on a disk that tells no birth, and `said` names it; `"left":true` says a
+  folder is at the place of one that did not end. A clone is added as a project
+  only once its file says Git ended well: where that cannot be written, it fails,
+  and its folder stays to be added as any other;
   `clone-dismiss` forgets one that ended. The project is added once it is
   there. `repositories` lists yours on GitHub through `gh`, last pushed
-  first.
+  first: the newest hundred, with `--all` up to 2,000 with those of your
+  organizations and those shared with you, and with `--find WORDS` what GitHub
+  finds.
 - `repositories FOLDER` says which Git repositories a project has:
   `{"version":1,"root","repositories":[{"id","name","at","folder","source","branch","ticked"}],"found":["/…"]}`,
   where `found` are others that stand in its folder. `add PATH`, and `remove`
@@ -950,10 +1044,61 @@ moonship projects remove FOLDER [--look | KEY]
   `"missing":true` where its folder is gone. `"projectRepositories":true` says
   that the computer keeps several. One with an earlier Moonship has one for each
   project, and says so where it is asked for more.
-- `new` makes a folder with Git, a README, a `.gitignore` of a kind
-  (`general`, `node`, `python`, `rust`, `go`, `swift` or `none`) and a
-  first commit, adds it, and with `--github` makes its repository there
-  and pushes. `publish` does the same later for a project with no remote.
+- `new` makes a folder in FOLDER, spelled from the name (“Weather Station” is
+  `weather-station`, “Hava Durumu” is `hava-durumu`), with Git and an empty
+  first commit and nothing else in it, and adds it under the name as you wrote
+  it. With `--github` it makes its repository there and pushes. `publish` does
+  the same later for a project with no remote.
+- `begin` is [a start that makes, clones or adds its project
+  first](#make-or-clone-the-project-first) (0.50), as one ORDER in JSON of up to
+  64 KB:
+
+  ```json
+  {"kind":"clone", "folder":"/home/ada/Developer/gum",
+   "address":"charmbracelet/gum", "branch":"fix/login", "place":"branch",
+   "start":{"agent":"chat:claude", "words":"Look at the failing test"}}
+  ```
+
+  `kind` is `new`, `clone` or `add`, and `folder` exactly the one to make or to
+  add. `title` is a new project’s name, `address`, `branch` and `pull` (a number)
+  are for a clone. `place` says where the start goes: `folder`, or `branch` for a
+  new branch that begins at `branch` or `pull`, else at the default one. `start`
+  is left out where nothing starts. It has `agent` (a profile, one with `chat:`
+  before it, or `""` for a shell), `words`, `model`, `effort`, `default` (with
+  `true` the model and the effort are kept for the account), `name` for the work,
+  `files`, up to 20 paths on that computer, and `awaits`, files that are still on
+  their way: `[{"name":"photo.jpg","from":"iPhone"}]`. A clone of a project that
+  another computer has may say so in `from`:
+  `{"computer","root","private":[{"path","size"}]}`, the files of `left` there,
+  which the question about its folder then offers.
+- KEY is 32 hexadecimal digits that whoever asks makes up for the press. The same
+  key answers what became of that order and does nothing twice, for a day, also
+  after a restart. The answer is
+  `{"version":1,"key","id","folder","state","terminal","git","commit","warning"}`:
+  `state` is `there` where all is done, the start with it, or `coming` where a
+  clone goes on. `terminal` is its chat or its tab, `git` and `commit` say for a
+  new project whether it has them, and `warning` what is not as ordered: why
+  nothing started, for one, where `terminal` is left out.
+- An order for a clone into a folder that is being cloned from that very
+  repository without a start gives it this one. Where that repository stands in
+  the folder already, the start goes there, or into a new branch of it.
+- `begin-file KEY NAME PATH` brings a file the start of KEY waits for, by its name
+  in `awaits`: PATH is on that computer, as `upload` answers it. Its words go once
+  all of them are there.
+- `list` tells what is on its way under `coming`, until it stands in
+  `workspaces`: `{"id","key","folder","title","address","terminal","state","words",
+  "since"}`. `id` is the one the project will have. `state` is `cloning`, `trust`
+  while the question about its folder waits, `stopping` or `failed`, and a failed
+  one has `why`, with what Git said in `detail`, or `"stopped":true`. `words` says
+  that something is written for it. A clone of `clone` stands there too, without a
+  `key`. A window or a phone of before 0.50 passes `coming` by.
+- `coming ID` says how far one is: `percent`, one number for the whole, `waits`,
+  the server’s name, where nothing comes from it, and `order`, `said` and
+  `attached`: what was ordered, every message written for it in its order, the
+  first words first, and the files with them, none of it sent. `coming-stop ID`
+  answers the same once it has stopped, or `"late":true` where it was there
+  already, and nothing changes then. `coming-done ID` forgets one that failed or
+  was stopped, with what was kept for it.
 - `cleanup` lists the workspaces of a project, or of all, with what each
   holds, when it last changed, whether its branch is merged here or on
   GitHub, its size and `"safe":true` for one that is proposed and holds
@@ -1042,10 +1187,13 @@ project or a workspace, inside one or holding one, nor any where
 Moonship's list does not answer. Where Git had ended too, as after a
 restart, the folder stays and `said` names it. A clone Git finished
 stays whatever became of its process; where that ended before the
-project was added, `said` says so and Add Project… takes the folder. A
-command of these with too few or too many words after it says how it
-goes on the command line; another computer and the App are told it is
-unknown, as an earlier Moonship tells them.
+project was added, `said` says so and the folder is added as any other.
+`restore.projects.begun` holds what each KEY of `begin` ordered and what
+became of it, one file each: a day long, and for as long as its clone is on
+its way or its failure was not put away. A login that an address had is in
+none of them. A command of these with too few or too many words after it
+says how it goes on the command line; another computer and the App are told
+it is unknown, as an earlier Moonship tells them.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 `asleep` holds what an agent you put to sleep comes back by: the last

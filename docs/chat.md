@@ -320,29 +320,50 @@ Antigravity's answers, whose history has the person's words alone. No conversati
 
 Trust: before an agent's first process starts in a folder, the chat knows whether the folder is trusted: Claude Code's
 own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, which a chat only ever reads; since 0.42.1
-that of every account a profile here has, and in the home folder) for the folder, a folder
-above it below the home folder, or its repository (a yes for a repository covers its worktrees; none covers another
-repository in its folder, as one downloaded there brings settings of its own; the home folder's covers only itself);
-Antigravity's `trustedWorkspaces` for the folder itself; Codex's, which asks only inside a Git
-repository (a `.git` in the folder or one above it), `[projects."FOLDER"] trust_level = "trusted"` in
-`$CODEX_HOME/config.toml` (or `~/.codex/config.toml`) for the folder itself or its repository's main folder, read as
-strictly as Codex reads it (a record it cannot read trusts nothing); and Moonship's own record,
-`<state>/trusted`, one folder a line, 0600, whose yes covers the repository with its worktrees, whichever agent works
-there. A repository goes by its main folder; one that Git keeps as anything but the `.git` of a folder, a bare one or a
+that of every account a profile here has, and in the home folder) for the folder, a folder above it below the home
+folder, or its repository (a yes for a repository covers its worktrees; none covers another repository in its folder,
+as one downloaded there brings settings of its own; the home folder's covers only itself); Antigravity's
+`trustedWorkspaces` for the folder itself; Codex's, which asks only inside a Git repository (a `.git` in the folder or
+one above it), `[projects."FOLDER"] trust_level = "trusted"` in `$CODEX_HOME/config.toml` (or `~/.codex/config.toml`)
+for the folder itself or its repository's main folder, read as strictly as Codex reads it (a record it cannot read
+trusts nothing); and Moonship's own record, `<state>/trusted`, one folder a line, 0600, whose yes covers the repository
+with its worktrees, whichever agent works there. Since 0.50 a line says which folder that is, by its disk, its number
+there and when it was made: a yes is for that folder and not for its path, so another one in its place is asked about
+again. A line of before, a path alone, stands for the folder that is there as it is first looked at. One that Moonship
+made itself for a new project is in it too, marked `made`: nobody is asked about that one, and it is written into no
+agent's own record; one inside another repository is asked about, as the agent reads the settings of that too. A
+repository goes by its main folder; one that Git keeps as anything but the `.git` of a folder, a bare one or a
 submodule's, goes by where it is kept (`~/git/orbit.git`), as Claude Code names it, and never by the folder around
 that, which may hold other projects. A `.git` file counts as a worktree's only where the repository names that folder
 as well, among the `worktrees` it keeps itself. A project's folder that lies in no repository goes for the workspaces
 Moonship made of it too, by what it keeps of these and by nothing in their folders: the card there names the project's
 folder, and Moonship's yes for that, as Claude Code's own, is one for what lies in such a workspace outside its
-worktrees, down to where anything else has a `.git`. Where none says yes, the agent does not start: an ask of allow, with
-no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository (or the folder), `why` "Claude Code
-can read, change and run files here, and settings kept in the folder can run commands without asking.", choices
-`trust` "Trust and Go On" (main) and `deny` "Don’t Trust" (no). The phase is asking and the first words wait in the
-queue. The yes is kept in Moonship's record (never the agent's: Codex itself writes its record for the folder when the
-chat begins a conversation there, as it does for its own program) and the words go; the no is a note "Claude Code was
-not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
+worktrees, down to where anything else has a `.git`. Where none says yes, the agent does not start: an ask of allow,
+with no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository (or the folder), `why`
+"Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.",
+choices `trust` "Trust and Go On" (main) and `deny` "Don’t Trust" (no). The phase is asking and the first words wait in
+the queue. The yes is kept in Moonship's record (never the agent's: Codex itself writes its record for the folder when
+the chat begins a conversation there, as it does for its own program) and the words go; the no is a note "Claude Code
+was not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
 once more. People answer it, as any approval. OpenCode and the agents over ACP but Antigravity have Moonship's record
 alone, and Pi's chat asks nothing.
+
+A start whose folder is not there yet (0.50, `projects begin`, [Make or clone the project
+first](projects.md#make-or-clone-the-project-first)) has its chat from the press on: `moonship chat --begin KEY`, in a
+Terminal in the folder above. No agent runs in it. It takes what a person writes and keeps it in one queue, `held`
+"clone"; says how far the clone is (`clone` in the state); asks the question above once the folder is there, `held`
+"trust", with where it is from and what stayed behind on another computer (`folder`, `address`, `private`, below);
+brings what the person ticked; and waits for files that are still on their way to it. Then all that waits becomes one
+message, the work gets its place, in the project's folder or on a branch of its own, and the program begins anew there
+as the chat with the agent, in the same Terminal: a client's line ends for that moment and the next `hello` has another
+`epoch`. Its first item says where the repository came from. A no starts nothing: a note says so, with the action
+`start-again`, the messages are `failed`, and the next one asks again.
+
+Where the agent is to open in its Terminal and not as a chat, the same program stands in for it, with
+`"then":"terminal"` in the state, and the agent's own takes its place there with all that was written as its first
+words: the chat is over by that. A clone that failed or was stopped ends the chat too, and its Terminal closes: what
+was written is in `projects coming ID`. The first agent that starts in a project that was cloned with nothing to do
+waits in the same way for the yes, also one of a Terminal.
 
 In a project with several repositories an agent starts with all of them, so each needs a yes: one for a repository is
 for no other. What lies in the folder it starts in it has by that, as its own program does, and the yes for that folder
@@ -515,12 +536,14 @@ STATE:
                                           this chat follows, holds them as well, and the next message may be typed
                                           there; a No there to what the agent asked holds nothing.
                                           "Moonship was restarted." where some waited as the chat began again: `go`
-                                          ends it, and so does a queue none waits in any more
-     "can":["images","steer","queue","terminal","compact","clear","stop","move","draft","instead"],   "hard" too, ten
+                                          ends it, and so does a queue none waits in any more. "edit" while one of
+                                          them is being changed (0.50): `go` does not send past that
+     "can":["images","steer","queue","terminal","compact","clear","stop","move","change","draft","instead"],   "hard" too, ten
                                           seconds into a stop; "move" and "draft": it takes the requests of 0.29 below;
                                           "instead" (0.48): `drop` takes a message that was not sent, and `send` puts
                                           another in its place or holds one again (`instead`, `hold`), so a client shows
-                                          Edit and Dismiss beside Send Again;
+                                          Edit and Dismiss beside Send Again; "change" (0.50): it takes `change`, so
+                                          that nothing goes while somebody edits one that waits;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all (Codex, 0.23);
                                           without it a client stops a turn first. What is sent while the form is
@@ -582,6 +605,18 @@ STATE:
                                           agent's first start, while it runs and once it failed; the Terminal's Status
                                           says the same. Of several repositories "Setting up server: uv sync" and "Setup
                                           of server failed"
+     "clone":{"address":"github.com/ada/orbit","folder":"/…/orbit","percent":43,"waits":"github.com"?,"stopping":true?}?,
+                                          the folder this chat is to work in is still being cloned (0.50): `percent` is one
+                                          number for the whole, `waits` the server's name while nothing comes from it.
+                                          `can` has "stop", and `held` is "clone", then "trust" while a person is asked
+                                          about the folder, then "Waits for photo.jpg from iPhone." where a file of what
+                                          waits has not arrived. `setup` says what is done between the yes and the agent's
+                                          start, "Copying .env from This Mac", or why it did not start, "It was not started"
+     "wants":[{"path":".env"}]?,          files the person ticked in the question: the client whose answer had them, or
+                                          that pressed Try Again, brings each with `bring` (0.50)
+     "then":"terminal"?,                  this program only stands in for an agent that opens in this Terminal (0.50): a
+                                          client shows all of a chat but its field, which is there only while a message
+                                          that waits is being changed
      "form":"chat|terminal"}
 
 `turn.doing` is what the main agent does: while a step inside a sub-agent runs, it stays the sub-agent's own step
@@ -639,6 +674,9 @@ has no `turn`; a message sent into a running turn has it.
             "Waiting to be read", and, where its `turn` has the `end` "stopped", "Not read before you stopped it."
             `"unseen":3` (0.49) on one that waits: so many characters nobody sees, as a copied text may hold to give an
             agent orders, were left out of it; once it goes, a note says so under it.
+            `"changing":{"by":"iPhone"}` (0.50) on one that waits: somebody edits it there, and nothing of the queue goes
+            until they are done. `"awaits":[{"name":"photo.jpg","from":"iPhone"}]` (0.50): files of it that have not
+            arrived on this computer yet; it does not go without them.
             `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
             Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
             ("Pull requests"), "A program outside Moonship" (0.30; the computer's name before) for words given with
@@ -819,6 +857,11 @@ has no `turn`; a message sent into a running turn has it.
             A Helper asks one thing at a time, in words of its own: a `choose` card with one question `q1`, `own` and no
             choices, and `"skip":"stop"`: an answer with nothing in it ends the turn that asked. Its opener may answer
             it first; the card's `by` is that Terminal then.
+            The question whether a folder is trusted has, since 0.50 and where it is asked before a start, `folder`,
+            the `address` it was cloned from, and where the person has the project on another computer too,
+            `"private":[{"path":".env","size":812}]`, the files with a key in them that stayed there, with `from`, that
+            computer's name, and `root`, the project's folder there. A client that reaches that computer offers a tick
+            for each, all off, and says the ticked ones in the answer's `copy`.
     plan    {"steps":[{"text","state":"next|doing|done","does"?}]}    one per turn, replaced as it goes; Claude Code's list
             of tasks is told as one (0.48), but for one that was all done as the turn began. `does` (0.49): the words
             for a step while it is under way ("Running the tests"), where the agent has some
@@ -840,6 +883,13 @@ has no `turn`; a message sent into a running turn has it.
             "Recap: ". Claude Code's own words to the person, on a limit for one, are plain or warning notes in the turn
             they came in (0.48).
             `"of":"asleep|waking|asks"`, id `asleep`: how an agent stands that was put to sleep (above).
+            `"of":"clone"` (0.50), the first of a chat whose folder was cloned for it: "Cloned ada/orbit to
+            ~/Developer/orbit", with `"clone":{"address","folder"}`. `"of":"copied"` (0.50): "Copied .env from This Mac".
+            Before such a chat's agent starts there may be `not-copied`, a line for each, ".env was not copied: this
+            repository would commit it.", with the actions `copy-again` ("Try Again") and `copy-without` ("Go On Without
+            It", of several "Go On Without Them"), and `not-started`, why it got no place or its agent did not start,
+            with `start-again` ("Try Again") and, where it was to have a branch, `start-here` ("Start in the Project
+            Folder"). Nothing goes before one of them was pressed.
             `"of":"again"` (0.29), id `again-ITEM`: Codex left the answer it was giving for a message read into
             its turn and gave it anew; the words it left (ITEM the first of them) are `gone`, as they are not in
             its conversation: "Codex began its answer again after the message you sent."
@@ -1118,7 +1168,16 @@ are refused: a client that lets a person change what waits takes it back with `d
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
          `words` go with the answer where the agent takes them there, as with Claude Code's "no"; else they are the
          person's next message, sent as any other. Nothing said is dropped.
+         `"copy":[".env"]` (0.50) with a yes to a folder: those of the question's `private` that are to come along. The
+         program names them in `wants` and the client brings each.
     {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
+    {"key","do":"bring","path":".env","data":BASE64} {"key","do":"bring","path":".env","failed":"studio is not connected."}
+                                                                     (0.50) one of `wants`, as `projects left-file` of the
+                                                                     other computer gave it, or why it does not come. The
+                                                                     program writes it into the clone for this person alone,
+                                                                     never over a file and only where Git leaves it out
+                                                                     there. Where nothing comes for a minute it takes the
+                                                                     rest for failed by itself
     {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can.
                                                                      Words that are to be planned are sent once "mode" was
                                                                      answered. A window of before 0.38 sends them at once:
@@ -1134,6 +1193,15 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      `unsure`, which goes from the chat with the notes on
                                                                      it. An `unsure` one that proves to have arrived is
                                                                      there again, `sent`
+    {"key","do":"change","id":"i44","by":"iPhone"} {"do":"change","id":"i44","end":true}   (0.50, where `can` has "change")
+                                                                     somebody edits it, for all to see: nothing of the
+                                                                     queue goes until `edit` or `drop` of it, or `end`,
+                                                                     which leaves it as it was. So it does once the client
+                                                                     that said it is gone. Of one that somebody else
+                                                                     edits, `change` and `edit` are refused, "It is being
+                                                                     changed on iPhone."; the same name may go on over
+                                                                     another line. `edit` keeps the files it still waits
+                                                                     for, and with `"awaits":[]` lets go of them
     {"key","do":"move","id":"i44","place":0}                         (0.29) a waiting message to another place in the queue,
                                                                      from 0; past the end it goes last
     {"key","do":"now","id":"i44"}                                    (0.29) a waiting message goes now: into the turn that

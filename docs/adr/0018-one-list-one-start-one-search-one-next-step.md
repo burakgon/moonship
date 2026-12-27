@@ -36,3 +36,13 @@ So a folder is a project because of what a person did for it:
 - **They keep as one what was without a project.**
 
 A scheduled task makes none, nor does an old conversation that goes on: where its folder is no project it is without one, in the same list (ADR-0048).
+
+## Addendum, 2026-12-27 (0.50): what a new project begins with
+
+A project that Moonship makes has a repository and nothing in it: no README, no `.gitignore`, no template. What a person or an agent begins there is theirs, and what starts a project of its own, as `npm create` does, refuses a folder that has files of somebody else's.
+
+- **It has a first commit, which is empty.** Without one Git has no branch to start work from, no two states to compare and nothing a second workspace could be made of. It is called “Begin Weather Station”, after the project, and unsigned: no key is asked for by a commit that a person did not write. No hook runs.
+- **What should never be committed is left out by Git's own list of this computer.** The patterns of the general `.gitignore` go into `.git/info/exclude`, so that no `.env` is committed before somebody thinks of it, and nothing of it is a file of the project's.
+- **Where Git is missing, or has no name to sign with, the folder is there all the same**, and the answer says what is missing.
+
+Kinds of projects, which decided what was put into them, are gone with that. An earlier window still says one with `--ignore`; it is taken, and nothing comes of it.
