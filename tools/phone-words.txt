@@ -795,7 +795,6 @@ From Terminal
 %s --port
 Error: %s
 Issue #
-New Group
 %s (new)
 %s Copy
 A program
