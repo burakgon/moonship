@@ -7914,10 +7914,16 @@ final class Flows: XCTestCase {
         return listed(name)
     }
 
-    /// A row of the list, which may be further down.
+    /// A row of the list, which may be behind the line of the older ones of its
+    /// project, or further down.
     private func listed(_ name: String) -> XCUIElement {
         let row = app.buttons["workspace-row-" + name].firstMatch
-        if !row.waitForExistence(timeout: 10) { for _ in 0..<5 where !row.exists { turnList(up: true) } }
+        if !row.waitForExistence(timeout: 10) {
+            let older = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'older-'")).firstMatch
+            for _ in 0..<5 where !row.exists {
+                if older.exists { older.tap() } else { turnList(up: true) }
+            }
+        }
         XCTAssertTrue(row.exists, app.debugDescription)
         lift(row)
         return row
