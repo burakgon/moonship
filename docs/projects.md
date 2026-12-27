@@ -136,8 +136,8 @@ home folder where you choose no other, and nothing is added to your projects.
 
 Choose **No Project** at the top of the page of **New Work**. **⌥⌘N** on a Mac or
 **Ctrl+Alt+Shift+W** on Linux opens it there at once, and so does the **+** beside
-**No Project** in the list. The computer stands where the project’s name would,
-and there are two places: **Home Folder**, with your own files as they are, and
+**No Project** in the list. The computer stands where the project’s name would:
+press it for another one. There are two places: **Home Folder**, with your own files as they are, and
 **Another Folder…**. **New Work** from a conversation without a project stays in
 that one’s folder.
 

@@ -523,6 +523,46 @@ fn the_list_of_the_page_has_the_keys_and_gives_them_back_where_they_were() {
     assert_eq!((open(&mut app), page_of(&mut app).as_deref(), words(&mut app).as_str()), (false, Some("Atlas"), "Fix the build"), "{}", app.scene());
 }
 
+/// Work without a project begins on a computer: that is its name, which opens
+/// all of them, with a press and with the keys, and never the list of
+/// projects. A folder is opened on the computer that is chosen, without
+/// asking which.
+#[test]
+fn work_without_a_project_begins_on_the_computer_that_is_its_name() {
+    let pair = Pair::new();
+    terminal_in(&pair.there, "Lantern", "Far shell");
+    let mut app = orbit(&pair.here);
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| app.row("studio.Lantern").is_some());
+    app.ask("command 350");
+    until(|| kind(&mut app) == "none");
+    assert!(app.menu_from("chip computer").iter().any(|row| row.starts_with("studio")), "{}", app.scene());
+    app.choose("studio");
+    let name = |app: &mut App| app.scene().lines().find_map(|line| line.strip_prefix("chip computer ")).and_then(|line| line.rsplit(' ').next()).unwrap_or_default().to_owned();
+    until(|| kind(&mut app) == "none" && name(&mut app) == "studio");
+    // Letters with the keys on it are words, and Return opens the menu.
+    let on_it = |app: &mut App| app.scene().lines().any(|line| line.starts_with("chip computer ") && line.contains(" focus "));
+    for _ in 0..12 {
+        if on_it(&mut app) {
+            break;
+        }
+        app.ask("key down 30 0 09 09 09");
+    }
+    assert!(on_it(&mut app), "{}", app.scene());
+    app.ask(RETURN);
+    see(&mut app, "\nmenu-from ");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nmenu shown "));
+    app.ask("commit Sort them");
+    assert_eq!((words(&mut app).as_str(), app.scene().contains("\nnew-list page ")), ("Sort them", false), "{}", app.scene());
+    // A new project stays on that computer, and so does the folder that is
+    // there already.
+    app.click("new-kind new");
+    until(|| kind(&mut app) == "new" && name(&mut app) == "studio");
+    app.click("new-under 0");
+    see(&mut app, "\nfolders studio ");
+}
+
 /// A computer whose Moonship is of before knows none of this: that is said on
 /// the page before anything is pressed, and what is there works as it did.
 #[test]

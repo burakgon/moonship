@@ -2407,9 +2407,11 @@ impl NewWorkspace {
                 Some(what) => self.does(world, room, what),
                 None => Outcome::Stay,
             },
+            // Of work without a project it is the large name.
             Part::Computer => {
                 self.held = None;
-                form.lead.at.as_ref().map_or(Outcome::Stay, |(rect, _)| Outcome::Menu(part, *rect))
+                let under = form.lead.at.as_ref().map(|(rect, _)| *rect).or(matches!(form.lead.named, lead::Name::Computer(_)).then_some(form.lead.name));
+                under.map_or(Outcome::Stay, |rect| Outcome::Menu(part, rect))
             }
             Part::Home => self.does(world, room, Do::Loose(String::new())),
             Part::Another => {
@@ -2691,6 +2693,7 @@ impl NewWorkspace {
         }
         order.extend(match form.lead.named {
             lead::Name::Opens(_) => Some(Part::Project),
+            lead::Name::Computer(_) => Some(Part::Computer),
             lead::Name::Written => Some(Part::Written),
             lead::Name::Alone(_) => None,
         });
@@ -2827,6 +2830,7 @@ impl NewWorkspace {
         let project = || self.source.as_ref().map(|source| visible(&source.project)).unwrap_or_default();
         match self.at(&form, x, y)? {
             Part::Project => self.whole_way(world),
+            Part::Computer if matches!(form.lead.named, lead::Name::Computer(_)) => self.whole_way(world),
             Part::Way => self.aim.makes_at(world).map(|way| visible(&way)),
             Part::Agent => self.agent_tip(),
             Part::Plus => Some("Attach pictures or files".into()),
@@ -2916,7 +2920,7 @@ mod tests {
         turn::Turn,
         world::{
             Computer, Link,
-            made::{Made, four, world},
+            made::{Made, four, one, world},
         },
     };
     use crate::projects::turn::{Goes, How, Look, Own};
@@ -3186,6 +3190,37 @@ mod tests {
             card.tab(false, &form, 2.);
             assert!(!matches!(card.focus, Part::Words | Part::Agent | Part::Computer | Part::Form(_) | Part::Folder | Part::NewBranch), "{:?}", card.focus);
         }
+    }
+
+    /// Work without a project begins on a computer: that is the large name,
+    /// and behind it are all of them, no list of projects.
+    #[test]
+    fn the_name_of_work_without_a_project_is_the_computer_and_opens_their_menu() {
+        let loose = |computers: &[Made]| {
+            let mut card = card(true, true);
+            card.source = None;
+            card.aim = Aim::at("local");
+            card.aim.loose("local", "");
+            let form = card.form(&world(computers), room());
+            (card, form)
+        };
+        let computers = four();
+        let all = world(&computers);
+        let (mut card, form) = loose(&computers);
+        let r = form.lead.name;
+        assert_eq!(card.at(&form, f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2)), Some(Part::Computer));
+        assert!(matches!(card.press(&all, room(), Part::Computer, &form), Outcome::Menu(Part::Computer, under) if under == r));
+        assert!(card.finder.is_none());
+        let said = card.describe(&all, room());
+        assert!(said.lines().any(|line| line.starts_with("chip computer ") && line.ends_with(" This Mac")) && !said.contains("chip project"), "{said}");
+        for _ in 0..12 {
+            card.tab(false, &form, 2.);
+            assert_ne!(card.focus, Part::Project);
+        }
+        // Where there is one computer there is nothing to choose.
+        let (card, form) = loose(&one());
+        let r = form.lead.name;
+        assert_eq!(card.at(&form, f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2)), None);
     }
 
     #[test]

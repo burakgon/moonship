@@ -62,6 +62,8 @@ pub(super) fn high(whole: bool) -> f64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Name {
     Opens(String),
+    /// Of work without a project the computer, with all of them behind it.
+    Computer(String),
     Alone(String),
     Written,
 }
@@ -170,7 +172,7 @@ impl NewWorkspace {
         match self.aim.kind {
             Kind::New if self.aim.own().is_some() => if self.aim.owns().len() > 1 { Name::Opens(name) } else { Name::Alone(name) },
             Kind::New => Name::Written,
-            Kind::NoProject if room.whole && world.many() => Name::Opens(name),
+            Kind::NoProject if room.whole && world.many() => Name::Computer(name),
             Kind::Existing if room.whole => Name::Opens(name),
             _ => Name::Alone(name),
         }
@@ -213,7 +215,7 @@ impl NewWorkspace {
                 let typed = px(Style::Display.wide(&self.aim.name.value) + 30.);
                 Rect { x: left, y: top, width: typed.clamp(px(FIELD.0), px(FIELD.1)).min(right - left), height: px(NAME) }
             }
-            Name::Opens(name) => {
+            Name::Opens(name) | Name::Computer(name) => {
                 let name = if name.is_empty() { UNCHOSEN } else { name };
                 Rect { x: left, y: top, width: (wide(Style::Display, name) + px(2. * PAD + PAD + ARROW)).min(right - left), height: px(NAME) }
             }
@@ -310,6 +312,7 @@ impl NewWorkspace {
         if lead.name.contains(x, y) {
             return match lead.named {
                 Name::Opens(_) => Some(Part::Project),
+                Name::Computer(_) => Some(Part::Computer),
                 Name::Written => Some(Part::Written),
                 Name::Alone(_) => None,
             };
@@ -366,11 +369,12 @@ impl NewWorkspace {
                 let inner = the::field(p, r, State::REST.focused(focused), theme);
                 caret = self.aim.name.paint_in(Style::Display, p, theme, inner, focused, UNNAMED).filter(|_| focused);
             }
-            Name::Opens(name) => {
-                if lit(Part::Project, r) || self.finder.is_some() {
+            Name::Opens(name) | Name::Computer(name) => {
+                let part = if matches!(lead.named, Name::Computer(_)) { Part::Computer } else { Part::Project };
+                if lit(part, r) || self.finder.is_some() {
                     p.fill(r, PAD, theme.over());
                 }
-                if keys && self.focus == Part::Project {
+                if keys && self.focus == part {
                     the::ring(p, r, PAD, theme);
                 }
                 let words = Rect { x: r.x + p.px(PAD), width: r.width - p.px(3. * PAD + ARROW), ..r };
@@ -478,7 +482,7 @@ impl NewWorkspace {
         let name = match &lead.named {
             Name::Written => visible(&self.aim.name.value),
             Name::Opens(name) if name.is_empty() => UNCHOSEN.to_owned(),
-            Name::Opens(name) | Name::Alone(name) => name.clone(),
+            Name::Opens(name) | Name::Computer(name) | Name::Alone(name) => name.clone(),
         };
         let _ = writeln!(out, "new-lead page {} {name}", lead.rect);
         match &lead.named {
@@ -487,6 +491,9 @@ impl NewWorkspace {
             }
             Name::Opens(_) => {
                 let _ = writeln!(out, "chip project {}{} {name}", lead.name, focus(Part::Project));
+            }
+            Name::Computer(_) => {
+                let _ = writeln!(out, "chip computer {}{} {name}", lead.name, focus(Part::Computer));
             }
             Name::Alone(_) => {}
         }
