@@ -1,6 +1,8 @@
 package com.bgnresearch.moonship
 
 import androidx.annotation.StringRes
+import com.bgnresearch.moonship.bridge.BranchBase
+import com.bgnresearch.moonship.bridge.Looked
 import com.bgnresearch.moonship.bridge.RepositoryPlace
 import java.util.Locale
 import org.json.JSONObject
@@ -103,6 +105,21 @@ internal sealed interface StartAim {
 /** What an address was about beside its repository, where that repository is a project of the list already: a branch of its own goes on from it. */
 internal data class StartAbout(val branch: String = "", val pull: Int? = null) {
     fun json(): JSONObject = JSONObject().put("branch", branch).putOpt("pull", pull)
+
+    /** Whether the branch [name] of that repository is the one: what an address says behind it is a folder in it, for no branch is called so beside it. */
+    fun isOn(name: String) = pull == null && name.isNotEmpty() && (branch == name || branch.startsWith("$name/"))
+
+    /** With the branch alone, where a project with these [bases] has that one: its own, or as its remote had it. */
+    fun among(bases: List<BranchBase>): StartAbout =
+        bases.map { it.name.removePrefix("origin/") }.filter(::isOn).maxByOrNull(String::length)?.let { copy(branch = it) } ?: this
+
+    /** What of it is there, as a computer [looked]: which part of an address is the branch only that can tell, and the words stand for it as long as it did not. Null where it has neither. */
+    fun found(looked: Looked?): StartAbout? = when {
+        looked == null -> this
+        looked.lacks -> null
+        pull == null && looked.branch.isNotEmpty() -> copy(branch = looked.branch)
+        else -> this
+    }
 
     companion object {
         fun of(json: JSONObject?) = json?.let { StartAbout(it.optString("branch"), it.opt("pull") as? Int) }

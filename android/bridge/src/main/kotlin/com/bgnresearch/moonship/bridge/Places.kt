@@ -104,6 +104,9 @@ data class Looked(
     /** A plain no: nothing but that stops a clone, for a server that is slow or silent may still give it. */
     val closed get() = state == State.Refused || state == State.Missing
 
+    /** The repository is there, and what its address is about is not in it, as [why] says. */
+    val lacks get() = state == State.Open && branch.isEmpty() && pull == null && why.isNotEmpty()
+
     internal companion object {
         fun of(json: JSONObject) = Looked(
             when (json.text("state")) {

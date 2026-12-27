@@ -155,9 +155,9 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
 
     /** The repository is there already: the page goes to it, and to what the address was about, as a new branch from that one; not where the project's folder stands on it. */
     private fun switch(to: StartThing) {
-        val about = (draft.aim as? StartAim.Repository)?.let { StartAbout.of(it.place) }
+        val about = view.leads
         pick(to)
-        if (about == null || about.pull == null && now.source?.branch == about.branch) return
+        if (about == null || about.isOn(now.source?.branch.orEmpty())) return
         draft.about = about
         draft.place = StartPlace.Main
     }
@@ -420,7 +420,7 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
     /** What was missing is there: the page stands on it, with [note]. */
     fun made(on: String, item: WorkspaceInfo, note: StartNote) {
         if (draft.aim is StartAim.New) drafts.kept.used(StartKind.New)
-        draft.came(item, on)
+        draft.came(item, on, view.leads)
         this.note = note
     }
 

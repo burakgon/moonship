@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.BeginOrder
+import com.bgnresearch.moonship.bridge.BranchBase
 import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.Directory
 import com.bgnresearch.moonship.bridge.FoundFolder
@@ -784,6 +785,54 @@ class StartWalkTest {
         // Then the row's own begins in the home folder.
         loose()
         stands("Studio", "Studio", "/Users/ada")
+    }
+
+    /** Behind `/tree/` stands a branch and maybe a folder in it: which part is the branch only the computer can tell, that looks there. */
+    @Test fun anAddressOfAFolderLeadsToTheBranchThatHoldsIt() = walk {
+        fun ordered(place: StartRoom = StartRoom.Branch): String { page.room(place); words("Bak"); return view.order("phone")!!.begin!!.branch }
+        choose("https://github.com/charm/gum/tree/dev/docs")
+        says("From charm/gum, on dev/docs")
+        assertEquals("as long as nobody looked it goes as it was said", "dev/docs", ordered())
+        stands["github.com/charm/gum"] = Looked(Looked.State.Open, main = "main", branch = "dev")
+        says("From charm/gum, on dev")
+        assertEquals(listOf("Project Folder: On dev", "✓ New Branch: Named after your task, from dev"), halves())
+        assertEquals("dev", ordered())
+        assertEquals("dev", ordered(StartRoom.Folder))
+        // What is not there is said, and the work goes on from the usual one.
+        stands["github.com/charm/gum"] = Looked(Looked.State.Open, "It has no branch dev/docs.", main = "main")
+        says("It has no branch dev/docs.")
+        assertEquals(listOf("✓ Project Folder: On main", "New Branch: From main, in a folder of its own"), halves())
+        assertEquals("", ordered())
+        new()
+        choose("https://github.com/charm/gum/pull/812")
+        stands["github.com/charm/gum"] = Looked(Looked.State.Open, "It has no pull request #812 that can be fetched.", main = "main")
+        says("It has no pull request #812 that can be fetched.")
+        assertEquals(null, view.order("phone")?.begin?.pull)
+    }
+
+    @Test fun inAProjectItIsTheBranchToo() = walk {
+        fun base(name: String, detail: String) = BranchBase(name.padEnd(64, '0'), name, detail, "d277d5201")
+        // Its folder stands on that branch: there is nothing to choose.
+        choose("https://github.com/ada/orbit/tree/main/examples")
+        press()
+        assertEquals(null to StartPlace.Folder, draft.about to view.now.place)
+        // One that the project has is where the new branch goes on from, also where nobody looked at the address before.
+        choose("https://github.com/ada/orbit/tree/fix/login/src")
+        press()
+        val source = draft.source!!
+        page.branches = StartBranches(studio.id, source.id, source.root, listOf(base("main", "Default branch"), base("fix/login", "Local branch"), base("origin/topic", "Remote branch")))
+        assertEquals(StartPlace.From("fix/login"), view.now.place)
+        words("Bak")
+        assertNull("nothing is to be fetched for it", view.order("phone")!!.begin)
+        // One that only its remote had is fetched, by its own name.
+        draft.about = StartAbout("topic/docs")
+        assertEquals("topic", view.order("phone")!!.begin!!.branch)
+        // And of one that it does not have only what the computer found is fetched.
+        stands["github.com/ada/orbit"] = Looked(Looked.State.Open, main = "main", branch = "dev")
+        choose("https://github.com/ada/orbit/tree/dev/docs")
+        press()
+        assertEquals(StartAbout("dev"), draft.about)
+        assertEquals("dev", view.order("phone")!!.begin!!.branch)
     }
 
     @Test fun aBranchOfOneThatIsThereGoesAlongAndNotToAnother() = walk {

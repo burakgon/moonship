@@ -268,6 +268,8 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     }
     /** The repository has no commit yet, and so nothing a branch could start from. */
     val hollow: Boolean get() = looked?.state == Looked.State.Empty
+    /** The branch or the pull request that the address leads to: what its computer found of it, once that looked, and never the words behind it. */
+    val leads: StartAbout? get() = (aim as? StartAim.Repository)?.let { StartAbout.of(it.place) }?.found(looked)
 
     /** The places it can go, as their card shows them: both where there are two to choose from, else the only one with why there is no other. None while that is not to be chosen, as
      * where it is made anew or its project is not there. */
@@ -298,9 +300,10 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
                     half(StartHalf.Kind.Branch, say.branch, if (chosen == StartRoom.Branch) listOf(say.unnamed(null)) else say.branchWays(null), StartRoom.Branch))
             }
             is StartAim.Repository -> if (hollow) alone(say.hollow) else {
-                val branch = (aim.place.branch ?: looked?.branch?.ifEmpty { null } ?: looked?.main?.ifEmpty { null })?.let(::visibleText)
+                val leads = leads
+                val branch = (leads?.branch?.ifEmpty { null } ?: looked?.main?.ifEmpty { null })?.let(::visibleText)
                 listOf(half(StartHalf.Kind.Folder, say.folder, say.cloned(visibleText(aim.place.shown).takeIf { aim.from != null }, branch), StartRoom.Folder),
-                    half(StartHalf.Kind.Branch, say.branch, say.fresh(aim.place.pull?.let(say::pull) ?: branch, chosen == StartRoom.Branch), StartRoom.Branch))
+                    half(StartHalf.Kind.Branch, say.branch, say.fresh(leads?.pull?.let(say::pull) ?: branch, chosen == StartRoom.Branch), StartRoom.Branch))
             }
             is StartAim.New -> turn?.beside?.let { one ->
                 val how = if (one.works) say.worksNow else say.madeHere
@@ -322,8 +325,8 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
             is StartAim.Loose -> return folder?.let { now.order(null, it, it.leaf) }
             is StartAim.New -> BeginOrder(BeginOrder.Kind.New, folder ?: return null, title = typed.trim().ifEmpty { folder.leaf }, place = LastStart.Place.Folder)
             is StartAim.Folder -> BeginOrder(BeginOrder.Kind.Add, aim.folder, place = place)
-            is StartAim.Repository -> BeginOrder(BeginOrder.Kind.Clone, coming?.folder ?: folder ?: return null, address = aim.address, branch = aim.place.branch.orEmpty(),
-                pull = aim.place.pull, place = place, from = aim.from?.let { from ->
+            is StartAim.Repository -> BeginOrder(BeginOrder.Kind.Clone, coming?.folder ?: folder ?: return null, address = aim.address, branch = leads?.branch.orEmpty(),
+                pull = leads?.pull, place = place, from = aim.from?.let { from ->
                     world.site(from.computer)?.let { BeginOrder.From(it.name, from.root, world.answers.left(it.id, from.root)?.secrets.orEmpty()) }
                 })
             is StartAim.Lost -> return null
@@ -464,13 +467,14 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
         if (folder?.let { world.taken(there.id, it) } != null) return StartSays(StartSentence.FolderTaken, step = StartStep.ChangeFolder)
         folder?.let { unwritable(there, it) }?.let { return it }
         if (hollow) return StartSays(StartSentence.Hollow(aim.place.shown))
+        if (looked?.lacks == true && StartAbout.of(aim.place) != null) return StartSays(StartSentence.Lacks(looked.why))
         aim.from?.let { from ->
             // One that is on this phone no more has no name to say it by.
             val other = world.site(from.computer) ?: return@let
             if (!other.reached) return StartSays(StartSentence.Unpushed(other.name))
             world.answers.left(from.computer, from.root)?.takeIf { !it.nothing }?.let { return StartSays(StartSentence.Stays(it, other.name), listOf(StartAct.AlreadyThere)) }
         }
-        return StartSays(StartSentence.From(aim.place.shown, aim.place.branch, aim.place.pull))
+        return StartSays(StartSentence.From(aim.place.shown, leads?.branch?.ifEmpty { null }, leads?.pull))
     }
 
     private fun new(there: StartThere): StartSays {

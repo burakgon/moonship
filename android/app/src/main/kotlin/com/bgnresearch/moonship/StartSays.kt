@@ -37,6 +37,8 @@ internal sealed interface StartSentence {
     data class Has(val computer: String?) : StartSentence
     data object FolderTaken : StartSentence
     data class Hollow(val whose: String) : StartSentence
+    /** The branch or the pull request of its address is not in it, as its computer says: work goes on from the usual one. */
+    data class Lacks(val why: String) : StartSentence
     data class Unpushed(val computer: String) : StartSentence
     data class Stays(val left: LeftBehind, val computer: String) : StartSentence
     data class From(val whose: String, val branch: String? = null, val pull: Int? = null) : StartSentence
@@ -190,6 +192,7 @@ internal class StartTells(private val words: Words, locale: Locale, private val 
         is StartSentence.Has -> sentence.computer?.let { say(R.string.start_has_on, on(it)) } ?: say(R.string.start_has)
         StartSentence.FolderTaken -> say(R.string.start_folder_taken)
         is StartSentence.Hollow -> say(R.string.start_hollow, from(sentence.whose))
+        is StartSentence.Lacks -> there(visibleText(sentence.why))
         is StartSentence.Unpushed -> say(R.string.start_unpushed, visibleText(sentence.computer))
         is StartSentence.Stays -> stays(sentence.left, sentence.computer)
         is StartSentence.From -> sentence.pull?.let { say(R.string.start_from_pull, visibleText(sentence.whose), it) }

@@ -208,7 +208,7 @@ internal class StartNow(
     /** The Terminals open in the project's own folder that have no row in the list. */
     val open: List<Plain> get() = home?.let { there?.open(it) }.orEmpty()
     /** What the address of the project was about, as long as the new branch goes on from that. */
-    val about: StartAbout? get() = draft.about?.takeIf { source != null && draft.place == StartPlace.Main }
+    val about: StartAbout? get() = draft.about?.takeIf { source != null && draft.place == StartPlace.Main }?.let { about -> branches?.bases?.let(about::among) ?: about }
     /** The work whose folder is chosen, as long as the computer has it. */
     val row: WorkspaceInfo? get() = source?.takeIf { draft.place == StartPlace.Row && draft.row?.id == it.id }
     /** As chosen here, else where the project's work goes by itself; on a computer that never said, a new branch from the default one. */

@@ -311,14 +311,12 @@ internal class StartDraft(
     }
 
     /** Where it starts was chosen for what it was for before. */
-    /** What these words are for is the project [item] by now, a repository that came with what its address was about. */
-    fun came(item: WorkspaceInfo, on: String) {
-        val aim = aim as? StartAim.Repository
-        val about = aim?.let { StartAbout.of(it.place) }?.takeIf { it.pull != null || it.branch != item.branch }
-        val branch = place.takeIf { aim != null }
+    /** What these words are for is the project [item] by now: a repository came with what its address was [about], but for the branch it stands on. */
+    fun came(item: WorkspaceInfo, on: String, about: StartAbout? = (aim as? StartAim.Repository)?.let { StartAbout.of(it.place) }) {
+        val branch = place.takeIf { aim is StartAim.Repository }
         choose(item, on)
         name.clearText()
-        this.about = about
+        this.about = about?.takeIf { !it.isOn(item.branch) }
         place = branch
     }
 
