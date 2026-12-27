@@ -29,8 +29,9 @@ fn program(Work(agent, state, word, title, _): &Work) -> String {
         String::from_utf8(out.stdout).unwrap()
     };
     let says = |state: &str, word: &str| format!(r"printf '\033]7501;state={state}:app={agent}:msg={}\007'", base64(word));
-    // What it came to is news only where it was at work before.
-    let first = if *state == "done" { format!("{}; read x; {}", says("working", "Reading"), says("idle", word)) } else { says(state, word) };
+    // An answer comes once the whole computer is filled: what was one before
+    // its Core began is no news any more.
+    let first = if *state == "done" { format!("{}; until [ -e ../answered ]; do sleep .1; done; {}", says("working", "Reading"), says(state, word)) } else { says(state, word) };
     format!(r"printf '\033]0;{}\007'; {first}; exec cat", title.replace('\'', "’"))
 }
 
@@ -39,12 +40,7 @@ fn opened(host: &Client, folder: &str, work: &Work) -> String {
     let out = host.command(&["open", "--tab", "--", "sh", "-c", &program(work)]).current_dir(host.0.join(folder)).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
-    let runs = |state: &dyn Fn(&str) -> bool| host.ok(&["status"]).lines().any(|line| line.starts_with(&format!("{id}\t")) && state(line));
-    until(|| runs(&|_| true));
-    if work.1 == "done" {
-        host.ok(&["write", &id, "\r"]);
-        until(|| runs(&|line| !line.contains("working")));
-    }
+    until(|| host.ok(&["status"]).lines().any(|line| line.starts_with(&format!("{id}\t"))));
     id
 }
 
@@ -60,6 +56,16 @@ fn without_a_project(host: &Client, folder: &str, work: Option<&Work>) {
         host.ok(&["write", id, "exec sh ./agent\r"]);
         until(|| host.ok(&["status"]).lines().any(|line| line.starts_with(&format!("{id}\t"))));
     }
+}
+
+/// Has a computer have seen the pull request of the branch in a project's
+/// folder.
+fn a_pull_request(host: &Client, folder: &str, number: u32, checks: &str) {
+    let list = host.ok(&["projects", "list"]);
+    let row = list.split(r#"{"id":""#).skip(1).find(|row| row.contains(&format!(r#"/{folder}""#))).unwrap();
+    let note = host.0.join(format!("state/restore.projects.{}.pull", row.split('"').next().unwrap()));
+    let url = format!("https://github.com/team/{folder}/pull/{number}");
+    super::mcp_page::private(&note, &format!(r#"{{"version":1,"repo":"team/{folder}","branch":"main","number":{number},"title":"Draw less","url":"{url}","state":"open","checks":"{checks}","seen":1}}"#));
 }
 
 /// Fills a computer, each project by when its person last wrote in it.
@@ -80,6 +86,7 @@ fn fill(host: &Client, projects: Projects) {
         }
     }
     wrote_ago(host, &times);
+    std::fs::write(host.0.join("answered"), "").unwrap();
 }
 
 /// Has the person have written so long ago to each of these Terminals, and
@@ -280,9 +287,12 @@ fn pictures_of_a_busy_day_on_two_computers() {
     ]);
     without_a_project(&all.here, "scratch", Some(&Work(USUAL, "idle", "It is one", "What a monad is", 0)));
     without_a_project(&all.there[0].1, "sums", None);
+    a_pull_request(&all.here, "open-harbour-iphone", 31, "passing");
+    a_pull_request(&all.here, "skylark-desktop", 13, "none");
     all.connect();
     let mut app = all.window();
     until(|| projects(&mut app) == 10 && app.scene().contains(" What a monad is | "));
+    until(|| [" done back ", " #31 ", " #13 "].iter().all(|told| app.scene().contains(told)));
     app.back_to("local.orbit");
     see(&mut app, "\npane 1 ");
     at_each_width(&mut app, &pictures, "busy");
