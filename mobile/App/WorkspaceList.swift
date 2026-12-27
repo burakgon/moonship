@@ -102,15 +102,14 @@ extension Computer {
     /// A colour for each project that stays with its name, the next free one
     /// where two would look the same.
     nonisolated static func hues(_ projects: [(root: String, name: String)]) -> [String: Int] {
-        var taken = [Int]()
+        var uses = [Int](repeating: 0, count: ProjectHue.count)
         var found = [String: Int]()
         for (root, name) in projects where found[root] == nil {
             let hash = name.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
             let first = Int(hash >> 8) % ProjectHue.count
-            let uses = { (hue: Int) in taken.filter { $0 == hue }.count }
             let hue =
-                (0..<ProjectHue.count).map { (first + $0) % ProjectHue.count }.min { uses($0) < uses($1) } ?? first
-            taken.append(hue)
+                (0..<ProjectHue.count).map { (first + $0) % ProjectHue.count }.min { uses[$0] < uses[$1] } ?? first
+            uses[hue] += 1
             found[root] = hue
         }
         return found

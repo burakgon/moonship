@@ -255,6 +255,8 @@ enum WorkspaceState: Int, Comparable {
 
     /// Those a Helper opened, and theirs, in the order of the list.
     private func helpers(of id: TerminalID) -> [TerminalID] {
+        // Most have none, and are not looked for among all there are.
+        guard layout.parents.values.contains(id) else { return [] }
         let order = layout.ordered
         var found = [TerminalID]()
         var stack = [id]
@@ -349,8 +351,8 @@ enum WorkspaceState: Int, Comparable {
     /// The Terminals of a workspace that are there, and those that are its
     /// tabs: a Helper stands under the one that opened it.
     private func open(in row: Projects.Row) -> (all: [TerminalID], tabs: [TerminalID]) {
-        let listed = Set(layout.ordered)
-        let open = row.terminals.filter { listed.contains($0) || facts[$0] != nil }
+        let listed = row.terminals.allSatisfy { facts[$0] != nil } ? [] : Set(layout.ordered)
+        let open = row.terminals.filter { facts[$0] != nil || listed.contains($0) }
         return (open, open.filter { layout.parents[$0].map { !open.contains($0) } ?? true })
     }
 
