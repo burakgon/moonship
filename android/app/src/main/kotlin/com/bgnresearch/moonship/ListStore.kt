@@ -1,0 +1,212 @@
+package com.bgnresearch.moonship
+
+import android.content.SharedPreferences
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.core.content.edit
+import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.ProjectListing
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The one list of all computers in this window: the order it stands in, its drawers, and what each computer told last. What a hand did to the drawers is kept on this phone, and
+ * so is what was told: every project has its place from the start of the app, also one of a computer that does not answer. */
+internal class ListStore(private val fleet: Fleet) {
+    private val file = fleet.settings.file
+    private val order = Order(DrawerHands.read(file.all))
+    private var hands = order.hands.toMap()
+    /** What each computer told before the app was started, and since. */
+    private val kept = mutableStateMapOf<String, Stock>()
+    private val told = HashMap<String, Stock>()
+    /** Counts what was done to the order otherwise than by what the computers tell. */
+    private var turn by mutableIntStateOf(0)
+    /** The list is on the screen, where it takes in by itself what is told. */
+    private var seen = 0
+    /** The lines at the foot of a project and of the list that were opened, by their rows. */
+    val feet = mutableStateMapOf<String, Boolean>()
+
+    /** The order as it is now, for what the computers tell of their [blocks]. */
+    @Composable
+    fun shown(blocks: List<Block>, now: Long, hideEmpty: Boolean): List<Order.Shown> {
+        val all = told(blocks, now, hideEmpty)
+        return remember(all, turn, now / 60) { order.take(now, all) }
+    }
+
+    fun seen(on: Boolean) { seen += if (on) 1 else -1 }
+
+    /** A finger or a key: from now on the order holds. What it was made of may be long ago, where the person is not at the list. */
+    fun touch() {
+        val now = seconds()
+        if (seen == 0 && order.free(now)) again(now)
+        order.touch(now)
+    }
+
+    /** The app is in front again: after a while without it the order is made anew before it is seen. */
+    fun front() {
+        val now = seconds()
+        if (order.free(now)) again(now)
+    }
+
+    private fun again(now: Long) {
+        order.take(now, told(fleet.inList().flatMap { host -> stock(host, { it }, lost = !host.interactive)?.blocks().orEmpty() }, now, fleet.settings.hideEmpty))
+        turn++
+    }
+
+    fun open(block: Block) = done { order.open(block.key, seconds()) }
+    fun shut(block: Block) = done { order.shut(block.key) }
+    /** The line of its older rows was pressed. */
+    fun more(block: Block) = done { order.more(block.key) }
+
+    private fun done(change: () -> Unit) {
+        change()
+        turn++
+        keep()
+    }
+
+    /** Keeps what a hand did to the drawers, of the computers that are on this phone. */
+    fun keep() {
+        val now = order.hands.toMap()
+        if (now == hands) return
+        hands = now
+        file.edit { for (host in fleet.saved) DrawerHands.write(this, host.id, now) }
+    }
+
+    /** What the list has of [host]: what it tells, or until it did, what it told last. None where that is not known. */
+    fun stock(host: Computer, say: (String) -> String, lost: Boolean): Stock? {
+        val here = fleet.here === host
+        if (!host.profile.isBridge || host.told) return host.stock(fleet, say, here, lost).also { told[host.id] = it }
+        return (told[host.id] ?: kept[host.id])?.now(host.profile.keeper, visibleText(host.profile.name), fleet.app.getString(R.string.list_no_project), here, lost,
+            host.starts(fleet, host.projects.listing), host.selected.takeIf { fleet.selected === host })
+    }
+
+    /** Reads what [host] told last, and keeps what it tells. */
+    fun watch(host: Computer) {
+        host.scope.launch {
+            try {
+                val stock = fleet.app.vault.read(name(host.id))?.let { withContext(Dispatchers.Default) { StockKeeping.read(it, host.id) } }
+                if (stock != null && host in fleet.saved) kept[host.id] = stock
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // It stands in the list as soon as it answers.
+            }
+        }
+        host.scope.launch {
+            // Android may end the app without a word.
+            snapshotFlow { host.told && host.interactive }.first { it }
+            delay(5_000)
+            leave(host)
+        }
+    }
+
+    /** The app leaves the screen. */
+    fun leave() = fleet.saved.forEach(::leave)
+
+    private fun leave(host: Computer) {
+        if (!host.told || !host.profile.isBridge) return
+        val stock = host.stock(fleet, { it }, here = false, lost = false)
+        fleet.app.keepList(host.id) { StockKeeping.write(stock, seconds()) }
+    }
+
+    fun gone(host: Computer) {
+        kept -= host.id
+        told -= host.id
+    }
+
+    companion object {
+        /** By what the vault knows it. */
+        fun name(computer: String) = "list-$computer"
+
+        /** Nothing that this phone kept of a computer for the list stays, nor what was kept for the one of before. */
+        fun forget(file: SharedPreferences, computer: String) = file.edit {
+            for (name in listOf(DrawerHands.name(computer), SteadyClock.name(computer), leftName(computer), "folded.$computer")) remove(name)
+        }
+
+        private fun seconds() = System.currentTimeMillis() / 1000
+    }
+}
+
+/** The computers the list is of: one that the person disconnected is not among them until it is connected again. Without any other it is there with the way back to it. */
+internal fun Fleet.inList(): List<Computer> = saved.filterNot { it.left }.ifEmpty { saved }
+
+/** The computer this phone is connected with, and through it with the others: the first of those in the list that it reaches by itself. */
+internal val Fleet.here: Computer? get() = inList().let { all -> all.firstOrNull { it.profile.own } ?: all.firstOrNull() }
+
+/** By what this phone keeps that the person disconnected a computer. */
+internal fun leftName(computer: String) = "left.$computer"
+
+/** It has told all that the list has of it since the app was started. A break of the link takes nothing of that back. */
+internal val Computer.told get() = board.whole || projects.legacy || projects.read && sidebar.ordered.all(facts::containsKey)
+
+/** How much later the clock of a computer is than this phone's, held for as long as it is about the same: a time that is told twice has to be the same second here both times. */
+internal class SteadyClock(private val file: SharedPreferences, private val computer: String) {
+    private var held: Long? = null
+
+    /** [ahead]: how much later it was just now, in seconds. */
+    fun ahead(ahead: Long): Long {
+        val before = held ?: if (file.contains(name(computer))) file.getLong(name(computer), 0) else null
+        if (before != null && abs(before - ahead) <= APART) return before.also { held = it }
+        held = ahead
+        file.edit { putLong(name(computer), ahead) }
+        return ahead
+    }
+
+    companion object {
+        /** A message is on its way for some of these seconds, and two clocks part slowly. */
+        private const val APART = 60L
+        fun name(computer: String) = "clock.$computer"
+    }
+}
+
+/** What a hand did to the drawers, as this phone keeps it: for each computer a line for each project, "open 1734567890 /code/orbit". */
+internal object DrawerHands {
+    fun name(computer: String) = "drawers.$computer"
+
+    fun read(all: Map<String, *>): Map<String, Order.Hand> = buildMap {
+        for ((name, lines) in all) if (name.startsWith("drawers.")) for (line in (lines as? Set<*>).orEmpty()) {
+            val (how, at, root) = (line as? String)?.split(' ', limit = 3)?.takeIf { it.size == 3 } ?: continue
+            put(Block.key(name.removePrefix("drawers."), root), Order.Hand(how == "open", at.toLongOrNull() ?: continue))
+        }
+    }
+
+    fun lines(computer: String, hands: Map<String, Order.Hand>): Set<String> = hands.filterKeys { it.startsWith(Block.key(computer, "")) }
+        .mapTo(HashSet()) { (key, hand) -> "${if (hand.opened) "open" else "shut"} ${hand.at} ${key.removePrefix(Block.key(computer, ""))}" }
+
+    fun write(file: SharedPreferences.Editor, computer: String, hands: Map<String, Order.Hand>) {
+        val lines = lines(computer, hands)
+        if (lines.isEmpty()) file.remove(name(computer)) else file.putStringSet(name(computer), lines)
+    }
+}
+
+/** What this computer tells now, for the list. */
+internal fun Computer.stock(fleet: Fleet, say: (String) -> String, here: Boolean, lost: Boolean): Stock {
+    val listing = projects.listing
+    // What is with a project that is on its way is in no other place meanwhile, and of what is in none of its lists the computer has yet to tell.
+    val ways = listing.coming.mapNotNull { it.terminal }
+    val temps = listing.temps.map { work -> if (work.terminals.none(ways::contains)) work else work.copy(terminals = work.terminals - ways.toSet()) }
+    return Stock(listing.workspaces.filterNot { it.temp || it.id.isEmpty() && listing.tellsTemps }, sidebar, tabs(say), id, visibleText(profile.name), here, lost,
+        temps = temps + listing.workspaces.filter { it.temp }, alone = app.getString(R.string.list_no_project), bare = !profile.isBridge,
+        coming = listing.coming.map { it.copy(since = it.since?.let { at -> at - clockAhead }) },
+        front = selected.takeIf { fleet.selected === this },
+        last = buildMap { for (ws in listing.workspaces + listing.temps) projects.destination(ws)?.let { put(ws.id, it.id) } },
+        starts = starts(fleet, listing), titles = profileTitles(sidebar.profiles, listing.profiles), usual = listing.usual, keeper = profile.keeper) { ws, words ->
+        ws.terminals.any { id -> sessions[id]?.documents?.any { it.path.contains(words, true) } == true }
+    }
+}
+
+/** The agent new work starts with, by its name among the chats: what the last one was started with, and until there was one Claude. */
+internal val ProjectListing.usual: String get() {
+    val profile = LastStarted.of(this, null).profile.orEmpty()
+    val agent = profiles?.firstOrNull { it.id == profile }?.agent ?: return AgentProgram.Claude.chatName
+    return AgentProgram.named(agent)?.chatName ?: agent
+}

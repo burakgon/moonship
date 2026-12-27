@@ -337,15 +337,13 @@ private fun inboxWords() = InboxWords(appWords(), engineSays(), inThisLanguage {
 
 /** What the Inbox shows of this computer, from what it told last. */
 private fun Computer.inboxRows(fleet: Fleet, words: InboxWords): List<InboxRow> {
-    // Each workspace has a row of its own in the whole list, or its project's heading stands for it.
-    val entries = rows(fleet, words.say, "", emptySet()).mapNotNull { (it as? ProjectRow)?.entry ?: (it as? TaskRow)?.entry }.distinct()
     val plans = board.marks?.plans.orEmpty()
-    val agents = entries.flatMap { entry ->
-        val project = visibleText(entry.workspace.project)
-        // A workspace of one agent is called by its own name there.
-        entry.agents.map {
-            InboxComputer.Agent(it.terminal, it.maker, if (it === entry.one) entry.name else it.name, project, it.line, it.signal, it.since, plans[it.terminal], entry.workspace.apart)
-        } + entry.helpers.map { InboxComputer.Agent(it.terminal, it.maker, it.name, project, it.line, it.signal, sidebar.since[it.terminal], plans[it.terminal]) }
+    val agents = stock(fleet, words.say, here = true, lost = false).blocks().flatMap { block ->
+        val project = visibleText(block.name)
+        block.entries.flatMap { entry ->
+            entry.agents.map { InboxComputer.Agent(it.terminal, it.maker, it.name, project, it.line, it.signal, it.since, plans[it.terminal], entry.workspace.apart) } +
+                entry.helpers.map { InboxComputer.Agent(it.terminal, it.maker, it.name, project, it.line, it.signal, it.since, plans[it.terminal]) }
+        }
     }
     val listing = projects.listing.workspaces
     return InboxComputer(id, words, now = System.currentTimeMillis() / 1000, ahead = clockOffset ?: 0L, board.noticeBook.news ?: InboxNews(), agents,

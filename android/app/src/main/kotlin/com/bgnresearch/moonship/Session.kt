@@ -115,6 +115,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     val raw = !host.profile.isBridge
     var lastUsed = 0L
+    /** When another tab came in front of it last, in seconds; 0 where it never was there. */
+    var wasThere = 0L
     var firstFolder by mutableStateOf("")
         private set
     val workspaceFolder get() = host.projects.listing.workspace(id)?.folder ?: firstFolder

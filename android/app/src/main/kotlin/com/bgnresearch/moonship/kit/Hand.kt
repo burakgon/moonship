@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.bgnresearch.moonship.Span
 import com.bgnresearch.moonship.prefs
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope

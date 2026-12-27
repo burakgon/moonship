@@ -167,6 +167,18 @@ class MoonshipApp : Application() {
     /** The app leaves the screen: it may never come back to it. */
     internal fun keepFiles() = shelves.values.forEach(FileShelf::flush)
 
+    /** Keeps what [text] makes of a computer's list by the name that [ListStore] gives it, for as long as that computer is on this phone. */
+    internal fun keepList(computer: String, text: () -> String) {
+        scope.launch {
+            try {
+                val made = withContext(Dispatchers.Default) { text() }
+                if (records.orEmpty().any { it.id == computer }) vault.write(ListStore.name(computer), made)
+            } catch (_: Exception) {
+                // What was kept before stays.
+            }
+        }
+    }
+
     /** Keeps [profile] as it is now. What its computers said, how it is reached through others and what they were told of this phone, changes only here, by [heard],
      * [note] and [forget]: a connection that knows an older state of that takes nothing of it back. */
     fun update(profile: Profile, adding: Boolean = false) {
@@ -226,8 +238,12 @@ class MoonshipApp : Application() {
         ChatKeep.forget(ChatPreferences(this), id)
         PageStore.clear(this, id)
         shelves.remove(id)?.empty()
+        ListStore.forget(settings.file, id)
         scope.launch {
             try { fileDrafts.forget(id) } catch (_: Exception) { left() }
+            try { vault.write(ListStore.name(id), null) } catch (_: Exception) {
+                // Nobody opens it any more: what it is read by went with the computer.
+            }
         }
     }
 

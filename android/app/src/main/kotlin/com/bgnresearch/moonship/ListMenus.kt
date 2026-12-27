@@ -55,24 +55,27 @@ private fun Computer.changes(ws: WorkspaceInfo) = interactive && projects.availa
 private fun MenuRows.sleepRow(group: MenuGroup, page: ListPage, host: Computer, terminals: List<Int>) =
     sleepRow(group, host.sleeping.offer(terminals), host.sleeping::say) { host.sleeping.act(page.fleet, it, ofList = true) }
 
-/** A workspace as a thing of its own: whether it stands first, its name, whether it may ring, whether its agents sleep. */
-private fun MenuRows.keepRows(page: ListPage, host: Computer, ws: WorkspaceInfo, muting: ListRow?) = group {
+/** A workspace as a thing of its own: whether it stands first, its name, whether it may ring, whether its agents sleep. Where its [first] agent was given a name in its tab, that is
+ * what all of it is called. */
+private fun MenuRows.keepRows(page: ListPage, host: Computer, ws: WorkspaceInfo, muting: ListRow?, first: Session?) = group {
     pinRow(this, host, ws, project = null)
-    renameRow(this, page, host, ws)
+    val tab = first?.takeIf { it.facts.name.isNotBlank() }?.let { Target(it) }
+    if (tab == null) renameRow(this, page, host, ws)
+    else item(t(R.string.home_rename), G.Pencil, "row-rename") { ListFoot.renaming = Renaming(page.fleet.spot, host, tab = tab) }
     if (muting != null) muteRow(this, host, muting)
     sleepRow(this, page, host, ws.terminals)
 }
 
 /** A project in the lists of all devices of its computer: whether it stands first, whether it was taken out with all that is in it, and the name of its own
  * folder and whether the agents there sleep, where that is there. A computer that keeps no more than its pinned Terminals has none of the second. */
-private fun MenuRows.projectRows(page: ListPage, host: Computer, row: ProjectRow) = group {
-    val ws = row.entry.workspace
-    val stand = row.entry.stand
-    val keeps = host.projects.listing.arranges && row.saved
-    if (row.entry.own || keeps) pinRow(this, host, ws.takeIf { row.entry.own }, project = if (keeps) ws.root else null, stand.pinned)
-    if (stand.archived) item(t(R.string.list_restore), G.RotateCcw, "project-restore") { host.board.restoreProject(ws.root) }
+private fun MenuRows.projectRows(page: ListPage, host: Computer, block: Block) = group {
+    val ws = block.workspace ?: return@group
+    val own = block.own != null
+    val keeps = host.projects.listing.shelves && ws.id.isNotEmpty()
+    if (own || keeps) pinRow(this, host, ws.takeIf { own }, project = if (keeps) ws.root else null, ws.pinned)
+    if (block.archived) item(t(R.string.list_restore), G.RotateCcw, "project-restore") { host.board.restoreProject(ws.root) }
     else if (keeps) item(t(R.string.home_archive), G.Archive, "project-archive") { host.board.archiveProject(ws.root) }
-    if (row.entry.own) {
+    if (own) {
         renameRow(this, page, host, ws)
         sleepRow(this, page, host, ws.terminals)
     }
@@ -138,31 +141,42 @@ internal fun taskRows(page: ListPage, host: Computer, row: TaskRow): (MenuRows.(
     val mark = row.listRow()
     return {
         markRows(page, host, mark, row.put)
-        keepRows(page, host, ws, mark)
+        keepRows(page, host, ws, mark, row.agent?.let { host.sessions[it.terminal] })
         startRows(page, host, ws)
         leaveRows(page, host, ws)
     }
 }
 
-/** A heading offers what the project's own folder does; one without it, what may start from the project. [fold] where something is under it. */
+/** A heading offers new work in its project and what the project's own folder does; one without it, what may start from the project; and that of what is in no project, new work and
+ * what is under it. [fold] where that is something. Of a computer that is away it can still be opened and shut. */
 internal fun headingRows(page: ListPage, host: Computer, row: ProjectRow, fold: (() -> Unit)?): (MenuRows.() -> Unit)? {
-    if (!host.interactive) return null
-    val ws = row.entry.workspace
+    val there = host.interactive
+    if (!there && fold == null) return null
+    val block = row.block
+    val ws = block.workspace?.takeIf { block.root.isNotEmpty() }
+    val own = block.own != null
     return {
-        projectRows(page, host, row)
-        val arranger = Arranger(page.fleet, host)
-        if (row.saved && !row.archived) group {
-            placeRows(this, page, host, arranger, row)
-        }
-        if (row.entry.own) startRows(page, host, ws)
-        else group {
-            if (host.changes(ws)) item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { page.fleet.newBranch(host, ws) }
+        if (there) {
+            if (block.begins != null && host.profile.isBridge) group { item(t(R.string.new_work_asked), G.Plus, "row-new-work") { page.fleet.beginIn(host, block) } }
+            if (ws != null) projectRows(page, host, block)
+            if (ws != null && own) startRows(page, host, ws)
+            else if (ws != null) group {
+                if (host.changes(ws)) item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { page.fleet.newBranch(host, ws) }
+            }
         }
         if (fold != null) group {
-            item(t(if (row.sum != null) R.string.home_unfold else R.string.home_fold), if (row.sum != null) G.ChevronDown else G.ChevronRight, "row-fold", onClick = fold)
+            item(t(if (row.open == false) R.string.home_unfold else R.string.home_fold), if (row.open == false) G.ChevronDown else G.ChevronRight, "row-fold", onClick = fold)
         }
-        if (row.entry.own) leaveRows(page, host, ws, heads = true)
+        if (there && ws != null && own) leaveRows(page, host, ws, heads = true)
     }
+}
+
+/** What a folder without a project offers: whether it stands before the others there, and its tabs. */
+internal fun folderRows(page: ListPage, host: Computer, row: FolderRow): (MenuRows.() -> Unit)? {
+    if (!host.interactive || row.entry.last == null) return null
+    val alone = row.entry.workspace.terminals.singleOrNull()
+    if (alone != null) return tabRows(page, host, alone, null, null)
+    return { group { pinRow(this, host, row.entry.workspace, project = null) } }
 }
 
 /** What the row of one Terminal offers: an agent's, a Helper's or a shell's. [mark] where it is put away and muted by itself. Its tab is the

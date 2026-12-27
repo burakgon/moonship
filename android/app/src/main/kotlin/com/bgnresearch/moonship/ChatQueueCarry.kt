@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import com.bgnresearch.moonship.kit.Hand
 import com.bgnresearch.moonship.kit.Load
+import com.bgnresearch.moonship.kit.Sight
+import com.bgnresearch.moonship.kit.Span
 import com.bgnresearch.moonship.kit.roomIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first

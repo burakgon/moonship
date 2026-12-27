@@ -129,10 +129,8 @@ class ProjectListing(
     val lastStart: LastStart? = null,
     /** It keeps what is said of a project as a whole, its actions and settings, and takes one out of its list as a whole too. */
     val actions: Boolean = false,
-    /** It keeps the order a person gives its list, and tells every device of it at once, as of a project that is pinned or archived. */
-    val arranges: Boolean = false,
-    /** The groups a person put its projects in, in the order of the list. */
-    val groups: List<ProjectGroup> = emptyList(),
+    /** It keeps which projects a person pinned or archived, and tells every device of it at once. */
+    val shelves: Boolean = false,
     /** It gives each workspace with a folder of its own ports of its own, and tells what has them. */
     val ports: Boolean = false,
     /** A project can have several Git repositories there, and new work a branch in each. */
@@ -150,17 +148,22 @@ class ProjectListing(
     val temps: List<WorkspaceInfo> = emptyList(),
     /** The projects on their way there. */
     val coming: List<Coming> = emptyList(),
+    /** It tells of [temps]: what is in none of its lists is one it has yet to tell. */
+    val tellsTemps: Boolean = false,
 ) {
     /** The same list with other rows or profiles, or with what the computer answered about itself: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles, byItself: ByItself? = this.byItself,
-        setup: AgentSetup? = this.setup) = ProjectListing(
-        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges, groups,
-        ports, holdsRepositories, network, byItself, setup, servers, temps, coming)
+        setup: AgentSetup? = this.setup, temps: List<WorkspaceInfo> = this.temps) = ProjectListing(
+        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, shelves,
+        ports, holdsRepositories, network, byItself, setup, servers, temps, coming, tellsTemps)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
         for (workspace in workspaces) for (id in workspace.terminals) verify(put(id, workspace) == null)
+        for (work in temps) for (id in work.terminals) putIfAbsent(id, work.copy(id = ""))
     }
+
+    /** The workspace a Terminal is open in; or where that is in no project its folder, which has no id among the [workspaces]. */
     fun workspace(terminal: Int): WorkspaceInfo? = membership[terminal]
 
     /** What asks for [words] in a new tab of [workspace]. Its row names it: new work in a project's own folder shares that folder with the
@@ -297,9 +300,6 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
     /** Both are settings of the project. */
     private suspend fun holds(root: String, what: String, on: Boolean) { answer("settings", root, what, if (on) "on" else "off") }
 
-    /** Moves something in those lists or changes the groups there, in the [words] of the computer's own command, `order …` or `groups …`: the list as it is then. */
-    suspend fun arrange(words: List<String>): ProjectListing = call(*words.toTypedArray()) { listing() }
-
     /** The conversations the computer's agents keep, newest first. Only read. */
     suspend fun conversations(): List<Conversation> = call("conversations") { conversations() }
 
@@ -379,15 +379,15 @@ private fun JSONObject.rows(): ProjectListing {
     val temps = (opt("temps") as? JSONArray).let { all -> List(minOf(all?.length() ?: 0, 1024)) { runCatching { all!!.getJSONObject(it).row(temp = true) }.getOrNull() } }
         .filterNotNull().filter { ids.add(it.id) }
     val tasks = enabled("workspaceTasks")
-    val arranges = opt("projectOrder") == true
     return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
         if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList(),
         enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null,
-        LastStart.of(opt("lastStart")), enabled("actions"), arranges,
-        if (arranges) ProjectGroup.list(optJSONArray("groups"), workspaces.map { it.root }) else emptyList(), enabled("ports"),
+        LastStart.of(opt("lastStart")), enabled("actions"),
+        // It told that by the order it kept until 0.49; since then every one does.
+        opt("projectOrder") == true || opt("begin") is Int, enabled("ports"),
         opt("projectRepositories") == true, when (val told = opt("network")) { is Int -> told.toLong(); is Long -> told; else -> null }?.takeIf { it >= 0 },
         ByItself.of(optJSONObject("byItself")), AgentSetup.of(optJSONObject("agentSetup")), opt("mcpServers") == true,
-        temps, Coming.list(opt("coming")))
+        temps, Coming.list(opt("coming")), opt("tempProjects") == true || opt("temps") is JSONArray)
 }
 
 /** A workspace, or work without a project ([temp]), whose name is that of its folder where nobody gave it one. */

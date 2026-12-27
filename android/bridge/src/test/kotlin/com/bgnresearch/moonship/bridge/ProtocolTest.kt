@@ -340,6 +340,9 @@ class ProtocolTest {
         val here = told.byClock(8660)
         assertEquals(WroteTimes(mapOf(space to Wrote(7600, 8650)), mapOf(4 to Wrote(0, 8655)), mapOf("/work/orbit" to Wrote(7600, 8650), "" to Wrote(7300, 0))), here.list!!.wrote)
         assertEquals(here, told.copy(clock = 5061).byClock(8661))
+        // One that was a second longer on its way tells the same seconds, once it is known how far the two clocks are apart; none of them is still to come.
+        assertEquals(here.list.wrote, told.byClock(8661, ahead = -3600).list!!.wrote)
+        assertEquals(Wrote(7000, 7000), told.byClock(7000, ahead = -3600).list!!.wrote!!.workspaces[space])
         // Cut short it is not told, and all before it is there. One of a kind that a later version tells is read past.
         for (end in listOf(5, 12, 40, 90)) assertEquals("$end", read(before), read(before + wrote.copyOf(wrote.size - end)))
         val later = wrote.clone().also { it[4] = 9 }

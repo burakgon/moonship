@@ -9,7 +9,6 @@
     <string name="space_find">Bul</string>
     <string name="space_screens">Ekranlar</string>
     <string name="space_question">Size bir sorusu var</string>
-    <string name="online">Bağlı</string>
     <string name="space_ended">Sona erdi</string>
     <plurals name="file_count">
         <item quantity="one">%1$d dosya</item>
@@ -68,10 +67,6 @@
     <string name="list_approval">Onayınızı bekliyor</string>
     <string name="list_answer">Yanıtınızı bekliyor</string>
     <string name="list_stopped">Bir hatayla durdu</string>
-    <plurals name="list_agents">
-        <item quantity="one">%1$d ajan</item>
-        <item quantity="other">%1$d ajan</item>
-    </plurals>
     <plurals name="list_minutes">
         <item quantity="one">%1$d dakika</item>
         <item quantity="other">%1$d dakika</item>
@@ -83,13 +78,5 @@
     <plurals name="list_days">
         <item quantity="one">%1$d gün</item>
         <item quantity="other">%1$d gün</item>
-    </plurals>
-    <plurals name="list_weeks">
-        <item quantity="one">%1$d hafta</item>
-        <item quantity="other">%1$d hafta</item>
-    </plurals>
-    <plurals name="list_years">
-        <item quantity="one">%1$d yıl</item>
-        <item quantity="other">%1$d yıl</item>
     </plurals>
 </resources>

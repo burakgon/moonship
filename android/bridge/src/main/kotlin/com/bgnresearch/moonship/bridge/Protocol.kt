@@ -175,10 +175,13 @@ data class Sidebar(
     val updates: List<UpdateEntry> = emptyList(),
 ) {
     /** The same, with [since] told by the clock that says [now], as this phone's does, and not by the computer's: another
-     * computer's clock may be hours off. It keeps no clock then, so that the same message again is the same Sidebar. */
-    fun byClock(now: Long) = if (clock == 0L) this
+     * computer's clock may be hours off. It keeps no clock then, so that the same message again is the same Sidebar.
+     *
+     * When a person last wrote somewhere is told by how far the computer's clock is [ahead], in seconds: a message takes one more or one less on its way, and the same time told
+     * twice has to be the same second here. */
+    fun byClock(now: Long, ahead: Long = clock - now) = if (clock == 0L) this
         else copy(since = since.mapValues { (_, second) -> now - (clock - second).coerceAtLeast(0) }, clock = 0,
-            list = list?.byClock(clock, now))
+            list = list?.byClock(clock, now, ahead))
 
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }
@@ -245,11 +248,12 @@ data class ListMarks(
     fun mark(workspace: String) = marks[ListRow(workspace = workspace)]
     fun mark(terminal: Int) = marks[ListRow(terminal = terminal)]
 
-    internal fun byClock(clock: Long, now: Long): ListMarks {
+    internal fun byClock(clock: Long, now: Long, ahead: Long): ListMarks {
         fun shift(at: Long) = now - (clock - at).coerceAtLeast(0)
         return copy(marks = marks.mapValues { (_, mark) ->
             mark.copy(at = shift(mark.at), until = if (mark.put == ListMark.Put.Snoozed) now + (mark.until - clock).coerceAtLeast(0) else mark.until)
-        }, touched = touched.mapValues { (_, at) -> shift(at) }, plans = plans.mapValues { (_, stop) -> stop.byClock(clock, now) }, wrote = wrote?.byClock(::shift))
+        }, touched = touched.mapValues { (_, at) -> shift(at) }, plans = plans.mapValues { (_, stop) -> stop.byClock(clock, now) },
+            wrote = wrote?.byClock { at -> minOf(at - ahead, now) })
     }
 }
 

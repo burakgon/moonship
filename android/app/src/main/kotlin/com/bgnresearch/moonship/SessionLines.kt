@@ -139,9 +139,9 @@ internal fun ConnectionLine(fleet: Fleet, host: Computer, modifier: Modifier = M
     val stop = if (instead == null) t(R.string.stop) else null
     when {
         // The phone itself has no network: nothing is tried until it has one.
-        first.phase == Phase.Waiting -> line(Net.Offline, t(R.string.wait_network), stop) { host.disconnect() }
+        first.phase == Phase.Waiting -> line(Net.Offline, t(R.string.wait_network), stop) { host.stop() }
         first !== host && first.silent -> line(Net.Offline, t(R.string.net_behind, between, name), t(R.string.kit_try_again)) { connect(first) }
-        host.connecting -> line(Net.Dialing, t(if (host.renews) R.string.updates_on else R.string.line_connecting, name), stop) { host.disconnect() }
+        host.connecting -> line(Net.Dialing, t(if (host.renews) R.string.updates_on else R.string.line_connecting, name), stop) { host.stop() }
         reason == Failure.Keeper -> line(Net.NeedsYou, t(R.string.line_restarted, between), t(R.string.line_review)) { restarted = true }
         reason == Failure.Authentication || reason == Failure.BadKey || first.needsLogin ->
             line(Net.NeedsYou, t(R.string.line_sign_in_needed), t(R.string.line_sign_in)) { fleet.signIn(first) }

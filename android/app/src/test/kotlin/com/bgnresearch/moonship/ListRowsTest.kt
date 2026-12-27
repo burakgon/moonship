@@ -1,10 +1,11 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.ListMark
+import com.bgnresearch.moonship.bridge.ListMarks
 import com.bgnresearch.moonship.bridge.ListRow
 import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.PlanStop
-import com.bgnresearch.moonship.bridge.ProjectGroup
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.Sleep
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
@@ -13,7 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** What the table of cases does not say: search, pins, Helpers the computer counts in a workspace, Terminals outside any. */
+/** What the table of cases does not say: search, pins, what was put away, new work on its way, Helpers the computer counts in a workspace, Terminals that have no row. */
 class ListRowsTest {
     private val orbit = WorkspaceInfo("w1", "orbit", "/code/orbit", "orbit", "/code/orbit", "main", listOf(1, 2, 3))
     private val flaky = WorkspaceInfo("w2", "orbit", "/code/orbit", "Flaky test", "/ws/w2", "ms/flaky", listOf(4, 5))
@@ -28,95 +29,75 @@ class ListRowsTest {
     )
     private val tabs = facts.associate { it.id to Tab.of(it, unseen = it.id == 6) }
 
-    private fun rows(sidebar: Sidebar, query: String = "", folded: Set<String> = emptySet(), list: List<WorkspaceInfo> = listOf(orbit, flaky, atlas)) =
-        listRows(list, sidebar, tabs, folded, query).map { row ->
-            when (row) {
-                is GroupRow -> "group " + row.group.name
-                is ProjectRow -> "project " + row.name
-                is TaskRow -> "task " + row.entry.name
-                is AgentRow -> "${row.depth} agent ${row.agent.name}"
-                is HelperRow -> "${row.depth} helper ${row.helper.name}"
-                is StartRow -> "start"
-                is AwayRow -> "away ${row.kind}"
-                is ShellRow -> "shell ${row.name}"
-            }
-        }
+    private fun stock(sidebar: Sidebar = plain, list: List<WorkspaceInfo> = listOf(orbit, flaky, atlas), tabs: Map<Int, Tab> = this.tabs, temps: List<WorkspaceInfo> = emptyList(),
+        starts: List<Starting> = emptyList(), titles: Map<Int, String> = emptyMap()) = Stock(list, sidebar, tabs, temps = temps, alone = "No Project", starts = starts, titles = titles)
+
+    private fun rows(sidebar: Sidebar, query: String = "", shut: Set<String> = emptySet(), temps: List<WorkspaceInfo> = emptyList()) =
+        listOf(stock(sidebar, temps = temps), choice = ListChoice(query = query), shut = shut).words()
+
+    private fun shut(vararg list: WorkspaceInfo, sidebar: Sidebar = plain, starts: List<Starting> = emptyList()) =
+        listOf(stock(sidebar, list.toList(), starts = starts), shut = list.map { it.root }.toSet()).map { it as ProjectRow }
 
     private val plain = Sidebar((1..6).map { Pane.Terminal(it) })
 
     @Test fun aSearchShowsTheHeadingOverWhatItFindsAndAllOfWhatIsFoundItself() {
         // An agent by its name, by what it says and by its maker's name.
         assertEquals(listOf("project orbit", "0 agent Review"), rows(plain, "findings"))
-        assertEquals(listOf("project orbit", "0 agent Review", "task Flaky test", "1 agent Second opinion"), rows(plain, "codex"))
-        assertEquals(listOf("project orbit", "task Flaky test", "1 agent Retry test sleeps"), rows(plain, "retry"))
-        // A workspace that is found shows all in it; a project all of it, folded or not.
-        assertEquals(listOf("project orbit", "task Flaky test", "1 agent Retry test sleeps", "1 agent Second opinion"), rows(plain, "flaky"))
+        assertEquals(listOf("project orbit", "0 agent Review", "task Retry test sleeps", "1 agent Second opinion"), rows(plain, "codex"))
+        assertEquals(listOf("project orbit", "task Retry test sleeps"), rows(plain, "retry"))
+        // A workspace that is found shows all in it; a project all of it, open or shut.
+        assertEquals(listOf("project orbit", "task Retry test sleeps", "1 agent Second opinion"), rows(plain, "flaky"))
         assertEquals(listOf("project atlas", "0 agent Limits"), rows(plain, "atlas", setOf("/code/atlas")))
         assertEquals(emptyList<String>(), rows(plain, "nothing like it"))
     }
 
-    /** Work in the project's own folder has a name of its own as well: the computer's two folders tell which has a copy. */
-    @Test fun onlyWorkInAFolderOfItsOwnHasTheSignOfACopy() {
-        val there = WorkspaceInfo("w4", "orbit", "/code/orbit", "Write the notes", "/code/orbit", "main", listOf(6))
-        fun signs(vararg list: WorkspaceInfo) = listRows(list.toList(), plain, tabs).filterIsInstance<TaskRow>().map { it.entry.name to it.copy }
-        assertEquals(listOf("Write the notes" to false, "Flaky test" to true), signs(orbit, there, flaky.copy(terminals = listOf(4))))
-        // Over the rows of several agents there is none.
-        assertEquals(listOf("Flaky test" to false), signs(orbit, flaky))
-    }
-
-    @Test fun aPinnedTaskBringsItsProjectFirstAndStaysUnderIt() {
+    @Test fun aPinnedAgentBringsItsProjectFirstAndStaysUnderIt() {
         val pinned = plain.copy(pins = setOf(6))
         assertEquals(listOf("project atlas", "0 agent Limits", "project orbit"), rows(pinned).take(3))
     }
 
     @Test fun aHelperTheComputerCountsInItsOpenersWorkspaceStandsOnlyUnderItsOpener() {
-        // 5 is a Helper of 4, and the listing counts it in "Flaky test" all the same; 7 is one outside any workspace.
+        // 5 is a Helper of 4, and the listing counts it in "Flaky test" all the same; or it counts it nowhere, and then by the folder it is in.
         val sidebar = Sidebar(listOf(1, 2, 3, 4, 6).map { Pane.Terminal(it) }, parents = mapOf(5 to 4))
         val rows = rows(sidebar)
-        assertEquals(listOf("project orbit", "0 agent Fix the list", "0 agent Review", "task Flaky test", "1 helper Second opinion",
-            "project atlas", "0 agent Limits"), rows)
-        val outside = WorkspaceInfo("", "home", "/home/guest", "home", "/home/guest", "", listOf(5))
-        assertEquals(rows, rows(sidebar, list = listOf(orbit, flaky, atlas, outside)))
+        assertEquals(listOf("project orbit", "0 agent Fix the list", "0 agent Review", "task Retry test sleeps", "1 helper Second opinion", "project atlas", "0 agent Limits"), rows)
+        assertEquals(rows, rows(sidebar, temps = listOf(WorkspaceInfo("", "home", "/home/guest", "home", "/home/guest", "", listOf(5), temp = true))))
     }
 
-    @Test fun aFoldedProjectGoesToTheOneThatWantsThePersonAndElseNowhere() {
-        val folded = listRows(listOf(orbit, flaky, atlas), plain, tabs, setOf("/code/orbit", "/code/atlas"))
-        val (first, second) = folded.filterIsInstance<ProjectRow>()
-        assertEquals(4, first.sum?.agents)
+    @Test fun aShutProjectGoesToTheOneThatWantsThePersonAndElseNowhere() {
+        val (first, second) = shut(orbit, flaky, atlas)
+        assertEquals(4, first.sum?.count)
         assertEquals(Signal.Waiting to Leads.Tab(4), first.sum?.signal to first.sum?.wants)
         assertEquals("Retry test sleeps", first.sum?.name)
         assertEquals(Signal.Done to Leads.Tab(6), second.sum?.signal to second.sum?.wants)
-        val working = listRows(listOf(orbit), plain, tabs, setOf("/code/orbit")).single() as ProjectRow
-        assertNull(working.sum?.wants)
+        assertNull(shut(orbit).single().sum?.wants)
     }
 
-    /** It said that one waits under it, and opened it showed nobody who does. */
-    @Test fun aFoldedHeadingCountsNobodyWhoWasArchived() {
-        val group = ProjectGroup("g1", "Work", null, listOf("/code/orbit"))
+    /** It said that one waits in it, and opened it showed nobody who does. */
+    @Test fun aShutProjectCountsNobodyWhoWasPutAway() {
         fun told(vararg gone: ListRow): List<Any?> {
-            val rows = listRows(listOf(orbit, flaky), plain, tabs, setOf("/code/orbit", "g1"), groups = listOf(group), gone = { it in gone })
-            val sums = listOf((rows[0] as GroupRow).sum!!, (rows[1] as ProjectRow).sum!!).map { listOf(it.agents, it.signal, it.wants) }
-            assertEquals(sums[0], sums[1])
-            return sums[0]
+            val marks = ListMarks(marks = gone.associateWith { ListMark(ListMark.Put.Archived, 0, 0, ListMark.Why.Person) })
+            val row = shut(orbit, flaky, sidebar = plain.copy(list = marks)).single()
+            return listOf(row.sum?.count, row.sum?.signal, row.sum?.wants)
         }
         assertEquals(listOf(4, Signal.Waiting, Leads.Tab(4)), told())
         assertEquals(listOf(2, Signal.Working, null), told(ListRow(workspace = "w2")))
         // An agent in the project's own folder is a row of its own.
         assertEquals(listOf(1, Signal.None, null), told(ListRow(workspace = "w2"), ListRow(terminal = 1)))
-        assertEquals(listOf(0, Signal.None, null), told(ListRow(workspace = "w2"), ListRow(terminal = 1), ListRow(terminal = 3)))
+        // With nothing left it has no drawer.
+        assertEquals(listOf(null, null, null), told(ListRow(workspace = "w2"), ListRow(terminal = 1), ListRow(terminal = 3)))
     }
 
-    @Test fun newWorkThatDidNotStartIsWhatAFoldedProjectLeadsToAndOneOnItsWayIsNot() {
+    @Test fun newWorkThatDidNotStartIsWhatAShutProjectLeadsToAndOneOnItsWayIsNot() {
         val draft = draftOf().apply { choose(orbit, "studio"); begin("Fix the flicker") }
         val start = Starting(draft, StartOrder(orbit, draft.ask, "claude", true, StartPlace.Main, true))
-        fun sum() = (listRows(listOf(orbit), plain, tabs, setOf("/code/orbit"), starts = listOf(start)).single() as ProjectRow).sum!!
-        // It counts as no agent, and wants nobody while it is on its way.
-        assertEquals(listOf(2, Signal.Working, null), sum().let { listOf(it.agents, it.signal, it.wants) })
+        fun sum() = shut(orbit, starts = listOf(start)).single().sum!!
+        // It is one of those that are in it, and wants nobody while it is on its way.
+        assertEquals(listOf(3, Signal.Working, null), sum().let { listOf(it.count, it.signal, it.wants) })
         start.failure = "No room."
         assertEquals(listOf(Signal.Failed, Leads.Work(start), "Fix the flicker"), sum().let { listOf(it.signal, it.wants, it.name) })
-        // What waits asks before a plan that is waited for, which wants nobody.
-        val waits = tabs + (1 to Tab.of(facts[0].copy(status = "waiting-plan"), false))
-        assertNull((listRows(listOf(orbit), plain, waits, setOf("/code/orbit")).single() as ProjectRow).sum!!.wants.takeIf { waits[1]!!.signal == Signal.Plan })
+        // The project's name leads to it all the same: it is what the person wrote there last.
+        assertEquals(Leads.Work(start), shut(orbit, starts = listOf(start)).single().leads)
     }
 
     /** A project's page lists the Terminals that have no row, and says who is at work in a folder. */
@@ -134,7 +115,7 @@ class ListRowsTest {
         val twins = mapOf(1 to "$long (Branch)", 3 to "$long (Branch 2)").mapValues { (id, title) ->
             Tab.of(facts.first { it.id == id }.copy(title = title))
         }
-        val agents = listRows(listOf(orbit), plain, tabs + twins).filterIsInstance<AgentRow>()
+        val agents = listOf(stock(list = listOf(orbit), tabs = tabs + twins)).filterIsInstance<AgentRow>()
         assertEquals(listOf("$long (Branch".length, "$long (Branch".length), agents.map { it.agent.shared })
     }
 
@@ -149,15 +130,15 @@ class ListRowsTest {
         assertEquals("$long (Branch)", middleCut("$long (Branch)", 0, 30))
     }
 
-    /** 0.25: a Terminal that the Sidebar names with a profile says that profile's title where its maker's name would be;
-     * nothing else in the row changes (`docs/cases/list.txt` stays as it is). */
+    /** 0.25: a Terminal that the Sidebar names with a profile says that profile's title where its maker's name would be. */
     @Test fun aTerminalOfAnotherProfileSaysItsTitleWhereItsMakersNameWouldBe() {
         val quiet = Facts(1, title = "Claude Code", program = "claude", app = "claude-code")
         val named = Facts(3, title = "Review", program = "codex", app = "codex", status = "idle")
-        val all = mapOf(1 to Tab.of(quiet), 2 to tabs.getValue(2), 3 to Tab.of(named))
         val sidebar = Sidebar((1..3).map { Pane.Terminal(it) }, profiles = mapOf(1 to "claude@work", 3 to "codex@home"))
-        fun agents(titles: Map<Int, String>) =
-            listRows(listOf(orbit), sidebar, all, titles = titles).filterIsInstance<AgentRow>().map { it.agent }
+        fun stock(titles: Map<Int, String>) = stock(sidebar, listOf(orbit), listOf(quiet, facts[1], named).associate { one ->
+            one.id to Tab(one, Signal.None, one.called(one.title, made = titles[one.id]))
+        }, titles = titles)
+        fun agents(titles: Map<Int, String>) = listOf(stock(titles)).filterIsInstance<AgentRow>().map { it.agent }
         val titles = profileTitles(sidebar.profiles, listOf(com.bgnresearch.moonship.bridge.AgentProfile("claude@work", "claude", "Claude Code · Work")))
         val (work, home) = agents(titles)
         // One that has no name of its own is called by the profile, and says nothing more.
@@ -172,8 +153,7 @@ class ListRowsTest {
         assertEquals("Claude Code" to "", plainWork.name to plainWork.line.text)
         assertEquals("Review" to "Codex", plainHome.name to plainHome.line.text)
         // A search finds it by its profile's title.
-        assertEquals(listOf("Review"), listRows(listOf(orbit), sidebar, all, query = "home", titles = titles)
-            .filterIsInstance<AgentRow>().map { it.agent.name })
+        assertEquals(listOf("Review"), listOf(stock(titles), choice = ListChoice(query = "home")).filterIsInstance<AgentRow>().map { it.agent.name })
     }
 
     /** In Turkish the command stands first, and `Set -e` is no command. */
@@ -212,14 +192,14 @@ class ListRowsTest {
             3 to Tab.of(row("Read the log").copy(id = 3, status = "done", sleep = Sleep.Asleep, sleepSays = "Found it"), unseen = true),
         )
         val sidebar = Sidebar(listOf(1, 2, 3).map { Pane.Terminal(it) }, unseen = setOf(3))
-        fun found(query: String) = listRows(listOf(orbit.copy(terminals = listOf(1, 2)), flaky.copy(terminals = listOf(3))), sidebar, all, query = query).mapNotNull {
+        fun found(query: String) = listOf(stock(sidebar, listOf(orbit.copy(terminals = listOf(1, 2)), flaky.copy(terminals = listOf(3))), all), choice = ListChoice(query = query)).mapNotNull {
             when (it) {
                 is AgentRow -> it.agent.name
                 is TaskRow -> it.entry.name
                 else -> null
             }
         }
-        for (query in listOf("asleep", "Sleeping", "uyku", "uyuyor")) assertEquals(query, listOf("Fix the list", flaky.name), found(query))
+        for (query in listOf("asleep", "Sleeping", "uyku", "uyuyor")) assertEquals(query, listOf("Fix the list", "Read the log"), found(query))
         // Its last words are searched as any row's; two letters look for a name.
         assertEquals(listOf("Fix the list"), found("14 tests"))
         assertEquals(emptyList<String>(), found("uy"))

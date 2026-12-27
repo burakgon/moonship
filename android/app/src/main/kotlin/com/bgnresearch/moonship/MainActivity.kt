@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -12,7 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.provider.Settings
-import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -91,8 +89,11 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    @SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: KeyEvent) = fleet.steps(event) || super.dispatchKeyEvent(event)
+    /** A finger came down, or a key: while the app is used the list keeps its order. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        fleet.list.touch()
+    }
 
     @Suppress("DEPRECATION")
     private fun authenticate() {

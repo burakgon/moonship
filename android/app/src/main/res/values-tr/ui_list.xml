@@ -28,6 +28,24 @@
     <string name="home_until">%1$s olana kadar ertelendi</string>
     <string name="home_folded">Kapalı</string>
     <string name="home_unfolded">Açık</string>
+    <!-- What is in no project, and how many are in a drawer that is shut, for whoever does not see that -->
+    <string name="list_no_project">Projesiz</string>
+    <string name="list_on">%1$s bilgisayarında</string>
+    <plurals name="list_inside">
+        <item quantity="one">içinde %1$d iş</item>
+        <item quantity="other">içinde %1$d iş</item>
+    </plurals>
+    <!-- Those that nobody wrote in for long -->
+    <plurals name="list_older">
+        <item quantity="one">%1$d tane daha</item>
+        <item quantity="other">%1$d tane daha</item>
+    </plurals>
+    <string name="list_folder_gone">Klasörü şu anda yerinde değil</string>
+    <!-- A project on its way, and how much of it is there: “Cloning… 43%” -->
+    <string name="list_cloning">Klonlanıyor…</string>
+    <string name="list_stopping">Durduruluyor…</string>
+    <string name="list_percent">%%%1$d</string>
+    <string name="list_way">%1$s %2$s</string>
     <!-- A row’s menu -->
     <string name="home_snooze">Ertele</string>
     <string name="home_archive">Arşivle</string>

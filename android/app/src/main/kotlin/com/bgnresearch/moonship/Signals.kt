@@ -19,6 +19,12 @@ internal enum class Signal(val label: Int) {
 
     /** Nothing goes on, and nothing is asked. */
     val rests get() = this == Asleep || this == None
+
+    /** It wants the person: it asks, it failed, it came to something nobody looked at yet, or nothing goes on without them. */
+    val wants get() = this == Waiting || this == Failed || this == Done || this == PlanNeedsYou
+
+    /** What it says is said to the person, and not of what it does right now. */
+    val tells get() = wants || this == Plan
 }
 
 /** What its computer told of its conversation waiting for its plan (0.29): only while its program runs with the Status
@@ -60,8 +66,8 @@ internal fun Computer.speaker(row: WorkspaceInfo): Session? {
 }
 
 internal fun Fleet.waiting() = saved.filter { it.interactive }.flatMap { computer ->
-    computer.projects.listing.workspaces.mapNotNull { row ->
-        computer.speaker(row)?.takeIf { it.signal == Signal.Waiting && (computer !== selected || row != computer.projects.active) }
+    computer.projects.listing.let { it.workspaces + it.temps }.mapNotNull { row ->
+        computer.speaker(row)?.takeIf { it.signal == Signal.Waiting && (computer !== selected || computer.selected !in row.terminals) }
     }
 }
 

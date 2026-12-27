@@ -108,21 +108,25 @@ class ProjectDirectoryTest {
         assertEquals(listOf("one", "two", "three"), rows.map { it.id })
     }
 
-    /** How a person arranged the list stands on its rows, for every device alike: a computer of before tells none of it, and what is no yes, no or whole
-     * number is none, and never the end of the list. */
+    /** What a person pinned or archived stands on the rows, for every device alike: a computer of before keeps none of it, and what is no yes, no or whole number
+     * is none, and never the end of the list. */
     @Test fun whatIsPinnedOrArchivedAndWhenItWasAddedIsReadWhereItReads() = runBlocking {
-        val plain = ProjectDirectory { Reply.Text(listing) }.list()!!
-        assertTrue(!plain.arranges && plain.workspaces.none { it.pinned || it.archived || it.added != null })
-        val arranged = listing.replace("\"bots\":[]", "\"projectOrder\":true")
-            .replace("\"stage\":\"doing\"", "\"pinned\":true,\"added\":3")
-            .replace("\"stage\":\"review\"", "\"archived\":true,\"pinned\":0,\"added\":-1")
+        suspend fun told(text: String) = ProjectDirectory { Reply.Text(text) }.list()!!
+        val plain = told(listing)
+        assertTrue(!plain.shelves && plain.workspaces.none { it.pinned || it.archived || it.added != null || it.named || it.temp })
+        val kept = listing.replace("\"bots\":[]", "\"begin\":1")
+            .replace("\"stage\":\"doing\"", "\"pinned\":true,\"added\":3,\"named\":true")
+            .replace("\"stage\":\"review\"", "\"archived\":true,\"pinned\":0,\"added\":-1,\"named\":\"yes\"")
             .replace("\"stage\":\"todo\"", "\"archived\":\"yes\",\"added\":\"soon\"")
-        val list = ProjectDirectory { Reply.Text(arranged) }.list()!!
-        assertTrue(list.arranges && list.with(emptyList()).arranges)
+        val list = told(kept)
+        assertTrue(list.shelves && list.with(emptyList()).shelves)
         assertEquals(listOf(true, false, false), list.workspaces.map { it.pinned })
         assertEquals(listOf(false, true, false), list.workspaces.map { it.archived })
         assertEquals(listOf(3, -1, null), list.workspaces.map { it.added })
-        assertFalse(ProjectDirectory { Reply.Text(arranged.replace("\"projectOrder\":true", "\"projectOrder\":1")) }.list()!!.arranges)
+        assertEquals(listOf(true, false, false), list.workspaces.map { it.named })
+        // One of before 0.50 says it by the order of its list, whose groups are none here.
+        assertTrue(told(kept.replace("\"begin\":1", "\"projectOrder\":true,\"groups\":[{\"id\":\"5f\",\"name\":\"Work\",\"color\":\"blue\",\"projects\":[\"/work/Işık\"]}]")).shelves)
+        assertFalse(told(kept.replace("\"begin\":1", "\"projectOrder\":1")).shelves)
     }
 
     /** Work without a project is told beside the list and is never in it; a computer of before has some of it too, and says less. */
@@ -136,8 +140,11 @@ class ProjectDirectoryTest {
         assertEquals(listOf("one", "two", "three"), list.workspaces.map { it.id })
         assertEquals(listOf(listOf(true, false, false, false, false), listOf(true, true, true, true, true)), list.temps.map { listOf(it.temp, it.named, it.general, it.saved, it.missing) })
         assertEquals(listOf("Downloads" to listOf(21), "Night" to listOf(22, 23)), list.temps.map { it.name to it.terminals })
-        assertNull(list.workspace(21))
-        assertEquals(list.temps, list.with(workspaces = emptyList()).temps)
+        // The folder of a Terminal there is known, and that it has no workspace.
+        assertEquals(list.temps[0].copy(id = ""), list.workspace(21))
+        assertNull(list.workspace(24))
+        assertEquals(list.temps to true, list.with(workspaces = emptyList()).let { it.temps to it.tellsTemps })
+        assertFalse(ProjectDirectory { Reply.Text(listing) }.list()!!.tellsTemps)
         // One that does not read, or has the id of a saved one, takes nothing else with it.
         assertEquals(listOf("t2"), told("""[7,${before.replace("t1", "one")},{"id":"t3"},$now]""").temps.map { it.id })
         for (none in listOf("{}", "null", "[]")) assertEquals(emptyList<WorkspaceInfo>() to 3, told(none).let { it.temps to it.workspaces.size })
@@ -173,34 +180,6 @@ class ProjectDirectoryTest {
         client.archive("/work/Işık", false)
         val words = listOf(listOf("pinned", "on"), listOf("archived", "on"), listOf("archived", "off"))
         assertEquals(words.map { Request.projects(arrayOf("settings", "/work/Işık", *it.toTypedArray())).frame.toList() }, asked.map { it.frame.toList() })
-    }
-
-    /** A project is in one group at most, and a group holds what the list has: what does not read is left out by itself. */
-    @Test fun aComputersGroupsAreReadInItsOrder() = runBlocking {
-        fun told(groups: String, order: String = "true") = ProjectDirectory {
-            Reply.Text("""{"version":1,"agents":[],"projectOrder":$order,"groups":$groups,"workspaces":[${listOf("orbit", "atlas", "kite").joinToString(",") {
-                """{"id":"$it","root":"/code/$it","project":"$it","name":"$it","folder":"/code/$it","branch":"main","terminals":[]}"""
-            }}]}""")
-        }
-        val list = told("""[{"id":"5f","name":"İş","color":"yellow","projects":["/code/orbit","/code/gone","/code/kite"]},7,
-            {"id":"60","name":"Side","color":"mauve","projects":["/code/kite","/code/atlas",3]},{"id":"61","name":"None","color":"","projects":["/code/kite"]},
-            {"id":"6 2","name":"Odd","projects":["/code/kite"]},{"id":"5f","name":"Again","projects":["/code/atlas"]}]""").list()!!
-        assertEquals(listOf(ProjectGroup("5f", "İş", 7, listOf("/code/orbit", "/code/kite")), ProjectGroup("60", "Side", null, listOf("/code/atlas"))), list.groups)
-        assertEquals(list.groups, list.with(profiles = emptyList()).groups)
-        // What stands there is no list, or the computer does not say that it keeps an order: there are none, and the projects are all there.
-        for (none in listOf(told("{}"), told("[]"), told("""[{"id":"5f","name":"Work","color":"blue","projects":["/code/orbit"]}]""", order = "1")).map { it.list()!! })
-            assertEquals(emptyList<ProjectGroup>() to 3, none.groups to none.workspaces.size)
-    }
-
-    /** One change names what a thing is put beside, never a whole order; the list as it is then is the answer. */
-    @Test fun aChangeOfTheOrderAnswersWithTheList() = runBlocking {
-        val asked = mutableListOf<Request>()
-        val client = ProjectDirectory { asked += it; Reply.Text(listing.replace("\"bots\":[]", "\"projectOrder\":true")) }
-        val moves = listOf(listOf("order", "/work/Işık", "before", "5f"), listOf("groups", "new", "Ay ışığı", "/work/Işık"))
-        for (words in moves) assertEquals(listOf("one", "two", "three"), client.arrange(words).workspaces.map { it.id })
-        assertEquals(moves.map { Request.projects(it.toTypedArray()).frame.toList() }, asked.map { it.frame.toList() })
-        val refused = ProjectDirectory { throw LinkException(Failure.Remote, "There is a group of that name.") }
-        assertEquals("There is a group of that name.", (runCatching { refused.arrange(moves[1]) }.exceptionOrNull() as LinkException).detail)
     }
 
     @Test fun anOldComputerCanSendRetiredValuesWithoutHidingAnyWorkspace() = runBlocking {

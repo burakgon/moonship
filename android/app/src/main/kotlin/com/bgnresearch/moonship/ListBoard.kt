@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ListBook
@@ -29,10 +30,6 @@ internal class ListBoard(private val host: Computer) {
     /** Each workspace's pull request: number, title, address, state, checks (failing, running, passing, none), conflict, review. */
     val pulls = mutableStateMapOf<String, JSONObject>()
     private var pullsRead = -1L
-    /** The project feet opened here: "done/ROOT", "snoozed/ROOT". */
-    val open = mutableStateMapOf<String, Boolean>()
-    /** What was written for the name of a group and did not become it, for the next time that is asked: by its id, or the folder of the project it was to be for. */
-    val names = HashMap<String, String>()
     /** This computer's rows were once in the list with all that was to be known of them. From then on they stay there. */
     var whole by mutableStateOf(false)
 
@@ -134,12 +131,10 @@ internal object ListFoot {
     var renaming by mutableStateOf<Renaming?>(null)
     /** A tab whose row was asked to close it. */
     var closing by mutableStateOf<RowClosing?>(null)
-    /** A group whose name is asked for. */
-    var naming by mutableStateOf<NamingGroup?>(null)
     /** An agent that would lose something if it were put to sleep. */
     var losing by mutableStateOf<Losing?>(null)
     /** Nothing is asked. */
-    val free get() = snoozing == null && renaming == null && closing == null && naming == null && losing == null
+    val free get() = snoozing == null && renaming == null && closing == null && losing == null
 
     /** [still]: whether what it says is still so. */
     fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false, ofList: Boolean = true, still: () -> Boolean = { true }) {
@@ -171,153 +166,177 @@ internal class Snoozing(spot: Fleet.Spot, host: Computer, val row: ListRow) : Ro
 /** A workspace or a tab that is given another name. */
 internal class Renaming(spot: Fleet.Spot, host: Computer, val workspace: WorkspaceInfo? = null, val tab: Target? = null) : RowQuestion(spot, host)
 
-/** The name of a [group], or of a new one for the project in the folder [root], where that was let go of on another one, [with] that. A name that was [refused] stands in the
- * field, with [why]. */
-internal class NamingGroup(spot: Fleet.Spot, host: Computer, val group: String?, val root: String = "", val refused: String? = null, val why: String? = null, val with: String? = null) :
-    RowQuestion(spot, host) {
-    private val key = group ?: root
-    /** What was written for it before and did not become its name, now or as it was asked last. */
-    val written: String? = refused ?: host.board.names.remove(key)
-    fun keep(name: String) { host.board.names[key] = name }
-    /** What it is asked for is not in the list any more. A computer that is reached anew first tells what it has. */
-    val gone get() = host.projects.known && host.projects.listing.let { if (group != null) it.groups.none { one -> one.id == group } else root !in it.projects || with != null && with !in it.projects }
-    fun again(refused: String, why: String) = NamingGroup(spot, host, group, root, refused, why, with)
-}
-
 /** A tab that is to be closed. */
 internal class RowClosing(spot: Fleet.Spot, host: Computer, val intent: CloseIntent) : RowQuestion(spot, host)
 
-/** The mark of a row of the list: a workspace made for a task by its id; an agent in a project's own folder by its Terminal;
- * an agent or a Helper of a task by its workspace; none for a heading or one on its way. */
-internal fun Row.listRow(): ListRow? = when (this) {
-    is TaskRow -> entry.workspace.id.takeIf { it.isNotEmpty() }?.let { ListRow(workspace = it) }
-    is AgentRow -> if (entry.own) ListRow(terminal = agent.terminal) else entry.workspace.id.takeIf { it.isNotEmpty() }?.let { ListRow(workspace = it) }
-    is HelperRow -> if (entry.own) helper.under?.let { ListRow(terminal = it) } else entry.workspace.id.takeIf { it.isNotEmpty() }?.let { ListRow(workspace = it) }
-    else -> null
-}
-
-private val Row.signal: Signal?
-    get() = when (this) {
-        is TaskRow -> entry.signal
-        is AgentRow -> agent.signal
-        is HelperRow -> helper.signal
+/** The mark of a row of the list: a piece of work by its id, with all that stands under it; an agent in a project's own folder or without a project by its Terminal, and a Helper
+ * by that of its agent; none for a heading or one on its way. */
+internal fun Row.listRow(): ListRow? {
+    val entry = entry ?: return null
+    if (!entry.own) return entry.workspace.id.takeIf { it.isNotEmpty() }?.let { ListRow(workspace = it) }
+    return when (this) {
+        is AgentRow -> ListRow(terminal = agent.terminal)
+        is HelperRow -> helper.under?.let { ListRow(terminal = it) }
         else -> null
     }
+}
 
 internal val Row.entry: Entry?
     get() = when (this) {
-        is ProjectRow -> entry
         is TaskRow -> entry
         is AgentRow -> entry
         is HelperRow -> entry
+        is FolderRow -> entry
         else -> null
     }
 
-/** A folded line at a project's foot: its rows marked Done, or snoozed, with how many; a press opens it. At the end of the list it is that of the computer's
- * archived projects. */
-internal class AwayRow(key: String, val kind: String, val count: Int, val open: Boolean) : Row(key, 0)
+/** The workspace whose pull request a row tells: the project's own folder on its heading while that is open, and work in a folder of its own. Work that shares the project's
+ * folder has the same one, which is told once. */
+internal val Row.pulls: WorkspaceInfo?
+    get() = when (this) {
+        is ProjectRow -> block.own?.workspace?.takeIf { open == true }
+        is TaskRow -> entry.workspace.takeIf { it.apart }
+        else -> null
+    }
+
+/** A folded line at the foot of an open project: its rows marked Done, or snoozed, with how many; a press opens it. At the end of the list it is that of the archived
+ * projects. */
+internal class AwayRow(computer: String, key: String, val kind: String, val count: Int, val open: Boolean) : Row(computer, key)
 
 /** By what the line of the archived projects is opened. */
 internal const val ARCHIVED = "archived"
 
-/** Its project was taken out of the list with all that is in it. */
-internal val Row.archived get() = entry?.stand?.archived == true
-
 /** Where [row] is put away at [now]; a sleep whose time is over holds no more. */
 internal fun ListMarks.put(row: ListRow, now: Long): ListMark.Put? = marks[row]?.takeIf { it.put != ListMark.Put.Snoozed || it.until > now }?.put
 
-/** The rows with where each is put away, all in their places: what a search found is seen wherever it was put. */
-internal fun List<Row>.marked(marks: ListMarks?, now: Long): List<Row> = onEach { row ->
-    row.put = row.listRow()?.let { marks?.put(it, now) }
+/** What the list is to show: what a person chose in its head, and what they typed to find something. */
+internal data class ListChoice(
+    /** "all", or what needs the person, works, was looked at today, or is archived. */
+    val filter: String = "all",
+    /** No line of what is Done. */
+    val hideDone: Boolean = false,
+    /** No workspace without an agent. */
+    val hideEmpty: Boolean = false,
+    val query: String = "",
+    /** One computer alone, by its id. */
+    val only: String? = null,
+) {
+    /** All there is, each project with its drawer. */
+    val whole get() = filter == "all" && query.isEmpty()
 }
 
-/** The rows of one computer as the list shows them, with the marks the computer keeps and the person's filter.
+private fun Block.put(piece: Piece, now: Long) = piece.mark?.let { stock.sidebar.list?.put(it, now) }
+
+/** The pieces that have a place in the list: not what was put away, nor what the person has it leave out. */
+private fun Block.placed(now: Long, hideEmpty: Boolean) = pieces.filter { put(it, now) == null && !(hideEmpty && it.empty) }
+
+/** The projects as [Order] is told of them. Of several that were written in while nothing told of it the last one stands first: they come in the order of that. */
+internal fun told(blocks: List<Block>, now: Long, hideEmpty: Boolean = false): List<Order.Told> = blocks.filterNot { it.archived }.map { it.told(it.placed(now, hideEmpty)) }
+    .sortedWith(compareBy({ !it.pinned }, { if (it.pinned) 0 else it.time }))
+
+/** The list of all computers from the top down, as [shown] has its order and its drawers: each project, and under one that is open what goes on in it, the line of its older rows,
+ * and folded at its foot what is snoozed or Done, where [open] opens that. What is archived is out; a project that is so waits with the others under one line at the end.
  *
- * What is archived is out; what is snoozed or Done waits folded at its project's foot, where [open] opens it. A filter shows what it
- * names and nothing that was put away: what needs the person (it asks, it failed; a question that sleeps too), what works, what was
- * looked at since [startOfDay], or the archived ones. A project has no heading then without a row that is shown. [hideDone] leaves the
- * Done line out, [hideEmpty] workspaces without agents. A project that was archived itself is one of those that wait under one line at the
- * end of the list. The heading of a group stands over the first of its projects of which something is shown; folded it keeps in sight what
- * needs the person, each row under its project. */
-internal fun putAway(
-    rows: List<Row>, marks: ListMarks?, now: Long, filter: String = "all", hideDone: Boolean = false, hideEmpty: Boolean = false,
-    open: (String) -> Boolean = { false }, startOfDay: Long = 0,
-): List<Row> {
-    // It needs the person now: it asks, it failed, or nothing goes on without them after its plan's stop.
-    fun needs(row: Row) = row.signal == Signal.Waiting || row.signal == Signal.Failed || row.signal == Signal.PlanNeedsYou
-    fun shows(row: Row): Boolean = when {
-        hideEmpty && row.entry?.let { !it.own && it.agents.isEmpty() } == true -> false
-        filter == "archived" -> row.put == ListMark.Put.Archived
-        row.put == ListMark.Put.Archived -> false
-        // One on its way is what the person asked for a moment ago.
-        filter == "all" || row is StartRow -> true
-        row.put != null && !(filter == "needs" && row.put == ListMark.Put.Snoozed && row.signal == Signal.Waiting) -> false
-        filter == "needs" -> needs(row)
-        filter == "working" -> row.signal == Signal.Working || row.signal == Signal.Plan
-        filter == "today" -> row.listRow()?.let { (marks?.touched?.get(it) ?: 0) >= startOfDay } == true
-        else -> true
+ * A filter shows what it names and nothing that was put away, under its project, whatever drawer is shut: what needs the person (it asks, it failed; a question that sleeps too),
+ * what works, what was looked at since [startOfDay], or what is archived. So does a search: of a project that is found, by the name of its computer too, all there is.
+ *
+ * With [several] computers a project of another one says whose it is, and one of the computer here only where another has one of the same name. */
+internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, choice: ListChoice = ListChoice(), several: Boolean = false, startOfDay: Long = 0,
+    open: (String) -> Boolean = { false }): List<Row> {
+    val names = blocks.filterNot { it.archived }.groupBy({ it.root.isEmpty() to it.name }, { it.stock.id }).filterValues { it.distinct().size > 1 }.keys
+    fun on(block: Block) = when {
+        !several || choice.only != null -> null
+        !block.stock.here -> ProjectRow.On.There
+        block.root.isEmpty() to block.name in names -> ProjectRow.On.Here
+        else -> null
     }
-    val out = ArrayList<Row>(rows.size)
-    val headed = HashSet<GroupRow>()
-    val gone = ArrayList<Row>()
-    val groups = HashMap<String, GroupRow>()
-    var at = 0
-    while (at < rows.size) {
-        val heading = rows[at++]
-        // That of a group waits for the first of its projects that is shown.
-        if (heading is GroupRow) groups[heading.group.id] = heading
-        else if (heading !is ProjectRow) out += heading
-        if (heading !is ProjectRow) continue
-        var end = at
-        while (end < rows.size && rows[end] !is ProjectRow && rows[end] !is GroupRow) end++
-        val under = (if (heading.sum != null) heading.under else rows.subList(at, end)).marked(marks, now)
-        at = end
-        if (heading.archived && filter != "archived") {
-            if (filter != "all") continue
-            gone += heading
-            if (heading.sum == null) gone += under
-            continue
+    fun heading(block: Block, open: Boolean?, pieces: List<Piece>): Row {
+        val lost = block.stock.lost
+        if (block.coming != null) return ComingRow(block, block.coming, if (lost) Signal.None else block.coming.signal, if (lost) Said() else block.coming.line, on(block))
+        val sum = if (open == false) block.sum(pieces) else null
+        val time = block.told(pieces).time.takeIf { it > 0 && open != true && (sum == null || sum.signal == Signal.None) }
+        return ProjectRow(block, open, sum, block.leads(pieces), time, on(block))
+    }
+    val out = ArrayList<Row>()
+    val by = blocks.filter { choice.only == null || it.stock.id == choice.only }.associateBy { it.key }
+    for (block in by.values) for (piece in block.pieces) block.put(piece, now).let { put -> for (row in piece.rows) row.put = put }
+    val listed = shown.mapNotNull { one -> by[one.key]?.let { it to one } }
+    val archived = by.values.filter { it.archived }
+    if (!choice.whole) {
+        for ((block, one) in listed + archived.map { it to null }) {
+            val place = one?.rows.orEmpty().withIndex().associate { (at, key) -> key to at }
+            val pieces = block.pieces.sortedWith(compareBy({ place[it.key] ?: Int.MAX_VALUE }, { if (it.key in place) 0 else -maxOf(it.time.wrote, it.time.looked) }))
+            val rows = if (choice.query.isNotEmpty()) block.found(choice.query, pieces) else {
+                val named = choice.names(block)
+                pieces.flatMap { piece -> piece.kept { choice.shows(block, piece, it, startOfDay) } }.takeIf { it.isNotEmpty() || named }
+            }
+            if (rows == null) continue
+            out += heading(block, true, pieces)
+            out += rows
         }
-        val shown = if (heading.archived) under.toHashSet() else if (filter == "all") under.filterTo(HashSet(), ::shows) else kept(under, ::shows)
-        if (filter != "all" && shown.isEmpty() && !heading.archived) continue
-        val group = heading.entry.stand.under?.let { groups[it.id] }
-        if (group != null && headed.add(group)) out += group
-        if (group?.sum != null) {
-            val asks = kept(under) { it in shown && (it.put == null || filter != "all") && if (it is StartRow) it.start.failure != null else needs(it) }
-            val sight = (if (asks.isEmpty()) emptyList() else listOf(heading)) + if (heading.sum == null) under.filter { it in asks } else emptyList()
-            group.sight += sight
-            out += sight
-            continue
+        return out
+    }
+    for ((block, one) in listed) {
+        val pieces = block.pieces.associateBy { it.key }
+        val there = one.rows.mapNotNull(pieces::get)
+        val away = listOf(ListMark.Put.Snoozed to "snoozed", ListMark.Put.Done to "done").mapNotNull { (put, kind) ->
+            val those = block.pieces.filter { it.rows.first().put == put && !(choice.hideEmpty && it.empty) }
+            if (those.isEmpty() || put == ListMark.Put.Done && choice.hideDone) null else kind to those.sortedByDescending { maxOf(it.time.wrote, it.time.looked) }
         }
-        // Right under the heading of a folded group nothing stands that it could be one of.
-        if (group == null) heading.endsGroup = (out.lastOrNull { it is ProjectRow || it is GroupRow } as? ProjectRow)?.entry?.stand?.under != null
-        out += heading
-        if (heading.sum != null) continue
-        out += under.filter { it in shown && (it.put == null || filter != "all") }
-        if (filter != "all") continue
-        val root = heading.entry.workspace.root
-        for ((put, kind) in listOf(ListMark.Put.Snoozed to "snoozed", ListMark.Put.Done to "done")) {
-            val away = under.filter { it in shown && it.put == put }
-            if (away.isEmpty() || put == ListMark.Put.Done && hideDone) continue
-            val opened = open("$kind/$root")
-            // As many as were put away: a task once, however many agents it has.
-            out += AwayRow("$kind/$root", kind, away.mapNotNull { it.listRow() }.distinct().size, opened)
-            if (opened) out += away
+        val opened = one.open || block.coming != null
+        out += heading(block, opened.takeIf { there.isNotEmpty() || away.isNotEmpty() }, there)
+        if (!opened) continue
+        out += there.dropLast(one.older).flatMap { it.rows }
+        if (one.older > 0) out += OlderRow(block, one.older)
+        for ((kind, those) in away) {
+            val key = "$kind/${block.root}"
+            val unfolded = open("${block.stock.id}/$key")
+            // As many as were put away: a piece of work once, however many agents it has.
+            out += AwayRow(block.stock.id, key, kind, those.size, unfolded)
+            if (unfolded) out += those.flatMap { it.rows }
         }
     }
-    // What is moved past another thing goes beside what is seen there.
-    if (filter == "all") arranged(out)
-    if (gone.isEmpty()) return out
-    out += AwayRow(ARCHIVED, ARCHIVED, gone.count { it is ProjectRow }, open(ARCHIVED))
-    return if (open(ARCHIVED)) out + gone else out
+    if (archived.isEmpty()) return out
+    out += AwayRow("", ARCHIVED, ARCHIVED, archived.size, open("/$ARCHIVED"))
+    if (open("/$ARCHIVED")) for (block in archived) {
+        val unfolded = open("$ARCHIVED/${block.key}")
+        out += heading(block, unfolded.takeIf { block.pieces.isNotEmpty() }, block.pieces)
+        if (unfolded) out += block.pieces.flatMap { it.rows }
+    }
+    return out
 }
 
-/** Those of a project's rows that [shows] names, with what they stand under: the agent a Helper hangs from, the name of a task. That name alone says nothing. */
-private fun kept(rows: List<Row>, shows: (Row) -> Boolean): Set<Row> {
-    val kept = rows.filterTo(HashSet(), shows)
-    for (row in rows) if (row is HelperRow && row in kept) rows.firstOrNull { it is AgentRow && it.agent.terminal == row.helper.under }?.let(kept::add)
-    for (row in rows) if (row is TaskRow) {
-        if (rows.any { it !== row && it.entry === row.entry && it in kept }) kept += row else if (row.entry.spreads) kept -= row
-    }
-    return kept
+/** Whether a filter names the project itself, whatever is in it: one that was archived, or one on its way that goes on or wants the person. */
+private fun ListChoice.names(block: Block) = when (filter) {
+    "archived" -> block.archived
+    "needs" -> !block.stock.lost && block.coming?.signal?.wants == true
+    "working" -> !block.stock.lost && block.coming?.signal == Signal.Working
+    else -> false
+}
+
+private fun ListChoice.shows(block: Block, piece: Piece, row: Row, startOfDay: Long): Boolean = when {
+    hideEmpty && piece.empty -> false
+    filter == "archived" -> row.put == ListMark.Put.Archived || block.archived
+    row.put == ListMark.Put.Archived || block.archived -> false
+    // One on its way is what the person asked for a moment ago.
+    row is StartRow -> true
+    row.put != null && !(filter == "needs" && row.put == ListMark.Put.Snoozed && row.signal == Signal.Waiting) -> false
+    // It needs the person now: it asks, it failed, or nothing goes on without them after its plan's stop.
+    filter == "needs" -> row.signal.wants && row.signal != Signal.Done
+    filter == "working" -> row.signal == Signal.Working || row.signal == Signal.Plan
+    else -> maxOf(piece.time.looked, piece.time.wrote, piece.mark?.let { block.stock.sidebar.list?.touched?.get(it) } ?: 0) >= startOfDay
+}
+
+/** How a project on its way goes, where no chat of its own says it. */
+private val Coming.signal get() = when {
+    state == Coming.State.Failed -> Signal.Failed
+    terminal != null -> Signal.None
+    state == Coming.State.Trust -> Signal.Waiting
+    else -> Signal.Working
+}
+
+private val Coming.line get() = when {
+    state == Coming.State.Failed -> Said(why)
+    terminal == null && state == Coming.State.Trust -> Said(word = R.string.home_trust)
+    else -> Said()
 }

@@ -216,13 +216,16 @@ internal val Session.latestTurn: Turn?
 /** The names a shell goes by alone: a tab of one is called by its folder too (0.31), "orbit · zsh", never "sh" twice. */
 private val SHELLS = setOf("sh", "zsh", "bash", "fish", "dash", "ksh", "tcsh", "nu", "pwsh", "-sh", "-zsh", "-bash")
 
-/** What a tab is called: as the person named it, else [ownTitle]. */
-internal val Session.tabTitle: String get() = facts.name.ifBlank { ownTitle }
+/** What a tab is called: the one name of what is in it, which its row in the list has too ([called]). */
+internal val Session.tabTitle: String get() = called(facts)
 
 /** What it is called while nobody gave it a name: by its conversation, or by its program. */
-internal val Session.ownTitle: String
-    get() = if (!facts.conversation) facts.programTitle
-        else conversationTitle.ifBlank { latestTurn?.question?.summaryLine().orEmpty().ifBlank { facts.copy(name = "").label } }
+internal val Session.ownTitle: String get() = called(facts.copy(name = ""))
+
+private fun Session.called(facts: Facts): String {
+    val words = if (facts.conversation) conversationTitle.ifBlank { latestTurn?.question?.summaryLine().orEmpty() } else ""
+    return facts.called(facts.programTitle, host.projects.firsts[id], words, host.sidebar.profiles[id]?.let { of -> host.projects.listing.profiles?.firstOrNull { it.id == of }?.title })
+}
 
 /** What its program calls it, and a shell its folder too, whatever name a person gave it. */
 internal val Facts.programTitle: String

@@ -10,7 +10,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.PowerManager
-import android.view.KeyEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -141,6 +140,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     /** What is open in [place], the one in front last. */
     internal fun pages(place: HomeTab): List<Panel> = stacks.pages(place)
     var search by mutableStateOf("")
+    /** The one list of all computers: its order, its drawers, and what each told last. */
+    val list = ListStore(this)
     /** The computer the list shows alone, by its id; all of them where none. */
     var listOnly by mutableStateOf<String?>(null)
     /** New work on its way, shown in the list from the first moment, and what did not start. */
@@ -152,16 +153,6 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
      * column at the other side ([panelOpen]), which nobody sees before it was opened once, and what that shows ([panelOf]). */
     var listAway by mutableStateOf(settings.file.getBoolean("listAway", false))
         private set
-    /** Moves what the lit row of the list is of one step up (true) or down, while there is a list beside the work. */
-    var stepInFront: ((Boolean) -> Unit)? = null
-    /** Whether a key is that step, and goes no further: Control, Alt and Shift with an arrow, or Meta for Shift from an Android that leaves such a key to an app. */
-    fun steps(event: KeyEvent): Boolean {
-        val up = event.keyCode == KeyEvent.KEYCODE_DPAD_UP
-        if (!up && event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN || !event.isCtrlPressed || !event.isAltPressed || event.isShiftPressed == event.isMetaPressed) return false
-        val step = stepInFront?.takeIf { !locked } ?: return false
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) step(up)
-        return true
-    }
     /** The list is away now: with no session in front it is there, whatever was left. */
     val alone get() = listAway && selected != null && tab.holdsWork
     private var column by mutableStateOf(settings.file.getBoolean("panelOpen", false))
@@ -296,6 +287,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         value.onAttention = { alert() }
         value.neighbours.onHeard = { answer, wishes, name -> network.heard(value, answer, wishes, name) }
         saved.add(value)
+        list.watch(value)
         updates.watch(value)
         value.network(connectivity?.activeNetwork != null, conserving, false)
         value.foreground(visible && !locked)
@@ -308,7 +300,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         if (!loaded || !visible || locked) return
         val new = came.filter { it in saved && it.phase == Phase.Idle }
         came.clear()
-        (if (allowAutomatic) saved.toList() else new).filter { (it.profile.automatic || it === again) && !it.needsLogin }.forEach { it.start() }
+        (if (allowAutomatic) saved.toList() else new).filter { (it.profile.automatic || it === again) && !it.needsLogin && !it.left }.forEach { it.start() }
         allowAutomatic = false
         again = null
     }
@@ -344,7 +336,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
             app.drafts.flush()
             app.starts.keep()
             app.keepFiles()
-        }
+            list.leave()
+        } else list.front()
         if (!value && settings.locked) locked = true
         if (value) refreshNetwork()
         app.tailnet.front(this, value) { saved.any { it.phase == Phase.Online } }
@@ -578,6 +571,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         moves++
         forgetStarts(host)
         stacks.drop { it.computer === host }
+        list.gone(host)
         if (selected === host) leave()
         if (listOnly == host.id) listOnly = null
     }

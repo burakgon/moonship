@@ -9,7 +9,6 @@
     <string name="space_find">Find</string>
     <string name="space_screens">Screens</string>
     <string name="space_question">There’s a question for you</string>
-    <string name="online">Connected</string>
     <string name="space_ended">Ended</string>
     <plurals name="file_count">
         <item quantity="one">%1$d file</item>
@@ -69,10 +68,6 @@
     <string name="list_approval">Needs your approval</string>
     <string name="list_answer">Needs your answer</string>
     <string name="list_stopped">Stopped with an error</string>
-    <plurals name="list_agents">
-        <item quantity="one">%1$d agent</item>
-        <item quantity="other">%1$d agents</item>
-    </plurals>
     <plurals name="list_minutes">
         <item quantity="one">%1$d minute</item>
         <item quantity="other">%1$d minutes</item>
@@ -84,13 +79,5 @@
     <plurals name="list_days">
         <item quantity="one">%1$d day</item>
         <item quantity="other">%1$d days</item>
-    </plurals>
-    <plurals name="list_weeks">
-        <item quantity="one">%1$d week</item>
-        <item quantity="other">%1$d weeks</item>
-    </plurals>
-    <plurals name="list_years">
-        <item quantity="one">%1$d year</item>
-        <item quantity="other">%1$d years</item>
     </plurals>
 </resources>

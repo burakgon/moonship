@@ -28,6 +28,24 @@
     <string name="home_until">Snoozed until %1$s</string>
     <string name="home_folded">Folded</string>
     <string name="home_unfolded">Open</string>
+    <!-- What is in no project, and how many are in a drawer that is shut, for whoever does not see that -->
+    <string name="list_no_project">No Project</string>
+    <string name="list_on">on %1$s</string>
+    <plurals name="list_inside">
+        <item quantity="one">%1$d inside</item>
+        <item quantity="other">%1$d inside</item>
+    </plurals>
+    <!-- Those that nobody wrote in for long -->
+    <plurals name="list_older">
+        <item quantity="one">%1$d more</item>
+        <item quantity="other">%1$d more</item>
+    </plurals>
+    <string name="list_folder_gone">Its folder is not there now</string>
+    <!-- A project on its way, and how much of it is there: “Cloning… 43%” -->
+    <string name="list_cloning">Cloning…</string>
+    <string name="list_stopping">Stopping…</string>
+    <string name="list_percent">%1$d%%</string>
+    <string name="list_way">%1$s %2$s</string>
     <!-- A row’s menu -->
     <string name="home_snooze">Snooze</string>
     <string name="home_archive">Archive</string>

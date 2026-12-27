@@ -28,8 +28,8 @@ class WorkspaceListTest {
         val colours = hues(all)
         val tabs = (1..3).associateWith { Tab.of(Facts(it, program = "claude", app = "claude-code", title = "Agent $it")) }
         val sidebar = Sidebar((1..3).map { Pane.Terminal(it) })
-        val found = listRows(all, sidebar, tabs, query = "ingest").filterIsInstance<ProjectRow>().single()
-        assertEquals(colours["/i"], found.entry.hue)
+        val found = listOf(Stock(all, sidebar, tabs), choice = ListChoice(query = "ingest")).filterIsInstance<ProjectRow>().single()
+        assertEquals(colours["/i"], found.block.hue)
         // Two projects whose names hash alike still look different.
         assertEquals(all.size, colours.values.toSet().size)
     }

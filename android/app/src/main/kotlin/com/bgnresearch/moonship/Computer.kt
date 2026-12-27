@@ -102,6 +102,10 @@ internal class Computer(
     /** How far the computer's clock is from this phone's, in seconds, as it last said with its Sidebar. */
     var clockOffset: Long? = null
         private set
+    private val steady = SteadyClock(app.settings.file, id)
+    /** The same as it is held for the times that have to be one second here however often they are told ([SteadyClock]). */
+    var clockAhead = 0L
+        private set
     /** The models of each agent, by its program, asked once a connection ([modelsOf]). */
     val modelLists = mutableStateMapOf<String, List<com.bgnresearch.moonship.bridge.AgentModel>>()
     var modelsOf = -1L
@@ -114,6 +118,9 @@ internal class Computer(
     var awaited = false
     private val rests get() = background && !awaited
     var wantsConnection by mutableStateOf(false)
+        private set
+    /** The person disconnected it: it is not in the list, and is not reached by itself, until they connect it again. This phone keeps that. */
+    var left by mutableStateOf(app.settings.file.getBoolean(leftName(id), false))
         private set
     val sessions = mutableStateMapOf<Int, Session>()
     val projects = WorkspaceLibrary(this)
@@ -268,15 +275,6 @@ internal class Computer(
 
     private fun tellUnsent(words: String?) {
         if (words != null) unsent = listOfNotNull(unsent, words).joinToString("\n\n")
-    }
-
-    /** The projects folded in this computer's list, by their folders: kept on this phone, also after the app ended. */
-    var folded by mutableStateOf(app.settings.file.getStringSet("folded.$id", null).orEmpty().toSet())
-        private set
-
-    fun fold(root: String, away: Boolean) {
-        folded = if (away) folded + root else folded - root
-        app.settings.file.edit { putStringSet("folded.$id", folded) }
     }
 
     /** Whether a conversation that goes on in its Terminal opens as a chat here: as it was last chosen, a chat until then. */
@@ -453,6 +451,7 @@ internal class Computer(
         retry.reset()
         misses = 0
         wantsConnection = true
+        leaves(false)
         // Where nothing else leads there the one in between is wanted with it.
         if (prepared == null && !reachable) hops.map { it.second }.let { all ->
             if (all.none { it.wantsConnection }) all.firstOrNull { !it.needsLogin && it.failure != Failure.Keeper }?.start()
@@ -879,9 +878,13 @@ internal class Computer(
         if (first) established()
         // Its ages are counted by this phone's clock from here on: the computer's may be hours off. What a plan read says
         // its time by the computer's, so the difference is kept.
-        if (layout.clock != 0L) clockOffset = layout.clock - System.currentTimeMillis() / 1000
+        val here = System.currentTimeMillis() / 1000
+        if (layout.clock != 0L) (layout.clock - here).let {
+            clockOffset = it
+            clockAhead = steady.ahead(it)
+        }
         val before = sidebar
-        sidebar = layout.byClock(System.currentTimeMillis() / 1000)
+        sidebar = layout.byClock(here, clockAhead)
         looked.keep(sidebar.unseen)
         for ((id, room) in rooms) if (room.keeper == profile.greeting) sidebar.talks[id]?.let(room::goesOn)
         // A tone that waited for this answer: its plan's stop, where it names one, decides.
@@ -962,13 +965,14 @@ internal class Computer(
     }
 
     fun select(id: Int) {
-        val next = sessions[id] ?: return
+        val next = sessions[id] ?: return comesTo(id)
         opening = null
         selectedSession?.document = null
         next.document = null
         if (selected != id) {
             selectedSession?.let { old ->
                 old.lastUsed = SystemClock.elapsedRealtimeNanos()
+                old.wasThere = System.currentTimeMillis() / 1000
                 next.keyboard = old.keyboard && app.settings.keepKeyboard
                 if (old.keyboard && !next.keyboard) old.view?.hideKeyboard()
                 old.keyboard = false
@@ -981,6 +985,11 @@ internal class Computer(
         shouldFit = true
         reconcile(chose = true)
         if (visible && interactive && profile.isBridge) perform(Request.focus(id))
+    }
+
+    /** A tab of the list this phone kept of the computer: it comes to the front as soon as that tells its tabs. */
+    private fun comesTo(id: Int) {
+        if (sessions.isEmpty() && !online) selected = id
     }
 
     /** A person looks at tab [id]: what came there while it was open waits nowhere as new any more. Said once for each time something came. A computer of before
@@ -1519,6 +1528,7 @@ internal class Computer(
         sessions.clear()
         facts.clear()
         sidebar = Sidebar()
+        board.whole = false
         programs = emptyList()
         agents.clear()
         projects.clear()
@@ -1533,8 +1543,20 @@ internal class Computer(
         health = Health()
     }
 
-    /** A person wants nothing of it now: what its pages show goes as well, and no sign-in reaches it. */
+    /** The person has done with it for now: it leaves the list. */
     fun disconnect() {
+        leaves(true)
+        stop()
+    }
+
+    private fun leaves(now: Boolean) {
+        if (now == left) return
+        left = now
+        app.settings.file.edit { if (now) putBoolean(leftName(id), true) else remove(leftName(id)) }
+    }
+
+    /** A person wants nothing of it now: what its pages show goes as well, and no sign-in reaches it. In the list it keeps its place. */
+    fun stop() {
         browser.close()
         app.signIns.end(this)
         hangUp()
@@ -1555,7 +1577,7 @@ internal class Computer(
 
     override fun close() {
         retired = true
-        disconnect()
+        stop()
         clearSessions()
         scope.cancel()
     }

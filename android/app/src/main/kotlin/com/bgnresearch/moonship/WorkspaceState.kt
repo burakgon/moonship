@@ -54,8 +54,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     fun shortcut(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
         val terminal = host.selectedSession ?: return false
-        // A keyboard on the screen gives the keys of one beside it to the Terminal itself.
-        if (tabShortcut(event) || fleet.steps(event)) return true
+        if (tabShortcut(event)) return true
         val command = event.isMetaPressed || event.isCtrlPressed && event.isShiftPressed
         val code = event.keyCode
         if (!command) return false

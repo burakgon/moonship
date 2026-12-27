@@ -1,5 +1,7 @@
 package com.bgnresearch.moonship
 
+import com.bgnresearch.moonship.kit.Sight
+import com.bgnresearch.moonship.kit.Span
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame

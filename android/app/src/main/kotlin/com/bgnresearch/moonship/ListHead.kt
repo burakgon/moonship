@@ -23,8 +23,8 @@ import com.bgnresearch.moonship.kit.SearchField
 import com.bgnresearch.moonship.kit.fieldKeyboard
 import kotlinx.coroutines.launch
 
-/** The computers the list shows: one chosen in the head, else all of them. */
-internal fun Fleet.listed(): List<Computer> = listOnly?.let { id -> saved.filter { it.id == id }.ifEmpty { null } } ?: saved
+/** The computers the list shows: one chosen in the head, else all that are in it. */
+internal fun Fleet.listed(): List<Computer> = inList().let { all -> listOnly?.let { id -> all.filter { it.id == id }.ifEmpty { null } } ?: all }
 
 /** Whether the list can be filtered: by the marks its computers keep, which one with an older Moonship does not, and one without it has no agents to tell. A
  * computer that has not said yet is taken for one that does. */
@@ -64,19 +64,20 @@ internal fun ListHead(fleet: Fleet, lone: Computer?, gone: Boolean, connect: (Co
     }
 }
 
-/** Which computers the list is of; and for one that is shown alone what its heading offers where there are several, for it has none. */
+/** Which computers the list is of; and what one that is shown alone offers. */
 private fun MenuRows.headRows(fleet: Fleet, lone: Computer?, connect: (Computer) -> Unit) {
-    if (fleet.saved.size > 1) group {
+    val all = fleet.inList()
+    if (all.size > 1) group {
         item(t(R.string.list_all_computers), tag = "list-computer-all", chosen = lone == null) { fleet.listOnly = null }
-        for (host in fleet.saved) item(visibleText(host.profile.name), tag = "list-computer-${host.id}", chosen = host === lone,
+        for (host in all) item(visibleText(host.profile.name), tag = "list-computer-${host.id}", chosen = host === lone,
             note = if (host.interactive) null else t(host.awayWord)) { fleet.listOnly = host.id }
     }
     if (lone != null) computerRows(fleet, lone, connect)
     group { item(t(R.string.add_computer_menu), G.Plus, "list-add-computer") { fleet.open(Panel.Add) } }
 }
 
-/** What a computer offers in the list: what can be opened there, and the computer itself. */
-internal fun MenuRows.computerRows(fleet: Fleet, host: Computer, connect: (Computer) -> Unit) {
+/** What a computer offers in the head of its list: what can be opened there, and the computer itself. */
+private fun MenuRows.computerRows(fleet: Fleet, host: Computer, connect: (Computer) -> Unit) {
     group {
         if (host.interactive && !host.profile.isBridge) item(t(R.string.home_new_shell), G.Plus) {
             fleet.show(host)

@@ -130,25 +130,35 @@ internal class WorkspaceLibrary(private val host: Computer) {
         val pending = linkedMapOf<String, MutableList<Int>>()
         val folders = mutableMapOf<Int, String>()
         val (ordered, parents) = layout
+        val alone = buildMap { for (work in saved?.temps.orEmpty()) for (id in work.terminals) put(id, work.id) }
         for (id in ordered) {
-            val workspace = saved?.workspace(id)
+            val workspace = saved?.workspace(id)?.id?.ifEmpty { alone[id] }
             if (workspace != null) {
-                members.getOrPut(workspace.id) { mutableListOf() }.add(id)
+                members.getOrPut(workspace) { mutableListOf() }.add(id)
             } else {
                 val folder = folders[parents[id]] ?: host.sessions[id]?.firstFolder.orEmpty()
                 folders[id] = folder
                 pending.getOrPut(folder) { mutableListOf() }.add(id)
             }
         }
-        val rows = saved?.workspaces.orEmpty().map {
+        fun List<WorkspaceInfo>.now() = map {
             val terminals = members[it.id].orEmpty()
             if (terminals == it.terminals) it else it.copy(terminals = terminals)
         }
-        if (saved != null && pending.isEmpty() && saved.workspaces == rows) return@derivedStateOf saved
+        val rows = saved?.workspaces.orEmpty().now()
+        val temps = saved?.temps.orEmpty().now()
+        if (saved != null && pending.isEmpty() && saved.workspaces == rows && saved.temps == temps) return@derivedStateOf saved
         (saved ?: ProjectListing(emptyList())).with(rows + pending.map { (folder, ids) ->
             val label = folder.substringAfterLast('/').ifBlank { folder.ifBlank { host.profile.name } }
-            WorkspaceInfo("", label, folder, label, folder, "", ids)
-        })
+            // A computer that tells what is in no project tells this in a moment; of one that does not it is all there will be.
+            WorkspaceInfo("", label, folder, label, folder, "", ids, temp = saved?.tellsTemps != true)
+        }, temps = temps)
+    }
+
+    /** Which workspace each of these agents is the first of: all of the work there is called as that one is. */
+    val firsts by derivedStateOf(structuralEqualityPolicy()) {
+        val (ordered, parents) = layout
+        firsts(listing.workspaces.filter { it.id.isNotEmpty() }, listing.temps, ordered, parents) { id -> host.facts[id]?.let(Tab::isAgent) == true }
     }
     val active get() = host.selected?.let(listing::workspace)
     val tabs get() = if (host.profile.isBridge) active?.terminals ?: listOfNotNull(host.selected) else host.sidebar.ordered
@@ -220,28 +230,6 @@ internal class WorkspaceLibrary(private val host: Computer) {
             }
         }
     }
-
-    private val turns = ListTurns({ host.bridge.takeIf { host.interactive } }, { snapshot }, { if (changing) host.app.getString(R.string.project_busy) else null }) { words ->
-        val bridge = host.bridge
-        generation++
-        changing = true
-        // Where it is refused, what it was asked of may have changed meanwhile.
-        var stale = true
-        try {
-            val next = ProjectDirectory(host::request).arrange(words)
-            if (host.bridge === bridge) install(next)
-            stale = false
-        } finally {
-            if (host.bridge === bridge) {
-                changing = false
-                if (stale || refreshPending) host.scope.launch { refresh() }
-                refreshPending = false
-            }
-        }
-    }
-
-    /** Changes the order of the computer's list or its groups in its turn ([ListTurns.take]), and gives back why it did not. */
-    suspend fun arrange(words: () -> List<String>?): Unarranged? = turns.take(words)
 
     fun create(fleet: Fleet, row: WorkspaceInfo, name: String) {
         if (row !in listing.workspaces) return

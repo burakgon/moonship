@@ -227,6 +227,18 @@ private fun ComputerRow(fleet: Fleet, host: Computer, back: (Computer) -> Unit) 
         open = { fleet.open(Panel.Manage(host)) }) {
         Tool(G.Ellipsis, t(R.string.options), Modifier.testTag("more-computer-menu-${host.id}")) { menu = true }
         Menu(menu, { menu = false }) {
+            if (host.interactive && !host.profile.isBridge) MenuChoice(R.string.home_new_shell, "more-computer-shell-${host.id}") {
+                menu = false
+                fleet.show(host)
+                host.openShell()
+            }
+            if (host.interactive && host.projects.available) {
+                MenuChoice(R.string.new_work_asked, "more-computer-new-work-${host.id}") { menu = false; fleet.newWork(host) }
+                if (host.conversations.able) MenuChoice(R.string.home_resume, "more-computer-resume-${host.id}") { menu = false; fleet.resume(host) }
+            }
+            host.sleeping.quiet(fleet)?.takeIf { it.isNotEmpty() }?.let { quiet ->
+                MenuChoice(R.string.sleep_quiet, "more-computer-sleep-${host.id}") { menu = false; host.sleeping.put(fleet, quiet, alone = false, ofList = false) }
+            }
             MenuChoice(R.string.more_rename) { menu = false; naming = true }
             // The row has a word for one that does not answer. Here its trying is ended.
             val ends = if (host.online) !needs else host.wantsConnection

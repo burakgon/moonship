@@ -42,44 +42,42 @@ class HomeListTest {
     private fun agent(id: Int, title: String, status: String) = Facts(id, title = title, program = "claude", app = "claude-code", status = status, message = "Said")
     private fun mark(put: ListMark.Put, until: Long = 0) = ListMark(put, until, now, ListMark.Why.Person)
     private fun marks(vararg put: Pair<ListRow, ListMark>, touched: Map<ListRow, Long> = emptyMap()) = ListMarks(marks = put.toMap(), touched = touched)
-    private fun rows(folded: Set<String> = emptySet(), query: String = "") = listRows(listOf(orbit, flaky, pair, bare, atlas), sidebar, tabs, folded, query)
-    private fun List<Row>.words() = map { row ->
-        when (row) {
-            is ProjectRow -> row.name
-            is TaskRow -> "task " + row.entry.name
-            is AgentRow -> row.agent.name
-            is AwayRow -> "${row.kind} ${row.count}"
-            else -> "?"
-        }
-    }
+    private fun rows(marks: ListMarks? = null, choice: ListChoice = ListChoice(), at: Long = now, shut: Set<String> = emptySet(), startOfDay: Long = 0, open: Set<String> = emptySet()) =
+        listOf(Stock(listOf(orbit, flaky, pair, bare, atlas), sidebar.copy(list = marks), tabs), now = at, choice = choice, shut = shut, startOfDay = startOfDay, open = open)
+    private val all = listOf("project orbit", "0 agent Fix the list", "0 agent Review", "task Retry", "task One", "1 agent Two", "task Nothing yet", "project atlas", "0 agent Limits")
 
     @After fun nothingSaid() { ListFoot.note = null }
 
     @Test fun withoutMarksAndAFilterEveryRowIsShown() {
-        assertEquals(rows().words(), putAway(rows(), null, now).words())
-        assertEquals(rows().words(), putAway(rows(), marks(), now).words())
+        assertEquals(all, rows().words())
+        assertEquals(all, rows(marks()).words())
     }
 
     @Test fun whatWasPutAwayWaitsFoldedAtItsProjectsFoot() {
         val put = marks(ListRow(terminal = 2) to mark(ListMark.Put.Done), ListRow(workspace = "w2") to mark(ListMark.Put.Snoozed, now + 60),
             ListRow(workspace = "w3") to mark(ListMark.Put.Done), ListRow(workspace = "w4") to mark(ListMark.Put.Archived))
         // Snoozed first, then Done; a task counts once, however many agents it has; what is archived is nowhere.
-        assertEquals(listOf("orbit", "Fix the list", "snoozed 1", "done 2", "atlas", "Limits"), putAway(rows(), put, now).words())
-        val opened = putAway(rows(), put, now, open = { it == "done//code/orbit" })
-        assertEquals(listOf("orbit", "Fix the list", "snoozed 1", "done 2", "Review", "task Two at once", "One", "Two", "atlas", "Limits"), opened.words())
+        assertEquals(listOf("project orbit", "0 agent Fix the list", "snoozed 1", "done 2", "project atlas", "0 agent Limits"), rows(put).words())
+        val opened = rows(put, open = setOf("/done//code/orbit"))
+        assertEquals(listOf("project orbit", "0 agent Fix the list", "snoozed 1", "done 2", "0 agent Review", "task One", "1 agent Two", "project atlas", "0 agent Limits"), opened.words())
         assertEquals(ListMark.Put.Done, opened.first { it is AgentRow && it.agent.terminal == 2 }.put)
-        assertEquals(listOf("orbit", "Fix the list", "snoozed 1", "atlas", "Limits"), putAway(rows(), put, now, hideDone = true).words())
+        assertEquals(listOf("project orbit", "0 agent Fix the list", "snoozed 1", "project atlas", "0 agent Limits"), rows(put, ListChoice(hideDone = true)).words())
+        // A project of which all was put away has its drawer for those lines.
+        val gone = rows(marks(ListRow(terminal = 6) to mark(ListMark.Put.Done)))
+        assertEquals(listOf("project atlas", "done 1"), gone.words().takeLast(2))
+        assertEquals(true, (gone[gone.size - 2] as ProjectRow).open)
     }
 
     /** A folder without Git is on the branch that all of its repositories are on, and is found by that of each. */
     @Test fun aFolderThatHoldsRepositoriesHasTheirBranch() {
         val (acme, fix) = Examples.list(Examples.repositories("lists", "inside a folder")).workspaces
-        fun rows(own: WorkspaceInfo, query: String = "") = listRows(listOf(own, fix), Sidebar(emptyList()), emptyMap(), emptySet(), query)
-        fun heading(own: WorkspaceInfo) = rows(own).filterIsInstance<ProjectRow>().single()
-        assertEquals("main", heading(acme).branch)
+        fun rows(own: WorkspaceInfo, query: String = "") = listOf(Stock(listOf(own, fix), Sidebar(emptyList()), emptyMap()), choice = ListChoice(query = query))
+        fun heading(vararg on: String) = rows(acme.copy(repositories = acme.repositories.mapIndexed { at, one -> one.copy(branch = on.getOrNull(at) ?: on.last()) }))
+            .filterIsInstance<ProjectRow>().single().branch
+        // One that is on main says nothing, and neither do several that are not on the same.
+        assertEquals(listOf("next", "", ""), listOf(heading("next"), heading("main"), heading("next", "main")))
         val apart = acme.copy(repositories = acme.repositories.mapIndexed { at, one -> if (at == 0) one.copy(branch = "next") else one })
-        assertEquals("", heading(apart).branch)
-        for (branch in listOf("next", "main", "ms/fix")) assertEquals(branch, listOf("acme", "task fix"), rows(apart, branch).words())
+        for (branch in listOf("next", "main", "ms/fix")) assertEquals(branch, listOf("project acme", "task fix"), rows(apart, branch).words())
         assertTrue(rows(apart, "develop").isEmpty())
     }
 
@@ -153,45 +151,45 @@ class HomeListTest {
 
     @Test fun oneThatSleptIsBackOnceItsTimeIsOver() {
         val put = marks(ListRow(workspace = "w2") to mark(ListMark.Put.Snoozed, now + 60))
-        assertTrue("snoozed 1" in putAway(rows(), put, now).words())
-        val awake = putAway(rows(), put, now + 60)
-        assertEquals(rows().words(), awake.words())
+        assertTrue("snoozed 1" in rows(put).words())
+        val awake = rows(put, at = now + 60)
+        assertEquals(all, awake.words())
         assertTrue(awake.all { it.put == null })
     }
 
     @Test fun aFilterShowsWhatItNamesAndNoHeadingOverNothing() {
-        // One that asks and one that failed; a task's name comes with the one of its agents that is shown.
-        assertEquals(listOf("orbit", "task Flaky test", "task Two at once", "One"), putAway(rows(), marks(), now, "needs").words())
-        assertEquals(listOf("orbit", "Fix the list"), putAway(rows(), marks(), now, "working").words())
+        fun shown(filter: String, marks: ListMarks = marks(), shut: Set<String> = emptySet(), startOfDay: Long = 0) = rows(marks, ListChoice(filter), shut = shut, startOfDay = startOfDay)
+        // One that asks and one that failed, whatever drawer is shut.
+        for (shut in listOf(emptySet(), setOf("/code/orbit"))) assertEquals(listOf("project orbit", "task Retry", "task One"), shown("needs", shut = shut).words())
+        assertEquals(listOf("project orbit", "0 agent Fix the list"), shown("working").words())
         // A question asks also while it sleeps; what is done or archived does not.
         val asleep = marks(ListRow(workspace = "w2") to mark(ListMark.Put.Snoozed, now + 60), ListRow(workspace = "w3") to mark(ListMark.Put.Done))
-        assertEquals(listOf("orbit", "task Flaky test"), putAway(rows(), asleep, now, "needs").words())
+        assertEquals(listOf("project orbit", "task Retry"), shown("needs", asleep).words())
         // What the person looked at since the day began.
         val today = marks(touched = mapOf(ListRow(terminal = 6) to now, ListRow(terminal = 1) to now - 100_000))
-        assertEquals(listOf("atlas", "Limits"), putAway(rows(), today, now, "today", startOfDay = now - 3600).words())
+        assertEquals(listOf("project atlas", "0 agent Limits"), shown("today", today, startOfDay = now - 3600).words())
         // Only the archived ones, each with where it was put.
-        val archived = putAway(rows(), marks(ListRow(workspace = "w2") to mark(ListMark.Put.Archived)), now, "archived")
-        assertEquals(listOf("orbit", "task Flaky test"), archived.words())
+        val archived = shown("archived", marks(ListRow(workspace = "w2") to mark(ListMark.Put.Archived)))
+        assertEquals(listOf("project orbit", "task Retry"), archived.words())
         assertEquals(ListMark.Put.Archived, archived.last().put)
-        assertEquals(emptyList<String>(), putAway(rows(), marks(), now, "archived").words())
+        assertEquals(emptyList<String>(), shown("archived").words())
+        // The agent a piece of work is called by stands over another one in it that is found.
+        val second = tabs + (5 to Tab.of(agent(5, "Two", "blocked"))) + (4 to Tab.of(agent(4, "One", "idle")))
+        assertEquals(listOf("project orbit", "task One", "1 agent Two"), listOf(Stock(listOf(pair), sidebar, second), choice = ListChoice("needs")).words())
     }
 
     @Test fun workspacesWithoutAgentsAreLeftOutOnlyWhereThatIsAsked() {
-        assertTrue("task Nothing yet" in putAway(rows(), null, now).words())
-        assertTrue("task Nothing yet" !in putAway(rows(), null, now, hideEmpty = true).words())
+        assertTrue("task Nothing yet" in rows().words())
+        assertTrue("task Nothing yet" !in rows(choice = ListChoice(hideEmpty = true)).words())
     }
 
-    @Test fun aFoldedProjectStaysOneRowAndIsLeftOutWhereNothingOfItIsShown() {
-        val folded = rows(setOf("/code/orbit"))
-        assertEquals(listOf("orbit", "atlas", "Limits"), putAway(folded, marks(ListRow(terminal = 2) to mark(ListMark.Put.Done)), now).words())
-        assertEquals(listOf("orbit"), putAway(folded, marks(), now, "needs").words())
-        assertEquals(emptyList<String>(), putAway(folded, marks(), now, "archived").words())
+    @Test fun aShutProjectStaysOneRow() {
+        assertEquals(listOf("project orbit", "project atlas", "0 agent Limits"), rows(marks(ListRow(terminal = 2) to mark(ListMark.Put.Done)), shut = setOf("/code/orbit")).words())
     }
 
     @Test fun aSearchLeavesEveryRowInItsPlaceAndKnowsWhereItWasPut() {
-        val put = marks(ListRow(workspace = "w2") to mark(ListMark.Put.Archived))
-        val found = rows(query = "flaky").marked(put, now)
-        assertEquals(listOf("orbit", "task Flaky test"), found.words())
+        val found = rows(marks(ListRow(workspace = "w2") to mark(ListMark.Put.Archived)), ListChoice(query = "flaky"))
+        assertEquals(listOf("project orbit", "task Retry"), found.words())
         assertEquals(ListMark.Put.Archived, found.last().put)
     }
 
@@ -276,10 +274,13 @@ class HomeListTest {
     }
 
     @Test fun aComputerWithoutMoonshipHasOneRowForEachShell() {
-        val shells = mapOf(1 to Tab(Facts(1, program = "zsh"), Signal.None, name = "deploy"), 2 to Tab(Facts(2, program = "zsh"), Signal.None, name = "logs"))
-        val both = Sidebar(listOf(2, 1, 3).map { Pane.Terminal(it) })
-        assertEquals(listOf("logs", "deploy"), shellRows(both, shells).map { (it as ShellRow).name })
-        assertEquals(listOf("deploy"), shellRows(both, shells, "DEP").map { (it as ShellRow).name })
+        fun shells(looked: Long = 0, query: String = "") = listOf(Stock(emptyList(), Sidebar(listOf(2, 1, 3).map { Pane.Terminal(it) }),
+            mapOf(1 to Tab(Facts(1, program = "zsh"), Signal.None, name = "deploy", used = looked), 2 to Tab(Facts(2, program = "zsh"), Signal.None, name = "logs")), alone = "No Project", bare = true),
+            choice = ListChoice(query = query)).words()
+        assertEquals(listOf("project No Project", "shell logs", "shell deploy"), shells())
+        // The one last looked at first, as what is without an agent stands anywhere.
+        assertEquals(listOf("project No Project", "shell deploy", "shell logs"), shells(looked = now))
+        assertEquals(listOf("project No Project", "shell deploy"), shells(query = "DEP"))
     }
 
     @Test fun aNameIsWholeWhereItFitsAndElseDiffersFromTheOtherOne() {
