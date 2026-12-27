@@ -66,6 +66,8 @@ struct Drawer {
     rows: Vec<String>,
     /// When each row was last written in, as it was told last.
     last: HashMap<String, u64>,
+    /// Those that are pinned, as it was told last.
+    pinned_rows: HashSet<String>,
     older: HashSet<String>,
     /// Nothing goes under the line until the order is made again.
     all: bool,
@@ -198,6 +200,7 @@ impl Order {
             pinned: told.pinned,
             wrote: told.wrote,
             last: rows.iter().map(|row| (row.key.clone(), row.wrote)).collect(),
+            pinned_rows: rows.iter().filter(|row| row.pinned).map(|row| row.key.clone()).collect(),
             rows: rows.iter().map(|row| row.key.clone()).collect(),
             older,
             all: false,
@@ -269,7 +272,13 @@ impl Drawer {
         self.rows.retain(|key| by.contains_key(key.as_str()));
         for row in &told.rows {
             let before = self.last.insert(row.key.clone(), row.wrote);
-            if before.is_none() {
+            let turned = if row.pinned { self.pinned_rows.insert(row.key.clone()) } else { self.pinned_rows.remove(&row.key) };
+            if before.is_some() && turned {
+                // Pinned or unpinned it is placed as one that was not there.
+                self.older.remove(&row.key);
+                self.rows.retain(|key| *key != row.key);
+                self.place(row, &by);
+            } else if before.is_none() {
                 self.place(row, &by);
                 if !row.stays() && !since(row.time(), now) && self.rows.first() != Some(&row.key) {
                     self.older.insert(row.key.clone());
@@ -284,6 +293,7 @@ impl Drawer {
             }
         }
         self.last.retain(|key, _| by.contains_key(key.as_str()));
+        self.pinned_rows.retain(|key| by.contains_key(key.as_str()));
         self.older.retain(|key| by.contains_key(key.as_str()));
         // Without the row that stood over it the line has all there is.
         if let Some(first) = self.rows.first().filter(|_| self.older.len() == self.rows.len()) {
@@ -352,9 +362,9 @@ mod tests {
         format!("{}={}", shown.key, words.join(","))
     }
 
-    #[test]
-    fn the_list_stands_as_the_shared_cases_say() {
-        let file = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/cases/order.txt"));
+    /// Goes through cases in the words of docs/cases/order.txt: how many there
+    /// were, and how many lists they looked at.
+    fn runs(file: &str) -> (usize, usize) {
         let (mut order, mut told, mut now, mut case, mut seen, mut cases) = (Order::default(), Vec::<Told>::new(), START, "", 0, 0);
         for (at, text) in file.lines().enumerate().filter(|(_, text)| !text.is_empty() && !text.starts_with('#')) {
             let words: Vec<&str> = text.split('\t').collect();
@@ -415,7 +425,23 @@ mod tests {
                 _ => panic!("line {}: {text}", at + 1),
             }
         }
+        (cases, seen)
+    }
+
+    #[test]
+    fn the_list_stands_as_the_shared_cases_say() {
+        let (cases, seen) = runs(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/cases/order.txt")));
         assert!(cases >= 25 && seen >= 35, "{cases} cases, {seen} lists");
+    }
+
+    /// Somebody who pins a row is at the window, where the order holds: they
+    /// see it go to the top of its project at once, also from under the line
+    /// of the older ones, and back to its time as they unpin it.
+    #[test]
+    fn a_row_that_is_pinned_or_unpinned_moves_at_once() {
+        let case = "case\ta pin moves a row at once\nproject\ta\t10m\t10m\t-\nrow\ta\ta1\t10m\t10m\t-\nrow\ta\ta2\t20m\t20m\t-\nrow\ta\ta3\t2d\t2d\t-\nrow\ta\ta4\t3d\t3d\t-\n\
+            touch\nlist\ta=a1,a2,+2\nis\ta\ta4\tpin\nlist\ta=a4,a1,a2,a3\nis\ta\ta2\tpin\nlist\ta=a2,a4,a1,a3\nis\ta\ta4\t-\nlist\ta=a2,a1,a3,a4\n";
+        assert_eq!(runs(case), (1, 4));
     }
 
     #[test]
