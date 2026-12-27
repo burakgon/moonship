@@ -7776,12 +7776,13 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
     assert_eq!(app.ask(&format!("command {beside}")), "ok");
     let third = opened(&ms, Some(second.clone()));
     ran_in(&third, &other);
-    // A folder given to the App from outside, as the Dock gives one, is a
-    // project from then on, and a tab of it runs it there.
+    // A folder given to the App from outside, as the Dock gives one, is
+    // chosen on the page for new work: what starts there is a Terminal, which
+    // runs it in that folder.
     assert_eq!(app.ask(&format!("open-path {}", given.display())), "ok");
-    let page = app.describe_until(|d| d.find("new-workspace", "page").is_some() && d.find("workspace", "local.given").is_some());
-    right_click(&mut app, page.center("workspace", "local.given"), "");
-    assert_eq!(app.ask("context-choose New Tab"), "ok");
+    app.describe_until(|d| d.find("new-workspace", "page").is_some() && d.find("new-place", "folder").is_some());
+    assert_eq!(app.ask("click-on button start"), "ok");
+    app.describe_until(|d| d.find("workspace", "local.given").is_some());
     let fourth = opened(&ms, Some(third.clone()));
     ran_in(&fourth, &given);
     // After a reboot, each comes back running it in its folder; one whose
@@ -9177,10 +9178,13 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which
     // Wide enough for the folder's path to stay on one line.
     assert_eq!(app.ask("resize 1440 900"), "ok");
     // Opened on a new library, the App opens no shell: the page new work
-    // starts on stands there, asking for a folder, and says where a shell
-    // is.
-    let shown = app.describe_until(|d| d.find("new-workspace", "page").is_some() && d.find("new-shell", "page").is_some());
-    assert!(tabs(&shown).is_empty() && shown.find("button", "start-folder").is_none(), "{:?}", shown.0);
+    // starts on stands there with no project chosen, and the three ways to
+    // have one.
+    let asks = |d: &Described| d.find("new-workspace", "page").is_some() && d.find("new-under", "2").is_some();
+    let shown = app.describe_until(asks);
+    assert!(tabs(&shown).is_empty(), "{:?}", shown.0);
+    let chosen = |app: &mut AppWindow| app.ask("describe").replace("\\n", "\n").lines().find_map(|line| line.strip_prefix("chip project ")).map(|line| line.splitn(5, ' ').nth(4).unwrap_or_default().to_owned());
+    assert_eq!(chosen(&mut app).as_deref(), Some("Choose a Project"));
     app.settles();
     assert_eq!(ms.ok(&["layout"]), "");
     // Its composer asked the agents found for their models: none of the
@@ -9203,13 +9207,13 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
     let shown = app.describe_until(|d| tabs(d).len() == 2 && d.find("pane", &tabs(d)[1]).is_some());
     assert_eq!(tabs(&shown)[0], first[0]);
-    // With none left, the page asks for a folder as before, and says where a
-    // shell is: the home folder became no project.
+    // With none left, the page is as before: the home folder became no
+    // project.
     for id in tabs(&shown) {
         ms.ok(&["close", &id]);
     }
-    let shown = app.describe_until(|d| d.find("new-workspace", "page").is_some() && tabs(d).is_empty() && d.find("new-shell", "page").is_some());
-    assert!(shown.find("chip", "project").is_none(), "{:?}", shown.0);
+    app.describe_until(|d| tabs(d).is_empty() && asks(d) && !d.0.iter().any(|(kind, ..)| kind == "workspace" || kind == "project"));
+    assert_eq!(chosen(&mut app).as_deref(), Some("Choose a Project"));
 }
 
 #[test]
@@ -15099,7 +15103,7 @@ fn check_pwd(ms: &Moonship, id: &str, folder: &std::path::Path) {
 }
 
 #[test]
-fn a_folder_given_from_outside_the_window_is_a_project_whose_page_opens() {
+fn a_folder_given_from_outside_the_window_is_chosen_for_new_work_and_a_project_once_that_starts() {
     let ms = Moonship::new();
     let home = ms.dir.join("home");
     let (dropped, finder, served) = (home.join("dropped"), home.join("finder"), home.join("served folder"));
@@ -15111,16 +15115,17 @@ fn a_folder_given_from_outside_the_window_is_a_project_whose_page_opens() {
     first_shell(&mut app);
     let tabs = |layout: &str| layout.lines().filter(|line| line.starts_with("tab ")).count();
     let count = tabs(&wait_for_layout(&ms, |layout| layout.starts_with("tab ")));
-    // Each joins the list and has its page in front, and nothing is started
-    // in it.
+    // The page for new work has each in front, chosen; nothing is started in
+    // it, and it is in no list yet.
+    let row = |name: &str| format!("local.{}", name.replace(' ', "_"));
     let given = |app: &mut AppWindow, ask: &str, name: &str| {
         assert_eq!(app.ask(ask), "ok");
-        app.describe_until(|d| d.find("workspace", &format!("local.{}", name.replace(' ', "_"))).is_some());
         let deadline = patience();
         while !app.ask("describe").replace("\\n", "\n").lines().any(|line| line.starts_with("chip project ") && line.ends_with(&format!(" {name}"))) {
             assert!(Instant::now() < deadline, "no page of {name}: {}", app.ask("describe"));
             std::thread::sleep(Duration::from_millis(20));
         }
+        assert!(app.describe().find("workspace", &row(name)).is_none(), "{name} is a project by itself");
         assert_eq!(tabs(&ms.ok(&["layout"])), count);
     };
     // A folder dropped on the Dock's icon, or opened with the App; a file,
@@ -15129,6 +15134,12 @@ fn a_folder_given_from_outside_the_window_is_a_project_whose_page_opens() {
     given(&mut app, &format!("open-with {}", dropped.display()), "dropped");
     given(&mut app, &format!("open-with {}", finder.join("notes.txt").display()), "finder");
     given(&mut app, &format!("serve-folder {}", served.display()), "served folder");
+    // The page's button makes it one, with what was chosen begun in it.
+    assert_eq!(app.ask("click-on button start"), "ok");
+    app.describe_until(|d| d.find("workspace", &row("served folder")).is_some());
+    let id = newly_focused(&ms, count + 1);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
+    let count = count + 1;
     // The Dock's menu opens a Terminal: there one is asked for.
     assert_eq!(app.ask("dock-menu"), "ok New Work…\\nNew Tab");
     assert_eq!(app.ask("dock-choose New Tab"), "ok");

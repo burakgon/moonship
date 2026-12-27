@@ -650,22 +650,21 @@ impl Host {
         let env: Vec<std::ffi::CString> = std::env::vars_os()
             .filter_map(|(k, v)| std::ffi::CString::new([k.as_bytes(), b"=", v.as_bytes()].concat()).ok())
             .collect();
-        self.renewed(&env, false);
+        self.renewed(&env, None);
     }
 
     /// This program goes on as the one that lies at its path now, in place and
-    /// with `env`, from the journal, and with the agent's own program in the
-    /// Terminal again where that had it (`terminal`). It comes back only where
-    /// it could not, and then goes on itself.
-    fn renewed(&mut self, env: &[std::ffi::CString], terminal: bool) {
+    /// with `env`, from the journal, and as `how` says where that is another
+    /// way than after an update: with the agent's own program in the Terminal
+    /// again, or with its agent at once. It comes back only where it could
+    /// not, and then goes on itself.
+    fn renewed(&mut self, env: &[std::ffi::CString], how: Option<&str>) {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
         let Some((path, _)) = self.exe.as_ref() else { return };
         let (Ok(program), Ok(chat)) = (CString::new(path.as_os_str().as_bytes()), CString::new(self.talk.chat.as_str())) else { return };
         let mut argv = vec![program.clone(), CString::new("chat").unwrap(), CString::new("--open").unwrap(), chat, CString::new("--renew").unwrap()];
-        if terminal {
-            argv.push(CString::new("--terminal").unwrap());
-        }
+        argv.extend(how.map(|how| CString::new(how).unwrap()));
         self.awake(false);
         self.talk.kept();
         let _ = std::fs::remove_file(&self.path);

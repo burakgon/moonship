@@ -398,6 +398,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         // One that went to another folder, with the agent's own program in
         // the Terminal, as it was.
         ["--open", chat, "--renew", "--terminal"] => program(Start::Open(chat, As::InTerminal)).map(|()| 0),
+        // Or with its agent at once.
+        ["--open", chat, "--renew", "--moved"] => program(Start::Open(chat, As::Moved)).map(|()| 0),
         // And once what its start waited for is there (0.50): what was
         // written meanwhile goes, or the agent begins as in a new chat.
         ["--open", chat, "--begun"] => program(Start::Open(chat, As::Begun)).map(|()| 0),
@@ -505,6 +507,10 @@ enum As {
     Renewed,
     /// Renewed, with the agent's own program in the Terminal then.
     InTerminal,
+    /// Renewed in another folder, or back in the one before: its agent begins
+    /// at once, so that whoever goes on there sees before the next message
+    /// what it may do and which model answers, and can choose others.
+    Moved,
     Begun,
 }
 
@@ -606,7 +612,7 @@ fn program(start: Start) -> Result<(), String> {
             }
             // What was written while it waited goes now; without any of it,
             // and with no setup before it, the agent begins as in a new chat.
-            let begins = opened == As::Begun && talk.known().is_empty() && talk.head.get("setup").is_none();
+            let begins = talk.head.get("setup").is_none() && (opened == As::Moved || opened == As::Begun && talk.known().is_empty());
             if opened == As::Begun {
                 talk.waits_on();
             }

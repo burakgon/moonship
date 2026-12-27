@@ -116,8 +116,12 @@ fn a_claude_chat_goes_on_with_all_of_it_in_the_folder_it_made() {
     assert!(projects.contains(&format!(r#""folder":"{place}""#)) && projects.contains(&format!(r#""terminals":[{id}]"#)) && !temps.contains(&format!("[{id}]")), "{projects} {temps}");
     assert!(home.join("rename_photos.py").is_file());
 
-    // The agent begins there with all of the conversation, once something is
-    // said, under an id of its own.
+    // The agent begins there at once with all of the conversation, under an
+    // id of its own: which model answers and what it may do is told before
+    // anything is said.
+    if !first.contains(r#""options":[{"#) {
+        client.until(|line| line.contains(r#""options":[{"#));
+    }
     send(&mut client, "and a readme");
     let told = quiet(&mut client);
     assert!(told.contains("You said: and a readme"), "{told}");

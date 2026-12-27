@@ -436,7 +436,7 @@ impl Host {
         self.answers(client, &line);
         let folder = self.talk.folder().to_owned();
         let _ = std::env::set_current_dir(&folder);
-        self.renewed(&environment(&folder, ports), terminal);
+        self.renewed(&environment(&folder, ports), Some(if terminal { "--terminal" } else { "--moved" }));
     }
 }
 
