@@ -305,9 +305,9 @@ computer, the folder and the address it came from. Private files that stayed
 behind on another computer can be ticked there; the phone brings them over and
 keeps none of them. A folder that Moonship made for you is not asked about.
 
-Under all that **Open** holds the Terminals open in the project's folder that
-have no row in the list, **Resume** its last conversations. Tap one to go on
-there, or write what should be done and send it.
+Under all that **Recent** holds the Terminals open in the project's folder that
+have no row in the list, and its last conversations. Tap one to go on there, or
+write what should be done and send it.
 
 Over the field you see where the work goes. **Project Folder** works on the
 files that are there: its line says the branch, how many files you have

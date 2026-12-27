@@ -2077,7 +2077,7 @@
 "Choose Another Place" = "Başka Bir Yer Seç";
 "Goes to this Terminal" = "Bu Terminal’e gider";
 "What should %@ do?" = "%@ ne yapsın?";
-"Name it, or just start" = "Ad verin ya da hemen başlatın";
+"Name it, if you like" = "İsterseniz ad verin";
 "%@’s plan is used up until %@. %@ starts instead." = "%1$@ hesabının planı doldu; %2$@ olunca yenilenir. Yerine %3$@ başlar.";
 "%@’s plan is used up. %@ starts instead." = "%1$@ hesabının planı doldu. Yerine %2$@ başlar.";
 "Codex’s commands in a Terminal go without this project’s variables. In a chat they have them." = "Codex’in Terminal’de çalıştırdığı komutlar bu projenin değişkenlerini almaz. Sohbette alır.";
@@ -2665,9 +2665,12 @@
 /* 0.50: starting work: the first day */
 "Found on %@" = "%@ bulunanlar";
 "Where your agents have worked" = "Ajanlarınızın çalıştığı yerler";
+"Recent" = "Son işler";
+"%@ is not on %@" = "%1$@ %2$@ yok";
+"Not there: %@" = "Orada yok: %@";
 "Begin with" = "Şununla başlayın";
 "An empty folder, with Git" = "Boş bir klasör, Git’li";
-"Any folder, with or without Git" = "Git’li ya da Git’siz herhangi bir klasör";
+"Any folder on %@, with or without Git" = "%@ Git’li ya da Git’siz herhangi bir klasör";
 "From your GitHub or any address" = "GitHub’ınızdan ya da bir adresten";
 "Have it already?" = "Zaten var mı?";
 /* 0.50: starting work: what is asked */

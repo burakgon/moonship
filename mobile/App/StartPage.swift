@@ -486,14 +486,10 @@ private struct StartRows: View {
     private func rows(_ open: [ListComputer.Plain], _ talks: [Conversation]) -> some View {
         List {
             Group {
-                if !open.isEmpty {
-                    title(Text(String(localized: "conversation.open", defaultValue: "Open")), first: true)
-                    ForEach(open) { row($0) }.modifier(RoomRow())
-                }
-                if !talks.isEmpty {
-                    title(Text("Resume"), first: open.isEmpty)
-                    ForEach(talks, id: \.key) { row($0) }.modifier(RoomRow())
-                }
+                // What is open first, then what rests, the last of it first.
+                title(Text("Recent"), first: true)
+                ForEach(open) { row($0) }.modifier(RoomRow())
+                ForEach(talks, id: \.key) { row($0) }.modifier(RoomRow())
             }
             .listRowBackground(Color.clear)
         }
@@ -548,13 +544,22 @@ private struct StartFirst: View {
     let now: StartNow
     @Environment(Fleet.self) private var fleet
 
+    /// With its computer named.
+    private var anyFolder: String {
+        let name = now.computer.map(fleet.computerName) ?? ""
+        return String(localized: "Any folder on \(NameWords.on(name)), with or without Git")
+    }
+
     var body: some View {
         let worked = fleet.startFinds(for: now.computer?.id).worked()
         List {
             Group {
                 if let worked {
-                    TitleRow(Text("Found on \(NameWords.on(worked.machine.name))"), first: true, close: fleet.sideBar)
-                        .accessibilityHint(Text("Where your agents have worked"))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HeadingWords(Text("Found on \(NameWords.on(worked.machine.name))"))
+                        Text("Where your agents have worked").font(.subheadline).foregroundStyle(Ink.secondary)
+                    }
+                    .titleRow(first: true, close: fleet.sideBar)
                     ForEach(worked.folders) { folder in
                         Button {
                             if let host = fleet.computers.first(where: { $0.id == worked.machine.id }) {
@@ -585,8 +590,7 @@ private struct StartFirst: View {
                             fleet.panel = .startFrom(.folder)
                         } label: {
                             StartRowLabel(
-                                symbol: "folder", name: String(localized: "Open Folder…"),
-                                says: String(localized: "Any folder, with or without Git"))
+                                symbol: "folder", name: String(localized: "Open Folder…"), says: anyFolder, lines: 2)
                         }
                         .accessibilityIdentifier("new-workspace-open-folder")
                         Button {
@@ -613,12 +617,16 @@ private struct StartFirst: View {
 private struct StartRowLabel<End: View>: View {
     let symbol, name: String
     let says: String?
+    let lines: Int
     @ViewBuilder var end: End
     @Environment(\.dynamicTypeSize) private var type
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
-    init(symbol: String, name: String, says: String?, @ViewBuilder end: () -> End = { EmptyView() }) {
-        (self.symbol, self.name, self.says) = (symbol, name, says)
+    /// A path has one line, and is cut in its middle; a sentence may have two.
+    init(
+        symbol: String, name: String, says: String?, lines: Int = 1, @ViewBuilder end: () -> End = { EmptyView() }
+    ) {
+        (self.symbol, self.name, self.says, self.lines) = (symbol, name, says, lines)
         self.end = end()
     }
 
@@ -630,7 +638,7 @@ private struct StartRowLabel<End: View>: View {
                 Text(verbatim: ReviewSource.visible(name)).lineLimit(1).truncationMode(.middle)
                 if let says {
                     Text(verbatim: ReviewSource.visible(says)).font(.subheadline).foregroundStyle(Ink.secondary)
-                        .lineLimit(type.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
+                        .lineLimit(type.isAccessibilitySize ? 3 : lines).truncationMode(.middle)
                 }
             }
             Spacer(minLength: 6)
@@ -1454,7 +1462,7 @@ private struct StartField: View {
     /// What is asked for. In the largest type a question would be cut.
     private func question(_ now: StartNow, asks: Bool) -> Text {
         if type.isAccessibilitySize { return asks ? Text("Message") : Text("Name") }
-        return asks ? Text("What should \(AgentName.title(now.program)) do?") : Text("Name it, or just start")
+        return asks ? Text("What should \(AgentName.title(now.program)) do?") : Text("Name it, if you like")
     }
 }
 
