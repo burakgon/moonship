@@ -231,8 +231,12 @@ impl NewWorkspace {
     /// Project Folder and New Branch, for what is no project of its computer
     /// yet: the first says `own`, and the branch starts `from` that.
     fn two(&self, own: String, from: String) -> Vec<Half> {
-        let fresh = self.aim.fresh;
-        let branch = if fresh { format!("{NAMED}, from {from}") } else { format!("From {from}, in a folder of its own") };
+        let (fresh, name) = (self.aim.fresh, self.name_sent());
+        let branch = match (fresh, name.is_empty()) {
+            (true, true) => format!("{NAMED}, from {from}"),
+            (true, false) => format!("{}, from {from}", visible(&name)),
+            (false, _) => format!("From {from}, in a folder of its own"),
+        };
         vec![
             Half { part: Part::Folder, word: "folder", icon: Icon::Folder, title: FOLDER.into(), says: Says::Words(own), chosen: !fresh, alone: false },
             Half { part: Part::NewBranch, word: "branch", icon: Icon::Branch, title: BRANCH.into(), says: Says::Words(branch), chosen: fresh, alone: false },

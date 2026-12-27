@@ -569,6 +569,9 @@ pub struct NewWorkspace {
     /// or the folder, by their keys; and those asked for.
     named: Option<(Naming, Files)>,
     naming: Option<Asking<Naming, Files>>,
+    /// The names after "@" in the words that were files of where the work
+    /// was to go: where it goes now one may be none.
+    knows: Vec<String>,
     /// The conversations of its computer, asked for as the page opens.
     recent: Conversations,
     /// How far the page is scrolled, in points, where it is higher than
@@ -729,6 +732,7 @@ impl NewWorkspace {
             pictures: RefCell::default(),
             named: None,
             naming: None,
+            knows: vec![],
             recent: {
                 let waker = view.waker();
                 Conversations::new(connection_of_recent, !bar.projects.ready || bar.projects.conversations, move || waker.wake())
@@ -1501,15 +1505,23 @@ impl NewWorkspace {
 
     /// ⌘E: a new branch chosen, with the card of its details open and the
     /// keys in its name; and put away again. Nothing where there are no
-    /// branches, or the work goes into a folder of other work.
+    /// branches, or the work goes into a folder of other work. Of what is no
+    /// project of its computer yet the card has the name alone.
     pub fn turn_details(&mut self, world: &World<'_>, room: Room) {
-        if self.branches.is_some() || self.over() || !self.branching() || matches!(self.place, Place::Work(_)) || self.turns().is_some() {
+        // What is no project of its computer yet says by its halves whether
+        // it can have a branch.
+        let fresh = self.source.is_none() && self.halves(world).iter().any(|half| half.part == Part::NewBranch);
+        if self.branches.is_some() || self.over() || !self.branching() && !fresh || matches!(self.place, Place::Work(_)) || self.turns().is_some() {
             return;
         }
         if self.unfolded() {
             return self.close_options();
         }
-        self.choose(self.kept_from.clone());
+        if fresh {
+            self.aim.fresh = true;
+        } else {
+            self.choose(self.kept_from.clone());
+        }
         self.open_options();
         self.keep_card_in_view(world, room);
     }
@@ -1614,6 +1626,7 @@ impl NewWorkspace {
         }
         let settled = self.aim.settle(world);
         self.follow_aim(view, world);
+        self.look_for_names();
         self.keep_lit(world);
         let lit = self.flash.is_some_and(|since| since.elapsed() >= FLASH);
         if lit {
@@ -1636,7 +1649,16 @@ impl NewWorkspace {
     /// known. What starts from a commit has the files of the branch that is
     /// checked out, as nearly all of them are.
     fn naming_key(&self) -> Option<Naming> {
-        let source = self.source.as_ref()?;
+        let Some(source) = &self.source else {
+            // A folder that is no project is asked about by its path; not the
+            // home folder, which has everything of a person in it.
+            let folder = match (self.aim.kind, &self.aim.on) {
+                (Kind::Existing, On::Folder(folder)) => folder,
+                (Kind::NoProject, _) => &self.aim.folder,
+                _ => return None,
+            };
+            return Some(vec![(folder.clone(), String::new(), String::new())]).filter(|_| !folder.is_empty());
+        };
         let as_it_is = |id: &str, at: &str| (id.to_owned(), String::new(), at.to_owned());
         if let Place::Work(work) = &self.place {
             return Some(std::iter::once(as_it_is(&work.id, "")).chain(work.others.iter().map(|(id, at)| as_it_is(id, at))).collect());
@@ -1691,6 +1713,38 @@ impl NewWorkspace {
         self.composer.menu = Some(Menu { files: true, at, query, items, chosen, hints: Vec::new(), shows: composer::Shows::default(), names });
     }
 
+    /// The names after "@" in the words are files of where the work goes:
+    /// there they are looked for, and after a change of that again.
+    fn look_for_names(&mut self) {
+        if !self.composer.text().contains('@') {
+            return;
+        }
+        let Some(key) = self.naming_key() else { return };
+        match self.named.as_ref().filter(|(of, _)| *of == key) {
+            Some((_, Ok(files))) => {
+                let known = names_in(self.composer.text()).filter(|name| files.iter().any(|file| file == name) && !self.knows.iter().any(|known| known == name));
+                let known: Vec<String> = known.map(str::to_owned).collect();
+                self.knows.extend(known);
+            }
+            None if self.naming.as_ref().is_none_or(|(of, _)| *of != key) && names_in(self.composer.text()).next().is_some() => self.ask_named(key),
+            _ => {}
+        }
+    }
+
+    /// Those of them that are no files where it goes now: a project that is
+    /// made has none yet, and of a repository on its way nobody knows.
+    fn names_gone(&self) -> Vec<&str> {
+        let known = names_in(self.composer.text()).filter(|name| self.knows.iter().any(|known| known == name));
+        if self.aim.kind == Kind::New {
+            return known.collect();
+        }
+        let key = self.naming_key();
+        match self.named.as_ref().filter(|(of, _)| Some(of) == key.as_ref()) {
+            Some((_, Ok(files))) => known.filter(|name| !files.iter().any(|file| file == name)).collect(),
+            _ => vec![],
+        }
+    }
+
     fn ask_named(&mut self, key: Naming) {
         let (tx, rx) = mpsc::channel();
         let (connection, waker, all) = (self.connection.clone(), self.waker.clone(), key.clone());
@@ -1728,6 +1782,7 @@ impl NewWorkspace {
         };
         self.named = Some((key.clone(), answer));
         self.naming = None;
+        self.look_for_names();
         if self.composer.menu.is_some() {
             self.follow();
         }
@@ -1736,16 +1791,17 @@ impl NewWorkspace {
 
     /// What the menu says where it names nothing.
     fn menu_none(&self) -> String {
-        if self.source.is_none() {
-            return "Files are named once they are there.".into();
-        }
         let key = self.naming_key();
+        if self.source.is_none() && key.is_none() {
+            return if self.aim.kind == Kind::NoProject { "The files of the home folder are not named here.".into() } else { "Files are named once they are there.".into() };
+        }
+        let of = if self.source.is_some() { "project" } else { "folder" };
         match self.named.as_ref().filter(|(of, _)| Some(of) == key.as_ref()) {
             // Its branches are not to be had, and so no files of one.
-            None if key.is_none() && !matches!(self.known, Known::Reading(_)) => "The project’s files cannot be read.".into(),
-            None => "Reading the project’s files…".into(),
-            Some((_, Err(_))) => "The project’s files cannot be read.".into(),
-            Some((_, Ok(_))) => "No file of the project has that name.".into(),
+            None if key.is_none() && !matches!(self.known, Known::Reading(_)) => format!("The {of}’s files cannot be read."),
+            None => format!("Reading the {of}’s files…"),
+            Some((_, Err(_))) => format!("The {of}’s files cannot be read."),
+            Some((_, Ok(_))) => format!("No file of the {of} has that name."),
         }
     }
 
@@ -1864,6 +1920,10 @@ impl NewWorkspace {
         }
         if let Some(why) = self.branch_refused().filter(|_| there.is_some()) {
             return Some(Says::warns(why).next("Change the Name", Do::Branch));
+        }
+        let gone = self.names_gone();
+        if !gone.is_empty() {
+            return Some(Says::warns(format!("Not there: {}", gone.iter().map(|name| format!("@{}", visible(name))).collect::<Vec<_>>().join(", "))));
         }
         if !self.tasks && !self.agent.is_empty() {
             return Some(Says::plain(format!("Update Moonship on {} to start its agents with a task.", self.computer())));
@@ -2427,6 +2487,7 @@ impl NewWorkspace {
             // knows which of the two it is.
             Part::Folder | Part::NewBranch if self.source.is_none() => {
                 self.aim.fresh = part == Part::NewBranch;
+                self.options &= self.aim.fresh;
                 self.focus = Part::Words;
                 Outcome::Stay
             }
@@ -2891,6 +2952,11 @@ impl Part {
     }
 }
 
+/// The names after "@" in the words, without what ends a sentence.
+fn names_in(words: &str) -> impl Iterator<Item = &str> {
+    mentions::named_in(words).map(|name| name.trim_end_matches('.')).filter(|name| !name.is_empty())
+}
+
 /// The default branch goes by its own name, wherever its newest commit is.
 fn plain(name: &str) -> &str {
     name.strip_prefix("origin/").unwrap_or(name)
@@ -3031,6 +3097,7 @@ mod tests {
             pictures: RefCell::default(),
             named: None,
             naming: None,
+            knows: vec![],
             recent: Conversations::default(),
             scrolled: 0.,
         }
@@ -3204,6 +3271,79 @@ mod tests {
             card.tab(false, &form, 2.);
             assert!(!matches!(card.focus, Part::Words | Part::Agent | Part::Computer | Part::Form(_) | Part::Folder | Part::NewBranch), "{:?}", card.focus);
         }
+    }
+
+    /// A new branch of a repository that is still to be cloned, or of a
+    /// folder that is in no list, can be given a name, which is all there is
+    /// to say of it yet.
+    #[test]
+    fn the_branch_of_what_is_no_project_yet_is_named_in_its_card() {
+        let computers = four();
+        let all = world(&computers);
+        let mut card = card(true, true);
+        card.source = None;
+        let site = crate::projects::address::sought("https://github.com/ada/super-zarta").unwrap();
+        for on in [On::Repository(crate::app::new_work::Repo { site, typed: String::new() }), On::Folder("/Users/ada/Developer/openzip".into())] {
+            card.aim = Aim::at("local");
+            card.aim.on = on;
+            card.name = TextField::default();
+            assert!(card.form(&all, room()).options.is_none());
+            card.turn_details(&all, room());
+            assert_eq!((card.options, card.focus, card.aim.fresh), (true, Part::Name, true));
+            let form = card.form(&all, room());
+            let opts = form.options.as_ref().unwrap();
+            assert_eq!(opts.labels.iter().map(|(_, label)| *label).collect::<Vec<_>>(), ["Name"]);
+            assert!(opts.frame.contains(f64::from(opts.name.x + 4), f64::from(opts.name.y + 4)) && opts.branch.is_none() && opts.from.is_none() && opts.tick.is_none());
+            card.field_in_focus().unwrap().insert("Fix the login", false);
+            let branch = card.halves(&all).into_iter().find(|half| half.part == Part::NewBranch).unwrap();
+            assert!(branch.chosen && branch.says.words().starts_with("Fix the login, from "), "{}", branch.says.words());
+            assert_eq!(ordered(&card).name, "Fix the login");
+            // Tab goes on from it and comes to nothing that is not there.
+            for _ in 0..12 {
+                card.tab(false, &form, 2.);
+                assert!(!matches!(card.focus, Part::Branch | Part::From | Part::Default | Part::Settings), "{:?}", card.focus);
+            }
+            // The project's folder has no name to give.
+            assert!(matches!(card.press(&all, room(), Part::Folder, &form), Outcome::Stay));
+            assert!(card.form(&all, room()).options.is_none() && !card.options);
+        }
+    }
+
+    /// Names after "@" are files of where the work was to go. Where it goes
+    /// now one may be none: that one is named, and what never was a file, as
+    /// somebody's name, is not.
+    #[test]
+    fn a_name_after_an_at_that_is_not_where_the_work_goes_now_is_said() {
+        let mut card = opened();
+        card.composer.set("Ask @ada about @README.md, @src/render.rs and @docs/.");
+        let there = |card: &mut NewWorkspace, files: &[&str]| {
+            card.named = Some((card.naming_key().unwrap(), Ok(mentions::with_folders(files.iter().map(|file| (*file).to_owned()).collect()))));
+            card.look_for_names();
+        };
+        there(&mut card, &["README.md", "docs/guide.md", "src/render.rs"]);
+        assert_eq!(noted(&card), None);
+        // Another project: its files are read before anything is said.
+        card.source.as_mut().unwrap().id = "another".into();
+        assert_eq!(noted(&card), None);
+        there(&mut card, &["README.md"]);
+        assert_eq!(noted(&card), Some(("Not there: @src/render.rs, @docs/".into(), true)));
+        assert!(ready(&card), "it is said and stops nothing");
+        // A project that is made has no file at all.
+        card.source = None;
+        card.aim.choose(Kind::New);
+        assert_eq!(card.names_gone(), ["README.md", "src/render.rs", "docs/"]);
+        // Of a repository that is still to come nobody knows.
+        card.aim.choose(Kind::Existing);
+        let site = crate::projects::address::sought("https://github.com/ada/super-zarta").unwrap();
+        card.aim.on = On::Repository(crate::app::new_work::Repo { site, typed: String::new() });
+        assert!(card.names_gone().is_empty() && card.naming_key().is_none());
+        // A folder in no list is asked by its path, and no home folder is.
+        card.aim.on = On::Folder("/Users/ada/Developer/openzip".into());
+        assert_eq!(card.naming_key(), Some(vec![("/Users/ada/Developer/openzip".into(), String::new(), String::new())]));
+        card.aim.loose("local", "");
+        assert_eq!(card.naming_key(), None);
+        card.aim.loose("local", "/Users/ada/Downloads");
+        assert_eq!(card.naming_key().unwrap()[0].0, "/Users/ada/Downloads");
     }
 
     /// Work without a project begins on a computer: that is the large name,

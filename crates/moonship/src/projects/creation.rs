@@ -73,10 +73,13 @@ pub(super) fn commits(mut core: UnixStream, id: &str) -> Result<String, String> 
 
 /// The files of a saved project, one to a line, for a name after "@" on
 /// the card: at the commit the branch of `key` stands for, or in its
-/// folder as they are.
+/// folder as they are; and those of a folder that is in no list, by its path.
 pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result<String, String> {
-    const FILES: &str = "Use projects files ID [KEY].";
-    let folder = super::saved_place(&mut core, id)?;
+    const FILES: &str = "Use projects files ID [KEY], or projects files FOLDER.";
+    let folder = match key {
+        None if id.starts_with('/') => id.to_owned(),
+        _ => super::saved_place(&mut core, id)?,
+    };
     let commit = match key {
         None => None,
         Some(key) => {

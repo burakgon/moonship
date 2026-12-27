@@ -618,6 +618,12 @@ impl NewWorkspace {
             row_y += px(ROW + GAP);
             r
         };
+        if self.fresh_there() {
+            opts.name = row(&mut opts, "Name");
+            let height = opts.name.y + opts.name.height + px(PAD) - y;
+            opts.frame = Rect { x: frame.x, y, width: frame.width, height };
+            return (opts, height);
+        }
         let r = row(&mut opts, "Branch Name");
         if self.branch_editable() {
             opts.branch = Some(r);

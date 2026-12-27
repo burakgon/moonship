@@ -6,7 +6,7 @@
 //! gives way first; what still does not fit scrolls. Nothing is cut.
 use super::*;
 use super::{card::Card, lead::Lead, list::Over, under::Under};
-use crate::app::{new_work::world::World, talk};
+use crate::app::{new_work::{told::Reach, world::World}, talk};
 
 /// The column's widest, the room kept beside it, and the least kept over
 /// and under what it shows, in points.
@@ -129,7 +129,20 @@ impl NewWorkspace {
     /// Whether the card of the branch's details is open: only where there
     /// is to be one.
     pub(super) fn unfolded(&self) -> bool {
-        self.options && self.aim.turn.is_none() && self.source.is_some() && self.branching() && self.place.branches()
+        self.options && self.aim.turn.is_none() && (self.source.is_some() && self.branch_there() || self.fresh_there())
+    }
+
+    /// Whether a new branch is chosen for what is no project of its computer
+    /// yet. A name is all there is to say of it: its branch is called after
+    /// that once the project is there.
+    pub(super) fn fresh_there(&self) -> bool {
+        self.source.is_none()
+            && self.aim.fresh
+            && match (self.aim.kind, &self.aim.on) {
+                (Kind::Existing, On::Repository(_)) => !self.asked.look(&self.aim).is_some_and(|look| matches!(look.reach, Reach::Refused | Reach::NoGit | Reach::Empty)),
+                (Kind::Existing, On::Folder(_) | On::Arriving(_)) => true,
+                _ => false,
+            }
     }
 
     /// Scrolls the page as far as it takes for the foot of the card to be

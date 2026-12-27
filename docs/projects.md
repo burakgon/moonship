@@ -276,8 +276,10 @@ The card asks three things: what is to be done, who does it, and where.
 - **@ for a file.** Type @ and a part of a name: the menu names the
   project’s files as they are in the folder the work goes in, or on the branch
   a new one starts from. Return or Tab writes the one chosen, Esc closes the
-  menu.
-- **The project.** It is the one you are working in. Press its name over the
+  menu. Choose another project and the names in your words are looked for there:
+  one that it has not is said, such as “Not there: @README.md”.
+- **The project.** It is the one you are working in, or else the one you wrote
+  in last. Press its name over the
   card, or begin to type there, for one list with everything in it: your
   projects on every computer, folders that are none yet, your repositories and
   what an address leads to. ↑ and ↓ choose, Return takes it. What you wrote goes
@@ -786,7 +788,7 @@ moonship projects actions FOLDER remove test
 moonship projects actions FOLDER allow dev --shown HASH
 moonship projects actions FOLDER run test --wait
 moonship projects ports WORKSPACE [other]
-moonship projects files WORKSPACE [KEY]
+moonship projects files WORKSPACE|FOLDER [KEY]
 moonship projects upload NAME BYTES
 moonship projects upload-part ID OFFSET BASE64
 moonship projects conversations
@@ -949,7 +951,8 @@ moonship projects remove FOLDER [--look | KEY]
   ports answers `{"version":1}`. `list` has the first as `port` on each row
   that has them, and `"ports":true` where the computer gives them.
 - `files` lists the project’s files, one to a line: in its folder, or as
-  they are on the branch of a key from `bases`. The card’s @ reads them.
+  they are on the branch of a key from `bases`. A folder that is no project
+  is named by its whole path. The card’s @ reads them.
 - `upload` begins a file for an agent on that computer, at most 50 MB, and
   answers its ID. `upload-part` adds its next part in base64, at most 600 KB
   at a time from where it got to, and answers `got BYTES` or, at the end,
