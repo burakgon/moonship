@@ -376,7 +376,9 @@ class Request private constructor(
             // The conversation of each agent that falls asleep is kept first.
             "create", "share", "join", "delete", "remove", "push", "commit", "sleep", "temp" -> 155_000L
             // A server is asked through the computer, or a folder is made there; a clone is stopped once its program ended.
-            "repositories", "look", "left", "begin", "coming-stop" -> 45_000L
+            "repositories", "look", "left", "begin", "coming-stop", "locate" -> 45_000L
+            // Every commit is pushed, or every workspace of a project joined to it where it is now.
+            "publish", "relocate" -> 80_000L
             // An agent takes a conversation up in another folder, or goes back.
             "turn", "turn-undo" -> 80_000L
             else -> 20_000L
@@ -389,7 +391,7 @@ class Request private constructor(
         62 -> directoryOperation == null
         // What only reads, and what is asked again with the key it was asked with.
         56 -> directoryOperation !in setOf("list", "ship", "bases", "files", "conversations", "ports", "places", "repositories", "look", "check", "left", "left-file",
-            "begin", "begin-file", "coming", "coming-stop", "turn-look", "turn")
+            "begin", "begin-file", "coming", "coming-stop", "turn-look", "turn", "locate")
         else -> true
     }
     internal val blocksUpgrade get() = tag != 8 && tag != 21

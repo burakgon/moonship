@@ -156,19 +156,40 @@ class BeginningTest {
 
     @Test fun theListTellsWhatAConversationMadeAndThatOneCameIntoAProject() = runBlocking {
         val listed = api("""{"version":1,"begin":1,"turns":1,"agents":["claude"],"sharedWorkspaces":true,"tempProjects":true,"workspaces":[
-            {"id":"a","project":"foto","root":"/h/p/foto","name":"foto","folder":"/h/p/foto","branch":"main","git":true,"terminals":[7],"moved":[{"terminal":7,"folder":"/h/p/foto","left":"rename.py"},{"folder":"/h"}]}],
+            {"id":"a","project":"foto","root":"/h/p/foto","name":"foto","folder":"/h/p/foto","branch":"main","git":true,"terminals":[7],"moved":[{"terminal":7,"folder":"/h/p/foto","left":"rename.py","from":"/h/is","loose":["rename.py",7]},{"folder":"/h"}]}],
             "temps":[{"id":"t","project":"h","root":"/h","name":"h","folder":"/h","branch":"","git":false,"temp":true,"general":true,"terminals":[8],
             "made":[{"terminal":8,"folder":"/h/p/galeri","name":"galeri"},{"terminal":8,"folder":"/h/p/ek"},{"terminal":8,"folder":"ek"},{"folder":"/h/p/ek"}]}]}""").list()!!
         assertTrue(listed.begins && listed.turns)
-        assertEquals(listOf(MovedThere(7, "/h/p/foto", "rename.py")), listed.workspaces.single().moved)
+        assertEquals(listOf(MovedThere(7, "/h/p/foto", "rename.py", listOf("rename.py"), "/h/is")), listed.workspaces.single().moved)
         assertEquals(listOf(MadeThere(8, "/h/p/galeri", "galeri"), MadeThere(8, "/h/p/ek", "ek")), listed.temps.single().made)
+    }
+
+    @Test fun aProjectIsFoundWhereItMovedAndPublishedWhereItWasNowhereElse() = runBlocking {
+        assertEquals(Located("/h/is/orbit"), api("""{"version":1,"found":"/h/is/orbit","moved":true,"copies":[]}""").locate("/h/p/orbit"))
+        assertEquals(listOf("locate", "/h/p/orbit"), words())
+        assertEquals(Located(null, listOf("/h/a", "/h/b")), api("""{"version":1,"found":null,"moved":false,"copies":["/h/a","b","/h/b","/h/a"]}""").locate("/h/p/orbit"))
+        // The list comes back once it is there, or what tells the two apart.
+        assertNull(api("""{"version":1,"workspaces":[]}""").relocate("/h/p/orbit", "/h/is/orbit"))
+        assertEquals(listOf("relocate", "/h/p/orbit", "/h/is/orbit"), words())
+        assertEquals("Its first commit is another one.", api("""{"version":1,"differs":"Its first commit is another one."}""").relocate("/h/p/orbit", "/h/a", anyway = true))
+        assertEquals(listOf("relocate", "/h/p/orbit", "/h/a", "--anyway"), words())
+        assertEquals(listOf(".env", "keys/id_rsa"), api("""{"version":1,"secrets":[".env",3,"keys/id_rsa"]}""").secretsToPublish("one"))
+        assertEquals("https://github.com/ada/orbit", api("""{"version":1,"github":"https://github.com/ada/orbit"}""").publish("/h/p/orbit", open = false))
+        assertEquals(listOf("publish", "/h/p/orbit", "private"), words())
+        api("""{"version":1,"github":"https://github.com/ada/orbit"}""").publish("/h/p/orbit", open = true)
+        assertEquals("public", words().last())
+        // As long as a push of all of it may take.
+        assertEquals(80_000L, asked.last().timeout)
     }
 
     @Test fun aConversationWithoutAProjectTellsWhatItHasAndGoesWhereItIsTold() = runBlocking {
         val look = api("""{"version":1,"can":true,"waits":"","kind":"talk","agent":"Claude Code","now":"/h","own":[{"folder":"/h/p/foto","how":"made","git":false},{"folder":"/h/p/foto"},{"how":"made"},
-            {"folder":"/h/p/galeri","how":"works","git":true}],"project":{"id":"one","name":"foto","work":"two"},"loose":["rename.py"],"ends":["npm run dev"],"goes":"summary","prompt":"yarım"}""").turnLook(7)
+            {"folder":"/h/p/galeri","how":"works","git":true},{"folder":"/h/p/ek","how":"works","goes":"whole"},{"folder":"/h/p/ek2","goes":"later"}],"project":{"id":"one","name":"foto","work":"two"},"loose":["rename.py"],"ends":["npm run dev"],"goes":"summary","prompt":"yarım"}""").turnLook(7)
         assertEquals(listOf("turn-look", "7"), words())
-        assertEquals(listOf(TurnLook.Own("/h/p/foto"), TurnLook.Own("/h/p/galeri", works = true, git = true)), look.own)
+        assertEquals(listOf(TurnLook.Own("/h/p/foto"), TurnLook.Own("/h/p/galeri", works = true, git = true), TurnLook.Own("/h/p/ek", works = true, goes = TurnLook.Goes.Whole), TurnLook.Own("/h/p/ek2")), look.own)
+        // In the folder it works in its agent is left alone, unless its computer says otherwise of that very one; everywhere else it is as the whole answer says.
+        assertEquals(listOf(TurnLook.Goes.Summary, TurnLook.Goes.Stays, TurnLook.Goes.Whole, TurnLook.Goes.Summary, TurnLook.Goes.Stays, TurnLook.Goes.Summary),
+            listOf("/h/p/foto", "/h/p/galeri", "/h/p/ek", "/h/p/ek2", "/h", "/h/p/new").map(look::goes))
         assertEquals(TurnLook.Its("one", "foto", "two"), look.project)
         assertEquals(TurnLook.Goes.Summary, look.goes)
         assertEquals("yarım", look.prompt)

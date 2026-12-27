@@ -212,4 +212,4 @@ internal fun JSONObject.folder(field: String): String = (opt(field) as? String)?
 /** A repository as `server/owner/name`; "" where there is none, or it is no such. */
 internal fun JSONObject.origin(field: String): String = (opt(field) as? String)?.takeIf { it.safeLabel(1024) && RepositoryPlace.of(it) != null }.orEmpty()
 internal fun JSONArray?.origins(): List<String> = strings().filter { it.safeLabel(1024) && RepositoryPlace.of(it) != null }.take(32)
-private fun JSONArray?.folders(): List<String> = strings().filter { it.wholeFolder() }.distinct()
+internal fun JSONArray?.folders(): List<String> = strings().filter { it.wholeFolder() }.distinct()

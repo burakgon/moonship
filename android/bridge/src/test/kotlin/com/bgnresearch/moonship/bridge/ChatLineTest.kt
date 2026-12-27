@@ -579,8 +579,8 @@ class ChatGrowthTest {
         assertEquals(ChatMade("/h/p/foto", "foto") to null, line.item("t1")!!.made to line.item("t2")!!.made)
         assertEquals(ChatHold.Trust to listOf(".env"), line.state!!.run { waitsFor to wants })
         assertEquals("/h/p/gum", line.folder)
-        say("""{"n":4,"state":{"phase":"quiet","held":"folder","moved":{"folder":"/h/p/foto","left":"rename.py","undo":true}}}""")
-        assertEquals(ChatMoved("/h/p/foto", "rename.py", true) to "/h/p/foto", line.state!!.moved to line.folder)
+        say("""{"n":4,"state":{"phase":"quiet","held":"folder","moved":{"folder":"/h/p/foto","left":"a.py and b.py","undo":true,"loose":["a.py","b.py"],"from":"/h/is"}}}""")
+        assertEquals(ChatMoved("/h/p/foto", "a.py and b.py", true, listOf("a.py", "b.py"), "/h/is") to "/h/p/foto", line.state!!.moved to line.folder)
         say("""{"n":5,"state":{"phase":"quiet","folder":"/h/p/ek","held":"Paused since you stopped it.","moved":{"folder":"ek"},"clone":"gum","wants":"all"}}""")
         assertEquals("/h/p/ek", line.folder)
         assertEquals(listOf(null, null, null, emptyList<String>()), line.state!!.run { listOf(waitsFor, clone, moved, wants) })
@@ -597,10 +597,10 @@ class ChatGrowthTest {
         val before = launch(start = CoroutineStart.UNDISPATCHED) { line.send("Early", key = "k0") }
         assertFalse(loop.said.last().has("in"))
         receive(("""{"hello":1,"chat":"c","epoch":"e1","agent":"claude","folder":"/h/p/gum"}""" + "\n").encodeToByteArray())
-        val said = listOf<suspend () -> Unit>({ line.send("Go on") }, { line.answer("a1", "yes", copy = listOf(".env")) }, { line.answer("a1", mapOf("q" to listOf("x"))) })
+        val said = listOf<suspend () -> Unit>({ line.send("Go on") }, { line.answer("a1", "yes", copy = listOf(".env")) }, { line.answer("a1", mapOf("q" to listOf("x"))) }, { line.now("q1") })
             .map { ask -> launch(start = CoroutineStart.UNDISPATCHED) { ask() } }
         val asked = loop.said.filter { it.has("do") }.drop(1)
-        assertEquals(listOf("/h/p/gum", "/h/p/gum", "/h/p/gum"), asked.map { it.getString("in") })
+        assertEquals(List(4) { "/h/p/gum" }, asked.map { it.getString("in") })
         assertEquals("""[".env"]""", asked[1].getJSONArray("copy").toString())
         assertFalse(asked[2].has("copy"))
         val once = listOf<suspend () -> Unit>({ line.bring(".env", "A=1".encodeToByteArray()) }, { line.bring(".env", "This Mac is not connected.") }, { line.change("q1") }, { line.endChange("q1") })
@@ -614,7 +614,7 @@ class ChatGrowthTest {
         line.close()
         once.forEach { it.join() }
         line.connect { opening, _, _ -> loop.write(opening); loop }
-        assertEquals(listOf("send", "send", "answer", "answer"), loop.said.filter { it.has("do") }.map { it.getString("do") })
+        assertEquals(listOf("send", "send", "answer", "answer", "now"), loop.said.filter { it.has("do") }.map { it.getString("do") })
         (said + before).forEach { it.cancel() }
     }
 

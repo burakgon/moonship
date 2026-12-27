@@ -190,10 +190,14 @@ data class ChatClone(
     }
 }
 
-/** A conversation goes on in [folder] (0.50). [left]: a file of it that stayed where it was before. */
-data class ChatMoved(val folder: String, val left: String, val undo: Boolean) {
+/** A conversation goes on in [folder] (0.50), which can be taken back as long as [undo] says. */
+data class ChatMoved(val folder: String,
+    /** What of it stayed where it was, in the computer's words, and the same files by their names. */
+    val left: String, val undo: Boolean, val loose: List<String> = emptyList(),
+    /** That folder; "" where it is not told. */
+    val from: String = "") {
     internal companion object {
-        fun of(json: JSONObject) = json.folder("folder").ifEmpty { null }?.let { ChatMoved(it, json.written("left"), json.opt("undo") == true) }
+        fun of(json: JSONObject) = json.folder("folder").ifEmpty { null }?.let { ChatMoved(it, json.written("left"), json.opt("undo") == true, json.optJSONArray("loose").strings().take(64), json.folder("from")) }
     }
 }
 
@@ -486,7 +490,8 @@ class ChatLine(
     /** A waiting message to [place] in the queue, from 0 (0.29). */
     suspend fun move(id: String, place: Int) = ask(JSONObject().put("do", "move").put("id", id).put("place", place.coerceAtLeast(0)))
     /** A waiting message goes now: into the turn that runs where it can be steered, else as the next (0.29). */
-    suspend fun now(id: String) = ask(JSONObject().put("do", "now").put("id", id))
+    /** One written for the folder of before goes, too: from a screen that shows the one the conversation works in by now. */
+    suspend fun now(id: String) = ask(JSONObject().put("do", "now").put("id", id).here())
     /** What stands in the field, as this client has it now (0.29): at most 1 MB of words. */
     suspend fun draft(text: String, quotes: List<JSONObject> = emptyList(), files: List<JSONObject> = emptyList()) =
         ask(JSONObject().put("do", "draft").put("text", text).apply {
