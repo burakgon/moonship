@@ -60,9 +60,9 @@ impl Page {
             Do::Same(computer, spot) => self.aim.same(&world, &computer, &spot),
             Do::Arriving(computer, id) => self.aim.arriving(&computer, &id),
             Do::Repository(repo) => self.aim.repository(&world, *repo, &at),
-            Do::CloneNamed => assert!(self.aim.from_name(&world, &at)),
-            Do::CloneFrom(computer, root) => self.aim.from_another(&world, &computer, &root),
-            Do::CloneTo(computer) => self.aim.to_computer(&world, &computer),
+            Do::CloneNamed => assert!(self.aim.clone_named(&world, &at)),
+            Do::CloneFrom(computer, root) => self.aim.clone_of(&world, &computer, &root),
+            Do::CloneTo(computer) => self.aim.go_to(&world, &computer),
             Do::Computer(computer) => self.aim.computer(&world, &computer),
             Do::Named(name) => self.aim.begin_named(&name),
             Do::Kind(kind) => {

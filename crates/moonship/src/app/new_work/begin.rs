@@ -438,7 +438,7 @@ mod tests {
         let world = made::world(&all);
         let mut aim = Aim::at("local");
         aim.project("local", "/Users/ada/Developer/orbit");
-        aim.to_computer(&world, "workbench");
+        aim.go_to(&world, "workbench");
         let of = Apart { computer: "local".into(), root: "/Users/ada/Developer/orbit".into() };
         let asked = Asked { left: Some((of, Left { commits: 2, changed: 5, private: vec![(".env".into(), 812)] })), ..Asked::default() };
         let what = aim.begins(&world, &asked).unwrap();

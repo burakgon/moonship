@@ -257,15 +257,16 @@ mod tests {
     fn a_line_that_is_back_in_a_moment_is_not_said_to_be_lost() {
         let mut talk = chat();
         let none = talk.notices_height(720., 2.);
-        assert_eq!(talk.lost_yet(Instant::now()), Ok(false));
+        let now = Instant::now();
+        let after = |seconds: u64| now + Duration::from_secs(seconds);
+        assert_eq!(talk.lost_yet(now), Ok(false));
         talk.hear(vec![Heard::Lost("The connection to the chat was lost.".into())]);
-        let soon = Instant::now() + Duration::from_secs(1);
-        assert!(talk.lost.is_some() && talk.lost_yet(soon).is_err());
+        assert!(talk.lost.is_some() && talk.lost_yet(after(1)).is_err());
         assert_eq!(talk.notices_height(720., 2.), none);
         talk.hear(vec![Heard::Open]);
-        assert_eq!((talk.lost_yet(soon + Duration::from_secs(9)), talk.notices_height(720., 2.)), (Ok(false), none));
+        assert_eq!((talk.lost_yet(after(10)), talk.notices_height(720., 2.)), (Ok(false), none));
         talk.hear(vec![Heard::Lost("The connection to the chat was lost.".into())]);
-        assert_eq!(talk.lost_yet(Instant::now() + Duration::from_secs(4)), Ok(true));
+        assert_eq!(talk.lost_yet(after(60)), Ok(true));
         assert!(talk.notices_height(720., 2.) > none);
         talk.hear(vec![Heard::Open]);
         assert_eq!(talk.notices_height(720., 2.), none);

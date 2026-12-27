@@ -1657,7 +1657,7 @@ impl NewWorkspace {
                 (Kind::NoProject, _) => &self.aim.folder,
                 _ => return None,
             };
-            return Some(vec![(folder.clone(), String::new(), String::new())]).filter(|_| !folder.is_empty());
+            return (!folder.is_empty()).then(|| vec![(folder.clone(), String::new(), String::new())]);
         };
         let as_it_is = |id: &str, at: &str| (id.to_owned(), String::new(), at.to_owned());
         if let Place::Work(work) = &self.place {
@@ -2399,10 +2399,10 @@ impl NewWorkspace {
             Do::Folder(computer, folder) => self.aim.folder(&computer, &folder),
             Do::Repository(repo) => self.aim.repository(world, *repo, &at),
             Do::CloneNamed => {
-                self.aim.from_name(world, &at);
+                self.aim.clone_named(world, &at);
             }
-            Do::CloneFrom(computer, root) => self.aim.from_another(world, &computer, &root),
-            Do::CloneTo(computer) => self.aim.to_computer(world, &computer),
+            Do::CloneFrom(computer, root) => self.aim.clone_of(world, &computer, &root),
+            Do::CloneTo(computer) => self.aim.go_to(world, &computer),
             Do::Computer(computer) => self.aim.computer(world, &computer),
             Do::PutIn(parent) => self.aim.put_in(&parent),
             Do::Loose(folder) => {
@@ -3659,8 +3659,8 @@ mod tests {
         let (bar, mut card) = (bar(), opened());
         let form = card.form(&alone(&card, &bar), room());
         let part = |card: &NewWorkspace, n: usize| {
-            let r = card.form(&alone(&card, &bar), room()).card.halves[n].rect;
-            card.at(&card.form(&alone(&card, &bar), room()), f64::from(r.x + r.width / 2), f64::from(r.y + 4))
+            let r = card.form(&alone(card, &bar), room()).card.halves[n].rect;
+            card.at(&card.form(&alone(card, &bar), room()), f64::from(r.x + r.width / 2), f64::from(r.y + 4))
         };
         assert_eq!((part(&card, 0), part(&card, 1)), (Some(Part::Folder), Some(Part::NewBranch)));
         card.focus = Part::NewBranch;
@@ -3795,7 +3795,7 @@ mod tests {
         let own = Profile { id: "claude".into(), title: "Claude Code".into(), model: "claude-opus-5-6".into(), effort: "high".into(), ..Profile::default() };
         (card.profiles, card.profile, card.choice) = (Some(vec![own]), "claude".into(), Choice { model: "claude-opus-5-6".into(), effort: "high".into(), ..Default::default() });
         card.connection.keep("claude", Some(plan), None);
-        let chip = |card: &NewWorkspace, width: i32| card.form(&alone(&card, &bar), narrow(width)).card.chip.says();
+        let chip = |card: &NewWorkspace, width: i32| card.form(&alone(card, &bar), narrow(width)).card.chip.says();
         assert_eq!(chip(&card, 1096), "Claude Code | Opus 5.6 · High | 19% left");
         assert_eq!(chip(&card, 540), "Claude Code | 19% left");
         // Where the window is 760 wide beside the list, who it is and how it
@@ -3964,7 +3964,7 @@ mod tests {
     #[test]
     fn an_agent_that_can_be_a_chat_has_chat_and_terminal_beside_its_chip_and_what_the_picker_is_told() {
         let (bar, mut card) = (bar(), opened());
-        let forms = |card: &NewWorkspace| card.form(&alone(&card, &bar), room()).card.forms.is_some();
+        let forms = |card: &NewWorkspace| card.form(&alone(card, &bar), room()).card.forms.is_some();
         card.agent = "codex".into();
         assert_eq!((card.chip().says(), card.form_shown(), forms(&card), card.chosen().profile.as_deref()), ("Codex".to_owned(), None, false, Some("codex")));
         card.agent = "claude".into();
@@ -4030,7 +4030,7 @@ mod tests {
         (card.agents, card.profiles) = (vec!["claude".into()], Some(vec![work("claude-opus-5-5", "high", "")]));
         card.take_profile("claude@work".into());
         let says = |card: &NewWorkspace| (card.choice.model.clone(), card.choice.effort.clone());
-        let sent = |card: &NewWorkspace| (ordered(&card).choice.model, ordered(&card).choice.effort, ordered(&card).default);
+        let sent = |card: &NewWorkspace| (ordered(card).choice.model, ordered(card).choice.effort, ordered(card).default);
         assert_eq!(says(&card), ("claude-opus-5-5".into(), "high".into()));
         // Told as it was: nothing changes.
         assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "high", "")])));

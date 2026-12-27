@@ -361,7 +361,7 @@ impl Stands {
         };
         let around = |above: &&Path| listed.row(above).is_some() || checkout::nearest(above) == Some(*above);
         let inside = real.ancestors().skip(1).take_while(|above| !home.starts_with(above)).find(around).and_then(called);
-        let adds = Some(&real).filter(|_| taken == Taken::Folder).and_then(|real| listed.adds(real)).and_then(called);
+        let adds = (taken == Taken::Folder).then(|| listed.adds(&real)).flatten().and_then(called);
         let empty = folder.is_dir().then(|| std::fs::read_dir(&folder).is_ok_and(|entries| entries.flatten().all(|entry| entry.file_name() == ".DS_Store")));
         Stands { folder, real, taken, makes, writes, inside, empty, adds }
     }

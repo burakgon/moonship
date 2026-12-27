@@ -216,7 +216,12 @@ pub(super) fn pick(app: &mut App, name: &str, item: &str) {
         return take(app, item);
     }
     match item {
-        "As a Chat" => app.click("new-form chat"),
+        "As a Chat" => {
+            // Where the agent was put in its place a moment ago, its computer
+            // tells of it only then.
+            see(app, "\nnew-form chat ");
+            app.click("new-form chat");
+        }
         "In a Terminal" => app.click("new-form terminal"),
         _ => {
             picker(app);

@@ -522,7 +522,7 @@ impl Aim {
     }
 
     /// The address that stands in the name of a new project.
-    pub fn from_name(&mut self, world: &World<'_>, at: &str) -> bool {
+    pub fn clone_named(&mut self, world: &World<'_>, at: &str) -> bool {
         let typed = self.name.value.trim().to_owned();
         let Some(site) = address::pasted(&typed) else { return false };
         self.forget_name();
@@ -531,7 +531,7 @@ impl Aim {
     }
 
     /// A project another computer has, to be cloned to the one that is chosen.
-    pub fn from_another(&mut self, world: &World<'_>, computer: &str, root: &str) {
+    pub fn clone_of(&mut self, world: &World<'_>, computer: &str, root: &str) {
         let Some(site) = world.find(computer).and_then(|there| there.site_of(root)) else { return };
         let at = self.at.clone();
         self.use_up(root);
@@ -542,7 +542,7 @@ impl Aim {
     /// What is shown, on another computer: there where it has it, else to be
     /// cloned there from its own address, and where it has none nothing says
     /// from where.
-    pub fn to_computer(&mut self, world: &World<'_>, computer: &str) {
+    pub fn go_to(&mut self, world: &World<'_>, computer: &str) {
         let name = self.named(world);
         match self.on.clone() {
             On::Project(root) => {

@@ -444,7 +444,7 @@ mod tests {
     fn a_computer_that_was_disconnected_keeps_its_projects_for_new_work_alone() {
         let (told, projects) = workbench();
         let mut kept = Kept::default();
-        kept.hear(&[told.clone()], |_| Some(projects.clone()));
+        kept.hear(std::slice::from_ref(&told), |_| Some(projects.clone()));
         let has = |kept: &Kept| {
             let bar = kept.list("workbench")?;
             let all = bar.projects.mains().map(|ws| (ws.project.clone(), bar.written_in(&ws.root) > 0)).collect::<Vec<_>>();
@@ -460,7 +460,7 @@ mod tests {
         }
         next.hear(&[now("connecting")], |_| None);
         assert!(next.group("workbench", "connecting", "").is_none());
-        next.hear(&[told.clone()], |_| Some(projects.clone()));
+        next.hear(std::slice::from_ref(&told), |_| Some(projects.clone()));
         assert!(next.group("workbench", "retrying", "").is_some());
     }
 
