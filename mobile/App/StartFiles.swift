@@ -134,26 +134,32 @@ struct StartNames: ViewModifier {
             id: Sought(
                 names: names, goals: now.goals, computer: computer?.id, connection: computer?.connectionID,
                 files: files, able: able)
-        ) { await lookUp(in: told) }
+        ) {
+            // One press can change more than one of these, and only the first of
+            // the changes in a frame begins this: it waits for the others.
+            try? await Task.sleep(for: .milliseconds(50))
+            if !Task.isCancelled { await lookUp(in: told) }
+        }
     }
 
     private func lookUp(in told: Told?) async {
-        let (here, lost) = await lookedUp(in: told)
+        let now = StartNow(now.fleet, turning: now.turning)
+        let (here, lost) = await Self.lookedUp(now, in: told)
         if !Task.isCancelled { now.draft.looked(up: here, lost: lost) }
     }
 
     /// Which of the names are files where the work goes now, and which were
     /// some before and are none here. What was never one is no file's name, as
     /// a person's; and of a repository that is still to come nobody knows.
-    private func lookedUp(in told: Told?) async -> (here: Set<String>, lost: [String]) {
+    private static func lookedUp(_ now: StartNow, in told: Told?) async -> (here: Set<String>, lost: [String]) {
         // More may have been written since these were asked for.
         let names = now.draft.sent == nil ? now.draft.words.filesNamed : []
         guard !names.isEmpty, !now.gone, let computer = now.computer else { return ([], []) }
         let known = names.filter(now.draft.filesNamed.contains)
         switch (now.goals.kind, now.goals.other) {
         case (.new, _): return ([], known)
-        case (.none, _): return ([], await Self.lost(known, in: now.goals.loose.folder ?? ".", on: computer))
-        case (.project, .folder(let folder)?): return ([], await Self.lost(known, in: folder.path, on: computer))
+        case (.none, _): return ([], await lost(known, in: now.goals.loose.folder ?? ".", on: computer))
+        case (.project, .folder(let folder)?): return ([], await lost(known, in: folder.path, on: computer))
         case (.project, nil):
             guard let told, told.computer == computer.id, told.of == now.files, let files = told.files else {
                 return ([], [])
