@@ -5391,6 +5391,9 @@ final class Flows: XCTestCase {
         button("start-find-clone").tap()
         let find = app.textFields["start-find"].firstMatch
         XCTAssertTrue(find.waitForExistence(timeout: 5), app.debugDescription)
+        // Where the page stands on a repository its address is in the field.
+        let clear = app.buttons["start-find-clear"].firstMatch
+        if clear.exists { clear.tap() }
         find.typeText("github.com/ada/" + name)
         capture("A repository by its address", fold: false)
         button("start-find-ada/" + name).tap()
