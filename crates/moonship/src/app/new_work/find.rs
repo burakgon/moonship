@@ -311,14 +311,25 @@ pub fn ways(aim: &Aim, world: &World<'_>) -> (Vec<Row>, Vec<Row>) {
 }
 
 /// The folders work without a project is offered in beside the home folder:
-/// the one with one's projects, then Downloads and the others that are
-/// there.
+/// the one with one's projects, then Downloads and the others, those that
+/// its computer told are there.
 pub fn general(aim: &Aim, world: &World<'_>) -> Vec<Row> {
-    let Some(there) = world.find(&aim.at) else { return vec![] };
-    let mut all: Vec<String> = there.places().map(|places| places.general.clone()).unwrap_or_default();
-    let usual = there.usual().filter(|usual| there.places().is_none_or(|places| places.usual_there && !all.iter().any(|known| alike(known, usual))));
-    all.splice(0..0, usual);
-    all.into_iter().take(5).map(|folder| Row { tick: aim.folder == folder, ..row(Do::Loose(folder.clone()), Face::Icon(Icon::Folder), there.short(&folder)) }).collect()
+    let Some((there, places)) = world.find(&aim.at).and_then(|there| Some((there, there.places()?))) else { return vec![] };
+    let all = places.general.iter().filter(|folder| !alike(folder, &places.home));
+    all.take(5).map(|folder| Row { tick: aim.folder == *folder, ..row(Do::Loose(folder.clone()), Face::Icon(Icon::Folder), there.short(folder)) }).collect()
+}
+
+/// The same in a sentence, before one of them is chosen.
+pub fn elsewhere(there: &Computer<'_>) -> String {
+    let home = there.home().unwrap_or_default();
+    let usual = there.usual().filter(|usual| !alike(usual, &home) && there.places().is_none_or(|places| places.usual_there));
+    let downloads = there.places().is_none_or(|places| places.general.iter().any(|folder| leaf(folder) == "Downloads"));
+    match (usual.map(|usual| there.short(&usual)), downloads) {
+        (Some(usual), true) => format!("{usual}, Downloads or any other"),
+        (Some(usual), false) => format!("{usual} or any other"),
+        (None, true) => "Downloads or any other".to_owned(),
+        (None, false) => format!("Any folder on {}", amid(&there.called)),
+    }
 }
 
 /// The folder of a project, where another of its name is on the same computer.

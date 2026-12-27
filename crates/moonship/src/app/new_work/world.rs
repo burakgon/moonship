@@ -7,6 +7,8 @@ use crate::app::{
     sidebar::Bar,
 };
 use crate::projects::address::{self, Place as Site};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 /// How one gets to a computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,22 +127,18 @@ impl<'a> Computer<'a> {
     }
 
     /// Where its projects go: what it says itself, and until then the folder
-    /// most of them are in.
+    /// most of them are in, as it will find out too.
     pub fn usual(&self) -> Option<String> {
         if let Some(places) = self.places() {
             return Some(places.usual.clone());
         }
-        let mut counted: Vec<(&str, usize)> = Vec::new();
+        let default = joined(&self.home()?, "Developer");
+        let mut beside: BTreeMap<&str, usize> = BTreeMap::new();
         for ws in self.projects() {
-            let parent = above(&ws.root);
-            match counted.iter_mut().find(|(known, _)| *known == parent) {
-                Some((_, n)) => *n += 1,
-                None => counted.push((parent, 1)),
-            }
+            *beside.entry(above(&ws.root)).or_default() += 1;
         }
-        let most = counted.iter().map(|(_, n)| *n).max().unwrap_or(0);
-        let first = counted.iter().find(|(_, n)| *n == most && *n > 1).map(|(parent, _)| (*parent).to_owned());
-        first.or_else(|| Some(joined(&self.home()?, "Developer")))
+        let most = beside.into_iter().min_by_key(|(above, count)| (Reverse(*count), *above != default));
+        Some(most.map_or(default, |(above, _)| above.to_owned()))
     }
 
     /// Whether a folder there is for files of all kinds and never a project:

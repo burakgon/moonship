@@ -1,7 +1,7 @@
 //! What the page of a start says and does, walked as a person would: each of
 //! the three kinds, the list, repositories and their addresses, a clone on
 //! its way, which computer, and the first day.
-use super::{find::{Finder, Row, Within, places}, says::{Asked, Says, Who}, turn::{Into, Turn}, world::{Link, made::{Made, four, one, world}}, *};
+use super::{find::{self, Finder, Row, Within, places}, says::{Asked, Says, Who}, told::Places, turn::{Into, Turn}, world::{Link, made::{Made, four, one, world}}, *};
 use crate::{agents::Agent, app::text_field::TextField, projects::turn::{Goes, How, Look, Of, Own}};
 
 const HERE: &str = "local";
@@ -189,6 +189,31 @@ fn without_a_project_nothing_is_added_and_a_projects_folder_is_started_as_that_p
     assert_eq!((page.tells().as_str(), page.step().as_deref()), ("That is orbit.", Some("Switch to It")));
     page.press();
     assert_eq!((page.aim.kind, page.named().as_str(), page.ready("Start")), (Kind::Existing, "orbit", true));
+}
+
+#[test]
+fn another_folder_is_offered_only_where_it_is() {
+    let mut page = Page::new();
+    page.aim.loose(HERE, "");
+    let offers = |page: &Page| {
+        let world = world(&page.computers);
+        let there = world.find(&page.aim.at).unwrap();
+        (find::elsewhere(there), find::general(&page.aim, &world).into_iter().map(|row| row.name).collect::<Vec<_>>())
+    };
+    assert_eq!(offers(&page), ("~/Developer, Downloads or any other".into(), vec!["~/Developer".into(), "~/Downloads".into(), "~/Desktop".into()]));
+    // A server has no Downloads, and one keeps its projects in the home folder
+    // itself, which is the other half.
+    for (usual, there, general, says, names) in [
+        ("/Users/ada/work", true, r#""/Users/ada/work""#, "~/work or any other", vec!["~/work"]),
+        ("/Users/ada/work", false, r#""/Users/ada/Downloads""#, "Downloads or any other", vec!["~/Downloads"]),
+        ("/Users/ada", true, r#""/Users/ada","/Users/ada/Desktop""#, "Any folder on This Mac", vec!["~/Desktop"]),
+    ] {
+        page.computers[0].heard.places = Places::read(&format!(r#"{{"version":1,"home":"/Users/ada","usual":"{usual}","usualThere":{there},"last":[],"general":[{general}],"git":true,"folders":[]}}"#));
+        assert_eq!(offers(&page), (says.into(), names.into_iter().map(str::to_owned).collect()));
+    }
+    // Before the computer has told, only a folder one chooses.
+    page.computers[0].heard.places = None;
+    assert!(offers(&page).1.is_empty());
 }
 
 #[test]

@@ -8,7 +8,7 @@
 use super::*;
 use crate::app::{
     new_work::{
-        Kind, On, Repo, leaf,
+        Kind, On, Repo, find, leaf,
         told::Reach,
         turn::{Into, Turn},
         world::{Computer, World},
@@ -244,12 +244,8 @@ impl NewWorkspace {
         let there = world.find(&self.aim.at);
         let short = |folder: &str| there.map_or_else(|| folder.to_owned(), |there| there.short(folder));
         let other = &self.aim.folder;
-        let usual = there.and_then(Computer::usual).map(|usual| short(&usual));
-        let (title, says) = match (other.is_empty(), usual) {
-            (false, _) => (visible(leaf(other)), visible(&short(other))),
-            (true, Some(usual)) => (OTHER.to_owned(), format!("{}, Downloads or any other", visible(&usual))),
-            (true, None) => (OTHER.to_owned(), "Downloads or any other".to_owned()),
-        };
+        let (title, says) = if other.is_empty() { (OTHER.to_owned(), there.map(find::elsewhere).unwrap_or_default()) } else { (leaf(other).to_owned(), short(other)) };
+        let (title, says) = (visible(&title), visible(&says));
         vec![
             Half { part: Part::Home, word: "home", icon: Icon::Home, title: "Home Folder".into(), says: Says::Words("Your own files. Changes can’t be taken back".into()), chosen: other.is_empty(), alone: false },
             Half { part: Part::Another, word: "another", icon: Icon::Folder, title, says: Says::Words(says), chosen: !other.is_empty(), alone: false },
