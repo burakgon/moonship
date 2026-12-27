@@ -266,14 +266,15 @@ down() {
 rewindow() {
   local bin=${3:-}
   [ -x "$bin" ] || { echo "lab.sh: no program at $bin"; exit 2; }
-  for name in "$LAB/bin/window app --control" "$LAB/bin/moonship app --control" "tail -f $LAB/keep"; do
+  for name in "$LAB/own-window/moonship app --control" "$LAB/bin/moonship app --control" "tail -f $LAB/keep"; do
     for pid in $(pgrep -f "^$name$"); do
       ps -o command= -p "$pid" | grep -Fqx -- "$name" && kill "$pid" 2>/dev/null
     done
   done
   sleep 1
-  rm -f "$LAB/bin/window"; cp "$bin" "$LAB/bin/window"
-  window "$LAB/bin/window"
+  # Under its own name: a chat takes any other program for no person's.
+  mkdir -p "$LAB/own-window"; rm -f "$LAB/own-window/moonship"; cp "$bin" "$LAB/own-window/moonship"
+  window "$LAB/own-window/moonship"
   echo "window again in $LAB"
 }
 
