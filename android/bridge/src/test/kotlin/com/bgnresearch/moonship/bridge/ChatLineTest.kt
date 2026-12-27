@@ -216,7 +216,8 @@ class ChatLineTest {
         val newest = line.items.last().id
         var pages = 0
         while (line.older(200)) pages++
-        assertTrue("$pages pages", pages >= 10)
+        // Each of them goes back to where a turn begins, too.
+        assertTrue("$pages pages", pages >= 5)
         assertTrue("${line.items.size} items", line.items.size >= 3000)
         assertEquals(newest, line.items.last().id)
         assertTrue(line.items.zipWithNext().all { (a, b) -> a.at <= b.at })

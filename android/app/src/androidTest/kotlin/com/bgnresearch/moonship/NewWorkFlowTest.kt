@@ -5,7 +5,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performTextInput
@@ -66,8 +65,10 @@ internal class NewWorkFlowTest : Tour() {
         go("new-workspace-agent", "start-agent-claude")
         go("new-workspace-folder")
         node("new-workspace-folder").assertIsSelected()
-        // A chat begins with words.
-        node("start-workspace").assertIsNotEnabled()
+        // A chat begins with words: a press asks for them.
+        tap("start-workspace")
+        ui.waitForIdle()
+        assertTrue(ui.runOnUiThread<Boolean> { fleet.newWork != null && fleet.starts.isEmpty() })
         node("new-workspace-task").performTextInput("Say hello")
         hide()
         tap("start-workspace")

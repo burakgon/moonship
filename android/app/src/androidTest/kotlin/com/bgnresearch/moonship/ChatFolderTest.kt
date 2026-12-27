@@ -36,9 +36,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestRule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 
 /** What a chat says of the folder it works in: that its repository is on its way there, whether it is trusted and what comes along, what waits meanwhile and for what, and that the conversation
  * goes on in another one. No computer is needed: the test tells the chat ([ToldChat]). `look=dark-tr-2.0` names the look, and `capture=yes` leaves a picture of each. */
@@ -48,6 +53,13 @@ internal class ChatFolderTest {
 
     @get:Rule(order = 0) val around = LookRule(look)
     @get:Rule(order = 1) val ui = createAndroidComposeRule<ComponentActivity>()
+    /** What was on the screen as a case fell: `test-fallen-CASE.png`. */
+    @get:Rule(order = 2) val fallen: TestRule = object : TestWatcher() {
+        override fun failed(error: Throwable, description: Description) {
+            val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+            File(ui.activity.cacheDir, "test-fallen-${description.methodName}.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
     private lateinit var chat: ToldChat
     private var shown by mutableStateOf<ToldChat?>(null)
     private var turn by mutableIntStateOf(0)
@@ -170,6 +182,71 @@ internal class ChatFolderTest {
         }
         ui.setContent { MoonTheme(settings) { shown?.let { key(turn) { Box(Modifier.fillMaxSize().background(chatGround()).safeDrawingPadding()) { it.Screen() } } } } }
         ui.waitForIdle()
+    }
+
+    private fun stands(state: String) {
+        begin()
+        states.getValue(state)()
+    }
+    /** A press just after others wait than before may have been for the one that stood there. */
+    private fun meant(tag: String) {
+        Thread.sleep(700)
+        press(tag)
+    }
+
+    @Test fun whatWaitsForItsRepositoryIsChangedInTheFieldAndTakenOut() {
+        stands("cloning")
+        meant("waiting-change-u1")
+        assertEquals("u1", heard("change").single().getString("id"))
+        assertEquals("Run the tests, and tell me what is broken.", ui.runOnUiThread<String> { chat.room.writing.field.text.toString() })
+        press("waiting-leave")
+        assertEquals("", ui.runOnUiThread<String> { chat.room.writing.field.text.toString() })
+        assertTrue(heard("change", 2).last().getBoolean("end"))
+        meant("waiting-remove-u1")
+        assertEquals("u1", heard("drop").single().getString("id"))
+        assertTrue(chat.heard("now").isEmpty())
+    }
+
+    @Test fun whatWasWrittenForAnotherFolderGoesByAPressAlone() {
+        stands("meant")
+        assertTrue(chat.heard("now").isEmpty())
+        meant("waiting-now-u1")
+        assertEquals("u1", heard("now").single().getString("id"))
+        states.getValue("meant")()
+        press("waiting-more-u1")
+        meant("waiting-remove-u1")
+        assertEquals("u1", heard("drop").single().getString("id"))
+        assertTrue(chat.heard("now").isEmpty())
+    }
+
+    @Test fun whatStayedBehindComesAlongOnlyWithItsTick() {
+        stands("trust")
+        assertFalse(ui.runOnUiThread<Boolean> { chat.room.brings.ticks("t1", ".env") })
+        meant("allow-main-t1")
+        heard("answer").single().let { yes ->
+            assertEquals("trust", yes.getString("choice"))
+            assertFalse(yes.has("copy"))
+        }
+        states.getValue("trust-several")()
+        meant("allow-main-t1")
+        heard("answer").single().let { yes ->
+            assertEquals("trust", yes.getString("choice"))
+            assertEquals(all(".env.local").toString(), yes.getJSONArray("copy").toString())
+        }
+        // The computer it lies on is away meanwhile: that is said, and by whom it was not sent.
+        main { chat.tells(more = state("wants" to all(of("path" to ".env.local")))) }
+        heard("bring").single().let { one ->
+            assertEquals(".env.local", one.getString("path"))
+            assertTrue(one.getString("failed"), one.getString("failed").startsWith("Studio "))
+        }
+    }
+
+    @Test fun whatWasNotCopiedIsTriedAgainOrLeftBehind() {
+        stands("not-copied")
+        press("act-n2")
+        assertEquals("n2 copy-again", heard("act").single().let { it.getString("id") + " " + it.getString("action") })
+        press("act-n2-copy-without")
+        assertEquals("copy-without", heard("act", 2).last().getString("action"))
     }
 
     /** What can be pressed is large enough for a finger, and no word is cut nor ends a line in itself. */
