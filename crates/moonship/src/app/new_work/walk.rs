@@ -563,6 +563,10 @@ fn a_clone_on_its_way_says_how_far_it_is_and_one_with_a_start_leads_to_that() {
     page.computers[0].arrives("c1", "super-zarta", "ada/super-zarta", "cloning", Some(9));
     page.find("zarta");
     assert_eq!((page.tells().as_str(), page.step().as_deref()), ("super-zarta is still being cloned.", Some("Go to It")));
+    // Once it is there its chat asks, and that is what there is to do.
+    page.computers[0].goes("c1");
+    page.computers[0].arrives("c1", "super-zarta", "ada/super-zarta", "trust", Some(9));
+    assert_eq!((page.tells().as_str(), page.step().as_deref()), ("Do you trust this folder?", Some("Go to It")));
     // On another computer it is to be cloned from the same server.
     page.does(Do::CloneTo(THERE.into()));
     assert_eq!((page.aim.at.as_str(), page.tells().as_str()), (THERE, "From ada/super-zarta"));

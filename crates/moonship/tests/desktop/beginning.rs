@@ -262,6 +262,11 @@ fn words_wait_in_the_chat_of_a_clone_and_come_back_with_stop() {
     let answered = |app: &mut App| app.scene().lines().any(|line| line.starts_with("talk-text ") && line.contains("You said: Read the README"));
     let waiting = |app: &mut App| -> Vec<String> { app.scene().lines().filter_map(|line| line.strip_prefix("talk-waiting ")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect() };
     until(|| told(&mut app, "Cloning charm/gum") && waiting(&mut app) == ["Read the README"]);
+    // New Work out of it is about that very repository, and leads back.
+    new_card(&mut app);
+    until(|| page_of(&mut app).as_deref() == Some("gum") && start_says(&mut app) == "next Go to It");
+    app.ask(RETURN);
+    until(|| !page_is_there(&mut app) && waiting(&mut app) == ["Read the README"]);
     assert!(!page_is_there(&mut app), "{}", app.scene());
     app.ask("commit Then run the tests");
     app.ask(RETURN);

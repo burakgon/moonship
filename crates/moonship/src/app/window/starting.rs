@@ -281,8 +281,14 @@ impl Viewer {
         }
         let Some(bar) = &self.bar else { return };
         let computer = self.connection.name().to_owned();
+        // The chat of a clone is in a project that is in no list yet.
+        let comes = bar.focus().and_then(|terminal| bar.projects.offers.arriving.iter().find(|one| one.terminal == Some(terminal))).map(|one| one.id.clone());
         if let Some(folder) = bar.loose_in_front().map(|ws| ws.folder.clone()) {
             self.new_work_without_project(view, &computer, Some(&folder));
+        } else if let Some(id) = comes {
+            let mut aim = self.starting.aim_on(&computer);
+            aim.arriving(&computer, &id);
+            self.compose_for_aim(view, aim);
         } else if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
             self.compose_project(view, source, To::Usual);
         } else if bar.projects.ready && !self.main() {

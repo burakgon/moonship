@@ -183,7 +183,9 @@ impl Aim {
     fn arrives(&self, there: &Computer<'_>, id: &str, asked: &Asked) -> Says {
         let Some(one) = there.arrives(id) else { return Says::plain("") };
         if one.terminal.is_some() {
-            return Says::plain(format!("{} is still being cloned.", one.title)).next("Go to It", Do::GoTo(id.to_owned()));
+            // It is there, and its chat asks before anything runs in it.
+            let words = if one.stage == Stage::Trust { "Do you trust this folder?".to_owned() } else { format!("{} is still being cloned.", one.title) };
+            return Says::plain(words).next("Go to It", Do::GoTo(id.to_owned()));
         }
         let progress = asked.progress(self);
         match one.stage {
