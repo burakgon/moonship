@@ -3170,6 +3170,10 @@ mod tests {
         assert!(matches!(card.press(&all, room(), Part::Own, &form), Outcome::Stay));
         assert_ne!(card.asks_to_turn(&all).unwrap().0, key);
         assert!(matches!(card.press(&all, room(), Part::Cancel, &form), Outcome::Close));
+        // What the page says of a prompt that nobody can see goes with the
+        // press.
+        let mut unseen = turning(&computers, "Sort my photos", Look { unseen: true, ..made(&["photo-names"]) });
+        assert_eq!(unseen.asks_to_turn(&all).unwrap().1, r#"{"to":"own","folder":"/Users/ada/Developer/photo-names","knowing":["unseen"]}"#);
         // Every stop of Tab is something that is there.
         for _ in 0..12 {
             let form = card.form(&all, room());

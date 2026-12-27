@@ -907,6 +907,13 @@ fn what_a_conversation_made_in_its_folder_stays_there_and_what_it_started_stops(
     page.name("else");
     assert_eq!((page.says().bad, page.step().as_deref()), (false, Some("Show Terminal")));
     assert_eq!(page.tells(), "There is unsent text in the Terminal's own prompt.");
+    // Where nobody can see whether any do, that is said beside what stops, and
+    // its person decides.
+    let mut page = Page::turning(four(), Look { unseen: true, ..look(Goes::Stays) }, None);
+    assert_eq!(page.tells(), "The conversation works there now. It becomes a project as it is.");
+    page.own(None);
+    page.name("else");
+    assert_eq!((page.tells().as_str(), page.ready("Turn into Project")), ("A new folder, empty, with Git. npm run dev stops with it. Moonship cannot see whether something is typed there and not sent.", true));
 }
 
 #[test]

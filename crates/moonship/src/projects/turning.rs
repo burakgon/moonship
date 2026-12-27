@@ -12,7 +12,7 @@ mod talks;
 use super::general::General;
 use super::places::{Listed, Taken, named};
 use super::tools::tilde;
-use super::turn::{Goes, How, Look, Of, Own, To, Turned};
+use super::turn::{Goes, How, Look, Of, Own, To, Turned, UNSEEN};
 use super::{UNKNOWN, begin, checkout, creation, deletion, exchange, granted_here, made, making, settings};
 use crate::chat::js::J;
 use std::collections::BTreeSet;
@@ -58,6 +58,9 @@ enum Kind {
 struct Stands {
     told: J,
     kind: Kind,
+    /// Whoever asks knows that nobody can see whether words stand unsent at the
+    /// prompt of its program, and has it end all the same.
+    knows: bool,
 }
 
 impl Stands {
@@ -69,7 +72,7 @@ impl Stands {
             Some("shell") => Kind::Shell,
             _ => return Err(HELPER.into()),
         };
-        Ok(Self { told, kind })
+        Ok(Self { knows: told.flag("warned"), told, kind })
     }
 
     fn terminal(&self) -> u32 {
@@ -85,6 +88,14 @@ impl Stands {
     /// It has no project.
     fn without(&self) -> Result<(), String> {
         if self.told.flag("none") { Ok(()) } else { Err(IN_ONE.into()) }
+    }
+
+    /// Whether it went nowhere as it became a project's: its agent works where
+    /// it did.
+    fn went_nowhere(&self) -> bool {
+        let moved = self.told.get("went").and_then(|went| went.get("moved"));
+        let folder = |key: &str| moved.and_then(|moved| moved.str(key)).unwrap_or_default();
+        moved.is_some() && (folder("from").is_empty() || Path::new(folder("from")).starts_with(folder("folder")))
     }
 
     /// How far it is on the way it went by the same press.
@@ -139,6 +150,20 @@ impl Places {
         let work = own.filter(|own| own.id != row.id).map(|_| row.id.clone());
         Some(Of { id: own.unwrap_or(row).id.clone(), name: row.project.clone(), work })
     }
+}
+
+/// Whether the program of its agent may end: nothing stands unsent at its
+/// prompt, or whoever asks knows that nobody can see that.
+fn may_end(core: &mut UnixStream, stands: &Stands, talks: &Talks) -> Result<(), String> {
+    talks.has_said(stands)?;
+    if stands.knows || !talks.unseen(stands) { Ok(()) } else { Err(unseen(core, stands)) }
+}
+
+/// Tells the person so, and has the Core know it: until something is typed
+/// there, the same press once more has it end.
+fn unseen(core: &mut UnixStream, stands: &Stands) -> String {
+    let _ = exchange(core, false, &["turn-warned", &stands.terminal().to_string()]);
+    UNSEEN.to_owned()
 }
 
 /// Where one goes, as it was found out before anything is made.
@@ -269,7 +294,8 @@ fn turn(core: &mut UnixStream, id: &str, key: &str, told: &str) -> Result<Turned
         return Err(USE.into());
     }
     let to = To::read(told).ok_or(USE)?;
-    let stands = Stands::of(core, id)?;
+    let mut stands = Stands::of(core, id)?;
+    stands.knows |= To::knows(told);
     if let Some(turned) = stands.went_by(key) {
         return Ok(turned);
     }
@@ -299,7 +325,7 @@ fn turn(core: &mut UnixStream, id: &str, key: &str, told: &str) -> Result<Turned
     }
     if !goal.there(&talks.root) {
         talks.can_go(&stands)?;
-        talks.has_said(&stands)?;
+        may_end(core, &stands, &talks)?;
     }
     // Nobody else has it go anywhere until this is over.
     exchange(core, false, &["turn-begins", id, key])?;
@@ -310,7 +336,7 @@ fn turn(core: &mut UnixStream, id: &str, key: &str, told: &str) -> Result<Turned
     let loose = if stays { Vec::new() } else { talks.loose(&talks.root, &places) };
     let plan = Plan { from: talks.root.clone(), loose, stays, ..plan };
     let turned = match stands.kind {
-        Kind::Chat => chat(&stands, &mut talks, key, &plan, made),
+        Kind::Chat => chat(core, &stands, &mut talks, key, &plan, made),
         _ => agents::turn(core, &stands, &talks, key, &plan),
     };
     turned.map(|turned| Turned { warning, ..turned })
@@ -319,14 +345,16 @@ fn turn(core: &mut UnixStream, id: &str, key: &str, told: &str) -> Result<Turned
 /// Has a chat's own program carry it out, which goes on with it also where the
 /// person is asked first, and takes back what was made if it does not get
 /// there.
-fn chat(stands: &Stands, talks: &mut Talks, key: &str, plan: &Plan, made: bool) -> Result<Turned, String> {
-    let told = match talks.asks("turn", key, Some(plan.json().with("made", made))) {
-        Some(Ok(told)) => told,
-        Some(Err(why)) => {
+fn chat(core: &mut UnixStream, stands: &Stands, talks: &mut Talks, key: &str, plan: &Plan, made: bool) -> Result<Turned, String> {
+    // Something may be typed in its agent's own program since.
+    let ends = if plan.stays { Ok(()) } else { may_end(core, stands, talks) };
+    let told = match ends.map(|()| talks.asks("turn", key, Some(plan.json().with("made", made)))) {
+        Ok(Some(Ok(told))) => told,
+        Ok(Some(Err(why))) | Err(why) => {
             unmake(&plan.json());
             return Err(why);
         }
-        None => return Err(super::CHECK.into()),
+        Ok(None) => return Err(super::CHECK.into()),
     };
     Ok(turned_as(stands, &told))
 }
@@ -549,7 +577,9 @@ fn undo(core: &mut UnixStream, id: &str) -> Result<(), String> {
         // Its own program settles whether something was sent first.
         Kind::Chat => {
             let mut talks = Talks::of(&stands)?;
-            talks.has_said(&stands)?;
+            if !stands.went_nowhere() {
+                may_end(core, &stands, &talks)?;
+            }
             let told = talks.asks("turn-back", &crate::chat::journal_id(), None).ok_or(super::CHECK)??;
             told.get("went").cloned().ok_or(super::CHECK)?
         }

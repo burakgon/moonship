@@ -225,7 +225,9 @@ In its own program Claude Code goes there by its command `/cd`, without
 beginning again, and may ask there itself whether you trust the folder. Codex, Pi
 and Antigravity begin again in the same tab; a conversation in another agent’s
 own program stays where it is. Words that stand at the program’s prompt are in
-the way: send or clear them first.
+the way: send or clear them first. Where Moonship cannot see whether any do, as
+while a list lies over the prompt, the page says so beside what stops, and you
+decide. Undo says it too, and goes on when you press it once more.
 
 **A shell** that stands in a folder of its own has it too: that folder becomes a
 project at once, or, where it lies in one, the shell goes to that project. In a

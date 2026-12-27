@@ -2325,6 +2325,7 @@
 "Its agent is starting" = "Ajanı başlıyor";
 "Not now" = "Şimdi değil";
 "It has gone on there since, so it cannot be taken back." = "O zamandan beri orada sürdü, bu yüzden geri alınamaz.";
+"Moonship cannot see whether something is typed there and not sent. If nothing is, press once more." = "Moonship, orada yazılıp gönderilmemiş bir şey olup olmadığını göremiyor. Bir şey yoksa bir kez daha basın.";
 "%1$@ and %2$@ other files" = "%1$@ ve %2$@ dosya daha";
 "It did not wake in %@ seconds." = "%@ saniye içinde uyanmadı.";
 "Moonship cannot read what was said to %@, so it goes on in no other folder than the one it works in." = "Moonship %@ ile konuşulanları okuyamıyor; bu yüzden konuşma yalnızca çalıştığı klasörde sürebilir.";

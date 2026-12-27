@@ -214,6 +214,9 @@ pub(super) struct Turns {
     ways: BTreeMap<u32, Way>,
     /// The Terminals of those that are looked at in a moment.
     looks: BTreeSet<u32>,
+    /// Those whose person was told that nobody can see whether something stands
+    /// unsent at the prompt, with how often something was typed there by then.
+    warned: BTreeMap<u32, u64>,
     /// What the file holds.
     kept: Vec<u8>,
 }
@@ -367,6 +370,10 @@ impl Core {
             ("turn-wakes", [key, told]) => self.turn_wakes(id, key, &J::parse(told).ok_or(crate::projects::UNKNOWN)?).map(text),
             ("turn-waits", [key, told]) => self.turn_waits(id, key, &J::parse(told).ok_or(crate::projects::UNKNOWN)?).map(text),
             ("turn-back", []) => self.turn_back(id).map(text),
+            ("turn-warned", []) => {
+                self.turns.warned.insert(id, self.typed_in(id));
+                Ok(text(String::new()))
+            }
             ("turn-settled", []) => {
                 self.went_on(id);
                 Ok(text(String::new()))
@@ -377,6 +384,11 @@ impl Core {
             }
             _ => Err(crate::projects::UNKNOWN.into()),
         }
+    }
+
+    /// How often something was typed in Terminal `id`.
+    fn typed_in(&self, id: u32) -> u64 {
+        self.terminals.get(&id).map_or(0, |t| t.rest.typed)
     }
 
     /// Whether Terminal `id` has no project.
@@ -394,6 +406,9 @@ impl Core {
         let row = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
         let mut told = J::obj().with("version", 1u64).with("terminal", f64::from(id)).with("row", row.as_str()).with("none", self.without_project(id));
         told.set("folder", self.works_at(id).unwrap_or_default());
+        if self.turns.warned.get(&id) == Some(&self.typed_in(id)) {
+            told.set("warned", true);
+        }
         if let Some(went) = self.turns.of(id) {
             told.set("went", went.json());
         }
@@ -935,6 +950,7 @@ impl Core {
         self.turns.unnamed.remove(&id);
         self.turns.works.remove(&id);
         self.turns.going.remove(&id);
+        self.turns.warned.remove(&id);
         self.gives_up(id);
         if (went, made) != (self.turns.went.len(), self.turns.made.len()) {
             self.tell_turns();

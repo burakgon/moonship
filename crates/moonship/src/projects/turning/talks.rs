@@ -115,16 +115,31 @@ impl Talks {
         self.items().iter().filter(goes_on).filter_map(words).filter(|words| !words.is_empty()).collect()
     }
 
+    /// Whether its agent's own program has the Terminal, with a prompt that
+    /// words may stand at.
+    fn prompts(&self, stands: &Stands) -> bool {
+        stands.kind == Kind::Agent && stands.told.get("asleep").is_none() || self.state().str("form") == Some("terminal")
+    }
+
+    /// What that shows there, and whose it is.
+    fn shows(&self, stands: &Stands) -> Option<(vt::Screen, Agent)> {
+        let agent = Agent::offered(&self.agent).or_else(|| (self.agent == "antigravity").then_some(Agent::Antigravity))?;
+        Some((crate::screen_of(&stands.terminal().to_string()).ok()?, agent))
+    }
+
     /// The words that stand unsent in the prompt of its agent's own program, as
     /// that tells them, else as its Terminal shows them.
     pub fn prompt(&self, stands: &Stands) -> String {
-        let state = self.state();
-        let shown = || {
-            let own = stands.kind == Kind::Agent && stands.told.get("asleep").is_none() || state.str("form") == Some("terminal");
-            let agent = Agent::offered(&self.agent).or_else(|| (self.agent == "antigravity").then_some(Agent::Antigravity)).filter(|_| own)?;
-            Some(crate::chat::field_words(&crate::screen_of(&stands.terminal().to_string()).ok()?, agent))
-        };
-        state.get("unsent").and_then(|unsent| unsent.str("text")).map(str::to_owned).or_else(shown).unwrap_or_default()
+        let shown = || self.shows(stands).filter(|_| self.prompts(stands)).map(|(screen, agent)| crate::chat::field_words(&screen, agent));
+        self.state().get("unsent").and_then(|unsent| unsent.str("text")).map(str::to_owned).or_else(shown).unwrap_or_default()
+    }
+
+    /// Whether nobody can see if words stand there, as while a list lies over
+    /// it, and that program ends as it goes on in another folder: only Claude
+    /// Code's own does not, in a Terminal.
+    pub fn unseen(&self, stands: &Stands) -> bool {
+        let ends = self.prompts(stands) && (stands.kind == Kind::Chat || self.agent != "claude");
+        ends && self.state().get("unsent").is_none() && self.shows(stands).is_none_or(|(screen, agent)| crate::chat::field_there(&screen, agent).typed.is_none())
     }
 
     /// Why a chat that shows its agent's own program does not have that end:
@@ -171,7 +186,7 @@ impl Talks {
             waits if waits.is_empty() && own.is_empty() => self.can_go(stands).err().map(|why| why.trim_end_matches('.').to_owned()).unwrap_or_default(),
             waits => waits,
         };
-        Look { waits, shell: false, agent: self.name.clone(), now: self.now.clone(), own, project: None, loose: self.loose(&self.now, places), ends: self.ends(), goes: self.goes(), prompt: self.prompt(stands) }
+        Look { waits, shell: false, agent: self.name.clone(), now: self.now.clone(), own, project: None, loose: self.loose(&self.now, places), ends: self.ends(), goes: self.goes(), prompt: self.prompt(stands), unseen: self.unseen(stands) }
     }
 
     /// What it is called: a new branch for it is named by that.

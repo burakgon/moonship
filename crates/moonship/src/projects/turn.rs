@@ -84,6 +84,9 @@ pub(crate) struct Look {
     pub goes: Goes,
     /// The words that stand unsent in the program of its Terminal.
     pub prompt: String,
+    /// Nobody can see whether any do, and that program ends where it goes on
+    /// in another folder.
+    pub unseen: bool,
 }
 
 impl Look {
@@ -104,7 +107,8 @@ impl Look {
         }
         told.set("loose", words(&self.loose));
         told.set("ends", words(&self.ends));
-        told.with("goes", self.goes.word()).with("prompt", self.prompt.as_str())
+        let told = told.with("goes", self.goes.word()).with("prompt", self.prompt.as_str());
+        if self.unseen { told.with("unseen", true) } else { told }
     }
 
     /// The answer of a computer that knows the question.
@@ -130,11 +134,16 @@ impl Look {
             ends: words("ends"),
             goes,
             prompt: word("prompt"),
+            unseen: told.flag("unseen"),
         })
     }
 }
 
 const NOT_NOW: &str = "Not now";
+
+/// Why its agent's program does not end yet where nobody can see whether words
+/// stand unsent at its prompt: said once, and whoever asks again knows it.
+pub(crate) const UNSEEN: &str = "Moonship cannot see whether something is typed there and not sent. If nothing is, press once more.";
 
 /// Why one that went is not taken back.
 pub(crate) const NO_WAY_BACK: &str = "It has gone on there since, so it cannot be taken back.";
@@ -154,6 +163,21 @@ pub(crate) enum To {
 
 impl To {
     pub fn text(&self) -> String {
+        self.json().text()
+    }
+
+    /// The same of a person who was told that nobody can see whether something
+    /// stands unsent at the prompt.
+    pub fn knowing(&self) -> String {
+        self.json().with("knowing", vec![J::from("unseen")]).text()
+    }
+
+    /// Whether whoever asks so was told that.
+    pub fn knows(text: &str) -> bool {
+        J::parse(text).is_some_and(|told| told.arr("knowing").iter().any(|kind| kind.as_str() == Some("unseen")))
+    }
+
+    fn json(&self) -> J {
         let told = |to: &str| J::obj().with("to", to);
         match self {
             To::Own { folder } => told("own").with("folder", folder.as_str()),
@@ -162,7 +186,6 @@ impl To {
             To::Project { id, work: Some(work) } => told("project").with("id", id.as_str()).with("work", work.as_str()),
             To::Branch { id } => told("branch").with("id", id.as_str()),
         }
-        .text()
     }
 
     pub fn read(text: &str) -> Option<Self> {
@@ -331,6 +354,10 @@ mod tests {
         let look = Look::read(told).unwrap();
         assert_eq!(look.json().text(), told);
         assert_eq!((look.own[0].how, look.own[1].how, look.goes, look.shell), (How::Works, How::Made, Goes::Summary, false));
+        // Only of a prompt that nobody can see it is said that it is so.
+        let unseen = format!("{},\"unseen\":true}}", told.strip_suffix('}').unwrap());
+        assert_eq!((look.unseen, Look::read(&unseen).unwrap().unseen), (false, true));
+        assert_eq!(Look { unseen: true, ..look }.json().text(), unseen);
         // Where it works its agent is not touched, also where nobody says so.
         let short = Look::read(r#"{"version":1,"can":true,"goes":"summary","own":[{"folder":"/a","how":"works"},{"folder":"/b","how":"made"}]}"#).unwrap();
         assert_eq!((short.own[0].goes, short.own[1].goes), (Goes::Stays, Goes::Summary));
@@ -354,6 +381,10 @@ mod tests {
             (To::Project { id: id.clone(), work: Some(id.clone()) }, format!(r#"{{"to":"project","id":"{id}","work":"{id}"}}"#)),
             (To::Branch { id: id.clone() }, format!(r#"{{"to":"branch","id":"{id}"}}"#)),
         ] {
+            // Also of who was told that nobody can see what is typed there.
+            let knowing = format!("{},\"knowing\":[\"unseen\"]}}", text.strip_suffix('}').unwrap());
+            assert_eq!((to.knowing(), To::read(&knowing)), (knowing.clone(), Some(to.clone())));
+            assert_eq!((To::knows(&knowing), To::knows(&text)), (true, false));
             assert_eq!((to.text(), To::read(&text)), (text.clone(), Some(to)));
         }
         // What names no place, or not one this version knows, is not guessed.

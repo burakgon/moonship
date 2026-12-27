@@ -184,7 +184,7 @@ impl Core {
             }
             // Between the worker that has a conversation go to a project, or
             // the chat that goes, and this Core.
-            ["turn-stands" | "turn-begins" | "turn-moves" | "turn-wakes" | "turn-waits" | "turn-back" | "turn-settled" | "turn-made", ..] => self.turn_request(client, args),
+            ["turn-stands" | "turn-begins" | "turn-moves" | "turn-wakes" | "turn-waits" | "turn-back" | "turn-warned" | "turn-settled" | "turn-made", ..] => self.turn_request(client, args),
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 // Nothing is saved for an agent that this computer cannot

@@ -9,6 +9,7 @@ use super::{
     world::{Computer, World},
 };
 use crate::agents::Agent;
+use crate::asleep::Lost;
 use crate::projects::turn::{Goes, How, Look, Moved, Own, To};
 
 /// The conversation, and what is chosen for it.
@@ -213,10 +214,15 @@ impl Aim {
         if !turn.look.prompt.trim().is_empty() {
             return Says::warns("There is unsent text in the Terminal's own prompt.").next("Show Terminal", Do::Back);
         }
-        match stops(&turn.look.ends) {
-            Some(stops) => Says { words: format!("{} {stops}", says.words), ..says },
-            None => says,
-        }
+        let unseen = turn.look.unseen.then(|| Lost::Unseen.line(&turn.title));
+        let words = [says.words].into_iter().chain(stops(&turn.look.ends)).chain(unseen).collect::<Vec<_>>().join(" ");
+        Says { words, ..says }
+    }
+
+    /// Whether the page says of the conversation that nobody can see what is
+    /// typed at the prompt that ends with its agent's program.
+    pub fn says_unseen(&self, world: &World<'_>, into: &Into) -> bool {
+        self.turn.as_ref().is_some_and(|turn| turn.look.unseen) && self.goes_on(world, into) != Goes::Stays
     }
 
     /// What the button of such a page says.

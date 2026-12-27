@@ -283,6 +283,48 @@ fn goes_to_a_new_folder(agent: &str, goes: &str) {
     assert_eq!(on.iter().map(|[_, folder]| folder.as_str()).collect::<Vec<_>>(), [place], "{on:?}");
 }
 
+/// A chat that shows its agent's own program has that end as it goes, and as
+/// it comes back. The stand-in draws no prompt there: where nobody can see what
+/// stands at one, its person hears so first, and decides.
+#[test]
+fn a_chat_seen_as_a_terminal_has_its_program_end_only_after_its_person_was_told() {
+    let (ms, home) = at_home();
+    let (id, mut client) = begins(&ms, &home, "claude", &["hello"]);
+    assert!(!look(&ms, &id).contains("unseen"));
+    ms.ok(&["chat", "form", &id, "terminal"]);
+    client.until(|line| line.contains(r#""form":"terminal""#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("Stand-in Claude Code in a terminal")));
+    let now = look(&ms, &id);
+    assert!(now.contains(r#""can":true"#) && now.contains(r#""prompt":"","unseen":true"#), "{now}");
+    // In the folder it works in it stays as it is, there and back.
+    let orbit = home.join("orbit");
+    std::fs::create_dir(&orbit).unwrap();
+    trust_in_records(&ms, &orbit);
+    let stays = without(&ms, &orbit, "chat:claude");
+    let (mut client, _) = watch(&ms, &stays);
+    send(&mut client, "hello");
+    quiet(&mut client);
+    ms.ok(&["chat", "form", &stays, "terminal"]);
+    client.until(|line| line.contains(r#""form":"terminal""#));
+    there(&stays, &turn(&ms, &stays, "press-1", &own(&orbit)));
+    ms.ok(&["projects", "turn-undo", &stays]);
+    assert!(listed(&ms).1.contains(&format!("[{stays}]")), "{:?}", listed(&ms));
+    let folder = home.join("hava-durumu");
+    let is_told = |args: &[&str]| {
+        let why = refused(&ms, args);
+        assert!(why.contains("Moonship cannot see whether something is typed there and not sent."), "{why}");
+    };
+    is_told(&["projects", "turn", &id, "press-1", &new(&folder)]);
+    assert!(!folder.exists() && listed(&ms).0.contains(r#""workspaces":[]"#), "{:?}", listed(&ms));
+    there(&id, &turn(&ms, &id, "press-1", &new(&folder)));
+    comes_to(&ms, &id, |first| first.contains(r#""moved":{"#) && first.contains(r#""form":"terminal""#));
+    ms.ok(&["write", &id, "and then"]);
+    is_told(&["projects", "turn-undo", &id]);
+    assert!(in_project(&ms, &id, &folder), "{:?}", listed(&ms));
+    ms.ok(&["projects", "turn-undo", &id]);
+    becomes(&ms, || listed(&ms).1.contains(&format!("[{id}]")) && !folder.exists());
+}
+
 #[test]
 fn a_claude_chat_goes_on_in_a_new_folder_and_comes_back() {
     goes_to_a_new_folder("claude", "whole");

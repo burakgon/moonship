@@ -82,7 +82,9 @@ impl NewWorkspace {
     /// What its button asks for of that conversation, and the key of the
     /// press.
     pub fn asks_to_turn(&mut self, world: &World<'_>) -> Option<(String, String)> {
-        let to = self.aim.turns_to(world, &self.goes_into())?.text();
+        let into = self.goes_into();
+        let to = self.aim.turns_to(world, &into)?;
+        let to = if self.aim.says_unseen(world, &into) { to.knowing() } else { to.text() };
         let key = self.key_for(&to);
         Some((key, to))
     }

@@ -16,6 +16,29 @@ fn begins(agent: Agent, ms: &Moonship, at: &std::path::Path, words: &str) -> Str
     id
 }
 
+/// What its person is told before a program ends whose prompt nobody can see.
+const UNSEEN: &str = "Moonship cannot see whether something is typed there and not sent. If nothing is, press once more.";
+
+/// Its page has it go where `to` says, once it said what it was told of the
+/// prompt: the stand-ins for Codex and Antigravity draw none.
+fn goes(agent: Agent, ms: &Moonship, id: &str, key: &str, to: &str) -> String {
+    let unseen = matches!(agent, Agent::Codex | Agent::Antigravity);
+    let now = look(ms, id);
+    assert_eq!(now.contains(r#""prompt":"","unseen":true"#), unseen, "{now}");
+    let knowing = || format!(r#"{},"knowing":["unseen"]}}"#, to.strip_suffix('}').unwrap());
+    turn(ms, id, key, &if unseen { knowing() } else { to.to_owned() })
+}
+
+/// Undo has no page: of such a prompt it is said there, and pressed again it
+/// goes on.
+fn undoes(agent: Agent, ms: &Moonship, id: &str) {
+    if matches!(agent, Agent::Codex | Agent::Antigravity) {
+        let why = refused(ms, &["projects", "turn-undo", id]);
+        assert!(why.contains(UNSEEN), "{why}");
+    }
+    ms.ok(&["projects", "turn-undo", id]);
+}
+
 #[test]
 fn claude_code_goes_on_by_its_own_command_in_the_folder_it_made_and_comes_back() {
     let (ms, at) = at_home();
@@ -109,7 +132,7 @@ fn begins_again(agent: Agent, begun: &[&str], told: &str) {
     let now = look(&ms, &id);
     assert!(now.contains(&format!(r#""goes":"{told}""#)) && now.contains(r#""own":[]"#), "{now}");
     let before = agent.starts(&ms);
-    there(&id, &turn(&ms, &id, "press-1", &new(&folder)));
+    there(&id, &goes(agent, &ms, &id, "press-1", &new(&folder)));
     let starts = agent.starts(&ms);
     assert!(starts.len() == before.len() + 1 && begun.iter().all(|words| starts.last().unwrap().contains(words)), "{starts:?}");
     assert!(in_project(&ms, &id, &folder) && folder.join(".git").is_dir(), "{:?}", listed(&ms));
@@ -144,9 +167,9 @@ fn comes_back(agent: Agent, back: &[&str]) {
     let (ms, at) = at_home();
     let id = begins(agent, &ms, &at, "hello");
     let (folder, row) = (at.join("hava-durumu"), row_of(&ms, &id));
-    there(&id, &turn(&ms, &id, "press-1", &new(&folder)));
+    there(&id, &goes(agent, &ms, &id, "press-1", &new(&folder)));
     let before = agent.starts(&ms).len();
-    ms.ok(&["projects", "turn-undo", &id]);
+    undoes(agent, &ms, &id);
     let starts = agent.starts(&ms);
     assert!(starts.len() == before + 1 && back.iter().all(|words| starts.last().unwrap().contains(words)) && !starts.last().unwrap().contains("hava-durumu"), "{starts:?}");
     assert_eq!(row_of(&ms, &id), row);
@@ -170,6 +193,43 @@ fn pi_comes_back() {
 #[test]
 fn antigravity_comes_back() {
     comes_back(Agent::Antigravity, &["--conversation "]);
+}
+
+/// Half a message whose first row is empty looks like what Pi lets choose
+/// from. Where nobody can tell, its person hears so before its program ends
+/// with that, on the way there and back, and decides; what is typed there
+/// since is told of anew.
+#[test]
+fn a_program_whose_prompt_nobody_can_see_ends_only_after_its_person_was_told() {
+    let (ms, at) = at_home();
+    let id = begins(Agent::Pi, &ms, &at, "hello");
+    let (folder, starts) = (at.join("hava-durumu"), Agent::Pi.starts(&ms).len());
+    let types = |words: &str| {
+        ms.ok(&["write", &id, &format!("\n{words}")]);
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains(words)));
+    };
+    let is_told = |args: &[&str]| {
+        let why = refused(&ms, args);
+        assert!(why.contains(UNSEEN), "{why}");
+    };
+    assert!(!look(&ms, &id).contains("unseen"));
+    let to = new(&folder);
+    let goes = ["projects", "turn", &id, "press-1", &to];
+    for words in ["and then", "the rest of it"] {
+        types(words);
+        let now = look(&ms, &id);
+        assert!(now.contains(r#""prompt":"","unseen":true"#), "{now}");
+        is_told(&goes);
+    }
+    // Nothing was made and nothing ended: the words stand there.
+    assert!(!folder.exists() && Agent::Pi.starts(&ms).len() == starts, "{:?}", Agent::Pi.starts(&ms));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("and then")));
+    there(&id, &turn(&ms, &id, "press-1", &to));
+    types("and back");
+    is_told(&["projects", "turn-undo", &id]);
+    assert!(in_project(&ms, &id, &folder) && Agent::Pi.starts(&ms).len() == starts + 1, "{:?}", listed(&ms));
+    ms.ok(&["projects", "turn-undo", &id]);
+    becomes(&ms, || listed(&ms).1.contains(&format!("[{id}]")) && !folder.exists());
 }
 
 /// One that does not get there wakes where it was, and says why.
@@ -205,13 +265,13 @@ fn is_one(agent: Agent) {
     let place = folder.to_str().unwrap();
     becomes(&ms, || !folders(agent, &ms).is_empty());
     assert_eq!(folders(agent, &ms), [home]);
-    there(&id, &turn(&ms, &id, "press-1", &new(&folder)));
+    there(&id, &goes(agent, &ms, &id, "press-1", &new(&folder)));
     assert_eq!(folders(agent, &ms), [place], "at once");
-    ms.ok(&["projects", "turn-undo", &id]);
+    undoes(agent, &ms, &id);
     assert_eq!(folders(agent, &ms), [home], "back");
     becomes(&ms, || !folder.exists());
     can(&ms, &id);
-    there(&id, &turn(&ms, &id, "press-2", &new(&folder)));
+    there(&id, &goes(agent, &ms, &id, "press-2", &new(&folder)));
     assert_eq!(folders(agent, &ms), [place], "there again");
     // Nothing was said there yet as the computer starts anew.
     becomes(&ms, || ms.ok(&["layout"]).contains(&format!("talks {id}")));

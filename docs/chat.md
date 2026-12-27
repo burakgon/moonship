@@ -1001,10 +1001,11 @@ A client asks the computer, not the chat, with two words of the Projects request
     turn-look TERMINAL        what the page needs, and why not now: {"version":1,"can":true,"waits":"","kind":"talk|shell",
                               "agent":"Claude Code","now":FOLDER,"own":[{"folder","how":"works|made","git":true,"goes"}],
                               "project":{"id","name","work"?}?,"loose":["a.py"],"ends":["npm run dev"],
-                              "goes":"stays|whole|summary","prompt":""}
+                              "goes":"stays|whole|summary","prompt":"","unseen":true?}
     turn TERMINAL KEY JSON    {"to":"own","folder"}, {"to":"new","folder","title"}, {"to":"project","id","work"?} or
-                              {"to":"branch","id"} → {"version":1,"state":"there|trust","terminal":7,"id":ROW,"with":[8],
-                              "warning"?}; the same KEY again hears the same and does nothing twice
+                              {"to":"branch","id"}, each with "knowing":["unseen"]? → {"version":1,"state":"there|trust",
+                              "terminal":7,"id":ROW,"with":[8],"warning"?}; the same KEY again hears the same and does
+                              nothing twice
     turn-undo TERMINAL        {"version":1}, or why not
 
 `own` are the folders it has of its own, the one to choose first the first: the one its agent works in, as the agent's
@@ -1015,6 +1016,12 @@ already. `goes` says how the conversation goes on there: `stays`, where its agen
 `whole`; or `summary`, with words that Moonship writes and that name both folders. `ends` are the commands that end with
 the agent's program, `loose` the files that stay, and `prompt` what stands unsent in the program of its Terminal, which
 keeps it where it is. A `made` of a turn that is not among `own` is gone, or another folder stands in its place.
+
+`unseen` stands there where that program would end and nobody can see whether something stands unsent at its prompt, as
+while a list lies over it. A page says so beside `ends` where the agent does not stay, in the words of `sleep` ("Moonship
+cannot see whether something is typed there and not sent."), and its `turn` has `knowing` then. Without that, and for
+`turn-undo`, which has no page, the computer refuses once with that sentence and "If nothing is, press once more.", and
+nothing is made or ended. The same word asked again goes on, unless something was typed in that Terminal since.
 
 The chat's own program carries it through, whether or not the client that asked still listens. Nothing changes until all
 of it is done. With a no, or where a step fails, the conversation is where it was: whoever asked hears why, and where the

@@ -2324,6 +2324,7 @@ It goes on in the background	Arka planda sürüyor
 Its agent is starting	Ajanı başlıyor
 Not now	Şimdi değil
 It has gone on there since, so it cannot be taken back.	O zamandan beri orada sürdü, bu yüzden geri alınamaz.
+Moonship cannot see whether something is typed there and not sent. If nothing is, press once more.	Moonship, orada yazılıp gönderilmemiş bir şey olup olmadığını göremiyor. Bir şey yoksa bir kez daha basın.
 %1$s and %2$s other files	%1$s ve %2$s dosya daha
 It did not wake in %s seconds.	%s saniye içinde uyanmadı.
 Moonship cannot read what was said to %s, so it goes on in no other folder than the one it works in.	Moonship %s ile konuşulanları okuyamıyor; bu yüzden konuşma yalnızca çalıştığı klasörde sürebilir.

@@ -18,8 +18,9 @@ const WAITS: Duration = Duration::from_secs(45);
 /// How long one that sleeps has to be awake.
 const WAKES: Duration = Duration::from_secs(30);
 /// What may be lost as one begins again: what runs was named before, and the
-/// rest is not of the conversation.
-const KNOWING: [&str; 4] = ["runs", "words", "unseen", "mode"];
+/// rest is not of the conversation. That nobody can see what is typed there is
+/// said first ([`unseen`]).
+const KNOWING: [&str; 3] = ["runs", "words", "mode"];
 
 /// It goes where `plan` says, which is made by now and goes again where it does
 /// not get there.
@@ -72,8 +73,7 @@ pub(super) fn follow(core: &mut UnixStream, id: &str, key: &str) -> Result<Turne
 pub(super) fn undo(core: &mut UnixStream, stands: &Stands) -> Result<(), String> {
     let id = stands.terminal().to_string();
     let went = stands.told.get("went").cloned().ok_or(super::super::turn::NO_WAY_BACK)?;
-    let moved = went.get("moved").cloned().unwrap_or_default();
-    let (folder, from) = (moved.str("folder").unwrap_or_default(), moved.str("from").unwrap_or_default());
+    let from = went.get("moved").and_then(|moved| moved.str("from")).unwrap_or_default().to_owned();
     let key = chat::journal_id();
     let back = |core: &mut UnixStream| {
         let went = J::parse(&exchange(core, false, &["turn-back", &id])?).ok_or(super::super::CHECK)?;
@@ -82,10 +82,10 @@ pub(super) fn undo(core: &mut UnixStream, stands: &Stands) -> Result<(), String>
     };
     match went.get("again").filter(|again| again.get("command").is_some()) {
         // Its program was where it is all along.
-        None if from.is_empty() || Path::new(from).starts_with(folder) => return back(core),
+        None if stands.went_nowhere() => return back(core),
         None => {
             awake(core, stands)?;
-            match chat::goes(stands.terminal(), from)? {
+            match chat::goes(stands.terminal(), &from)? {
                 Came::There => return back(core),
                 Came::Asks => drop(exchange(core, false, &["turn-waits", &id, &key, "{}"])?),
             }
@@ -132,10 +132,12 @@ fn awake(core: &mut UnixStream, stands: &Stands) -> Result<(), String> {
 /// Its program ends, as of one that sleeps: how it is woken where it was.
 fn sleeps(core: &mut UnixStream, stands: &Stands) -> Result<J, String> {
     let id = stands.terminal();
-    let told = asleep::put(core, &[id], &KNOWING);
+    let knowing: Vec<&str> = KNOWING.into_iter().chain(stands.knows.then_some("unseen")).collect();
+    let told = asleep::put(core, &[id], &knowing);
     if let Some((_, lost)) = told.asks.first() {
         return Err(match lost.first() {
             Some(Lost::Typed) => "There is unsent text in the Terminal's own prompt.".into(),
+            Some(Lost::Unseen) => unseen(core, stands),
             _ => "It goes on by itself later.".into(),
         });
     }
