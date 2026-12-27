@@ -175,7 +175,8 @@ pub const STEP: Duration = Duration::from_micros(41_667);
 /// The coverage of an icon in a square of `side` pixels, a byte a pixel,
 /// rows top to bottom. Each pixel is covered as far as its middle lies
 /// inside a part, smoothed over a pixel at the part's edge: by the part
-/// that covers it most, less what is cut out of it.
+/// that covers it most. One that cuts takes away what lies under it, and
+/// what comes after it stands in the gap.
 pub fn draw(icon: Icon, side: u16) -> Vec<u8> {
     let parts = shape(icon);
     let scale = f64::from(side) / BOX;
@@ -184,8 +185,8 @@ pub fn draw(icon: Icon, side: u16) -> Vec<u8> {
     for (i, pixel) in data.iter_mut().enumerate() {
         let at = (((i % side) as f64 + 0.5) / scale, ((i / side) as f64 + 0.5) / scale);
         let covers = parts.iter().map(|part| part.ink * (0.5 - part.distance(at) * scale).clamp(0.0, 1.0));
-        let (most, cut) = covers.fold((0.0, 0.0), |(most, cut), cover| (f64::max(most, cover), f64::min(cut, cover)));
-        *pixel = (most * (1.0 + cut) * 255.0).round() as u8;
+        let covered = covers.fold(0.0, |under: f64, cover| if cover < 0.0 { under * (1.0 + cover) } else { under.max(cover) });
+        *pixel = (covered * 255.0).round() as u8;
     }
     data
 }
@@ -200,7 +201,7 @@ enum Form {
 }
 
 /// A part of an icon, and how much of its color it takes: less than none
-/// cuts it out of the others.
+/// cuts it out of those before it.
 struct Part {
     form: Form,
     ink: f64,
@@ -891,6 +892,14 @@ mod tests {
             assert!(at(icon, (8.0, 11.2)) < 30, "{icon:?}");
             assert_eq!(at(icon, (0.5, 0.5)), 0, "{icon:?}");
         }
+    }
+
+    #[test]
+    fn what_is_crossed_out_has_its_slash_in_a_gap() {
+        for (icon, crossed) in [(Icon::Monitor, Icon::Unreached), (Icon::Bell, Icon::Muted)] {
+            assert_eq!((at(icon, (8.0, 8.0)), at(crossed, (8.0, 8.0))), (0, 255), "{crossed:?}");
+        }
+        assert!(at(Icon::Monitor, (4.4, 2.6)) > 200 && at(Icon::Unreached, (4.4, 2.6)) < 30);
     }
 
     #[test]
