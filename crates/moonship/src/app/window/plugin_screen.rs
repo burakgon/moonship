@@ -18,6 +18,8 @@ pub(super) struct ScreenCard {
     asked: Option<Instant>,
     /// The address of a page asked for, to open once it is told.
     paging: Option<mpsc::Receiver<Result<String, String>>>,
+    /// When the window is to wake for the next ask: one wake at a time.
+    due: Option<Instant>,
 }
 
 impl Viewer {
@@ -90,7 +92,13 @@ impl Viewer {
         let Some(page) = &self.plugin_screen.page else { return };
         let every = if page.works() { WORKING } else { RESTING };
         match self.plugin_screen.asked {
-            Some(at) if at.elapsed() < every => view.waker().wake_after(every - at.elapsed()),
+            Some(at) if at.elapsed() < every => {
+                let due = at + every;
+                if self.plugin_screen.due.is_none_or(|was| was <= Instant::now() || was > due) {
+                    self.plugin_screen.due = Some(due);
+                    view.waker().wake_after(due - Instant::now());
+                }
+            }
             _ => self.ask_plugin_run(view),
         }
     }
@@ -116,6 +124,8 @@ impl Viewer {
                 }
             },
             Event::Mouse(_) | Event::Key(_) | Event::Scroll(_) | Event::Left => {}
+            // Nothing on it takes words: they do not go to what is behind it.
+            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } => return true,
             _ => return false,
         }
         let (mine, room) = (self.for_middle(event), self.middle_room());

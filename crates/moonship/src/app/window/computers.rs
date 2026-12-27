@@ -1780,6 +1780,7 @@ impl Viewer {
             || self.agents_card.is_some()
             || self.tasks_page.is_some()
             || self.pulls_page.is_some()
+            || self.plugin_screen.page.is_some()
             || self.renaming.is_some()
             || self.changes.is_some()
             || self.computers.is_some()

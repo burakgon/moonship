@@ -35,6 +35,7 @@ impl Viewer {
         self.agents_card = None;
         self.pulls_page = None;
         self.finding = None;
+        self.plugin_screen = super::plugin_screen::ScreenCard::default();
         self.screen = None;
         let mut page = TasksPage::new(sections);
         page.ask(&view.waker());

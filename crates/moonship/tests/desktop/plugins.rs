@@ -141,6 +141,10 @@ fn a_plugins_screen_shows_the_steps_of_its_run_as_they_are_told_and_what_it_foun
     until(|| app.scene().contains("\nplugin-step openssh done OpenSSH | 1 found\n"));
     until(|| app.scene().contains("\nplugin-finding 0 ssh-kex Bad SSH offers classical key exchange first | ~/.ssh/config:4\n"));
     assert!(app.scene().contains("\nbutton plugin-screen-act 0.0 ") && app.scene().contains("| Copy the fix\n"), "{}", app.scene());
+    // One page stands in the middle at a time.
+    app.ask("command 400");
+    until(|| app.scene().contains("\ntasks page "));
+    assert!(!app.scene().contains("\nplugin-screen "), "{}", app.scene());
     if let Some(dir) = std::env::var_os("PLUGIN_PICTURES") {
         std::thread::sleep(std::time::Duration::from_millis(250));
         app.ask(&format!("frame {}", Path::new(&dir).join("plugin-screen.png").display()));

@@ -210,6 +210,7 @@ impl Viewer {
         self.agents_card = None;
         self.tasks_page = None;
         self.pulls_page = None;
+        self.plugin_screen = super::plugin_screen::ScreenCard::default();
         if !check && let Some(bar) = &mut self.bar {
             bar.read_notes();
         }

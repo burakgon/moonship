@@ -29,13 +29,22 @@ pub fn address(folder: &Path, path: &str) -> Result<String, String> {
     if !file.extension().is_some_and(|ext| ext == "html") {
         return Err(format!("{path} is no HTML page."));
     }
-    let key = super::store::hex(&crate::sys::sha256(folder.as_os_str().as_encoded_bytes()))[..16].to_owned();
     let mut server = SERVER.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "The page server stopped.")?;
     if server.is_none() {
         *server = Some(start()?);
     }
     let server = server.as_mut().ok_or("The page server stopped.")?;
-    server.folders.insert(key.clone(), folder);
+    // A key of its own for each folder, which no page of another can guess.
+    let key = match server.folders.iter().find(|(_, was)| **was == folder) {
+        Some((key, _)) => key.clone(),
+        None => {
+            let mut seed = [0u8; 8];
+            crate::sys::random(&mut seed).map_err(|e| e.to_string())?;
+            let key = super::store::hex(&seed);
+            server.folders.insert(key.clone(), folder);
+            key
+        }
+    };
     Ok(format!("http://127.0.0.1:{}/{}/{key}/{path}", server.port, server.token))
 }
 
