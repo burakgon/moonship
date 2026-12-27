@@ -439,6 +439,24 @@ mod tests {
     }
 
     #[test]
+    fn a_send_that_is_refused_leaves_the_way_back() {
+        let (mut t, mut d) = at("refused", ORBIT);
+        t.request(&person(), &said("One", ORBIT), &mut d);
+        let second = answer(&t.request(&person(), &said("Two", ORBIT), &mut d)).str("id").unwrap().to_owned();
+        t.request(&person(), &J::obj().with("key", "stop").with("do", "stop"), &mut d);
+        t.settle("stopped");
+        // The folder became a project as it is, with what waits there.
+        t.head.set(MOVED, J::parse(r#"{"folder":"/home/dev/orbit","from":"/home/dev/orbit","loose":[]}"#).unwrap());
+        let now = |key: &str| J::obj().with("key", key).with("do", "now").with("id", second.as_str()).with("in", ORBIT);
+        d.leaves();
+        assert!(answer(&t.request(&person(), &now("n1"), &mut d)).get("error").is_some());
+        assert!(t.state().get(MOVED).is_some());
+        d.takes();
+        assert!(answer(&t.request(&person(), &now("n2"), &mut d)).flag("ok"));
+        assert_eq!((d.sent.len(), t.state().get(MOVED)), (2, None));
+    }
+
+    #[test]
     fn the_turns_so_far_tell_of_no_files_there_until_it_is_back() {
         let (mut t, mut d) = at("turns-before", HOME);
         t.request(&person(), &plain("Make it"), &mut d);

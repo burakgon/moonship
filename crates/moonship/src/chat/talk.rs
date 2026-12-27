@@ -2971,7 +2971,6 @@ impl Talk {
         }
         let steer = self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         let another = self.sent_there(&mut item, request)?;
-        self.settle_moved();
         if another {
             // The Helper's record says whether it goes now or waits.
             if self.helper {
@@ -2980,6 +2979,7 @@ impl Talk {
             }
             // It has its turn from now on, before what is held.
             if self.holds() || self.running.is_some() && !steer || self.gated.is_some() || self.running.is_none() && driver.blocked() {
+                self.settle_moved();
                 self.goes_past(&mut item);
                 self.put(item);
                 if self.running.is_none() {
@@ -3000,6 +3000,7 @@ impl Talk {
             return Err(KEEPING.into());
         }
         if self.running.is_none() && driver.asleep() {
+            self.settle_moved();
             self.goes_past(&mut item);
             self.put(item);
             driver.waiting();
