@@ -598,14 +598,13 @@ fn clean(core: &mut UnixStream, went: &J) {
 
 /// Removes a folder that was made for a project, where it is as it was made.
 fn clean_folder(folder: &Path) {
-    let empty = std::fs::read_dir(folder).is_ok_and(|entries| entries.flatten().all(|entry| matches!(entry.file_name().to_str(), Some(".git" | ".DS_Store"))));
     // Its first commit and no other, on no other branch either, and nothing
     // that was set aside. A checkpoint of Moonship's has what is in it: nothing.
     let alone = || {
         let count = super::tools::git(folder, &["rev-list", "--exclude=refs/moonship/*", "--all", "--count"], Duration::from_secs(5));
         !folder.join(".git").exists() || count.is_some_and(|count| matches!(count.trim(), "0" | "1"))
     };
-    if empty && alone() && std::fs::remove_dir_all(folder).is_ok()
+    if emptied(folder, alone)
         && let Some(root) = folder.to_str()
     {
         let _ = settings::update(|store| {
@@ -613,6 +612,20 @@ fn clean_folder(folder: &Path) {
             Ok(())
         });
     }
+}
+
+/// Whether `folder` is gone now: it had nothing but what Git and the Finder
+/// keep in it, and Git's is as it was made (`alone`). That takes a moment to
+/// find out, in which somebody may save a file there: only those two are
+/// removed by name, and the folder itself once there is nothing in it.
+fn emptied(folder: &Path, alone: impl Fn() -> bool) -> bool {
+    let bare = || std::fs::read_dir(folder).is_ok_and(|entries| entries.flatten().all(|entry| matches!(entry.file_name().to_str(), Some(".git" | ".DS_Store"))));
+    if !bare() || !alone() || !bare() {
+        return false;
+    }
+    let _ = std::fs::remove_file(folder.join(".DS_Store"));
+    let _ = std::fs::remove_dir_all(folder.join(".git"));
+    std::fs::remove_dir(folder).is_ok()
 }
 
 #[cfg(test)]
@@ -644,6 +657,11 @@ mod tests {
             clean_folder(folder);
         }
         assert_eq!([new.exists(), file.exists(), commit.exists()], [false, true, true]);
+        // Saved there while Git is asked.
+        let late = made("late");
+        let saves = || std::fs::write(late.join("notes.txt"), "by hand").is_ok();
+        assert!(!emptied(&late, saves));
+        assert_eq!(std::fs::read_to_string(late.join("notes.txt")).unwrap(), "by hand");
         std::fs::remove_dir_all(&home).unwrap();
     }
 }
