@@ -37,8 +37,8 @@ import com.bgnresearch.moonship.R
 import com.bgnresearch.moonship.ink
 import com.bgnresearch.moonship.t
 
-/** Which match is in front, counted from 1, and how many there are; both 0 where there is none. */
-internal data class Found(val index: Int, val of: Int)
+/** Which match is in front, counted from 1, and how many there are, or [more]; both 0 where there is none. [line]: what is read aloud of it. */
+internal data class Found(val index: Int, val of: Int, val more: Boolean = false, val line: String = "")
 
 /** Find in what a page shows, at its foot over the keyboard: the words, which match of how many, the one before, the next, and the way
  * out, in one row of one height at every size of the words. It stands in the page's [PageFoot], which `holds` it, or alone in the row
@@ -79,8 +79,8 @@ internal fun FindField(field: TextFieldState, hint: String, at: Found?, move: (I
                 })
             if (field.text.isNotEmpty()) {
                 if (at == null) TurningRing(size = 16.dp.grown(), tint = ink.muted) else {
-                    val said = if (at.of == 0) t(R.string.no_results) else t(R.string.kit_match, at.index, at.of)
-                    Text("${at.index}/${at.of}", Modifier.tells(said).semantics { contentDescription = said }.tagged("$tag-count"), color = ink.muted,
+                    val said = if (at.of == 0) t(R.string.no_results) else t(R.string.kit_match, at.index, at.of) + if (at.line.isEmpty()) "" else ". " + at.line
+                    Text("${at.index}/${at.of}" + if (at.more) "+" else "", Modifier.tells(said).semantics { contentDescription = said }.tagged("$tag-count"), color = ink.muted,
                         style = Type.small.copy(fontFeatureSettings = "tnum"), softWrap = false, maxLines = 1)
                 }
             }

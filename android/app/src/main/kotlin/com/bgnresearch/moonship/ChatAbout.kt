@@ -99,7 +99,7 @@ internal enum class AboutPart {
 }
 
 /** What lies over About's first page: what has more to tell than a row of that. */
-internal enum class AboutInside { Agent, Context, Agents, Servers }
+internal enum class AboutInside { Agent, Context, Agents, Messages, Servers }
 
 /** Where the About of a conversation stands. It is the chat's own: the same beside the chat and over it, and still there after the device was folded or
  * turned. */
@@ -201,6 +201,7 @@ internal fun About(fleet: Fleet, session: Session, room: ChatRoom, leave: (() ->
         AboutInside.Agent -> InsidePage { AboutAgent(fleet, room, leave, back) }
         AboutInside.Context -> InsidePage { AboutContext(fleet, room, leave == null, back) }
         AboutInside.Agents -> InsidePage { AboutAgents(fleet, session, room, going.helpers(), ended, leave, back) }
+        AboutInside.Messages -> InsidePage { AboutMessages(room, leave, back) }
         AboutInside.Servers -> InsidePage { AboutServers(fleet, room, leave == null, back) }
         null -> Column(Modifier.fillMaxSize()) {
             if (leave != null) PageHead(t(R.string.panel_about), subtitle = visibleText(session.tabTitle), back = leave, tag = "about") { AboutMenu(room, going.filter(::stops)) }
@@ -233,26 +234,14 @@ internal fun ChatRoom.stopAll(items: List<ChatItem>) { for (item in items) act(i
 internal fun ChatRoom.show(item: ChatItem, shows: String) {
     turns.stays()
     // The page of one that is only counted so far comes first.
-    if (turns.far(item)) return turns.reach(item) { show(item, shows) }
+    if (line.item(item.id) != null && turns.far(item.id)) return turns.reach(item.id) { show(item, shows) }
     fun goes() {
         for (key in toSee(item, items, opened, shows, turns.left)) opened[key] = true
-        goTo = "s" + item.id
+        goTo = Jump("s" + item.id)
     }
     // In a turn that was told folded it may have no row until all of that is here.
     val turn = item.turn
     if (turn != null && turn in turns.left && turn in toSee(item, items, opened, shows, turns.left)) turns.open(turn, ::goes) else goes()
-}
-
-/** What has to be open so that [step] has a row of its own: the line that holds it, of those that went well beside it or of the sub-agents it was begun with, and its turn, where
- * that folded it away. */
-internal fun toSee(step: ChatItem, items: List<ChatItem>, opened: Map<String, Boolean>, shows: String, left: Map<String, Int> = emptyMap()): Set<String> {
-    val open = linkedSetOf(step.id, stripKey(step.id))
-    val of = setOf(step.id)
-    while (true) {
-        val rows = chatRows(items, opened + open.associateWith { true }, working = false, shows, left = left)
-        if (rows.any { it.key == "s" + step.id }) return open
-        if (!open.add(rows.firstNotNullOfOrNull { it.folds(of) } ?: step.turn ?: return open)) return open
-    }
 }
 
 /** What the agent is called: "Claude Code". One that has no name begins a sentence as any word does. */
@@ -333,6 +322,7 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
 
         row("apart") { AboutApart() }
         if ("agents" in can) row(AboutPart.Agents.name) { FactRow(t(R.string.helpers_title), "", "about-agents") { place.inside = AboutInside.Agents } }
+        if (room.hello?.find == true) row("messages") { FactRow(t(R.string.about_messages), "", "about-messages") { place.inside = AboutInside.Messages } }
         if (tellsServers(can)) row(AboutPart.Servers.name) {
             FactRow(t(R.string.panel_mcp), if (servers > 0) "$servers" else "", "about-mcp") { place.inside = AboutInside.Servers }
         }

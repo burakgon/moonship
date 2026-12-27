@@ -75,6 +75,8 @@ internal data class ChatPiece(
 internal class ChatMarks(
     /** A row with all that came of what it says until now. */
     private val live: (ChatRow) -> ChatRow = { it },
+    /** What lights up in one of its rows, as it was looked for. */
+    val lights: () -> Lights? = { null },
     private val read: (ChatRow) -> List<ChatPiece> = { ChatPiece.of(it) },
 ) {
     /** A text of the chat: its row, and where in that it stands. */

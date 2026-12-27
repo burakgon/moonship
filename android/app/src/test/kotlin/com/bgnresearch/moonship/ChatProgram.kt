@@ -22,6 +22,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     val offers = HashMap<String, String>()
     /** What it answers beside its yes, by what is asked. */
     val knows = HashMap<String, JSONObject>()
+    /** What it finds, by what is asked. */
+    var finds: (JSONObject) -> JSONObject = { JSONObject() }
     /** The conversation its Terminal shows once it was had to show another. */
     var session: String? = null
     var phase = "working"
@@ -249,6 +251,7 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 answer.put("text", message.getString("text")).put("files", message.optJSONArray("files") ?: JSONArray()).putOpt("session", session)
             }
             "undo", "clear" -> answer.putOpt("session", session)
+            "find" -> finds(request).let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }
             "commands" -> answer.put("commands", JSONArray(listOf(JSONObject().put("name", "/review").put("about", "Reviews"))))
             "item" -> answer.put("item", request.getString("id").let { wholes[it] ?: items[it] } ?: throw Refused("There is no such item."))
             "stop" -> {

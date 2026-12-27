@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -74,6 +77,7 @@ import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.tagged
+import kotlinx.coroutines.delay
 
 /** The lines of a conversation that say what was done in it: how a turn ended, what an agent did and thought, what a person allowed. All of them are of
  * one height, their signs under each other and their words too, and what belongs to one of them stands under its words. */
@@ -148,9 +152,8 @@ internal fun WorkWords(name: String, what: String, modifier: Modifier = Modifier
     val style = if (told) Type.row else Type.code
     val widest = if (runs) rememberTextMeasurer().measure(duration(3_599_000), Work.count).size.width else 0
     Layout(listOf(
-        { Text(name, color = tint, style = Work.name, maxLines = if (whole) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis) },
-        { if (what.isNotEmpty()) Text(what, Modifier.tagged(tag), color = ink.muted, style = style, maxLines = if (runs && !path) 2 else 1,
-            overflow = if (path) TextOverflow.StartEllipsis else TextOverflow.Ellipsis) },
+        { LitText(name, Modifier, tint, Work.name, if (whole) Int.MAX_VALUE else 2, TextOverflow.Ellipsis) },
+        { if (what.isNotEmpty()) LitText(what, Modifier.tagged(tag), ink.muted, style, if (runs && !path) 2 else 1, if (path) TextOverflow.StartEllipsis else TextOverflow.Ellipsis) },
         end,
     ), modifier) { (names, whats, ends), constraints ->
         val gap = Measure.gap.roundToPx()
@@ -179,6 +182,12 @@ internal fun WorkWords(name: String, what: String, modifier: Modifier = Modifier
         }
     }
 }
+
+/** Words of a line, in which lights up what is looked for. */
+@Composable
+private fun LitText(words: String, modifier: Modifier, tint: Color, style: TextStyle, maxLines: Int, overflow: TextOverflow) =
+    if (LocalSought.current.isEmpty()) Text(words, modifier, color = tint, style = style, maxLines = maxLines, overflow = overflow)
+    else Text(lit(words), modifier, color = tint, style = style, maxLines = maxLines, overflow = overflow)
 
 /** Where the words of its first line stand. */
 private fun Placeable.base() = this[FirstBaseline].let { if (it == AlignmentLine.Unspecified) height else it }
@@ -252,11 +261,11 @@ internal fun TurnRow(room: ChatRoom, row: ChatRow.Fold) {
     Column {
         FoldLine(if (row.steps > 0) how + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else how, row.open,
             Modifier.testTag("fold-${row.turn.id}"), waits = ended == Ended.Plan, failed = row.failed, press = {
-                room.stand.presses()
+                room.stand.presses(row.key, !row.open)
                 room.turns.press(row.turn.id)
             }.takeIf { row.opens })
         if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 6.dp)) {
-            room.stand.presses()
+            room.stand.presses(row.key, true)
             room.turns.open(row.turn.id) { room.opened[row.turn.id] = true }
         }
     }
@@ -287,13 +296,30 @@ internal fun RunRow(room: ChatRoom, row: ChatRow.Run) {
     val parts = sums.map { (kind, count) -> pluralStringResource(RUNS[kind] ?: R.plurals.run_tools, count, count) }
     val locale = LocalConfiguration.current.locales[0]
     val pictures = remember(row) { row.items.flatMap(ChatPicture::of) }
+    val (words, lost) = calm(parts.joinToString(", ").replaceFirstChar { it.titlecase(locale) } to failed)
     Column {
-        FoldLine(parts.joinToString(", ").replaceFirstChar { it.titlecase(locale) }, row.open, Modifier.testTag("run-${row.id}"), among = true, failed = failed) {
-            room.opens("run" + row.id, !row.open)
+        FoldLine(words, row.open, Modifier.testTag("run-${row.id}"), among = true, failed = lost) {
+            room.opens("run" + row.id, !row.open, row.key)
         }
-        if (pictures.isNotEmpty() && !row.open) ChatStrip(room, pictures, Modifier.padding(start = Work.words, top = 4.dp, bottom = 6.dp)) { room.opens("run" + row.id, true) }
+        if (pictures.isNotEmpty() && !row.open) ChatStrip(room, pictures, Modifier.padding(start = Work.words, top = 4.dp, bottom = 6.dp)) { room.opens("run" + row.id, true, row.key) }
     }
 }
+
+/** What a line [now] says, but no quicker than it can be read: steps that end one after the other would have its words flicker. */
+@Composable
+private fun <T> calm(now: T): T {
+    var shown by remember { mutableStateOf(now) }
+    val since = remember { longArrayOf(SystemClock.uptimeMillis()) }
+    LaunchedEffect(now) {
+        if (now == shown) return@LaunchedEffect
+        delay(since[0] + CALM - SystemClock.uptimeMillis())
+        shown = now
+        since[0] = SystemClock.uptimeMillis()
+    }
+    return shown
+}
+
+private const val CALM = 1_500L
 
 /** What the steps of a run did, by their verb; any other is another step. */
 private val RUNS = mapOf("read" to R.plurals.chat_run_read, "search" to R.plurals.chat_run_search, "edit" to R.plurals.chat_run_edit, "run" to R.plurals.chat_run_run,
@@ -381,7 +407,7 @@ internal fun CrewRow(room: ChatRoom, row: ChatRow.Crew) {
     val size = Work.mark.grown()
     WorkRow(Modifier.fillMaxWidth().testTag("crew-${row.id}"), {
         if (sum.works > 0) TurningRing(size = size) else Glyph(G.Bot, tint = if (sum.failed > 0) ink.danger else ink.muted, size = size)
-    }, { room.opens(crewKey(row.id), !row.open) }, folded(row.open)) {
+    }, { room.opens(crewKey(row.id), !row.open, row.key) }, folded(row.open)) {
         WorkWords(pluralStringResource(R.plurals.now_agents, row.items.size, row.items.size), parts.joinToString(", "), Modifier.weight(1f), told = true, runs = sum.works > 0) {
             if (sum.works > 0) Since(room, sum.began) else if (sum.ms != null) Count(duration(sum.ms), ink.muted)
         }
@@ -411,7 +437,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
     val press = {
         // Of a command only the end is shown, which is here.
         if (!open && cut && verb != "run") room.whole(item.id)
-        room.opens(item.id, !open)
+        room.opens(item.id, !open, row.key)
     }
     Column(Modifier.fillMaxWidth().within(depth)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -576,7 +602,7 @@ internal fun ThoughtRow(room: ChatRoom, thought: ChatItem, depth: Int, spot: Cha
     val item = room.live(thought)
     val more = item.text.isNotBlank()
     val open = more && room.opened[item.id] == true
-    val press = { room.opens(item.id, !open) }.takeIf { more }
+    val press = { room.opens(item.id, !open, "h" + item.id) }.takeIf { more }
     val tagged = Modifier.fillMaxWidth().testTag("thought-${item.id}")
     Column(Modifier.fillMaxWidth().within(depth)) {
         if (item.open) {
@@ -627,7 +653,7 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     }
     val whole = room.opened[item.id] == true
     val what = if ((code != null || beforehand) && !whole) visible(line, breaks = false).replace('\n', ' ') else ""
-    val press = { room.opens(item.id, !whole) }
+    val press = { room.opens(item.id, !whole, "a" + item.id) }
     Column {
         WorkRow(Modifier.fillMaxWidth().testTag("answered-${item.id}"), {
             val sign = answeredSign(item)

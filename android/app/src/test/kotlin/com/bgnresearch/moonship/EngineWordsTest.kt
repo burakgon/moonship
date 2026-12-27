@@ -197,6 +197,8 @@ class EngineWordsTest {
             "Thinking" to "Düşünüyor", "Stopping…" to "Durduruluyor…", "Starting Claude Code" to "Claude Code başlatılıyor",
             "Claude is overloaded, retrying (3 of 10)" to "Claude çok yoğun, yeniden deneniyor (3/10)")) assertEquals(turkish, words.now(told, null))
         assertEquals("Düşünüyor", words.now("Thinking", step(kind = "thought")))
+        assertEquals("Codex henüz durmadı. Bir daha Durdur’a basmak onu ve arka planda çalıştırdıklarını sonlandırır.",
+            words.now("Codex has not stopped yet. Stop again ends it, and what it runs in the background.", null))
         assertEquals("Okuyor: src/a.rs", words.now("Reading src/a.rs", step()))
         assertEquals("Okuyor: src/a.rs ve 2 tane daha", words.now("Reading src/a.rs and 2 more", step()))
         assertEquals("Waiting for the build", words.now("Waiting for the build", step(""","about":"Waiting for the build"""")))

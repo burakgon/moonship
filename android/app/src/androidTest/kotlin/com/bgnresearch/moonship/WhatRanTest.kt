@@ -276,7 +276,7 @@ internal class WhatRanTest {
         tap("ran-row-others")
         gone("ran-sheet")
         seen("step-s3")
-        assertEquals("ft", main { room.sought })
+        assertEquals("ft", main { room.goTo?.row })
         assertNull(main { room.ran.turn })
     }
 

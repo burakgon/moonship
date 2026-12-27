@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 /** The finished turns of a chat that were told folded (0.48): what is out of sight in one is not here. One that a person opens stands as it did until all of it
  * is, which is asked for one turn after the other, the newest first; after a moment it says that it is on its way, and where it did not come, that. What one was
  * opened for [comes] only then. */
-internal class ChatTurns(private val line: ChatLine, private val scope: CoroutineScope, private val opened: MutableMap<String, Boolean>, private val comes: () -> Unit = {}) {
+internal class ChatTurns(private val line: ChatLine, private val scope: CoroutineScope, private val opened: MutableMap<String, Boolean>, private val comes: (String) -> Unit = {}) {
     enum class Rest { Coming, Failed }
 
     /** Those that stand folded until all of them is here, each with the number of its steps, 0 where nobody told it. */
@@ -62,23 +62,30 @@ internal class ChatTurns(private val line: ChatLine, private val scope: Coroutin
         if (opens(turn)) again(turn) else press(turn)
     }
 
-    /** Whether [step], which is held, has no place in the chat yet: it is from before the part that is here, and only counted until its page comes. */
-    fun far(step: ChatItem) = line.more && line.item(step.id) != null && begun(line.items, line.more, line.floor).none { it.id == step.id }
+    /** Whether what is called [id] has no place in the chat yet: it is from before the part that is here, and at most a step that is counted until its page comes. */
+    fun far(id: String) = line.more && begun(line.items, line.more, line.floor).none { it.id == id }
 
     private var reaches: Job? = null
+    /** What was asked for is on its way here, and the chat goes there then. */
+    var goes by mutableStateOf(false)
+        private set
 
-    /** Asks for older items until [step], which is [far], has its place, and then does [sight]. */
-    fun reach(step: ChatItem, sight: () -> Unit) {
+    /** Asks for older items until what is called [id], or the [turn] it is in, has its place, then for all of that turn, and does [sight]. */
+    fun reach(id: String, turn: String? = null, sight: () -> Unit) {
         stays()
+        goes = true
         reaches = scope.launch {
-            try {
-                while (far(step)) line.older(200)
+            val came = try {
+                while (far(turn ?: id)) line.older(200)
+                if (turn != null && lacks(turn)) line.wholeTurn(turn)
+                true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                return@launch
+                false
             }
-            sight()
+            goes = false
+            if (came) sight()
         }
     }
 
@@ -86,6 +93,7 @@ internal class ChatTurns(private val line: ChatLine, private val scope: Coroutin
     fun stays() {
         reaches?.cancel()
         reaches = null
+        goes = false
     }
 
     /** The conversation told something; [before]: what was held until then. */
@@ -101,7 +109,7 @@ internal class ChatTurns(private val line: ChatLine, private val scope: Coroutin
         cut.retainAll { opens(it) && lacks(it) }
         stood.retainAll { opens(it) && it in line.left }
         val still = cut.associateWith { 0 } + line.left.filterKeys { it !in stood }
-        if (left.keys.any { it !in still && opens(it) }) comes()
+        left.keys.firstOrNull { it !in still && opens(it) }?.let(comes)
         left = still
         if (line.ready) for (turn in sights.keys.filterNot(::lacks)) sights.remove(turn)?.invoke()
         asks?.let {

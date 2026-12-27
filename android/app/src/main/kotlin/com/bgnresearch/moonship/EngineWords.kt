@@ -115,7 +115,8 @@ internal class EngineWords(table: String) {
         val told = when {
             own.isNotEmpty() -> words
             step?.kind == "step" -> listOf(step(step.title, step.json.optString("verb"), step.state), step.acted.lineSequence().first()).filter { it.isNotEmpty() }.joinToString(": ")
-            else -> say(words)
+            // Of a stop that is not heard it says two sentences (0.49).
+            else -> say(words).let { if (it == words) sentences(words) else it }
         }
         return if (beside == null) told else others!!.fill(beside) { if (it == words) told else it }
     }

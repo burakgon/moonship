@@ -107,19 +107,18 @@ class ChatTurnsTest {
     @Test fun aStepFromBeforeThePartIsCountedAndItsPageComesAsOneGoesToIt() = played(more = true) {
         program.set(JSONObject("""{"id":"far","kind":"step","at":-5,"verb":"agent","state":"doing","turn":"old"}"""))
         soon()
-        val far = line.item("far")!!
-        assertEquals(listOf(true, 1), listOf(turns.far(far), line.items.goingOn().size))
+        assertEquals(listOf(true, 1), listOf(turns.far("far"), line.items.goingOn().size))
         program.knows["page"] = JSONObject("""{"more":false,"items":[{"id":"old","kind":"turn","at":-6,"end":"done"}]}""")
         var seen = 0
         program.slow = true
-        turns.reach(far) { seen++ }
+        turns.reach("far") { seen++ }
         turns.stays()
         program.slow = false
         soon()
-        assertEquals(listOf(0, true), listOf(seen, turns.far(far)))
-        turns.reach(far) { seen++ }
+        assertEquals(listOf(0, true), listOf(seen, turns.far("far")))
+        turns.reach("far") { seen++ }
         soon()
-        assertEquals(listOf(1, false, 200), listOf(seen, turns.far(far), program.did("page").last().getInt("count")))
+        assertEquals(listOf(1, false, 200), listOf(seen, turns.far("far"), program.did("page").last().getInt("count")))
     }
 
     private companion object { const val SOON = 30L }

@@ -54,7 +54,7 @@ class ChatRowsTest {
             when (chance.nextInt(16)) {
                 0 -> tell(new("user", null).put("text", "Go on").put("state", listOf("sent", "waiting").random(chance)))
                 1 -> if (chance.nextInt(4) == 0) tell(new("turn", null).put("began", 1_000).also { turns += it.getString("id") })
-                2 -> turn?.let { tell(JSONObject(told.getValue(it).toString()).put("ms", 5_000).put("end", listOf("done", "failed", "stopped").random(chance))) }
+                2 -> turn?.let { tell(JSONObject(told.getValue(it).toString()).put("ms", 5_000).put("end", listOf("done", "failed", "stopped", "unknown").random(chance))) }
                 3, 4, 5 -> tell(new("step", turn, late ?: (++at).toDouble()).put("verb", listOf("run", "agent").random(chance)).put("title", "Ran").put("state", listOf("doing", "done", "failed").random(chance)))
                 6 -> any("step")?.let { of -> tell(new("step", of.optString("turn").ifEmpty { null }).put("verb", "read").put("title", "Read").put("state", "done").put("in", of.getString("id"))) }
                 7 -> any("step")?.let { tell(JSONObject(it.toString()).put("state", listOf("done", "failed").random(chance))) }
@@ -436,7 +436,11 @@ class ChatRowsTest {
         assertEquals(listOf("line of t", "words x", "foot of t", "lost t"), told(turn("failed"), work("s"), words("x")))
         // That its files could not be kept says nothing of why it failed.
         assertEquals(listOf("line of t", "note unkept-1", "words x", "foot of t", "lost t"), told(turn("failed"), work("s"), note("unkept-1"), words("x")))
-        assertEquals(listOf("line of t", "words x", "foot of t", "note why", "lost t"), told(turn("unknown"), work("s"), words("x"), note("why")))
+        // One that was cut off is told of once, too: by the program's note, else at the end of the conversation, and long after by its line alone.
+        assertEquals(listOf("line of t", "words x", "foot of t", "note cut"), told(turn("unknown"), work("s"), words("x"), note("cut", ""","of":"cut-off"""")))
+        assertEquals(listOf("line of t", "words x", "foot of t", "lost t"), told(turn("unknown"), work("s"), words("x")))
+        assertEquals(listOf("line of t", "words x", "foot of t", "line of t2", "words y", "foot of t2"),
+            told(turn("unknown"), work("s"), words("x"), turn("done", id = "t2"), work("s2", turn = "t2"), words("y", turn = "t2")))
     }
 
     @Test fun aNoteOffersUpToThreeThings() {

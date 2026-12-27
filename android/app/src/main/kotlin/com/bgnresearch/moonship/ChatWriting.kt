@@ -473,11 +473,15 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     // Saying it.
 
+    /** What the finger is to feel of it, while somebody looks at this chat. */
+    var feels: (Felt) -> Unit = {}
+
     /** Says what stands in the field: now, read at the agent's next step, or after the turn. A waiting message that was changed goes back
      * to its place. */
     fun send(now: Boolean) {
         typed(draft)
         if (empty || waits) return
+        feels(Felt.Heard)
         problem = null
         val all = written()
         val text = withQuotes(all.quotes, all.text.trim())
@@ -510,6 +514,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val command = commandIn(typed).orEmpty()
         problem = if (command.isEmpty()) says.empty else if (!line.ready) says.away else null
         if (problem != null) return
+        feels(Felt.Heard)
         val key = UUID.randomUUID().toString()
         put(ChatWritten(""))
         sends(key)
@@ -522,6 +527,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
             } catch (cancelled: CancellationException) { throw cancelled }
                 catch (refusal: ChatRefusal) { refusal.words }
                 catch (_: Exception) { says.lost }
+            feels(Felt.Failed)
             if (!clear) return@launch run { problem = says.not(typed, why) }
             show(typed)
             changed(typed, null, runs = true)
@@ -608,6 +614,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         unqueued()
         // The one whose place it was to take stands there still, with the same words: only why is said.
         if (outgoing.instead != null) {
+            feels(Felt.Failed)
             outgoing.once?.let(once::remove)
             problem = why
             return done(outgoing)
@@ -616,6 +623,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         // It went as it was while it was on its way back to its place: there is nothing more to say of it.
         if (waiting != null && waiting.state != "waiting" && waiting.text == outgoing.text && outgoing.files.isEmpty() &&
             outgoing.kept.map { it.optString("path") } == waiting.onComputer().map { it.optString("path") }) return done(outgoing)
+        feels(Felt.Failed)
         // The message it was changed from went, or is out of the queue: what was written is one of its own from now on.
         val alone = outgoing.takes != null && waiting?.state != "waiting"
         change(at, outgoing.with(UUID.randomUUID().toString(), outgoing.takes?.takeUnless { alone }, outgoing.place?.takeIf { waiting == null || !alone }, why))

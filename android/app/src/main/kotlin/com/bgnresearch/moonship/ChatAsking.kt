@@ -140,7 +140,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         val seen = turn
         going = scope.launch {
             delay(SEEN)
-            if (seen == turn) finish()
+            if (seen == turn) gives()
         }
     }
 
@@ -300,6 +300,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     fun answer(card: ChatItem, choice: String, words: String? = null) {
         if (card.id in answering) return
         val told = plans.message(card, words) ?: return notTaken.set(card.id, ChatPlans.TOO_MUCH)
+        writing.feels(Felt.Heard)
         answering.add(card.id)
         notTaken.remove(card.id)
         onAnswer()
@@ -319,6 +320,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     fun choose(choice: String) {
         val card = card as? ChatAsk.Question ?: return
         if (card.item.id in answering) return
+        writing.feels(Felt.Heard)
         going?.cancel()
         val draft = draft(card)
         val front = card.front(draft)
@@ -365,6 +367,11 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
      * field ([words]) the words are the answer, whatever is chosen. With the last of them all are given. While the agent does not ask it, it
      * takes no answer and keeps all. */
     fun finish(skip: Boolean = false, words: Boolean = false) {
+        if (card.let { it is ChatAsk.Question && it.item.id !in answering }) writing.feels(Felt.Heard)
+        gives(skip, words)
+    }
+
+    private fun gives(skip: Boolean = false, words: Boolean = false) {
         val card = card as? ChatAsk.Question ?: return
         val id = card.item.id
         if (id in answering) return

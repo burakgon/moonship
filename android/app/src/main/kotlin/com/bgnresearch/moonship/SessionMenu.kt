@@ -23,6 +23,8 @@ internal enum class SessionAct {
 internal class SessionOffers(
     /** What is seen: a file, or a conversation as a chat; else a Terminal. */
     val file: Boolean = false, val chat: Boolean = false,
+    /** The chat's program finds words in it (0.49). */
+    val finds: Boolean = false,
     /** A Moonship's tab and not a shell over plain SSH: it has a name, and its folder may have changes. */
     val named: Boolean = true,
     val changed: String? = null, val files: Boolean = true,
@@ -38,8 +40,7 @@ internal class SessionOffers(
 )
 
 /** "…" of a session, one menu for a chat, a Terminal and a file: the workspace's places, what belongs to what is in front, and its name
- * and its end. A chat has About, where all of it stands that its agent tells, and no Find, for the app finds nothing in one. [actions] are the
- * project's own, where there are any. */
+ * and its end. A chat has About, where all of it stands that its agent tells. [actions] are the project's own, where there are any. */
 internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> Unit)?, act: (SessionAct) -> Unit) {
     trio {
         if (can.named) item(t(R.string.changes), G.Diff, "workspace-changes", can.changed) { act(SessionAct.Changes) }
@@ -47,7 +48,7 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
         if (can.pull != null) item(t(R.string.pull_menu), G.GitPullRequest, "workspace-pull", can.pull) { act(SessionAct.Pull) }
     }
     group {
-        if (!can.chat && !can.file) item(t(R.string.space_find), G.Search, "terminal-find") { act(SessionAct.Find) }
+        if (if (can.chat) can.finds else !can.file) item(t(R.string.space_find), G.Search, if (can.chat) "chat-find" else "terminal-find") { act(SessionAct.Find) }
         if (can.asChat) item(t(R.string.chat_continue_chat), G.MessagesSquare, "as-chat") { act(SessionAct.AsChat) }
         if (can.chat) item(t(R.string.session_about), G.Info, "chat-status") { act(SessionAct.About) }
         item(t(R.string.browser), G.Globe, "workspace-browser") { act(SessionAct.Browser) }
@@ -107,7 +108,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
     val host = state.host
     val document = session.document
     return SessionOffers(
-        file = document != null, chat = document == null && room != null, named = !session.raw,
+        file = document != null, chat = document == null && room != null, finds = room?.hello?.find == true, named = !session.raw,
         changed = host.projects.active?.let { changedWords(host.ships.looksOf(it).values) },
         files = host.canUseFiles || !session.raw, pull = ws?.let { row -> host.request(row)?.let { pullWords(it, row.called(it.number, it.of), watched = host.board.pulls[it.of] != null) } },
         screens = host.canReadVideo,
@@ -163,7 +164,7 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.Changes -> openChanges()
         SessionAct.Files -> if (!target.selected || !fleet.beside("files")) open { if (host.canUseFiles) FileBrowser(host, session) else ProjectFilesPage(session) }
         SessionAct.Pull -> if (ws != null && (!target.selected || !fleet.beside("pull"))) open { PullPage(host, ws, of = host.request(ws)?.of ?: host.ships.stands(ws)) }
-        SessionAct.Find -> target.session.openFind()
+        SessionAct.Find -> host.find(target.session)
         SessionAct.About -> if (target.selected && room != null) fleet.about(session, room)
         SessionAct.Browser -> open { BrowserPage(host) }
         SessionAct.Screens -> open { LivePage(host) }

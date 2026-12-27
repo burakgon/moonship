@@ -116,17 +116,21 @@ internal fun lastLine(state: ChatState?, @StringRes going: Int?, last: ChatRow?,
 
 @Composable
 internal fun LastLineRow(room: ChatRoom, line: LastLine) = NowLine(room,
-    if (line.own != 0) t(line.own) else saidNow(line.words, line.step?.let(room.line::item)), line.since, Modifier.testTag("chat-now"), line.until)
+    if (line.own != 0) t(line.own) else saidNow(line.words, line.step?.let(room.line::item)), line.since, Modifier.testTag("chat-now"), line.until,
+    // Of a stop that is not heard it says what the next one does.
+    whole = room.state?.phase == "stopping")
 
 /** What the agent does now, in [words], with the time behind them. It is as high as what stands under an answer: that has its place as the turn ends. [open]: whether
- * more of it stands under it, where there is more, which a [press] opens and folds. */
+ * more of it stands under it, where there is more, which a [press] opens and folds. [whole]: nothing of the words is cut. */
 @Composable
-internal fun NowLine(room: ChatRoom, words: String, since: Long?, modifier: Modifier = Modifier, until: Long? = null, open: Boolean? = null, press: (() -> Unit)? = null) {
+internal fun NowLine(room: ChatRoom, words: String, since: Long?, modifier: Modifier = Modifier, until: Long? = null, open: Boolean? = null, whole: Boolean = false,
+    press: (() -> Unit)? = null) {
     // Of a computer that is not reached nobody knows whether it still does.
     val there = room.host.online
     WorkRow(modifier.fillMaxWidth(), { TurningRing(size = Work.mark.grown(), still = prefs.reduceMotion || !there) }, press, open?.let { folded(it) }, over = NOW_OVER) {
         Row(Modifier.weight(1f), Arrangement.spacedBy(Measure.gap)) {
-            Text(words, Modifier.weight(1f, fill = false).alignByBaseline(), color = ink.muted, style = Type.row, maxLines = if (largeText) 2 else 1, overflow = TextOverflow.Ellipsis)
+            Text(words, Modifier.weight(1f, fill = false).alignByBaseline(), color = ink.muted, style = Type.row, maxLines = if (whole) Int.MAX_VALUE else if (largeText) 2 else 1,
+                overflow = TextOverflow.Ellipsis)
             if (there) Since(room, since, Modifier.alignByBaseline(), until)
             if (open != null) AtFirstLine(Type.row, width = 14.dp) { Glyph(G.ChevronRight, Modifier.rotate(if (open) 90f else 0f), tint = ink.muted, size = 14.dp.grown()) }
         }
@@ -287,7 +291,7 @@ internal fun TodosRow(room: ChatRoom, item: ChatItem) {
     val todos = remember(item) { Todos(item) }
     val open = room.opened[item.id] == true
     Column {
-        FoldLine(t(R.string.panel_todos) + " " + todos.count, open, Modifier.testTag("todos-${item.id}"), among = true) { room.opens(item.id, !open) }
+        FoldLine(t(R.string.panel_todos) + " " + todos.count, open, Modifier.testTag("todos-${item.id}"), among = true) { room.opens(item.id, !open, "p" + item.id) }
         if (open) Column(Modifier.padding(start = Work.words, bottom = 6.dp)) { for (step in todos.steps) TodoStep(step, works = false) }
     }
 }

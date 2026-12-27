@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -23,11 +24,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -68,6 +71,14 @@ internal enum class Over {
             else -> Nothing
         }
     }
+}
+
+/** What a finger feels of its press in a chat, unless the person has turned Touch Feedback off. */
+internal enum class Felt(val type: HapticFeedbackType) {
+    /** It was heard: Send, Stop, an answer, a choice. */
+    Heard(HapticFeedbackType.ContextClick),
+    /** What was to go did not. */
+    Failed(HapticFeedbackType.Reject),
 }
 
 /** What the round button in the field does; [Stopping], it waits for the turn to end, and does nothing. */
@@ -158,18 +169,23 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val focuses = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    // Find has the place of the field: nothing but what stops the chat, or asks, stands over it then.
+    val finding = room.finding
     // The keyboard is up for this field, and for no other.
-    val typing = focused && up
+    val typing = focused && up && finding == null
     // Neither a letter that is typed nor a step that is told makes the foot anew, but what becomes of the words by it.
     val card by remember(room) { derivedStateOf { room.card } }
     val saying by remember(room) { derivedStateOf { saying(room) } }
     // A line for the shell names its files as that does.
-    val found = if (focused && !saying.line) suggestions(room, session) else null
+    val found = if (focused && !saying.line && finding == null) suggestions(room, session) else null
     val ended = stood(room.ended)
     val tight = crowded()
-    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight)
+    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight && finding == null)
     // The ways of what is written have the room over the keyboard; without that there is room for both.
-    val live = (room.todos != null || room.going.isNotEmpty()) && (over == Over.Nothing || over == Over.Ways && !up)
+    val live = finding == null && (room.todos != null || room.going.isNotEmpty()) && (over == Over.Nothing || over == Over.Ways && !up)
+    // What was put into the field is gone on with there.
+    val calls = remember(finding) { writing.calls }
+    LaunchedEffect(finding, writing.calls) { if (finding != null && writing.calls != calls) room.endFind() }
     // How high the whole chat may be, which measures the list in it.
     val high = remember { mutableIntStateOf(0) }
     var page by remember { mutableStateOf<FootPage?>(null) }
@@ -191,6 +207,12 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         went[0] = writing.went
         if (focused && !keyed) focuses.clearFocus()
     }
+    val haptic = LocalHapticFeedback.current
+    val feels = prefs.haptics
+    DisposableEffect(writing, haptic, feels) {
+        if (feels) writing.feels = { haptic.performHapticFeedback(it.type) }
+        onDispose { writing.feels = {} }
+    }
     // Whether a stop is not heard shows in time.
     LaunchedEffect(room, room.state?.phase, room.state?.now?.text) { room.stops.follows(room::clock) }
     Column(Modifier.fillMaxWidth().layout { measurable, constraints ->
@@ -211,9 +233,10 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
                 Over.Suggestions -> if (found != null) SuggestionList(found, list) { does.choose(found, it) }
                 Over.Card -> card?.let { card ->
                     // For the room of the field, or a question by its arrow.
-                    val folds = typing || card is FootCard.Asks && room.asks.folds(card.ask)
+                    val folds = typing || finding != null || card is FootCard.Asks && room.asks.folds(card.ask)
                     CardSlot(room, card, folds, keys, if (folds) line else margins) {
                         if (typing) focuses.clearFocus()
+                        room.endFind()
                         room.asks.fold(false)
                     }
                 }
@@ -221,9 +244,10 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
                 Over.Nothing -> Unit
             }
         }
-        FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
+        if (finding == null) FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
         // What is written stays in sight also where the conversation takes no words any more.
-        if (room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens) { focused = it }
+        if (finding != null) ChatFindRow(room, finding)
+        else if (room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens) { focused = it }
         else StopRow(state, session, room, saying, over)
     }
     when (page) {

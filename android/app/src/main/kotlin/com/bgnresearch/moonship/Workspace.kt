@@ -58,7 +58,7 @@ internal fun Workspace(fleet: Fleet, host: Computer) {
                 host.endTalk(live)
             }
             val room = chat?.takeIf { it.state?.form != "terminal" } ?: talk
-            Box(Modifier.fillMaxWidth().weight(1f).steady(middle = room != null && active?.document == null).onPreviewKeyEvent { state.tabShortcut(it.nativeKeyEvent) }) {
+            Box(Modifier.fillMaxWidth().weight(1f).steady(middle = room != null && active?.document == null).onPreviewKeyEvent { state.tabShortcut(it.nativeKeyEvent) || state.chatShortcut(it.nativeKeyEvent) }) {
                 val document = active?.document
                 if (document != null) {
                     key(document) { WorkspaceEditor(fleet, document) }

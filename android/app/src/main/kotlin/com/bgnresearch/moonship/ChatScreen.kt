@@ -4,7 +4,11 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,10 +29,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
@@ -40,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -61,6 +71,9 @@ import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.foot
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.rememberHand
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -99,7 +112,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     LaunchedEffect(room, room.opened.toMap()) { turns.complete() }
     val last = lastLine(room.state, goingWords(room.inTerminal.going), rows.firstOrNull(), beside = room.going.helpers().isNotEmpty(), tells = room.hello?.tellsNow == true)
     // What waits stands at the end: the next few of it, and the next alone where there is little room.
-    val waiting = room.waitRows(if (keyboardUp() || shortWindow()) 1 else 3)
+    val up = keyboardUp()
+    val waiting = room.waitRows(if (up || shortWindow()) 1 else 3)
     val list = remember(stand) {
         val at = stand.place?.let(rows::holding) ?: -1
         if (at < 0) stand.follows = true
@@ -135,10 +149,14 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 row is ChatRow.Thought && row.item.grows -> row.copy(item = room.live(row.item))
                 else -> row
             }
-        // Of a thought that is folded nobody sees that it is marked.
-        }) { row -> if (row is ChatRow.Thought && room.opened[row.item.id] != true) emptyList() else ChatPiece.of(row, told) }
+        }, lights = { room.lights }) { row ->
+            // Of a thought that is folded nobody sees that it is marked.
+            if (row is ChatRow.Thought && room.opened[row.item.id] != true) emptyList() else ChatPiece.of(row, told) }
     }
-    SideEffect { marks.has(rows) }
+    SideEffect {
+        marks.has(rows)
+        stand.next = { key -> rows.getOrNull(rows.indexOfFirst { it.key == key } - 1)?.key }
+    }
     val agent = room.agentName()
     val marking = rememberMarking(marks, list, quotes = if (!room.writes || room.over) null else ({
         val said = marks.row as? ChatRow.Said
@@ -192,17 +210,24 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val hold = remember(list) { ListHold(list) { stand.follows } }
     // What is read stays where it is as the rows around it change. None of it left, the line that it folded into stands at the top.
     DisposableEffect(rows) {
-        if (!stand.follows) {
+        // Where the list goes from here itself, nothing is held.
+        if (!stand.follows && room.goTo == null) {
             val gone = hold.keep(rows, ahead)
             val turn = gone?.let { room.line.item(it.drop(1))?.turn }
             if (turn != null) rows.firstOrNull { it.key == "f$turn" }?.let { room.sought = it.key }
         }
         onDispose {}
     }
-    // What was pressed is laid out, a moment after it: the end is followed again where that is in sight still.
+    // What was pressed is laid out, a moment after it: what opened comes into sight, and the end is followed again where that is in sight still.
+    val least = with(density) { 56.dp.roundToPx() }
+    val still = prefs.reduceMotion
     LaunchedEffect(stand.presses) {
         if (!stand.opens) return@LaunchedEffect
         repeat(4) { withFrameNanos {} }
+        val seen = list.layoutInfo
+        val on = -stand.goesOn(seen.visibleItemsInfo.map { ChatStand.Row(it.key.toString(), it.offset, it.size) }, seen.viewportEndOffset - seen.afterContentPadding, least).toFloat()
+        // A finger that comes meanwhile has the list.
+        if (on < 0) try { if (still) list.scrollBy(on) else list.animateScrollBy(on) } catch (_: CancellationException) { ensureActive() }
         stand.opened(list.firstVisibleItemScrollOffset.takeIf { list.firstVisibleItemIndex == 0 && !marks.stands })
     }
     // What one says is seen to go, wherever in the conversation one was reading.
@@ -234,18 +259,27 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             }
         }
     }
-    /** Brings the row [key] to the top, with what comes after it under that; whether it is there. */
-    suspend fun brings(key: String): Boolean {
+    /** Brings the row [key] to the top, with what comes after it under that; or into the [middle], at the first of the words that light up in it, else as a whole where it has room. Whether it is
+     * there. */
+    suspend fun brings(key: String, middle: Boolean = false): Boolean {
         val at = rows.indexOfFirst { it.key == key }
         if (at < 0) return false
         stand.follows = false
         list.scrollToItem(at + ahead)
         val seen = list.layoutInfo
-        seen.visibleItemsInfo.firstOrNull { it.key == key }?.let { list.scrollBy(it.offset + it.size - (seen.viewportEndOffset - seen.afterContentPadding).toFloat()) }
+        val row = seen.visibleItemsInfo.firstOrNull { it.key == key } ?: return true
+        val room = seen.viewportEndOffset - seen.afterContentPadding
+        val lit = if (middle) marking.lit(key) else null
+        list.scrollBy(lit ?: if (middle && row.size < room) row.offset + (row.size - room) / 2f else (row.offset + row.size - room).toFloat())
         return true
     }
-    // A step that was pressed among those that go on, and a turn whose commands were asked for.
-    LaunchedEffect(room.goTo, rows) { if (room.goTo?.let { brings(it) } == true) room.goTo = null }
+    // A step that was pressed among those that go on, a turn whose commands were asked for, and what was found: a ring tells where that is.
+    LaunchedEffect(room.goTo, rows) {
+        val jump = room.goTo ?: return@LaunchedEffect
+        // Its row comes with what was opened for it; one that does not is waited for no longer.
+        if (brings(jump.row, jump.middle)) room.landed = Landed(jump.row) else delay(1_000)
+        room.goTo = null
+    }
     LaunchedEffect(room.sought, rows) { if (room.sought?.let { brings(it) } == true) room.sought = null }
     val draws = remember(room, hold) { ChatDraws(ChatDrawings.shared, hold) { room.drawing = it } }
     val scope = rememberCoroutineScope()
@@ -275,7 +309,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             CompositionLocalProvider(LocalChatLink provides link, LocalCodeFiles provides files) { Column(Modifier.foot()) { ChatFoot(state, session, room) } }
         },
             at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + ahead } }) {
-            Box(Modifier.fillMaxSize().then(hand.touch)) {
+            Box(Modifier.fillMaxSize().then(hand.touch).lowersKeyboard(up)) {
                 LazyColumn(
                     Modifier.fillMaxSize().then(marking.touch).onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
                     contentPadding = PaddingValues(horizontal = SIDES, vertical = ENDS),
@@ -283,9 +317,10 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     waits(room, waits, queue)
                     if (last != null) item(NOW, NOW) { LastLineRow(room, last) }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
-                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files) {
+                        val sought = room.lights?.takeIf { it.row == row.key }?.words.orEmpty()
+                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files, LocalSought provides sought) {
                             // What opens or grows does so under its line; words, and what is drawn among them, hold themselves.
-                            Box(if (row is ChatRow.Words) Modifier else Modifier.heldBy(hold), propagateMinConstraints = true) {
+                            Box((if (row is ChatRow.Words) Modifier else Modifier.heldBy(hold)).then(if (bubble(row)) Modifier else Modifier.rings(room, row.key)), propagateMinConstraints = true) {
                                 ChatRowView(room, session, state, row, marks, link)
                             }
                         }
@@ -314,6 +349,38 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     PlanNoteSheet(state.fleet, room)
     // Where its plan ran out in the middle of the work, the other one is told to go on with it.
     if (room.continuing) ContinuePicker(room, null, room.app(R.string.going_go_on_words).takeIf { room.hindrance == Hindrance.Plan }) { room.continuing = false }
+}
+
+/** The keyboard, where it is [up], goes as one scrolls to what was said before, or taps on what one reads: then that has its room. */
+@Composable
+private fun Modifier.lowersKeyboard(up: Boolean): Modifier {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val stands by rememberUpdatedState(up)
+    val scrolls = remember(keyboard) {
+        object : NestedScrollConnection {
+            /** It is told so once, until that finger is lifted. */
+            private var told = false
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // The finger goes down to what is older.
+                if (stands && !told && source == NestedScrollSource.UserInput && available.y > 0) {
+                    told = true
+                    keyboard?.hide()
+                }
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                told = false
+                return Velocity.Zero
+            }
+        }
+    }
+    return nestedScroll(scrolls).pointerInput(keyboard) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            // A press on something is for that.
+            if (waitForUpOrCancellation() != null && stands) keyboard?.hide()
+        }
+    }
 }
 
 /** Where older items are on their way. */
@@ -398,6 +465,9 @@ private fun Beginning(room: ChatRoom, session: Session) {
     }
 }
 
+/** Whether it is a message of the person's, whose plane has an edge of its own. */
+private fun bubble(row: ChatRow) = row is ChatRow.Said && partOf(row.item) == null
+
 @Composable
 internal fun ChatRowView(
     room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow,
@@ -450,17 +520,18 @@ private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, link: (String)
             Column(horizontalAlignment = Alignment.End) {
                 if (quotes != null) {
                     val open = room.opened["quotes-${item.id}"] == true
-                    QuotedLine(quotes.all, item.id, open, most, link) { room.opens("quotes-${item.id}", !open) }
+                    QuotedLine(quotes.all, item.id, open, most, link) { room.opens("quotes-${item.id}", !open, "u" + item.id) }
                 }
                 Box {
                     // A press offers Copy and Edit from Here (0.29); a long press marks words, as in all that was said.
                     Text(if (whole) words else first ?: words, Modifier.widthIn(max = most).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { menu = true }.background(Plane.field)
+                        .rings(room, "u" + item.id, 20.dp)
                         .semantics { contentDescription = spoken }.padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}").markable(spot, lines),
                         color = ink.text.copy(alpha = if (sending) .6f else 1f), style = SAID, onTextLayout = lines, overflow = TextOverflow.Ellipsis,
                         maxLines = if (whole || first == null) Int.MAX_VALUE else FOLDED)
                     Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu, { menu = false }, repeat) }
                 }
-                if (first != null) ShowAll("said-all-${item.id}", whole) { room.opens("said-${item.id}", !whole) }
+                if (first != null) ShowAll("said-all-${item.id}", whole) { room.opens("said-${item.id}", !whole, "u" + item.id) }
             }
         }
         // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.

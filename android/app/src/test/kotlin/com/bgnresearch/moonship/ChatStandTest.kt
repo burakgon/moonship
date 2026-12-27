@@ -100,7 +100,7 @@ class ChatStandTest {
     /** What was pressed keeps its line, and what it opens comes under that: the end is followed again only from where it is in sight still. */
     @Test fun whatIsPressedAtTheEndLeavesItUntilItIsKnownWhereThatIs() {
         sees()
-        stand.presses()
+        stand.presses("s1", true)
         assertFalse(stand.follows)
         // It opens under its line, and pushes what stood there out of sight.
         under = 30; sees()
@@ -113,12 +113,30 @@ class ChatStandTest {
         moves(-20)
         assertTrue(stand.follows)
         // Folded again, the end is in sight as it was.
-        stand.presses()
+        stand.presses("s1", false)
         stand.opened(0)
         assertTrue(stand.follows)
-        stand.presses()
+        stand.presses("s1", true)
         stand.opened(null)
         assertFalse(stand.follows)
+    }
+
+    /** As the window has it (`place.rs`): the finger keeps its line, but for what would open where nobody sees it. */
+    @Test fun whatOpensUnderTheViewComesIntoSight() {
+        /** How far it goes on once a row that stands so far over the edge opens to rows, or in [itself], so high; the row that was under it is in sight still where these leave it there. */
+        fun on(at: Int, high: Int, itself: Boolean = false, open: Boolean = true): Int {
+            val under = ChatStand.Row("under", at - 40, 40)
+            stand.next = { "under" }
+            stand.sees(listOf(under, ChatStand.Row("line", at, 30)), null, SLACK, 400) { true }
+            stand.presses("line", open)
+            if (!itself && open) stand.next = { "new" }
+            val line = if (itself) ChatStand.Row("line", at - high, 30 + high) else ChatStand.Row("line", at, 30)
+            return stand.goesOn(listOfNotNull(under.copy(at = under.at - high).takeIf { it.at + it.high > 0 }, line), 540, 56)
+        }
+        assertEquals("all of it, and of much the half of a view", listOf(120, 80, 270, 270), listOf(on(0, 120, itself = true), on(20, 100, itself = true), on(0, 900, itself = true), on(0, 900)))
+        assertEquals("some of it is in sight, or all", listOf(0, 0, 0), listOf(on(100, 900), on(50, 40), on(100, 900, itself = true)))
+        assertEquals("it folds", 0, on(0, 0, open = false))
+        assertEquals("nothing came yet", 0, stand.goesOn(emptyList(), 540, 56))
     }
 
     /** Over the end what waits is in sight too: what is read is a row of the conversation. */

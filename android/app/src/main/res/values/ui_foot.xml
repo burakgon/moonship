@@ -25,6 +25,8 @@
         <item quantity="one">1 line</item>
         <item quantity="other">%d lines</item>
     </plurals>
+    <!-- The bar of Find, in the place of the field: over all of the conversation. -->
+    <string name="chat_find">Find in This Chat</string>
     <string name="foot_waits_turn">It waits its turn: it goes once the question above is answered.</string>
     <string name="foot_from_before">This Terminal shows another conversation now: what you wrote for the one before stands here.</string>
     <string name="foot_a_file">A file</string>

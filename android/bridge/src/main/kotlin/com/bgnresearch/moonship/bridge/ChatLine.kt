@@ -192,6 +192,8 @@ class ChatHello internal constructor(json: JSONObject) {
     val ahead: Long? = json.tally("clock")?.takeIf { it > 0 }?.let { it - System.currentTimeMillis() }?.let { if (it in -999..999) 0 else it }
     /** Whether its program tells which files an answer names in plain words (0.48). */
     val paths: Boolean = json.optBoolean("paths")
+    /** Whether it finds words in all of the conversation (0.49). */
+    val find: Boolean = json.optBoolean("find")
     /** Whether it tells what its agent does now ([ChatState.now]), and which list of that stands ([ChatState.todos]). */
     val tellsNow: Boolean = from(48)
     val tellsTodos: Boolean = from(49)

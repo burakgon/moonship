@@ -244,7 +244,7 @@ internal fun Given(room: ChatRoom, item: ChatItem, part: String, spot: ChatSpot?
             SaidMenu(room, item, menu, { menu = false })
         }
         val row = with(LocalDensity.current) { SAID.lineHeight.toDp() }
-        FoldedRows(row * 4 + 12.dp, row * 3 + 6.dp, whole, Modifier.padding(start = Work.words), { ShowAll("said-all-${item.id}", whole, Modifier.offset(x = (-10).dp)) { room.opens("said-${item.id}", !whole) } }) {
+        FoldedRows(row * 4 + 12.dp, row * 3 + 6.dp, whole, Modifier.padding(start = Work.words), { ShowAll("said-all-${item.id}", whole, Modifier.offset(x = (-10).dp)) { room.opens("said-${item.id}", !whole, "u" + item.id) } }) {
             ChatMarkdownView(readCached(item.text, open = false), link, Modifier.fillMaxWidth(), spot = spot)
         }
     }

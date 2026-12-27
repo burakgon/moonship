@@ -405,7 +405,7 @@ internal class AboutTest {
         about(*ALL) { full() }
         tap("going-look")
         assertEquals(1, left)
-        assertEquals("slook", chat.room.goTo)
+        assertEquals("slook", chat.room.goTo?.row)
         assertEquals(true, chat.room.opened["look"])
     }
 
@@ -446,7 +446,7 @@ internal class AboutTest {
         assertFalse(there("about-problem"))
         tap("going-run")
         assertEquals(0, left)
-        assertEquals("srun", chat.room.goTo)
+        assertEquals("srun", chat.room.goTo?.row)
     }
 
     // How it looks

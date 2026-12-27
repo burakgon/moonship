@@ -43,6 +43,14 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
         return false
     }
 
+    /** Find in the chat that is shown, by the keys that open it in a Terminal; they put it away again. */
+    fun chatShortcut(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_F || !event.isMetaPressed && !(event.isCtrlPressed && event.isShiftPressed)) return false
+        val room = host.selectedSession?.let(host::chatShown)?.takeIf { it.finding != null || it.hello?.find == true } ?: return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) if (room.finding == null) room.find() else room.endFind()
+        return true
+    }
+
     fun shortcut(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
         val terminal = host.selectedSession ?: return false

@@ -17,6 +17,8 @@
         <item quantity="one">%d dosya değişti</item>
         <item quantity="other">%d dosya değişti</item>
     </plurals>
+    <string name="about_messages">Mesajlarınız</string>
+    <string name="about_messages_none">Henüz bir şey söylenmedi</string>
     <string name="about_review">Değişiklikleri İncele</string>
     <string name="about_compact">Konuşmayı Özetle</string>
     <string name="about_version">Sürüm</string>
@@ -33,7 +35,7 @@
     <string name="turn_stopped_after">%1$s sonra durduruldu</string>
     <string name="turn_failed">Başarısız</string>
     <string name="turn_failed_after">%1$s sonra başarısız oldu</string>
-    <string name="turn_ended">Sona erdi</string>
+    <string name="turn_cut_off">Yarıda kaldı</string>
     <!-- While the agent thinks; afterwards the same line says "Thought". -->
     <string name="thinking">Düşünüyor</string>
     <!-- In a line that says what several steps did: "Read 3 files, ran 1 agent, 2 other steps". -->

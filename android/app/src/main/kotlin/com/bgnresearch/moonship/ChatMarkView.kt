@@ -161,7 +161,30 @@ internal class ChatPieceNode(private var spot: ChatSpot, private var lines: Text
         invalidateDraw()
     }
 
+    private var lit: Path? = null
+    private var litOf: Pair<TextLayoutResult, String>? = null
+
+    /** The ground of the words in it that were looked for, where it is in the row that was found. */
+    private fun lit(laid: TextLayoutResult): Path? {
+        val sought = spot.marks.lights()?.takeIf { it.row == key.row }?.words ?: return null
+        if (litOf?.let { it.first === laid && it.second == sought } == true) return lit
+        val places = laid.layoutInput.text.text.places(sought)
+        litOf = laid to sought
+        lit = if (places.isEmpty()) null else Path().apply { for (place in places) addPath(laid.getPathForRange(place.min, place.max)) }
+        return lit
+    }
+
+    /** The middle of the first line of those words, as the [list] has it; none where they are not in it. */
+    fun litAt(list: LayoutCoordinates): Float? {
+        val at = at?.takeIf { it.isAttached } ?: return null
+        val laid = lines?.laid ?: return null
+        val sought = spot.marks.lights()?.takeIf { it.row == key.row }?.words ?: return null
+        val line = laid.layoutInput.text.text.places(sought).firstOrNull()?.let { laid.getLineForOffset(it.min) } ?: return null
+        return list.localPositionOf(at, Offset(0f, (laid.getLineTop(line) + laid.getLineBottom(line)) / 2)).y
+    }
+
     override fun ContentDrawScope.draw() {
+        lines?.laid?.let(::lit)?.let { drawPath(it, FOUND_TINT) }
         val laid = if (marked == null) null else lines?.laid
         if (laid != null) ground(laid)?.let { drawPath(it, spot.marks.ground) }
         drawContent()
@@ -283,6 +306,12 @@ internal class ChatMarking(
 
     /** Where the list begins, as all of the chat has it. */
     private fun corner(): Offset = box?.takeIf { it.isAttached }?.let { all?.takeIf { it.isAttached }?.localPositionOf(it, Offset.Zero) } ?: Offset.Zero
+
+    /** How far what lights up in a [row] is over the middle of the list; none where nothing does. */
+    fun lit(row: String): Float? {
+        val box = box?.takeIf { it.isAttached } ?: return null
+        return marks.views.filter { it.key.row == row }.mapNotNull { it.litAt(box) }.minOrNull()?.let { box.size.height / 2f - it }
+    }
 
     // Under the finger. Before anything else in the chat hears of one, this does: one that marks is of no use to the rest.
 

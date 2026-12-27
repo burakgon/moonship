@@ -156,6 +156,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     /** Runs [slash] with the words after it. Only what it takes leaves the field: [typed], which names it, and those words where it is for
      * them, once they have arrived. */
     private fun run(slash: Slash, words: String, typed: String) {
+        writing.feels(Felt.Heard)
         when (slash.run) {
             Slash.Run.Clear -> opens(FootPage.Clear)
             Slash.Run.Compact -> return writing.give(JSONObject().put("do", "compact").apply { if (words.isNotEmpty()) put("words", words) })

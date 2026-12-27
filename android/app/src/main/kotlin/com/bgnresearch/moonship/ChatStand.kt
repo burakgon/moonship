@@ -44,6 +44,10 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
     var wide = 0
         private set
     private var seen = emptyList<Row>()
+    /** The row under one, of those that are drawn. */
+    var next: (String) -> String? = { null }
+    /** What was pressed to open, and the row that was under it. */
+    private var pressed: Pair<Row, String?>? = null
     private var up = 0
     private var left: Long? = null
 
@@ -56,11 +60,25 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
         unseen = !follows && !renewed && (unseen || compareValuesBy(newest, known, { it.first }, { it.second }) > 0)
     }
 
-    /** Something in a row was pressed that opens or folds under its line, which stays where it is, also at the end: that is left until all of it is laid out. */
-    fun presses() {
+    /** Something in a [row] was pressed that opens or folds ([open]) under its line, which stays where it is, also at the end: that is left until all of it is laid out. */
+    fun presses(row: String, open: Boolean) {
+        pressed = seen.firstOrNull { open && it.key == row }?.let { it to next(row) }
         opens = true
         follows = false
         presses++
+    }
+
+    /** What was pressed is laid out, with these [rows] in a view so [high]: how far that goes on to the end. What was pressed stays under the finger; only what would open under the view, as at the
+     * last line of a conversation, comes into sight, by half of it at most: where there were less of it than the [least]. */
+    fun goesOn(rows: List<Row>, high: Int, least: Int): Int {
+        val (was, under) = pressed ?: return 0
+        pressed = null
+        val now = rows.firstOrNull { it.key == was.key } ?: return 0
+        // It opened in the row itself, or as rows of its own, down to the one that was there.
+        val grew = now.high - was.high
+        val begins = now.at + grew.coerceAtLeast(0)
+        val opened = if (grew > 0) grew else if (next(was.key) == under) 0 else rows.firstOrNull { it.key == under }?.let { now.at - it.at - it.high } ?: high
+        return if (opened > 0 && begins < minOf(opened, least)) minOf(opened, high / 2) - begins else 0
     }
 
     /** What was pressed is laid out, and the list stands so far from its end, where that is in sight: it is followed again where it is there still. */

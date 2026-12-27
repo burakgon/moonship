@@ -17,6 +17,9 @@
         <item quantity="one">%d file changed</item>
         <item quantity="other">%d files changed</item>
     </plurals>
+    <!-- What the person wrote in the conversation, as a list that is looked through; and where nothing was written yet. -->
+    <string name="about_messages">Your Messages</string>
+    <string name="about_messages_none">Nothing said yet</string>
     <string name="about_review">Review Changes</string>
     <string name="about_compact">Compact Conversation</string>
     <string name="about_version">Version</string>
@@ -33,7 +36,7 @@
     <string name="turn_stopped_after">Stopped after %1$s</string>
     <string name="turn_failed">Failed</string>
     <string name="turn_failed_after">Failed after %1$s</string>
-    <string name="turn_ended">Ended</string>
+    <string name="turn_cut_off">Cut off</string>
     <!-- While the agent thinks; afterwards the same line says "Thought". -->
     <string name="thinking">Thinking</string>
     <!-- In a line that says what several steps did: "Read 3 files, ran 1 agent, 2 other steps". -->

@@ -20,6 +20,7 @@
         <item quantity="one">1 satır</item>
         <item quantity="other">%d satır</item>
     </plurals>
+    <string name="chat_find">Bu Sohbette Bul</string>
     <string name="foot_waits_turn">Sırasını bekliyor: yukarıdaki soru yanıtlanınca gider.</string>
     <string name="foot_from_before">Bu Terminal artık başka bir konuşmayı gösteriyor: öncekine yazdıklarınız burada.</string>
     <string name="foot_a_file">Bir dosya</string>

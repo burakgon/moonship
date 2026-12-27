@@ -65,7 +65,7 @@ internal class ChatRows {
         }
         var from = start
         for (at in start + 1 until all.size) if (all[at].kind == "turn" && all[at].within == null && far[at - start] < at && near[at - start] >= at) {
-            maker.lay(all.subList(from, at), working = false, now, asks = false)
+            maker.lay(all.subList(from, at), working = false, now, asks = false, ends = false)
             marks += Mark(at, laid.size, maker.gap)
             from = at
         }

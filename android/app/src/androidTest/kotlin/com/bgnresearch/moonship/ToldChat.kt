@@ -95,6 +95,8 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     val refuses = HashMap<String, String>()
     /** What helps where it refuses, by what is asked. */
     val offers = HashMap<String, String>()
+    /** What it answers beside its yes, by what is asked. */
+    val knows = HashMap<String, (JSONObject) -> JSONObject>()
     /** What it has no answer to until [answers] is called, as an agent that is busy. */
     val waits = HashSet<String>()
     private val asked = mutableListOf<JSONObject>()
@@ -107,6 +109,9 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     private var end: (LinkException) -> Unit = {}
     private var n = 0
     private val hello = JSONObject().put("hello", 1).put("version", version).put("chat", "9f").put("agent", agent.first).put("name", agent.second).put("folder", "/orbit").putOpt("from", from)
+        .put("find", version >= "0.49")
+    /** Which part of the conversation it tells by itself, as its next line begins with it. */
+    fun tellsPart(part: JSONObject) { hello.put("part", part) }
 
     init {
         // The foot of a chat whose computer is away shows the way to that. Only a connection makes a computer be there, and only the app in front of a person.
@@ -219,6 +224,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         val answer = JSONObject().put("re", request.getString("key"))
         val why = refuses[what]
         if (why != null) return say(answer.put("error", why).putOpt("offer", offers[what]))
+        knows[what]?.invoke(request)?.let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }
         when (what) {
             "answer" -> {
                 val given = JSONObject().put("by", "Ada’s phone")
