@@ -7,6 +7,7 @@ mod icon;
 mod install;
 mod manifest;
 pub mod panel;
+pub mod progress;
 mod run;
 mod store;
 
@@ -43,6 +44,14 @@ pub const USAGE: &str = "usage: moonship plugin list [--json]       the plugins 
        moonship plugin data get <id> [<name>] [--computer]
                                          what a plugin's commands keep, for the
                                          project of this folder or the computer
+       moonship plugin begin <id> [--by <agent|script>]
+       moonship plugin step <id> <step> <waiting|running|done|failed|skipped>
+                                         [--label <words>] [--detail <words>]
+       moonship plugin finding <id> <json|->
+       moonship plugin end <id>
+       moonship plugin progress <id>
+                                         what a run of it does and found, for the
+                                         screen of the project of this folder
 Only a person adds, updates or turns a plugin on, outside Moonship's Terminals.";
 
 pub fn command(args: &[&str]) -> Result<(), String> {
@@ -83,6 +92,25 @@ fn asked(args: &[&str]) -> Result<(), String> {
             Ok(())
         }
         ["exec", id, command, "--", input @ ..] => exec(id, command, input),
+        ["begin", id, rest @ ..] => {
+            let (by, rest) = flag(rest, "--by")?;
+            progress::begin(&run_file(id, &rest)?, by.unwrap_or("script"))
+        }
+        ["step", id, step, state, rest @ ..] => {
+            let (label, rest) = flag(rest, "--label")?;
+            let (detail, rest) = flag(&rest, "--detail")?;
+            progress::step(&run_file(id, &rest)?, step, state, label.unwrap_or_default(), detail.unwrap_or_default())
+        }
+        ["finding", id, value, rest @ ..] => {
+            let value = if *value == "-" { stdin()? } else { value.to_string() };
+            progress::finding(&run_file(id, rest)?, &Plugins::here()?.manifest(id)?, &value)
+        }
+        ["end", id, rest @ ..] => progress::end(&run_file(id, rest)?),
+        ["progress", id, rest @ ..] => {
+            let file = run_file(id, rest)?;
+            print!("{}", progress_text(&progress::fold(&std::fs::read_to_string(&file).unwrap_or_default())));
+            Ok(())
+        }
         ["data", "set", id, name, value, rest @ ..] => {
             let plugins = known(id)?;
             let value = if *value == "-" { stdin()? } else { value.to_string() };
@@ -111,6 +139,36 @@ fn run_words<'a>(rest: &'a [&'a str]) -> Result<(Option<&'a str>, Vec<&'a str>),
         ["--agent", agent] => Ok((Some(*agent), input)),
         _ => Err(USAGE.into()),
     }
+}
+
+/// The value of `name` among `rest`, and the rest without it.
+fn flag<'a>(rest: &[&'a str], name: &str) -> Result<(Option<&'a str>, Vec<&'a str>), String> {
+    match rest.iter().position(|word| *word == name) {
+        None => Ok((None, rest.to_vec())),
+        Some(at) => {
+            let value = rest.get(at + 1).ok_or_else(|| format!("{name} needs a value."))?;
+            Ok((Some(*value), rest[..at].iter().chain(&rest[at + 2..]).copied().collect()))
+        }
+    }
+}
+
+/// The file of the run of Plugin `id` for the project of this folder, or
+/// the computer.
+fn run_file(id: &str, rest: &[&str]) -> Result<PathBuf, String> {
+    let plugins = known(id)?;
+    Ok(place(rest)?.named(&plugins.data, id, "run"))
+}
+
+fn progress_text(progress: &progress::Progress) -> String {
+    let mut out = format!("by {}{}\n", progress.by, if progress.ended { ", ended" } else { "" });
+    for step in &progress.steps {
+        out += &format!("step {} {} {}\n", step.id, step.state.word(), step.label);
+    }
+    for finding in &progress.findings {
+        let buttons: Vec<&str> = finding.actions.iter().map(|action| action.label.as_str()).collect();
+        out += &format!("finding {} {:?} {} [{}]\n", finding.id, finding.tone, finding.title, buttons.join(", "));
+    }
+    out
 }
 
 fn place(rest: &[&str]) -> Result<Place, String> {

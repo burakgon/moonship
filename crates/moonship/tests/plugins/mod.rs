@@ -101,3 +101,24 @@ fn the_core_opens_no_command_of_a_plugin_changed_since_it_was_allowed() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("sweeper is no longer as it was allowed"), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+/// A script command tells its steps and what it found as it runs, from its
+/// own Terminal, for the screen of the project of its folder (ADR-0082).
+#[test]
+fn a_script_tells_its_steps_and_findings_for_the_project_of_its_folder() {
+    let (ms, source) = lab();
+    let me = env!("CARGO_BIN_EXE_moonship");
+    let script = format!(
+        "#!/bin/sh\n{me} plugin begin sweeper\n{me} plugin step sweeper openssh running --label OpenSSH\n\
+         {me} plugin finding sweeper '{{\"id\":\"ssh-kex\",\"tone\":\"bad\",\"title\":\"Classical key exchange first\",\"actions\":[{{\"label\":\"Check\",\"do\":\"run\",\"command\":\"detect\"}}]}}'\n\
+         {me} plugin step sweeper openssh done\n{me} plugin end sweeper\necho TOLD\nread -r _\n"
+    );
+    write_program(&source.join("skills/sweeper/detect.sh"), script.as_bytes());
+    assert!(added(&ms, &source).contains("Added sweeper."));
+    let id = ms.ok(&["plugin", "run", "sweeper", "detect"]);
+    ms.wait_for_screen(id.trim(), |rows| rows.iter().any(|row| row.starts_with("TOLD")));
+    let told = ms.ok(&["plugin", "progress", "sweeper"]);
+    assert_eq!(told, "by script, ended\nstep openssh done OpenSSH\nfinding ssh-kex Bad Classical key exchange first [Check]\n");
+    assert!(ms.run(&["plugin", "finding", "sweeper", r#"{"id":"x","actions":[{"label":"Wipe","do":"run","command":"wipe"}]}"#]).status.code() != Some(0));
+    ms.ok(&["close", id.trim()]);
+}

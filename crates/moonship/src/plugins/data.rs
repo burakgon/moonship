@@ -28,11 +28,16 @@ impl Place {
     }
 
     fn file(&self, data: &Path, id: &str) -> PathBuf {
+        self.named(data, id, "json")
+    }
+
+    /// Its file of Plugin `id` that ends in `ext`.
+    pub fn named(&self, data: &Path, id: &str, ext: &str) -> PathBuf {
         let name = match self {
             Place::Computer => "computer".to_owned(),
             Place::Folder(folder) => super::store::hex(&crate::sys::sha256(folder.as_os_str().as_encoded_bytes()))[..16].to_owned(),
         };
-        data.join(id).join(format!("{name}.json"))
+        data.join(id).join(format!("{name}.{ext}"))
     }
 }
 

@@ -25,7 +25,7 @@ pub enum Tone {
 }
 
 impl Tone {
-    fn of(word: &str) -> Tone {
+    pub fn of(word: &str) -> Tone {
         match word {
             "good" => Tone::Good,
             "bad" => Tone::Bad,
@@ -51,12 +51,17 @@ pub fn rows(value: &str) -> Vec<Row> {
 
 /// `text` with a line's breaks as spaces and no other control character,
 /// cut to [`LONGEST`] characters.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
+    clean_to(text, LONGEST)
+}
+
+/// `text` cleaned as [`clean`] does, cut to `most` characters.
+pub fn clean_to(text: &str, most: usize) -> String {
     let cleaned: String = text.chars().filter_map(|c| if matches!(c, '\n' | '\r' | '\t') { Some(' ') } else if c.is_control() { None } else { Some(c) }).collect();
-    if cleaned.chars().count() <= LONGEST {
+    if cleaned.chars().count() <= most {
         return cleaned;
     }
-    let mut cut: String = cleaned.chars().take(LONGEST - 1).collect();
+    let mut cut: String = cleaned.chars().take(most.saturating_sub(1)).collect();
     cut.push('…');
     cut
 }
