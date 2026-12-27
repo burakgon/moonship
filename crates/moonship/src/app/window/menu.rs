@@ -35,6 +35,8 @@ pub(super) enum Offer {
     /// Where its row of the list is.
     RenameRow(u32),
     RenameWorkspace(String),
+    /// The conversation in a Terminal is to go on in a project.
+    Turn(u32),
     /// Saves a temp project, and closes one: by its id.
     KeepTemp(String),
     CloseTemp(String),
@@ -1133,9 +1135,7 @@ impl Viewer {
             Action::Agent { computer, terminal } if computer == self.connection.name() => {
                 let folder = bar.workspace_of(terminal).filter(|ws| ws.temp);
                 self.tab_jobs(&mut menu, terminal, Offer::RenameRow(terminal));
-                if let Some(ws) = folder {
-                    self.keep_item(&mut menu, ws);
-                }
+                self.turn_item(&mut menu, terminal);
                 let several = self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal), None);
                 if let Some(ws) = folder {
                     self.loose_items(&mut menu, ws);
@@ -1343,6 +1343,7 @@ impl Viewer {
             Offer::Rename(id) if there(&id) => self.start_rename(view, Named::Tab(id)),
             Offer::RenameRow(id) if there(&id) => self.start_rename(view, Named::Row(id)),
             Offer::RenameWorkspace(id) => self.rename_workspace(view, id),
+            Offer::Turn(id) if there(&id) => self.turn_into_project(view, id, None),
             Offer::KeepTemp(id) => self.keep_temp(view, id),
             Offer::CloseTemp(id) => self.close_temp(view, &id),
             Offer::Delete(id) => self.delete_workspace(view, &id),

@@ -90,6 +90,9 @@ impl Finder {
 
     /// The rows, without those of the foot.
     pub fn rows(&self, aim: &Aim, world: &World<'_>) -> Vec<Row> {
+        if aim.turn.is_some() {
+            return self.of_a_turn(aim, world);
+        }
         if self.within == Within::Computers {
             return self.computers(world);
         }
@@ -101,15 +104,37 @@ impl Finder {
         }
         let mut rows = Vec::new();
         if self.within == Within::All {
-            self.projects(aim, world, &mut rows);
+            self.projects(aim, world, &world.0, &mut rows);
             if !self.typed().is_empty() || rows.is_empty() {
-                self.folders(world, &mut rows);
+                self.folders(world, &world.0, &mut rows);
             }
         }
         if self.within == Within::Repositories || !self.typed().is_empty() {
             self.repositories(aim, world, &mut rows);
         }
         rows
+    }
+
+    /// Where a conversation can go on: it stays on its computer, so only
+    /// what is there, and what is there already.
+    fn of_a_turn(&self, aim: &Aim, world: &World<'_>) -> Vec<Row> {
+        let Some(there) = world.0.iter().position(|there| there.name == aim.at) else { return vec![] };
+        let only = &world.0[there..=there];
+        let mut rows = Vec::new();
+        self.projects(aim, world, only, &mut rows);
+        rows.retain(|row| !matches!(row.does, Do::Arriving(..)));
+        let group = if world.many() { format!("Your projects on {}", amid(&only[0].called)) } else { "Your projects".to_owned() };
+        rows.iter_mut().for_each(|row| row.group.clone_from(&group));
+        if !self.typed().is_empty() || rows.is_empty() {
+            self.folders(world, only, &mut rows);
+        }
+        rows.iter_mut().for_each(|row| row.computer.clear());
+        rows
+    }
+
+    /// What is said under it then, where there are several computers.
+    pub fn stays(aim: &Aim, world: &World<'_>) -> Option<String> {
+        (aim.turn.is_some() && world.many()).then(|| format!("A conversation stays on its computer, so only {} is here.", amid(world.called(&aim.at))))
     }
 
     fn computers(&self, world: &World<'_>) -> Vec<Row> {
@@ -125,10 +150,10 @@ impl Finder {
         world.0.iter().map(one).filter(|row| self.hits(&row.name)).collect()
     }
 
-    /// The projects of all computers, by when a person last wrote in each.
-    fn projects(&self, aim: &Aim, world: &World<'_>, rows: &mut Vec<Row>) {
+    /// The projects of `among`, by when a person last wrote in each.
+    fn projects(&self, aim: &Aim, world: &World<'_>, among: &[Computer<'_>], rows: &mut Vec<Row>) {
         let mut all: Vec<(u64, Row)> = Vec::new();
-        for there in &world.0 {
+        for there in among {
             for one in &there.bar.projects.offers.arriving {
                 if self.hits(&format!("{} {}", one.title, there.called)) {
                     let computer = if world.many() && there.name != "local" { there.called.clone() } else { String::new() };
@@ -161,8 +186,8 @@ impl Finder {
         rows.extend(all.into_iter().map(|(_, row)| row));
     }
 
-    fn folders(&self, world: &World<'_>, rows: &mut Vec<Row>) {
-        for there in world.0.iter().filter(|there| there.link == Link::There) {
+    fn folders(&self, world: &World<'_>, among: &[Computer<'_>], rows: &mut Vec<Row>) {
+        for there in among.iter().filter(|there| there.link == Link::There) {
             for found in there.folders() {
                 let name = leaf(&found.folder);
                 if !self.hits(&format!("{name} {}", there.called)) {
@@ -207,6 +232,9 @@ impl Finder {
     /// What stands under the list always.
     pub fn foot(&self, aim: &Aim, world: &World<'_>, rows: &[Row]) -> Vec<Row> {
         let typed = self.typed();
+        if aim.turn.is_some() {
+            return vec![row(Do::OpenFolder(aim.at.clone()), Face::Icon(Icon::Folder), "Open Folder…")];
+        }
         let mut foot = Vec::new();
         if rows.is_empty() && self.within == Within::All {
             if typed.is_empty() {
@@ -243,7 +271,7 @@ impl Finder {
             let signs = self.within == Within::Repositories && self.signed_out(aim, world);
             return signs.then(|| "Paste a repository’s address. Your own repositories are listed here once you sign in to GitHub.".to_owned());
         }
-        let silent = world.silent();
+        let silent = if aim.turn.is_some() { vec![] } else { world.silent() };
         let silent = match silent.split_last() {
             None => String::new(),
             Some((one, [])) => format!(" {one} is not connected."),
@@ -252,11 +280,13 @@ impl Finder {
         Some(format!("Nothing found for “{}”.{silent}", self.typed()))
     }
 
-    pub fn hint(&self) -> &'static str {
+    pub fn hint(&self, aim: &Aim, world: &World<'_>) -> String {
         match self.within {
-            Within::All => "Find a project, a folder or a repository",
-            Within::Repositories => "Find a repository, or paste an address",
-            Within::Computers => "Which computer?",
+            _ if aim.turn.is_some() && world.many() => format!("Find a project or a folder on {}", amid(world.called(&aim.at))),
+            _ if aim.turn.is_some() => "Find a project or a folder".to_owned(),
+            Within::All => "Find a project, a folder or a repository".to_owned(),
+            Within::Repositories => "Find a repository, or paste an address".to_owned(),
+            Within::Computers => "Which computer?".to_owned(),
         }
     }
 }

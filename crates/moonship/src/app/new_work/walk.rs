@@ -1,8 +1,8 @@
 //! What the page of a start says and does, walked as a person would: each of
 //! the three kinds, the list, repositories and their addresses, a clone on
 //! its way, which computer, and the first day.
-use super::{find::{Finder, Row, Within, places}, says::{Asked, Says, Who}, world::{Link, made::{Made, four, one, world}}, *};
-use crate::app::text_field::TextField;
+use super::{find::{Finder, Row, Within, places}, says::{Asked, Says, Who}, turn::{Into, Turn}, world::{Link, made::{Made, four, one, world}}, *};
+use crate::{agents::Agent, app::text_field::TextField, projects::turn::{Goes, How, Look, Of, Own}};
 
 const HERE: &str = "local";
 const THERE: &str = "workbench";
@@ -66,6 +66,7 @@ impl Page {
             Do::Computer(computer) => self.aim.computer(&world, &computer),
             Do::Named(name) => self.aim.begin_named(&name),
             Do::Kind(kind) => self.aim.choose(kind),
+            Do::Own(own) => self.aim.become_own(&world, Some(own)),
             Do::Open(within) => self.list = Some(Finder::new(within, "")),
             other => panic!("nothing here does {other:?}"),
         }
@@ -109,6 +110,24 @@ impl Page {
     fn find(&mut self, typed: &str) {
         let does = self.open(Within::All, typed).first().unwrap_or_else(|| panic!("nothing for {typed}")).does.clone();
         self.does(does);
+    }
+
+    /// A conversation of this Mac without a project, on the page where it
+    /// becomes one, with the folder of its own that was pressed.
+    fn turning(computers: Vec<Made>, look: Look, pressed: Option<&str>) -> Self {
+        let turn = Turn::new(7, "Sort my photos by date".into(), Some(Agent::Claude), look);
+        let aim = Aim::turning(&world(&computers), HERE, turn, pressed).expect("the page of a conversation");
+        Self { computers, aim, asked: Asked::default(), who: Who::default(), list: None }
+    }
+
+    /// One of the folders it has of its own is chosen, or a new one.
+    fn own(&mut self, at: Option<usize>) {
+        self.aim.become_own(&world(&self.computers), at);
+    }
+
+    /// What its button asks for.
+    fn to(&self) -> Option<String> {
+        self.aim.turns_to(&world(&self.computers), &self.who.into).map(|to| to.text())
     }
 
     /// Where it goes, as the page shows it.
@@ -729,4 +748,171 @@ fn what_was_made_here_is_said_to_be_there_before_the_list_has_it() {
     // The next new project begins with nothing.
     page.does(Do::Kind(Kind::New));
     assert_eq!(page.named(), "");
+}
+
+/// A conversation in the home folder, with the folders its agent made.
+fn made(folders: &[&str]) -> Look {
+    let own = folders.iter().map(|name| Own { folder: format!("/Users/ada/Developer/{name}"), how: How::Made, git: true, goes: Goes::Whole }).collect();
+    Look { agent: "Claude".into(), now: "/Users/ada".into(), own, ..Look::default() }
+}
+
+#[test]
+fn a_conversation_becomes_the_project_of_the_very_folder_it_made() {
+    let photos = "/Users/ada/Developer/photo-names";
+    let mut page = Page::turning(four(), made(&["photo-names"]), Some(photos));
+    assert_eq!((page.aim.kind, page.named().as_str(), page.way().as_str()), (Kind::New, "photo-names", "~/Developer/photo-names"));
+    assert_eq!((page.tells().as_str(), page.ready("Turn into Project")), ("Made in this conversation. It becomes a project as it is.", true));
+    assert_eq!(page.to().as_deref(), Some(r#"{"to":"own","folder":"/Users/ada/Developer/photo-names"}"#));
+    assert_eq!(page.aim.turn_underway(), "Turning…");
+    // Or a new one, which wants a name.
+    page.own(None);
+    assert_eq!((page.tells().as_str(), page.step().as_deref(), page.to()), ("A new folder, empty, with Git.", Some("Name It"), None));
+    page.name("photos");
+    assert_eq!((page.way().as_str(), page.ready("Turn into Project")), ("~/Developer/photos", true));
+    assert_eq!(page.to().as_deref(), Some(r#"{"to":"new","folder":"/Users/ada/Developer/photos","title":"photos"}"#));
+    // One that is taken: another name is next, and Return moves nothing.
+    page.name("orbit");
+    assert_eq!((page.tells().as_str(), page.step().as_deref(), page.links()), ("That name is taken on This Mac.", Some("Change the Name"), vec!["Switch to It".to_owned()]));
+    page.link("Switch to It");
+    assert_eq!((page.aim.kind, page.named().as_str(), page.tells().as_str(), page.ready("Move to It")), (Kind::Existing, "orbit", "The conversation goes on there.", true));
+    assert_eq!((page.to().as_deref(), page.aim.turn_underway()), (Some(r#"{"to":"project","id":"local-0"}"#), "Moving…"));
+    // And back to its own.
+    page.does(Do::Kind(Kind::New));
+    page.does(Do::Own(0));
+    assert_eq!((page.named().as_str(), page.ready("Turn into Project")), ("photo-names", true));
+    // The folder that was pressed is not among its own any more: nothing else
+    // opens in its place.
+    let turn = Turn::new(7, String::new(), None, made(&["photo-names"]));
+    assert!(Aim::turning(&world(&four()), HERE, turn, Some("/Users/ada/Developer/gone")).is_none());
+}
+
+#[test]
+fn only_talk_wants_a_name_and_nothing_is_brought_or_cloned_for_a_conversation() {
+    let mut page = Page::turning(four(), made(&[]), None);
+    assert_eq!((page.aim.kind, page.named().as_str(), page.step().as_deref()), (Kind::New, "", Some("Name It")));
+    page.name("walks");
+    assert_eq!((page.way().as_str(), page.ready("Turn into Project")), ("~/Developer/walks", true));
+    // An address is no name, and one of that name elsewhere is not spoken of.
+    page.name("https://github.com/ada/gum");
+    assert_eq!((page.tells().as_str(), page.step().as_deref(), page.links()), ("That is an address, not a name.", Some("Name It"), vec![]));
+    page.name("envelope");
+    assert_eq!((page.tells().as_str(), page.links()), ("A new folder, empty, with Git.", vec![]));
+    page.name("!!!");
+    assert_eq!((page.tells().as_str(), page.step().as_deref()), ("Name it with a letter or a digit.", Some("Name It")));
+    // A computer without Git says so.
+    let page = Page::turning(vec![Made::new("local", "This Mac", "/Users/ada", "/Users/ada/Developer").without_git()], made(&[]), None);
+    assert_eq!(page.tells(), "A new folder, empty, without Git: no branches, no checkpoints.");
+}
+
+#[test]
+fn no_project_is_chosen_for_a_conversation_and_the_list_has_only_its_computers() {
+    let mut page = Page::turning(four(), made(&[]), None);
+    page.does(Do::Kind(Kind::Existing));
+    assert_eq!((page.step().as_deref(), page.to()), (Some("Choose a Project"), None));
+    page.press();
+    let rows = page.rows();
+    assert_eq!(rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["orbit", "atlas", "recipes", "harbor"]);
+    assert!(rows.iter().all(|row| row.group == "Your projects on This Mac" && row.computer.is_empty()));
+    assert_eq!(page.foot(), ["Open Folder…"]);
+    let all = world(&page.computers);
+    assert_eq!(Finder::stays(&page.aim, &all).as_deref(), Some("A conversation stays on its computer, so only This Mac is here."));
+    let list = page.list.as_ref().unwrap();
+    assert_eq!(list.hint(&page.aim, &all), "Find a project or a folder on This Mac");
+    drop(all);
+    // What is typed finds its folders too, and no repository.
+    let typed = page.open(Within::All, "openzip");
+    assert_eq!(typed.iter().map(|row| (row.name.as_str(), row.group.as_str())).collect::<Vec<_>>(), [("openzip", "Folders not in your projects")]);
+    page.find("openzip");
+    assert_eq!((page.tells().as_str(), page.ready("Turn into Project")), ("Not in your projects yet. It becomes one as it is.", true));
+    assert_eq!(page.to().as_deref(), Some(r#"{"to":"own","folder":"/Users/ada/Developer/openzip"}"#));
+    // A project: into its folder, or into a new branch of it.
+    page.find("orbit");
+    assert_eq!((page.tells().as_str(), page.ready("Move to It")), ("The conversation goes on there.", true));
+    page.who.into = Into::Branch;
+    assert_eq!((page.ready("Move to It"), page.to().as_deref()), (true, Some(r#"{"to":"branch","id":"local-0"}"#)));
+    // One computer alone is not named.
+    let mut page = Page::turning(one(), made(&[]), None);
+    page.does(Do::Kind(Kind::Existing));
+    let rows = page.open(Within::All, "");
+    assert!(rows.iter().all(|row| row.group == "Your projects"));
+    let all = world(&page.computers);
+    assert_eq!((page.list.as_ref().unwrap().hint(&page.aim, &all), Finder::stays(&page.aim, &all)), ("Find a project or a folder".to_owned(), None));
+}
+
+#[test]
+fn what_a_conversation_made_in_its_folder_stays_there_and_what_it_started_stops() {
+    let mut page = Page::turning(four(), Look { loose: vec!["rename_photos.py".into(), "test_rename.py".into()], ..made(&[]) }, None);
+    assert_eq!(page.tells(), "A new folder, with Git. rename_photos.py and test_rename.py stay in ~.");
+    page.name("photos");
+    assert_eq!((page.tells().as_str(), page.ready("Turn into Project")), ("A new folder, with Git. rename_photos.py and test_rename.py stay in ~.", true));
+    // What its agent started ends with it, where it begins again.
+    let look = |goes| Look { own: vec![Own { folder: "/Users/ada/work/site".into(), how: How::Works, git: true, goes }], now: "/Users/ada/work/site".into(), ends: vec!["npm run dev".into()], ..made(&[]) };
+    let mut page = Page::turning(four(), look(Goes::Stays), None);
+    assert_eq!((page.tells().as_str(), page.ready("Turn into Project")), ("The conversation works there now. It becomes a project as it is.", true));
+    page.own(None);
+    page.name("else");
+    assert_eq!(page.tells(), "A new folder, empty, with Git. npm run dev stops with it.");
+    let page = Page::turning(four(), Look { ends: vec!["npm run dev".into(), "vite".into(), "tsc".into()], ..look(Goes::Whole) }, None);
+    assert_eq!(page.tells(), "The conversation works there now. It becomes a project as it is. npm run dev and 2 more stop with it.");
+    // Words that stand unsent in its Terminal would be lost.
+    let mut page = Page::turning(four(), Look { prompt: "And then".into(), ..look(Goes::Stays) }, None);
+    assert!(page.ready("Turn into Project"));
+    page.own(None);
+    page.name("else");
+    assert_eq!((page.says().bad, page.step().as_deref()), (false, Some("Show Terminal")));
+    assert_eq!(page.tells(), "There is unsent text in the Terminal's own prompt.");
+}
+
+#[test]
+fn of_several_folders_the_last_is_offered_and_another_can_be_chosen() {
+    let mut page = Page::turning(four(), made(&["photo-gallery", "photo-names"]), None);
+    let offered = |page: &Page| { let turn = page.aim.turn.as_ref().unwrap(); (leaf(&turn.offered().unwrap().0.folder).to_owned(), turn.offers()) };
+    assert_eq!((page.named().as_str(), offered(&page)), ("photo-gallery", ("photo-gallery".to_owned(), "Made in this conversation, 1 more".to_owned())));
+    page.does(Do::Own(1));
+    assert_eq!((page.named().as_str(), page.ready("Turn into Project"), offered(&page).0), ("photo-names", true, "photo-names".to_owned()));
+    assert_eq!(page.aim.owns(), [("/Users/ada/Developer/photo-gallery".to_owned(), false), ("/Users/ada/Developer/photo-names".to_owned(), true)]);
+    // Beside a new one it is still the one that was chosen.
+    page.own(None);
+    assert_eq!(offered(&page).0, "photo-names");
+}
+
+#[test]
+fn a_folder_that_is_in_the_projects_by_now_is_moved_to_and_none_is_made_of_it_again() {
+    let mut there = four();
+    there[0].add("photo-names", "main", "", "");
+    let of = Of { id: "local-4".into(), name: "photo-names".into(), work: None };
+    let page = Page::turning(there, Look { project: Some(of), ..made(&["photo-names"]) }, Some("/Users/ada/Developer/photo-names"));
+    assert_eq!((page.aim.kind, page.named().as_str(), page.ready("Move to It")), (Kind::Existing, "photo-names", true));
+    assert_eq!(page.to().as_deref(), Some(r#"{"to":"project","id":"local-4"}"#));
+    // It works in a piece of work of a project: that very one is chosen.
+    let of = Of { id: "local-0".into(), name: "orbit".into(), work: Some("local-9".into()) };
+    let own = vec![Own { folder: "/Users/ada/work/orbit-login".into(), how: How::Works, git: true, goes: Goes::Stays }];
+    let page = Page::turning(four(), Look { project: Some(of), own, now: "/Users/ada/work/orbit-login".into(), ..Look::default() }, None);
+    assert_eq!((page.aim.kind, page.named().as_str(), page.aim.turn.as_ref().unwrap().work.as_deref()), (Kind::Existing, "orbit", Some("local-9")));
+}
+
+#[test]
+fn where_nothing_says_which_folder_it_works_in_neither_is_chosen_for_it() {
+    let mut page = Page::turning(four(), Look { now: String::new(), ..made(&["photo-names"]) }, None);
+    assert!(page.aim.turn.as_ref().unwrap().neither());
+    assert_eq!((page.step().as_deref(), page.to()), (Some("Choose a Folder"), None));
+    page.does(Do::Own(0));
+    assert!(page.ready("Turn into Project"));
+    // A name that is written is for a new one.
+    let mut page = Page::turning(four(), Look { now: String::new(), ..made(&["photo-names"]) }, None);
+    page.name("photos");
+    assert_eq!((page.way().as_str(), page.ready("Turn into Project")), ("~/Developer/photos", true));
+}
+
+#[test]
+fn how_a_conversation_goes_on_is_known_for_every_place_it_can_go_to() {
+    let own = |goes| vec![Own { folder: "/Users/ada/Developer/orbit".into(), how: How::Works, git: true, goes }];
+    let page = Page::turning(four(), Look { own: own(Goes::Stays), now: "/Users/ada/Developer/orbit".into(), goes: Goes::Summary, ..Look::default() }, None);
+    let all = world(&page.computers);
+    // In the folder it works in it is not touched, in a branch of that it is.
+    assert_eq!([Into::Folder, Into::Branch].map(|into| page.aim.goes_on(&all, &into)), [Goes::Stays, Goes::Summary]);
+    let mut page = Page::turning(four(), Look { goes: Goes::Summary, ..made(&["photo-names"]) }, None);
+    assert_eq!(page.aim.goes_on(&world(&page.computers), &Into::Folder), Goes::Whole);
+    page.own(None);
+    assert_eq!(page.aim.goes_on(&world(&page.computers), &Into::Folder), Goes::Summary);
 }

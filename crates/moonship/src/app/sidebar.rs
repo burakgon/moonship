@@ -13,6 +13,7 @@ pub mod foot_row;
 pub mod named;
 pub mod task_lines;
 mod tabs;
+mod turned;
 mod moves;
 pub use moves::{THERE, To};
 mod actions;
@@ -106,6 +107,10 @@ pub enum Button {
     PageMenu(u32),
     /// The conversation of the Pane in front as a chat, or in its Terminal.
     Form(bool),
+    /// The folder its agent made becomes the project it goes on in; and it
+    /// goes back from there.
+    Turn,
+    TurnBack,
     NewWorkspace,
     OpenFolder,
     /// In the middle of a window of its own with nothing open.
@@ -150,7 +155,7 @@ impl Button {
             Button::Form(false) => Icon::Prompt,
             Button::Panel | Button::Section(_) => Icon::Panel,
             Button::Close(_) | Button::CloseWindow => Icon::Close,
-            Button::OpenFolder => Icon::Folder,
+            Button::OpenFolder | Button::Turn => Icon::Folder,
             Button::Run => Icon::Play,
             Button::OpenIn => Icon::OpenOut,
             Button::Actions | Button::Editors => Icon::Down,
@@ -158,7 +163,7 @@ impl Button {
             Button::PageSound(_) => Icon::Speaker,
             Button::PageErrors(_) => Icon::Warn,
             // Buttons of words.
-            Button::OwnName | Button::PageSend(_) | Button::PageDone(_) | Button::Unzoom => Icon::Check,
+            Button::OwnName | Button::TurnBack | Button::PageSend(_) | Button::PageDone(_) | Button::Unzoom => Icon::Check,
             Button::PageReach(_) => Icon::Computers,
             Button::MainMenu => Icon::Menu,
             Button::Window(Control::Minimize) => Icon::Minimize,
@@ -180,6 +185,8 @@ impl Button {
             Button::PageMenu(id) => format!("{id}.page-menu"),
             Button::Form(true) => "show-chat".into(),
             Button::Form(false) => "show-terminal".into(),
+            Button::Turn => "turn".into(),
+            Button::TurnBack => "turn-back".into(),
             Button::NewWorkspace => "start-workspace".into(),
             Button::OpenFolder => "start-folder".into(),
             Button::CloseWindow => "close-own-window".into(),
@@ -205,8 +212,8 @@ impl Button {
         use super::{menus::Command, shortcuts::hint};
         Cow::Borrowed(match self {
             Button::Sidebar => return hint("Show the sidebar", Command::ToggleSidebar).into(),
-            // What its row says.
-            Button::OwnName => "",
+            // What its row says, and which folder it is about.
+            Button::OwnName | Button::Turn | Button::TurnBack => "",
             Button::Add => {
                 let keys = super::shortcuts::label(Command::NewTerminal);
                 let terminal = if keys.is_empty() { "a terminal".to_owned() } else { format!("a terminal ({keys})") };
@@ -1235,7 +1242,7 @@ impl Bar {
             return None;
         }
         if let Some(button) = self.button_at(x, y) {
-            if let Some(tip) = self.action_tip(button).or_else(|| self.own_name_tip(button)) {
+            if let Some(tip) = self.action_tip(button).or_else(|| self.own_name_tip(button)).or_else(|| self.turned_tip(button)) {
                 return Some(Cow::Owned(tip));
             }
             return Some(button.tip());

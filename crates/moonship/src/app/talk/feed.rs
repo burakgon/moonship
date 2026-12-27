@@ -16,7 +16,7 @@ use super::plan_lines::{self, Room, Strip};
 use super::ran::{self, Sign};
 use super::several;
 use super::text::{self, Ink, Laid, Line, Run};
-use crate::app::{glyphs::{Size, Style}, icons::Icon};
+use crate::app::{glyphs::{Size, Style}, icons::Icon, page, text_field::visible};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -62,6 +62,9 @@ pub enum Body {
     /// a button that opens Changes.
     /// One file alone is named.
     Summary { files: u64, file: Option<String>, place: String, add: u64, del: u64 },
+    /// The folder its agent made in it, of a conversation without a project: a
+    /// button that turns it into one.
+    Becomes { name: String },
     /// What ran in it and how that ended, in few words, a line each: a
     /// button that opens What Ran under it.
     Ran { sign: Sign, words: Vec<String>, open: bool },
@@ -447,6 +450,8 @@ pub const NEW: &str = "New";
 /// How high a button under a finished turn is, and the room between two.
 pub const LINE: f64 = 30.;
 const BESIDE: f64 = 6.;
+/// What the button of a folder that was made in a turn does with it.
+pub const BECOMES: &str = "Turn into Project…";
 
 /// How wide the name of the one file that changed is there at most.
 const NAMED: f64 = 260.;
@@ -588,6 +593,8 @@ pub enum Act {
     Stop,
     /// The conversation back in the folder it was in.
     Undo,
+    /// It is to go on in the folder that was made in this turn.
+    Becomes(String),
 }
 
 #[derive(Debug, Clone)]
@@ -1124,30 +1131,20 @@ impl<'a> Builder<'a> {
             let wide = |place: &str| rest + text::wide(Style::Entry, &changed(sum.files, file.as_deref(), place));
             let place = sum.place(|place| wide(place) <= self.width);
             let width = wide(&place);
-            self.push(turn, 2, Kind::Summary, LINE, 0., width, Body::Summary { files: sum.files, file, place, add, del }, Some(Act::Changes(turn.id.clone())));
-            line = Some((self.y - LINE, width));
+            self.under_turn(turn, &mut line, 2, (width, LINE), Body::Summary { files: sum.files, file, place, add, del }, Act::Changes(turn.id.clone()));
+        }
+        // Not while its agent works: then the folder may not be done.
+        if let Some(made) = turn.made().filter(|_| !self.c.at_work()) {
+            let least = 11. + 14. + 8. + 4. + text::wide(Style::Entry, BECOMES) + 11.;
+            let name = page::cut(Style::Tab, &visible(&made.name), (self.width - least).min(NAMED) as i32, 1.);
+            let width = least + text::wide(Style::Tab, &name);
+            self.under_turn(turn, &mut line, 3, (width, LINE), Body::Becomes { name }, Act::Becomes(turn.id.clone()));
         }
         let ran = turn.j.get("ran").and_then(|ran| Some((ran, ran::said(ran)?)));
         let open = ran.is_some() && self.opened.ran.contains(&turn.id);
         if let Some((_, (sign, words))) = &ran {
             let (words, width, height) = ran::button(words, self.width);
-            let (body, act) = (Body::Ran { sign: *sign, words, open }, Some(Act::Ran(turn.id.clone())));
-            match line {
-                Some((y, end)) if height == LINE && end + BESIDE + width <= self.width => {
-                    let x = end + BESIDE;
-                    self.rows.push(Row { id: turn.id.clone(), part: 10, y, height, x, width, body, act, lay: None });
-                    line = Some((y, x + width));
-                }
-                _ => {
-                    // Under what it changed, close as they are one.
-                    if line.is_some() {
-                        self.y += BESIDE - self.space(Kind::Summary);
-                    }
-                    self.push(turn, 10, Kind::Summary, height, 0., width, body, act);
-                    // Beside one of two lines stands nothing.
-                    line = Some((self.y - height, if height == LINE { width } else { f64::INFINITY }));
-                }
-            }
+            self.under_turn(turn, &mut line, 10, (width, height), Body::Ran { sign: *sign, words, open }, Act::Ran(turn.id.clone()));
         }
         // What it came to can be copied: beside those, where there is room,
         // else right under them or its words.
@@ -1170,6 +1167,27 @@ impl<'a> Builder<'a> {
             if !lines.is_empty() {
                 self.y += 9.;
                 self.push(turn, 11, Kind::Box, height, 0., self.width, Body::WhatRan { lines }, None);
+            }
+        }
+    }
+
+    /// A button under a finished turn: beside those before it, which end where
+    /// `line` says, while there is room for it.
+    fn under_turn(&mut self, turn: &Item, line: &mut Option<(f64, f64)>, part: u8, (width, height): (f64, f64), body: Body, act: Act) {
+        match *line {
+            Some((y, end)) if height == LINE && end + BESIDE + width <= self.width => {
+                let x = end + BESIDE;
+                self.rows.push(Row { id: turn.id.clone(), part, y, height, x, width, body, act: Some(act), lay: None });
+                *line = Some((y, x + width));
+            }
+            _ => {
+                // Under those, close as they are one.
+                if line.is_some() {
+                    self.y += BESIDE - self.space(Kind::Summary);
+                }
+                self.push(turn, part, Kind::Summary, height, 0., width, body, Some(act));
+                // Beside one of two lines stands nothing.
+                *line = Some((self.y - height, if height == LINE { width } else { f64::INFINITY }));
             }
         }
     }
@@ -2185,6 +2203,7 @@ pub fn words(row: &Row) -> String {
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
         Body::Summary { files, file, place, add, del } => std::iter::once(changed(*files, file.as_deref(), place)).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
+        Body::Becomes { name } => format!("{name} {BECOMES}"),
         Body::Ran { words, .. } => words.join(" "),
         Body::WhatRan { lines } => lines.iter().map(|line| line.told(crate::chat::js::now_ms())).collect::<Vec<_>>().join("\n"),
         Body::Foot { .. } => String::new(),
@@ -2308,6 +2327,37 @@ mod tests {
         };
         assert_eq!(button(600.), ("6 files in web and server".into(), 51, 9));
         assert_eq!(button(190.).0, "6 files");
+    }
+
+    /// The folder its agent made in a turn stands under that with what a press
+    /// does, once nothing is done in it any more; of a long name the end goes.
+    #[test]
+    fn a_folder_that_a_turn_made_can_become_a_project_under_it() {
+        let turn = |name: &str| DONE.replace(r#""end":"done","files":4"#, &format!(r#""end":"done","made":{{"folder":"/home/ada/Developer/{name}","name":"{name}"}},"files":4"#));
+        let row = |lines: &[&str], room: f64| {
+            let built = build(&conversation(lines), &mut Cache::default(), &Opened::default(), room, 0.);
+            let row = built.rows.into_iter().find(|row| matches!(row.body, Body::Becomes { .. }))?;
+            assert!(row.x + row.width <= room, "{} in {room}", row.width);
+            Some((words(&row), row.act))
+        };
+        let said = turn("photo-names");
+        let told = Some(("photo-names Turn into Project…".to_owned(), Some(Act::Becomes("t".into()))));
+        assert_eq!(row(&[&said], 700.), told);
+        assert_eq!(row(&[&said, r#"{"state":{"phase":"idle"}}"#], 700.), told);
+        for busy in [r#"{"state":{"phase":"working","turn":"t2"}}"#, r#"{"state":{"phase":"asking","turn":"t2"}}"#] {
+            assert_eq!(row(&[&said, busy], 700.), None, "{busy}");
+        }
+        assert_eq!(row(&[DONE], 700.), None);
+        let long = turn(&"photographs-of-the-summer-".repeat(6));
+        for room in [220., 320., 700.] {
+            let (words, _) = row(&[&long], room).unwrap();
+            assert!(words.ends_with("… Turn into Project…"), "{words}");
+        }
+        // Beside the files it changed, and before what can be done with the
+        // answer.
+        let built = build(&conversation(&[&said]), &mut Cache::default(), &Opened::default(), 700., 0.);
+        let line: Vec<f64> = built.rows.iter().filter(|row| matches!(row.body, Body::Summary { .. } | Body::Becomes { .. } | Body::Foot { .. })).map(|row| row.y).collect();
+        assert!(line.len() == 3 && line.iter().all(|y| *y == line[0]), "{line:?}");
     }
 
     /// Each of several repositories has a setup with a step of its own.

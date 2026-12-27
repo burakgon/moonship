@@ -10,6 +10,7 @@ use crate::app::{
     new_work::{
         Kind, On, Repo, leaf,
         told::Reach,
+        turn::{Into, Turn},
         world::{Computer, World},
     },
     page::names,
@@ -155,6 +156,9 @@ fn own_files_of(on: Vec<(String, String)>, count: usize, all: bool, changed: Opt
 impl NewWorkspace {
     /// Where the work can go, as the card shows it.
     pub(super) fn halves(&self, world: &World<'_>) -> Vec<Half> {
+        if let Some(turn) = self.aim.turn.as_ref().filter(|_| !matches!(self.aim.on, On::Project(_)) || self.aim.kind != Kind::Existing) {
+            return self.turn_halves(turn, world);
+        }
         match (self.aim.kind, &self.aim.on) {
             (Kind::NoProject, _) => self.loose_halves(world),
             (Kind::New, _) | (Kind::Existing, On::Nothing | On::Lost(_)) => vec![],
@@ -180,6 +184,28 @@ impl NewWorkspace {
                 (_, Some(repo)) => self.repository_halves(repo),
                 (_, None) => self.two("On its default branch".into(), "its default branch".into()),
             },
+        }
+    }
+
+    /// What becomes the project a conversation goes on in: the folder it has
+    /// of its own, or a new one. There is nothing to choose where it has
+    /// none, nor of a folder that is in no list yet.
+    fn turn_halves(&self, turn: &Turn, world: &World<'_>) -> Vec<Half> {
+        let Some((own, _)) = turn.offered().filter(|_| self.aim.kind == Kind::New) else { return vec![] };
+        let git = world.find(&self.aim.at).and_then(Computer::places).is_none_or(|places| places.git);
+        let chosen = self.aim.own().is_some();
+        vec![
+            Half { part: Part::Own, word: "own", icon: Icon::Folder, title: visible(leaf(&own.folder)), says: Says::Words(turn.offers()), chosen, alone: false },
+            Half { part: Part::Empty, word: "empty", icon: Icon::Plus, title: "New Folder".into(), says: Says::Words(if git { "Empty, with Git" } else { "Empty, without Git" }.into()), chosen: !chosen && !turn.neither(), alone: false },
+        ]
+    }
+
+    /// Where in a project a conversation goes on, as the halves have it.
+    pub(super) fn goes_into(&self) -> Into {
+        match &self.place {
+            Place::Work(work) => Into::Work(work.id.clone()),
+            place if place.branches() && self.source.is_some() && self.branching() => Into::Branch,
+            _ => Into::Folder,
         }
     }
 
@@ -322,6 +348,11 @@ impl NewWorkspace {
             (Some(several), place) if !matches!(place, Place::Wanted(_)) => several.starts(),
             _ => Starts::one(visible(&self.base_says())),
         };
+        // Of a conversation that goes there only which of the two is asked: it
+        // names the branch, and starts it where the project does.
+        if self.aim.turn.is_some() && self.place.branches() {
+            return Says::Words(if from.0.is_empty() { NAMED.to_owned() } else { format!("{NAMED}, from {}", from.words()) });
+        }
         if !self.place.branches() {
             let own = if several.is_some() { "" } else { ", in a folder of its own" };
             return Says::Words(if from.0.is_empty() { "In a folder of its own".into() } else { format!("From {}{own}", from.words()) });

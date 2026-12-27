@@ -21,7 +21,7 @@ use crate::app::{
 /// height, what is kept over them and beside them, and under them for the
 /// line with Start.
 const ROUND: f64 = 18.;
-const UPPER: f64 = 126.;
+pub(super) const UPPER: f64 = 126.;
 const OVER: f64 = 17.;
 const BESIDE: f64 = 18.;
 const UNDER: f64 = 58.;
@@ -32,10 +32,10 @@ const ROWS: f64 = 8.;
 const SECOND: f64 = 20.;
 /// The line with Start: what is kept round it, how high Start is and how
 /// high what stands before it.
-const EDGE: f64 = 10.;
-const START: f64 = 32.;
+pub(super) const EDGE: f64 = 10.;
+pub(super) const START: f64 = 32.;
 /// Beside the button's words where they stand alone on it.
-const ALONE: f64 = 14.;
+pub(super) const ALONE: f64 = 14.;
 const CHIP: f64 = 28.;
 /// "+", what parts it from the agent, and the agent from Chat | Terminal.
 const PLUS: f64 = 31.;
@@ -89,6 +89,11 @@ pub(super) struct Chip {
 }
 
 impl Chip {
+    /// Of a page that starts nobody.
+    pub(super) fn none() -> Self {
+        Self { agent: None, name: String::new(), model: None, left: None, lacks: false }
+    }
+
     fn wide(&self) -> f64 {
         let part = |words: &Option<String>| words.as_ref().map_or(0., |words| 7. + Style::Quiet.wide(words));
         // A point to spare for each word's rounding to pixels.
@@ -125,7 +130,7 @@ pub(super) struct Laid {
 /// Where the parts of the card are, in pixels.
 pub(super) struct Card {
     pub rect: Rect,
-    upper: Rect,
+    pub upper: Rect,
     pub words: Rect,
     /// How many rows are written, as far as they are in sight.
     pub rows: f64,
@@ -142,8 +147,11 @@ pub(super) struct Card {
     /// whether the arrow of a start is on it.
     pub does: String,
     pub step: bool,
-    arrow: bool,
+    pub arrow: bool,
     pub halves: Vec<Laid>,
+    /// The conversation that goes on in what is chosen, in the place of the
+    /// words and of who starts.
+    pub going: Option<super::turn::Going>,
 }
 
 #[cfg(test)]
@@ -235,6 +243,9 @@ impl NewWorkspace {
 
     /// Lays the card out from `y` down, as wide as `column`.
     pub(super) fn lay_card(&self, world: &World<'_>, column: Rect, y: i32, scale: f64) -> Card {
+        if let Some(turn) = &self.aim.turn {
+            return self.with_halves(world, column, scale, self.lay_turn(turn, world, column, y, scale));
+        }
         let px = |n: f64| (n * scale).round() as i32;
         // The button says what it does, or the step before that.
         let next = self.next(&self.says(world));
@@ -324,11 +335,18 @@ impl NewWorkspace {
         let start_wide = px(start_wide(&does, arrow));
         let start = Rect { x: low.x + low.width - start_wide, width: start_wide, ..low };
 
-        // The halves under the hairline, where there is a choice.
+        self.with_halves(world, column, scale, Card { rect: upper, upper, words, rows, files, unfile, plus, agent, chip, forms, start, does, step, arrow, halves: vec![], going: None })
+    }
+
+    /// Lays the halves out under the hairline of a card, where there is a
+    /// choice.
+    fn with_halves(&self, world: &World<'_>, column: Rect, scale: f64, card: Card) -> Card {
+        let px = |n: f64| (n * scale).round() as i32;
         let halves = self.halves(world);
         if halves.is_empty() {
-            return Card { rect: upper, upper, words, rows, files, unfile, plus, agent, chip, forms, start, does, step, arrow, halves: vec![] };
+            return card;
         }
+        let upper = card.upper;
         let line = px(1.).max(1);
         let top = upper.y + upper.height + line + px(PAD);
         let count = halves.len().max(1) as i32;
@@ -346,8 +364,7 @@ impl NewWorkspace {
         };
         let foot = if beside.is_some() { top + high } else { top + count * high + (count - 1) * px(GAP) };
         let halves = halves.into_iter().zip(0..).map(|(half, n)| lay_half(half, place(n), lines, scale)).collect();
-        let rect = Rect { y, height: foot + px(PAD) - y, ..column };
-        Card { rect, upper, words, rows, files, unfile, plus, agent, chip, forms, start, does, step, arrow, halves }
+        Card { rect: Rect { height: foot + px(PAD) - upper.y, ..upper }, halves, ..card }
     }
 
     /// Draws it, and tells where the caret is.
@@ -367,6 +384,12 @@ impl NewWorkspace {
             p.fill(Rect { y: card.upper.y + card.upper.height, height: p.px(1.).max(1), ..card.upper }, 0., c.rule);
         }
         the::edge(p, r, ROUND, theme.edge());
+        if let Some(going) = &card.going {
+            self.draw_going(p, theme, going, keys);
+            self.draw_start(p, theme, card, keys);
+            card.halves.iter().for_each(|laid| self.draw_half(p, theme, laid, keys));
+            return None;
+        }
 
         // The files and the words.
         let writing = self.focus == Part::Words && keys;
@@ -403,6 +426,24 @@ impl NewWorkspace {
             let focused = keys && matches!(self.focus, Part::Form(_));
             the::segmented(p, *whole, each, &FORMS, Some(usize::from(!self.chat)), hover, State::REST.focused(focused), theme);
         }
+        self.draw_start(p, theme, card, keys);
+        for (part, r) in [(Part::Agent, card.agent), (Part::Plus, card.plus)] {
+            if keys && self.focus == part {
+                the::ring(p, r, size::CONTROL, theme);
+            }
+        }
+        for laid in &card.halves {
+            self.draw_half(p, theme, laid, keys);
+        }
+        // The microphone left of Start, and while it listens here its strip
+        // over the rest of the line.
+        let here = self.composer.editor.heard.is_some();
+        voice::dock(p, theme, r, r.y - p.px(6.), card.start, here, tint(face, 0xff));
+        writing.then_some(caret)
+    }
+
+    fn draw_start(&self, p: &mut Paint<'_, '_>, theme: &Theme, card: &Card, keys: bool) {
+        let c = &theme.chrome;
         let (ready, over) = (self.ready(), self.hover == Some(Part::Start));
         let accent = theme.blue();
         // A step before the start is a button as others are: blue is only
@@ -421,19 +462,9 @@ impl NewWorkspace {
         } else {
             p.text(card.start, &card.does, Style::Heading, Align::Center, ink);
         }
-        for (part, r) in [(Part::Agent, card.agent), (Part::Start, card.start), (Part::Plus, card.plus)] {
-            if keys && self.focus == part {
-                the::ring(p, r, size::CONTROL, theme);
-            }
+        if keys && self.focus == Part::Start {
+            the::ring(p, card.start, size::CONTROL, theme);
         }
-        for laid in &card.halves {
-            self.draw_half(p, theme, laid, keys);
-        }
-        // The microphone left of Start, and while it listens here its strip
-        // over the rest of the line.
-        let here = self.composer.editor.heard.is_some();
-        voice::dock(p, theme, r, r.y - p.px(6.), card.start, here, tint(face, 0xff));
-        writing.then_some(caret)
     }
 
     fn draw_chip(&self, p: &mut Paint<'_, '_>, theme: &Theme, card: &Card) {
@@ -511,6 +542,31 @@ impl NewWorkspace {
     }
 
     pub(super) fn describe_card(&self, out: &mut String, card: &Card, keys: bool) {
+        match &card.going {
+            Some(going) => {
+                self.describe_going(out, card, going);
+                let _ = writeln!(out, "new-composer page {}", card.rect);
+            }
+            None => self.describe_words(out, card, keys),
+        }
+        let focus = |part: Part| if self.focus == part { " focus" } else { "" };
+        let state = if card.step { " next" } else if self.ready() { "" } else { " off" };
+        let _ = writeln!(out, "button start {}{}{state} {}", card.start, focus(Part::Start), card.does);
+        for laid in &card.halves {
+            let half = &laid.half;
+            let busy = if matches!(half.says, Says::Busy(_)) { " busy" } else { "" };
+            let _ = writeln!(out, "new-place {} {}{}{busy}{} {} | {}", half.word, laid.rect, if half.chosen { " holds" } else { "" }, focus(half.part), half.title, half.says.words());
+            if let Some(r) = laid.details {
+                let _ = writeln!(out, "button new-options {r} {}{} {}", if self.options { "open" } else { "closed" }, focus(Part::Details), half.says.words());
+            }
+            if let Some(r) = laid.clear {
+                let _ = writeln!(out, "button new-clear {r}{} Choose Another Place", focus(Part::Clear));
+            }
+        }
+    }
+
+    /// The words, their files and who starts.
+    fn describe_words(&self, out: &mut String, card: &Card, keys: bool) {
         let words = self.composer.text();
         let _ = writeln!(out, "new-words field {}{} text {}", card.words, self.composer.editor.field.describe(), visible(&words.replace('\n', "⏎")));
         let _ = writeln!(out, "new-hint field {} {}{}", card.words, self.asks(), self.second().map(|second| format!(" | {second}")).unwrap_or_default());
@@ -530,19 +586,6 @@ impl NewWorkspace {
         if let Some((_, each)) = &card.forms {
             for (n, (r, word)) in each.iter().zip(FORMS).enumerate() {
                 let _ = writeln!(out, "new-form {} {r}{}{} {word}", ["chat", "terminal"][n], if self.chat == (n == 0) { " on" } else { "" }, focus(Part::Form(n == 0)));
-            }
-        }
-        let state = if card.step { " next" } else if self.ready() { "" } else { " off" };
-        let _ = writeln!(out, "button start {}{}{state} {}", card.start, focus(Part::Start), card.does);
-        for laid in &card.halves {
-            let half = &laid.half;
-            let busy = if matches!(half.says, Says::Busy(_)) { " busy" } else { "" };
-            let _ = writeln!(out, "new-place {} {}{}{busy}{} {} | {}", half.word, laid.rect, if half.chosen { " holds" } else { "" }, focus(half.part), half.title, half.says.words());
-            if let Some(r) = laid.details {
-                let _ = writeln!(out, "button new-options {r} {}{} {}", if self.options { "open" } else { "closed" }, focus(Part::Details), half.says.words());
-            }
-            if let Some(r) = laid.clear {
-                let _ = writeln!(out, "button new-clear {r}{} Choose Another Place", focus(Part::Clear));
             }
         }
     }

@@ -61,6 +61,9 @@ pub(super) struct Over {
     scrolls: usize,
     none: Option<(Rect, Vec<String>)>,
     rule: Option<Rect>,
+    /// What the empty field asks for, and what is said under the foot.
+    hint: String,
+    under: Option<(Rect, Vec<String>)>,
 }
 
 impl Over {
@@ -197,7 +200,10 @@ impl NewWorkspace {
         if let Some(lines) = &none {
             whole += px(SAID) * lines.len() as i32 + px(12.);
         }
-        let rest = px(FIELD) + px(1.).max(1) + 2 * px(PAD) + if foot.is_empty() { 0 } else { px(RULE) + px(ROW) * foot.len() as i32 };
+        let hint = self.finder.as_ref().map(|finder| finder.hint(&self.aim, world)).unwrap_or_default();
+        let stays = self.finder.as_ref().and_then(|_| Finder::stays(&self.aim, world)).map(|says| super::card::wrapped(Style::Message, &says, inner - px(20.), scale));
+        let stays_high = stays.as_ref().map_or(0, |lines| px(SAID) * lines.len() as i32 + px(12.));
+        let rest = px(FIELD) + px(1.).max(1) + 2 * px(PAD) + stays_high + if foot.is_empty() { 0 } else { px(RULE) + px(ROW) * foot.len() as i32 };
         let bottom = area.y + area.height - px(MARGIN);
         let most = px(MOST).min(whole);
         // Low, the rows give way first, and then it goes up over what opened
@@ -234,7 +240,8 @@ impl NewWorkspace {
             placed.push((Rect { y, height: px(ROW), ..shown }, row));
             y += px(ROW);
         }
-        Some(Over { frame, field, text, shown, most: further.max(0), groups, rows: placed, scrolls, none, rule })
+        let under = stays.map(|lines| (Rect { x: shown.x + px(10.), y: y + px(6.), width: shown.width - px(20.), height: px(SAID) * lines.len() as i32 }, lines));
+        Some(Over { frame, field, text, shown, most: further.max(0), groups, rows: placed, scrolls, none, rule, hint, under })
     }
 
     /// The one that is open has all that is pressed and typed; a press
@@ -403,12 +410,12 @@ impl NewWorkspace {
         the::float(p, over.frame, the::Float::Popover, theme);
         let icon = if self.finder.is_some() { Icon::Search } else { Icon::Folder };
         p.sized(Rect { x: over.field.x + p.px(16.), width: p.px(15.), ..over.field }, icon, 15., c.secondary);
-        let (field, hint) = match (&self.finder, &self.way) {
-            (Some(finder), _) => (&finder.text, finder.hint()),
-            (None, Some(way)) => (&way.text, ""),
+        let field = match (&self.finder, &self.way) {
+            (Some(finder), _) => &finder.text,
+            (None, Some(way)) => &way.text,
             (None, None) => return None,
         };
-        let caret = field.paint_in(Style::Body, p, theme, over.text, keys, hint);
+        let caret = field.paint_in(Style::Body, p, theme, over.text, keys, &cut(Style::Body, &over.hint, over.text.width, p.scale));
         p.fill(Rect { y: over.field.y + over.field.height, height: p.px(1.).max(1), ..over.field }, 0., c.rule);
         let clip = p.clip();
         p.marks.push(Mark::Clip(Some(clip.map_or(over.shown, |clip| over.shown.within(clip)))));
@@ -419,13 +426,16 @@ impl NewWorkspace {
         for (n, (r, row)) in over.rows.iter().enumerate().take(over.scrolls) {
             self.draw_over_row(p, theme, *r, row, self.over_at() == Some(n));
         }
-        if let Some((r, lines)) = &over.none {
+        let says = |p: &mut Paint<'_, '_>, said: &Option<(Rect, Vec<String>)>| {
+            let Some((r, lines)) = said else { return };
             let high = r.height / lines.len().max(1) as i32;
             for (n, line) in lines.iter().enumerate() {
                 p.text(Rect { y: r.y + high * n as i32, height: high, ..*r }, line, Style::Message, Align::Start, c.secondary);
             }
-        }
+        };
+        says(p, &over.none);
         p.marks.push(Mark::Clip(clip));
+        says(p, &over.under);
         if let Some(rule) = over.rule {
             p.fill(rule, 0., c.rule);
         }
@@ -487,12 +497,12 @@ impl NewWorkspace {
     pub(super) fn describe_over(&self, out: &mut String, over: &Over) {
         let what = if self.finder.is_some() { "list" } else { "way" };
         let _ = writeln!(out, "new-{what} page {}", over.frame);
-        let (field, hint) = match (&self.finder, &self.way) {
-            (Some(finder), _) => (&finder.text, finder.hint()),
-            (None, Some(way)) => (&way.text, ""),
+        let field = match (&self.finder, &self.way) {
+            (Some(finder), _) => &finder.text,
+            (None, Some(way)) => &way.text,
             (None, None) => return,
         };
-        let _ = writeln!(out, "new-{what}-field field {} focus{} text {} | {hint}", over.field, field.describe(), visible(&field.value));
+        let _ = writeln!(out, "new-{what}-field field {} focus{} text {} | {}", over.field, field.describe(), visible(&field.value), over.hint);
         for (r, words) in &over.groups {
             let _ = writeln!(out, "new-{what}-group page {r} {words}");
         }
@@ -503,6 +513,9 @@ impl NewWorkspace {
         }
         if let Some((r, lines)) = &over.none {
             let _ = writeln!(out, "new-{what}-none page {r} {}", lines.join(" "));
+        }
+        if let Some((r, lines)) = &over.under {
+            let _ = writeln!(out, "new-{what}-under page {r} {}", lines.join(" "));
         }
     }
 }

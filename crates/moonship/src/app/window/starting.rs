@@ -40,6 +40,9 @@ enum To {
     Work(Work),
 }
 
+/// So many orders are remembered with the files that went with them.
+const SENT: usize = 16;
+
 #[derive(Default)]
 pub(super) struct Starting {
     pub(super) card: Option<NewWorkspace>,
@@ -55,9 +58,14 @@ pub(super) struct Starting {
     /// came to nothing.
     pub(super) making: Vec<Making>,
     pub(super) returning: Vec<Returning>,
+    /// The files that went to other computers with the last orders, by the
+    /// keys of those: the page of one that comes to nothing has them again.
+    pub(super) sent: Vec<(String, Vec<String>)>,
     /// The files that stayed behind on their way to the chats that asked for
     /// them.
     pub(super) brought: Vec<Brought>,
+    /// The conversations on their way to a project, and back.
+    pub(super) turning: super::turning::Turning,
     /// Start was pressed on what the list has no row for yet.
     waits: bool,
     /// The profile whose sign-in a Return on it opened, signed out then.
@@ -119,7 +127,7 @@ impl Starting {
     /// Takes out what goes to another window.
     pub(super) fn part(&mut self, route: &Connection, goes: &Goes) -> Along {
         self.keep();
-        let card = self.card.take_if(|card| card.connection.same(route) && card.source.as_ref().map_or(goes.all(), |source| goes.project(&source.root)));
+        let card = self.card.take_if(|card| card.turns().is_none() && card.connection.same(route) && card.source.as_ref().map_or(goes.all(), |source| goes.project(&source.root)));
         let starts: Vec<Start> = self.starts.extract_if(.., |start| start.connection.same(route) && goes.project(&start.row().root)).collect();
         Along {
             signing: self.signing.take_if(|_| card.is_some()),
@@ -210,7 +218,7 @@ impl Starting {
     /// project what was written goes along; where nothing was, what is kept
     /// for that one comes onto it.
     pub(super) fn keep(&mut self) {
-        let Some(card) = &mut self.card else { return };
+        let Some(card) = self.card.as_mut().filter(|card| card.turns().is_none()) else { return };
         let (computer, key) = card.aim.kept_by();
         if let Some(theirs) = self.drafts.follow(&computer, &key, || card.draft()) {
             card.go_on(theirs);
@@ -224,6 +232,10 @@ impl Starting {
     pub(super) fn set_down(&mut self) -> bool {
         self.keep();
         let Some(card) = self.card.take() else { return false };
+        // That of a conversation has nothing of new work, which is as it was.
+        if card.turns().is_some() {
+            return true;
+        }
         let draft = card.draft();
         self.aim = Some(card.aim.after(!draft.words.trim().is_empty() || !draft.files.is_empty()));
         self.waits = false;
@@ -234,8 +246,14 @@ impl Starting {
     /// What the next page is for before anything is chosen on it: what was
     /// begun of each kind is there still, else it is on this computer.
     pub(super) fn aim_on(&self, computer: &str) -> Aim {
-        let last = self.card.as_ref().map(|card| card.aim.after(!card.draft().words.trim().is_empty())).or_else(|| self.aim.clone());
+        let last = self.card.as_ref().filter(|card| card.turns().is_none()).map(|card| card.aim.after(!card.draft().words.trim().is_empty())).or_else(|| self.aim.clone());
         last.unwrap_or_default().on_computer(computer)
+    }
+
+    /// Whether the page is one on which a conversation turns into a project,
+    /// not one of new work.
+    pub(super) fn turns(&self) -> bool {
+        self.card.as_ref().is_some_and(|card| card.turns().is_some())
     }
 
     /// Whether leaving now would cut one off half made.
@@ -254,6 +272,10 @@ impl Viewer {
     /// none; with nothing in front for the project used last. Where it is
     /// there, the keys go to its words again.
     pub(super) fn new_selected_workspace(&mut self, view: View) {
+        // That of a conversation is none of new work: it makes room.
+        if self.starting.turns() {
+            self.put_card_away(view);
+        }
         if self.starting.writing() {
             return self.write_on(view);
         }
@@ -448,7 +470,7 @@ impl Viewer {
     /// that was pressed already. Here what was before it is there again.
     /// Whether it went.
     pub(super) fn hand_page(&mut self, view: View, start: bool) -> bool {
-        let Some(source) = self.starting.card.as_ref().and_then(|card| card.source.clone()) else { return false };
+        let Some(source) = self.starting.card.as_ref().filter(|card| card.turns().is_none()).and_then(|card| card.source.clone()) else { return false };
         let Some(there) = self.window_of_page(&source.id) else { return false };
         let Some(goes) = self.bar.as_mut().map(|bar| bar.goes_to(&Holds::Project(source.root))) else { return false };
         let (route, back) = (self.connection.clone(), self.starting.back.take());
@@ -602,7 +624,7 @@ impl Viewer {
     /// Where the page is, and how large: the Main area of the window.
     pub(super) fn page_room(&self) -> Option<Room> {
         let bar = self.bar.as_ref()?;
-        Some(Room { size: self.size, area: bar.main_area(), scale: self.glyphs.scale, keys: self.agent_picker.is_none() && !self.panel_has_keys(), whole: bar.whole() })
+        Some(Room { size: self.size, area: bar.main_area(), scale: self.glyphs.scale, keys: self.agent_picker.is_none() && !self.panel_has_keys(), whole: bar.whole() || self.starting.turns() })
     }
 
     /// Whether a point is on the page rather than on what lies beside it or
@@ -718,6 +740,7 @@ impl Viewer {
             | Event::Copy | Event::Left => {}
             Event::Command(number) => {
                 match Command::numbered(*number) {
+                    Some(Command::NewWorkspace) if !over && self.starting.turns() => self.new_selected_workspace(view),
                     Some(Command::NewWorkspace) if let Some(card) = &mut self.starting.card => {
                         self.starting.folders = None;
                         card.write_again();
@@ -867,6 +890,9 @@ impl Viewer {
     }
 
     pub(super) fn start_card(&mut self, view: View) {
+        if self.starting.card.as_ref().is_some_and(|card| card.turns().is_some()) {
+            return self.turn_from_page(view);
+        }
         if self.starting.card.is_some() {
             self.close_page_picker(view);
         }
@@ -911,6 +937,11 @@ impl Viewer {
         self.starting.aim = Some(card.aim.sent());
         self.starting.waits = false;
         self.starting.drafts.sent();
+        if let Some(begins) = order.begins.as_ref().filter(|_| card.connection.remote() && !order.files.is_empty()) {
+            let drop = self.starting.sent.len().saturating_sub(SENT - 1);
+            self.starting.sent.drain(..drop);
+            self.starting.sent.push((begins.key.clone(), order.files.clone()));
+        }
         let program = match &profile {
             Some(profile) => crate::app::new_tab::start_words(profile, order.chat, "", "").remove(0),
             None => self.program_for(&order.agent, Some(order.chat)),
@@ -1127,6 +1158,7 @@ impl Viewer {
         self.tend_fallen(view);
         self.tend_taken_back(view);
         self.tend_brought();
+        self.tend_turning(view);
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         if let Some(card) = &mut self.starting.card {
             changed |= card.wake(view, &world);

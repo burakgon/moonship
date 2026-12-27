@@ -86,6 +86,7 @@ pub(super) struct Lead {
     pub named: Name,
     /// The computer's name; a button where another can be chosen.
     pub at: Option<(Rect, String)>,
+    pub others: bool,
     /// The folder above the one that is made, behind which the others are,
     /// and that one's own name; or the whole way of one that is there.
     pub way: Option<(Rect, String)>,
@@ -110,7 +111,13 @@ impl NewWorkspace {
     pub(super) fn who(&self) -> Who {
         let shell = self.agent.is_empty() && self.lacks.is_none();
         let words = !self.composer.text().trim().is_empty() || !self.composer.files.is_empty();
-        Who { words, terminal: self.lacks.is_none() && !(self.chat && self.can_chat()), shell, lacks: self.lacks.is_some() }
+        Who { words, terminal: self.lacks.is_none() && !(self.chat && self.can_chat()), shell, lacks: self.lacks.is_some(), into: self.goes_into() }
+    }
+
+    /// The kinds there are to choose from: a conversation that goes on in a
+    /// project has two.
+    pub(super) fn kinds(&self) -> &'static [Kind] {
+        &Kind::ALL[..if self.aim.turn.is_some() { 2 } else { 3 }]
     }
 
     /// The one sentence there is to say: what became of the last try, what
@@ -122,7 +129,7 @@ impl NewWorkspace {
             // What has to come before a start still does.
             return Says { next: says.next, ..said };
         }
-        if says.stops() {
+        if says.stops() || self.aim.turn.is_some() {
             return says;
         }
         self.note(world.bar(&self.aim.at)).filter(|note| note.stops() || says.words.is_empty()).unwrap_or(says)
@@ -141,21 +148,24 @@ impl NewWorkspace {
         let bar = world.bar(&self.aim.at);
         let name = self.aim.named(world);
         let letters = |name: &str| bar.tile("", name).0;
+        let coloured = || {
+            let (letters, hue) = bar.tile(&self.aim.stands_in(world).unwrap_or_default(), &name);
+            Face::Letters(letters, hue)
+        };
         match (self.aim.kind, &self.aim.on) {
             (Kind::NoProject, _) => Face::Computer,
+            (Kind::New, _) if self.aim.own().is_some() => coloured(),
             (Kind::New, _) if self.aim.spelled().is_none() => Face::Nothing(Icon::Plus),
             (Kind::New, _) | (_, On::Repository(_) | On::Lost(_)) => Face::Soon(letters(&name)),
             (_, On::Nothing) => Face::Nothing(Icon::Folder),
-            (_, On::Project(_) | On::Folder(_) | On::Arriving(_)) => {
-                let (letters, hue) = bar.tile(&self.aim.stands_in(world).unwrap_or_default(), &name);
-                Face::Letters(letters, hue)
-            }
+            (_, On::Project(_) | On::Folder(_) | On::Arriving(_)) => coloured(),
         }
     }
 
     fn name(&self, world: &World<'_>, room: Room) -> Name {
         let name = visible(&self.aim.named(world));
         match self.aim.kind {
+            Kind::New if self.aim.own().is_some() => if self.aim.owns().len() > 1 { Name::Opens(name) } else { Name::Alone(name) },
             Kind::New => Name::Written,
             Kind::NoProject if room.whole && world.many() => Name::Opens(name),
             Kind::Existing if room.whole => Name::Opens(name),
@@ -171,14 +181,15 @@ impl NewWorkspace {
         let wide = |style: Style, words: &str| (style.wide(words) * scale).ceil() as i32 + 1;
         let mut top = y;
         let kinds = room.whole.then(|| {
-            let whole = |air: f64| Kind::ALL.iter().map(|kind| wide(Style::Quiet, kind.title()) + 2 * px(air)).sum::<i32>() + 2 * px(INSIDE);
+            let all = self.kinds();
+            let whole = |air: f64| all.iter().map(|kind| wide(Style::Quiet, kind.title()) + 2 * px(air)).sum::<i32>() + 2 * px(INSIDE);
             let air = if whole(AIR) <= column.width { AIR } else { AIR_NARROW };
-            // Narrower still, each has a third of what there is.
-            let share = if whole(air) <= column.width { i32::MAX } else { (column.width - 2 * px(INSIDE)) / 3 };
+            // Narrower still, each has its part of what there is.
+            let share = if whole(air) <= column.width { i32::MAX } else { (column.width - 2 * px(INSIDE)) / all.len() as i32 };
             let mut x = column.x + px(INSIDE);
-            let each: Vec<(Rect, Kind)> = Kind::ALL
-                .into_iter()
-                .map(|kind| {
+            let each: Vec<(Rect, Kind)> = all
+                .iter()
+                .map(|&kind| {
                     let r = Rect { x, y: top + px(INSIDE), width: (wide(Style::Quiet, kind.title()) + 2 * px(air)).min(share), height: px(SWITCH) - 2 * px(INSIDE) };
                     x += r.width;
                     (r, kind)
@@ -211,18 +222,23 @@ impl NewWorkspace {
         let says = self.says(world);
         let line = Rect { x: column.x + px(LINE_X), y: top + px(NAME + 1.), width: 0, height: px(LINE) };
         let mut x = line.x;
-        let chosen = self.aim.kind == Kind::New || self.aim.kind == Kind::Existing && self.aim.on != On::Nothing;
+        // A conversation stays on its computer: that is said and cannot be
+        // changed.
+        let turn = self.aim.turn.as_ref();
+        let chosen = turn.is_some() || self.aim.kind == Kind::New || self.aim.kind == Kind::Existing && self.aim.on != On::Nothing;
+        let others = room.whole && turn.is_none();
         let at = (world.many() && chosen).then(|| {
             let name = cut(Style::Quiet, &visible(world.called(&self.aim.at)), (right - x) / 2, scale);
-            let width = px(LINE_PAD + 14. + 6.) + wide(Style::Quiet, &name) + if room.whole { px(6. + 9. + LINE_PAD) } else { px(LINE_PAD) };
+            let width = px(LINE_PAD + 14. + 6.) + wide(Style::Quiet, &name) + if others { px(6. + 9. + LINE_PAD) } else { px(LINE_PAD) };
             let r = Rect { x, width, ..line };
             x += width + px(3.);
             (r, name)
         });
         let (mut way, mut leaf, mut path) = (None, None, None);
         let there = world.find(&self.aim.at);
-        if !says.alone && let Some(there) = there {
-            let makes = self.aim.kind == Kind::New || self.aim.kind == Kind::Existing && matches!(self.aim.on, On::Repository(_));
+        let neither = turn.is_some_and(|turn| turn.neither());
+        if !says.alone && !neither && let Some(there) = there {
+            let makes = self.aim.kind == Kind::New && self.aim.own().is_none() || self.aim.kind == Kind::Existing && matches!(self.aim.on, On::Repository(_));
             if makes {
                 let parent = self.aim.parent(world).map(|parent| there.short(&parent)).unwrap_or_default();
                 let own = format!("/{}", self.aim.slot(world).map_or_else(|| "…".to_owned(), |(_, leaf)| visible(&leaf)));
@@ -278,7 +294,7 @@ impl NewWorkspace {
         let foot = row.y + row.height;
         let bottom = foot.max(top + px(LINES));
         let rect = Rect { x: column.x, y, width: column.width, height: bottom - y };
-        (Lead { rect, kinds, tile, name, named, at, way, leaf, path, lines, bar, percent, links, says }, bottom + px(CARD_GAP) - y)
+        (Lead { rect, kinds, tile, name, named, at, others, way, leaf, path, lines, bar, percent, links, says }, bottom + px(CARD_GAP) - y)
     }
 
     /// The part of it at a pixel.
@@ -295,7 +311,7 @@ impl NewWorkspace {
                 Name::Alone(_) => None,
             };
         }
-        if lead.at.as_ref().is_some_and(|(r, _)| lead.kinds.is_some() && r.contains(x, y)) {
+        if lead.at.as_ref().is_some_and(|(r, _)| lead.others && r.contains(x, y)) {
             return Some(Part::Computer);
         }
         if lead.way.as_ref().is_some_and(|(r, _)| r.contains(x, y)) {
@@ -367,20 +383,21 @@ impl NewWorkspace {
         }
 
         if let Some((r, name)) = &lead.at {
-            let over = room.whole && lit(Part::Computer, *r);
+            let over = lead.others && lit(Part::Computer, *r);
             if over {
                 p.fill(*r, size::HIGHLIGHT, theme.over());
             }
             if keys && self.focus == Part::Computer {
                 the::ring(p, *r, size::HIGHLIGHT, theme);
             }
-            // One that is not the one in front of you stands out.
-            let far = self.aim.at != "local";
+            // One that is not the one in front of you stands out, where it was
+            // chosen.
+            let far = self.aim.at != "local" && self.aim.turn.is_none();
             let ink = if over || far { c.label } else { c.secondary };
             p.sized(Rect { x: r.x + p.px(LINE_PAD), width: p.px(14.), ..*r }, Icon::Monitor, 14., ink);
             let x = r.x + p.px(LINE_PAD + 14. + 6.);
             p.text(Rect { x, width: r.x + r.width - x, ..*r }, name, if far { Style::Title } else { Style::Quiet }, Align::Start, ink);
-            if room.whole {
+            if lead.others {
                 p.sized(Rect { x: r.x + r.width - p.px(LINE_PAD + 9.), width: p.px(9.), ..*r }, Icon::Down, 9., c.tertiary);
             }
         }
@@ -471,7 +488,8 @@ impl NewWorkspace {
             Name::Alone(_) => {}
         }
         if let Some((r, name)) = &lead.at {
-            let _ = writeln!(out, "chip computer {r}{} {name}", focus(Part::Computer));
+            let what = if lead.others || self.aim.turn.is_none() { "chip computer" } else { "new-at page" };
+            let _ = writeln!(out, "{what} {r}{} {name}", focus(Part::Computer));
         }
         if let Some((r, parent)) = &lead.way {
             let _ = writeln!(out, "chip way {r}{} {parent}", focus(Part::Way));

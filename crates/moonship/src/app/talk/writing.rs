@@ -204,7 +204,7 @@ impl Talk {
     }
 
     pub(super) fn working(&self) -> bool {
-        self.conv.running().is_some() || matches!(self.conv.phase(), "working" | "asking" | "compacting" | "stopping" | "starting")
+        self.conv.at_work()
     }
 
     /// Whether the model cannot be chosen here: told so, or not told at
@@ -948,6 +948,9 @@ impl Talk {
             Some(Editing { id: Some(id), .. }) => self.ask(J::obj().with("do", "edit").with("id", id).with("text", text.as_str()).with("files", files)),
             Some(Editing { id: None, place, was, .. }) => {
                 let mut request = J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", "after").with("place", place);
+                if let Some(folder) = was.as_ref().and_then(|was| was.str("in")) {
+                    request.set("in", folder);
+                }
                 if was.is_some_and(|was| was.flag("held")) && self.can("instead") {
                     request.set("hold", true);
                 }
@@ -1258,6 +1261,10 @@ impl Talk {
         let Some(item) = self.conv.get(id) else { return };
         let edits = item.str("access") == "edits";
         let mut message = J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j)));
+        // Changed, it waits on for the folder it was written for.
+        if let Some(folder) = item.j.str("for") {
+            message.set("in", folder);
+        }
         let before = self.composer.draft();
         if self.can("change") && !self.helper() {
             // It is only now put back.

@@ -72,6 +72,10 @@ impl Talk {
         if item.str("access") == "edits" {
             taken.message.set("access", "edits");
         }
+        // It waits for the folder it was written for.
+        if let Some(folder) = item.j.str("for") {
+            taken.message.set("in", folder);
+        }
         // Another's words are never sent again as if they were the person's.
         taken.into_field |= crate::chat::sender(&item.j).is_some();
         taken.steps = self.composer.editor.undoable();
@@ -150,6 +154,9 @@ impl Talk {
         let mut request = J::obj().with("do", "send").with("text", message.str("text").unwrap_or_default()).with("files", J::Arr(chips::by_path(message))).with("when", "after").with("place", place);
         if held && self.can("instead") {
             request.set("hold", true);
+        }
+        if let Some(folder) = message.str("in") {
+            request.set("in", folder);
         }
         // It is no message that goes: what else was taken out stays.
         let taken = std::mem::take(&mut self.taken);

@@ -258,12 +258,10 @@ mod tests {
         see(&mut bar, 1200);
         assert_eq!(says(&bar).as_deref(), Some("orbit"));
         assert!(matches!(bar.own_name(), Some(Shows::Heading(Heading { root, name, .. })) if root == "/code/orbit" && name == "orbit"));
-        // A temp project says it is one at the strip's end, not its name
-        // again.
-        let mut temp = window(Holds::Workspace("notes".into()), FIX, 1200);
-        temp.look_at(5);
-        assert_eq!(says(&temp).as_deref(), Some("notes"));
-        assert!(temp.describe().lines().any(|line| line.starts_with("temp-note strip ") && line.ends_with(" Temp · not saved") && !line.contains("notes")), "{}", temp.describe());
+        // And of a folder without a project.
+        let mut loose = window(Holds::Workspace("notes".into()), FIX, 1200);
+        loose.look_at(5);
+        assert_eq!(says(&loose).as_deref(), Some("notes"));
     }
 
     #[test]

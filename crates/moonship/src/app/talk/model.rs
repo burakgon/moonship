@@ -3,6 +3,7 @@
 //! protocol (CONTRACT.md §3) bring them.
 
 use crate::chat::js::{self, J};
+use crate::projects::turn::Made;
 use std::collections::{HashMap, HashSet};
 
 /// How many of its last items the window asks a chat for when it joins.
@@ -39,6 +40,12 @@ impl Item {
 
     pub fn open(&self) -> bool {
         self.j.flag("open")
+    }
+
+    /// Of a finished turn: the folder its agent made in it, while its
+    /// conversation has no project (0.50).
+    pub fn made(&self) -> Option<Made> {
+        self.j.get("made").and_then(Made::read)
     }
 }
 
@@ -502,6 +509,11 @@ impl Conversation {
     /// The running turn, if one runs.
     pub fn running(&self) -> Option<&Item> {
         self.items.iter().rev().find(|i| i.kind == "turn").filter(|t| t.j.get("end").is_none())
+    }
+
+    /// Whether its agent is at work, or waits for the person in it.
+    pub fn at_work(&self) -> bool {
+        self.running().is_some() || matches!(self.phase(), "working" | "asking" | "compacting" | "stopping" | "starting")
     }
 
     /// The agent's name, as the program says it.

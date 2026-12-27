@@ -240,6 +240,10 @@ pub struct Progress {
     /// for it since, in order.
     pub order: String,
     pub said: Vec<String>,
+    /// The key of that order, and the files of what was written that lie on
+    /// its computer, by their names and where they are there.
+    pub key: String,
+    pub attached: Vec<(String, String)>,
 }
 
 impl Progress {
@@ -255,6 +259,8 @@ impl Progress {
             detail: lines("detail"),
             order: root.get("order").map(|order| body[order.start..order.end].to_owned()).unwrap_or_default(),
             said,
+            key: words(&root, "key"),
+            attached: array(&root, "attached").unwrap_or_default().iter().filter_map(|file| Some((text(file, "name").unwrap_or_default(), text(file, "path")?))).collect(),
         })
     }
 }

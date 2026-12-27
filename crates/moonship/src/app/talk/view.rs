@@ -496,6 +496,8 @@ pub enum Want {
     /// The conversation of a Terminal back in the folder it was in before it
     /// turned into a project (0.50).
     Undo(u32),
+    /// That one is to go on in a folder its agent made, as a project.
+    Turn(u32, String),
     /// A file that stayed behind in the project `root` on the computer
     /// `from`, for the chat of a Terminal (0.50).
     Bring { terminal: u32, from: String, root: String, path: String },
@@ -1367,6 +1369,7 @@ impl Talk {
             Act::Copy(_) => Some("Copy".to_owned()),
             Act::CopyOut(_) => Some("Copy Output".to_owned()),
             Act::Ran(_) => Some(super::ran::TITLE.to_owned()),
+            Act::Becomes(turn) => self.made_in(turn),
             Act::Under(item, id) => {
                 let rows = &self.built.as_ref()?.1.rows;
                 rows.iter().filter(|r| r.id == *item).find_map(|r| match &r.body {
@@ -1376,6 +1379,11 @@ impl Talk {
             }
             _ => None,
         }
+    }
+
+    /// The folder that was made in a turn, by its whole path.
+    fn made_in(&self, turn: &str) -> Option<String> {
+        Some(self.conv.get(turn)?.made()?.folder)
     }
 
     /// Puts words into the clipboard; the button of `what` says so.
@@ -1405,8 +1413,8 @@ impl Talk {
             Body::Step { what, .. } if !what.is_empty() => Some(row.id.clone()),
             Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } => Some(row.id.clone()),
             // The foot beside what it changed and what ran in it.
-            Body::Summary { .. } | Body::Ran { .. } => {
-                let foot = rows[first..].iter().find(|r| !matches!(r.body, Body::Summary { .. } | Body::Ran { .. }))?;
+            Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. } => {
+                let foot = rows[first..].iter().find(|r| !matches!(r.body, Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. }))?;
                 matches!(foot.body, Body::Foot { .. }).then(|| foot.id.clone())
             }
             _ => None,
@@ -1496,6 +1504,7 @@ impl Talk {
                     Act::Into(turn, step) => self.open_at(turn, step.as_deref()),
                     Act::Stop => self.stop(),
                     Act::Undo => self.wants.push(Want::Undo(self.terminal)),
+                    Act::Becomes(turn) => self.wants.extend(self.made_in(turn).map(|folder| Want::Turn(self.terminal, folder))),
                     Act::Play(path) => {
                         let path = path.clone();
                         self.play(&path);
@@ -1994,6 +2003,7 @@ impl Talk {
                 Body::Note { .. } => "note",
                 Body::Answered { .. } | Body::Given { .. } => "answered",
                 Body::Summary { .. } => "changes",
+                Body::Becomes { .. } => "becomes",
                 Body::Ran { open: true, .. } => "ran-open",
                 Body::Ran { .. } => "ran",
                 Body::WhatRan { .. } => "what-ran",
@@ -2532,7 +2542,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         return box_act(row, y).map(Hit::Act);
     }
     // Others stand on the same line.
-    if matches!(row.body, Body::Summary { .. } | Body::Ran { .. }) && !(0.0..=row.width).contains(&x) {
+    if matches!(row.body, Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. }) && !(0.0..=row.width).contains(&x) {
         return None;
     }
     row.act.clone().map(Hit::Act)
@@ -2910,6 +2920,14 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(Rect { x: at, width: px(ww) + 2, ..r }, &words, Style::Entry, Align::Start, ink);
                 at += px(ww + 8.);
             }
+        }
+        Body::Becomes { name } => {
+            let r = Rect { x, y, width: w, height: h };
+            p.fill(r, 9., tint(c.label, if lit { 0x1c } else { 0x0f }));
+            p.sized(Rect { x: x + px(11.), width: px(14.), ..r }, Icon::Folder, 14., c.label);
+            let (at, wide) = (11. + 14. + 8., text::wide(Style::Tab, name));
+            p.text(Rect { x: x + px(at), width: px(wide) + 2, ..r }, name, Style::Tab, Align::Start, c.label);
+            p.text(Rect { x: x + px(at + wide + 4.), width: w - px(at + wide + 4.), ..r }, feed::BECOMES, Style::Entry, Align::Start, crate::app::look::link_ink(t));
         }
         Body::Other { title } => {
             p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);

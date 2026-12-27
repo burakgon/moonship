@@ -48,6 +48,8 @@ pub struct Who {
     pub shell: bool,
     /// The agent that was chosen is not on this computer.
     pub lacks: bool,
+    /// Where in a project a conversation goes that is turned into one.
+    pub into: super::turn::Into,
 }
 
 /// A sentence, how far something is, what one can do beside, and the step
@@ -98,7 +100,7 @@ impl Says {
         self
     }
 
-    fn alone(mut self) -> Self {
+    pub(super) fn alone(mut self) -> Self {
         self.alone = true;
         self
     }
@@ -153,6 +155,9 @@ impl Aim {
         if there.older() && self.asks_more(who) {
             return Says::plain(older(called)).next("Update It", Do::Update);
         }
+        if let Some(turn) = &self.turn {
+            return self.turn_says(turn, world, there, asked, &who.into);
+        }
         match self.kind {
             Kind::New => self.new_says(world, there, asked),
             Kind::NoProject => self.loose_says(there),
@@ -160,7 +165,7 @@ impl Aim {
         }
     }
 
-    fn existing_says(&self, world: &World<'_>, there: &Computer<'_>, asked: &Asked) -> Says {
+    pub(super) fn existing_says(&self, world: &World<'_>, there: &Computer<'_>, asked: &Asked) -> Says {
         match &self.on {
             On::Nothing => {
                 let nothing = world.0.iter().all(|computer| computer.projects().next().is_none() && computer.places().is_some_and(|places| places.folders.is_empty()));
@@ -270,18 +275,23 @@ impl Aim {
         Says::plain("Nothing is added to your projects.")
     }
 
-    fn new_says(&self, world: &World<'_>, there: &Computer<'_>, asked: &Asked) -> Says {
+    pub(super) fn new_says(&self, world: &World<'_>, there: &Computer<'_>, asked: &Asked) -> Says {
         let typed = self.name.value.trim();
-        if crate::projects::address::pasted(typed).is_some() {
+        // A conversation stays on its computer: nothing is brought for it.
+        let stays = self.turn.is_some();
+        if !stays && crate::projects::address::pasted(typed).is_some() {
             return Says::plain("That is a repository’s address.").next("Clone It…", Do::CloneNamed).alone();
         }
         if super::an_address(typed) {
             return Says::plain("That is an address, not a name.").next("Name It", Do::Name).alone();
         }
         let git = there.places().is_none_or(|places| places.git);
-        let made = if git { "A new folder, empty, with Git." } else { "A new folder, empty, without Git: no branches, no checkpoints." };
+        let left = self.turn.as_ref().and_then(|turn| turn.left(there));
+        let empty = if left.is_none() { ", empty" } else { "" };
+        let plain = if git { format!("A new folder{empty}, with Git.") } else { format!("A new folder{empty}, without Git: no branches, no checkpoints.") };
+        let made = |made: String| left.iter().fold(made, |made, left| format!("{made} {left}"));
         let Some((parent, own)) = self.slot(world) else {
-            return Says::plain(if typed.is_empty() { made } else { "Name it with a letter or a digit." }).next("Name It", Do::Name);
+            return Says::plain(if typed.is_empty() { made(plain) } else { "Name it with a letter or a digit.".to_owned() }).next("Name It", Do::Name);
         };
         let folder = joined(&parent, &own);
         let check = asked.check(self, &folder);
@@ -301,7 +311,7 @@ impl Aim {
         if let Some(says) = check.and_then(cannot) {
             return says;
         }
-        let another = world.0.iter().filter(|other| other.name != there.name && !other.off()).find_map(|other| Some((other, other.of_name(typed, &own)?)));
+        let another = world.0.iter().filter(|other| !stays && other.name != there.name && !other.off()).find_map(|other| Some((other, other.of_name(typed, &own)?)));
         if let Some((other, spot)) = another {
             let says = Says::plain(format!("{} has one of that name.", other.called)).link(SWITCH, to(other.name, &spot));
             return match other.site_of(spot.folder()) {
@@ -309,22 +319,25 @@ impl Aim {
                 None => says,
             };
         }
-        let made = match check.map(|check| check.inside.as_str()).filter(|inside| !inside.is_empty()) {
-            Some(inside) if git => format!("A new folder, empty, with Git, inside {inside}."),
-            _ => made.to_owned(),
-        };
+        let made = made(match check.map(|check| check.inside.as_str()).filter(|inside| !inside.is_empty()) {
+            Some(inside) if git => format!("A new folder{empty}, with Git, inside {inside}."),
+            _ => plain,
+        });
         let says = Says::plain(match made_too(there, check) {
             Some(too) => format!("{made} {too}"),
             None => made,
         });
         // Only where the line that brings it is known.
-        if git || there.places().is_some_and(|places| places.install.is_empty()) { says } else { says.link("Install Git…", Do::InstallGit) }
+        if git || stays || there.places().is_some_and(|places| places.install.is_empty()) { says } else { says.link("Install Git…", Do::InstallGit) }
     }
 
     /// What the button does once nothing is missing. Without words it only
     /// makes, brings or adds; with them, or in a Terminal, the start is with
     /// it.
     pub fn verb(&self, who: &Who) -> &'static str {
+        if self.turn.is_some() {
+            return self.turn_verb();
+        }
         let starts = who.words || who.terminal || who.shell;
         match (self.kind, &self.on) {
             (Kind::New, _) => if starts { "Create & Start" } else { "Create" },

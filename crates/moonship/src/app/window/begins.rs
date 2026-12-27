@@ -300,6 +300,7 @@ impl Viewer {
                 menu.rule();
                 menu.add("Add a Computer…", Offer::Work(Do::AddComputer));
             }
+            Part::Project => self.own_folders(&mut menu),
             Part::Another => {
                 for row in find::general(&card.aim, &world) {
                     menu.choose(row.name, row.tick, Offer::Work(row.does));
@@ -411,6 +412,9 @@ impl Viewer {
         let home = self.world().find(computer).and_then(|there| there.home());
         // One's home is no project: work in it is work without one.
         if home.as_deref() == Some(folder.trim_end_matches('/')) {
+            if self.starting.turns() {
+                return self.toast_failed(view, "The home folder is no project. Choose a folder in it.");
+            }
             return self.new_work_without_project(view, computer, Some(folder));
         }
         let to = match spot {
@@ -557,13 +561,18 @@ impl Viewer {
         let (at, key) = aim.kept_by();
         let words = progress.said.iter().map(|words| words.trim()).filter(|words| !words.is_empty()).collect::<Vec<_>>().join("\n\n");
         self.starting.drafts.again(&at, &key, &words);
-        let draft = crate::app::new_workspace::Draft { words, files: ordered.files.clone(), ..Default::default() };
+        let sent = self.starting.sent.iter().find(|(key, _)| *key == progress.key).map(|(_, files)| files.clone()).unwrap_or_default();
+        let (files, gone) = ordered.files_back(self.route_of(computer).is_some_and(|route| !route.remote()), progress, &sent);
+        let draft = crate::app::new_workspace::Draft { words, files, ..Default::default() };
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         let mut card = NewWorkspace::open(view, &world, aim, None, false, draft).with_form(self.settings.chat);
         card.began_with(&ordered);
         self.starting.card = Some(card);
         self.starting.keep();
         self.lay_page(view, there);
+        if !gone.is_empty() {
+            self.toast_failed(view, format!("{} did not come back with it. Attach {} again.", crate::app::page::names(&gone), if gone.len() == 1 { "it" } else { "them" }));
+        }
         view.request_frame();
     }
 

@@ -169,7 +169,7 @@ pub fn start(order: &Order, files: &[String], awaits: &[String], by: &str) -> J 
 }
 
 /// A key nobody has.
-fn key() -> String {
+pub fn key() -> String {
     let mut bytes = [0u8; 16];
     if crate::sys::random(&mut bytes).is_err() {
         // Nobody else presses in this very moment.
@@ -269,8 +269,15 @@ pub struct Ordered {
     pub agent: String,
     pub model: String,
     pub effort: String,
-    /// The files that lie on this computer.
+    /// The files the start goes with, by their paths on the computer it is
+    /// for, and the names of those that were on their way there.
     pub files: Vec<String>,
+    awaits: Vec<String>,
+}
+
+/// The name a file goes by.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 impl Ordered {
@@ -291,7 +298,31 @@ impl Ordered {
             model: word(&start, "model"),
             effort: word(&start, "effort"),
             files: start.arr("files").iter().filter_map(|file| Some(file.as_str()?.to_owned())).collect(),
+            awaits: start.arr("awaits").iter().filter_map(|file| Some(file.str("name")?.to_owned())).collect(),
         })
+    }
+
+    /// The files that come back with the page, by their paths on this
+    /// computer: those of an order for this one as they lie here, and those
+    /// that went from here to another (`sent`). And the names of those that
+    /// are not here.
+    pub fn files_back(&self, here: bool, told: &super::told::Progress, sent: &[String]) -> (Vec<String>, Vec<String>) {
+        let mut files: Vec<String> = if here { self.files.clone() } else { sent.to_vec() };
+        let mut gone: Vec<String> = Vec::new();
+        for (name, path) in &told.attached {
+            let name = if name.is_empty() { file_name(path) } else { name };
+            if here && !files.contains(path) {
+                files.push(path.clone());
+            } else if !here && !files.iter().any(|file| file_name(file) == name) {
+                gone.push(name.to_owned());
+            }
+        }
+        for name in self.awaits.iter().filter(|_| !here && sent.is_empty()) {
+            if !gone.contains(name) {
+                gone.push(name.clone());
+            }
+        }
+        (files, gone)
     }
 
     /// The page stands on what it was given for, and says why that came to
@@ -422,6 +453,24 @@ mod tests {
         assert_eq!(start(&plain, &[], &[], "").text(), r#"{"agent":"","words":"","name":"Server"}"#);
         let waits = Order { agent: "agent:codex".into(), task: true, default: true, ..Order::none() };
         assert_eq!(start(&waits, &[], &["photo.jpg".into()], "Workshop").text(), r#"{"agent":"agent:codex","words":"","default":true,"awaits":[{"name":"photo.jpg","from":"Workshop"}]}"#);
+    }
+
+    /// The files come back with the page as well: those that lie on this
+    /// computer; of another the ones that went there from here, and by name
+    /// what is only there.
+    #[test]
+    fn the_files_of_a_start_that_came_to_nothing_are_on_its_page_again_or_named() {
+        let told = |attached: &str| super::super::told::Progress::read(&format!(r#"{{"version":1,"key":"k1","state":"failed","stopped":true,"attached":[{attached}],"said":[]}}"#)).unwrap();
+        let words = |all: &[&str]| all.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        let here = Ordered::read(r#"{"kind":"clone","folder":"/h/gum","start":{"agent":"claude","files":["/h/a.png"]}}"#).unwrap();
+        let progress = told(r#"{"name":"a.png","path":"/h/a.png"},{"name":"b.png","path":"/h/b.png"}"#);
+        assert_eq!((progress.key.as_str(), progress.why.as_str()), ("k1", ""));
+        assert_eq!(here.files_back(true, &progress, &[]), (words(&["/h/a.png", "/h/b.png"]), vec![]));
+        let far = Ordered::read(r#"{"kind":"clone","folder":"/h/gum","start":{"agent":"claude","awaits":[{"name":"a.png","from":"Workshop"}]}}"#).unwrap();
+        let progress = told(r#"{"name":"a.png","path":"/up/1/a.png"},{"name":"c.pdf","path":"/up/2/c.pdf"}"#);
+        assert_eq!(far.files_back(false, &progress, &words(&["/Users/ada/a.png"])), (words(&["/Users/ada/a.png"]), words(&["c.pdf"])));
+        // Given on another window, before this one was there.
+        assert_eq!(far.files_back(false, &told(""), &[]), (vec![], words(&["a.png"])));
     }
 
     #[test]

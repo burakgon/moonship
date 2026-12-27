@@ -2193,6 +2193,7 @@ impl Viewer {
                 super::talk::Want::Text(path) => self.read_as_text(&path),
                 super::talk::Want::Message(id, item, over) => self.message_menu(view, id, item.as_deref(), over),
                 super::talk::Want::Undo(id) => self.turn_back(view, id),
+                super::talk::Want::Turn(id, folder) => self.turn_into_project(view, id, Some(folder)),
                 super::talk::Want::Bring { terminal, from, root, path } => self.bring_file(view, terminal, &from, root, path),
             }
         }
@@ -4308,7 +4309,7 @@ impl Viewer {
         // and VoiceOver. While new work is written it is called so.
         if self.bar.is_some() || self.connection.remote() {
             let front = match &self.bar {
-                Some(_) if self.starting.writing() => Some(Cow::Borrowed("New Work")),
+                Some(_) if self.starting.card().is_some_and(|card| card.turns().is_none()) => Some(Cow::Borrowed("New Work")),
                 bar => bar.as_ref().and_then(|b| b.selection().map(|id| b.name(id))),
             };
             // One of its own goes by what it holds first.

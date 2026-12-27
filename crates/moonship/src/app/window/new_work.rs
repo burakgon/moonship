@@ -22,7 +22,9 @@ impl Viewer {
     /// the panel are its project's then.
     pub(super) fn tell_page(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
-        let card = self.starting.card().filter(|card| card.connection.same(&self.connection));
+        // Behind the page of a conversation all of that is still the
+        // conversation's.
+        let card = self.starting.card().filter(|card| card.turns().is_none() && card.connection.same(&self.connection));
         let page = card.map(|card| sidebar::Page { of: card.row(bar), behind: self.page_covered() });
         if let Some(bar) = &mut self.bar
             && bar.show_new_work(page)
@@ -87,6 +89,9 @@ impl Viewer {
     /// Whether that is done, or left to the window; none for the page's own.
     pub(super) fn page_command(&mut self, view: View, command: Command) -> Option<bool> {
         match command {
+            // Its own tab is in front behind the page of a conversation: from
+            // there they go on.
+            Command::NewTerminal | Command::NextTerminal | Command::PreviousTerminal | Command::NewTabCard if self.starting.turns() => return None,
             Command::NewTerminal => self.tab_from_page(view),
             Command::NextTerminal => self.step_from_page(view, 1),
             Command::PreviousTerminal => self.step_from_page(view, -1),
@@ -112,7 +117,11 @@ impl Viewer {
         let Event::Command(number) = event else { return false };
         let Some(command) = Command::numbered(*number).filter(|_| !self.chrome_blocked()) else { return false };
         if command == Command::NewWorkspace {
-            self.write_on(view);
+            if self.starting.turns() {
+                self.new_selected_workspace(view);
+            } else {
+                self.write_on(view);
+            }
             return true;
         }
         if let Some(done) = self.page_command(view, command) {

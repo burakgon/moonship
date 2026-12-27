@@ -11,6 +11,7 @@ pub mod find;
 pub mod says;
 pub mod spelling;
 pub mod told;
+pub mod turn;
 #[cfg(test)]
 mod walk;
 pub mod world;
@@ -185,6 +186,13 @@ pub enum Do {
     InstallGit,
     /// Another computer is added to the list of them.
     AddComputer,
+    /// The keys go to the halves, neither of which is chosen.
+    Halves,
+    /// One of the folders a conversation has of its own becomes the project,
+    /// by its place among them.
+    Own(usize),
+    /// Back to the conversation the page was opened from.
+    Back,
 }
 
 /// What a start is for.
@@ -220,6 +228,9 @@ pub struct Aim {
     pub trying: bool,
     /// What the page did to what it stands on: "Cloned just now."
     pub note: &'static str,
+    /// The conversation that goes on in what is chosen, where nothing is
+    /// started: it has two of the kinds, and stays on its computer.
+    pub turn: Option<turn::Turn>,
 }
 
 /// Whether two names of folders are one: a Mac's disk takes them for that.
@@ -268,6 +279,7 @@ impl Aim {
         let there = world.find(&self.at)?;
         let own = |slot: &Slot, name: String| (slot.parent.clone(), if slot.leaf.is_empty() { name } else { slot.leaf.clone() });
         match (self.kind, &self.on) {
+            (Kind::New, _) if self.own().is_some() => None,
             (Kind::New, _) => {
                 let (parent, leaf) = own(&self.new_in, self.spelled()?);
                 Some((parent.or_else(|| there.usual())?, leaf))
@@ -310,7 +322,7 @@ impl Aim {
             (Kind::Existing, On::Project(root) | On::Folder(root)) => Some(root.clone()),
             (Kind::Existing, On::Arriving(id)) => Some(world.find(&self.at)?.arrives(id)?.folder.clone()),
             (Kind::Existing, On::Lost(lost)) => Some(joined(&world.find(&self.at)?.usual()?, leaf(&lost.root))),
-            _ => self.makes_at(world),
+            _ => self.own().map(|own| own.folder.clone()).or_else(|| self.makes_at(world)),
         }
     }
 
@@ -320,7 +332,7 @@ impl Aim {
         let there = world.find(&self.at);
         match (self.kind, &self.on) {
             (Kind::NoProject, _) => world.called(&self.at).to_owned(),
-            (Kind::New, _) => self.name.value.trim().to_owned(),
+            (Kind::New, _) => self.own().map_or_else(|| self.name.value.trim().to_owned(), |own| leaf(&own.folder).to_owned()),
             (_, On::Nothing) => String::new(),
             (_, On::Project(root)) => there.and_then(|there| there.name_of(root)).unwrap_or_else(|| leaf(root).to_owned()),
             (_, On::Arriving(id)) => there.and_then(|there| there.arrives(id)).map(|one| one.title.clone()).unwrap_or_default(),
@@ -571,6 +583,9 @@ impl Aim {
     /// Something was written for the new project: it stays on its computer.
     pub fn wrote_name(&mut self) {
         self.new_at = Some(self.at.clone());
+        if let Some(turn) = &mut self.turn {
+            turn.wrote_name();
+        }
     }
 
     /// A new project with this name.

@@ -129,7 +129,7 @@ impl NewWorkspace {
     /// Whether the card of the branch's details is open: only where there
     /// is to be one.
     pub(super) fn unfolded(&self) -> bool {
-        self.options && self.source.is_some() && self.branching() && self.place.branches()
+        self.options && self.aim.turn.is_none() && self.source.is_some() && self.branching() && self.place.branches()
     }
 
     /// Scrolls the page as far as it takes for the foot of the card to be
@@ -188,7 +188,8 @@ impl NewWorkspace {
         if let Some(part) = found(&line).filter(|_| !covered) {
             return Some(part);
         }
-        if let Some(part) = self.at_lead(&form.lead, x, y).or_else(|| found(&[(Part::Start, Some(card.start)), (Part::Words, Some(card.words))])) {
+        let cancel = card.going.as_ref().map(|going| going.cancel);
+        if let Some(part) = self.at_lead(&form.lead, x, y).or_else(|| found(&[(Part::Start, Some(card.start)), (Part::Cancel, cancel), (Part::Words, Some(card.words))])) {
             return Some(part);
         }
         if let Some(laid) = card.halves.iter().find(|laid| laid.rect.contains(x, y)) {

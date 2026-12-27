@@ -25,6 +25,8 @@ pub(super) struct Strip {
     more: Vec<Tab>,
     /// The tab of the page new work is written on, after its project's.
     new: Option<Rect>,
+    /// What the conversation in front became, or can become.
+    pub turned: super::turned::Turned,
 }
 
 /// What the tab of the page new work is written on says.
@@ -196,6 +198,10 @@ impl Bar {
         let more = self.more_wide(tabs.len() + done.len());
         let one_tab = px(LEAST + GAP) + more + px(GAP) + side;
         let folded = if panes { self.folded_room() } else { 0 };
+        if panes {
+            let forms = if self.form.is_some() { self.forms_wide() + px(GAP) } else { 0 };
+            end = self.place_turned(&mut strip, end, y, end - x - tile - folded - forms - one_tab);
+        }
         let forms = !page && self.form.is_some() && end - x - tile - folded - self.forms_wide() - px(GAP) >= one_tab;
         let keep = if forms { self.forms_wide() + px(GAP) } else { 0 };
         // The words of the name go before those two, where one tab or two
@@ -361,30 +367,7 @@ impl Bar {
         let agents = self.browsers.keys().map(|key| (Style::Tab, self.page_agents(key)));
         let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
         let forms = FORMS.map(|(_, name)| (FORM_STYLE, name.to_owned()));
-        let temp = self.temp_words().into_iter().map(|said| (Style::Note, said));
-        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(temp).chain(self.own_name_texts()).chain(counts).collect()
-    }
-
-    /// What the strip says at its end of a temp project in front: its name,
-    /// that it is one and that nothing of it is saved; or less of that,
-    /// where there is less room.
-    fn temp_words(&self) -> Vec<String> {
-        let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.temp && self.shows(&ws.id)) else { return Vec::new() };
-        let alone = "Temp · not saved".to_owned();
-        // Its name is at the strip's start in a window of its own.
-        if self.own_name_texts().is_some() { vec![alone] } else { vec![format!("{} · {alone}", ws.name), alone] }
-    }
-
-    /// Those words and where they stand: after the "+" that opens a tab,
-    /// before the buttons at the strip's end, where they fit between.
-    fn temp_note(&self) -> Option<(Rect, String)> {
-        let (_, add) = self.tabs.actions.iter().find(|(button, _)| matches!(button, Button::Add))?;
-        let from = add.x + add.width + self.px(12.);
-        let strip = self.strip();
-        let end = self.tabs.actions.iter().map(|(_, r)| r.x).filter(|&x| x > add.x).min().unwrap_or(strip.x + strip.width) - self.px(10.);
-        let said = self.temp_words().into_iter().find(|said| self.wide(Style::Note, said) < end - from)?;
-        let width = self.wide(Style::Note, &said) + 1;
-        Some((Rect { x: end - width, y: add.y, width, height: add.height }, said))
+        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(self.own_name_texts()).chain(counts).collect()
     }
 
     /// Whether a tab is of what the card shows.
@@ -652,6 +635,10 @@ impl Bar {
                 self.own_name_marks(r, theme, marks);
                 continue;
             }
+            if matches!(button, Button::Turn | Button::TurnBack) {
+                self.turned_marks(button, r, theme, marks);
+                continue;
+            }
             if let Button::Form(form) = button
                 && r.width > r.height
             {
@@ -673,16 +660,10 @@ impl Bar {
                 p.sized(r, button.icon(), 16., c.label);
             }
         }
-        if let Some((r, said)) = self.temp_note() {
-            let mut p = Paint { marks, scale: self.scale };
-            p.text(r, &said, Style::Note, Align::End, c.tertiary);
-        }
     }
 
     pub(super) fn describe_tabs(&self, out: &mut String) {
-        if let Some((r, said)) = self.temp_note() {
-            let _ = writeln!(out, "temp-note strip {r} {said}");
-        }
+        self.describe_turned(out);
         if let Some(r) = self.tabs.new {
             let front = if self.new_work_in_front() { "front" } else { "back" };
             let _ = writeln!(out, "tab-new page {r} {front} {NEW}");

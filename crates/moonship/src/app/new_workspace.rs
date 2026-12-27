@@ -55,6 +55,7 @@ mod place;
 pub use page::Room;
 mod rows;
 mod several;
+mod turn;
 pub(crate) use several::{named_beside, project_of, said_key, starts_from, takes_of};
 pub use several::{Each, Takes};
 mod under;
@@ -343,6 +344,11 @@ pub enum Part {
     Home,
     Another,
     Clear,
+    /// The folder a conversation has of its own, which becomes the project it
+    /// goes on in, and an empty one; and the way back to it.
+    Own,
+    Empty,
+    Cancel,
     /// The new branch's name, which opens the card of its details; and what
     /// is in that card: Branch Name, Start From, Name, "Edit in orbit’s
     /// Settings…", and the tick that makes a new branch the project's
@@ -753,7 +759,13 @@ impl NewWorkspace {
     /// Where the keys are as it opens: in the words, or in the name of a new
     /// project that has none yet.
     fn first_part(&self) -> Part {
-        if self.aim.kind == Kind::New && self.aim.name.value.trim().is_empty() { Part::Written } else { Part::Words }
+        match &self.aim.turn {
+            Some(turn) if turn.neither() => Part::Own,
+            _ if self.aim.kind == Kind::New && self.aim.own().is_none() && self.aim.name.value.trim().is_empty() => Part::Written,
+            // A conversation that goes on has no words: they rest there all
+            // the same, and Return is the button's.
+            _ => Part::Words,
+        }
     }
 
     /// The page goes to what it stands on now: that computer's agents, and
@@ -1476,7 +1488,7 @@ impl NewWorkspace {
     /// keys in its name; and put away again. Nothing where there are no
     /// branches, or the work goes into a folder of other work.
     pub fn turn_details(&mut self, world: &World<'_>, room: Room) {
-        if self.branches.is_some() || self.over() || !self.branching() || matches!(self.place, Place::Work(_)) {
+        if self.branches.is_some() || self.over() || !self.branching() || matches!(self.place, Place::Work(_)) || self.turns().is_some() {
             return;
         }
         if self.unfolded() {
@@ -2025,6 +2037,13 @@ impl NewWorkspace {
             let rows = form.menu.iter().flat_map(|(_, rows)| rows);
             menu.shows.pointed = if let Event::Mouse(mouse) = event { rows.into_iter().position(|r| r.contains(mouse.x, mouse.y)) } else { None };
         }
+        // Of what is written, copied or dropped a conversation that goes on
+        // takes only the name of its project.
+        let written = matches!(event, Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Copy | Event::Picture(_) | Event::Drop { .. });
+        let lists = self.focus == Part::Project && self.aim.own().is_none() && matches!(event, Event::Text(_));
+        if self.aim.turn.is_some() && written && !lists && self.focus != Part::Written {
+            return Outcome::Stay;
+        }
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => return self.key(view, key, world, room, &form),
             // A letter on the name opens the list with it.
@@ -2178,7 +2197,7 @@ impl NewWorkspace {
                         }
                     }
                 }
-                let taken = {
+                let taken = form.card.going.is_none() && {
                     let (scale, _size) = talk::grown(scale);
                     self.composer.editor.mouse(mouse, form.card.words, scale)
                 };
@@ -2278,6 +2297,14 @@ impl NewWorkspace {
                 self.shut_over();
                 return Outcome::Menu(Part::Agent, self.form(world, room).card.rect);
             }
+            Do::Halves => {
+                self.shut_over();
+                self.focus = Part::Own;
+                self.light();
+                return Outcome::Stay;
+            }
+            Do::Back => return Outcome::Close,
+            Do::Own(at) => self.aim.become_own(world, Some(at)),
             Do::Kind(kind) => self.aim.choose(kind),
             Do::Named(name) => self.aim.begin_named(&name),
             Do::Project(computer, root) => self.aim.project(&computer, &root),
@@ -2329,9 +2356,25 @@ impl NewWorkspace {
                 }
             },
             Part::Kind(kind) => self.does(world, room, Do::Kind(kind)),
+            // Behind the name of a folder it has of its own are the others.
+            Part::Project if self.aim.own().is_some() => {
+                self.held = None;
+                Outcome::Menu(part, form.lead.name)
+            }
             Part::Project => {
                 self.held = None;
                 self.does(world, room, Do::Open(Within::All))
+            }
+            Part::Cancel => Outcome::Close,
+            Part::Own => match self.aim.turn.as_ref().map(|turn| turn.shown()) {
+                Some(at) => self.does(world, room, Do::Own(at)),
+                None => Outcome::Stay,
+            },
+            Part::Empty => {
+                self.aim.become_own(world, None);
+                (self.says, self.flash) = (None, None);
+                self.focus = Part::Written;
+                Outcome::Stay
             }
             Part::Way => {
                 self.held = None;
@@ -2471,6 +2514,9 @@ impl NewWorkspace {
                         return Outcome::Stay;
                     }
                     return match self.next(&self.says(world)) {
+                        // A conversation has no words to go on to.
+                        Some((_, step)) if step != Do::Name && self.aim.turn.is_some() => self.does(world, room, step),
+                        None if self.aim.turn.is_some() => self.press(world, room, Part::Start, form),
                         Some((_, step @ Do::CloneNamed)) => self.does(world, room, step),
                         Some((_, Do::Name)) => {
                             self.light();
@@ -2553,15 +2599,17 @@ impl NewWorkspace {
                 0x24 | 0x4c | 0x31 | 0x7b | 0x7c if matches!(self.focus, Part::Form(_)) => return if key.repeat { Outcome::Stay } else { Outcome::Form(!self.chat) },
                 // The switch is one stop: the arrows go from kind to kind.
                 0x7b | 0x7c if let Part::Kind(kind) = self.focus => {
-                    let at = Kind::ALL.iter().position(|one| *one == kind).unwrap_or(0);
-                    let next = if key.code == 0x7b { at.checked_sub(1) } else { Some(at + 1).filter(|at| *at < Kind::ALL.len()) };
-                    return next.map_or(Outcome::Stay, |at| self.does(world, room, Do::Kind(Kind::ALL[at])));
+                    let kinds = self.kinds();
+                    let at = kinds.iter().position(|one| *one == kind).unwrap_or(0);
+                    let next = if key.code == 0x7b { at.checked_sub(1) } else { Some(at + 1).filter(|at| *at < kinds.len()) };
+                    return next.map_or(Outcome::Stay, |at| self.does(world, room, Do::Kind(kinds[at])));
                 }
                 0x24 | 0x4c | 0x31 | 0x7d if matches!(self.focus, Part::Kind(_)) => {
                     self.focus = self.first_part();
                     return Outcome::Stay;
                 }
                 0x24 | 0x4c if self.focus != Part::Words => return if key.repeat { Outcome::Stay } else { self.press(world, room, self.focus, form) },
+                0x24 | 0x4c if self.aim.turn.is_some() => return if key.repeat { Outcome::Stay } else { self.press(world, room, Part::Start, form) },
                 // Shift or Option writes another line.
                 0x24 | 0x4c if held == 0 && talk::sends(key) => return if key.repeat { Outcome::Stay } else { self.press(world, room, Part::Start, form) },
                 0x24 | 0x4c => {
@@ -2577,6 +2625,9 @@ impl NewWorkspace {
                 }
                 _ => {}
             }
+        }
+        if self.aim.turn.is_some() {
+            return Outcome::Stay;
         }
         self.focus = Part::Words;
         let before = self.composer.editor.field.value.len();
@@ -2594,7 +2645,8 @@ impl NewWorkspace {
     /// they stand on the page: into the card of the details where it is
     /// open, in the order of its rows.
     fn tab(&mut self, back: bool, form: &page::Form, scale: f64) {
-        let mut order = vec![Part::Words, Part::Agent];
+        let goes_on = self.aim.turn.is_some();
+        let mut order = if goes_on { vec![Part::Cancel] } else { vec![Part::Words, Part::Agent] };
         if form.card.forms.is_some() {
             order.push(Part::Form(true));
         }
@@ -2624,10 +2676,12 @@ impl NewWorkspace {
             lead::Name::Written => Some(Part::Written),
             lead::Name::Alone(_) => None,
         });
-        order.extend(form.lead.at.as_ref().filter(|_| form.lead.kinds.is_some()).map(|_| Part::Computer));
+        order.extend(form.lead.at.as_ref().filter(|_| form.lead.others).map(|_| Part::Computer));
         order.extend(form.lead.way.as_ref().map(|_| Part::Way));
         order.extend((0..form.lead.links.len()).map(Part::Link));
-        let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
+        // At rest the keys of a page without words are the button's.
+        let from = if goes_on && self.focus == Part::Words { Part::Start } else { self.focus };
+        let at = order.iter().position(|part| *part == from).unwrap_or(0);
         let by = if back { order.len() - 1 } else { 1 };
         self.focus = order[(at + by) % order.len()];
         // A repository's row out of sight comes into it with the keys.
@@ -2832,7 +2886,14 @@ pub fn branches(connection: &Connection, id: &str, folder: &str, names: bool) ->
 mod tests {
     use super::*;
 
-    use crate::app::new_work::world::{Computer, Link};
+    use crate::app::new_work::{
+        turn::Turn,
+        world::{
+            Computer, Link,
+            made::{Made, four, world},
+        },
+    };
+    use crate::projects::turn::{Goes, How, Look, Own};
 
     fn bar() -> Bar {
         Bar::new(super::super::sidebar::Shared::default())
@@ -2999,6 +3060,99 @@ mod tests {
                 let buttons = form.card.plus.y.min(form.card.start.y);
                 assert!(menu.y + menu.height <= form.card.words.y || menu.y >= row && menu.y <= buttons, "{points} {lines}: {menu:?} under {row}, over {buttons}");
             }
+        }
+    }
+
+    /// A conversation without a project on the page where it becomes one, with
+    /// the folders its agent made, over the made-up computers.
+    fn turning(computers: &[Made], title: &str, look: Look) -> NewWorkspace {
+        let turn = Turn::new(7, title.into(), Some(Agent::Claude), look);
+        NewWorkspace { source: None, aim: Aim::turning(&world(computers), "local", turn, None).unwrap(), focus: Part::Start, ..card(true, true) }
+    }
+
+    fn made(folders: &[&str]) -> Look {
+        let own = folders.iter().map(|name| Own { folder: format!("/Users/ada/Developer/{name}"), how: How::Made, git: true, goes: Goes::Whole }).collect();
+        Look { agent: "Claude".into(), now: "/Users/ada".into(), own, ..Look::default() }
+    }
+
+    /// The conversation stands where the words would be, in one of the two
+    /// kinds it can go on in, with the way back beside the button; its
+    /// computer is said and cannot be changed.
+    #[test]
+    fn a_conversation_stands_on_the_card_and_nothing_is_written_there() {
+        let computers = four();
+        let all = world(&computers);
+        let card = turning(&computers, "Sort my photos by date", made(&["photo-names"]));
+        let said = card.describe(&all, room());
+        let line = |of: &str| said.lines().find(|line| line.starts_with(of)).unwrap_or_else(|| panic!("no {of} in {said}")).to_owned();
+        assert!(line("new-kind existing ").ends_with(" Existing Project") && line("new-kind new ").ends_with(" New Project") && !said.contains("new-kind none"), "{said}");
+        assert!(line("new-goes page ").ends_with(" Sort my photos by date | The whole conversation goes along."), "{said}");
+        // One folder of its own alone: there is no menu behind its name.
+        assert!(line("new-lead page ").ends_with(" photo-names") && !said.contains("chip project") && line("new-at page ").ends_with(" This Mac"), "{said}");
+        assert!(line("new-place own ").contains(" holds") && line("new-place own ").ends_with(" photo-names | Made in this conversation"), "{said}");
+        assert!(line("new-place empty ").ends_with(" New Folder | Empty, with Git") && !line("new-place empty ").contains(" holds"), "{said}");
+        assert!(line("button start ").ends_with(" Turn into Project") && line("button cancel ").ends_with(" Cancel"), "{said}");
+        for none in ["new-words", "chip computer", "chip agent", "new-form", "new-under", "new-dock", "button attach"] {
+            assert!(!said.contains(none), "{none} in {said}");
+        }
+        // An agent that goes on with a summary says so before.
+        let card = turning(&computers, "Sort my photos", Look { agent: "Antigravity".into(), goes: Goes::Summary, own: vec![Own { folder: "/Users/ada/Developer/photo-names".into(), how: How::Made, git: true, goes: Goes::Summary }], ..made(&[]) });
+        assert!(card.describe(&all, room()).contains("| Antigravity goes on with a summary of it. What was said stays here to read."));
+    }
+
+    #[test]
+    fn the_card_of_a_conversation_holds_its_title_and_its_buttons_however_narrow() {
+        let computers = four();
+        let all = world(&computers);
+        for title in ["Sort", &"Give my photographs of the summer their dates as names ".repeat(4)] {
+            for goes in [Goes::Whole, Goes::Summary] {
+                let own = vec![Own { folder: format!("/Users/ada/Developer/{}", "photo-names-".repeat(9)), how: How::Made, git: true, goes }];
+                let card = turning(&computers, title, Look { own, goes, ..made(&[]) });
+                for width in [300, 340, 420, 560, 760, 1096] {
+                    let form = card.form(&all, narrow(width));
+                    let going = form.card.going.as_ref().unwrap();
+                    assert!(going.inside(&form.card), "{width}: {:?} {}", form.card.rect, card.describe(&all, narrow(width)));
+                    assert!(form.card.rect.x >= form.area.x && form.card.rect.x + form.card.rect.width <= form.area.x + form.area.width, "{width}");
+                }
+            }
+        }
+    }
+
+    /// Its two halves are the folder that was made and a new one, whose name
+    /// is written then; Return in that presses the button.
+    #[test]
+    fn a_conversation_goes_to_its_own_folder_or_to_a_new_one_by_name() {
+        let computers = four();
+        let all = world(&computers);
+        let mut card = turning(&computers, "Sort my photos", made(&["photo-gallery", "photo-names"]));
+        let form = card.form(&all, room());
+        // Of several the first, and behind its name are the others.
+        assert!(matches!(card.press(&all, room(), Part::Project, &form), Outcome::Menu(Part::Project, r) if r == form.lead.name));
+        assert!(matches!(card.does(&all, room(), Do::Own(1)), Outcome::Stay));
+        assert_eq!(card.asks_to_turn(&all).unwrap().1, r#"{"to":"own","folder":"/Users/ada/Developer/photo-names"}"#);
+        assert!(matches!(card.press(&all, room(), Part::Start, &form), Outcome::Start));
+        assert!(matches!(card.press(&all, room(), Part::Empty, &form), Outcome::Stay));
+        assert_eq!((card.focus, card.asks_to_turn(&all)), (Part::Written, None));
+        // Without a name nothing goes, and the keys stay in it.
+        assert!(matches!(card.press(&all, room(), Part::Start, &form), Outcome::Stay));
+        assert_eq!(card.focus, Part::Written);
+        card.aim.name = TextField::new("photos".into(), false);
+        card.typed();
+        let (key, to) = card.asks_to_turn(&all).unwrap();
+        assert_eq!(to, r#"{"to":"new","folder":"/Users/ada/Developer/photos","title":"photos"}"#);
+        // The same press has the same key where its answer did not come, and
+        // another place another.
+        card.fell(to.clone(), &key, crate::projects::CHECK.into());
+        assert_eq!(card.asks_to_turn(&all).unwrap(), (key.clone(), to.clone()));
+        card.fell(to, &key, crate::projects::CHECK.into());
+        assert!(matches!(card.press(&all, room(), Part::Own, &form), Outcome::Stay));
+        assert_ne!(card.asks_to_turn(&all).unwrap().0, key);
+        assert!(matches!(card.press(&all, room(), Part::Cancel, &form), Outcome::Close));
+        // Every stop of Tab is something that is there.
+        for _ in 0..12 {
+            let form = card.form(&all, room());
+            card.tab(false, &form, 2.);
+            assert!(!matches!(card.focus, Part::Words | Part::Agent | Part::Computer | Part::Form(_) | Part::Folder | Part::NewBranch), "{:?}", card.focus);
         }
     }
 

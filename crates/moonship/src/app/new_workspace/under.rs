@@ -115,6 +115,9 @@ impl NewWorkspace {
     fn what(&self, world: &World<'_>, room: Room) -> What {
         let first = &world.0[0];
         let line = |does: Do, icon: Icon, name: &str, more: String, end: &str| Line { does, icon: Some(icon), tile: None, name: name.into(), more, end: end.into() };
+        if self.aim.turn.is_some() {
+            return What::Lines("", "", vec![]);
+        }
         if !room.whole {
             return What::Recent(self.recent(world));
         }

@@ -108,7 +108,7 @@ impl Talk {
     /// used up, and nothing runs or asks. A Terminal says so itself, but not
     /// that the conversation is to go on at the reset.
     pub(super) fn going_shown(&self) -> bool {
-        let quiet = self.conv.running().is_none() && !matches!(self.conv.phase(), "working" | "asking" | "compacting" | "stopping" | "starting");
+        let quiet = !self.conv.at_work();
         quiet && (self.going_at().is_some() || !self.followed && (self.limit().is_some() || self.used_up_read().is_some()))
     }
 

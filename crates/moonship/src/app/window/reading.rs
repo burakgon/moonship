@@ -63,6 +63,10 @@ impl Viewer {
         use crate::app::menus::Command;
         use super::menu::TalkDo;
         let route = &self.connection;
+        // What has no project can go on in one.
+        if self.turn_item(menu, id) {
+            menu.rule();
+        }
         // Find in the chat, with its key.
         menu.keyed("Find…", Offer::TalkDo(id, TalkDo::Find), Command::Find);
         if self.talks.has_answer(route, id) && !self.talks.is_side(route, id) {

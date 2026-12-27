@@ -42,6 +42,8 @@ const BUBBLE: f64 = 42.;
 const GAP: f64 = 8.;
 const ACTS: f64 = 38.;
 const ACTS_LINE: f64 = 26.;
+/// A row of the two folders of one that was written for another.
+const FOLDERS: f64 = 20.;
 const MORE: f64 = 28.;
 /// Between two of the words under a message, in points.
 const ACTS_APART: f64 = 16.;
@@ -241,9 +243,33 @@ impl Talk {
     }
 
     /// What can be done with `card`: nothing with one that somebody changes
-    /// elsewhere.
+    /// elsewhere. One that was written for another folder goes by its own Send
+    /// alone, whatever becomes of the others.
     fn acts_of(&self, card: &Card) -> Vec<&'static str> {
-        if card.by.is_some() { Vec::new() } else { self.acts(card.id.as_deref().is_some_and(|id| self.editable(id))) }
+        let editable = card.id.as_deref().is_some_and(|id| self.editable(id));
+        if card.by.is_some() {
+            Vec::new()
+        } else if self.written_for(card).is_some() {
+            let goes = self.can_move() && (!self.working() || self.can_steer());
+            [("Don’t Send", true), ("Edit", editable), ("Send", goes)].into_iter().filter(|(_, can)| *can).map(|(act, _)| act).collect()
+        } else {
+            self.acts(editable)
+        }
+    }
+
+    /// The folder `card` was written for, where its agent works in another by
+    /// now (0.50).
+    fn written_for(&self, card: &Card) -> Option<String> {
+        let folder = self.conv.get(card.id.as_deref()?)?.j.str("for")?;
+        (!self.conv.folder().is_empty() && folder != self.conv.folder()).then(|| self.conv.host.short(folder))
+    }
+
+    /// Both folders of such a one in rows of their own, where they have no room
+    /// beside `acts`: whoever sends it reads them before.
+    fn both_folders(&self, card: &Card, acts: &[&'static str], width: f64) -> Vec<String> {
+        let Some(why) = self.written_for(card).and_then(|_| self.waits_why(card)) else { return Vec::new() };
+        let beside = act_lines(acts, width).last().map_or(0., |last| acts_wide(last)) + ACTS_APART;
+        if beside + text::wide(Style::Message, &why) <= width { Vec::new() } else { text::wrap_words(&why, Style::Message, width) }
     }
 
     /// What one waits for, as far as its chat says: a person who changes it
@@ -251,6 +277,9 @@ impl Talk {
     fn waits_why(&self, card: &Card) -> Option<String> {
         if let Some(by) = &card.by {
             return Some(format!("Being changed on {by}"));
+        }
+        if let Some(was) = self.written_for(card) {
+            return Some(format!("Written for {was}. It works in {} now.", self.conv.host.short(self.conv.folder())));
         }
         let item = &self.conv.get(card.id.as_deref()?)?.j;
         if let Some(why) = item.str("why") {
@@ -263,9 +292,9 @@ impl Talk {
     }
 
     /// Whether that is said under it wherever it stands: it holds up what
-    /// waits after it.
+    /// waits after it, or goes by itself.
     fn holds_up(&self, card: &Card) -> bool {
-        card.by.is_some() || card.id.as_deref().and_then(|id| self.conv.get(id)).is_some_and(|item| !item.j.arr("awaits").is_empty())
+        card.by.is_some() || self.written_for(card).is_some() || card.id.as_deref().and_then(|id| self.conv.get(id)).is_some_and(|item| !item.j.arr("awaits").is_empty())
     }
 
     /// What can be done with one that waits, in words from the right: one
@@ -294,7 +323,8 @@ impl Talk {
             let acts = self.acts_of(card);
             let under = Some(k) == first || self.holds_up(card) || shape.as_ref().is_some_and(|shape| shape.acts_under(&acts, width));
             let arrow = shape.as_ref().map_or(0., |shape| shape.arrow(Some(k) == first));
-            shape.map_or(BUBBLE, |shape| shape.high()) + if under { ACTS + ACTS_LINE * (act_lines(&acts, width - arrow).len() - 1) as f64 } else { 0. }
+            let folders = self.both_folders(card, &acts, width - arrow).len();
+            shape.map_or(BUBBLE, |shape| shape.high()) + if under { ACTS + ACTS_LINE * (act_lines(&acts, width - arrow).len() - 1) as f64 + FOLDERS * folders as f64 } else { 0. }
         });
         TOP + if self.slot_header(queued) { HEADER + HEADER_GAP } else { 0. } + each.sum::<f64>() + shown.saturating_sub(1) as f64 * GAP + if more { MORE } else { 0. } + if self.waits_for_it() { ENDS_GAP + ENDS } else { 0. }
     }
@@ -492,7 +522,7 @@ impl Talk {
                     for words in acts {
                         let press = match *words {
                             "Edit" => Press::Edit(id.to_owned()),
-                            "Send Now" => Press::SendNow(id.to_owned()),
+                            "Send Now" | "Send" => Press::SendNow(id.to_owned()),
                             _ => Press::Unqueue(id.to_owned()),
                         };
                         let w = px(text::wide(Style::Message, words));
@@ -509,7 +539,16 @@ impl Talk {
                     last = (at, line);
                     line.y += px(ACTS_LINE);
                 }
-                // What it waits for, where its chat says, as far as it goes.
+                // What it waits for, where its chat says, as far as it goes;
+                // but two folders whole.
+                let folders = if under { self.both_folders(card, &self.acts_of(card), column_w - arrow) } else { Vec::new() };
+                for (n, words) in folders.iter().enumerate() {
+                    let w = px(text::wide(Style::Message, words));
+                    let r = Rect { x: start - w, y: last.1.y + px(ACTS_LINE + FOLDERS * n as f64), width: w + 2, height: px(20.) };
+                    p.text(r, words, Style::Message, Align::Start, c.tertiary);
+                    slot.whys.push((id.to_owned(), r, words.clone()));
+                }
+                let why = why.filter(|_| folders.is_empty());
                 let (at, line) = last;
                 let room = at - line.x;
                 if let Some(why) = why.filter(|_| under && room > px(60.)) {
@@ -520,7 +559,7 @@ impl Talk {
                     slot.whys.push((id.to_owned(), r, why));
                 }
                 if under {
-                    y += px(ACTS + ACTS_LINE * (lines.len() - 1) as f64);
+                    y += px(ACTS + ACTS_LINE * (lines.len() - 1) as f64 + FOLDERS * folders.len() as f64);
                     region.height = y - region.y;
                 }
                 region.x = region.x.min(far);
@@ -780,6 +819,34 @@ mod held {
         assert_eq!((talk.waits_why(&cards[1]).as_deref(), talk.holds_up(&cards[1])), (Some("Waits for photo.jpg and plan.pdf from iPhone"), true));
         // The line that the rest waits is for whoever changes it here.
         assert!(!talk.waits_for_it());
+    }
+
+    /// One that was written for another folder than its agent works in by now
+    /// says both, and goes by its own Send alone: to the folder of now.
+    #[test]
+    fn a_message_for_another_folder_says_both_and_has_a_send_of_its_own() {
+        let mut talk = chat();
+        talk.conv.stands(super::super::model::Host { home: "/home/ada".into(), ..Default::default() });
+        let state = |more: &str| format!(r#"{{"state":{{"can":["change","move","stop"],"folder":"/home/ada/Developer/orbit","queue":["w1","w2"],"phase":"idle"{more}}}}}"#);
+        hears(&mut talk, &[waiting("w1", r#","for":"/home/ada""#), waiting("w2", ""), state(r#","held":"folder""#)]);
+        let (cards, _) = talk.slot_cards();
+        assert_eq!(talk.waits_why(&cards[0]).as_deref(), Some("Written for ~. It works in ~/Developer/orbit now."));
+        assert_eq!((talk.acts_of(&cards[0]), talk.holds_up(&cards[0])), (vec!["Don’t Send", "Edit", "Send"], true));
+        // The one behind it is not held for that by itself.
+        assert_eq!((talk.waits_why(&cards[1]), talk.acts_of(&cards[1])), (None, vec!["Don’t Send", "Edit"]));
+        // Both stand whole, in rows of their own where there is no room
+        // beside what can be done with it.
+        let acts = talk.acts_of(&cards[0]);
+        assert!(talk.both_folders(&cards[0], &acts, 700.).is_empty());
+        let rows = talk.both_folders(&cards[0], &acts, 330.);
+        assert_eq!(rows.join(" "), "Written for ~. It works in ~/Developer/orbit now.");
+        assert_eq!(talk.slot_height(330.) - talk.slot_height(700.), FOLDERS * rows.len() as f64);
+        talk.dock_press(Press::SendNow("w1".into()));
+        let asked = &talk.asked.last().unwrap().1;
+        assert_eq!((asked.str("do"), asked.str("id"), asked.str("in")), (Some("now"), Some("w1"), Some("/home/ada/Developer/orbit")));
+        // Back in the folder it was written for, it is one as the others.
+        hears(&mut talk, &[state("").replace("/home/ada/Developer/orbit", "/home/ada")]);
+        assert_eq!(talk.waits_why(&cards[0]), None);
     }
 
     /// While one is changed here its place stands among the others, and once

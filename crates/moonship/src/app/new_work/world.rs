@@ -148,6 +148,15 @@ impl<'a> Computer<'a> {
         first.or_else(|| Some(joined(&self.home()?, "Developer")))
     }
 
+    /// Whether a folder there is for files of all kinds and never a project:
+    /// the home folder with what it has of itself and all around it, and the
+    /// one projects go to.
+    pub fn everyday(&self, folder: &str) -> bool {
+        let Some(home) = self.home().filter(|home| !home.is_empty()) else { return false };
+        let around = home.strip_prefix(folder.trim_end_matches('/')).is_some_and(|tail| tail.is_empty() || tail.starts_with('/'));
+        around || ["Desktop", "Documents", "Downloads"].iter().any(|name| folder == joined(&home, name)) || self.usual().as_deref() == Some(folder)
+    }
+
     /// A folder as it is read: from the home folder where it is in that.
     pub fn short(&self, folder: &str) -> String {
         let home = self.home().filter(|home| !home.is_empty());

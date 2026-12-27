@@ -366,6 +366,14 @@ impl Viewer {
                 }
                 return;
             }
+            Button::Turn | Button::TurnBack => {
+                match self.bar.as_ref().and_then(Bar::turns) {
+                    Some((id, Some(folder))) => self.turn_into_project(view, id, Some(folder)),
+                    Some((id, None)) => self.turn_back(view, id),
+                    None => {}
+                }
+                return;
+            }
             Button::Close(id) => return self.close(view, id),
             Button::Add | Button::More | Button::PageMenu(_) | Button::PageErrors(_) => return,
             Button::PageSound(_) | Button::PageSend(_) | Button::PageDone(_) => return self.press_page_mark(view, button),
