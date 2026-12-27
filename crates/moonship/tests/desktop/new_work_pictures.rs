@@ -2,10 +2,12 @@
 //! in every theme, with what the seam says of each beside it. Made by hand,
 //! on a Mac as on Linux, to be looked at.
 use super::foot::plan;
+use super::beginning::{chats, git_at, github, take_address};
 use super::starting::{
-    AGENT, ESCAPE, RETURN, as_designed, card_files, chip, close_picker, first_run, git, half, halves, note_of, on_a_branch, options, pick, picker, place, signed_in,
-    three_files,
+    AGENT, ESCAPE, RETURN, as_designed, card_files, chip, close_picker, first_run, git, half, half_is, halves, note_of, on_a_branch, open_list, options, page_line, pick, picker,
+    place, signed_in, three_files,
 };
+use super::turning::{chat_without_a_project, goes_on, press_becomes, works_at_home};
 use super::*;
 
 /// Where they go and which are asked for: all, or those whose name has one
@@ -218,7 +220,7 @@ fn pictures_of_the_page_of_new_work() {
         app.ask(RETURN);
         until(|| !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
         page(&mut app);
-        see(&mut app, " Finish the sign-in in its Terminal, then press Return\n");
+        see(&mut app, " Finish the sign-in in its Terminal, then press Return.\n");
         pictures.take(&mut app, "signing-in");
     }
     // No project yet.
@@ -229,4 +231,212 @@ fn pictures_of_the_page_of_new_work() {
         app.ask("resize 1360 820");
         pictures.take(&mut app, "no-project");
     }
+}
+
+/// This computer and studio as they stand where work begins: orbit here, with
+/// a server, work that is not committed and a file with a key in it, two more
+/// projects and a folder that is none; lantern on studio, which knows orbit's
+/// server too.
+fn where_work_begins() -> Pair {
+    let pair = Pair::new();
+    let fill = |host: &Client, projects: &[&str]| {
+        chats(host);
+        install_in(host, ".local/bin/codex", AGENT);
+        install_in(host, "gh", "#!/bin/sh\nexit 1\n");
+        github(host, &["ada/orbit", "charm/gum"]);
+        for name in projects {
+            let folder = host.0.join("Developer").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            git_at(host, &folder, &["init", "-q", "-b", "main"]);
+            std::fs::write(folder.join(".gitignore"), ".env\n").unwrap();
+            git_at(host, &folder, &["add", "."]);
+            git_at(host, &folder, &["commit", "-q", "-m", "Begin"]);
+            terminal_in(host, &format!("Developer/{name}"), "Shell");
+        }
+    };
+    fill(&pair.here, &["hava-durumu", "tide-tables-for-every-harbour-of-the-coast", "orbit"]);
+    fill(&pair.there, &["lantern"]);
+    let orbit = pair.here.0.join("Developer/orbit");
+    git_at(&pair.here, &orbit, &["remote", "add", "origin", "https://github.com/ada/orbit.git"]);
+    for (name, has) in [(".env", "KEY=apricot\n"), ("clock.rs", "fn tick() {}\n"), ("notes.md", "Skip the idle frames\n")] {
+        std::fs::write(orbit.join(name), has).unwrap();
+    }
+    std::fs::create_dir_all(pair.here.0.join("Developer/recipes")).unwrap();
+    pair
+}
+
+/// Nothing stands in the field of the page.
+fn empty_field(app: &mut App) {
+    app.ask("select-all");
+    app.ask("key down 33 0 7f 7f 7f");
+}
+
+/// Everything new work begins with: a project there is, on this computer and
+/// on another; one made anew; a repository that is cloned; no project at all;
+/// what waits in the chat of a clone, and the question about its folder.
+#[test]
+#[ignore = "takes pictures: PAGE_PICTURES=FOLDER cargo test --test bridges -- --ignored new_work_pictures"]
+fn pictures_of_all_that_new_work_begins_with() {
+    let pictures = Pictures::asked("PAGE");
+    let pair = where_work_begins();
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1180 780");
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| app.row("studio.lantern").is_some() && app.row("local.orbit").is_some_and(|row| row.aside == "main"));
+    app.click("workspace local.orbit");
+    page(&mut app);
+    until(|| page_of(&mut app).as_deref() == Some("orbit") && halves(&mut app).len() == 2);
+    pick(&mut app, "agent", "As a Chat");
+    pictures.take(&mut app, "begin-existing");
+    // The list behind its name, and the computers behind theirs.
+    open_list(&mut app);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    pictures.take(&mut app, "begin-list");
+    app.ask("commit seyir defteri");
+    pictures.take(&mut app, "begin-list-nothing");
+    app.ask(ESCAPE);
+    app.click("chip computer");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    pictures.take(&mut app, "begin-computers");
+    app.ask(ESCAPE);
+    // To another computer: what stays is said.
+    app.menu_from("chip computer");
+    app.choose("studio");
+    until(|| start_says(&mut app).starts_with("Clone") && note_of(&mut app).is_some_and(|(_, says)| says.contains(".env")));
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Read the README");
+    pictures.take(&mut app, "begin-elsewhere");
+    empty_field(&mut app);
+    app.menu_from("chip computer");
+    app.choose(if cfg!(target_os = "macos") { "This Mac" } else { "This Computer" });
+    pick(&mut app, "agent", "As a Chat");
+    // One made anew: before its name, with it, and where that is taken.
+    app.click("new-kind new");
+    until(|| start_says(&mut app) == "next Name It");
+    pictures.take(&mut app, "begin-new-empty");
+    app.ask("commit Çiçek Bahçesi");
+    until(|| page_line(&mut app, "new-folder page").is_some_and(|line| line == "/cicek-bahcesi") && start_says(&mut app) == "Create");
+    pictures.take(&mut app, "begin-new");
+    app.click("chip way");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    pictures.take(&mut app, "begin-new-where");
+    app.ask(ESCAPE);
+    app.ask("select-all");
+    app.ask("commit Hava Durumu");
+    until(|| start_says(&mut app) == "next Change the Name");
+    pictures.take(&mut app, "begin-new-taken");
+    app.ask("select-all");
+    app.ask("commit Tide Tables for Every Harbour of the Coast and the Islands");
+    until(|| start_says(&mut app) == "Create");
+    pictures.take(&mut app, "begin-new-long");
+    app.ask("resize 760 700");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    pictures.take(&mut app, "begin-new-long-narrow");
+    // No project.
+    app.click("new-kind none");
+    until(|| half_is(&mut app, "home", "holds"));
+    pictures.take(&mut app, "begin-none-narrow");
+    app.ask("resize 1180 780");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    pictures.take(&mut app, "begin-none");
+    // A long name, wide and narrow.
+    app.click("new-kind existing");
+    super::starting::take(&mut app, "tide-tables-for-every-harbour-of-the-coast");
+    until(|| halves(&mut app).len() == 2);
+    pictures.take(&mut app, "begin-long");
+    app.ask("resize 760 700");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    pictures.take(&mut app, "begin-long-narrow");
+    open_list(&mut app);
+    pictures.take(&mut app, "begin-list-narrow");
+    app.ask(ESCAPE);
+    app.ask("resize 1180 780");
+    // A repository, on the page: chosen, and on its way.
+    std::fs::write(pair.here.0.join("gate"), "").unwrap();
+    take_address(&mut app, "https://github.com/charm/gum/pull/812", "gum");
+    until(|| start_says(&mut app).starts_with("Clone"));
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    pictures.take(&mut app, "begin-pull");
+    take_address(&mut app, "https://github.com/charm/gum", "gum");
+    until(|| start_says(&mut app) == "Clone" && note_of(&mut app).is_some_and(|(_, says)| says == "From charm/gum"));
+    pictures.take(&mut app, "begin-clone");
+    app.ask(RETURN);
+    see(&mut app, "\nnew-progress page ");
+    pictures.take(&mut app, "begin-cloning");
+    app.click("new-link 0"); // Stop
+    until(|| start_says(&mut app) == "Clone" && !app.scene().contains("\nnew-progress page "));
+    // With words: the chat, what waits in it, and one of it taken back.
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Read the README and tell me how to build it");
+    app.ask(RETURN);
+    until(|| app.scene().contains("\ntalk-told ") && app.scene().contains("\ntalk-waiting "));
+    app.ask("commit Then run the tests");
+    app.ask(RETURN);
+    until(|| app.scene().matches("\ntalk-waiting ").count() == 2);
+    pictures.take(&mut app, "begin-waits");
+    std::fs::remove_file(pair.here.0.join("gate")).unwrap();
+    see(&mut app, "\ntalk-card choice-trust ");
+    pictures.take(&mut app, "begin-trust");
+    // The same for orbit on studio, whose file with the key stayed here.
+    app.click("workspace local.orbit");
+    page(&mut app);
+    app.menu_from("chip computer");
+    app.choose("studio");
+    until(|| start_says(&mut app).starts_with("Clone") && note_of(&mut app).is_some_and(|(_, says)| says.contains(".env")));
+    pick(&mut app, "agent", "As a Chat");
+    empty_field(&mut app);
+    app.ask("commit Read the README");
+    app.ask(RETURN);
+    see(&mut app, "\ntalk-card tick-1 ");
+    pictures.take(&mut app, "begin-trust-key");
+    app.ask("resize 760 700");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    pictures.take(&mut app, "begin-trust-key-narrow");
+    app.ask("resize 1180 780");
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    app.click("talk-card tick-1");
+    app.click("talk-card choice-trust");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-text ") && line.contains("You said: Read the README")));
+    pictures.take(&mut app, "begin-trusted");
+}
+
+/// A conversation without a project on its way to one: what its agent made,
+/// its page, the question, and the line that says where it goes on.
+#[test]
+#[ignore = "takes pictures: PAGE_PICTURES=FOLDER cargo test --test bridges -- --ignored new_work_pictures"]
+fn pictures_of_a_conversation_that_turns_into_a_project() {
+    let pictures = Pictures::asked("PAGE");
+    let pair = where_work_begins();
+    works_at_home(&pair.here);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1180 780");
+    until(|| app.row("local.orbit").is_some_and(|row| row.aside == "main"));
+    chat_without_a_project(&mut app, "makes photo-names rename_photos.py");
+    see(&mut app, "\ntalk-becomes ");
+    pictures.take(&mut app, "turn-offered");
+    press_becomes(&mut app);
+    until(|| start_says(&mut app) == "Turn into Project");
+    pictures.take(&mut app, "turn-page");
+    app.ask("resize 760 700");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    pictures.take(&mut app, "turn-page-narrow");
+    app.ask("resize 1180 780");
+    app.click("new-place empty");
+    app.ask("commit Photo Names");
+    until(|| start_says(&mut app) == "Turn into Project" && page_line(&mut app, "new-folder page").is_some_and(|line| line.ends_with("/photo-names")));
+    pictures.take(&mut app, "turn-new-folder");
+    app.click("new-kind existing");
+    super::starting::take(&mut app, "orbit");
+    until(|| start_says(&mut app) == "Move to It");
+    pictures.take(&mut app, "turn-existing");
+    app.click("new-kind new");
+    app.click("new-place own");
+    until(|| start_says(&mut app) == "Turn into Project");
+    app.ask(RETURN);
+    see(&mut app, "\ntalk-card choice-trust ");
+    pictures.take(&mut app, "turn-trust");
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    app.click("talk-card choice-trust");
+    until(|| goes_on(&mut app).is_some());
+    pictures.take(&mut app, "turned");
 }
