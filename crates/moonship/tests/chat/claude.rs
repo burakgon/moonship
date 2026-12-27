@@ -334,7 +334,9 @@ fn a_message_sent_into_a_turn_that_asks_something_leaves_that_open() {
     let meanwhile = logged(&ms, "meanwhile ");
     assert!(meanwhile.contains(r#""priority":"next""#) && !meanwhile.contains(r#""priority":"now""#), "{meanwhile}");
     assert!(client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#)).contains(r#""ok":true"#));
-    let turn = quiet(&mut client);
+    // It is quiet before that message has its own turn, which may be over
+    // before anybody was told that it works again.
+    let turn = client.until(|l| l.contains("You said: also this")).join("\n");
     assert!(turn.contains("bench ok"), "{turn}");
 }
 
