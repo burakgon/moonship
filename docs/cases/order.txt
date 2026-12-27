@@ -1,0 +1,383 @@
+# In which order the list stands, and which of its drawers are open, as cases.
+# The tests of the window (crates/moonship/src/app/sidebar/order.rs), of the
+# iPhone (mobile) and of Android read this one file. Fields are divided by a
+# tab, and - is none.
+#
+# case      what it is about
+# project   name, how long ago the person last wrote in it, how long ago they
+#           last looked at it, what is so of it
+# row       its project, name, how long ago they last wrote in it, how long
+#           ago they last looked at it, what is so of it
+#
+# A time is 5m, 3h or 2d ago. What is so, with commas between: a project is
+# "pin" (pinned) or "shells" (it has Terminals open and no agent); a row
+# "works", "asks", "failed", "unread" (an answer nobody read), "front" (it is
+# the one in front) or "pin".
+#
+# then what happens, one thing after the other. A case begins at the start of
+# the window, untouched:
+# wait      so much time passes and nobody touches the window
+# touch     the person touches it: a key, a press, the pointer, a scroll
+# write     project, row: they write there, in this window or anywhere else
+# is        project, row, what is so of it now
+# new       what follows, a project or rows, was not there before
+# gone      project, or project and row
+# open      project: opened by hand, by its arrow
+# shut      project: shut by hand
+# go        project, row: it comes in front, by a press, a search or an alert
+# more      project: the line of its older rows is pressed
+# pin       project; unpin project
+# list      what the list shows then, from the top: each project with its rows
+#           after = and commas between, +N for the line of N older ones, or -
+#           where its drawer is shut
+#
+# The rules.
+#
+# - A project stands by when the person last wrote in it, the last on top; so
+#   do the rows in it. One with shells alone counts by when it was last looked
+#   at, if that is later. What an agent does moves nothing.
+# - The order is free until the first touch, and again once nobody has touched
+#   the window for an hour: then it is made anew with everything that is told.
+#   From the next touch on it holds: nothing changes its place.
+# - While it holds, one thing alone moves: a project whose drawer is shut comes
+#   to the top, open, when they write in it; and so does an older row in its
+#   project that is under the line of the older ones.
+# - What was not there is put before the first one that is older than it.
+# - A drawer is open for twelve hours after they last wrote there, and while
+#   something in it works, asks, failed or has an answer nobody read, or is in
+#   front. It is looked at only when the order is made: it never shuts, and
+#   never opens by itself, while the order holds.
+# - Opened by hand it stands open for twelve hours, as if they had written
+#   there, and shows all it has until the order is made again. Shut by hand it
+#   stays shut until they write there.
+# - Rows not written in for twelve hours go under one line at the foot of their
+#   project, where they are two or more: never one that works, asks, failed,
+#   has an answer nobody read, is pinned or in front, and never all of them:
+#   the last written stays. One that comes to be any of these leaves the line.
+# - Pinned projects stand first, in the order their computer lists them, and
+#   pinned rows first in their project.
+
+case	the last written stands on top, and so in each project
+project	a	3h	3h	-
+row	a	a1	5h	5h	-
+row	a	a2	3h	3h	-
+project	b	10m	10m	-
+row	b	b1	10m	10m	-
+project	c	2h	2h	-
+row	c	c1	2h	2h	-
+list	b=b1	c=c1	a=a2,a1
+
+case	while they work nothing changes its place
+project	a	10m	10m	-
+row	a	a1	30m	30m	-
+row	a	a2	10m	10m	-
+project	b	2h	2h	-
+row	b	b1	2h	2h	-
+row	b	b2	3h	3h	-
+touch
+write	b	b2
+list	a=a2,a1	b=b1,b2
+wait	59m
+list	a=a2,a1	b=b1,b2
+touch
+write	b	b1
+list	a=a2,a1	b=b1,b2
+
+case	after an hour without a touch it is made anew, and it holds from the next touch on
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	2h	2h	-
+row	b	b1	2h	2h	-
+row	b	b2	3h	3h	-
+touch
+write	b	b2
+wait	60m
+list	b=b2,b1	a=a1
+write	a	a1
+list	a=a1	b=b2,b1
+touch
+write	b	b1
+list	a=a1	b=b2,b1
+
+case	what an agent does moves nothing
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	2h	2h	-
+row	b	b1	2h	2h	-
+is	b	b1	works
+list	a=a1	b=b1
+wait	2h
+is	b	b1	unread
+list	a=a1	b=b1
+
+case	twelve hours after they last wrote there a drawer shuts where it stands
+project	a	11h	11h	-
+row	a	a1	11h	11h	-
+project	b	13h	13h	-
+row	b	b1	13h	13h	-
+project	c	3d	2h	-
+row	c	c1	3d	2h	-
+list	a=a1	b=-	c=-
+
+case	a drawer never shuts while they work
+project	a	11h	11h	-
+row	a	a1	11h	11h	-
+project	b	1h	1h	-
+row	b	b1	1h	1h	-
+touch
+wait	40m
+touch
+wait	40m
+touch
+list	b=b1	a=a1
+wait	60m
+list	b=b1	a=-
+
+case	it stays open while something in it works, asks, failed or was not read
+project	a	2d	2d	-
+row	a	a1	2d	2d	works
+project	b	3d	3d	-
+row	b	b1	3d	3d	asks
+project	c	4d	4d	-
+row	c	c1	4d	4d	failed
+project	d	5d	5d	-
+row	d	d1	5d	5d	unread
+project	e	6d	6d	-
+row	e	e1	6d	6d	-
+list	a=a1	b=b1	c=c1	d=d1	e=-
+
+case	one that comes to ask while they work is told by its sign, and opens when the order is made
+project	a	1h	1h	-
+row	a	a1	1h	1h	-
+project	b	2d	2d	-
+row	b	b1	2d	2d	-
+touch
+is	b	b1	asks
+list	a=a1	b=-
+wait	60m
+list	a=a1	b=b1
+
+case	a shut one they write in comes to the top at once, open
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	1h	1h	-
+row	b	b1	1h	1h	-
+project	c	2d	2d	-
+row	c	c1	2d	2d	-
+touch
+write	c	c1
+list	c=c1	a=a1	b=b1
+
+case	opened by hand it opens where it stands and shows all it has
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	2d	2d	-
+row	b	b1	2d	2d	-
+row	b	b2	3d	3d	-
+row	b	b3	4d	4d	-
+row	b	b4	5d	5d	-
+project	c	3d	3d	-
+row	c	c1	3d	3d	-
+touch
+open	b
+list	a=a1	b=b1,b2,b3,b4	c=-
+
+case	opened by hand it stays open as long as if they had written there
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	2d	2d	-
+row	b	b1	2d	2d	-
+row	b	b2	3d	3d	-
+row	b	b3	4d	4d	-
+touch
+open	b
+wait	11h
+list	a=a1	b=b1,+2
+wait	61m
+list	a=-	b=-
+
+case	shut by hand it stays where it is, shut until they write there
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	1h	1h	-
+row	b	b1	1h	1h	-
+project	c	2h	2h	-
+row	c	c1	2h	2h	-
+touch
+shut	b
+list	a=a1	b=-	c=c1
+is	b	b1	asks
+list	a=a1	b=-	c=c1
+wait	60m
+list	a=a1	b=-	c=c1
+touch
+write	b	b1
+list	b=b1	a=a1	c=c1
+
+case	two older rows or more go under one line, one alone does not
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+row	a	a2	13h	13h	-
+row	a	a3	2d	2d	-
+row	a	a4	3d	3d	-
+project	b	1h	1h	-
+row	b	b1	1h	1h	-
+row	b	b2	2d	2d	-
+list	a=a1,+3	b=b1,b2
+
+case	its line shows them all until the order is made again
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+row	a	a2	13h	13h	-
+row	a	a3	2d	2d	-
+touch
+more	a
+list	a=a1,a2,a3
+wait	60m
+list	a=a1,+2
+
+case	an older row they write in comes to the top of its project
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+row	a	a2	20m	20m	-
+row	a	a3	13h	13h	-
+row	a	a4	2d	2d	-
+row	a	a5	3d	3d	-
+touch
+write	a	a4
+list	a=a4,a1,a2,+2
+
+case	what asks, works, failed, was not read or is in front is never under the line
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+row	a	a2	13h	13h	-
+row	a	a3	2d	2d	front
+row	a	a4	3d	3d	-
+row	a	a5	4d	4d	unread
+row	a	a6	5d	5d	-
+list	a=a1,a3,a5,+3
+touch
+is	a	a6	asks
+list	a=a1,a3,a5,a6,+2
+
+case	one they go to leaves the line and opens its drawer where that stands
+project	a	10m	10m	-
+row	a	a1	10m	10m	front
+row	a	a2	13h	13h	-
+row	a	a3	2d	2d	-
+row	a	a4	3d	3d	-
+project	b	2d	2d	-
+row	b	b1	2d	2d	-
+row	b	b2	3d	3d	-
+touch
+go	a	a3
+list	a=a1,a3,+2	b=-
+go	b	b2
+list	a=a1,a3,+2	b=b1,b2
+
+case	the drawer of what is in front stays open
+project	a	2d	10m	-
+row	a	a1	2d	10m	front
+project	b	1h	1h	-
+row	b	b1	1h	1h	-
+list	b=b1	a=a1
+
+case	one with shells alone stands by when it was last looked at
+project	a	2h	2h	-
+row	a	a1	2h	2h	-
+project	b	5d	1h	shells
+project	c	-	3h	shells
+project	d	5d	1h	-
+row	d	d1	5d	1h	-
+list	b=	a=a1	c=	d=-
+
+case	one that was never written in stands by when it was last looked at
+project	a	2h	2h	-
+row	a	a1	2h	2h	-
+project	b	-	1h	-
+row	b	b1	-	1h	-
+project	c	-	-	-
+row	c	c1	-	-	-
+list	b=b1	a=a1	c=-
+
+case	what is new stands on top, in the list and in its project
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	2h	2h	-
+row	b	b1	2h	2h	-
+touch
+new
+project	c	0m	0m	-
+row	c	c1	0m	0m	-
+list	c=c1	a=a1	b=b1
+new
+row	b	b2	0m	0m	-
+list	c=c1	a=a1	b=b2,b1
+
+case	one that is told late goes where its time puts it
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	2h	2h	-
+row	b	b1	2h	2h	-
+project	c	3d	3d	-
+row	c	c1	3d	3d	-
+touch
+new
+project	d	1h	1h	-
+row	d	d1	1h	1h	-
+project	e	2d	2d	-
+row	e	e1	2d	2d	-
+project	f	9d	9d	-
+row	f	f1	9d	9d	-
+list	a=a1	d=d1	b=b1	e=-	c=-	f=-
+
+case	what goes leaves the rest where it is
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+row	a	a2	20m	20m	-
+project	b	1h	1h	-
+row	b	b1	1h	1h	-
+project	c	2h	2h	-
+row	c	c1	2h	2h	-
+touch
+gone	b
+gone	a	a1
+list	a=a2	c=c1
+
+case	pinned ones stand first, as their computer lists them
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	3d	3d	pin
+row	b	b1	3d	3d	-
+project	c	1h	1h	pin
+row	c	c1	1h	1h	-
+list	b=-	c=c1	a=a1
+touch
+write	b	b1
+list	b=b1	c=c1	a=a1
+write	a	a1
+list	b=b1	c=c1	a=a1
+
+case	a pin moves one at once, and it goes back to its time
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+project	b	1h	1h	-
+row	b	b1	1h	1h	-
+project	c	2h	2h	-
+row	c	c1	2h	2h	-
+touch
+pin	c
+list	c=c1	a=a1	b=b1
+pin	b
+list	b=b1	c=c1	a=a1
+unpin	c
+list	b=b1	a=a1	c=c1
+
+case	a pinned row stands first in its project and never under the line
+project	a	10m	10m	-
+row	a	a1	10m	10m	-
+row	a	a2	20m	20m	-
+row	a	a3	3d	3d	pin
+row	a	a4	4d	4d	-
+row	a	a5	5d	5d	-
+list	a=a3,a1,a2,+2

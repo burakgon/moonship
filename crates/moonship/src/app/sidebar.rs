@@ -23,6 +23,7 @@ pub use closing::Stood;
 mod holds;
 pub use holds::{Holds, Open};
 mod new_work;
+mod order;
 mod others;
 pub mod parts;
 pub use parts::Goes;
