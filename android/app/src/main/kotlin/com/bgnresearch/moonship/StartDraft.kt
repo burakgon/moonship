@@ -320,10 +320,12 @@ internal class StartDraft(
         place = branch
     }
 
-    /** That project: it stands where the repository was to go, and is that very one; or in the folder that was none yet. */
+    /** That project: it is that very repository, where that was to go, or the only one there is of it where no folder was chosen; or it stands in the folder that was none yet. */
     fun came(listing: ProjectListing): WorkspaceInfo? = when (val aim = aim) {
-        is StartAim.Repository -> aim.put.let { put -> if (put.parent == null || put.leaf == null) null else listing.primary(inFolder(put.parent, put.leaf)) }
-            ?.takeIf { RepositoryPlace.same(it.origin, aim.place.origin) }
+        is StartAim.Repository -> aim.put.let { put ->
+            val same = listing.primaries().filter { RepositoryPlace.same(it.origin, aim.place.origin) }
+            if (put.parent != null && put.leaf != null) same.firstOrNull { it.root == inFolder(put.parent, put.leaf) } else if (put.own) null else same.singleOrNull()
+        }
         is StartAim.Folder -> listing.primary(aim.folder)
         else -> null
     }
@@ -637,13 +639,14 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
      * looked for. */
     fun listed(computer: String, listing: ProjectListing) {
         names.removeAll { held -> held.computer == computer && listing.workspaces.any { it.root == held.root && it.name.lowercase() == held.name } }
-        for (draft in all.filter { it.page == null && it.start == null && it.computer == computer }) {
-            val item = draft.came(listing) ?: continue
+        val came = all.filter { it.page == null && it.start == null && it.computer == computer }.mapNotNull { draft -> draft.came(listing)?.let { draft to it } }
+        for ((draft, item) in came) {
             val last = kept.project?.let { StartKey.of(it.computer, it.source?.root, it.aim) } == draft.key
             draft.came(item, computer)
             if (last) kept.take(draft)
             all.firstOrNull { it !== draft && it.page == null && it.start == null && it.key == draft.key }?.let { join(draft, it) }
         }
+        if (came.isNotEmpty()) keep()
     }
 
     /** Both are for the same: none is written over. */

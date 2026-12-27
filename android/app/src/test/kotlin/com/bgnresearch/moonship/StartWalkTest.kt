@@ -520,6 +520,16 @@ class StartWalkTest {
         row("gum")
         stands("gum", "Studio", "~/Developer/gum")
         assertEquals("with what its address was about", listOf("A’yı incele", "fix/login"), listOf(words, draft.about?.branch))
+        // Also those that were written where its page was opened by its address once more.
+        choose("https://github.com/charm/dune")
+        press()
+        new()
+        choose("https://github.com/charm/dune/tree/topic")
+        words("C’yi incele")
+        row("atlas")
+        arrives()
+        row("dune")
+        assertEquals("C’yi incele", words)
         // The same for a folder that became a project by other hands.
         choose("kiln")
         words("B’yi incele")

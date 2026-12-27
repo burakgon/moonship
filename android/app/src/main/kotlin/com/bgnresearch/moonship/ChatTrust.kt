@@ -148,8 +148,7 @@ internal class ChatBrings(private val line: ChatLine, private val scope: Corouti
     /** Try Again was pressed under a [note] of what was not copied: it is said to those of the offered files that this names, wherever they were ticked. */
     fun again(note: String) {
         val trust = trust ?: line.items.lastOrNull { it.trust?.lacks?.isNotEmpty() == true }?.trust ?: return
-        val lines = note.lines()
-        begins(trust, trust.lacks.map { it.path }.filter { path -> lines.any { it.startsWith("$path was not copied") } })
+        begins(trust, trust.lacks.map { it.path }.filter { path -> Regex("(?<!\\S)" + Regex.escape(path) + "(?![^\\s,:;])").containsMatchIn(note) })
     }
 
     /** The conversation told of itself: what it still wants is read and handed over. */
