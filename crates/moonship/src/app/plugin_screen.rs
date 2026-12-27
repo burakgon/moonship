@@ -13,7 +13,7 @@ use super::{
     text_field::visible,
     theme::Theme,
 };
-use crate::plugins::panel::Tone;
+use crate::plugins::panel::{Row, Tone};
 use crate::plugins::progress::{Action, Finding, Progress, State};
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View};
 use std::fmt::Write as _;
@@ -26,6 +26,8 @@ const LINE: f64 = 18.;
 const PAD: f64 = 14.;
 const BUTTON: f64 = 26.;
 const BETWEEN: f64 = 18.;
+/// What leads from the panel to the whole screen.
+const SEE_ALL: &str = "See All";
 /// The most lines of a finding's detail.
 const DETAIL_LINES: usize = 4;
 
@@ -69,6 +71,8 @@ pub enum Outcome {
     /// The menu of who sweeps, under this.
     With(Rect),
     Act(Action),
+    /// The whole screen, in the window's middle, from the panel's.
+    Whole,
 }
 
 struct Layout {
@@ -80,6 +84,8 @@ struct Layout {
     steps: Vec<(usize, Rect)>,
     findings: Vec<(usize, Rect, Vec<String>)>,
     buttons: Vec<(Spot, Rect)>,
+    /// The rows of the panel's card, each with the line of its detail.
+    card: Vec<(usize, Rect)>,
 }
 
 impl Layout {
@@ -118,10 +124,15 @@ pub struct PluginScreen {
     said: Option<String>,
     /// Which step what turns is at.
     pub step: std::cell::Cell<u8>,
+    /// In the panel beside the Terminals, narrow: its head leads to the
+    /// whole screen and a finding tells less of its detail.
+    pub compact: bool,
+    /// What the Plugin's panel keeps of the project, under what was found.
+    pub card: Vec<Row>,
 }
 
 impl PluginScreen {
-    pub fn new(plugin: &crate::app::plugins::Plugin, workspace: String, root: String, by: By) -> Option<PluginScreen> {
+    pub fn new(plugin: &crate::app::plugins::Plugin, workspace: String, root: String, by: By, compact: bool) -> Option<PluginScreen> {
         let screen = plugin.screen.as_ref()?;
         let by = match by {
             By::Agent(_) if screen.sweep.is_none() => By::Script,
@@ -145,6 +156,8 @@ impl PluginScreen {
             held: None,
             said: None,
             step: std::cell::Cell::new(0),
+            compact,
+            card: Vec::new(),
         })
     }
 
@@ -164,6 +177,22 @@ impl PluginScreen {
     /// Says what came of a press, such as a Terminal that did not open.
     pub fn say(&mut self, words: String) {
         self.said = Some(words);
+    }
+
+    /// The Plugin and the project whose run it shows.
+    pub fn key(&self) -> (&str, &str) {
+        (&self.plugin, &self.root)
+    }
+
+    /// What its lines and buttons are called when it is described.
+    fn kind(&self) -> &'static str {
+        if self.compact { "plugin-side" } else { "plugin-screen" }
+    }
+
+    /// The label of the plain button of its head: the Plugin's page, or in
+    /// the panel the whole screen.
+    fn plain_label(&self) -> Option<&str> {
+        if self.compact { Some(SEE_ALL) } else { self.page.as_ref().map(|(label, _)| label.as_str()) }
     }
 
     /// Whether something of it is at work, so that it is asked again soon.
@@ -196,10 +225,14 @@ impl PluginScreen {
     fn with_head<T>(&self, with: impl FnOnce(&page::Head<'_>) -> T) -> T {
         let state = self.state();
         let bits = [page::Bit::new(&state)];
-        let words = format!("Sweep with {}", self.who());
+        let words = if self.compact { "Sweep".to_owned() } else { format!("Sweep with {}", self.who()) };
         let main = page::Main { arrow: true, arrow_tip: "Sweep with Another", ..page::Main::new(&words) };
-        let plain: Vec<page::Button<'_>> = self.page.iter().map(|(label, _)| page::Button::words(label)).collect();
-        with(&page::Head { name: &self.name, state: &bits, plain: &plain, main: Some(main), close: true, rule: true, clear: self.clear, ..page::Head::default() })
+        let plain: Vec<page::Button<'_>> = match self.plain_label() {
+            Some(SEE_ALL) => vec![page::Button::icon(Icon::Maximize, SEE_ALL)],
+            label => label.into_iter().map(page::Button::words).collect(),
+        };
+        let clear = if self.compact { (0, 0) } else { self.clear };
+        with(&page::Head { name: &self.name, state: &bits, second: self.compact, plain: &plain, main: Some(main), close: !self.compact, rule: true, clear, ..page::Head::default() })
     }
 
     /// The findings in the order they are shown: what is wrong first.
@@ -220,11 +253,11 @@ impl PluginScreen {
         let head = self.with_head(|h| page::head_at(Rect { height: px(page::HEAD), ..room }, h, scale));
         let top = head.rect.y + head.rect.height;
         let view = Rect { y: top, height: (room.y + room.height - top).max(0), ..room };
-        let column = (view.width - px(48.)).min(px(COLUMN)).max(0);
+        let column = if self.compact { (view.width - px(24.)).max(0) } else { (view.width - px(48.)).min(px(COLUMN)).max(0) };
         let cx = view.x + (view.width - column) / 2;
         let from = view.y - px(self.top);
         let mut y = from + px(TOP);
-        let mut laid = Layout { head, view, full: 0, captions: Vec::new(), note: None, steps: Vec::new(), findings: Vec::new(), buttons: Vec::new() };
+        let mut laid = Layout { head, view, full: 0, captions: Vec::new(), note: None, steps: Vec::new(), findings: Vec::new(), buttons: Vec::new(), card: Vec::new() };
         if self.progress.began == 0 || self.said.is_some() {
             laid.note = Some(Rect { x: cx, y, width: column, height: px(LINE) * 2 });
             y += px(LINE) * 2 + px(BETWEEN);
@@ -244,20 +277,42 @@ impl PluginScreen {
             let room = column - 2 * px(PAD) - px(16.);
             for at in self.order() {
                 let finding = &self.progress.findings[at];
-                let detail = lines(&finding.detail, room, scale);
+                let mut detail = lines(&finding.detail, room, scale);
+                if self.compact {
+                    detail.truncate(2);
+                }
                 let evidence = if finding.evidence.is_empty() { 0 } else { px(LINE) };
-                let buttons = if finding.actions.is_empty() { 0 } else { px(BUTTON) + px(8.) };
+                // Its buttons in rows as wide as the box, a row more where one is full.
+                let (left, right) = (cx + px(PAD) + px(16.), cx + column - px(PAD));
+                let mut placed = Vec::new();
+                let (mut bx, mut rows) = (left, i32::from(!finding.actions.is_empty()));
+                for (n, action) in finding.actions.iter().enumerate() {
+                    let w = look::button_wide(&action.label, false, scale).min(right - left);
+                    if bx > left && bx + w > right {
+                        (bx, rows) = (left, rows + 1);
+                    }
+                    placed.push((Spot::Act(at, n), bx, rows - 1, w));
+                    bx += w + px(6.);
+                }
+                let buttons = rows * (px(BUTTON) + px(6.)) + if rows > 0 { px(2.) } else { 0 };
                 let height = px(PAD) + px(LINE) + evidence + px(LINE) * detail.len() as i32 + buttons + px(PAD);
                 let r = Rect { x: cx, y, width: column, height };
-                let mut bx = cx + px(PAD) + px(16.);
-                let by = y + height - px(PAD) - px(BUTTON);
-                for (n, action) in finding.actions.iter().enumerate() {
-                    let w = look::button_wide(&action.label, false, scale);
-                    laid.buttons.push((Spot::Act(at, n), Rect { x: bx, y: by, width: w, height: px(BUTTON) }));
-                    bx += w + px(6.);
+                let first = y + height - px(PAD) - buttons + if rows > 0 { px(8.) } else { 0 };
+                for (spot, bx, row, w) in placed {
+                    laid.buttons.push((spot, Rect { x: bx, y: first + row * (px(BUTTON) + px(6.)), width: w, height: px(BUTTON) }));
                 }
                 laid.findings.push((at, r, detail));
                 y += height + px(8.);
+            }
+        }
+        if !self.card.is_empty() {
+            y += px(BETWEEN);
+            laid.captions.push(("Last Report".into(), Rect { x: cx, y, width: column, height: px(CAPTION) }));
+            y += px(CAPTION);
+            for (at, row) in self.card.iter().enumerate() {
+                let height = px(LINE) * if row.detail.is_empty() { 1 } else { 2 } + px(4.);
+                laid.card.push((at, Rect { x: cx, y, width: column, height }));
+                y += height;
             }
         }
         laid.full = y - from + px(BETWEEN);
@@ -310,6 +365,7 @@ impl PluginScreen {
             Spot::Close => Outcome::Close,
             Spot::Sweep => Outcome::Sweep(self.by.clone()),
             Spot::With => Outcome::With(layout.head.spots.rect(page::Part::Main).unwrap_or_default()),
+            Spot::Page if self.compact => Outcome::Whole,
             Spot::Page => self.page.clone().map_or(Outcome::Stay, |(label, path)| Outcome::Act(Action { label, does: crate::plugins::progress::Does::Page(path) })),
             Spot::Act(at, n) => self.progress.findings.get(at).and_then(|finding| finding.actions.get(n)).map_or(Outcome::Stay, |action| Outcome::Act(action.clone())),
         }
@@ -326,6 +382,7 @@ impl PluginScreen {
         p.marks.push(Mark::Clip(Some(layout.view)));
         if let Some(r) = layout.note {
             let words = self.said.clone().unwrap_or_else(|| format!("Sweep looks at this computer and this project, and changes nothing. {} runs it; its steps and what it finds show here as they come.", self.who()));
+            let words = if self.compact && self.said.is_none() { format!("Sweep looks at this computer and this project. Its steps show here as {} works.", self.who()) } else { words };
             for (n, line) in lines(&words, r.width, scale).iter().take(2).enumerate() {
                 p.text(Rect { y: r.y + p.px(LINE) * n as i32, height: p.px(LINE), ..r }, line, Style::Message, Align::Start, if self.said.is_some() { c.status[4] } else { c.secondary });
             }
@@ -374,6 +431,24 @@ impl PluginScreen {
                 y += p.px(LINE);
             }
         }
+        for (at, r) in &layout.card {
+            let row = &self.card[*at];
+            let ink = match row.tone {
+                Tone::Good => c.status[3],
+                Tone::Bad => c.status[4],
+                Tone::Warn => c.status[2],
+                Tone::Unknown => c.tertiary,
+            };
+            let dot = p.px(8.);
+            p.fill(Rect { x: r.x, y: r.y + (p.px(LINE) - dot) / 2, width: dot, height: dot }, 4., tint(ink, 255));
+            let text = Rect { x: r.x + p.px(16.), y: r.y, width: r.width - p.px(16.), height: p.px(LINE) };
+            let value = (Style::Note.wide(&row.value) * scale).ceil() as i32;
+            p.text(Rect { width: (text.width - value - p.px(8.)).max(0), ..text }, &page::cut(Style::Message, &visible(&row.label), text.width - value - p.px(8.), scale), Style::Message, Align::Start, c.label);
+            p.text(text, &visible(&row.value), Style::Note, Align::End, c.secondary);
+            if !row.detail.is_empty() {
+                p.text(Rect { y: text.y + p.px(LINE), ..text }, &page::cut(Style::Note, &visible(&row.detail), text.width, scale), Style::Note, Align::Start, c.tertiary);
+            }
+        }
         for (spot, r) in &layout.buttons {
             let Spot::Act(at, n) = spot else { continue };
             let Some(action) = self.progress.findings.get(*at).and_then(|finding| finding.actions.get(*n)) else { continue };
@@ -385,32 +460,37 @@ impl PluginScreen {
 
     pub fn describe(&self, room: Rect, scale: f64) -> String {
         let layout = self.lay_out(room, scale);
-        let mut out = format!("plugin-screen {} {} {}\n", self.plugin, layout.view, self.state());
+        let kind = self.kind();
+        let mut out = format!("{kind} {} {} {}\n", self.plugin, layout.view, self.state());
         if let Some(said) = &self.said {
-            let _ = writeln!(out, "plugin-screen-says {said}");
+            let _ = writeln!(out, "{kind}-says {said}");
         }
         for (at, _) in &layout.steps {
             let step = &self.progress.steps[*at];
-            let _ = writeln!(out, "plugin-step {} {} {} | {}", step.id, step.state.word(), step.label, step.detail);
+            let _ = writeln!(out, "{}step {} {} {} | {}", if self.compact { "plugin-side-" } else { "plugin-" }, step.id, step.state.word(), step.label, step.detail);
         }
         for (at, _, _) in &layout.findings {
             let finding = &self.progress.findings[*at];
-            let _ = writeln!(out, "plugin-finding {at} {} {:?} {} | {}", finding.id, finding.tone, finding.title, finding.evidence);
+            let _ = writeln!(out, "{}finding {at} {} {:?} {} | {}", if self.compact { "plugin-side-" } else { "plugin-" }, finding.id, finding.tone, finding.title, finding.evidence);
         }
         for (part, spot) in [(page::Part::Main, Spot::Sweep), (page::Part::MainArrow, Spot::With), (page::Part::Plain(0), Spot::Page), (page::Part::Close, Spot::Close)] {
             if let Some(r) = layout.head.spots.rect(part) {
                 let words = match spot {
                     Spot::Sweep => format!("Sweep with {}", self.who()),
-                    Spot::Page => self.page.as_ref().map(|(label, _)| label.clone()).unwrap_or_default(),
+                    Spot::Page => self.plain_label().unwrap_or_default().to_owned(),
                     _ => String::new(),
                 };
-                let _ = writeln!(out, "button plugin-screen-{} {r} | {words}", spot.word());
+                let _ = writeln!(out, "button {kind}-{} {r} | {words}", spot.word());
             }
         }
         for (spot, r) in &layout.buttons {
             let Spot::Act(at, n) = spot else { continue };
             let label = self.progress.findings.get(*at).and_then(|finding| finding.actions.get(*n)).map_or("", |action| action.label.as_str());
-            let _ = writeln!(out, "button plugin-screen-{} {r} | {label}", spot.word());
+            let _ = writeln!(out, "button {kind}-{} {r} | {label}", spot.word());
+        }
+        for (at, _) in &layout.card {
+            let row = &self.card[*at];
+            let _ = writeln!(out, "{kind}-row {}\t{}\t{:?}\t{}", row.label, row.value, row.tone, row.detail);
         }
         out
     }

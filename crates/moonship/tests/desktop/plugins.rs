@@ -151,11 +151,12 @@ fn a_plugins_screen_shows_the_steps_of_its_run_as_they_are_told_and_what_it_foun
     }
 }
 
-/// Sweep runs the script chosen beside it in a Terminal of its own, and a
-/// finding's button runs a command of the plugin with its input; the screen
-/// stays in front and shows what each told.
+/// Sweep in the panel runs the script chosen beside it in a Tab of its own,
+/// and a finding's button runs a command of the plugin with its input; the
+/// panel beside that Tab tells each step as it is told, and See All opens
+/// the whole screen.
 #[test]
-fn sweep_and_a_findings_button_run_the_plugins_commands_and_the_screen_shows_what_they_told() {
+fn sweep_and_a_findings_button_in_the_panel_run_the_plugins_commands_and_the_panel_tells_their_steps() {
     let host = Client::new();
     github_fixture(&host);
     let source = host.0.join("sweeper");
@@ -172,17 +173,20 @@ fn sweep_and_a_findings_button_run_the_plugins_commands_and_the_screen_shows_wha
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1500 900");
     until(|| app.scene().lines().any(|line| line == "projects-ready"));
-    app.click("button search");
-    app.ask("paste Open Sweeper");
-    until(|| app.scene().contains("Open Sweeper"));
-    app.ask("key down 24 0 0d 0d 0d");
-    until(|| app.scene().contains("\nbutton plugin-screen-sweep ") && app.scene().contains("| Sweep with Script\n"));
-    app.click("button plugin-screen-sweep");
-    until(|| app.scene().contains("\nplugin-step checkedall done Checked all | \n"));
-    until(|| app.scene().contains("\nbutton plugin-screen-act 0.0 "));
-    app.click("button plugin-screen-act 0.0");
-    until(|| app.scene().contains("\nplugin-step checkednginx done Checked nginx | \n"));
-    assert!(app.scene().contains("\nplugin-screen sweeper "), "the screen stays in front: {}", app.scene());
+    app.click("button plugins");
+    until(|| app.scene().contains("\nbutton plugin-side-sweep ") && app.scene().contains("| Sweep with Script\n"));
+    app.click("button plugin-side-sweep");
+    until(|| app.scene().contains("\nplugin-side-step checkedall done Checked all | \n"));
+    until(|| app.scene().contains("\nbutton plugin-side-act 0.0 "));
+    app.click("button plugin-side-act 0.0");
+    until(|| app.scene().contains("\nplugin-side-step checkednginx done Checked nginx | \n"));
+    if let Some(dir) = std::env::var_os("PLUGIN_PICTURES") {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        app.ask(&format!("frame {}", Path::new(&dir).join("plugin-side.png").display()));
+    }
+    app.click("button plugin-side-page");
+    until(|| app.scene().contains("\nplugin-screen sweeper "));
+    assert!(app.scene().contains("\nplugin-step checkednginx done Checked nginx | \n"), "{}", app.scene());
 }
 
 /// The page a plugin's screen names opens in Moonship's browser, served from

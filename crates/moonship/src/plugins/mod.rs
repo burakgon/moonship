@@ -12,7 +12,7 @@ pub mod progress;
 mod run;
 mod store;
 
-pub use run::{ASK, program_of, word};
+pub use run::{ASK, in_chat, program_of, word};
 
 use crate::json::quoted;
 use data::Place;

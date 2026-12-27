@@ -202,9 +202,10 @@ impl Bar {
         self.section_tabs().into_iter().map(|(section, rect)| (Button::Section(section), rect)).collect()
     }
 
-    /// The panel's sides: Plugins only while one that is on names a panel.
+    /// The panel's sides: Plugins only while one that is on names a panel or
+    /// a screen.
     pub fn panels(&self) -> Vec<Panel> {
-        let plugins = self.projects.plugins.iter().flatten().any(|plugin| plugin.on && plugin.panel.is_some());
+        let plugins = self.projects.plugins.iter().flatten().any(|plugin| plugin.on && (plugin.panel.is_some() || plugin.screen.is_some()));
         Panel::ALL.into_iter().filter(|panel| *panel != Panel::Plugins || plugins).collect()
     }
 

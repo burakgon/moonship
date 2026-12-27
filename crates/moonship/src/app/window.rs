@@ -2322,7 +2322,7 @@ impl Viewer {
         if self.writer_input(view, &event) || self.shipping_input(view, &event) { return; }
         self.step_from_pull(&event);
         if self.document_input(view,&event) {return;}
-        if self.explorer_input(view, &event) || self.pull_page_input(view, &event) { return; }
+        if self.explorer_input(view, &event) || self.plugin_side_input(view, &event) || self.pull_page_input(view, &event) { return; }
         if self.file_input(view, &event)
             || self.changes_input(view, &event)
         {
@@ -4701,7 +4701,9 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let Some(panel) = bar.panel_area() else { return };
         if bar.panel == sidebar::Panel::Plugins {
-            self.draw_plugin_panels(panel, marks);
+            if !self.draw_plugin_side(view, panel, marks) {
+                self.draw_plugin_panels(panel, marks);
+            }
         } else if bar.panel == sidebar::Panel::Files {
             let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
             let selected = file.filter(|f| f.attached).and_then(|f| self.explorer.path_of(&f.folder, f.path()?));

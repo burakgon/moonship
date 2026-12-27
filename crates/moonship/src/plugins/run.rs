@@ -133,6 +133,15 @@ pub fn word(id: &str, command: &str, agent: Option<&str>, input: &[&str]) -> Vec
     argv
 }
 
+/// The word of a command that is to run with its agent as a Chat, where that
+/// agent has one here: what the person is to watch and answer.
+pub fn in_chat(mut argv: Vec<String>) -> Vec<String> {
+    argv.insert(1.min(argv.len()), CHAT.to_owned());
+    argv
+}
+
+const CHAT: &str = "--chat";
+
 /// What `argv` comes to where it is the word of a Plugin's command, with
 /// `there` the agents and profiles here and `exe` this Moonship; none for
 /// any other.
@@ -148,7 +157,8 @@ fn resolved(plugins: &Plugins, there: &[&str], exe: &str, first: &str, named: &s
         Some(at) => (&rest[..at], &rest[at + 1..]),
         None => (rest, &[][..]),
     };
-    let agent = match flags {
+    let flags: Vec<&String> = flags.iter().filter(|flag| *flag != CHAT).collect();
+    let agent = match flags[..] {
         [] => None,
         [flag, agent] if flag == "--agent" => Some(agent.as_str()),
         _ => return Err(format!("{first} takes --agent and, after --, input.")),
@@ -200,12 +210,38 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     Some(resolve(&plugins, &there, exe, argv)?.and_then(|resolved| match resolved {
         Resolved::Script(argv) => Ok(argv),
         Resolved::Skill { agent, text } => {
-            let word = if agent.contains('@') { format!("agent:{agent}") } else { agent.clone() };
+            let flags = argv[1..].iter().take_while(|word| *word != "--");
+            let (word, text) = match flags.clone().any(|word| word == CHAT).then(|| chat_of(&agent, &text)).flatten() {
+                Some(chat) => chat,
+                None if agent.contains('@') => (format!("agent:{agent}"), text),
+                None => (agent.clone(), text),
+            };
             let (program, _) = crate::review::workspaces::program(&word, Some(&text), &crate::models::Choice::default()).map_err(|_| format!("{agent} cannot be started here."))?;
             plugins.chose(id, command, &agent)?;
             Ok(program)
         }
     }))
+}
+
+/// The word that starts `agent` as a Chat, and the words it is first told:
+/// none where it has no Chat here. Claude Code takes a skill by its slash in a
+/// Chat as in its Terminal; any other agent is asked for it in words.
+fn chat_of(agent: &str, text: &str) -> Option<(String, String)> {
+    let (name, slug) = agent.split_once('@').map_or((agent, None), |(name, slug)| (name, Some(slug)));
+    let chat = crate::agents::OFFERED.into_iter().find(|offered| offered.name() == name)?.chat_name();
+    if !crate::chat::agents().contains(&chat) {
+        return None;
+    }
+    let word = slug.map_or_else(|| format!("chat:{chat}"), |slug| format!("chat:{chat}@{slug}"));
+    let text = match (name, text.strip_prefix(['/', '$'])) {
+        ("claude", _) | (_, None) => text.to_owned(),
+        (_, Some(called)) => {
+            let (skill, rest) = called.split_once(' ').unwrap_or((called, ""));
+            let skill = skill.strip_prefix("skill:").unwrap_or(skill);
+            if rest.is_empty() { format!("Use the {skill} skill.") } else { format!("Use the {skill} skill: {rest}") }
+        }
+    };
+    Some((word, text))
 }
 
 /// Opens a Terminal, as a Tab, in this folder that runs command `command`
@@ -305,6 +341,9 @@ mod tests {
         let resolved = resolve(&plugins, &there, "/moonship", &words(&["plugin:sweeper:sweep"])).unwrap().unwrap();
         assert_eq!(resolved, Resolved::Skill { agent: "claude".into(), text: "/sweeper sweep".into() });
         let resolved = resolve(&plugins, &there, "/moonship", &words(&["plugin:sweeper:check", "--agent", "claude@work", "--", "nginx", "age"])).unwrap().unwrap();
+        assert_eq!(resolved, Resolved::Skill { agent: "claude@work".into(), text: "/sweeper nginx age".into() });
+        // As a Chat, by the same word.
+        let resolved = resolve(&plugins, &there, "/moonship", &in_chat(words(&["plugin:sweeper:check", "--agent", "claude@work", "--", "nginx", "age"]))).unwrap().unwrap();
         assert_eq!(resolved, Resolved::Skill { agent: "claude@work".into(), text: "/sweeper nginx age".into() });
         // The one chosen last, once its Terminal is there.
         plugins.chose("sweeper", "sweep", "codex").unwrap();
