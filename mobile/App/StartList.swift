@@ -81,6 +81,8 @@ struct StartList: View {
     @FocusState private var searching: Bool
     /// What stands there, and for which words.
     @State private var shown: (typed: String, rows: [StartFinds.Row]) = ("", [])
+    /// The words that GitHub itself was asked for last, answered or not.
+    @State private var sought: String?
 
     private var words: String { StartFinds.trimmed(typed) }
 
@@ -100,7 +102,7 @@ struct StartList: View {
                 }
                 .listSectionSeparator(.hidden).listRowBackground(Color.clear)
             }
-            if rows.isEmpty { nothing(finds) }
+            if let says = finds.said(typed, scope, found: rows, signedIn: signedIn, looking: looking) { said(says) }
         }
         .listStyle(.plain).clearTop().scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 1)
@@ -127,15 +129,27 @@ struct StartList: View {
             shown = (typed, found)
             fleet.forms[.find] = typed.nilIfEmpty
         }
-        .task(id: words) {
+        .task(id: Sought(words: words, computer: signed?.id)) {
             // GitHub itself is asked only here, once the words stand a moment.
-            guard scope == .repositories, words.count > 1, !RepositoryPlace.isAddress(words), let host = signed else {
-                return
-            }
+            guard seeks, let host = signed else { return }
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             await now.facts.find(words, on: host)
+            if !Task.isCancelled { sought = words }
         }
+    }
+
+    private struct Sought: Equatable {
+        let words: String
+        let computer: UUID?
+    }
+
+    /// The words are something to ask GitHub itself for.
+    private var seeks: Bool { scope == .repositories && words.count > 1 && !RepositoryPlace.isAddress(words) }
+
+    /// An answer of GitHub is still to come: what is found may be more by then.
+    private var looking: Bool {
+        fleet.startDraft.facts.readsOwn || seeks && signed != nil && sought != words
     }
 
     /// The computer that asks GitHub: the page's own where it is signed in
@@ -217,19 +231,17 @@ struct StartList: View {
         }
     }
 
-    /// Nothing found, with what could not be asked; and before anything is
-    /// typed, what can be.
-    private func nothing(_ finds: StartFinds) -> some View {
-        let words = words
-        return SwiftUI.Group {
-            if !words.isEmpty {
-                let silent = finds.silent.map { String(localized: "\($0) is not connected.") }
-                Text(verbatim: ([String(localized: "Nothing found for “\(words)”.")] + silent).joined(separator: " "))
+    private func said(_ says: StartFinds.Said) -> some View {
+        SwiftUI.Group {
+            switch says {
+            case .looking: Text("Looking on GitHub…").accessibilityIdentifier("start-find-looking")
+            case .nothing(let silent):
+                let away = silent.map { String(localized: "\($0) is not connected.") }
+                Text(verbatim: ([String(localized: "Nothing found for “\(words)”.")] + away).joined(separator: " "))
                     .accessibilityIdentifier("start-find-nothing")
-            } else if scope == .repositories {
+            case .address:
                 Text("Paste a repository’s address. Your own repositories are listed here once you sign in to GitHub.")
-            } else if scope != .computers {
-                Text("No project yet")
+            case .noProject: Text("No project yet")
             }
         }
         .padding(.vertical, 14).modifier(SaidRow())

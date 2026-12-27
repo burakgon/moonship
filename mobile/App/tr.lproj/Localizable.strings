@@ -2649,6 +2649,7 @@
 "Nothing found for “%@”." = "“%@” için bir şey bulunamadı.";
 "Paste a repository’s address. Your own repositories are listed here once you sign in to GitHub." = "Bir deponun adresini yapıştırın. GitHub’a giriş yaptığınızda kendi depolarınız da burada listelenir.";
 "New Project…" = "Yeni Proje…";
+"Looking on GitHub…" = "GitHub’da aranıyor…";
 "New Project “%@”…" = "Yeni Proje: “%@”…";
 "Clone Repository…" = "Depo Klonla…";
 "Clone Repository" = "Depo Klonla";

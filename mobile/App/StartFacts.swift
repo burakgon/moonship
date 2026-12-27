@@ -95,6 +95,9 @@ final class StartFacts {
         }
     }
 
+    /// They are being read, on one of the computers.
+    var readsOwn: Bool { asking.contains { $0.what == Self.own } }
+
     /// What GitHub itself has for the words, which only Clone Repository… asks.
     func find(_ words: String, on host: Computer) async {
         let asked = Asked(computer: host.id, what: words)

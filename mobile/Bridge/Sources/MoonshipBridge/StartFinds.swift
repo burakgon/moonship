@@ -276,6 +276,32 @@ public struct StartFinds: Equatable, Sendable {
     /// The computers that could not be asked.
     public var silent: [String] { machines.filter { !$0.reached }.map(\.name) }
 
+    /// What is said beside the rows.
+    public enum Said: Equatable, Sendable {
+        /// GitHub has not answered yet: what is found may be more by then.
+        case looking
+        /// Nothing was found, and these could not be asked.
+        case nothing(silent: [String])
+        /// An address can be pasted, and one's own are listed once one is signed in.
+        case address
+        case noProject
+    }
+
+    /// Nothing is said to be missing before all have answered, and who is signed
+    /// in is not told to do so.
+    public func said(
+        _ typed: String, _ scope: Scope = .all, found rows: [Row], signedIn: Bool = true, looking: Bool = false
+    ) -> Said? {
+        if looking, scope == .all || scope == .repositories { return .looking }
+        guard rows.isEmpty else { return nil }
+        if !Self.trimmed(typed).isEmpty { return .nothing(silent: silent) }
+        return switch scope {
+        case .repositories: signedIn ? nil : .address
+        case .computers: nil
+        case .all, .alone: .noProject
+        }
+    }
+
     /// The folders that agents worked in, where there is no project yet: of the
     /// computer of the page, or of the first that has some.
     public func worked(_ most: Int = 4) -> (machine: Machine, folders: [ComputerPlaces.Folder])? {

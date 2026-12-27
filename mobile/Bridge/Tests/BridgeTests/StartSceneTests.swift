@@ -401,7 +401,19 @@ private func value(_ json: String) throws -> ChatValue {
         var finds = try Self.finds()
         finds.machines[1].reached = false
         #expect(finds.silent == ["workbench"])
-        #expect(finds.rows("defterlik").first?.side == .off)
+        // Nothing is said to be missing before GitHub has answered, and only who is
+        // not signed in is told to do so.
+        let rows = finds.rows("defterlik")
+        for scope in [Finds.Scope.all, .repositories] {
+            #expect(finds.said("yepyeni", scope, found: [], looking: true) == .looking)
+            #expect(finds.said("yepyeni", scope, found: rows, looking: true) == .looking)
+            #expect(finds.said("yepyeni", scope, found: []) == .nothing(silent: ["workbench"]))
+            #expect(finds.said("yepyeni", scope, found: rows) == nil)
+        }
+        #expect(finds.said("", .repositories, found: [], signedIn: false) == .address)
+        #expect(finds.said("", .repositories, found: []) == nil && finds.said("", found: []) == .noProject)
+        #expect(finds.said("", .computers, found: [], looking: true) == nil)
+        #expect(rows.first?.side == .off)
         #expect(finds.rows("", .computers).map(\.side) == [nil, .off])
     }
 
