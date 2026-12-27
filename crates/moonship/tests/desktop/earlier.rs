@@ -83,6 +83,9 @@ fn a_workspace_of_an_earlier_computer_only_leaves_the_list_and_its_files_stay() 
     let mut app = window(&pair);
     let list = pair.there.ok(&["projects", "list"]);
     pair.there.ok(&["projects", "create", first_workspace(&list), "Search"]);
+    // It does not tell when its person last wrote there: its projects are shut.
+    see(&mut app, "\nfold studio.Orbit ");
+    app.click("fold studio.Orbit");
     see(&mut app, "\nworkspace studio.Search ");
     app.click("workspace studio.Search");
     until(|| app.row("studio.Search").is_some_and(|row| row.front && row.terminal == "2"));
