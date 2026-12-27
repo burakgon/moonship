@@ -155,8 +155,9 @@ public struct StartFinds: Equatable, Sendable {
             }
         case .alone(let id):
             guard let machine = machines.first(where: { $0.id == id }) else { return [] }
+            let none = !machine.projects.contains { !$0.archived }
             return projects(of: [machine]) { hit($0.name) && !$0.coming && (!$0.archived || !words.isEmpty) }
-                + folders(of: [machine], asked: !words.isEmpty) { folder, _ in hit(folder.name) }
+                + folders(of: [machine], asked: !words.isEmpty || none) { folder, _ in hit(folder.name) }
         case .all, .repositories: break
         }
         if let place = RepositoryPlace.pasted(typed) { return [Self.address(place)] }

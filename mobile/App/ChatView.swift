@@ -452,6 +452,8 @@ struct ChatRowView: View {
             ChatNewLine()
         case .now(let going):
             ChatGoingLine(going: going, feed: feed).accessibilityIdentifier("chat-now")
+        case .moved(let moved):
+            MovedLine(host: host, terminal: terminal.id, folder: moved.folder, from: moved.from, stayed: moved.loose)
         case .foot(let turn, let words, let newest, let file):
             ChatAnswerFoot(
                 host: host, terminal: terminal, feed: feed, turn: turn, words: words, newest: newest, file: file)
@@ -668,15 +670,16 @@ extension ChatFeed.Row {
         case .user: EdgeInsets(top: 18, leading: 0, bottom: 8, trailing: 0)
         case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
         case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
-        case .new: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
+        case .new, .moved: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
         }
     }
 }
 
-/// Under an answer: what its turn changed, which opens Changes, and what ran
-/// in it, which opens What Ran; then its Copy, and a menu to answer it and to
-/// go on from it. The newest answer's Copy has its word, and last in the row
-/// stands when it was said; of the answers before it the menu says that.
+/// Under an answer: what its turn changed, which opens Changes, or in no
+/// project the folder it made, which can become one; and what ran in it, which
+/// opens What Ran; then its Copy, and a menu to answer it and to go on from
+/// it. The newest answer's Copy has its word, and last in the row stands when
+/// it was said; of the answers before it the menu says that.
 private struct ChatAnswerFoot: View {
     let host: Computer
     let terminal: Terminal
@@ -697,7 +700,16 @@ private struct ChatAnswerFoot: View {
     /// It stands in the row.
     private var isTimed: Bool { newest && said != nil }
 
-    private var files: Int { turn.changed.files }
+    private var files: Int { made == nil ? turn.changed.files : 0 }
+    /// The folder it made, as long as the conversation is in no project and
+    /// nothing goes on in it: that may not be done with the folder.
+    private var made: MadeFolder? {
+        MadeFolder(turn["made"], terminal: terminal.id).flatMap {
+            fleet.turnOffer(terminal.id, on: host) == .turn ? $0 : nil
+        }
+    }
+    /// One name stands on its button, however long it is.
+    private var isNamed: Bool { file != nil || made != nil }
 
     var body: some View {
         Group {
@@ -725,7 +737,7 @@ private struct ChatAnswerFoot: View {
             }
             VStack(alignment: .leading, spacing: 9) {
                 button(ran)
-                if files > 0 || words != nil { line(chevron: false) }
+                if files > 0 || made != nil || words != nil { line(chevron: false) }
             }
         }
     }
@@ -746,10 +758,10 @@ private struct ChatAnswerFoot: View {
             if chevron { line(worded: false, chevron: false) }
             if several { line(worded: false, chevron: false, named: false) }
             // The name of its one file is longer than the row: it is cut in its middle.
-            if file != nil { line(worded: false, chevron: false, named: nil, cut: true) }
+            if isNamed { line(worded: false, chevron: false, named: nil, cut: true) }
             line(worded: false, chevron: false, named: !several, more: false)
             if several { line(worded: false, chevron: false, named: nil, more: false) }
-            if file != nil { line(worded: false, chevron: false, named: nil, more: false, called: false) }
+            if isNamed { line(worded: false, chevron: false, named: nil, more: false, called: false) }
         }
     }
 
@@ -766,7 +778,9 @@ private struct ChatAnswerFoot: View {
         short: Bool = false, called: Bool = true, cut: Bool = false, timed: Bool = false
     ) -> some View {
         HStack(spacing: 0) {
-            if files > 0 {
+            if let made {
+                becomes(made, called: called, cut: cut).padding(.trailing, ran != nil ? 7 : worded ? 8 : 4)
+            } else if files > 0 {
                 changes(chevron: chevron, named: named, file: called ? file : nil, cut: cut)
                     .padding(.trailing, ran != nil ? 7 : worded ? 8 : 4)
             }
@@ -786,7 +800,7 @@ private struct ChatAnswerFoot: View {
         }
         .fixedSize(horizontal: !cut, vertical: true)
         // As far in as the words it copies.
-        .padding(.leading, files > 0 || ran != nil ? 0 : worded ? -8 : -10)
+        .padding(.leading, files > 0 || made != nil || ran != nil ? 0 : worded ? -8 : -10)
         .frame(height: 32)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
@@ -815,6 +829,32 @@ private struct ChatAnswerFoot: View {
             .accessibilityLabel("More")
             .accessibilityIdentifier("chat-answer-more")
         }
+    }
+
+    /// The folder by its name, and what a press does with it: it leads to the
+    /// very one that is named.
+    private func becomes(_ made: MadeFolder, called: Bool, cut: Bool) -> some View {
+        Button {
+            fleet.turn(terminal.id, on: host, pressed: made)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "folder").chatFont(size: ChatType.small).foregroundStyle(Ink.secondary)
+                if called {
+                    Text(verbatim: ReviewSource.visible(made.name)).fontWeight(.semibold)
+                        .lineLimit(1).truncationMode(.middle)
+                        .frame(idealWidth: cut ? 80 : nil, maxWidth: cut ? .infinity : nil, alignment: .leading)
+                }
+                Text("Turn into Project…").fontWeight(.medium).foregroundStyle(Brand.blue).fixedSize()
+            }
+            .chatFont(size: ChatType.line)
+            .padding(.horizontal, 12).frame(height: 32)
+            .background(Plane.raised, in: .rect(cornerRadius: 10))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: ReviewSource.visible(made.name)))
+        .accessibilityHint(Text("Turn into Project…"))
+        .accessibilityIdentifier("chat-turn-made")
     }
 
     private func changes(chevron: Bool, named: Bool?, file: String?, cut: Bool) -> some View {

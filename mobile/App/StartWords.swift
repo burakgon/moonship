@@ -57,6 +57,24 @@ enum StartWords {
         case .unwritable: return String(localized: "It cannot be written there.", bundle: bundle)
         case .loose: return String(localized: "Nothing is added to your projects.", bundle: bundle)
         case .isProject(let name): return String(localized: "That is \(name).", bundle: bundle)
+        case .worksThere:
+            return String(
+                localized: "The conversation works there now. It becomes a project as it is.", bundle: bundle)
+        case .madeHere:
+            return String(localized: "Made in this conversation. It becomes a project as it is.", bundle: bundle)
+        case .becomes: return String(localized: "Not in your projects yet. It becomes one as it is.", bundle: bundle)
+        case .goesOn: return String(localized: "The conversation goes on there.", bundle: bundle)
+        case .newBeside(let files, let from, let git):
+            let made =
+                git
+                ? String(localized: "A new folder, with Git.", bundle: bundle)
+                : new(git: false, makes: nil, inside: nil, bundle: bundle)
+            return made + " " + TurnWords.stay(files, in: from, bundle: bundle)
+        case .missing(let name):
+            return String(localized: "The folder \(name) is not there any more.", bundle: bundle)
+        // As its computer refuses it too.
+        case .unsent: return ChatWords.local("There is unsent text in the Terminal's own prompt.")
+        case .told(let why): return TurnWords.told(why)
         }
     }
 
@@ -149,6 +167,8 @@ enum StartWords {
         case .changeName: String(localized: "Change the Name", bundle: bundle)
         case .chooseAgent: String(localized: "Choose an Agent…", bundle: bundle)
         case .installGit: String(localized: "Install Git…", bundle: bundle)
+        case .chooseFolder: String(localized: "Choose a Folder", bundle: bundle)
+        case .showTerminal: String(localized: "Show Terminal", bundle: bundle)
         }
     }
 
@@ -161,7 +181,14 @@ enum StartWords {
         case .cloneAndStart: String(localized: "Clone & Start", bundle: bundle)
         case .add: String(localized: "Add", bundle: bundle)
         case .addAndStart: String(localized: "Add & Start", bundle: bundle)
+        case .turn: String(localized: "Turn into Project", bundle: bundle)
+        case .move: String(localized: "Move to It", bundle: bundle)
         }
+    }
+
+    /// The same while it is under way.
+    static func goes(_ verb: StartScene.Verb, bundle: Bundle = .main) -> String {
+        verb == .move ? String(localized: "Moving…", bundle: bundle) : String(localized: "Turning…", bundle: bundle)
     }
 
     static func kind(_ kind: StartScene.Kind, bundle: Bundle = .main) -> String {

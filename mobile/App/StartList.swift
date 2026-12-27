@@ -40,6 +40,9 @@ struct StartSheet: View {
                 case .folders(let computer, let use) where use != .open:
                     StartFolders(computer: computer, asked: nil, use: use, way: $way)
                 case .path: StartPathPage(way: $way)
+                // A conversation goes on where it is: of its computer alone.
+                case .list where fleet.turns != nil:
+                    StartList(scope: .alone(fleet.turns?.computer ?? UUID()), first: "", way: $way)
                 // An address that was pasted is there again, to be mended.
                 default: StartList(scope: .all, first: fleet.startDraft.goals.clone?.typed ?? "", way: $way)
                 }
@@ -89,6 +92,7 @@ struct StartList: View {
         // Back leads to all projects here.
         let feet = finds.feet(typed, scope, found: rows, signedIn: signedIn).filter { $0 != .allProjects }
         List {
+            if let stays { said(stays) }
             ForEach(Self.groups(rows)) { group in
                 Section {
                     if let title = title(group.of, now: now) { TitleRow(Text(verbatim: title), first: group.first) }
@@ -170,6 +174,15 @@ struct StartList: View {
         }
     }
 
+    /// Why the projects of one's other computers are not here.
+    private var stays: String? {
+        guard case .alone(let id) = scope, fleet.startComputers.count > 1,
+            let computer = fleet.computers.first(where: { $0.id == id })
+        else { return nil }
+        return String(
+            localized: "A conversation stays on its computer, so only \(fleet.computerName(computer)) is here.")
+    }
+
     private struct Group: Identifiable {
         let of: StartFinds.Group
         let first: Bool
@@ -215,14 +228,16 @@ struct StartList: View {
                     .accessibilityIdentifier("start-find-nothing")
             } else if scope == .repositories {
                 Text("Paste a repository’s address. Your own repositories are listed here once you sign in to GitHub.")
-            } else if scope == .all {
+            } else if scope != .computers {
                 Text("No project yet")
             }
         }
-        .font(.subheadline).foregroundStyle(Ink.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14)
-        .listRowInsets(.init(top: 0, leading: Measure.margin, bottom: 0, trailing: Measure.margin))
-        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        .padding(.vertical, 14).modifier(SaidRow())
+    }
+
+    private func said(_ words: String) -> some View {
+        Text(verbatim: words).padding(.top, 2).padding(.bottom, 10).modifier(SaidRow())
+            .accessibilityIdentifier("start-find-stays")
     }
 
     private func line(_ row: StartFinds.Row, _ now: StartNow) -> some View {
@@ -265,6 +280,7 @@ struct StartList: View {
             fleet.nameNewWork(name)
         case .openFolder:
             searching = false
+            if case .alone(let id) = scope { return way.append(.folder(id, nil, .open)) }
             let able = fleet.startComputers.filter(\.canInteract)
             way.append(able.count == 1 ? .folder(able[0].id, nil, .open) : .computers)
         case .cloneRepository:
@@ -276,6 +292,16 @@ struct StartList: View {
             fleet.closeStart()
             fleet.signInToGitHub(on: host)
         }
+    }
+}
+
+/// What is said in the list where a row would be.
+private struct SaidRow: ViewModifier {
+    func body(content: Content) -> some View {
+        content.font(.subheadline).foregroundStyle(Ink.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .listRowInsets(.init(top: 0, leading: Measure.margin, bottom: 0, trailing: Measure.margin))
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
 }
 
@@ -398,8 +424,7 @@ struct StartLine: View {
         case .project(let project):
             let tile = fleet.computers.first { $0.id == row.machine }?.projects.tile(root: project.root)
             ProjectTile(
-                letters: tile?.letters ?? Computer.letters(project.name), hue: tile?.hue ?? 0,
-                closed: project.archived || tile == nil, edge: edge)
+                letters: tile?.letters ?? Computer.letters(project.name), hue: tile?.hue ?? 0, edge: edge)
         case .folder: symbol("folder")
         case .repository: symbol("arrow.down.to.line")
         case .computer: symbol("desktopcomputer")

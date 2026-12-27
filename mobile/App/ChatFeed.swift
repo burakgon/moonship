@@ -769,6 +769,9 @@ final class ChatFeed {
         case plan(ChatItem)
         /// The end, while something goes on: what the agent does now, and since when.
         case now(ChatGoing)
+        /// The end, once the conversation has a project: where it goes on, and the way back
+        /// as long as there is one.
+        case moved(ChatMoved)
 
         /// The same with what grows in it as it is `now`; nil where none of that is another.
         func grown(_ now: (String) -> ChatItem?) -> Row? {
@@ -800,7 +803,7 @@ final class ChatFeed {
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
                 .compacted(let item), .plan(let item):
                 item.turn
-            case .between, .new, .now: nil
+            case .between, .new, .now, .moved: nil
             }
         }
 
@@ -834,7 +837,7 @@ final class ChatFeed {
             case .agents(_, let group, _, _): group.first?.at ?? .infinity
             case .between: -.infinity
             case .new(let at): at
-            case .now: .infinity
+            case .now, .moved: .infinity
             }
         }
 
@@ -856,6 +859,7 @@ final class ChatFeed {
             case .between: Self.gap
             case .new: "new"
             case .now: "now"
+            case .moved: "moved"
             }
         }
     }
@@ -1314,6 +1318,7 @@ final class ChatFeed {
         }
         flushSteps()
         if let going = ChatGoing(state, of: all, after: rows) { rows.append(.now(going)) }
+        if let moved = state?.moved, moved.undo { rows.append(.moved(moved)) }
         for at in rows.indices.reversed() {
             guard case .foot(let turn, let words, _, let file) = rows[at] else { continue }
             rows[at] = .foot(turn, words: words, newest: true, file: file)

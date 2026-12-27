@@ -117,7 +117,9 @@ extension StartNow {
     /// The folder that what the page stands on is in, as a person reads it.
     var path: String? {
         switch (goals.kind, goals.other) {
-        case (.new, _): return newFolder.map { short($0.parent) + "/" + ($0.leaf ?? "…") }
+        case (.new, _) where turning?.neither == true: return nil
+        case (.new, _):
+            return turnOwn.map { short($0.folder) } ?? newFolder.map { short($0.parent) + "/" + ($0.leaf ?? "…") }
         case (.none, _): return goals.loose.folder.map(short) ?? places?.home
         case (.project, .folder(let folder)?): return short(folder.path)
         case (.project, .clone(let clone)?):

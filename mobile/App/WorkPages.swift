@@ -35,6 +35,8 @@ enum WorkPage: Hashable {
     case about(ChatAboutPart?)
     /// The sub-agents of a chat: those at work, and their types.
     case agents
+    /// A conversation in no project goes on in one.
+    case project
 
     /// The tool of a wide screen's column that shows the same.
     var tool: InspectorTool? {
@@ -272,6 +274,7 @@ struct WorkPageView: View {
                 case .about(let part):
                     ChatAboutPage(host: host, terminal: terminal, feed: terminal.chatFeed(), at: part)
                 case .agents: ChatAgentsPage(host: host, terminal: terminal, feed: terminal.chatFeed())
+                case .project: TurnIntoProject(host: host, terminal: terminal)
                 }
             } else {
                 ContentUnavailableView("This session is no longer available", systemImage: "apple.terminal")

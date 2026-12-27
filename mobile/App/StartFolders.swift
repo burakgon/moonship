@@ -166,13 +166,15 @@ struct StartFolders: View {
 
     /// The whole disk is no folder to work in, and one's home is no project.
     private func allowed(_ path: String) -> Bool {
+        // Work in no project goes on in one now: not where all other work without one is.
+        if use == .open, fleet.turns != nil { return StartNow(fleet).becomes(path) }
         guard path != "/" else { return use == .parent }
         return ![.there, .moved].contains(use) || path != places?.home
     }
 
     private func choose(_ listing: FolderListing) {
         guard let host else { return }
-        let draft = fleet.startDraft
+        let draft = fleet.pageDraft
         let path = listing.path
         let git = listing.shown(hidden: true).contains { $0.name == ".git" }
         fleet.closeStart()
@@ -198,7 +200,7 @@ struct StartPathPage: View {
     /// What was written is no path.
     @State private var wrong = 0
 
-    private var draft: StartDraft { fleet.startDraft }
+    private var draft: StartDraft { fleet.pageDraft }
 
     var body: some View {
         let now = StartNow(fleet)

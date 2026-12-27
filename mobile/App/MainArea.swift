@@ -373,6 +373,7 @@ struct SessionMenu: View, Equatable {
                     .accessibilityIdentifier("workspace-pull")
             }
         }
+        Section { TurnItem(host: host, terminal: terminal.id) }
         Section {
             Button("Find", systemImage: "magnifyingglass") {
                 fleet.select(host, terminal.id)
@@ -671,6 +672,13 @@ struct PaneView: View {
                         Button("Attach") { host.startShell(terminal.id, create: false) }
                     }
                 }.font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44).background(.bar)
+            }
+            // A chat says this itself, under what was said in it.
+            if !terminal.showsChatView, host.online, let moved = host.projects.moved(terminal.id) {
+                MovedLine(
+                    host: host, terminal: terminal.id, folder: moved.folder, from: moved.from, stayed: moved.loose
+                )
+                .padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
             }
             // While it is searched, a chat shows its terminal, where the matches light up.
             if terminal.showsChatView && !terminal.isFinding {

@@ -108,7 +108,42 @@ public struct StartScene: Equatable, Sendable {
         public var folder: String? { RepositoryPlace.isAddress(name) ? nil : FolderName.spelled(name) }
     }
 
+    /// A conversation in no project that goes on in what is chosen: it stands
+    /// where the words of new work would.
+    public struct Turn: Equatable, Sendable {
+        public enum Own: Equatable, Sendable {
+            /// It works in that folder now.
+            case works
+            case made
+        }
+
+        /// The folder of its own that becomes the project; nil: a new one.
+        public var own: Own?
+        /// It has folders of its own, and nothing tells where it works: none is
+        /// chosen for its person.
+        public var neither = false
+        /// The folder that was pressed, which is not there as it was.
+        public var missing: String?
+        /// What it made in the folder it leaves, which stays there, and that
+        /// folder by what a person reads.
+        public var loose = [String]()
+        public var from = ""
+        /// Its agent begins again in what is chosen. That stops these commands,
+        /// and words that stand unsent in its Terminal are in the way of it.
+        public var moves = false
+        public var ends = [String]()
+        public var unsent = false
+        /// Why it cannot be done now, and why the last try changed nothing, as
+        /// its computer says it.
+        public var waits = ""
+        public var failed = ""
+
+        public init() {}
+    }
+
     public var goal: Goal
+    /// The conversation that goes on in it, in place of new work.
+    public var turn: Turn?
     public var line = Line.there
     /// Its Moonship knows starts that make, clone or add their folder first.
     public var begins = true
@@ -133,6 +168,8 @@ public struct StartScene: Equatable, Sendable {
         /// What the button does while something is missing.
         public var step: Step?
         public var percent: Int?
+        /// Commands that stop with it, said after the sentence.
+        public var ends = [String]()
 
         init(
             _ sentence: Sentence?, bad: Bool = false, _ acts: [Act] = [], step: Step? = nil, percent: Int? = nil
@@ -170,6 +207,12 @@ public struct StartScene: Equatable, Sendable {
         case unwritable(String)
         case loose
         case isProject(String)
+        // Of a conversation that turns into a project.
+        case worksThere, madeHere, becomes, goesOn, unsent
+        case newBeside([String], in: String, git: Bool)
+        case missing(String)
+        /// As its computer says it.
+        case told(String)
     }
 
     /// What can be done besides, in a word beside the sentence.
@@ -183,13 +226,16 @@ public struct StartScene: Equatable, Sendable {
     public enum Step: Equatable, Sendable {
         case connecting, connect, update, chooseProject, goTo, find, findFolder, signIn, tryAgain, switchTo
         case changeFolder, name, clone, changeName, chooseAgent, installGit
+        case chooseFolder, showTerminal
     }
 
     /// What the button does.
     public enum Verb: Equatable, Sendable {
         case start, create, createAndStart, clone, cloneAndStart, add, addAndStart
+        /// Of a conversation that turns into a project, or goes to one.
+        case turn, move
 
-        public var starts: Bool { self != .create && self != .clone && self != .add }
+        public var starts: Bool { [.start, .createAndStart, .cloneAndStart, .addAndStart].contains(self) }
     }
 
     /// In this order: what stops the start, what one has already, what is so
@@ -198,6 +244,7 @@ public struct StartScene: Equatable, Sendable {
         let chosen = if case .nothing = goal { false } else { true }
         if line == .connecting { return Says(.connecting, step: .connecting) }
         if chosen, line == .off { return Says(.off, bad: true, step: .connect) }
+        if let turn { return says(turn) }
         if needs, !begins { return Says(.older, step: .update) }
         switch goal {
         case .nothing(let found): return Says(found ? nil : .nothingFound, step: .chooseProject)
@@ -256,13 +303,43 @@ public struct StartScene: Equatable, Sendable {
         return Says(.from(clone.shown))
     }
 
+    /// What stops it first, then where it goes on, and what that costs.
+    private func says(_ turn: Turn) -> Says {
+        if !turn.failed.isEmpty { return Says(.told(turn.failed), bad: true) }
+        if !turn.waits.isEmpty { return Says(.told(turn.waits), step: .tryAgain) }
+        var says = goesOn(turn)
+        if turn.moves, says.step == nil {
+            if turn.unsent { return Says(.unsent, step: .showTerminal) }
+            says.ends = turn.ends
+        }
+        if let missing = turn.missing { (says.sentence, says.bad, says.ends) = (.missing(missing), true, []) }
+        return says
+    }
+
+    private func goesOn(_ turn: Turn) -> Says {
+        switch goal {
+        case .new where turn.neither: Says(nil, step: .chooseFolder)
+        case .new(let new): turn.own.map { Says($0 == .works ? .worksThere : .madeHere) } ?? says(new)
+        case .folder: Says(.becomes)
+        case .project(_, .there): Says(.goesOn)
+        case .project(let name, .gone): says(name, .gone)
+        case .project(let name, _): Says(.stillCloning(name), step: .chooseProject)
+        case .nothing, .clone, .lost, .loose: Says(nil, step: .chooseProject)
+        }
+    }
+
     private func says(_ new: New) -> Says {
         if RepositoryPlace.isAddress(new.name) {
-            return RepositoryPlace.pasted(new.name) == nil
+            // A conversation goes on where its files are: nothing is cloned for it.
+            return turn != nil || RepositoryPlace.pasted(new.name) == nil
                 ? Says(.address, step: .name) : Says(.repository, step: .clone)
         }
+        let beside = turn.flatMap { turn -> Sentence? in
+            turn.loose.isEmpty ? nil : .newBeside(turn.loose, in: turn.from, git: new.git)
+        }
         let made = Says(
-            .new(git: new.git, makes: new.makes, inside: new.inside), new.git || !installs ? [] : [.installGit])
+            beside ?? .new(git: new.git, makes: new.makes, inside: new.inside),
+            new.git || !installs ? [] : [.installGit])
         guard new.folder != nil else {
             var says = new.trimmed.isEmpty ? made : Says(.unnamed)
             says.step = .name
@@ -279,6 +356,7 @@ public struct StartScene: Equatable, Sendable {
     /// Without words it only makes, clones or adds; with them, or in a
     /// Terminal, it starts too.
     public var verb: Verb {
+        if turn != nil { return if case .project(_, .there) = goal { .move } else { .turn } }
         let starts = words || shell || terminal
         return switch goal {
         case .new: starts ? .createAndStart : .create
@@ -290,13 +368,17 @@ public struct StartScene: Equatable, Sendable {
 
     /// What the button leads to while something is missing; nil: it does what
     /// it says.
-    public var step: Step? { says.step ?? (lacks && !shell && verb.starts ? .chooseAgent : nil) }
+    public var step: Step? {
+        says.step ?? (turn == nil && lacks && !shell && verb.starts ? .chooseAgent : nil)
+    }
 
     /// Whether there are two places to choose from: a project has its folder
     /// and a new branch, no project the home folder and another.
     public var places: Bool {
         switch goal {
         case .nothing, .new, .lost: false
+        // A folder becomes a project as it is.
+        case .folder where turn != nil: false
         case .clone(let clone): clone.refused == nil && !clone.noGit
         case .project(_, .coming(_, _, _, starts: true)): false
         case .project, .folder, .loose: true

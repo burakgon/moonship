@@ -133,8 +133,8 @@ extension StartNow {
 
     /// What of the page decides its sentence and its button.
     var scene: StartScene {
-        let draft = fleet.startDraft
         var scene = StartScene(goal)
+        scene.turn = turn
         scene.line =
             switch computer?.state {
             case .online?: .there
@@ -152,7 +152,7 @@ extension StartNow {
 
     /// The agent that was chosen for the words is not on this computer.
     var lacks: Bool {
-        guard known, let computer, let chosen = fleet.startDraft.agent, !chosen.isEmpty else { return false }
+        guard known, let computer, let chosen = draft.agent, !chosen.isEmpty else { return false }
         return !(computer.agentProfiles?.map(\.id) ?? computer.installedAgents).contains(chosen)
     }
 
@@ -182,7 +182,7 @@ extension StartNow {
         }
         let name = computer.projects.projectName(for: source)
         if source.isGone { return .project(name, .gone) }
-        let note = fleet.startDraft.note.flatMap { $0.root.utf8.elementsEqual(source.root.utf8) ? $0.says : nil }
+        let note = draft.note.flatMap { $0.root.utf8.elementsEqual(source.root.utf8) ? $0.says : nil }
         return .project(name, .there(note))
     }
 
@@ -226,7 +226,8 @@ extension StartNow {
 
     /// Another computer has one of that name, whoever's it is.
     var newTwin: (machine: StartFinds.Machine, root: String, place: RepositoryPlace?, listed: Bool)? {
-        guard let leaf = goals.new.folder?.lowercased() else { return nil }
+        // A conversation does not leave its computer.
+        guard turning == nil, let leaf = goals.new.folder?.lowercased() else { return nil }
         for machine in fleet.startFinds(for: computer?.id).machines where machine.id != computer?.id && machine.reached
         {
             if let one = machine.projects.first(where: {
@@ -322,14 +323,13 @@ extension StartNow {
             default: false
             }
         guard branches else { return .folder }
-        let chosen = fleet.startDraft.place ?? (last.place == .main ? .main : .folder)
+        let chosen = draft.place ?? (last.place == .main ? .main : .folder)
         return chosen == .folder ? .folder : .main
     }
 
     /// The order for a start that makes, clones or adds its folder first, of
     /// what `start` has of its agent; nil for one that needs none of it.
     func begin(_ start: StartOrder) -> BeginOrder? {
-        let draft = fleet.startDraft
         var order: BeginOrder
         switch (goals.kind, goals.other) {
         case (.none, _): return nil

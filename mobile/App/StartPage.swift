@@ -217,7 +217,7 @@ struct WideStart: View {
 /// What the page asks the computer for while it is seen: its projects where
 /// they have not come, the project's branches and what its folder holds, the
 /// conversations, and what the agent's plan and models are.
-private struct StartReads: ViewModifier {
+struct StartReads: ViewModifier {
     let now: StartNow
     @Binding var slow: Bool
     @Environment(Fleet.self) private var fleet
@@ -268,8 +268,8 @@ private struct StartReads: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: Shown(now, fleet.startDraft), initial: true) {
-                fleet.startDraft.hold(now)
+            .onChange(of: Shown(now, now.draft), initial: true) {
+                if now.turning == nil { now.draft.hold(now) }
             }
             .task(id: now.waits) {
                 slow = false
@@ -284,12 +284,14 @@ private struct StartReads: ViewModifier {
             .task(id: Asking(now, of: now.git ? started : now.source?.id.key)) { await readSettings() }
             .task(id: Counting(asking: Asking(now, of: started), busy: now.busy)) { await countChanges() }
             .task(id: Asking(now)) {
-                guard now.known, let computer = now.computer else { return }
+                guard now.known, now.turning == nil, let computer = now.computer else { return }
                 if computer.resumes { computer.conversations.freshen(on: computer) }
                 if computer.agentProfiles != nil { await computer.readPlans() }
             }
             .task(id: Asking(now, of: Data(now.program.utf8))) {
-                guard now.profile != nil, let computer = now.computer, computer.canInteract else { return }
+                guard now.profile != nil, now.turning == nil, let computer = now.computer, computer.canInteract else {
+                    return
+                }
                 await computer.readModels(now.program)
             }
     }
@@ -313,7 +315,7 @@ private struct StartReads: ViewModifier {
             // In Git, without a commit yet: there is no branch to start from.
         } catch { return }
         guard !Task.isCancelled else { return }
-        let draft = fleet.startDraft
+        let draft = now.draft
         let before = draft.branches.flatMap { $0.computer == computer.id && $0.root == source.root ? $0 : nil }
         read.changed = read.changed ?? before?.changed
         read.naming = before?.naming
@@ -329,7 +331,7 @@ private struct StartReads: ViewModifier {
         }
         let answer = await computer.projectAnswer(["settings", source.root])
         guard !Task.isCancelled else { return }
-        let draft = fleet.startDraft
+        let draft = now.draft
         switch answer {
         case .success(let settings):
             if branches { draft.branches?.naming = BranchNaming(settings: settings) }
@@ -347,7 +349,7 @@ private struct StartReads: ViewModifier {
             computer.projects.catalog?.lastStart?.place != nil, let home = now.home,
             case .success(let answer) = await computer.projectAnswer(["bases", home.id.word]), !Task.isCancelled
         else { return }
-        fleet.startDraft.branches?.changed = answer["changed"]?.int
+        now.draft.branches?.changed = answer["changed"]?.int
     }
 }
 

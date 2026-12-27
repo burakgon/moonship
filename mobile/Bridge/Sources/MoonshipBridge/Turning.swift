@@ -60,8 +60,9 @@ public struct TurnLook: Equatable, Sendable {
         /// The agent works in it now; else it made it.
         public let works: Bool
         public let git: Bool
-        /// What becomes of the conversation there; nil: as in every other.
-        public let goes: Goes?
+        /// What becomes of the conversation there. Where its computer does not
+        /// say it: the agent is left alone where it works.
+        public let goes: Goes
         public var id: String { folder }
         public var name: String { folder.split(separator: "/").last.map(String.init) ?? folder }
         public var parent: String {
@@ -106,14 +107,17 @@ public struct TurnLook: Equatable, Sendable {
         self.can = can
         (waits, agent, now, prompt) = (text("waits"), text("agent"), text("now"), text("prompt"))
         isShell = value["kind"]?.string == "shell"
+        let goes = value["goes"]?.string.flatMap(Goes.init) ?? .whole
+        self.goes = goes
         own = Array(
             (value["own"]?.array ?? []).compactMap { one -> Own? in
                 guard let folder = one["folder"]?.string, folder.hasPrefix("/"), folder.utf8.count <= 4096 else {
                     return nil
                 }
+                let works = one["how"]?.string == "works"
                 return Own(
-                    folder: folder, works: one["how"]?.string == "works", git: one["git"]?.bool ?? false,
-                    goes: one["goes"]?.string.flatMap(Goes.init))
+                    folder: folder, works: works, git: one["git"]?.bool ?? false,
+                    goes: one["goes"]?.string.flatMap(Goes.init) ?? (works ? .stays : goes))
             }.prefix(64))
         let its = value["project"]
         project = its?["id"]?.string
@@ -121,7 +125,6 @@ public struct TurnLook: Equatable, Sendable {
         work = its?["work"]?.string
         loose = Array((value["loose"]?.strings ?? []).prefix(100))
         ends = Array((value["ends"]?.strings ?? []).prefix(20))
-        goes = value["goes"]?.string.flatMap(Goes.init) ?? .whole
     }
 }
 
@@ -162,6 +165,8 @@ public struct Turned: Equatable, Sendable {
     public let id: String
     /// Others without a project that work in the same folder and came along.
     public let with: [TerminalID]
+    /// What is not as it was asked for, in the computer's words.
+    public let warning: String
 
     public init?(_ value: ChatValue) {
         guard let state = value["state"]?.string, ["there", "trust"].contains(state),
@@ -171,5 +176,6 @@ public struct Turned: Equatable, Sendable {
         self.terminal = terminal
         id = value["id"]?.string ?? ""
         with = (value["with"]?.array ?? []).compactMap { $0.int.flatMap(TerminalID.init(exactly:)) }
+        warning = value["warning"]?.string ?? ""
     }
 }

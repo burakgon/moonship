@@ -128,7 +128,7 @@ final class StartDraft {
     /// Where the words go, in each of the three ways to begin.
     var goals = StartGoals() { didSet { if goals != oldValue { changed() } } }
     /// What the computers told of the places to begin in.
-    let facts = StartFacts()
+    let facts: StartFacts
     /// What the page did last for the project it stands on.
     var note: (root: String, says: StartScene.Note)?
     /// What is made, cloned or added now without a start: it is asked once.
@@ -238,6 +238,8 @@ final class StartDraft {
     /// What was being written when others' words came, whole; the last is
     /// the next to come back.
     private var aside = [StartAsk]() { didSet { keep() } }
+
+    init(facts: StartFacts = StartFacts()) { self.facts = facts }
 
     /// All of it as one, to be put aside and back.
     private(set) var ask: StartAsk {
@@ -1314,7 +1316,10 @@ enum WorkspaceTitle {
 @MainActor
 struct StartNow {
     let fleet: Fleet
-    private var draft: StartDraft { fleet.startDraft }
+    /// The conversation that goes on in what is chosen, in place of new work.
+    let turning: Turning?
+    /// What is chosen, on the page it is chosen on.
+    let draft: StartDraft
     /// The computer it starts on, reached or not.
     let computer: Computer?
     /// The project it starts in, as its computer lists it now: what a
@@ -1334,10 +1339,13 @@ struct StartNow {
     let agent: String
     let profile: AgentProfile?
 
-    init(_ fleet: Fleet) {
+    init(_ fleet: Fleet, turning: Turning? = nil) {
         self.fleet = fleet
-        let draft = fleet.startDraft
-        let able = fleet.computers.filter { $0.profile.mode == .moonship }
+        let turning = turning ?? fleet.turns
+        let draft = turning?.draft ?? fleet.startDraft
+        (self.turning, self.draft) = (turning, draft)
+        // A conversation stays on its computer.
+        let able = fleet.startComputers.filter { turning == nil || $0.id == turning?.computer }
         // Sent, it is what was sent: what comes next in the field is hidden.
         let sent = draft.sent?.order
         let goals = sent?.ask.goals ?? draft.goals
@@ -1361,8 +1369,9 @@ struct StartNow {
         let listed = chosen.flatMap { !its ? nil : projects.catalog == nil ? $0 : projects.now($0) }
         // Never another one in its place while there are words for it.
         gone = sent == nil && chosen != nil && listed == nil && draft.begun
-        let source =
-            !listing ? nil : listed ?? (gone || sent != nil ? chosen : projects.start(beside: computer.selected))
+        // For a conversation none is made up either.
+        let first = turning == nil ? projects.start(beside: computer.selected) : nil
+        let source = !listing ? nil : listed ?? (gone || sent != nil ? chosen : first)
         self.source = source
         let found = draft.begun ? draft.found : nil
         let last =
@@ -1477,7 +1486,8 @@ struct StartNow {
         if row != nil { return .row }
         guard git else { return .folder }
         let chosen = draft.place == .row ? nil : draft.place
-        let place = chosen ?? last.place ?? .main
+        // A conversation goes on in the project itself where nothing else is chosen.
+        let place = chosen ?? (turning == nil ? last.place : .folder) ?? .main
         return place == .folder && !sharesFolder ? .main : place
     }
 

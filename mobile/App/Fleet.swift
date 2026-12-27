@@ -128,6 +128,10 @@ final class Fleet {
 
     /// What is being written for new work, kept while its page is closed.
     let startDraft = StartDraft()
+    /// The conversation without a project that is, or was last, on its way to one.
+    var turning: Turning?
+    /// Those that are being taken back from there.
+    var turningBack = Set<WorkRoute>()
     /// Files or photos being picked for the words of a field.
     let picker = FilePicker()
     /// The page of new work stands where the session does: a conversation

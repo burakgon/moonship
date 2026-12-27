@@ -74,6 +74,7 @@ extension WorkspaceList {
                 if let item = entry.row.workspace, !item.isGone {
                     Button("New Tab", systemImage: "plus") { fleet.openProject(item, on: host) }
                 }
+                if let shell = entry.row.terminals.first { TurnItem(host: host, terminal: shell, flat: flat) }
                 SleepItem(host: host, terminals: entry.row.terminals, flat: flat, say: marking.say)
             case .project, .older, .away, .sessions: EmptyView()
             }
@@ -100,6 +101,7 @@ extension WorkspaceList {
     @ViewBuilder func tabMenu(_ host: Computer, _ id: TerminalID, mark: MarkedRow?, flat: Bool = false) -> some View {
         if host.online {
             if let mark { RowMarkItems(host: host, row: mark, marking: marking, grouped: !flat) { ask(host, mark) } }
+            Section { TurnItem(host: host, terminal: id, flat: flat) }
             if host.terminals[id] != nil {
                 Section {
                     Button("Rename Tab…", systemImage: "pencil") { fleet.rename(id, on: host) }

@@ -519,7 +519,7 @@ struct ChatQueue: View {
                 .accessibilityActions { steps(item, at: at, of: count) }
             Group {
                 if let by = item.changing {
-                    Label("Being changed on \(ReviewSource.visible(by))", systemImage: "pencil")
+                    Label("Being changed on \(NameWords.on(ReviewSource.visible(by)))", systemImage: "pencil")
                         .foregroundStyle(Ink.secondary).frame(minHeight: 32)
                         .accessibilityIdentifier("chat-queue-changing-\(at)")
                 } else if let folder = item.written {
@@ -573,11 +573,12 @@ struct ChatQueue: View {
     private func comes(_ item: ChatItem, at: Int, asked: Bool) -> some View {
         VStack(alignment: .trailing, spacing: 0) {
             if let first = item.awaits.first {
+                let from = NameWords.from(ReviewSource.visible(first.from))
                 Label {
                     if item.awaits.count == 1 {
-                        Text("Waits for \(ReviewSource.visible(first.name)) from \(ReviewSource.visible(first.from))")
+                        Text("Waits for \(ReviewSource.visible(first.name)) from \(from)")
                     } else {
-                        Text("Waits for \(item.awaits.count) files from \(ReviewSource.visible(first.from))")
+                        Text("Waits for \(item.awaits.count) files from \(from)")
                     }
                 } icon: {
                     Image(systemName: "clock")

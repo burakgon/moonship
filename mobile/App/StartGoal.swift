@@ -181,6 +181,12 @@ extension Projects {
     func loose(_ terminal: TerminalID?) -> ProjectWorkspace? {
         terminal.flatMap { id in catalog?.temps.first { $0.terminals.contains(id) } }
     }
+
+    /// Where a conversation goes on that was in no project, while that can be
+    /// taken back.
+    func moved(_ terminal: TerminalID) -> MovedWork? {
+        catalog?.workspaces.lazy.compactMap { $0.moved.first { $0.terminal == terminal } }.first
+    }
 }
 
 extension Fleet {

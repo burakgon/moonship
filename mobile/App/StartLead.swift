@@ -20,7 +20,7 @@ struct StartLead: View {
             ? AnyLayout(HStackLayout(spacing: Measure.gap))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: large ? 14 : tight ? 8 : 20))
         layout {
-            StartKinds(chosen: now.kind, menu: large || low)
+            StartKinds(now: now, menu: large || low)
             StartWhat(now: now, low: low, tight: tight, naming: naming)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -28,18 +28,21 @@ struct StartLead: View {
 }
 
 /// The three ways to begin, all in sight; in the largest type, and where the
-/// page is low, one menu of them.
+/// page is low, one menu of them. A conversation has the two that are a project.
 private struct StartKinds: View {
-    let chosen: StartScene.Kind
+    let now: StartNow
     let menu: Bool
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
+
+    private var chosen: StartScene.Kind { now.kind }
+    private var all: [StartScene.Kind] { now.turning == nil ? StartScene.Kind.allCases : [.project, .new] }
 
     var body: some View {
         if menu {
             Menu {
                 Picker(selection: Binding(get: { chosen }, set: { fleet.choose(kind: $0) })) {
-                    ForEach(StartScene.Kind.allCases, id: \.self) { Text(verbatim: StartWords.kind($0)).tag($0) }
+                    ForEach(all, id: \.self) { Text(verbatim: StartWords.kind($0)).tag($0) }
                 } label: {
                     EmptyView()
                 }
@@ -57,7 +60,7 @@ private struct StartKinds: View {
             .accessibilityIdentifier("new-workspace-kind")
         } else {
             HStack(spacing: 0) {
-                ForEach(StartScene.Kind.allCases, id: \.self) { kind in part(kind) }
+                ForEach(all, id: \.self) { kind in part(kind) }
             }
             .padding(.horizontal, 2)
             .background(Capsule().fill(Plane.field).padding(.vertical, 4))
@@ -102,9 +105,9 @@ private struct StartWhat: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.dynamicTypeSize) private var type
 
-    private var draft: StartDraft { fleet.startDraft }
-    /// Nothing is chosen yet, so it is on no computer.
-    private var nothing: Bool { if case .nothing = now.goal { true } else { false } }
+    private var draft: StartDraft { now.draft }
+    /// Nothing is chosen yet, so it is on no computer; a conversation is on its own.
+    private var nothing: Bool { if case .nothing = now.goal { now.turning == nil } else { false } }
 
     var body: some View {
         let large = type.isAccessibilitySize
@@ -136,9 +139,13 @@ private struct StartWhat: View {
                 name(title ?? String(localized: "Choose a Project"), faint: title == nil)
             }
             .buttonStyle(.plain)
-            .accessibilityHint(Text("Shows your projects, folders and repositories"))
+            .accessibilityHint(
+                now.turning == nil
+                    ? Text("Shows your projects, folders and repositories") : Text("Shows your projects and folders")
+            )
             .accessibilityIdentifier("new-workspace-name")
-        case .new: field
+        case .new:
+            if let turning = now.turning, now.turnOwn != nil || turning.neither { owns(turning) } else { field }
         case .none:
             Menu {
                 StartComputers(now: now)
@@ -152,12 +159,27 @@ private struct StartWhat: View {
         }
     }
 
-    private func name(_ words: String, faint: Bool = false) -> some View {
+    /// The folder that a conversation has, with the others behind its name.
+    @ViewBuilder private func owns(_ turning: Turning) -> some View {
+        if let own = now.turnOwn, turning.look?.own.count == 1 {
+            name(own.name, opens: false).accessibilityIdentifier("new-workspace-name")
+        } else {
+            Menu {
+                TurnFolders(turning: turning)
+            } label: {
+                name(now.turnOwn?.name ?? String(localized: "Choose a Folder"), faint: now.turnOwn == nil)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("new-workspace-name")
+        }
+    }
+
+    private func name(_ words: String, faint: Bool = false, opens: Bool = true) -> some View {
         HStack(spacing: Measure.gap) {
             Text(verbatim: ReviewSource.visible(words)).font(.title3.weight(.semibold))
                 .lineLimit(type.isAccessibilitySize && !low ? 2 : 1).truncationMode(.middle).minimumScaleFactor(0.8)
                 .foregroundStyle(faint ? AnyShapeStyle(Ink.secondary) : AnyShapeStyle(.primary))
-            StartArrow()
+            if opens { StartArrow() }
         }
         .frame(minHeight: 34).contentShape(.rect)
     }
@@ -165,14 +187,15 @@ private struct StartWhat: View {
     private var field: some View {
         let words = now.goals.new.name
         return TextField(
-            text: Binding(get: { words }, set: { draft.write(name: $0) }),
+            text: Binding(
+                get: { words }, set: { now.turning?.write(name: $0) ?? draft.write(name: $0) }),
             prompt: Text("Project Name").foregroundStyle(Ink.tertiary)
         ) {
             Text("Project Name")
         }
-        .literalInput().focused(naming).submitLabel(.next)
+        .literalInput().focused(naming).submitLabel(now.turning == nil ? .next : .done)
         .onSubmit { fleet.namedNewWork() }
-        .disabled(draft.sent != nil)
+        .disabled(draft.sent != nil || now.turning?.going == true)
         .font(.title3.weight(.semibold))
         .padding(.horizontal, 10).frame(minHeight: 34)
         .background(Plane.raised, in: .rect(cornerRadius: 11))
@@ -194,6 +217,7 @@ private struct StartWhat: View {
 /// its colour comes with the project.
 private struct StartTile: View {
     let now: StartNow
+    @Environment(\.colorScheme) private var scheme
     @ScaledMetric(relativeTo: .title3) private var scale: CGFloat = 1
 
     private var edge: CGFloat { 44 * min(scale, 1.3) }
@@ -202,19 +226,24 @@ private struct StartTile: View {
         Group {
             switch now.kind {
             case .none:
-                sign("desktopcomputer", ink: ProjectHue.ink(3, dark: true), fill: ProjectHue.dot(3).opacity(0.17))
+                let dark = scheme == .dark
+                sign("desktopcomputer", ink: ProjectHue.ink(3, dark: dark), fill: ProjectHue.fill(3, dark: dark))
+            case .new where now.turning?.neither == true: sign("folder")
             case .new:
                 let name = RepositoryPlace.isAddress(now.goals.new.name) ? "" : now.goals.new.trimmed
-                if name.isEmpty { sign("plus") } else { soon(name) }
+                if let own = now.turnOwn {
+                    there(own.folder)
+                } else if name.isEmpty {
+                    sign("plus")
+                } else {
+                    soon(name)
+                }
             case .project:
                 switch now.goals.other {
                 case .clone(let clone)?: soon(clone.place.name)
                 case .coming(let coming)?: soon(coming.title)
                 case .lost(let source)?: soon(source.name)
-                case .folder(let folder)?:
-                    ProjectTile(
-                        letters: Computer.letters(folder.name),
-                        hue: Computer.hues([(folder.path, folder.name)])[folder.path] ?? 0, edge: edge)
+                case .folder(let folder)?: there(folder.path)
                 case nil:
                     if let source = now.source, let projects = now.computer?.projects {
                         let tile = projects.tile(root: source.root)
@@ -228,6 +257,13 @@ private struct StartTile: View {
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// A folder that is there, in the colour its project will have.
+    private func there(_ folder: String) -> some View {
+        let name = FolderPath.name(folder)
+        return ProjectTile(
+            letters: Computer.letters(name), hue: Computer.hues([(folder, name)])[folder] ?? 0, edge: edge)
     }
 
     private func sign(
@@ -259,27 +295,37 @@ private struct StartComputer: View {
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        let far = now.computer !== fleet.current
         let name = now.computer.map(fleet.computerName) ?? ""
-        Menu {
-            StartComputers(now: now)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "desktopcomputer").font(.footnote).foregroundStyle(Ink.secondary)
-                    .accessibilityHidden(true)
-                Text(verbatim: name).lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(far ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
-                StartArrow()
+        Group {
+            if now.turning != nil {
+                // Its conversation stays there.
+                line(name, far: false).accessibilityElement(children: .ignore)
+            } else {
+                Menu {
+                    StartComputers(now: now)
+                } label: {
+                    line(name, far: now.computer !== fleet.current)
+                }
+                .buttonStyle(.plain)
             }
-            .font(.subheadline)
-            .frame(minHeight: 25).padding(.vertical, 8).contentShape(.rect)
         }
-        .buttonStyle(.plain)
         // A finger's height, partly in the room around it.
         .padding(.vertical, -8)
         .accessibilityLabel(Text("Computer"))
         .accessibilityValue(Text(verbatim: name))
         .accessibilityIdentifier("new-workspace-computer")
+    }
+
+    private func line(_ name: String, far: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "desktopcomputer").font(.footnote).foregroundStyle(Ink.secondary)
+                .accessibilityHidden(true)
+            Text(verbatim: name).lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(far ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
+            if now.turning == nil { StartArrow() }
+        }
+        .font(.subheadline)
+        .frame(minHeight: 25).padding(.vertical, 8).contentShape(.rect)
     }
 }
 
@@ -293,6 +339,7 @@ private struct StartFolderLine: View {
     /// Where the folder goes, where that can be said here.
     private var slot: (parent: String, leaf: String)? {
         switch (now.goals.kind, now.goals.other) {
+        case (.new, _) where now.turnOwn != nil || now.turning?.neither == true: nil
         case (.new, _): now.newFolder.map { (now.short($0.parent), $0.leaf ?? "…") }
         case (.project, .clone(let clone)?): now.cloneFolder(of: clone).map { (now.short($0.parent), $0.leaf) }
         default: nil
@@ -362,7 +409,7 @@ private struct StartSentence: View {
                     .foregroundStyle(says.bad ? AnyShapeStyle(Ink.failedText) : AnyShapeStyle(Ink.secondary))
                     .fixedSize(horizontal: false, vertical: true).frame(minHeight: 24, alignment: .leading)
                     .padding(.horizontal, 6)
-                    .lights(fleet.startDraft.pointed) { words }
+                    .lights(now.draft.pointed) { words }
                     .padding(.horizontal, -6)
                     .accessibilityHidden(words.isEmpty)
                     .accessibilityIdentifier("new-workspace-says")
@@ -424,8 +471,9 @@ extension StartNow {
     var says: String? {
         let says = scene.says
         guard let sentence = says.sentence else { return nil }
-        return StartWords.sentence(
+        let words = StartWords.sentence(
             sentence, on: computer.map(fleet.computerName) ?? "", several: fleet.startComputers.count > 1)
+        return ([words] + [TurnWords.stops(says.ends)].compactMap { $0 }).joined(separator: " ")
     }
 
     /// What a server or Git said of what failed.
@@ -439,6 +487,9 @@ extension Fleet {
     /// One of the three ways is pressed. A new project without a name asks
     /// for that first; else the words have the keyboard if anything had it.
     func choose(kind: StartScene.Kind) {
+        if let turning = turns {
+            return computers.first { $0.id == turning.computer }.map { turning.choose(kind: kind, on: $0) } ?? ()
+        }
         let draft = startDraft
         draft.choose(kind: kind, on: draft.opened ?? lastWritten?.id)
         if kind == .new, draft.goals.new.trimmed.isEmpty {
@@ -451,11 +502,13 @@ extension Fleet {
     /// Return in the name goes on to the words. Where the name will not do it
     /// stays, and the sentence that says why lights up; an address is taken
     /// as what it is.
+    /// Of a conversation nothing else is written: it goes there then.
     func namedNewWork() {
         switch StartNow(self).scene.step {
+        case nil where turns != nil: pressTurn()
         case nil: startDraft.askKeyboard()
         case .clone?: pressNewWork()
-        default: startDraft.point()
+        default: pageDraft.point()
         }
     }
 }

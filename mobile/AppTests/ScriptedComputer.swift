@@ -98,7 +98,10 @@ import Testing
         host.layout.rows = host.terminals.keys.sorted().map { .terminal($0) }
         try await connect()
         host.projects.refresh(on: host)
-        try await until { self.host.projects.row(for: 1)?.workspace != nil }
+        // In a project, or in none.
+        try await until {
+            self.host.projects.row(for: 1)?.workspace != nil || self.host.projects.loose(1) != nil
+        }
     }
 
     /// A connection, or the next one after it broke.

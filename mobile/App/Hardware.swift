@@ -189,8 +189,7 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
         super.viewDidAppear(animated)
         let fleet = rootView.fleet
         let active = fleet.currentTerminal
-        let written =
-            fleet.newWorkInSight ? fleet.startDraft.typing : active?.keyboard == true || active?.chatKeyboard != nil
+        let written = starting(fleet) ?? (active?.keyboard == true || active?.chatKeyboard != nil)
         if !written { becomeFirstResponder() }
     }
 
@@ -218,10 +217,16 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
         }
     }
 
-    /// A field has the keys, and keeps them: that of new work while it is
-    /// written in, whatever session is under its page, else the session's own.
+    /// Whether a field of the page of a start is written in, whatever session
+    /// is under that page. nil: no such page is in front.
+    private func starting(_ fleet: Fleet) -> Bool? {
+        fleet.newWorkInSight || fleet.turns != nil ? fleet.pageDraft.typing : nil
+    }
+
+    /// A field has the keys, and keeps them: that of a start, else the
+    /// session's own.
     private func keysInUse(_ fleet: Fleet) -> Bool {
-        if fleet.newWorkInSight { return fleet.startDraft.typing }
+        if let typing = starting(fleet) { return typing }
         guard let active = fleet.currentTerminal else { return false }
         return fleet.current?.activeDocument != nil || active.showingChat || active.isFinding || active.findsInChat
             || active.chatKeyboard != nil || (active.keyboard && active.keepsControls)

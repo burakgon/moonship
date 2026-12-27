@@ -93,7 +93,8 @@ struct StartAsks: ViewModifier {
         await withTaskGroup(of: Void.self) { group in
             for host in hosts { group.addTask { await facts.readPlaces(of: host) } }
         }
-        guard !Task.isCancelled else { return }
+        // A conversation goes on where it is: nothing is cloned for it.
+        guard !Task.isCancelled, now.turning == nil else { return }
         // Of the page's own computer where it is signed in to GitHub, else of
         // one that is: they are the same person's.
         let signed = hosts.filter { facts.places[$0.id]?.gitHub?.nilIfEmpty != nil }
@@ -110,7 +111,7 @@ struct StartQuestions: ViewModifier {
     @Environment(Fleet.self) private var fleet
 
     func body(content: Content) -> some View {
-        let draft = fleet.startDraft
+        let draft = now.draft
         content
             .alert(
                 Text("Publish \(draft.publishes?.source.name ?? "") to GitHub?"),

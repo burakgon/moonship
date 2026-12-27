@@ -316,7 +316,8 @@ private func value(_ json: String) throws -> ChatValue {
         let bench = Finds.Machine(
             "workbench",
             projects: [
-                .init("defterlik", root: "/home/x/defterlik", wrote: 30, repository: origin("github.com/mira/defterlik")),
+                .init(
+                    "defterlik", root: "/home/x/defterlik", wrote: 30, repository: origin("github.com/mira/defterlik")),
                 .init("orbit", root: "/home/x/orbit", wrote: 20),
             ],
             places: try places("", home: "/home/x"))
@@ -442,6 +443,10 @@ private func value(_ json: String) throws -> ChatValue {
         #expect(names(finds.rows("defter", .alone(mac))) == ["defter-desktop"])
         #expect(finds.rows("https://github.com/ada/gum", .alone(mac)).isEmpty)
         #expect(finds.feet("", .alone(mac), found: []) == [.openFolder])
+        // Where it has no project yet its folders are there at once, as on the first day.
+        var bare = finds
+        bare.machines[0].projects = []
+        #expect(names(bare.rows("", .alone(mac))) == ["defter-desktop", "orbit", "kumsal"])
     }
 
     @Test func whatIsFoundLaterJoinsBelow() throws {

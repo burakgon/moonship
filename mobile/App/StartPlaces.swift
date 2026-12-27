@@ -13,6 +13,8 @@ struct StartHalf: Equatable, Identifiable {
         case work
         /// In no project: the home folder, or another one.
         case home, other
+        /// Of a conversation that becomes a project: a folder of its own, or a new one.
+        case own, fresh
     }
 
     enum Says: Equatable {
@@ -374,6 +376,7 @@ extension StartNow {
     /// always in sight. Where there is nothing to choose there is one, which
     /// says why; and so is the folder of a work that is there already.
     var halves: [StartHalf] {
+        if turning != nil, kind == .new { return turnHalves }
         guard scene.places else { return [] }
         if goals.kind == .none { return looseHalves }
         guard let computer, let source else { return awaitedHalves }
@@ -407,13 +410,19 @@ extension StartNow {
             let starts = PlaceWords.starts(several.taking)
             let bases = Set(several.taking.map(\.from))
             says =
-                chosen
-                ? .each(from: starts, base: bases.count == 1 ? bases.first : nil)
-                : .ways(PlaceWords.branch(each: starts))
+                !chosen
+                ? .ways(PlaceWords.branch(each: starts))
+                // A conversation has no words that name its branch.
+                : turning != nil
+                    ? .ways(PlaceWords.unnamed(each: starts))
+                    : .each(from: starts, base: bases.count == 1 ? bases.first : nil)
             holds = PlaceWords.unnamed(each: starts)
         } else {
             let base: String? = if case .from(let branch) = place { branch } else { defaultBranch }
-            says = chosen ? .branch(from: base) : .words(PlaceWords.branch(from: base))
+            says =
+                !chosen
+                ? .words(PlaceWords.branch(from: base))
+                : turning != nil ? .words(PlaceWords.unnamed(from: base)) : .branch(from: base)
             // A pull request that led there is what it starts from.
             if let pull = fetches?.pull {
                 let from = PlaceWords.pull(pull)
@@ -432,7 +441,7 @@ extension StartNow {
         let branch = StartHalf(
             kind: .branch, symbol: "arrow.triangle.branch", title: String(localized: "New Branch"), says: says,
             chosen: chosen, alone: !sharesFolder,
-            more: chosen && (several != nil || (branches?.bases.count ?? 0) > 1), holds: holds)
+            more: chosen && turning == nil && (several != nil || (branches?.bases.count ?? 0) > 1), holds: holds)
         guard sharesFolder else { return [branch] }
         let heads = heads
         let on =
@@ -444,6 +453,23 @@ extension StartNow {
                 kind: .folder, symbol: "folder", title: folder, says: busy.map(StartHalf.Says.busy) ?? .ways(on),
                 chosen: !chosen, alone: false),
             branch,
+        ]
+    }
+
+    /// What a conversation becomes a project with: a folder that it has, or
+    /// a new one. Where it has none there is nothing to choose.
+    private var turnHalves: [StartHalf] {
+        guard let turning, let look = turning.look, let own = turning.offered else { return [] }
+        return [
+            StartHalf(
+                kind: .own, symbol: "folder", title: ReviewSource.visible(own.name),
+                says: .words(TurnWords.has(own, more: look.own.count - 1)), chosen: turning.own != nil, alone: false),
+            StartHalf(
+                kind: .fresh, symbol: "plus", title: String(localized: "New Folder"),
+                says: .words(
+                    places?.git == false
+                        ? String(localized: "Empty, without Git") : String(localized: "Empty, with Git")),
+                chosen: turning.own == nil && !turning.neither, alone: false),
         ]
     }
 
@@ -545,6 +571,8 @@ struct StartPlaces: View {
 
     let places: [StartHalf]
     let form: Form
+    /// They stand in a card, where the one that is not chosen has no ground of its own.
+    var bare = false
 
     var body: some View {
         let (layout, lines) =
@@ -554,7 +582,7 @@ struct StartPlaces: View {
             case .names: (AnyLayout(HStackLayout(spacing: 6)), 0)
             }
         layout {
-            ForEach(places) { HalfRow(half: $0, lines: lines) }
+            ForEach(places) { HalfRow(half: $0, lines: lines, bare: bare) }
         }
         // By their names alone both are written as large.
         .dynamicTypeSize(...(lines == 0 ? .xxLarge : .accessibility5))
@@ -569,6 +597,7 @@ private struct HalfRow: View {
     let half: StartHalf
     /// How many lines its sentence has at most; none: its name alone.
     let lines: Int
+    let bare: Bool
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @ScaledMetric(relativeTo: .subheadline) private var sign: CGFloat = 16
@@ -606,15 +635,17 @@ private struct HalfRow: View {
     private func press() {
         if half.kind == .home {
             fleet.startDraft.choose(loose: nil)
+        } else if half.kind == .own || half.kind == .fresh {
+            fleet.become(half.kind == .own ? fleet.turns?.offered?.folder : nil)
         } else if !half.chosen {
-            fleet.startDraft.choose(folder: half.kind == .folder)
+            fleet.pageDraft.choose(folder: half.kind == .folder)
         } else if half.more {
             fleet.panel = .branches
         }
     }
 
     private var leave: some View {
-        Button("Choose Another Place", systemImage: "xmark") { fleet.startDraft.place = nil }
+        Button("Choose Another Place", systemImage: "xmark") { fleet.pageDraft.place = nil }
             .labelStyle(.iconOnly).buttonStyle(.plain)
             .font(.caption.weight(.semibold)).foregroundStyle(Ink.secondary)
             .frame(width: Measure.target, height: Measure.target).contentShape(.rect)
@@ -654,7 +685,9 @@ private struct HalfRow: View {
 
     /// In the light look a second grey would be too near the first.
     private var ground: AnyShapeStyle {
-        guard half.chosen, !half.alone else { return AnyShapeStyle(Plane.raised) }
+        guard half.chosen, !half.alone else {
+            return bare && !half.alone ? AnyShapeStyle(.clear) : AnyShapeStyle(Plane.raised)
+        }
         return AnyShapeStyle(theme.isDark ? Color.primary.opacity(0.2) : Brand.blue.opacity(0.14))
     }
 

@@ -75,15 +75,19 @@ extension Fleet {
     /// lost it is asked again with the same key as soon as there is another,
     /// which tells what became of it and does nothing twice.
     func ask(_ order: BeginOrder, key: String, of host: Computer) async throws -> Begun {
-        let words = try order.words(key: key)
+        try await ask(order.words(key: key), of: host, Begun.init)
+    }
+
+    /// The same for any words that do nothing twice under their key.
+    func ask<Answer>(_ words: [String], of host: Computer, _ read: (ChatValue) -> Answer?) async throws -> Answer {
         let limit = ContinuousClock.now + .seconds(Starting.longest)
         var sent = false
         while computers.contains(where: { $0 === host }), ContinuousClock.now < limit {
             if host.canInteract {
                 switch await host.projectAnswer(words) {
                 case .success(let answer):
-                    guard let begun = Begun(answer) else { throw StartUnsure() }
-                    return begun
+                    guard let told = read(answer) else { throw StartUnsure() }
+                    return told
                 case .failure(let why) where !why.unanswered: throw BridgeFailure.remote(why.words)
                 case .failure: sent = true
                 }
@@ -260,8 +264,8 @@ extension Fleet {
     // MARK: What is missing
 
     /// Where the button leads while something is missing.
-    private func go(on step: StartScene.Step, _ now: StartNow) {
-        let draft = startDraft
+    func go(on step: StartScene.Step, _ now: StartNow) {
+        let draft = now.draft
         let host = now.computer
         switch step {
         case .connecting: break
@@ -275,14 +279,17 @@ extension Fleet {
         case .tryAgain:
             if case .clone(let clone)? = draft.goals.other, let host {
                 draft.facts.forget(clone.address, on: host.id)
+            } else {
+                now.turning?.tryAgain()
             }
         case .switchTo: switchTo(now)
         case .changeFolder: panel = .startFrom(.path)
         case .name, .changeName: draft.askKeyboard(name: true)
         case .clone: cloneNamed(now)
-        // The button is the agents' menu then.
-        case .chooseAgent: break
+        // The button is the menu of them then.
+        case .chooseAgent, .chooseFolder: break
         case .installGit: if let host { installGit(on: host) }
+        case .showTerminal: showTurned()
         }
     }
 
@@ -319,7 +326,7 @@ extension Fleet {
     private func switchTo(_ now: StartNow) {
         guard let host = now.computer else { return }
         switch now.goals.kind {
-        case .none: if let item = now.looseProject { startDraft.move(to: item, on: host.id) }
+        case .none: if let item = now.looseProject { pageDraft.move(to: item, on: host.id) }
         case .new:
             if now.newIsTaken {
                 if let path = now.newPath { stand(on: path, on: host) }
@@ -341,14 +348,11 @@ extension Fleet {
     /// `place`: whose branch or pull request led there.
     func stand(on path: String, on host: Computer, about place: RepositoryPlace? = nil, git: Bool? = nil) {
         let same = { (other: String) in other.lowercased() == path.lowercased() }
-        let item =
-            host.projects.group(of: path)?.primary
-            ?? host.projects.told.lazy.compactMap(\.primary).first { same($0.root) }
-        if let item {
+        if let item = host.projects.item(at: path) {
             if let place {
-                startDraft.move(to: item, about: place, on: host.id)
+                pageDraft.move(to: item, about: place, on: host.id)
             } else {
-                startDraft.move(to: item, on: host.id)
+                pageDraft.move(to: item, on: host.id)
             }
             return
         }
@@ -356,10 +360,10 @@ extension Fleet {
             let clone = StartClone(coming, nil)
         {
             let page = StartComing(id: coming.id.word, folder: coming.folder, title: coming.title, clone: clone)
-            return startDraft.choose(.coming(page), on: host.id)
+            return pageDraft.choose(.coming(page), on: host.id)
         }
-        let known = startDraft.facts.places[host.id]?.folders.first { same($0.folder) }
-        startDraft.choose(
+        let known = pageDraft.facts.places[host.id]?.folders.first { same($0.folder) }
+        pageDraft.choose(
             .folder(StartFolder(path: known?.folder ?? path, repository: known?.repository, git: known?.git ?? git)),
             on: host.id)
     }
@@ -393,14 +397,16 @@ extension Fleet {
 
     /// A project whose folder is gone: its computer looks for where it went.
     private func find(_ now: StartNow) {
-        guard let host = now.computer, let source = now.source, startDraft.making == nil else { return }
-        let draft = startDraft
+        guard let host = now.computer, let source = now.source, pageDraft.making == nil else { return }
+        let draft = pageDraft
         let mine = UUID()
         draft.making = mine
         Task {
             defer { if draft.making == mine { draft.making = nil } }
             let answer = await host.projectAnswer(["locate", source.root])
-            guard draft.source?.root == source.root, draft.goals.kind == .project, newWork else { return }
+            guard draft.source?.root == source.root, draft.goals.kind == .project, newWork || turns != nil,
+                pageDraft === draft
+            else { return }
             guard case .success(let told) = answer else {
                 if case .failure(let why) = answer { draft.problem = why.words }
                 return
@@ -421,7 +427,7 @@ extension Fleet {
     /// The project goes on in the folder it was moved to. `anyway`: also where
     /// its commits say that it may be another one.
     func relocate(_ source: ProjectWorkspace, to folder: String, on host: Computer, anyway: Bool = false) async {
-        let draft = startDraft
+        let draft = pageDraft
         switch await host.projectAnswer(["relocate", source.root, folder] + (anyway ? ["--anyway"] : [])) {
         case .success(let answer) where answer["differs"]?.string?.nilIfEmpty != nil:
             guard draft.source?.root == source.root else { return }
@@ -521,6 +527,12 @@ extension Projects {
     /// that folder.
     func item(_ id: String, in folder: String) -> ProjectWorkspace? {
         catalog?.workspaces.first { $0.id.word == id } ?? group(of: folder)?.primary
+    }
+
+    /// The project of the list that has this folder, however its path is written.
+    func item(at path: String) -> ProjectWorkspace? {
+        group(of: path)?.primary
+            ?? told.lazy.compactMap(\.primary).first { $0.root.lowercased() == path.lowercased() }
     }
 }
 
