@@ -2525,11 +2525,16 @@ import Testing
         for (name, on, its, to) in [
             ("MacBook Pro", "’da", "’daki", "’ya"), ("workbench", "’te", "’teki", "’e"),
             ("Office", "’de", "’deki", "’ye"), ("mac-mini-2", "’de", "’deki", "’ye"), ("lab-3", "’te", "’teki", "’e"),
+            // Read "mek", "ayfon" and "ayped".
+            ("Mac", "’te", "’teki", "’e"), ("Ada’s iPhone", "’da", "’daki", "’a"), ("iPad", "’de", "’deki", "’e"),
+            ("MacBook", "’ta", "’taki", "’a"), ("iPhone 17", "’de", "’deki", "’ye"),
         ] {
             #expect(NameWords.on(name, bundle: turkish) == name + on)
             #expect(NameWords.its(name, bundle: turkish) == name + its)
             #expect(NameWords.to(name, bundle: turkish) == name + to)
         }
+        let from = ["Mac", "iPhone", "iPad"].map { NameWords.from($0, bundle: turkish) }
+        #expect(from == ["Mac’ten", "iPhone’dan", "iPad’den"])
         let english = Bundle(for: NewWorkMarker.self)
         #expect(NameWords.its("lab-3", bundle: english) == "lab-3" && NameWords.to("lab-3", bundle: english) == "lab-3")
     }

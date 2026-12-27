@@ -1171,12 +1171,16 @@ enum BranchWords {
         bundle.preferredLocalizations.first == "tr" || bundle.bundlePath.hasSuffix("/tr.lproj")
     }
 
+    /// Those that are not read as they are written.
+    private static let read = ["mac": "mek", "iphone": "ayfon", "ipad": "ayped"]
+
     /// What the ending goes by: the vowel read last, whether it is one of the
     /// back of the mouth, whether the name ends in one, and whether in a hard
     /// sound.
     private static func sound(_ name: String) -> (back: Bool, open: Bool, hard: Bool) {
         // Its last word is what is heard before the ending.
-        let word = name.lowercased().split { !$0.isLetter && !$0.isNumber }.last ?? ""
+        let written = String(name.lowercased().split { !$0.isLetter && !$0.isNumber }.last ?? "")
+        let word = read[written] ?? written
         guard let last = word.last else { return (false, false, false) }
         if last.isNumber {
             // As its number is read: "bir", "üç", "on", "kırk".
