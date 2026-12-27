@@ -44,10 +44,11 @@ struct ChatTrustTicks: View {
     @State private var listed = false
 
     var body: some View {
-        if let one = trust.behind.first, fleet.near(trust.from) != nil {
+        if let one = trust.behind.first, let host = fleet.near(trust.from) {
             let there = NameWords.its(ReviewSource.visible(trust.from))
+            let folder = ReviewSource.visible(fleet.short(trust.root, on: host))
             if trust.behind.count == 1 {
-                tick(one, Text("Copy \(ReviewSource.visible(one.path)) here from \(there)"))
+                tick(one, Text("Copy \(ReviewSource.visible(one.path)) here from \(folder) on \(there)"))
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
@@ -55,9 +56,9 @@ struct ChatTrustTicks: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             if listed {
-                                Text("Copy \(trust.behind.count) files here from \(there)")
+                                Text("Copy \(trust.behind.count) files here from \(folder) on \(there)")
                             } else {
-                                Text("Copy \(trust.behind.count) files here from \(there)…")
+                                Text("Copy \(trust.behind.count) files here from \(folder) on \(there)…")
                             }
                             Image(systemName: listed ? "chevron.up" : "chevron.down").font(.caption2.weight(.semibold))
                                 .foregroundStyle(Ink.tertiary).accessibilityHidden(true)

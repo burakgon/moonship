@@ -4,9 +4,9 @@
     <string name="clone_on">Cloning %1$s</string>
     <string name="clone_done">Cloned %1$s</string>
     <!-- What its folder lacks, under the question whether it is trusted -->
-    <string name="trust_copy">Copy %1$s here from %2$s</string>
-    <string name="trust_copies">Copy %1$d files here from %2$s</string>
-    <string name="trust_copies_asked">Copy %1$d files here from %2$s…</string>
+    <string name="trust_copy">Copy %1$s here from %2$s on %3$s</string>
+    <string name="trust_copies">Copy %1$d files here from %2$s on %3$s</string>
+    <string name="trust_copies_asked">Copy %1$d files here from %2$s on %3$s…</string>
     <!-- What a message waits for -->
     <string name="wait_yours">Waits for the one you are changing.</string>
     <string name="wait_changed_on">Being changed on %1$s</string>

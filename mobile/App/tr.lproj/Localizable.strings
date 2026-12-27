@@ -2693,9 +2693,9 @@
 "It works in %@ now. This was written for %@." = "Artık şurada çalışıyor: %1$@. Bu, şurası için yazıldı: %2$@.";
 "This was written for %@." = "Bu, şurası için yazıldı: %@.";
 "“%@” did not come back from %@. Choose it again." = "“%1$@” %2$@ geri gelmedi. Yeniden seçin.";
-"Copy %@ here from %@" = "%2$@ %1$@ dosyasını da kopyala";
-"Copy %lld files here from %@" = "%2$@ %1$lld dosyayı da kopyala";
-"Copy %lld files here from %@…" = "%2$@ %1$lld dosyayı da kopyala…";
+"Copy %@ here from %@ on %@" = "%3$@ %2$@ klasöründen %1$@ dosyasını da kopyala";
+"Copy %lld files here from %@ on %@" = "%3$@ %2$@ klasöründen %1$lld dosyayı da kopyala";
+"Copy %lld files here from %@ on %@…" = "%3$@ %2$@ klasöründen %1$lld dosyayı da kopyala…";
 /* 0.50: a conversation without a project becomes one */
 "Turn into Project" = "Projeye Dönüştür";
 "Turn into Project…" = "Projeye Dönüştür…";

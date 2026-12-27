@@ -90,14 +90,16 @@ internal fun TrustCard(room: ChatRoom, ask: ChatAsk.Allow, trust: ChatTrust, fol
 private fun Copies(brings: ChatBrings, card: String, trust: ChatTrust) {
     val turkish = LocalConfiguration.current.locales[0].language == "tr"
     val there = BranchWords.its(visibleText(trust.from), turkish)
+    // The folder as well: that and the name are all a person has to tell by what comes.
+    val folder = visibleText(abbreviate(trust.root))
     val one = trust.lacks.singleOrNull()
-    if (one != null) return Copy(brings, card, one.path, t(R.string.trust_copy, visibleText(one.path), there))
+    if (one != null) return Copy(brings, card, one.path, t(R.string.trust_copy, visibleText(one.path), folder, there))
     var open by remember(card) { mutableStateOf(false) }
     val said = folded(open)
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }.semantics { stateDescription = said }.testTag("trust-copies").heightIn(min = Measure.target),
             Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-            Text(t(if (open) R.string.trust_copies else R.string.trust_copies_asked, trust.lacks.size, there), Modifier.weight(1f, fill = false), color = ink.text, style = Type.row)
+            Text(t(if (open) R.string.trust_copies else R.string.trust_copies_asked, trust.lacks.size, folder, there), Modifier.weight(1f, fill = false), color = ink.text, style = Type.row)
             Glyph(G.ChevronDown, Modifier.rotate(if (open) 180f else 0f), tint = ink.muted, size = 14.dp.grown())
         }
         if (open) for (file in trust.lacks) Copy(brings, card, file.path, visibleText(file.path))

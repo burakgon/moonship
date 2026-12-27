@@ -182,7 +182,7 @@ import Testing
         let chat = asked.chat
         _ = try await asked.ask("t1", [".env", "web/.env.local", "keys/dev.pem"])
         let there = NameWords.its("MacBook")
-        #expect(chat.label("ask-copies")?.hasPrefix(String(localized: "Copy \(3) files here from \(there)…")) == true)
+        #expect(chat.label("ask-copies")?.hasPrefix(String(localized: "Copy \(3) files here from \("~/Developer/gum") on \(there)…")) == true)
         #expect(!chat.shows("ask-copy-.env"))
         try await chat.press("ask-copies")
         try await chat.until { chat.shows("ask-copy-web/.env.local") }
