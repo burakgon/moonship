@@ -69,7 +69,7 @@ pub struct Front {
     /// with, and what happens on the default branch.
     pub prefix: String,
     pub on_default: choices::OnDefault,
-    /// Of a temp project in a folder inside a repository: the repository's
+    /// Of work without a project inside a repository: the repository's
     /// name, whose whole working tree Changes reads and acts on (0.31).
     pub whole: Option<String>,
     /// Its folder is a home, or the whole disk, which is never made a
@@ -234,7 +234,7 @@ struct Work {
     /// one repository the same.
     row: String,
     id: String,
-    /// Of a temp project inside a repository: the repository's name.
+    /// Of work without a project inside a repository: the repository's name.
     whole: Option<String>,
     plain: bool,
     leaves: bool,
@@ -2222,7 +2222,7 @@ impl Shipping {
         };
         // The files as they are now are what the yes discards, and what the
         // question says: one written to after the question opened stops it.
-        // In a temp project inside a repository, whose changes they are.
+        // Without a project inside a repository, whose changes they are.
         let whole = work.whole.clone();
         let discarding = move |asking: Asking, body: &str| {
             onward::discarding(asking, body).map(|mut asking| {

@@ -443,15 +443,6 @@ impl Listed {
         bars.flat_map(|(computer, bar)| found_on(computer, bar, true, false)).collect()
     }
 
-    /// New Temp Project says where it opens, on a computer that opens them.
-    pub fn with_temps(mut self, opens: bool) -> Self {
-        if let Some(entry) = self.commands.iter_mut().find(|entry| opens && matches!(entry.goal, Goal::Command(Command::NewTempProject))) {
-            entry.face = Face::Icon(Icon::Prompt);
-            entry.aside = "Terminal in ~".into();
-        }
-        self
-    }
-
     /// Add Repository… names the project it is for, the one in front: there is
     /// none to add without one, or on a computer that keeps one for each.
     pub fn with_repositories_of(mut self, project: Option<String>) -> Self {
@@ -1925,7 +1916,7 @@ fn commands(browserless: bool, unfit: &[Command]) -> Vec<Entry> {
         let words = [fold(title), fold(menu), fold(aliases(command))];
         Some(Entry {
             goal: Goal::Command(command),
-            face: Face::Icon(Icon::Right),
+            face: Face::Icon(if command == Command::NewHomeTerminal { Icon::Prompt } else { Icon::Right }),
             // As the menu has it: "New Tab…", which asks what the tab is
             // to be, is not "New Tab", which opens one.
             name: title.to_owned(),
@@ -1995,7 +1986,8 @@ fn aliases(command: Command) -> &'static str {
         Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
         Command::PrivateBrowser => "incognito private browser page window gizli",
         Command::OpenInNewWindow | Command::OpenInMainWindow | Command::CloseWindow | Command::MainWindow => "detach pop out second screen monitor ayrı pencere ikinci ekran taşı",
-        Command::NewTempProject => "temp temporary quick terminal scratch throwaway shell home folder not saved geçici hızlı terminal",
+        Command::NewHomeTerminal => "temp temporary quick shell ~ scratch throwaway no project geçici hızlı ev klasörü projesiz",
+        Command::NewWorkWithoutProject => "no project loose temp temporary scratch home folder another folder agent chat question projesiz geçici",
         Command::Sleep | Command::SleepQuiet => "asleep idle memory free ram pause suspend agent uyku uyut uykuya al bellek boşalt",
         Command::CopyTerminalNumber => "copy pane tab id @ ask agent clipboard numara kopyala",
         Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
@@ -2445,9 +2437,6 @@ mod tests {
         go_to(&mut finder, "Split Down");
         assert!(finder.list_again(listed().with_actions(runs()), as_it_was));
         assert_eq!(gone_to(&finder), "Split Down");
-        // The computer opens temp projects: New Temp Project says where.
-        assert!(finder.list_again(listed().with_actions(runs()).with_temps(true), as_it_was));
-        assert!(finder.commands.iter().any(|entry| entry.name == "New Temp Project" && entry.aside == "Terminal in ~"));
         // An action that goes with its project, the last there is: the row
         // before it, never the name over them.
         go_to(&mut finder, "Run Test in Orbit");

@@ -73,7 +73,7 @@ impl Viewer {
             shown: self.changes.as_ref().filter(|changes| self.review_in_front(changes, Some(&ws.id))).map(|changes| changes.home.of.clone()),
             terminal,
             folder: terminal.and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned(),
-            // A temp project leaves by itself, with its last tab.
+            // A folder without a project leaves by itself, with its last tab.
             leaves: !ws.main() && !ws.temp,
             pulse: bar.pulse(ws, self.panes.iter().filter_map(|pane| Some((pane.id, pane.row()?)))),
             panel: self.changes_area().is_some() && self.on_screen(view),
@@ -81,9 +81,9 @@ impl Viewer {
             keeps_up: self.keeps_up(view),
             prefix: self.settings.git.prefix.clone(),
             on_default: self.settings.git.on_default,
-            // A temp project in a folder inside a repository: Changes reads
-            // and acts on the repository whole, and says whose it is: the
-            // saved project's name, else its folder's.
+            // Without a project in a folder inside a repository: Changes
+            // reads and acts on the repository whole, and says whose it is:
+            // the saved project's name, else its folder's.
             whole: (ws.temp && ws.git && ws.folder != ws.root).then(|| {
                 let saved = bar.projects.main(&ws.root).filter(|main| !main.temp).map(|main| bar.called(&main.root, &main.project));
                 saved.unwrap_or_else(|| ws.root.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_owned())

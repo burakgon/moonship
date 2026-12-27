@@ -2331,8 +2331,8 @@ impl Bar {
             Holds::Project(root) => return projects.main(root),
             Holds::Workspace(id) => of(Some(id)),
         };
-        // With a temp project in front: the saved project its folder is
-        // in, and where it is in none, as with nothing in front.
+        // With work without a project in front: the saved project its folder
+        // is in, and where it is in none, as with nothing in front.
         let here = match here {
             Some(temp) if temp.temp => of(temp.keep_in.as_deref()).filter(|ws| !ws.temp),
             here => here,

@@ -124,8 +124,8 @@ fn home(bar: &Bar, root: &str) -> bool {
 }
 
 /// Whether the project at `root` can have another repository: not on a
-/// computer that keeps one for each, and not what is no project, the home
-/// folder or a temp project.
+/// computer that keeps one for each, and not what is no project, as the home
+/// folder.
 fn takes_more(bar: &Bar, root: &str) -> bool {
     bar.projects.ready && bar.projects.several && bar.projects.saved().any(|ws| ws.root == root) && !home(bar, root)
 }
@@ -426,7 +426,7 @@ mod tests {
     }
 
     /// Another repository goes into a project of a computer that keeps several
-    /// for one, and not into the home folder, nor into a temp project.
+    /// for one, and not into the home folder, nor into what is no project.
     #[test]
     fn a_project_takes_more_where_its_computer_keeps_several() {
         let mut bar = Bar::new(Default::default());

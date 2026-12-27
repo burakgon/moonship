@@ -47,7 +47,7 @@ pub(super) const F11: &str = "\u{f70e}";
 const FULL_SCREEN: &str = "Enter Full Screen";
 
 /// Commands opened most often stay on the first page.
-const HEAD: &[&[&str]] = &[&["New Work…", "New Temp Project", "New Tab", "Split Right", "Split Down"], &["Search…", "Command Palette…", "Open Folder…"]];
+const HEAD: &[&[&str]] = &[&["New Work…", "New Work without a Project…", "New Terminal in Home Folder", "New Tab", "Split Right", "Split Down"], &["Search…", "Command Palette…", "Open Folder…"]];
 
 /// The pages the first one leads to, each a group of related commands.
 const PAGES: &[(&str, &[&[&str]])] = &[
@@ -58,7 +58,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
             &["Run Action", "Run Another Action…", "Stop Action", "Hand Failure to the Agent", "Edit Actions…"],
             &["Open in Editor", "Open In…", "Open in New Window", "Open in Main Window", "New File…", "New Folder…"],
             &["Mark as Done", "Snooze…", "Put to Sleep", "Put Quiet Agents to Sleep", "Archive", "Mute Notifications"],
-            &["Add Project…", "Add Repository…", "Projects…", "Clean Up Workspaces…", "Archived Workspaces…"],
+            &["Add Repository…", "Projects…", "Clean Up Workspaces…", "Archived Workspaces…"],
         ],
     ),
     (
@@ -315,9 +315,11 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         // Keep the terminal switcher's established key. Open a project file
         // by location, even when no browser is installed.
         ("o", COMMAND) => ("l", CS),
-        // New Temp Project: Ctrl+Shift+N is New Work's here, and
-        // Ctrl+Shift+Alt+N New Tab…'s.
+        // A terminal in the home folder: Ctrl+Shift+N is New Work's here,
+        // and Ctrl+Shift+Alt+N New Tab…'s. New work without a project takes
+        // W, as Find and Replace has H.
         ("n", COMMAND_SHIFT) => ("n", CONTROL | OPTION),
+        ("n", COMMAND_OPTION) => ("w", CS | OPTION),
         // The desktop has its own key to minimize a window.
         ("m", COMMAND) => return None,
         // The size of the text, as GNOME Terminal, Konsole and Ghostty change it.
@@ -1157,7 +1159,8 @@ pub(super) mod sample {
             "File",
             &[
                 Do("New Work…", 81, "n", COMMAND),
-                Do("New Temp Project", 344, "n", COMMAND | SHIFT),
+                Do("New Work without a Project…", 350, "n", COMMAND | OPTION),
+                Do("New Terminal in Home Folder", 344, "n", COMMAND | SHIFT),
                 Do("New Tab", 2, "t", COMMAND),
                 Do("Split Right", 19, "d", COMMAND),
                 Do("Split Down", 20, "d", COMMAND | SHIFT),
@@ -1320,7 +1323,7 @@ mod tests {
         assert_eq!(
             first,
             [
-                vec!["New Work…", "New Temp Project", "New Tab", "Split Right", "Split Down"],
+                vec!["New Work…", "New Work without a Project…", "New Terminal in Home Folder", "New Tab", "Split Right", "Split Down"],
                 vec!["Search…", "Command Palette…", "Open Folder…"],
                 vec!["Workspace >", "Agent >", "Edit >", "View >", "Go >", "Panes >", "Browser >"],
                 vec!["Computers and Phones…", "Agents…", "Settings…", "Keyboard Shortcuts…", "Check for Updates…"],
@@ -1413,9 +1416,11 @@ mod tests {
         assert_eq!(accel("p", COMMAND | SHIFT), "<Control><Shift>p");
         assert_eq!(accel("p", COMMAND), "<Control><Shift>o");
         assert_eq!(accel("o", COMMAND), "<Control><Shift>l");
-        // New Temp Project, beside New Work's Ctrl+Shift+N.
+        // A terminal in the home folder and work without a project, beside
+        // New Work's Ctrl+Shift+N.
         assert_eq!(accel("n", COMMAND), "<Control><Shift>n");
         assert_eq!(accel("n", COMMAND | SHIFT), "<Control><Alt>n");
+        assert_eq!(accel("n", COMMAND | OPTION), "<Control><Shift><Alt>w");
         // The text's size and full screen, as on every Linux desktop.
         assert_eq!(accel("+", COMMAND), "<Control>plus");
         assert_eq!(accel("-", COMMAND), "<Control>minus");

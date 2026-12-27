@@ -16,7 +16,8 @@ pub enum Holds {
     Everything,
     /// A project, by its folder: all of its workspaces, also those to come.
     Project(String),
-    /// A workspace, by its id: one made for a task, or a temp project.
+    /// A workspace, by its id: one made for a task, or a folder without a
+    /// project.
     Workspace(String),
 }
 
@@ -315,7 +316,7 @@ mod tests {
 
     /// Orbit: its own folder with Terminals 1 and 2, Fix made for a task
     /// with 3, and Skip with 4, which is pinned. Atlas: its own folder with
-    /// 5, and Port with 6. A temp project in a folder of Orbit with 7, and
+    /// 5, and Port with 6. Without a project a folder of Orbit with 7, and
     /// one elsewhere with 8.
     fn listed() -> Vec<Workspace> {
         let rows: [(&str, &str, &str, &str, &[u32]); 7] = [
@@ -721,7 +722,7 @@ mod tests {
         let core = core();
         let (orbit, atlas) = (project("orbit"), project("atlas"));
         let mut bar = window(&core, MAIN, std::slice::from_ref(&orbit));
-        // From a temp project in the folder of one that has: for the one
+        // Without a project in the folder of one that has: for the one
         // used last of the others, or the first.
         bar.look_at(7);
         assert_eq!(source(&bar), Some("id-atlas"));

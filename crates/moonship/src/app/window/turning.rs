@@ -43,13 +43,18 @@ pub(super) struct Turning {
 
 const NO_ROOM: &str = "This computer has no room for another task right now.";
 
+/// What is said where a computer gave no reason of its own.
+fn unsaid(why: String) -> String {
+    if why.is_empty() { crate::projects::CHECK.to_owned() } else { why }
+}
+
 /// Asks a computer one of these.
 fn ask<T: Send + 'static>(view: View, connection: &Connection, terminal: u32, args: Vec<String>, read: fn(&str) -> Option<T>) -> Option<Asked<T>> {
     let (tx, answer) = mpsc::channel();
     let (route, waker) = (connection.clone(), view.waker());
     let asking = std::thread::Builder::new().name("turning".into()).spawn(move || {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let told = projects::request_known(&route, &args).and_then(|body| read(&body).ok_or_else(|| crate::projects::CHECK.to_owned()));
+        let told = projects::request_known(&route, &args).and_then(|body| read(&body).ok_or_else(String::new)).map_err(unsaid);
         if tx.send(told).is_ok() {
             waker.wake();
         }
@@ -81,7 +86,7 @@ fn waits(status: &str) -> Option<&'static str> {
 impl Viewer {
     /// The conversation in Terminal `id` of the computer in front, or the
     /// shell in a folder that can be a project, while it has none.
-    fn turnable(&self, id: u32) -> Option<&Workspace> {
+    pub(super) fn turnable(&self, id: u32) -> Option<&Workspace> {
         let bar = self.bar.as_ref().filter(|bar| bar.projects.ready)?;
         let ws = bar.workspace_of(id).filter(|ws| ws.temp && bar.root(id) == id)?;
         if bar.kind(id) != Icon::Prompt {

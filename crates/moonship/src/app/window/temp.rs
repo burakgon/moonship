@@ -1,5 +1,5 @@
-//! Folders without a project in the window: the command that opens a shell in
-//! one, and such a folder's menu, its keeping and its end.
+//! Work without a project in the window: the shell that opens in a folder at
+//! once, and the menu of a folder that has shells alone, with its end.
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::projects::{self, Workspace};
@@ -15,56 +15,31 @@ fn opened(answer: Result<String, String>, older: impl FnOnce() -> String) -> Res
         Ok(body) => projects::read(&body)
             .and_then(|answer| projects::number(&body, answer.get("terminal")?))
             .filter(|&terminal| terminal > 0)
-            .ok_or_else(|| "Could not confirm the temp project. Look at the list before trying again.".to_owned()),
+            .ok_or_else(|| "Could not confirm that it opened. Look at the list before trying again.".to_owned()),
     }
 }
 
 impl Viewer {
-    /// New Temp Project: a shell in the home of the computer in front,
-    /// whatever is in front of it, as a project that is never saved.
-    pub(super) fn new_temp_project(&mut self, view: View) {
-        self.open_temp(view, "~".into());
-    }
-
-    /// Asks the computer in front for a temp project in a folder there. Its
-    /// Terminal comes in front when it answers; a refusal is said where a
-    /// folder that could not be opened is, and nothing else happens.
-    pub(super) fn open_temp(&mut self, view: View, folder: String) {
+    /// Asks the computer in front for a shell in a folder there, which is no
+    /// project by that: "~" for its home folder. It comes in front when that
+    /// answers; a refusal is said where a folder that could not be opened is,
+    /// and nothing else happens.
+    pub(super) fn open_loose(&mut self, view: View, folder: String) {
         if !self.main() {
-            return self.have_main(view, true, move |main, view| main.open_temp(view, folder));
+            return self.have_main(view, true, move |main, view| main.open_loose(view, folder));
         }
         let route = self.connection.clone();
-        let tx = self.begin_opening(view, "temp project".into(), false);
+        let tx = self.begin_opening(view, "terminal".into(), false);
         let waker = view.waker();
-        let asked = std::thread::Builder::new().name("temp-project".into()).spawn(move || {
+        let asked = std::thread::Builder::new().name("open-loose".into()).spawn(move || {
             let answer = opened(projects::request(&route, &["temp", &folder]), || projects::older(&route));
             if tx.send(answer).is_ok() {
                 waker.wake();
             }
         });
         if asked.is_err() {
-            self.opening_failed(view, "Could not open a temp project.");
+            self.opening_failed(view, "Could not open terminal.");
         }
-    }
-
-    /// A temp project on a computer, from its "+": in the home there.
-    pub(super) fn temp_on(&mut self, view: View, computer: String) {
-        if computer == self.connection.name() && !self.connection.stale() {
-            return self.new_temp_project(view);
-        }
-        self.go_to_computer(view, computer, computers::Then::Temp);
-    }
-
-    /// What a folder without a project can become: a project, or a workspace
-    /// of the saved one it is in.
-    pub(super) fn keep_item(&self, menu: &mut Menu, ws: &Workspace) {
-        let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) else { return };
-        let project = ws.keep_in.as_ref().and_then(|id| bar.projects.saved().find(|saved| saved.id == *id));
-        let keep = match project {
-            Some(project) => format!("Keep as Workspace in {}", bar.called(&project.root, &project.project)),
-            None => "Keep as Project".to_owned(),
-        };
-        menu.add(keep, Offer::KeepTemp(ws.id.clone()));
     }
 
     /// Where such a folder is: its path, a window of its own, the editors.
@@ -80,13 +55,15 @@ impl Viewer {
     }
 
     /// The menu of a folder without a project where shells alone are open in
-    /// it, of the computer in front: keeping it first, then its name and
+    /// it, of the computer in front: a project of it first, then its name and
     /// where it is, and its end.
-    pub(super) fn temp_menu(&self, ws: &Workspace) -> Menu {
+    pub(super) fn loose_menu(&self, ws: &Workspace) -> Menu {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
         menu.caption(&ws.name);
-        self.keep_item(&mut menu, ws);
+        if let Some(shell) = bar.ids().into_iter().find(|&id| bar.has_terminal(id) && bar.workspace_id(id) == Some(&ws.id) && self.turnable(id).is_some()) {
+            self.turn_item(&mut menu, shell);
+        }
         if bar.projects.ready {
             menu.add("Rename…", Offer::RenameWorkspace(ws.id.clone()));
         }
@@ -94,7 +71,7 @@ impl Viewer {
         menu.rule();
         self.sleep_item(&mut menu, &self.row_agents(self.connection.name(), &crate::rows::Row::Workspace(ws.id.clone())), 1);
         // Its tabs close; the folder and what is in it stay.
-        menu.add("Close Temp Project", Offer::CloseTemp(ws.id.clone()));
+        menu.add("Close", Offer::CloseLoose(ws.id.clone()));
         let tabs = bar.tabs_in(&ws.id);
         if tabs > 1 {
             menu.key(&format!("{tabs} tabs"));
@@ -102,10 +79,10 @@ impl Viewer {
         menu
     }
 
-    /// Close Temp Project: its Terminals close together as a tab's do,
-    /// after the question a running program asks for. Its row leaves by
-    /// itself with the last of them.
-    pub(super) fn close_temp(&mut self, view: View, workspace: &str) {
+    /// Closes all that is open in a folder without a project, together as a
+    /// tab's Terminals do, after the question a running program asks for. Its
+    /// row leaves by itself with the last of them.
+    pub(super) fn close_loose(&mut self, view: View, workspace: &str) {
         let Some(bar) = &self.bar else { return };
         if !bar.projects.workspaces.iter().any(|ws| ws.temp && ws.id == workspace) {
             return;
@@ -123,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_earlier_moonship_is_told_to_be_updated_and_no_terminal_is_taken_for_a_temp_project() {
+    fn an_earlier_moonship_is_told_to_be_updated_and_no_answer_without_a_terminal_is_taken_for_one() {
         let update = || "Update Moonship on studio to do this.".to_owned();
         // A Core of before does not know the word: the sentence, no Terminal.
         assert_eq!(opened(Err(crate::projects::UNKNOWN.into()), update), Err("Update Moonship on studio to do this.".into()));

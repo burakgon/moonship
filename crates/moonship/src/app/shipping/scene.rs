@@ -521,7 +521,7 @@ impl Shipping {
         let mut y = area.y + d.px(2.);
         let first = Rect { y, height: d.px(36.), ..area };
         y = branch(d, first, state);
-        // A temp project inside a repository reads that repository whole:
+        // Work without a project inside a repository reads that whole:
         // said once, under its branch (0.31).
         if let Some(name) = &work.whole {
             let row = Rect { x: area.x + d.px(32.), y: y - d.px(8.), width: area.width - d.px(32. + SIDE), height: d.px(18.) };

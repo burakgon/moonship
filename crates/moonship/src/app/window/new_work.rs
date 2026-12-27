@@ -124,6 +124,10 @@ impl Viewer {
             }
             return true;
         }
+        if command == Command::NewWorkWithoutProject {
+            self.new_work_of_none(view);
+            return true;
+        }
         if let Some(done) = self.page_command(view, command) {
             return done;
         }

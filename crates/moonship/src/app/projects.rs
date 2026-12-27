@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 mod offers;
 mod several;
-pub use offers::{Arriving, Made, Moved, Offers, Origin, Stage};
+pub use offers::{Arriving, Made, Moved, Offers, Stage};
 pub use several::{GONE, Out, Repository, plain, way};
 #[cfg(test)]
 pub(crate) use several::told;
@@ -40,15 +40,15 @@ pub struct Workspace {
     /// What a new workspace of the project runs first, on the row of its
     /// own folder: since 0.19.
     pub setup: Option<Setup>,
-    /// A temp project: a shell in a folder as it is, never saved and there
-    /// while one of its Terminals is open. It is in no list of saved
+    /// A folder without a project: work goes on in it as it is, and its row
+    /// is there while one of its Terminals is. It is in no list of saved
     /// projects or workspaces.
     pub temp: bool,
-    /// Of a temp project whose folder is in a saved project: the id of
-    /// that project's own workspace, where keeping it makes a workspace.
+    /// Of one whose folder is in a saved project: the id of that project's
+    /// own workspace.
     pub keep_in: Option<String>,
-    /// Of a temp project in a folder inside a repository: the folder of
-    /// the checkout it is in, which the changed files are named from.
+    /// Of one in a folder inside a repository: the folder of the checkout it
+    /// is in, which the changed files are named from.
     pub checkout: Option<String>,
     /// A person gave it its name: told of a folder without a project, and of
     /// a piece of work since 0.50.
@@ -130,7 +130,7 @@ pub fn read(body: &str) -> Option<Value> {
 }
 
 struct Directory {
-    /// The saved workspaces, then the temp projects.
+    /// The saved workspaces, then the folders without a project.
     workspaces: Vec<Workspace>,
     temps: bool,
     named_workspaces: bool,
@@ -252,8 +252,8 @@ fn distinguish_projects(workspaces: &mut [Workspace]) {
     }
 }
 
-/// More temp projects than a computer holds open (64): what a list says
-/// beyond these is not read.
+/// More folders without a project than a computer has rows for (64): what a
+/// list says beyond these is not read.
 const MAX_TEMPS: usize = 256;
 
 fn decode(body: &str) -> Option<Directory> {
@@ -283,7 +283,7 @@ fn decode(body: &str) -> Option<Directory> {
                 formerly.extend(names.map(|name| (name.to_string(), root.clone())));
             }
             // Since 0.31: pinned first in the lists, archived out of them;
-            // a temp project is neither.
+            // what is no project is neither.
             let flag = |key: &str| v.get(key).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
             if !temp && let Some(root) = text(v, "root") {
                 if flag("pinned") {
@@ -342,9 +342,9 @@ fn decode(body: &str) -> Option<Directory> {
             })
         };
     let mut workspaces = list.iter().map(|v| row(v, false)).collect::<Option<Vec<_>>>()?;
-    // The temp projects, where the computer has them: beside the saved
-    // list and never in it. One that cannot be read is left out; the
-    // saved list stands.
+    // The folders without a project, where the computer has them: beside
+    // the saved list and never in it. One that cannot be read is left out;
+    // the saved list stands.
     let mut temps: Vec<Workspace> = array(&root, "temps").unwrap_or_default().iter().take(MAX_TEMPS).filter_map(|v| row(v, true)).collect();
     for temp in &mut temps {
         temp.keep_in.take_if(|id| !workspaces.iter().any(|ws| ws.id == *id));
@@ -374,7 +374,7 @@ fn decode(body: &str) -> Option<Directory> {
     let says = |key: &str| root.get(key).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
     Some(Directory {
         workspaces,
-        // The computer opens temp projects.
+        // The computer can have work without a project.
         temps: says("tempProjects"),
         named_workspaces: says("sharedWorkspaces"),
         tasks: says("workspaceTasks"),
@@ -557,7 +557,7 @@ pub struct Projects {
     /// own, by that folder: none from an earlier computer, which gives no
     /// ports.
     pub ports: Option<HashMap<String, u16>>,
-    /// The computer opens temp projects, and lists them.
+    /// The computer can have work without a project, and lists it.
     pub temps: bool,
     by_terminal: HashMap<u32, usize>,
     /// What this window opened itself, where no listing told of it yet.
@@ -735,7 +735,7 @@ impl Projects {
     }
 
     /// The saved workspaces: what a person chooses a project or a workspace
-    /// from holds these, and never a temp project.
+    /// from holds these, and never what has no project.
     pub fn saved(&self) -> impl Iterator<Item = &Workspace> {
         self.workspaces.iter().filter(|ws| !ws.temp)
     }
@@ -747,7 +747,8 @@ impl Projects {
         self.saved().filter(|ws| ws.own).filter_map(|ws| Some((*ports.get(&ws.folder)?, ws.name.clone()))).collect()
     }
 
-    /// Each project once, in the order of the list. A temp project is none.
+    /// Each project once, in the order of the list. A folder without one is
+    /// none.
     pub fn mains(&self) -> impl Iterator<Item = &Workspace> {
         let mut seen = HashSet::new();
         self.saved().filter(move |ws| seen.insert(&ws.root)).filter_map(|ws| self.main(&ws.root))
@@ -1229,7 +1230,7 @@ mod tests {
         assert_eq!((listing.workspaces[1].project.as_str(), listing.workspaces[1].folder.as_str()), ("api", "/code/orbit/crates/api"));
         let mut projects = Projects { workspaces: listing.workspaces, ..Projects::default() };
         projects.index();
-        // No temp project is a project to choose, by its folder either.
+        // No folder without a project is one to choose, by its path either.
         assert_eq!(projects.mains().map(|ws| ws.id.as_str()).collect::<Vec<_>>(), ["a"]);
         assert_eq!(projects.saved().map(|ws| ws.id.as_str()).collect::<Vec<_>>(), ["a"]);
         assert!(projects.main("/home/Downloads").is_none());

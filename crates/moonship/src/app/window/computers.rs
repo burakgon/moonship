@@ -120,8 +120,6 @@ pub(super) enum Then {
     /// Without a project, in one of its folders: with none said where that
     /// was written last.
     Loose(Option<String>),
-    /// A temp project in its home.
-    Temp,
     /// The question whether a workspace there is deleted.
     Delete(String),
     /// The page of a pull request there, with its Review card open where the
@@ -1836,7 +1834,6 @@ impl Viewer {
                 let computer = self.connection.name().to_owned();
                 self.new_work_without_project(view, &computer, folder.as_deref());
             }
-            Then::Temp => self.new_temp_project(view),
             Then::Delete(workspace) => self.delete_workspace(view, &workspace),
             Then::Pull(row, review) => self.open_pull_of(view, *row, review),
             Then::Opened { label, id } => self.go_to_opened(view, label, id),

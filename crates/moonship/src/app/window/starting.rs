@@ -5,7 +5,7 @@ use super::*;
 use super::begins::{Brought, For, Known, Making, Returning, world};
 use crate::app::{
     folders::{self, Folders},
-    new_work::{Aim, Do, On},
+    new_work::{Aim, Do, Kind, On},
     new_workspace::{Change, Drafts, Drawer, NewWorkspace, Of, Place, Room, Source, Work},
     sidebar::{Goes, Holds},
     starts::{self, Landed, Made, News, Start},
@@ -313,6 +313,25 @@ impl Viewer {
         if let Some(source) = source.map(|ws| Source::of(ws, bar)) {
             self.compose_project(view, source, if here { To::Here } else { To::Usual });
         }
+    }
+
+    /// New Work without a Project…: its page at once, whatever is in front;
+    /// on the page of new work the last of its three kinds.
+    pub(super) fn new_work_of_none(&mut self, view: View) {
+        if !self.main() {
+            return self.have_main(view, true, |main, view| main.new_work_of_none(view));
+        }
+        // That of a conversation is none of new work: it makes room.
+        if self.starting.turns() {
+            self.put_card_away(view);
+        }
+        if self.starting.writing() {
+            self.put_folders_away();
+            self.write_on(view);
+            return self.page_does(view, Do::Kind(Kind::NoProject));
+        }
+        let computer = self.connection.name().to_owned();
+        self.new_work_without_project(view, &computer, None);
     }
 
     /// New work without a project on a computer, in one of its folders: with
@@ -741,6 +760,7 @@ impl Viewer {
             Event::Command(number) => {
                 match Command::numbered(*number) {
                     Some(Command::NewWorkspace) if !over && self.starting.turns() => self.new_selected_workspace(view),
+                    Some(Command::NewWorkWithoutProject) => self.new_work_of_none(view),
                     Some(Command::NewWorkspace) if let Some(card) = &mut self.starting.card => {
                         self.starting.folders = None;
                         card.write_again();

@@ -365,6 +365,10 @@ const GHOSTTY: [(&str, Command, bool); 47] = [
 const GHOSTTY_TOO: [(&str, Command); 3] =
     [("prompt_surface_title", Command::RenameTerminal), ("check_for_updates", Command::CheckForUpdates), ("toggle_command_palette", Command::Commands)];
 
+/// What commands were called before, for the keys a person gave them then.
+/// New Work does what Add Project did.
+const BEFORE: [(&str, Command); 2] = [("new_temp_project", Command::NewHomeTerminal), ("add_project", Command::NewWorkspace)];
+
 /// An action's name made plain for looking up: its amounts, which Moonship
 /// does not take, left out.
 fn plain_action(action: &str) -> String {
@@ -529,8 +533,8 @@ pub fn given(command: Command) -> &'static [Chord] {
     row_of(command).and_then(|at| table().get(at)).map_or(&[], |row| row.defaults.as_slice())
 }
 
-/// The command a line names: by its name, its name in the code, or
-/// Ghostty's.
+/// The command a line names: by its name, its name in the code, the one it
+/// had before, or Ghostty's.
 pub fn named(name: &str) -> Option<Command> {
     let plain = plain_action(name);
     let rows = table();
@@ -538,6 +542,7 @@ pub fn named(name: &str) -> Option<Command> {
         .find(|row| row.name == plain)
         .map(|row| row.command)
         .or_else(|| rows.iter().find(|row| coded(row.command) == plain).map(|row| row.command))
+        .or_else(|| BEFORE.iter().find(|(name, _)| *name == plain).map(|(_, command)| *command))
         .or_else(|| ghostty_named(&plain))
 }
 
@@ -1188,7 +1193,7 @@ mod tests {
         assert_eq!(named("resize_split:up,25"), Some(Command::DividerUp));
         assert_eq!(named("increase_font_size:2"), Some(Command::Bigger));
         assert_eq!(named("new_tab_card"), Some(Command::NewTabCard));
-        assert_eq!(named("new_temp_project"), Some(Command::NewTempProject));
+        assert_eq!(named("new_home_terminal"), Some(Command::NewHomeTerminal));
     }
 
     #[test]
@@ -1285,17 +1290,22 @@ mod tests {
         assert_eq!(added.last().map(String::as_str), Some("super+shift+j=moonship_help"));
     }
 
-    /// New Work was called New Workspace: the keys a person gave it then are
-    /// still its own, and a change on the page takes that line out.
+    /// New Work was called New Workspace, and does what Add Project did; a
+    /// shell in the home folder was a temp project: the keys a person gave
+    /// them then are still their own, and a change on the page takes that
+    /// line out.
     #[test]
-    fn the_keys_given_to_new_workspace_are_new_works() {
-        for name in ["new_work", "new_workspace"] {
-            assert_eq!(named(name), Some(Command::NewWorkspace), "{name}");
-        }
-        let lines = vec!["super+shift+k=new_workspace".to_owned()];
+    fn the_keys_given_to_a_command_under_its_name_of_before_are_still_its_own() {
         let k = Chord { key: "k".into(), held: COMMAND | SHIFT };
-        assert_eq!(Keymap::of(&lines, &[]).command(&k), Some(Command::NewWorkspace));
-        assert_eq!(change(&lines, &[], &Change::Reset(Command::NewWorkspace)), (Some(lines.clone()), vec![]));
+        for (command, names) in [(Command::NewWorkspace, ["new_work", "new_workspace", "add_project"]), (Command::NewHomeTerminal, ["new_terminal_in_home_folder", "new_home_terminal", "new_temp_project"])] {
+            for name in names {
+                assert_eq!(named(name), Some(command), "{name}");
+                let lines = vec![format!("super+shift+k={name}")];
+                assert_eq!(Keymap::of(&lines, &[]).command(&k), Some(command));
+                assert_eq!(change(&lines, &[], &Change::Reset(command)), (Some(lines.clone()), vec![]));
+            }
+        }
+        assert_eq!(Command::numbered(340), None);
     }
 
     #[test]

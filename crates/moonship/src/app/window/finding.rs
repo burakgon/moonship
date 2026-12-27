@@ -105,7 +105,7 @@ impl Viewer {
                 .collect(),
         };
         let listed = Listed::new(self.searched(), &self.beyond.places, !self.has_browser(), &self.windows_unfit()).with_computers(self.search_computers()).with_updates(self.search_updates()).with_elsewhere(self.search_elsewhere()).with_agents(&agents).with_actions(self.action_runs());
-        Some(listed.with_temps(bar.projects.temps).with_repositories_of(self.repositories_go_to()))
+        Some(listed.with_repositories_of(self.repositories_go_to()))
     }
 
     /// Which edition that is: another number as soon as [`Self::search_lists`]

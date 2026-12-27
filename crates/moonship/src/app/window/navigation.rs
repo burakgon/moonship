@@ -206,7 +206,6 @@ impl Viewer {
                     Command::WhatsNew
                         | Command::CheckForUpdates
                         | Command::OpenFolder
-                        | Command::AddProject
                         | Command::AddRepository
                         | Command::Projects
                         | Command::Agents
@@ -214,7 +213,8 @@ impl Viewer {
                         | Command::Settings
                         | Command::Review
                         | Command::NewWorkspace
-                        | Command::NewTempProject
+                        | Command::NewWorkWithoutProject
+                        | Command::NewHomeTerminal
                         | Command::DevelopmentServers
                         | Command::Computers
                         | Command::Commands

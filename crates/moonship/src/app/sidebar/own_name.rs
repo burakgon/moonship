@@ -161,7 +161,7 @@ mod tests {
     const LONG: &str = "Let the login wait for the second step on every page of it";
 
     /// Orbit's own folder with Terminals 1 and 2, a workspace of it made for
-    /// a task with 3 and 4, and a temp project with 5, in a window that holds
+    /// a task with 3 and 4, and 5 without a project, in a window that holds
     /// `holds`, with its list put away.
     fn window(holds: Holds, name: &str, width: usize) -> Bar {
         let mut bar = Bar::new(Shared::default()).holding(holds);

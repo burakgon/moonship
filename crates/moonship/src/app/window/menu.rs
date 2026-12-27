@@ -37,9 +37,8 @@ pub(super) enum Offer {
     RenameWorkspace(String),
     /// The conversation in a Terminal is to go on in a project.
     Turn(u32),
-    /// Saves a temp project, and closes one: by its id.
-    KeepTemp(String),
-    CloseTemp(String),
+    /// Closes all that is open in a folder without a project: by its id.
+    CloseLoose(String),
     /// Its folder and branch go with it, or it only leaves the list.
     Delete(String),
     /// The same of a workspace on the computer named first.
@@ -1105,7 +1104,7 @@ impl Viewer {
                 // branches from it, and it has no settings and nothing to
                 // delete.
                 if ws.temp {
-                    return self.temp_menu(ws);
+                    return self.loose_menu(ws);
                 }
                 // The project's own folder is its heading: the project's
                 // menu.
@@ -1344,8 +1343,7 @@ impl Viewer {
             Offer::RenameRow(id) if there(&id) => self.start_rename(view, Named::Row(id)),
             Offer::RenameWorkspace(id) => self.rename_workspace(view, id),
             Offer::Turn(id) if there(&id) => self.turn_into_project(view, id, None),
-            Offer::KeepTemp(id) => self.keep_temp(view, id),
-            Offer::CloseTemp(id) => self.close_temp(view, &id),
+            Offer::CloseLoose(id) => self.close_loose(view, &id),
             Offer::Delete(id) => self.delete_workspace(view, &id),
             Offer::DeleteThere(computer, id) => self.go_to_computer(view, computer, computers::Then::Delete(id)),
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),

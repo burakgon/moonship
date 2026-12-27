@@ -98,9 +98,9 @@ pub(super) struct Explorer {
     revealed: Option<(u64, String)>,
     /// The one a repository was opened for, to reveal it once that is read.
     opened_for: Option<(u64, String)>,
-    /// The Terminal of a temp project whose folder was opened in the tree,
+    /// The Terminal without a project whose folder was opened in the tree,
     /// and that folder: once, so that closing it by hand holds.
-    temp_shown: Option<(u32, String)>,
+    loose_shown: Option<(u32, String)>,
     expanded: HashSet<String>,
     rows: Vec<Row>,
     offset: f64,
@@ -305,12 +305,12 @@ impl Explorer {
         self.roots.get(at).map(|root| root.id.as_str()).filter(|id| !id.is_empty()).or(self.source.as_ref()?.at.workspace.as_deref())
     }
 
-    /// A temp project in a folder inside a repository: the tree is the
+    /// Without a project in a folder inside a repository: the tree is the
     /// repository's, as for every Terminal there, and opens at that folder,
     /// once for each time its Terminal comes in front.
-    fn show_temp_folder(&mut self, view: View, temp: Option<(u32, &str)>, panel: Rect, scale: f64) -> bool {
+    fn show_loose_folder(&mut self, view: View, temp: Option<(u32, &str)>, panel: Rect, scale: f64) -> bool {
         let Some((terminal, folder)) = temp else {
-            self.temp_shown = None;
+            self.loose_shown = None;
             return false;
         };
         let (Some(catalog), Some(source)) = (self.alone().and_then(|root| root.catalog.as_ref()), &self.source) else { return false };
@@ -319,11 +319,11 @@ impl Explorer {
         }
         let Some(inside) = Path::new(folder).strip_prefix(&catalog.root).ok().and_then(Path::to_str).filter(|inside| !inside.is_empty()) else { return false };
         let shown = (terminal, inside.to_owned());
-        if self.temp_shown.as_ref() == Some(&shown) {
+        if self.loose_shown.as_ref() == Some(&shown) {
             return false;
         }
         let inside = shown.1.clone();
-        self.temp_shown = Some(shown);
+        self.loose_shown = Some(shown);
         self.reveal(&Layout::new(panel, scale, self), &inside);
         let Some(at) = self.rows.iter().position(|row| row.folder && row.path == inside) else { return true };
         if !self.expanded.contains(&inside) {
@@ -1270,7 +1270,7 @@ impl Viewer {
                 self.explorer.sync(bar, &self.connection, self.shipping.chosen(), view);
                 self.explorer.mark(view, |id| self.shipping.has_files(id));
                 let temp = bar.files_in_front().and_then(|at| Some((at.terminal, bar.workspace_in_front().filter(|ws| ws.temp)?.folder.as_str())));
-                if self.explorer.show_temp_folder(view, temp, panel, self.glyphs.scale) {
+                if self.explorer.show_loose_folder(view, temp, panel, self.glyphs.scale) {
                     view.request_frame();
                 }
                 if let Some(file) = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref()) {

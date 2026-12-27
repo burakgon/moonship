@@ -234,8 +234,7 @@ pub enum Command {
     AddNote = 330,
     /// The long lines of files of the kind in front wrapped, or running on.
     WordWrap = 331,
-    /// A project from an address, or a new one, on the Projects page.
-    AddProject = 340,
+    // 340 was Add Project…, which New Work does now. Never used again.
     /// The Projects page: each project's settings, and all projects'.
     Projects = 341,
     /// The workspaces that can go, of every project.
@@ -243,9 +242,9 @@ pub enum Command {
     /// Settings at Agents: each computer's agents, accounts, versions and
     /// what their plans have left (0.30).
     Agents = 343,
-    /// A shell in the folder in front, as a project that is never saved
-    /// and leaves with its last tab.
-    NewTempProject = 344,
+    /// A shell in the home folder of the computer in front, at once and
+    /// without a project.
+    NewHomeTerminal = 344,
     /// What is in front in a window of its own, or back in the main one.
     OpenInNewWindow = 345,
     OpenInMainWindow = 346,
@@ -255,6 +254,9 @@ pub enum Command {
     MainWindow = 348,
     /// Another Git repository for the project in front.
     AddRepository = 349,
+    /// The page of new work for what is to have no project: in the home
+    /// folder of a computer, or in another of its folders.
+    NewWorkWithoutProject = 350,
 }
 
 impl Command {
@@ -395,16 +397,16 @@ impl Command {
         Command::GoToSymbol,
         Command::AddNote,
         Command::WordWrap,
-        Command::AddProject,
         Command::Projects,
         Command::CleanUpWorkspaces,
         Command::Agents,
-        Command::NewTempProject,
+        Command::NewHomeTerminal,
         Command::OpenInNewWindow,
         Command::OpenInMainWindow,
         Command::CloseWindow,
         Command::MainWindow,
         Command::AddRepository,
+        Command::NewWorkWithoutProject,
     ];
 
     /// Every command, in the order of their numbers.
@@ -435,7 +437,7 @@ impl Command {
         matches!(
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
-                | NewWorkspace | NewTempProject | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
+                | NewWorkspace | NewWorkWithoutProject | NewHomeTerminal | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
                 | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome | ScheduledTasks | CloseWindow | MainWindow
         )
     }
@@ -462,7 +464,7 @@ impl Command {
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | BrowserProfiles | ImportCookies
-            | AddProject | AddRepository | Projects | CleanUpWorkspaces | Agents | NewTempProject => Reach::Front,
+            | AddRepository | Projects | CleanUpWorkspaces | Agents | NewHomeTerminal | NewWorkWithoutProject => Reach::Front,
             // Another window takes it along as it is, or comes forward.
             OpenInNewWindow | OpenInMainWindow | CloseWindow | MainWindow => Reach::Window,
             // A run comes in front in its tab; an editor opens beside the
@@ -647,7 +649,8 @@ pub const APP: [Menu; 7] = [
         title: "File",
         items: &[
             Do("New Work…", Command::NewWorkspace as isize, "n", COMMAND),
-            Do("New Temp Project", Command::NewTempProject as isize, "n", COMMAND | SHIFT),
+            Do("New Work without a Project…", Command::NewWorkWithoutProject as isize, "n", COMMAND | OPTION),
+            Do("New Terminal in Home Folder", Command::NewHomeTerminal as isize, "n", COMMAND | SHIFT),
             Do("New Tab…", Command::NewTabCard as isize, "t", CONTROL | COMMAND),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
             Do("Resume a Conversation…", Command::ResumeConversation as isize, "y", COMMAND),
@@ -658,7 +661,6 @@ pub const APP: [Menu; 7] = [
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
-            Do("Add Project…", Command::AddProject as isize, "", 0),
             Do("Add Repository…", Command::AddRepository as isize, "", 0),
             Do("Projects…", Command::Projects as isize, "", 0),
             Do("Clean Up Workspaces…", Command::CleanUpWorkspaces as isize, "", 0),

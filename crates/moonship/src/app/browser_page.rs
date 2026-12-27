@@ -545,7 +545,8 @@ impl BrowserPage {
                 layout.spots.push((Spot::NewPrivate, Rect { x: control_x, y, width: button("New Private Page"), height: px(CONTROL) }));
                 y += px(CONTROL + 4.);
                 let open = facts.pages(id);
-                // Its key as it is now: ⌃⌘N since ⇧⌘N is New Temp Project's.
+                // Its key as it is now: ⌃⌘N since ⇧⌘N opens a terminal in the
+                // home folder.
                 let key = crate::app::shortcuts::label(crate::app::menus::Command::PrivateBrowser);
                 let lead = if key.is_empty() { String::new() } else { format!("Or {key}, wherever you are. ") };
                 let said = match open {

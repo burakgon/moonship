@@ -97,7 +97,7 @@ impl Bar {
     }
 
     /// What Terminals that close together are called: each by its name, and
-    /// a temp project that goes with more than one tab by the project's.
+    /// a folder without a project that goes with more than one tab by its own.
     pub fn closing_name(&self, ids: &[u32]) -> String {
         let project = ids.first().and_then(|&id| self.workspace_of(id)).filter(|ws| ws.temp && self.tabs_in(&ws.id) > 1);
         match project {
@@ -107,9 +107,9 @@ impl Bar {
     }
 
     /// The project whose drafts take what was written in Terminal `id` and
-    /// not sent, by its folder, once all of `closing` close. A temp project
-    /// goes with its last tab: then it is the saved one its folder is in,
-    /// if any.
+    /// not sent, by its folder, once all of `closing` close. A folder without
+    /// one goes with its last tab: then it is the saved one that folder is
+    /// in, if any.
     pub fn drafts_go_to(&self, id: u32, closing: &[u32]) -> Option<String> {
         let ws = self.workspace_of(id)?;
         let stays = !ws.temp || self.open_in(ws).any(|other| !closing.contains(&other));
@@ -324,7 +324,7 @@ mod tests {
     }
 
     /// What was written in a chat goes into the drafts of a project that is
-    /// there afterwards: a temp project goes with its last tab.
+    /// there afterwards: a folder without one goes with its last tab.
     #[test]
     fn the_drafts_of_a_closed_chat_go_to_a_project_that_stays() {
         let mut bar = told();

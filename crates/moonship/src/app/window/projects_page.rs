@@ -191,7 +191,7 @@ impl Viewer {
                     return true;
                 }
                 Some(Command::ClearScrollback) => return true,
-                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::AddProject | Command::AddRepository | Command::Projects | Command::CleanUpWorkspaces) | None => return false,
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::AddRepository | Command::Projects | Command::CleanUpWorkspaces) | None => return false,
                 Some(_) if inside => return false,
                 Some(_) => {
                     self.close_projects_page(view);

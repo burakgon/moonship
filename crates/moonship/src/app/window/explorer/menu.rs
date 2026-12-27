@@ -25,8 +25,8 @@ enum Do {
     /// actions: Open In, with the editor used last and with another.
     OpenIn,
     OpenInMenu,
-    /// A temp project in the folder, as it is.
-    NewTemp,
+    /// A shell in the folder, as it is.
+    Shell,
 }
 const ALL: [Do; 19] = [
     Do::Open,
@@ -47,7 +47,7 @@ const ALL: [Do; 19] = [
     Do::Undo,
     Do::OpenIn,
     Do::OpenInMenu,
-    Do::NewTemp,
+    Do::Shell,
 ];
 
 pub(super) struct Target {
@@ -133,11 +133,11 @@ impl Viewer {
         };
         let directory = row.is_some_and(|r| r.folder);
         let mut items = vec![];
-        // A folder's menu, and the tree's own, open a temp project there
-        // first, on a computer that has them.
+        // A folder's menu, and the tree's own, open a shell there first, on
+        // a computer where one can be without a project.
         let folder = directory || row.is_none() && tree.roots.iter().any(|root| root.id.is_empty());
         if paths.len() <= 1 && folder && bar.projects.ready && bar.projects.temps {
-            items.push(item("New Temp Project Here", Do::NewTemp));
+            items.push(item("New Terminal Here", Do::Shell));
             items.push(MenuItem::Separator);
         }
         if paths.len() > 1 {
@@ -197,7 +197,7 @@ impl Viewer {
         let mut items = vec![];
         if !missing {
             if bar.projects.ready && bar.projects.temps {
-                items.extend([item("New Temp Project Here", Do::NewTemp), MenuItem::Separator]);
+                items.extend([item("New Terminal Here", Do::Shell), MenuItem::Separator]);
             }
             items.extend([item("Find in Folder", Do::Find), MenuItem::Separator]);
             items.extend([item("New File…", Do::NewFile), item("New Folder…", Do::NewFolder), MenuItem::Separator]);
@@ -290,9 +290,9 @@ impl Viewer {
                 self.explorer.selected = target.paths.iter().cloned().collect();
                 self.copy_chosen(view, what == Do::RelativePath);
             }
-            Do::NewTemp if target.directory || target.paths.is_empty() => {
+            Do::Shell if target.directory || target.paths.is_empty() => {
                 let Some(folder) = full.to_str() else { return true };
-                self.open_temp(view, folder.trim_end_matches('/').to_owned());
+                self.open_loose(view, folder.trim_end_matches('/').to_owned());
             }
             Do::Find if target.directory => self.find_in_tree(view, first.as_deref()),
             Do::Open | Do::Side if !target.directory => {
