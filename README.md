@@ -47,7 +47,7 @@ Write “Fix #41” to start from one of the project’s GitHub issues: the agen
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
-  <img src="docs/images/start-light.png" alt="The page for new work: the project’s name, orbit, over a card with the task typed. In the card Claude Code with what its plan has left, Chat or Terminal, and Start. Under a line the two places the work can go, Project Folder and New Branch, each with what happens to the files.">
+  <img src="docs/images/start-light.png" alt="The page for new work. At its top the three ways to begin, Existing Project, New Project and No Project. Under them the project’s name, orbit, with its computer and its folder, over a card with the task typed. In the card Claude Code with what its plan has left, Chat or Terminal, and Start. Under a line the two places the work can go, Project Folder and New Branch, each with what happens to the files.">
 </picture>
 
 Under the words stand both places the work can go, and what each does to your files. **Project Folder** says how many files you haven’t committed, and who is at work there already. **New Branch** gives the work a branch and a folder of its own, from the latest commit on your Git server, and your files stay as they are. Its name, what it starts from and what runs first open under it. A folder without Git works too.

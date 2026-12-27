@@ -241,17 +241,16 @@ try:
         here.find("ship-file 3 ")
         here.picture("hero", look)
         # The card of a new tab, once each plan was read: an agent begins
-        # with what it was last started with.
-        for said in (("model", "claude-opus-5-5"), ("effort", "high")):
-            here.run("profiles", "set", "claude", *said)
+        # with what it was last started with. A Terminal of Moonship changes
+        # no profile by command, wherever that one is: the sample's file it is.
+        here.write("config/profiles", PROFILES + "\n[claude]\nmodel = claude-opus-5-5\neffort = high\n", 0o600)
         here.ask("command 84")
         # Under Terminal and Resume, the three profiles with their plans.
         for row in (2, 3, 4):
             here.find(f"pick {row} ", "%")
         here.picture("agents", look)
         here.key(0x35, "1b")
-        for key in ("effort", "model"):
-            here.run("profiles", "set", "claude", key)
+        here.write("config/profiles", PROFILES, 0o600)
         # The page of new work, with the agent chosen in the picker its
         # chip opens: the lab's workspaces were made without one.
         here.ask("command 81")
