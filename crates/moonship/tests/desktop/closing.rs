@@ -242,10 +242,10 @@ fn a_helper_that_closed_with_its_tab_comes_back_with_it() {
     assert!(lives(&host, "2"));
 }
 
-/// The row of a temp project goes with its last tab, and comes back with it:
-/// the project itself ends with the line.
+/// The row of a folder without a project goes with its last tab, and comes
+/// back with it: it ends with the line that offers that.
 #[test]
-fn a_temp_project_comes_back_with_its_last_tab() {
+fn a_folder_without_a_project_comes_back_with_its_last_tab() {
     let host = Client::new();
     let mut app = window(&host);
     let saved = host.ok(&["projects", "list"]);
@@ -253,7 +253,7 @@ fn a_temp_project_comes_back_with_its_last_tab() {
     let close = |app: &mut App| {
         let row = app.scene().lines().find(|line| line.starts_with("temp local.")).map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap();
         app.menu_of(&row);
-        app.choose("Close Temp Project");
+        app.choose("Close");
     };
     app.ask("command 344");
     until(|| temp(&mut app) && app.scene().contains("\npane 3 "));

@@ -751,6 +751,10 @@ fn a_computer_with_nothing_on_it_gets_its_first_folder_once_it_is_in_front() {
     app.pick("Atlas");
     until(|| app.scene().lines().any(|line| line.starts_with("folders local ") && line.ends_with("/Atlas")));
     app.click("button pick-done");
+    // It is on the page, and a project once its button is pressed.
+    until(|| page_of(&mut app).as_deref() == Some("Atlas") && start_says(&mut app) == "Add");
+    assert!(app.row("local.Atlas").is_none(), "{}", app.scene());
+    send_key(&mut app, 0x24, 0);
     until(|| page_of(&mut app).as_deref() == Some("Atlas") && app.row("local.Atlas").is_some());
     assert!(app.scene().contains("active-computer local ") && !pair.here.ok(&["layout"]).contains("tab "), "{}", app.scene());
     app.menu_of("workspace local.Atlas");
@@ -922,21 +926,22 @@ fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back(
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front && row.aside == "main") && app.row("local.Atlas").is_some());
     pair.run(&["bridge", "disconnect", "studio"]);
     until(|| offline(&mut app));
-    let says = |app: &mut App, what: &str| app.scene().lines().any(|line| line.starts_with(what) && line.ends_with(" studio is not connected."));
-    let off = |app: &mut App| app.scene().lines().any(|line| line.starts_with("button start ") && line.ends_with(" off"));
+    // Which computer it is stands under the project's name.
+    let lost = |app: &mut App| app.scene().lines().any(|line| line.starts_with("new-note failed ") && line.ends_with(" Not connected.")) && start_says(app) == "next Connect";
     for way in ["command 81", "button new-workspace"] {
         if way.starts_with("command") { app.ask(way); } else { app.click(way); }
         see(&mut app, "new-workspace page ");
-        assert!(says(&mut app, "new-note ") && off(&mut app), "{}", app.scene());
+        assert!(lost(&mut app) && app.scene().lines().any(|line| line.starts_with("chip computer ") && line.ends_with(" studio")), "{}", app.scene());
         send_key(&mut app, 0x35, 0);
         assert!(!app.scene().contains("new-workspace page "));
     }
     app.ask("command 81");
     app.ask("commit Fix the paste");
+    // What comes before a start is to connect: Return does that, and what was
+    // written waits for it.
     send_key(&mut app, 0x24, 0);
-    assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
-    pair.run(&["bridge", "connect", "studio"]);
-    until(|| !off(&mut app) && app.scene().lines().any(|line| line.starts_with("new-place folder ") && line.ends_with(" holds Project Folder | On main, in Orbit’s own files on studio")));
+    assert!(app.scene().contains("new-workspace page ") && pair.there.ok(&["projects", "list"]).matches(r#""task""#).count() == 0, "{}", app.scene());
+    until(|| start_says(&mut app) == "Start" && app.scene().lines().any(|line| line.starts_with("new-place folder ") && line.ends_with(" holds Project Folder | On main, in Orbit’s own files on studio")));
     send_key(&mut app, 0x24, 0);
     until(|| app.row("studio.Fix_the_paste").is_some_and(|row| row.front));
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
@@ -1038,12 +1043,10 @@ fn new_work_half_written_waits_with_its_computer_and_the_heading_takes_it_to_ano
     assert_eq!(task_written(&mut app), "Fix the paste");
     // The same project of the other computer, chosen in the heading: the
     // words go along, and start there.
-    app.click("chip project");
-    until(|| app.menu().iter().any(|item| item == "Both there"));
-    app.choose("Both there");
-    until(|| app.scene().lines().any(|line| line.starts_with("new-lead page ") && line.ends_with(" Both there on studio")));
+    super::starting::take(&mut app, "Both there");
+    until(|| page_of(&mut app).as_deref() == Some("Both there") && app.scene().lines().any(|line| line.starts_with("chip computer ") && line.ends_with(" studio")));
     assert_eq!(task_written(&mut app), "Fix the paste");
-    until(|| !app.scene().lines().any(|line| line.starts_with("button start ") && line.ends_with(" off")));
+    until(|| start_says(&mut app) == "Start");
     send_key(&mut app, 0x24, 0);
     until(|| app.row("studio.Fix_the_paste").is_some_and(|row| row.front));
     assert!(!pair.here.ok(&["projects", "list"]).contains("Fix the paste"));
@@ -1053,8 +1056,8 @@ fn new_work_half_written_waits_with_its_computer_and_the_heading_takes_it_to_ano
     assert_eq!(task_written(&mut app), "Read the log");
 }
 
-/// The heading of new work names its project first: a computer with a long
-/// name is cut beside it in a narrow window, and takes none of its room.
+/// The page of new work names its project first: a computer with a long name
+/// stands under it, is cut in a narrow window, and takes none of its room.
 #[test]
 fn a_projects_name_stands_whole_in_a_narrow_heading_beside_a_computer_with_a_long_one() {
     let pair = Pair::new();
@@ -1071,9 +1074,9 @@ fn a_projects_name_stands_whole_in_a_narrow_heading_beside_a_computer_with_a_lon
     app.ask("resize 620 700");
     until(|| app.place_of("new-lead page")[2] < 620);
     assert_eq!(app.place_of("chip project")[2], wide);
-    // As much of the other as has room is said, and never "on…" alone.
+    // As much of the other as has room is said.
     let scene = app.scene();
-    let said = scene.lines().find(|line| line.starts_with("new-lead page ")).unwrap().split_once(" Orbit on ").unwrap().1;
+    let said = scene.lines().find(|line| line.starts_with("chip computer ")).unwrap().rsplit(' ').next().unwrap();
     assert!(said.ends_with('…') && said.len() > 12 && far.starts_with(said.trim_end_matches('…')), "{said}");
 }
 

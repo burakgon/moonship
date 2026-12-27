@@ -2,7 +2,7 @@
 //! words wait for their project and its heading takes them to another, a
 //! piece of work that is there already is a place on it too, and what is
 //! opened beside it comes in front of it and leaves it as it was.
-use super::starting::{ESCAPE, RETURN, chip, git, half, half_is, halves, new_card, note_of, orbit, pick, place, words};
+use super::starting::{ESCAPE, RETURN, chip, git, half, half_is, halves, new_card, note_of, orbit, pick, place, take, words};
 use super::*;
 
 /// Opens the page of a project by the "+" beside its name, or that of a piece
@@ -42,8 +42,7 @@ fn words_wait_for_their_project_and_the_heading_takes_them_to_another() {
         assert_eq!(note_of(&mut app), None, "{}", app.scene());
     }
     page_of_row(&mut app, "local.Orbit", "Orbit");
-    app.click("chip project");
-    app.choose("Atlas");
+    take(&mut app, "Atlas");
     until(|| page_of(&mut app).as_deref() == Some("Atlas"));
     assert_eq!(words(&mut app), "Fix the build");
     until(|| note_of(&mut app) == Some(("plain".into(), "Your earlier draft is kept, and comes back once this one is started or cleared.".into())));
@@ -193,24 +192,32 @@ fn esc_on_the_page_of_another_computer_leads_back_to_where_one_was() {
     assert_eq!(words(&mut app), "Over there");
 }
 
-/// A temp project has its folder and nothing else to choose; what is
-/// started from its page is a tab of it.
+/// What the page has for a name where it is without a project: the computer.
+#[track_caller]
+fn without_a_project(app: &mut App) -> bool {
+    let scene = app.scene();
+    let here = if cfg!(target_os = "macos") { " This Mac" } else { " This Computer" };
+    scene.lines().any(|line| line.starts_with("new-kind none ") && line.ends_with(" on No Project")) && scene.lines().any(|line| line.starts_with("new-lead page ") && line.ends_with(here))
+}
+
+/// New work out of a shell in the home folder is without a project there:
+/// the page has two folders to choose from, and what is started from it adds
+/// nothing to the projects.
 #[test]
-fn the_page_of_a_temp_project_has_its_folder_alone() {
+fn new_work_out_of_the_home_folder_is_without_a_project() {
     let host = Client::new();
     let mut app = orbit(&host);
-    app.ask("command 344"); // New Temp Project
+    app.ask("command 344"); // New Terminal in Home Folder
     let temp = |app: &mut App| app.scene().lines().find(|line| line.starts_with("temp local.")).map(str::to_owned);
     until(|| temp(&mut app).is_some_and(|row| row.contains(" front 2 | ")));
-    // New work from there is for its folder.
     app.ask("command 81");
-    until(|| place(&mut app) == "Project Folder | Works in this temp project itself. Keep it to start branches.");
-    assert_eq!(halves(&mut app).len(), 1);
+    until(|| place(&mut app) == "Home Folder | Your own files. Changes can’t be taken back");
+    assert!(without_a_project(&mut app) && halves(&mut app).len() == 2, "{}", app.scene());
     assert!(temp(&mut app).unwrap().contains(" front "), "{}", app.scene());
     let before = host.ok(&["projects", "list"]);
     app.ask("commit Read the docs");
     app.ask(RETURN);
-    until(|| host.ok(&["layout"]).contains("tab 3") && page_of(&mut app).is_none());
+    until(|| host.ok(&["layout"]).contains("tab 3") && !app.scene().contains("\nnew-workspace page "));
     until(|| host.ok(&["read", "3"]).contains("told Read the docs"));
     // No row of a project came of it: it has its own where the shell had
     // one, among all that stands without a project.
@@ -218,12 +225,11 @@ fn the_page_of_a_temp_project_has_its_folder_alone() {
     assert_eq!(host.ok(&["projects", "list"]).matches(r#""id":"#).count(), before.matches(r#""id":"#).count());
 }
 
-/// A temp project in a folder of a saved one has a page of its own, though
-/// both are in one repository: the project's words are not on it, and what
-/// is started there works in that folder. It began in the project's, which
-/// its computer refused. Kept while its page is open, it has both places.
+/// A folder without a project that lies in a saved one has a page of its
+/// own, though both are in one repository: the project's words are not on it,
+/// and what is started there works in that very folder.
 #[test]
-fn a_temp_project_inside_a_saved_one_has_a_page_of_its_own() {
+fn new_work_out_of_a_folder_inside_a_project_stays_in_that_folder() {
     let host = Client::new();
     let mut app = orbit(&host);
     let src = host.0.join("Orbit/src");
@@ -236,31 +242,17 @@ fn a_temp_project_inside_a_saved_one_has_a_page_of_its_own() {
     app.click("temp local.src");
     until(|| page_of(&mut app).is_none() && temp(&mut app).is_some_and(|row| row.contains(" front ")));
     app.ask("command 81");
-    until(|| page_of(&mut app).as_deref() == Some("src"));
-    assert_eq!((words(&mut app).as_str(), halves(&mut app).len()), ("", 1), "{}", app.scene());
+    until(|| place(&mut app) == "src | ~/Orbit");
+    assert!(without_a_project(&mut app) && words(&mut app).is_empty(), "{}", app.scene());
     app.ask("commit Read the docs");
     app.ask(RETURN);
     until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| std::path::Path::new(told.trim()) == src.canonicalize().unwrap()));
     // The agent has the row by now, where the shell alone had it.
     let agent = |app: &mut App| app.scene().lines().find(|line| line.starts_with("agent local.")).map(str::to_owned);
-    until(|| page_of(&mut app).is_none() && temp(&mut app).is_none() && agent(&mut app).is_some_and(|row| row.contains(" front ")));
-    // From its page the heading goes to the project it lies in, whose words
-    // waited there.
-    app.ask("command 81");
-    until(|| page_of(&mut app).as_deref() == Some("src"));
-    app.click("chip project");
-    app.choose("Orbit");
-    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+    until(|| !app.scene().contains("\nnew-workspace page ") && temp(&mut app).is_none() && agent(&mut app).is_some_and(|row| row.contains(" front ")));
+    // The words for the project it lies in waited there.
+    page_of_row(&mut app, "local.Orbit", "Orbit");
     assert_eq!(words(&mut app), "Fix the build");
-    let row = agent(&mut app).unwrap();
-    app.click(&row.split(' ').take(2).collect::<Vec<_>>().join(" "));
-    until(|| page_of(&mut app).is_none());
-    app.ask("command 81");
-    until(|| page_of(&mut app).as_deref() == Some("src"));
-    let list = host.ok(&["projects", "list"]);
-    let id = list.split(r#""temps":["#).nth(1).and_then(|temps| temps.split(r#""id":""#).nth(1)).and_then(|id| id.split('"').next()).unwrap().to_owned();
-    host.ok(&["projects", "keep", &id]);
-    until(|| page_of(&mut app).as_deref() == Some("Orbit") && halves(&mut app).len() == 2);
 }
 
 /// Of a project only a checkout made by hand was opened: a new branch is
@@ -344,8 +336,7 @@ fn codex_in_a_terminal_is_said_to_go_without_the_projects_variables_there_alone(
         assert_eq!(note_of(&mut app), says, "{back}: {}", app.scene());
     }
     // Another project has none, until it has: also one without Git.
-    app.click("chip project");
-    app.choose("Atlas");
+    take(&mut app, "Atlas");
     until(|| page_of(&mut app).as_deref() == Some("Atlas"));
     assert_eq!((note_of(&mut app), chip(&mut app, "agent").as_str()), (None, "Codex"), "{}", app.scene());
     app.ask(ESCAPE);

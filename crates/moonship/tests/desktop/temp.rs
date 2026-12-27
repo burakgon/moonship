@@ -1,9 +1,9 @@
-//! A temp project in the window: from its command to its end, or to the
-//! day it is kept.
+//! Work without a project in the window: the terminal that a key opens in the
+//! home folder, one in a folder of Files, and the row of each with its menu.
 use super::starting::{ESCAPE, RETURN};
 use super::*;
 
-/// The line of the one temp project the list shows.
+/// The line of the one folder without a project that the list shows.
 fn temp_row(app: &mut App) -> Option<String> {
     app.scene().lines().find(|line| line.starts_with("temp ")).map(str::to_owned)
 }
@@ -26,27 +26,23 @@ fn named(row: &str) -> String {
 fn close(app: &mut App) {
     let row = named(&temp_row(app).unwrap());
     app.menu_of(&row);
-    app.choose("Close Temp Project");
+    app.choose("Close");
     until(|| temp_row(app).is_none());
 }
 
-/// The row of New Temp Project in Search, which is left open.
-fn found(app: &mut App) -> String {
+/// Presses New Terminal in Home Folder in Search, which finds it by "temp"
+/// too.
+fn by_search(app: &mut App) {
     app.ask("command 57"); // Commands
     see(app, "\nsearch commands ");
-    app.ask("commit new temp");
-    let mut row = None;
-    until(|| {
-        row = app.picks().into_iter().map(|row| row.trim_start_matches('*').to_owned()).find(|row| row.starts_with("New Temp Project |"));
-        row.is_some()
-    });
-    row.unwrap()
+    app.ask("commit temp");
+    app.pick("New Terminal in Home Folder");
 }
 
 /// One key always does the same: whatever is in front, and wherever new
-/// Terminals start, the shell stands in the home, and Search says so before.
+/// Terminals start, the shell stands in the home.
 #[test]
-fn a_temp_project_starts_in_the_home_whatever_is_in_front() {
+fn a_terminal_opens_in_the_home_whatever_is_in_front() {
     let host = Client::new();
     super::send_key::set(&host, "folder = ~/Orbit\n");
     let shell = terminal_in(&host, "Orbit", "Console");
@@ -74,16 +70,10 @@ fn a_temp_project_starts_in_the_home_whatever_is_in_front() {
                 until(|| !host.ok(&["layout"]).contains("tab ") && !app.scene().contains("\npane "));
             }
         }
-        let row = found(&mut app);
-        assert!(row.starts_with("New Temp Project | Terminal in ~ | "), "{front}: {row}");
-        // By its key, and once by its row there.
+        // By its key, and once by its row in Search.
         if front == "a page" {
-            app.pick("New Temp Project");
+            by_search(&mut app);
         } else {
-            // The first Escape empties its field.
-            while app.scene().contains("\nsearch ") {
-                app.ask(ESCAPE);
-            }
             app.ask("command 344");
         }
         until(|| temp_row(&mut app).is_some_and(|row| row.contains(" front ")));
@@ -98,7 +88,7 @@ fn a_temp_project_starts_in_the_home_whatever_is_in_front() {
 
 /// With another computer in front it is the home there.
 #[test]
-fn a_temp_project_starts_in_the_home_of_the_computer_in_front() {
+fn a_terminal_opens_in_the_home_of_the_computer_in_front() {
     let pair = Pair::new();
     terminal_in(&pair.there, "Atlas", "There");
     terminal_in(&pair.here, "Orbit", "Here");
@@ -109,9 +99,7 @@ fn a_temp_project_starts_in_the_home_of_the_computer_in_front() {
     app.back_to("studio.Atlas");
     see(&mut app, "active-computer studio ");
     see(&mut app, "\npane 1 ");
-    let row = found(&mut app);
-    assert!(row.starts_with("New Temp Project | Terminal in ~ | "), "{row}");
-    app.pick("New Temp Project");
+    by_search(&mut app);
     until(|| temp_row(&mut app).is_some_and(|row| row.starts_with("temp studio.Home ") && row.contains(" front 2 | ")));
     assert_terminal_folder(&pair.there, "2", "");
     assert!(!pair.here.ok(&["layout"]).contains("tab 2"), "{}", pair.here.ok(&["layout"]));
@@ -161,9 +149,9 @@ fn changes_says_what_it_leaves_out_of_a_home_that_is_a_repository() {
     until(|| app.scene().contains("Publish to GitHub…") && app.scene().contains("\nship unlisted "));
 }
 
-/// In Files the menu of a folder opens one in that folder, as before.
+/// In Files the menu of a folder opens one in that folder.
 #[test]
-fn new_temp_project_here_opens_in_the_folder_of_the_menu() {
+fn new_terminal_here_opens_in_the_folder_of_the_menu() {
     let host = Client::new();
     terminal_in(&host, "Orbit", "Console");
     terminal_in(&host, "Orbit/crates", "Inner");
@@ -173,13 +161,13 @@ fn new_temp_project_here_opens_in_the_folder_of_the_menu() {
     see(&mut app, "\npane 1 ");
     app.show_files("folder crates");
     app.menu_of("explorer-folder crates");
-    app.choose("New Temp Project Here");
+    app.choose("New Terminal Here");
     until(|| temp_row(&mut app).is_some_and(|row| row.starts_with("temp local.crates ") && row.contains(" front 3 | ")));
     assert_terminal_folder(&host, "3", "Orbit/crates");
 }
 
 #[test]
-fn a_temp_project_is_a_row_of_its_own_from_its_command_until_its_last_tab_closes_or_it_is_kept() {
+fn a_terminal_without_a_project_has_a_row_of_its_own_until_its_last_tab_closes() {
     let host = Client::new();
     terminal_in(&host, "Orbit", "Console");
     let mut app = App::start(&host, &["app", "--control"]);
@@ -187,9 +175,8 @@ fn a_temp_project_is_a_row_of_its_own_from_its_command_until_its_last_tab_closes
     see(&mut app, "\nworkspace local.Orbit ");
     see(&mut app, "\npane 1 ");
     let before = host.ok(&["projects", "list"]);
-    // New Temp Project: a shell in the home, in front itself, as a row of
-    // the drawer with what is in no project. The project there stays as it
-    // is.
+    // A shell in the home, in front itself, as a row of the drawer with what
+    // is in no project. The project there stays as it is.
     app.ask("command 344");
     until(|| temp_row(&mut app).is_some_and(|row| row.contains(" front 2 | ")));
     let row = temp_row(&mut app).unwrap();
@@ -202,11 +189,11 @@ fn a_temp_project_is_a_row_of_its_own_from_its_command_until_its_last_tab_closes
     let told = host.0.join("where");
     until(|| told.metadata().is_ok_and(|file| file.len() > 0));
     assert_eq!(std::path::Path::new(std::fs::read_to_string(&told).unwrap().trim()), host.0.canonicalize().unwrap());
-    // Its menu keeps it, names it and closes it, and offers nothing that
-    // a temp project is refused.
+    // Its menu names it and closes it, and offers nothing that is of a
+    // project alone; nor is the home folder ever one.
     let items = app.menu_of("temp local.Home");
-    assert!(items.first().is_some_and(|item| item.starts_with("Keep as ")) && items.last().is_some_and(|item| item.starts_with("Close Temp Project")), "{items:?}");
-    for gone in ["New Workspace from Here…", "Delete…", "Remove from List…", "Setup Command…", "Project Settings…", "New Tab"] {
+    assert!(items.first().is_some_and(|item| item == "Rename…") && items.last().is_some_and(|item| item == "Close"), "{items:?}");
+    for gone in ["Turn into Project…", "New Workspace from Here…", "Delete…", "Remove from List…", "Setup Command…", "Project Settings…", "New Tab"] {
         assert!(!items.contains(&gone.to_owned()), "{gone} in {items:?}");
     }
     // Its name is written where it stands; the mark stays.
@@ -223,36 +210,4 @@ fn a_temp_project_is_a_row_of_its_own_from_its_command_until_its_last_tab_closes
     close(&mut app);
     until(|| host.ok(&["projects", "list"]) == before);
     assert!(!host.ok(&["layout"]).contains("tab 2"), "{}", host.ok(&["layout"]));
-    // Another, in the folder of the project there, kept: the same Terminal,
-    // now a saved row.
-    host.ok(&["projects", "temp", host.0.join("Orbit").to_str().unwrap()]);
-    host.ok(&["focus", "3"]);
-    until(|| temp_row(&mut app).is_some_and(|row| row.starts_with("temp local.Orbit ") && row.contains(" front 3 | ")));
-    let items = app.menu_of("temp local.Orbit");
-    let keep = items.first().cloned().unwrap_or_default();
-    assert_eq!(keep, "Keep as Workspace in Orbit", "{items:?}");
-    app.choose(&keep);
-    until(|| temp_row(&mut app).is_none());
-    let list = host.ok(&["projects", "list"]);
-    assert!(list.trim_end().ends_with(r#""temps":[]}"#) && list.split_once(r#""temps":["#).is_some_and(|(saved, _)| saved.contains(r#""terminals":[3]"#)), "{list}");
-    see(&mut app, "\npane 3 ");
-    // One in a folder of no saved project, given a name and kept: the
-    // project it becomes goes by that name.
-    let loose = host.0.join("Loose");
-    std::fs::create_dir(&loose).unwrap();
-    assert!(host.command(&["projects", "temp"]).current_dir(&loose).output().unwrap().status.success());
-    see(&mut app, "\ntemp local.Loose ");
-    app.menu_of("temp local.Loose");
-    app.choose("Rename…");
-    see(&mut app, "\nrename card ");
-    app.ask("commit Named");
-    app.ask(RETURN);
-    see(&mut app, "\ntemp local.Named ");
-    until(|| host.ok(&["projects", "list"]).contains(r#""name":"Named""#));
-    let items = app.menu_of("temp local.Named");
-    assert_eq!(items.first().map(String::as_str), Some("Keep as Project"), "{items:?}");
-    app.choose("Keep as Project");
-    until(|| host.ok(&["projects", "list"]).contains(r#""project":"Named""#));
-    let list = host.ok(&["projects", "list"]);
-    assert!(list.trim_end().ends_with(r#""temps":[]}"#) && list.contains(r#""terminals":[4]"#), "{list}");
 }

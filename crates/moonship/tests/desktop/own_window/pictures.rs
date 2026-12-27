@@ -22,7 +22,7 @@ fn at_work(host: &Client, folder: &str, status: &str, says: &str, title: &str) -
 
 /// Work in a computer as one meets it: Orbit with workspaces of every kind,
 /// each with a name of its own length; projects with a short and a long name
-/// and branch; and a temp project.
+/// and branch; and a folder without a project.
 fn busy(host: &Client) {
     as_designed(host);
     let orbit = listed(host, "Orbit", "id");
@@ -101,7 +101,7 @@ fn pictures_of_windows_of_their_own() {
             }
         });
     }
-    // A temp project's, and one whose text is larger: the strip is not.
+    // One without a project, and one whose text is larger: the strip is not.
     within(&mut app, windows["temp"], |app| {
         for width in [1000, 480] {
             sized(app, width, 700);

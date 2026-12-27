@@ -3,7 +3,7 @@
 //! on a Mac as on Linux, to be looked at.
 use super::foot::plan;
 use super::starting::{
-    AGENT, ESCAPE, HeldCore, READING, RETURN, WAITING, as_designed, atlas, card_files, chip, close_picker, first_run, git, half, halves, note_of, on_a_branch, options, pick, picker, place, signed_in,
+    AGENT, ESCAPE, RETURN, as_designed, card_files, chip, close_picker, first_run, git, half, halves, note_of, on_a_branch, options, pick, picker, place, signed_in,
     three_files,
 };
 use super::*;
@@ -200,7 +200,7 @@ fn pictures_of_the_page_of_new_work() {
         app.ask("commit Fix the paste");
         pictures.take(&mut app, "remote");
         pair.run(&["bridge", "disconnect", "studio"]);
-        until(|| note_of(&mut app).is_some_and(|note| note.1.contains("is not connected")));
+        until(|| note_of(&mut app).is_some_and(|note| note.1 == "Not connected."));
         pictures.take(&mut app, "lost");
     }
     // An account that is signed out, and its sign-in under way.
@@ -221,30 +221,12 @@ fn pictures_of_the_page_of_new_work() {
         see(&mut app, " Finish the sign-in in its Terminal, then press Return\n");
         pictures.take(&mut app, "signing-in");
     }
-    // No project yet; its folder being read, and Return pressed meanwhile.
-    if ["no-project", "reading", "waiting"].iter().any(|name| pictures.wants(name)) {
+    // No project yet.
+    if pictures.wants("no-project") {
         let host = Client::new();
         install_in(&host, ".local/bin/claude", AGENT);
-        atlas(&host, true);
         let mut app = first_run(&host);
         app.ask("resize 1360 820");
         pictures.take(&mut app, "no-project");
-        app.ask("commit Fix the login");
-        app.click("new-place choose");
-        see(&mut app, "picker card ");
-        app.ask("commit atlas");
-        see(&mut app, " chosen Atlas | Git");
-        let held = HeldCore::hold(&host);
-        app.ask(RETURN);
-        until(|| half(&mut app, "choose") == READING);
-        until(|| {
-            app.ask(ESCAPE);
-            !app.scene().contains("\nfolders local ")
-        });
-        pictures.take(&mut app, "reading");
-        app.ask(RETURN);
-        until(|| half(&mut app, "choose") == WAITING);
-        pictures.take(&mut app, "waiting");
-        drop(held);
     }
 }

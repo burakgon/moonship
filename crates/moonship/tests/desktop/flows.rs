@@ -15,6 +15,8 @@ mod attention;
 mod carrying_on;
 #[path = "chat_reading.rs"]
 mod chat_reading;
+#[path = "beginning.rs"]
+mod beginning;
 #[path = "bell.rs"]
 mod bell;
 #[path = "closing.rs"]
@@ -228,6 +230,16 @@ fn page_of(app: &mut App) -> Option<String> {
     let scene = app.scene();
     let on = scene.lines().find_map(|line| line.strip_prefix("chip project ")).filter(|_| scene.contains("\nnew-workspace page "))?;
     Some(on.splitn(5, ' ').nth(4).unwrap_or_default().to_owned())
+}
+
+/// What the button of that page says it does; before it "next " where that is
+/// what has to be done first, and "off " where nothing can be.
+#[track_caller]
+fn start_says(app: &mut App) -> String {
+    let scene = app.scene();
+    let line = scene.lines().find_map(|line| line.strip_prefix("button start ")).unwrap_or_else(|| panic!("no page: {scene}"));
+    let says = line.splitn(5, ' ').nth(4).unwrap_or_default();
+    says.strip_prefix("focus ").unwrap_or(says).to_owned()
 }
 
 /// What is written on that page.
@@ -467,8 +479,7 @@ fn a_start_after_everything_was_closed_opens_nothing_and_leads_to_the_work_there
         app.ask(&format!("resize {size}"));
         until(|| app.scene().lines().any(|line| line.starts_with("chip project ") && line.ends_with(" Orbit")));
         send_key(&mut app, 0x35, 0);
-        app.click("chip project");
-        app.choose("Open Folder…");
+        starting::take(&mut app, "Open Folder…");
         see(&mut app, "folders local ");
         send_key(&mut app, 0x35, 0);
         until(|| !app.scene().contains("folders local "));

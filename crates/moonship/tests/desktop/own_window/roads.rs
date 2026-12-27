@@ -288,10 +288,12 @@ fn words_for_new_work_go_along_to_the_window_of_the_project_chosen() {
     app.back_to("local.Atlas");
     see(&mut app, "active-computer local ");
     let ways: [(u32, &str, &str, Press); 3] = [
-        (orbit, "Orbit", "Fix the build", |app| app.choose("Orbit")),
-        (moss, "Moss", "Look at it there", |app| app.choose("Moss")),
+        (orbit, "Orbit", "Fix the build", |app| starting::take(app, "Orbit")),
+        (moss, "Moss", "Look at it there", |app| starting::take(app, "Moss")),
         (orbit, "Orbit", "Draw it", |app| {
-            app.choose("Open Folder…");
+            starting::take(app, "Open Folder…");
+            // Of the two computers there are.
+            starting::press_row(app, if cfg!(target_os = "macos") { "This Mac" } else { "This Computer" });
             see(app, "picker card ");
             app.ask("commit orbit");
             see(app, " chosen Orbit");
@@ -305,7 +307,6 @@ fn words_for_new_work_go_along_to_the_window_of_the_project_chosen() {
         until(|| page_of(&mut app).as_deref() == Some("Atlas"));
         assert_eq!(page_words(&mut app), "");
         app.ask(&format!("commit {says}"));
-        app.click("chip project");
         choose(&mut app);
         until(|| in_front(&mut app) == Some(own));
         within(&mut app, own, |app| {

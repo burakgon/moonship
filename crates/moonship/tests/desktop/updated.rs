@@ -76,6 +76,7 @@ fn with_a_hook(host: &Client) {
 #[test]
 fn a_window_left_open_over_an_update_clones_a_project() {
     let host = Client::new();
+    beginning::github(&host, &["charm/gum"]);
     let orbit = repository(&host, "Orbit");
     host.ok(&["projects", "add", orbit.to_str().unwrap()]);
     let installed = Installed::new(&host, |_| {});
@@ -83,13 +84,12 @@ fn a_window_left_open_over_an_update_clones_a_project() {
     app.ask("resize 1736 1100");
     until(|| app.row("local.Orbit").is_some());
     installed.update();
-    app.ask("settings projects");
-    app.click("button projects-add");
-    app.click("projects-choice mode-address");
-    app.click("projects-field address");
-    app.ask(&format!("paste {}", orbit.display()));
-    app.click("button projects-clone");
-    see(&mut app, " done | Cloned into ~/");
+    starting::new_card(&mut app);
+    beginning::take_address(&mut app, "https://github.com/charm/gum", "gum");
+    until(|| start_says(&mut app) == "Clone");
+    app.ask(starting::RETURN);
+    until(|| starting::note_of(&mut app) == Some(("plain".into(), "Cloned just now.".into())));
+    until(|| app.row("local.gum").is_some());
 }
 
 #[test]

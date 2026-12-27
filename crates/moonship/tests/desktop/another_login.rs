@@ -235,7 +235,7 @@ read line
 "#;
 
 #[test]
-fn agents_at_work_words_not_sent_and_a_temp_project_are_named_and_conversations_come_back() {
+fn agents_at_work_words_not_sent_and_a_shell_without_a_project_are_named_and_conversations_come_back() {
     const CONVERSATION: &str = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
     let home = Home::new();
     crate::made_up::agent(&home.client.0, "codex");

@@ -469,33 +469,6 @@ fn the_eye_of_a_variable_leaves_what_is_typed_and_says_why_it_shows_none() {
 }
 
 #[test]
-fn what_is_typed_as_a_clone_or_a_new_project_begins_stays_in_its_field() {
-    let host = Client::new();
-    let orbit = project(&host, "Orbit");
-    let mut app = page(&host, &["local.Orbit"]);
-    app.click("button projects-add");
-    app.click("projects-choice mode-address");
-    app.click("projects-field address");
-    app.ask(&format!("paste {orbit}"));
-    // The next address is typed over it before the clone was said to begin.
-    let next = |button: &str, name: &str, words: &str| [format!("click-on button {button}"), format!("click-on projects-field {name}"), "select-all".into(), format!("commit {words}")];
-    app.at_once(&next("projects-clone", "address", "team/lantern"));
-    let done = |app: &mut App, how: &str, name: &str| until(|| app.scene().lines().any(|line| line.contains(&format!(" done | {how} ~/")) && line.contains(&format!("/{name}."))));
-    done(&mut app, "Cloned into", "Orbit");
-    assert_eq!(field(&mut app, "address").as_deref(), Some("team/lantern"), "{}", app.scene());
-    app.click("projects-choice mode-new");
-    app.click("projects-field new-name");
-    type_keys(&mut app, "Atlas");
-    app.at_once(&next("projects-make", "new-name", "Lantern"));
-    done(&mut app, "Made", "atlas");
-    assert_eq!(field(&mut app, "new-name").as_deref(), Some("Lantern"), "{}", app.scene());
-    // One left as it was goes from its field with what was made of it.
-    app.click("button projects-make");
-    done(&mut app, "Made", "lantern");
-    assert_eq!(field(&mut app, "new-name").as_deref(), Some(""), "{}", app.scene());
-}
-
-#[test]
 fn what_was_said_of_one_computer_goes_as_another_ones_tab_is_shown() {
     let pair = Pair::new();
     project(&pair.here, "Orbit");
@@ -510,19 +483,6 @@ fn what_was_said_of_one_computer_goes_as_another_ones_tab_is_shown() {
     app.click("projects-tab studio");
     see(&mut app, "\nprojects-row Lantern ");
     assert!(!refused(&mut app), "{}", app.scene());
-    app.click("projects-tab local");
-    see(&mut app, "\nprojects-row Orbit ");
-    // A project made on this computer is shown on its own tab.
-    app.click("button projects-add");
-    app.click("projects-choice mode-new");
-    app.click("projects-field new-name");
-    type_keys(&mut app, "Atlas");
-    app.click("button projects-make");
-    see(&mut app, "\nbutton projects-show-project ");
-    app.click("projects-tab studio");
-    see(&mut app, "\nprojects-row Lantern ");
-    let scene = app.scene();
-    assert!(scene.contains("\nprojects-field new-name ") && !scene.contains("projects-show-project") && !scene.contains(" | Made "), "{scene}");
 }
 
 #[test]
@@ -604,39 +564,4 @@ fn what_stays_of_a_long_list_of_workspaces_is_in_sight_as_the_others_are_deleted
     app.click("button projects-delete");
     until(|| ticks(&mut app).len() == 1);
     until(|| ticks(&mut app)[0].starts_with("projects-tick Task-12 ") && !ticks(&mut app)[0].contains(" hidden"));
-}
-
-#[test]
-fn add_project_names_the_folder_a_new_project_gets() {
-    let host = Client::new();
-    project(&host, "Orbit");
-    let mut app = page(&host, &["local.Orbit"]);
-    app.click("button projects-add");
-    app.click("projects-choice mode-new");
-    app.click("projects-field new-name");
-    type_keys(&mut app, "My Lantern");
-    until(|| app.scene().lines().any(|line| line.contains(" | It is made at ~/") && line.contains("/my-lantern, with Git")));
-    app.click("button projects-make");
-    until(|| app.scene().lines().any(|line| line.contains(" done | Made ~/") && line.contains("/my-lantern.")));
-}
-
-/// An address that was copied is offered in Add Project, on Linux as soon as
-/// the clipboard told it, while none is typed.
-#[test]
-fn add_project_offers_the_address_that_was_copied() {
-    const ADDRESS: &str = "https://github.com/orbit/lantern.git";
-    let host = Client::new();
-    project(&host, "Orbit");
-    let mut app = page(&host, &["local.Orbit"]);
-    app.ask(&format!("paste {ADDRESS}"));
-    super::dropping::clipboard_waits(&mut app);
-    app.ask("command 340");
-    see(&mut app, "\nprojects-choice mode-address ");
-    app.click("projects-choice mode-address");
-    see(&mut app, "\nprojects-field address ");
-    super::dropping::clipboard_answers(&mut app);
-    until(|| app.scene().lines().any(|line| line.starts_with("button projects-paste ") && line.ends_with(&format!(" | Paste {ADDRESS}"))));
-    app.click("button projects-paste");
-    until(|| field(&mut app, "address").as_deref() == Some(ADDRESS));
-    until(|| !app.scene().contains("\nbutton projects-paste "));
 }
