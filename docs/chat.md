@@ -874,7 +874,7 @@ has no `turn`; a message sent into a running turn has it.
             the `address` it was cloned from, and where the person has the project on another computer too,
             `"private":[{"path":".env","size":812}]`, the files with a key in them that stayed there, with `from`, that
             computer's name, and `root`, the project's folder there. A client that reaches that computer offers a tick
-            for each, all off, and says the ticked ones in the answer's `copy`.
+            for each, all off, with that folder beside it, and says the ticked ones in the answer's `copy`.
     plan    {"steps":[{"text","state":"next|doing|done","does"?}]}    one per turn, replaced as it goes; Claude Code's list
             of tasks is told as one (0.48), but for one that was all done as the turn began. `does` (0.49): the words
             for a step while it is under way ("Running the tests"), where the agent has some
@@ -1269,7 +1269,10 @@ are refused: a client that lets a person change what waits takes it back with `d
          `words` go with the answer where the agent takes them there, as with Claude Code's "no"; else they are the
          person's next message, sent as any other. Nothing said is dropped.
          `"copy":[".env"]` (0.50) with a yes to a folder: those of the question's `private` that are to come along. The
-         program names them in `wants` and the client brings each.
+         program names them in `wants` and the client that said so brings each: only what was ticked on it, from the
+         `from` and `root` that stood beside the tick, whatever `wants` and the card say by then, as any program of
+         that account can answer where the chat's does. After `copy-again` it brings what that note names, and shows
+         where from.
     {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
     {"key","do":"bring","path":".env","data":BASE64} {"key","do":"bring","path":".env","failed":"studio is not connected."}
                                                                      (0.50) one of `wants`, as `projects left-file` of the

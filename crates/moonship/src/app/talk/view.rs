@@ -419,10 +419,9 @@ pub struct Talk {
     pub(super) going: super::going_on::Line,
     /// The notes on the lines of its plans.
     pub(super) plans: super::plan_notes::Plans,
-    /// Whether what the chat's program wants of the files that stayed behind
-    /// is brought from here, where they were ticked, and what of it is on its
-    /// way (0.50).
-    pub(super) brings: bool,
+    /// The files that stayed behind which are brought from here, where they
+    /// were ticked, and what of them is on its way (0.50).
+    pub(super) brings: Option<super::asking::Behind>,
     pub(super) bringing: Vec<String>,
 }
 
@@ -430,7 +429,7 @@ pub struct Talk {
 /// Terminal.
 pub(super) const TERMINAL: &str = "terminal";
 /// That of a note about a file that was not copied: once more (0.50).
-const COPY_AGAIN: &str = "copy-again";
+pub(super) const COPY_AGAIN: &str = "copy-again";
 
 /// What a chat asks the window to do.
 #[derive(Debug, Clone)]
@@ -617,7 +616,7 @@ impl Talk {
             waker,
             going: Default::default(),
             plans: super::plan_notes::Plans::new(name.filter(|_| !followed)),
-            brings: false,
+            brings: None,
             bringing: Vec::new(),
             beside: Vec::new(),
             files: None,
@@ -1473,8 +1472,7 @@ impl Talk {
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
                     // What was not copied is brought once more, from here.
                     Act::Note(id, action) if action == COPY_AGAIN => {
-                        self.brings = true;
-                        self.bringing.clear();
+                        self.bring_again(id);
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
                     }
                     Act::Note(id, action) => {

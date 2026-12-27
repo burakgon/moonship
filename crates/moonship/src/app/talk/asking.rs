@@ -8,7 +8,8 @@ use super::answers::{AGAIN, LINGERS};
 use super::question::{FOLDED, Laid, Own, aside_of, said_lines};
 use super::text::Ink;
 use super::{sending, text};
-use super::view::{TERMINAL, Talk, Want};
+use super::model::{Conversation, Host, Item};
+use super::view::{COPY_AGAIN, TERMINAL, Talk, Want};
 use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
@@ -137,10 +138,65 @@ pub struct Asking {
     pub folded: bool,
     /// Of what shows a choice, how far it was moved in its box.
     pub moved: super::preview::Moved,
-    /// Which of the files that stayed behind are copied after a yes, by their
-    /// paths, none at first; and whether several of them stand in a list.
-    pub ticked: Vec<String>,
+    /// Which of the files that stayed behind are copied after a yes, none at
+    /// first; and whether several of them stand in a list.
+    pub ticked: Behind,
     pub listed: bool,
+}
+
+/// Files of a project on another computer, each as a person read it before
+/// they said that it may come: the computer as an order names it, the
+/// project's folder there and their paths in it (0.50).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Behind {
+    from: String,
+    root: String,
+    paths: Vec<String>,
+    /// Of what is brought: the chat's program wanted some of it.
+    wanted: bool,
+}
+
+impl Behind {
+    /// All that the card `ask` offers.
+    fn of(ask: &J) -> Behind {
+        let word = |key: &str| ask.str(key).unwrap_or_default().to_owned();
+        Behind { from: word("from"), root: word("root"), paths: behind(ask).into_iter().map(str::to_owned).collect(), wanted: false }
+    }
+
+    /// The same project's, whichever of its files.
+    fn beside(&self, other: &Behind) -> bool {
+        (&self.from, &self.root) == (&other.from, &other.root)
+    }
+
+    fn has(&self, path: &str) -> bool {
+        self.paths.iter().any(|one| one == path)
+    }
+
+    /// Their folder as a person reads it, whose computer does not tell its
+    /// home: none where that is not said, and they cannot be asked for.
+    fn folder(&self) -> Option<String> {
+        let home = crate::app::sidebar::home_of(&self.root).to_owned();
+        self.root.starts_with('/').then(|| Host { home, ..Host::default() }.short(&self.root))
+    }
+}
+
+/// What a press on Try Again under `note` brings from here: the files it says
+/// were not copied, of those that a card before it offered, from where that
+/// card has them. Another device may have been the one they were ticked on.
+fn tried_again(conv: &Conversation, note: &Item) -> Option<Behind> {
+    note.j.arr("actions").iter().find(|action| action.str("id") == Some(COPY_AGAIN))?;
+    let ask = conv.items.iter().rfind(|item| item.kind == "ask" && of_trust(item) && !behind(&item.j).is_empty())?;
+    let mut all = Behind::of(&ask.j);
+    all.paths.retain(|path| note.str("text").lines().any(|line| line.strip_prefix(path.as_str()).is_some_and(|rest| rest.starts_with(" was not copied"))));
+    Some(all).filter(|all| !all.paths.is_empty())
+}
+
+/// Where the files are that a press on Try Again under `note` brings: a note
+/// says of them only what the chat's program wrote.
+pub(super) fn where_again(conv: &Conversation, note: &Item) -> Option<String> {
+    let again = tried_again(conv, note)?;
+    let (from, folder) = (amid(conv.host.near(&again.from)?), again.folder()?);
+    Some(format!("{} in {folder} on {from}.", if again.paths.len() == 1 { "It is" } else { "They are" }))
 }
 
 /// The most rows of a command an approval shows at once, the least it
@@ -280,9 +336,15 @@ impl Approval {
         let ticks = ask.j.arr("ticks").iter().map(|tick| {
             let pick = tick.num("n").map_or(Pick::Ticks, |n| Pick::Tick(n as usize));
             let room = inner - TICK_IN - if pick == Pick::Ticks { 20. } else { 0. };
-            let (before, path, after) = (tick.str("before").unwrap_or_default(), one(tick.str("path").unwrap_or_default()), tick.str("after").unwrap_or_default());
-            let left = room - text::wide(Style::Entry, before) - text::wide(Style::Entry, after);
-            (pick, format!("{before}{}{after}", if path.is_empty() { path } else { text::folder(&path, Style::Entry, left.max(40.)) }), tick.flag("on"))
+            let of = |key: &str| tick.str(key).unwrap_or_default();
+            let (before, path, between, folder, after) = (of("before"), one(of("path")), of("between"), one(of("folder")), of("after"));
+            let wide = |words: &str| text::wide(Style::Entry, words);
+            let left = room - wide(before) - wide(between) - wide(after);
+            // What names each at its end stays: the folder is cut first, and
+            // the file where that is not enough.
+            let folder = text::folder(&folder, Style::Entry, (left - wide(&path)).max(left / 2.).max(40.));
+            let path = text::folder(&path, Style::Entry, (left - wide(&folder)).max(40.));
+            (pick, format!("{before}{path}{between}{folder}{after}"), tick.flag("on"))
         });
         let ticks = ticks.collect();
         Approval { title, beside, under, folders, goes, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall, ticks }
@@ -435,6 +497,8 @@ impl Talk {
         }
         self.not_taken = Some(why.clone());
         self.composer.warning = Some(why);
+        // Nothing comes along with a yes that was none.
+        self.brings.take_if(|_| request.get("copy").is_some());
         // Never dropped: after what stands in the field, if anything. Notes
         // whose plan the chat left since come with them, all as it went.
         let all = request.str("words").filter(|all| self.notes_left(all));
@@ -505,42 +569,58 @@ impl Talk {
         } else if !host.called.is_empty() {
             ask.set("on", host.called.as_str());
         }
-        let Some(from) = ask.str("from").and_then(|from| host.near(from)).map(amid) else { return };
-        let asking = self.asking.as_ref();
-        let behind = behind(ask);
-        let tick = |n: usize, path: &str| {
-            let on = asking.is_some_and(|a| a.ticked.iter().any(|ticked| ticked == path));
-            J::obj().with("n", n).with("path", path).with("on", on)
-        };
-        let after = format!(" here from {from}");
-        let ticks: Vec<J> = match behind.as_slice() {
+        let offered = Behind::of(ask);
+        let Some((from, folder)) = host.near(&offered.from).map(amid).zip(offered.folder()) else { return };
+        let ticked = self.ticked(&offered);
+        let tick = |n: usize, path: &str| J::obj().with("n", n).with("path", path).with("on", ticked.is_some_and(|ticked| ticked.has(path)));
+        // Which project of the person's they are of is said before the tick: an
+        // order names any that it likes.
+        let there = |tick: J, more: &str| tick.with("between", " here from ").with("folder", folder.as_str()).with("after", format!(" on {from}{more}"));
+        let ticks: Vec<J> = match offered.paths.as_slice() {
             [] => return,
-            [path] => vec![tick(0, path).with("before", "Copy ").with("after", after)],
+            [path] => vec![there(tick(0, path).with("before", "Copy "), "")],
             several => {
-                let listed = asking.is_some_and(|a| a.listed);
-                let open = J::obj().with("before", format!("Copy {} files{after}{}", several.len(), if listed { "" } else { "…" })).with("on", listed);
+                let listed = self.asking.as_ref().is_some_and(|a| a.listed);
+                let open = there(J::obj().with("before", format!("Copy {} files", several.len())).with("on", listed), if listed { "" } else { "…" });
                 std::iter::once(open).chain(several.iter().enumerate().filter(|_| listed).map(|(n, path)| tick(n, path))).collect()
             }
         };
         ask.set("ticks", ticks);
     }
 
-    /// Brings what the chat's program still wants of the files that were
-    /// ticked, each once: where they were ticked, or tried again.
+    /// What is ticked of what the card offers as it stands: nothing where it
+    /// was of another project as that was done.
+    fn ticked(&self, offered: &Behind) -> Option<&Behind> {
+        self.asking.as_ref().map(|a| &a.ticked).filter(|ticked| ticked.beside(offered))
+    }
+
+    /// Brings what the chat's program still wants of the files that a person
+    /// ticked here, or tried again, each once. Whatever else it asks for stays
+    /// where it is, and so does a file of another project: any program of that
+    /// computer can answer where a chat's own does.
     pub(super) fn bring_wanted(&mut self) {
         let wanted: Vec<String> = self.conv.state.arr("wants").iter().filter_map(|want| want.str("path")).map(str::to_owned).collect();
         self.bringing.retain(|path| wanted.contains(path));
-        if !self.brings {
+        let Some(brings) = &mut self.brings else { return };
+        if wanted.is_empty() {
+            // All of it came, or was given up: that was what they said yes to.
+            self.brings.take_if(|brings| brings.wanted);
             return;
         }
-        let ask = self.conv.items.iter().rfind(|item| item.kind == "ask" && of_trust(item) && !item.j.arr("private").is_empty());
-        let Some((from, root)) = ask.map(|ask| (ask.str("from").to_owned(), ask.str("root").to_owned())) else { return };
-        for path in wanted {
+        brings.wanted = true;
+        for path in wanted.into_iter().filter(|path| brings.has(path)) {
             if !self.bringing.contains(&path) {
-                self.wants.push(Want::Bring { terminal: self.terminal, from: from.clone(), root: root.clone(), path: path.clone() });
+                self.wants.push(Want::Bring { terminal: self.terminal, from: brings.from.clone(), root: brings.root.clone(), path: path.clone() });
                 self.bringing.push(path);
             }
         }
+    }
+
+    /// A press on Try Again under the note `id`: what it names is brought from
+    /// here.
+    pub(super) fn bring_again(&mut self, id: &str) {
+        self.brings = self.conv.get(id).and_then(|note| tried_again(&self.conv, note));
+        self.bringing.clear();
     }
 
     /// Hands the chat's program a file from another computer, or why it did
@@ -637,10 +717,10 @@ impl Talk {
             request.set("words", with_notes);
         }
         // What was ticked is copied after a yes alone.
-        let ticked = self.asking.as_ref().map(|a| a.ticked.clone()).filter(|ticked| trust && !ticked.is_empty());
+        let ticked = self.open_ask().filter(|_| trust).and_then(|ask| self.ticked(&Behind::of(&ask.j))).cloned().filter(|ticked| !ticked.paths.is_empty());
         if let Some(ticked) = ticked.filter(|_| !self.choices().iter().any(|c| c.0 == choice && c.3)) {
-            request.set("copy", ticked.into_iter().map(J::from).collect::<Vec<_>>());
-            self.brings = true;
+            request.set("copy", ticked.paths.iter().map(|path| J::from(path.as_str())).collect::<Vec<_>>());
+            self.brings = Some(ticked);
         }
         self.answer_sent = Some(Instant::now());
         // Why the one before did not go is over.
@@ -743,11 +823,16 @@ impl Talk {
                 }
             }
             Pick::Tick(n) => {
-                let path = self.open_ask().and_then(|ask| behind(&ask.j).get(*n).map(|path| (*path).to_owned()));
-                if let (Some(path), Some(a)) = (path, &mut self.asking) {
-                    match a.ticked.iter().position(|ticked| *ticked == path) {
-                        Some(at) => drop(a.ticked.remove(at)),
-                        None => a.ticked.push(path),
+                let offered = self.open_ask().map(|ask| Behind::of(&ask.j));
+                if let (Some(mut offered), Some(a)) = (offered, &mut self.asking) {
+                    let Some(path) = offered.paths.get(*n).cloned() else { return };
+                    if !a.ticked.beside(&offered) {
+                        offered.paths.clear();
+                        a.ticked = offered;
+                    }
+                    match a.ticked.paths.iter().position(|ticked| *ticked == path) {
+                        Some(at) => drop(a.ticked.paths.remove(at)),
+                        None => a.ticked.paths.push(path),
                     }
                 }
             }
@@ -1543,23 +1628,23 @@ pub(super) mod tests {
             let mut talk = chat();
             talk.conv.stands(near(""));
             hears(&mut talk, &trust("t1", &[".env"]));
-            assert_eq!(ticks(&talk), [("Copy .env here from workbench".to_owned(), false)]);
+            assert_eq!(ticks(&talk), [("Copy .env here from ~/orbit on workbench".to_owned(), false)]);
             let told = |talk: &Talk| talk.asked.last().unwrap().1.get("copy").map(J::text);
             // Unticked, nothing is said of it.
             talk.allow("trust");
             assert_eq!(told(&talk), None);
-            assert!(!talk.brings);
+            assert_eq!(talk.brings, None);
 
             // Asked anew it is off again; a no takes nothing along.
             hears(&mut talk, &tells("t1", r#""of":"allow","trust":true"#, "answered"));
             hears(&mut talk, &trust("t2", &[".env"]));
             tick(&mut talk, 0);
-            assert_eq!(ticks(&talk), [("Copy .env here from workbench".to_owned(), true)]);
+            assert_eq!(ticks(&talk), [("Copy .env here from ~/orbit on workbench".to_owned(), true)]);
             talk.allow("deny");
             assert_eq!(told(&talk), None);
             hears(&mut talk, &tells("t2", r#""of":"allow","trust":true"#, "answered"));
             hears(&mut talk, &trust("t3", &[".env"]));
-            assert_eq!(ticks(&talk), [("Copy .env here from workbench".to_owned(), false)]);
+            assert_eq!(ticks(&talk), [("Copy .env here from ~/orbit on workbench".to_owned(), false)]);
             tick(&mut talk, 0);
             talk.allow("trust");
             assert_eq!(told(&talk).as_deref(), Some(r#"[".env"]"#));
@@ -1576,6 +1661,73 @@ pub(super) mod tests {
             assert_eq!(last(&talk), r#"{"do":"bring","path":".env","failed":"workbench is not connected."}"#);
         }
 
+        /// What is fetched for the chat, each by its folder and its path.
+        fn fetched(talk: &mut Talk) -> Vec<String> {
+            let wants = talk.wants.extract_if(.., |want| matches!(want, Want::Bring { .. }));
+            wants.filter_map(|want| if let Want::Bring { from, root, path, .. } = want { Some(format!("{from}:{root}/{path}")) } else { None }).collect()
+        }
+
+        fn wants(paths: &[&str]) -> String {
+            let paths: Vec<String> = paths.iter().map(|path| format!(r#"{{"path":"{path}"}}"#)).collect();
+            format!(r#"{{"state":{{"wants":[{}]}}}}"#, paths.join(","))
+        }
+
+        /// Any program of a chat's computer can speak in the place of the
+        /// chat's own: it gets what was ticked, from the folder that stood
+        /// beside the tick, and nothing else it asks for, then or later.
+        #[test]
+        fn nothing_is_brought_but_what_was_ticked_whatever_the_chat_wants() {
+            let mut talk = chat();
+            talk.conv.stands(near(""));
+            hears(&mut talk, &trust("t1", &[".env", "key.pem"]));
+            talk.card_press(&Pick::Ticks);
+            tick(&mut talk, 0);
+            talk.allow("trust");
+            let bank = tells("t1", r#""of":"allow","trust":true,"from":"WORKBENCH","root":"/home/ada/bank","private":[{"path":".env"},{"path":"key.pem"}]"#, "answered");
+            hears(&mut talk, &[bank, vec![wants(&["key.pem", "../bank/.env", ".env"])]].concat());
+            assert_eq!(fetched(&mut talk), ["WORKBENCH:/home/ada/orbit/.env"]);
+            // It has it, or went without: one yes is for one copy.
+            hears(&mut talk, &[wants(&[])]);
+            hears(&mut talk, &[wants(&[".env", "key.pem"])]);
+            assert_eq!((fetched(&mut talk), &talk.brings), (vec![], &None));
+
+            // A yes that another one was faster with brings nothing either.
+            let mut talk = chat();
+            talk.conv.stands(near(""));
+            hears(&mut talk, &trust("t1", &[".env"]));
+            tick(&mut talk, 0);
+            talk.allow("trust");
+            let key = talk.asked.last().unwrap().0.clone();
+            hears(&mut talk, &[refused(&key, "It was answered on iPhone."), wants(&[".env"])]);
+            assert_eq!(fetched(&mut talk), Vec::<String>::new());
+        }
+
+        /// The card says which project they are of, and a tick is for that one:
+        /// told of another it is off again.
+        #[test]
+        fn a_tick_is_for_the_folder_that_stands_beside_it() {
+            let mut talk = chat();
+            talk.conv.stands(near(""));
+            let of = |root: &str| trust("t1", &[".env"]).into_iter().map(|line| line.replace("/home/ada/orbit", root)).collect::<Vec<_>>();
+            hears(&mut talk, &of("/home/ada/orbit"));
+            tick(&mut talk, 0);
+            assert_eq!(ticks(&talk), [("Copy .env here from ~/orbit on workbench".to_owned(), true)]);
+            hears(&mut talk, &of("/srv/work/bank"));
+            assert_eq!(ticks(&talk), [("Copy .env here from /srv/work/bank on workbench".to_owned(), false)]);
+            talk.allow("trust");
+            assert_eq!((talk.asked.last().unwrap().1.get("copy"), &talk.brings), (None, &None));
+            // In a narrow window its own name is what stays of it.
+            let card = talk.ask_shown().unwrap().into_owned();
+            for width in (340..700).step_by(7).map(f64::from) {
+                let (_, words, _) = Approval::of(&card, width).ticks.remove(0);
+                assert!(words.starts_with("Copy .env here from ") && words.contains("bank on workbench"), "{width}: {words}");
+            }
+            // One that does not say which is offered to nobody.
+            hears(&mut talk, &tells("t1", r#""of":"allow","trust":true"#, "answered"));
+            hears(&mut talk, &trust("t2", &[".env"]).into_iter().map(|line| line.replace(r#""root":"/home/ada/orbit","#, "")).collect::<Vec<_>>());
+            assert!(ticks(&talk).is_empty());
+        }
+
         /// Where another device ticked it, that one brings it.
         #[test]
         fn what_another_device_ticked_is_not_brought_from_here() {
@@ -1588,10 +1740,18 @@ pub(super) mod tests {
             // It was not copied, and is tried once more from here.
             let note = r#"{"set":[{"id":"n1","kind":"note","at":9,"tone":"bad","text":".env was not copied: this repository would commit it.","actions":[{"id":"copy-again","name":"Try Again"},{"id":"copy-without","name":"Go On Without It"}]}]}"#;
             hears(&mut talk, &[note.into(), r#"{"state":{"wants":[]}}"#.into()]);
+            // Where it would be fetched is said there by the window itself.
+            let from = |talk: &Talk| where_again(&talk.conv, talk.conv.get("n1").unwrap());
+            assert_eq!(from(&talk).as_deref(), Some("It is in ~/orbit on workbench."));
             talk.press(&super::super::super::view::Hit::Act(super::super::super::feed::Act::Note("n1".into(), "copy-again".into())));
             assert_eq!(last(&talk), r#"{"do":"act","id":"n1","action":"copy-again"}"#);
-            hears(&mut talk, &[r#"{"state":{"wants":[{"path":".env"}]}}"#.into()]);
-            assert!(talk.wants.iter().any(|want| matches!(want, Want::Bring { .. })));
+            // And of what was offered only what the note names.
+            hears(&mut talk, &tells("t1", r#""of":"allow","trust":true,"from":"WORKBENCH","root":"/home/ada/bank","private":[{"path":".env"},{"path":"key.pem"}]"#, "answered"));
+            hears(&mut talk, &[wants(&[".env", "key.pem"])]);
+            assert_eq!(fetched(&mut talk), ["WORKBENCH:/home/ada/orbit/.env"]);
+            // A computer that cannot be asked is not named as where it is.
+            talk.conv.stands(super::super::super::model::Host { near: Vec::new(), ..near("") });
+            assert_eq!(from(&talk), None);
         }
 
         /// Several stand behind one row that opens to a tick for each; and
@@ -1601,10 +1761,10 @@ pub(super) mod tests {
             let mut talk = chat();
             talk.conv.stands(near(""));
             hears(&mut talk, &trust("t1", &[".env", "server/.env.local", "key.pem"]));
-            assert_eq!(ticks(&talk), [("Copy 3 files here from workbench…".to_owned(), false)]);
+            assert_eq!(ticks(&talk), [("Copy 3 files here from ~/orbit on workbench…".to_owned(), false)]);
             let shut = talk.approval().unwrap().height(0);
             talk.card_press(&Pick::Ticks);
-            let each = |on: bool| [("Copy 3 files here from workbench".to_owned(), true), (".env".to_owned(), false), ("server/.env.local".to_owned(), on), ("key.pem".to_owned(), false)];
+            let each = |on: bool| [("Copy 3 files here from ~/orbit on workbench".to_owned(), true), (".env".to_owned(), false), ("server/.env.local".to_owned(), on), ("key.pem".to_owned(), false)];
             assert_eq!(ticks(&talk), each(false));
             assert_eq!(talk.approval().unwrap().height(0) - shut, 3. * TICK);
             talk.card_press(&Pick::Tick(1));

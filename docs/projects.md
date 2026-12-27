@@ -390,10 +390,10 @@ work waits for it. No program of the repository runs while it is cloned.
 - **You are asked whether you trust the folder** once it is there, before
   anything is put into it, a setup runs or an agent starts. Files with a key in
   them that stayed behind on another of your computers, such as `.env`, can come
-  along with your yes, each by its own tick: only you can read the copy, no file
-  that is there is replaced, and Git is told to leave it out. Where Git would
-  commit it all the same, it is not copied, and you are told before anything goes.
-  A clone that a program began offers none.
+  along with your yes, each by its own tick, which says the folder it is in there:
+  only you can read the copy, no file that is there is replaced, and Git is told
+  to leave it out. Where Git would commit it all the same, it is not copied, and
+  you are told before anything goes. A clone that a program began offers none.
 - **Stop, and a clone that fails,** give back all you wrote. **New Work** comes
   back with the address and every word, also those that had not gone yet, and
   says why, such as “Couldn’t clone it: github.com did not answer.”, with what

@@ -1723,7 +1723,14 @@ impl<'a> Builder<'a> {
             }
             "note" => {
                 let room = width - indent - 24.;
-                let laid = self.laid(item, 0, Lay::Note(room));
+                let mut laid = self.laid(item, 0, Lay::Note(room));
+                let from = super::asking::where_again(self.c, item);
+                if let Some(from) = &from {
+                    let mut whole = (*laid).clone();
+                    let look = text::Look { style: Style::Entry, line: 20., ink: Ink::Secondary };
+                    whole.height += text::paragraph(&text::plain(from), look, room, 0., whole.height, &mut whole.lines);
+                    laid = Rc::new(whole);
+                }
                 // Its buttons, or the one of a note that has one.
                 let button = |a: &crate::chat::js::J| Some((a.str("id")?.to_owned(), a.str("name")?.to_owned()));
                 let mut actions: Vec<(String, String)> = item.j.arr("actions").iter().filter_map(button).take(3).collect();
@@ -1739,7 +1746,9 @@ impl<'a> Builder<'a> {
                 // that ran out was no failure to warn of.
                 let tone = if plan_note(item) { "plain" } else { super::asleep::tone(item) };
                 self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: tone.to_owned(), actions }, act);
-                self.laid_by(Lay::Note(room));
+                if from.is_none() {
+                    self.laid_by(Lay::Note(room));
+                }
             }
             "turn" => {}
             _ => {
