@@ -1,0 +1,69 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.Bridge
+import com.bgnresearch.moonship.bridge.BytePipe
+import com.bgnresearch.moonship.bridge.Greeting
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.LinkedBlockingQueue
+import kotlinx.coroutines.runBlocking
+
+/** The wire to a computer that is made up. What is asked of it in words, by the number of that request and those, [answers] says at once, or refuses with a [No]; of anything else it
+ * knows nothing. */
+internal class ToldWire(private val answers: (request: Int, words: List<String>) -> String) : BytePipe {
+    /** What a computer refuses, in its own words. */
+    class No(words: String) : Exception(words)
+
+    private val out = LinkedBlockingQueue<ByteArray>()
+    private var rest = ByteArray(0)
+    private var asked = ByteArray(0)
+
+    /** The app's end of it, which is there from now on. It is started on the main thread. */
+    fun bridge(): Bridge {
+        out += Greeting("AAECAwQFBgcICQoLDA0ODw==", "AAECAwQFBgcICQoL").encoded()
+        return runBlocking { Bridge.prepare(this@ToldWire) }
+    }
+
+    override fun read(target: ByteArray, offset: Int, count: Int): Int {
+        if (rest.isEmpty()) rest = out.take()
+        val some = minOf(count, rest.size)
+        rest.copyInto(target, offset, 0, some)
+        rest = rest.copyOfRange(some, rest.size)
+        return some
+    }
+
+    override fun write(bytes: ByteArray, offset: Int, count: Int) {
+        asked += bytes.copyOfRange(offset, offset + count)
+        while (asked.size >= 9) {
+            val head = ByteBuffer.wrap(asked).order(ByteOrder.LITTLE_ENDIAN)
+            val (kind, id, size) = Triple(head.get().toInt(), head.getInt(), head.getInt())
+            if (asked.size < 9 + size) return
+            val body = asked.copyOfRange(9, 9 + size)
+            asked = asked.copyOfRange(9 + size, asked.size)
+            if (kind == 5) out += packet(6, id, ByteArray(0))
+            if (kind == 2) out += packet(2, id, answer(ByteBuffer.wrap(body, 4, size - 4).order(ByteOrder.LITTLE_ENDIAN)).let { number(it.size) + it })
+        }
+    }
+
+    override fun close() { out += ByteArray(0) }
+
+    private fun number(value: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()
+    private fun packet(kind: Int, id: Int, body: ByteArray) = ByteArrayOutputStream().apply { write(kind); write(number(id)); write(number(body.size)); write(body) }.toByteArray()
+    private fun words(tag: Int, words: String) = byteArrayOf(tag.toByte()) + number(words.toByteArray().size) + words.toByteArray()
+
+    private fun answer(request: ByteBuffer): ByteArray {
+        val number = request.get().toInt() and 255
+        if (number !in WORDS) return words(4, "Unknown request.")
+        val said = List(request.getInt()) { ByteArray(request.getInt()).also(request::get).decodeToString() }
+        return try { words(18, answers(number, said)) } catch (no: No) { words(4, no.message.orEmpty()) }
+    }
+
+    companion object {
+        /** The numbers of the requests that are words: what `moonship projects`, `moonship list` and `moonship mcp` take. */
+        const val PROJECTS = 56
+        const val LIST = 130
+        const val AGENTS = 62
+        private val WORDS = setOf(PROJECTS, LIST, AGENTS)
+    }
+}

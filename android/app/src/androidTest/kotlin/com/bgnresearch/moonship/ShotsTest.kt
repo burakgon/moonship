@@ -1047,9 +1047,8 @@ internal class ShotsTest : ProjectClient() {
     /** A computer of before profiles (run with bin-0240): a row for each agent, nothing of a plan, started as 0.24 did. */
     @Test fun profilesEarlier() {
         home()
-        // No rings in its heading: an earlier computer says nothing of plans.
+        // No rings in the list: an earlier computer says nothing of plans.
         val host = ui.runOnUiThread { fleet.saved.first() }
-        ui.onNodeWithTag("computer-" + host.id).assertExists()
         Thread.sleep(1_500)
         assertEquals(0, ui.onAllNodesWithTag("usage-rings").fetchSemanticsNodes().size)
         capture("heading-earlier-$theme")

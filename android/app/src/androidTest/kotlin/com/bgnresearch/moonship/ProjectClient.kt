@@ -21,21 +21,16 @@ internal abstract class ProjectClient : EmulatorClient() {
         return id
     }
 
-    /** The first workspace that is [one], in front by its row in the list. A project's own row opens the project's page: what is open in its folder stands in the
-     * list by its agent's row, else on that page. The id of the workspace. */
+    /** The first workspace that is [one], in front by its row in the list. What is open in a project's own folder stands there by its agent's row, and a Terminal without one in none: its
+     * project's name leads to it where nothing else is there to lead to, and else it is a tab of the session. The id of the workspace. */
     protected fun openRow(host: Computer, one: (WorkspaceInfo) -> Boolean): String {
         val row = ui.runOnUiThread<WorkspaceInfo> { host.projects.listing.workspaces.first(one) }
         fun find(tag: String) = ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag(tag))
         val first = row.terminals.firstOrNull()
-        if (row.folder == row.root && runCatching { find("agent-row-$first") }.isSuccess) click("agent-row-$first")
-        else {
-            find("workspace-${row.id}")
-            click("workspace-${row.id}")
-            if (row.folder == row.root) {
-                ui.waitUntil(10_000) { shown("new-workspace-open-$first") }
-                click("new-workspace-open-$first")
-            }
-        }
+        val tag = if (row.folder != row.root) "workspace-${row.id}" else if (runCatching { find("agent-row-$first") }.isSuccess) "agent-row-$first" else "project-${row.project}"
+        find(tag)
+        click(tag)
+        if (tag.startsWith("project-") && ui.runOnUiThread<Boolean> { host.selected != first }) ui.runOnUiThread { fleet.show(host, first) }
         waitFor("workspace ${row.name}") { host.projects.active?.id == row.id && fleet.selected === host }
         return row.id
     }

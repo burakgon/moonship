@@ -1,0 +1,284 @@
+package com.bgnresearch.moonship
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.Coming
+import com.bgnresearch.moonship.bridge.ListMark
+import com.bgnresearch.moonship.kit.Look
+import com.bgnresearch.moonship.kit.LookRule
+import com.bgnresearch.moonship.kit.Plane
+import java.io.File
+import kotlin.math.abs
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
+
+/** The one list of all computers, on computers that are told ([ToldList]): on a quiet day and a busy one, with a computer that does not answer, with work in no project, with a project on
+ * its way, with long names, with one computer alone, with none of them having anything; on a narrow phone, an ordinary one and beside the work of a wide window. It holds what is true of
+ * all of it: what can be pressed is large enough for a finger, the names stand in one column and what is at the end of a row in another, the arrow lies on no word, and no name that has
+ * room is cut. With `capture=yes` it leaves a picture of each; `looks`, `sizes` and `pages` name the few that are wanted. */
+@RunWith(Parameterized::class)
+internal class ListGalleryTest(private val look: Look) {
+    companion object {
+        @JvmStatic @Parameterized.Parameters(name = "{0}") fun looks() =
+            listOf("light", "dark", "oled").flatMap { theme -> listOf("en", "tr").flatMap { language -> listOf("1.0", "1.3", "2.0").map { Look(theme, language, it) } } }
+                .filter { look -> asked("looks")?.let { "$look" in it } ?: (look.text != "1.3" || look.theme == "dark") }
+
+        /** Of one kind these alone, where whoever runs this names them: `looks=light-tr-1.0,dark-en-1.0`. */
+        private fun asked(kind: String) = InstrumentationRegistry.getArguments().getString(kind)?.split(',')
+
+        private val NARROW = DpSize(320.dp, 700.dp)
+        private val PHONE = DpSize(411.dp, 860.dp)
+        /** The place of the list beside the work. */
+        private val BESIDE = DpSize(300.dp, 720.dp)
+    }
+
+    @get:Rule(order = 0) val around = LookRule(look)
+    @get:Rule(order = 1) val ui = createAndroidComposeRule<ComponentActivity>()
+    private val wrong = mutableListOf<String>()
+    private lateinit var list: ToldList
+    private var shown by mutableStateOf<Pair<String, DpSize>?>(null)
+
+    /** What the computers have, by the name of the picture. */
+    private val pages: Map<String, ToldList.() -> Unit> = linkedMapOf(
+        "day" to {
+            computer("Studio") {
+                project("orbit", ToldTab(1, "Keep the list still under a finger", wrote = hours(1)), works = listOf(
+                    ToldWork("w1", ToldTab(2, "Retry uploads that break off", wrote = hours(3)), branch = "retry-uploads", pull = ToldComputer.pull(41)),
+                    ToldWork("w2", ToldTab(3, "Say why a build failed", wrote = hours(9)))), mark = "O", color = 2)
+                project("notes", ToldTab(4, "Sort the drafts", wrote = days(2)), color = 4)
+                project("lumen", ToldTab(5, "zsh", maker = null, looked = days(3)), color = 6)
+            }
+            computer("workbench") {
+                project("hava-durumu", ToldTab(1, "Rüzgârı haritada göster", wrote = hours(5)), ToldTab(2, "Eksik istasyonları bul", wrote = hours(7)), color = 1)
+                project("atlas", ToldTab(3, "Name the layers", wrote = days(4)), ToldTab(4, "Read the tiles once", wrote = days(5)), color = 3)
+                project("kite", ToldTab(5, "Count the threads", wrote = days(12)), branch = "wind-tunnel", color = 5)
+            }
+        },
+        "busy" to {
+            computer("Studio") {
+                project("orbit", ToldTab(1, "Keep the list still under a finger", "working", since = minutes(4), wrote = minutes(12)),
+                    ToldTab(6, "Which rows move at all", "working", since = minutes(2), under = 1, maker = AgentProgram.Codex), works = listOf(
+                        ToldWork("w1", ToldTab(2, "Retry uploads that break off", "blocked", "Should a file of more than 2 GB be tried again from its start?", since = minutes(6), wrote = minutes(40)),
+                            pull = ToldComputer.pull(41, checks = "running")),
+                        ToldWork("w2", ToldTab(3, "Say why a build failed", "done", "The log of the last build is read from its end now, and the first error stands over it.", since = hours(1), wrote = hours(2))),
+                        ToldWork("w3", ToldTab(4, "Move the settings", "error", "The disk is full.", since = hours(3), wrote = hours(4), maker = AgentProgram.Codex)),
+                        ToldWork("w4", ToldTab(5, "Take the old icons out", wrote = days(2))), ToldWork("w5", ToldTab(7, "Draw the tiles once", wrote = days(3))),
+                        ToldWork("w6", ToldTab(8, "Name the threads", wrote = days(9)))), mark = "O", color = 2, pull = ToldComputer.pull(13, "merged"))
+                project("notes", ToldTab(9, "Sort the drafts", wrote = days(2)), color = 4)
+            }
+            computer("workbench") {
+                project("hava-durumu", ToldTab(1, "Rüzgârı haritada göster", "working", since = minutes(1), wrote = hours(5)), color = 1)
+                project("atlas", ToldTab(3, "Name the layers", wrote = days(4)), ToldTab(4, "Read the tiles once", wrote = days(5)), color = 3)
+            }
+        },
+        "lost" to {
+            computer("Studio") {
+                project("orbit", ToldTab(1, "Keep the list still under a finger", wrote = hours(2)), mark = "O", color = 2)
+                project("notes", ToldTab(4, "Sort the drafts", wrote = days(2)), color = 4)
+            }
+            computer("workbench") {
+                project("hava-durumu", ToldTab(1, "Rüzgârı haritada göster", "working", since = minutes(3), wrote = hours(1)), ToldTab(2, "Eksik istasyonları bul", wrote = hours(7)), color = 1)
+                project("atlas", ToldTab(3, "Name the layers", wrote = days(1)), color = 3)
+            }.answers(false)
+        },
+        "alone" to {
+            computer("Studio") {
+                temp("/home/ada", ToldTab(1, "What takes the room on this disk", wrote = hours(1)), ToldTab(2, "zsh", maker = null, looked = hours(3)))
+                temp("/home/ada/Downloads/receipts", ToldTab(3, "Add up the receipts of 2026", "blocked", "Is a deposit a receipt?", since = minutes(3), wrote = hours(4)))
+                temp("/home/ada/away", missing = true, wrote = days(3))
+                temp("/tmp/try", ToldTab(5, "htop", maker = null, looked = hours(8)))
+                project("orbit", ToldTab(6, "Keep the list still under a finger", wrote = days(1)), mark = "O", color = 2)
+            }
+            computer("workbench") { temp("/home/ada", ToldTab(1, "zsh", maker = null, looked = days(2))) }
+        },
+        "coming" to {
+            computer("Studio") {
+                comes("gum")
+                comes("lumen", chat = ToldTab(3, "Say in three lines what this is", wrote = minutes(1)))
+                comes("kite", Coming.State.Failed, why = "github.com did not answer.", since = 120)
+                comes("atlas", Coming.State.Stopping)
+                project("orbit", ToldTab(1, "Keep the list still under a finger", wrote = hours(2)), mark = "O", color = 2)
+                wire()
+            }
+        },
+        "long" to {
+            val long = "a-library-that-reads-every-station-of-the-northern-sea"
+            computer("Ada’s MacBook Pro in the Office") {
+                project(long, ToldTab(1, "Read the stations of the northern sea again once an hour, and once a day those that did not answer", "working", since = minutes(14), wrote = hours(1)),
+                    ToldTab(2, "Read the stations of the northern sea again once an hour, and say which", "done", "Fourteen of them did not answer for a week. They are in the list with the day of their last word.",
+                        since = hours(2), wrote = hours(3), maker = AgentProgram.Antigravity), pull = ToldComputer.pull(12_345, checks = "failing"), branch = "ada/stations-that-do-not-answer", color = 0)
+                project("tide", ToldTab(4, "Ελληνικά, עברית, العربية ve 日本語 aynı satırda", wrote = days(2)), branch = "release/2026-12", color = 4)
+            }
+            computer("orbit-render-node-eu-west-1") {
+                project(long, ToldTab(1, "Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft", wrote = hours(4)), color = 1)
+                project("tide", ToldTab(2, "Which of the two is right", wrote = days(3)), ToldTab(3, "A second one", wrote = days(3)), color = 3)
+                project("海の天気", ToldTab(5, "潮の高さを一時間ごとに読む", wrote = days(4)), color = 6)
+            }
+        },
+        "one" to {
+            computer("Studio") {
+                project("orbit", ToldTab(1, "Keep the list still under a finger", wrote = hours(1)), ToldTab(2, "Say why a build failed", wrote = hours(9)), mark = "O", color = 2)
+                project("notes", ToldTab(4, "Sort the drafts", wrote = days(2)), color = 4)
+                project("atlas", color = 3, wrote = days(40))
+            }
+        },
+        "away" to {
+            computer("Studio") {
+                val now = System.currentTimeMillis() / 1000
+                fun put(how: ListMark.Put) = ListMark(how, now + 90_000, now - 600, ListMark.Why.Person)
+                project("orbit", ToldTab(1, "Keep the list still under a finger", wrote = hours(1)), works = listOf(
+                    ToldWork("w1", ToldTab(2, "Retry uploads that break off", wrote = hours(3)), put = put(ListMark.Put.Done)),
+                    ToldWork("w2", ToldTab(3, "Say why a build failed", "done", "It says it now.", wrote = hours(9)), put = put(ListMark.Put.Snoozed))), mark = "O", color = 2)
+                project("notes", ToldTab(4, "Sort the drafts", wrote = days(2)), color = 4, archived = true)
+            }
+        },
+        "shells" to {
+            computer("old-nas", shells = true) {
+                temp("/", ToldTab(1, "zsh", maker = null), ToldTab(2, "Backups", maker = null))
+            }
+        },
+        "empty" to {
+            computer("Studio")
+            computer("workbench")
+        },
+        "empty-one" to { computer("Studio") },
+    )
+
+    @After fun over() = ui.runOnUiThread { list.over() }
+
+    @Test fun everyStateInThisLook() {
+        val settings = Preferences(ui.activity)
+        settings.selectTheme(look.theme)
+        ui.runOnUiThread {
+            val bars = if (look.theme == "light") SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0)
+            ui.activity.enableEdgeToEdge(bars, bars)
+            list = ToldList(ui.activity)
+        }
+        ui.setContent {
+            MoonTheme(settings) {
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    shown?.let { now -> key(now) {
+                        InWindow(now.second.width, now.second.height, look.text.toFloat()) {
+                            Box(Modifier.fillMaxSize().background(Plane.ground)) { Home(list.fleet, beside = now.second == BESIDE) }
+                        }
+                    } }
+                }
+            }
+        }
+        for (size in listOf(NARROW, PHONE, BESIDE)) for ((name, tells) in pages) {
+            if (asked("sizes")?.let { "${size.width.value.toInt()}" in it } == false || asked("pages")?.let { name in it } == false) continue
+            ui.runOnUiThread {
+                shown = null
+                list.over()
+                list.tells()
+                // Beside the work what is open there is lit.
+                if (size == BESIDE) list.fleet.saved.first().let { host -> host.sessions.keys.minOrNull()?.let { list.fleet.show(host, it) } }
+                shown = name to size
+            }
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(3_000)
+            ui.waitForIdle()
+            if (name == "away") for (line in listOf("away-snoozed", "away-done", "away-archived")) {
+                ui.onNodeWithTag(line).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!.let { press -> ui.runOnUiThread { press() } }
+                ui.waitForIdle()
+                ui.mainClock.advanceTimeBy(1_000)
+            }
+            hold("$look ${size.width.value.toInt()} $name", name, size)
+            shot("$look-${size.width.value.toInt()}-$name")
+        }
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
+    private class Named(val tag: String, val place: Rect)
+    private val SemanticsNode.place get() = Rect(positionInRoot, Size(size.width.toFloat(), size.height.toFloat()))
+    private val SemanticsNode.tag get() = config.getOrNull(SemanticsProperties.TestTag)
+
+    private fun hold(at: String, name: String, size: DpSize) {
+        val window = ui.onNodeWithTag("window").fetchSemanticsNode().place
+        val dp = window.width / size.width.value
+        val all = ui.onAllNodes(hasClickAction()).fetchSemanticsNodes().mapNotNull { node -> node.tag?.let { Named(it, node.place) } }
+        for (one in all) {
+            // Nothing can be pressed by itself in the field that is searched in.
+            if (one.tag != "workspace-search" && (one.place.height < 47.5f * dp || one.place.width < 43.5f * dp)) wrong += "$at: ${one.tag} is too small for a finger, ${one.place.size / dp}"
+            if (one.place.left < window.left - 1 || one.place.right > window.right + 1) wrong += "$at: ${one.tag} is not inside, ${one.place}"
+        }
+        val rows = all.filter { one -> ROWS.any(one.tag::startsWith) }
+        val start = window.left + ListSize.words.value * dp
+        val end = window.right - (ListSize.outside + ListSize.inside).value * dp
+        for (row in rows) {
+            val texts = texts(row.tag)
+            val first = texts.minByOrNull { it.second.left + it.second.top / 1_000 } ?: continue
+            val step = if (row.tag.startsWith("helper-")) ListSize.step.value * dp else 0f
+            // The names stand in one column.
+            if (abs(first.second.left - start - step) > 1.5f) wrong += "$at: “${first.first}” begins at ${(first.second.left - window.left) / dp}"
+            // Nothing of a row goes over its end, and its words lie on no other.
+            for ((words, place) in texts) if (place.right > end + 1.5f) wrong += "$at: “$words” ends at ${(place.right - window.left) / dp}"
+            for ((n, one) in texts.withIndex()) for (two in texts.drop(n + 1)) if (one.second.deflate(1f).overlaps(two.second.deflate(1f))) wrong += "$at: “${one.first}” lies on “${two.first}”"
+        }
+        // The arrow lies over the tile alone, and a sign that leads somewhere over no word.
+        for (one in all.filter { it.tag.startsWith("fold-") || it.tag.startsWith("sign-") }) {
+            val row = one.tag.substringAfter('-')
+            for ((words, place) in texts("project-$row")) if (one.place.deflate(1f).overlaps(place)) wrong += "$at: ${one.tag} lies on “$words”"
+        }
+        if (name != "long" && size == PHONE && look.text == "1.0") for (words in ui.cutIn("workspace-list")) if (words !in SAID) wrong += "$at: “$words” is cut"
+        for (words in ui.brokenIn("workspace-list")) wrong += "$at: “$words” ends a line in a word"
+    }
+
+    /** The words in the row [tag], and where what is seen of each stands. */
+    private fun texts(tag: String): List<Pair<String, Rect>> =
+        ui.onAllNodes(hasAnyAncestor(hasTestTag(tag)) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { it.layoutInfo.isPlaced }.mapNotNull { node ->
+                val laid = mutableListOf<TextLayoutResult>()
+                val _ = node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+                val text = laid.singleOrNull() ?: return@mapNotNull null
+                val from = (0 until text.lineCount).minOf(text::getLineLeft)
+                val to = (0 until text.lineCount).maxOf(text::getLineRight)
+                text.layoutInput.text.text to Rect(node.positionInRoot.x + from, node.positionInRoot.y, node.positionInRoot.x + minOf(to, node.size.width.toFloat()), node.positionInRoot.y + node.size.height)
+            }
+
+    private val ROWS = listOf("project-", "coming-", "workspace-w", "agent-row-", "helper-", "folder-", "start-row", "shell-row-", "older-")
+    /** What an agent said has one line, whatever its length. */
+    private val SAID = listOf("Should a file of more than 2 GB be tried again from its start?", "The log of the last build is read from its end now, and the first error stands over it.")
+
+    private fun shot(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("capture") != "yes") return
+        val all = ui.picture()
+        val at = ui.onNodeWithTag("window").fetchSemanticsNode().boundsInWindow
+        val image = Bitmap.createBitmap(all, at.left.toInt(), at.top.toInt(), at.width.toInt().coerceAtMost(all.width - at.left.toInt()), at.height.toInt().coerceAtMost(all.height - at.top.toInt()))
+        File(ui.activity.cacheDir, "test-list-$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        if (image !== all) image.recycle()
+        all.recycle()
+    }
+}

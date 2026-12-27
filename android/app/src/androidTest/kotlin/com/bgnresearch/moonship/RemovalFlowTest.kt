@@ -48,8 +48,8 @@ internal class RemovalFlowTest : Tour() {
             assertTrue(host.scheduleClose(closing, emptyList(), accessible = false))
             host.sessions[before.first()]!!.draft = "git push"
         }
-        node("workspace-list").performScrollToNode(hasTestTag("workspace-" + own.id))
-        hold("workspace-" + own.id)
+        node("workspace-list").performScrollToNode(hasTestTag("project-" + own.project))
+        hold("project-" + own.project)
         wait("row-delete")
         shot("remove-menu", 350)
         tap("row-delete")

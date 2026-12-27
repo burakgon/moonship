@@ -34,7 +34,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** What the home list does when it is pressed, held, swiped, searched and left. Run with the scene of agents, `scene=yes`. */
+/** What the list does when it is pressed, held, swiped, searched and left. Run with the scene of agents, `scene=yes`. */
 internal class HomeListFlowTest : Tour() {
     /** Where something stands, also where it has gone over the list's edge. */
     private fun place(tag: String): Offset = node(tag).fetchSemanticsNode().positionInRoot
@@ -54,6 +54,17 @@ internal class HomeListFlowTest : Tour() {
     private fun agent(title: String) = "agent-row-" + ui.runOnUiThread { host.sessions.values.first { it.facts.title == title }.id }
     private fun space(name: String) = "workspace-" + ui.runOnUiThread {
         host.projects.listing.workspaces.first { it.name == name || it.folder.endsWith("/$name") && it.folder == it.root }.id
+    }
+
+    /** The heading of a project, and whether that says its drawer is open. */
+    private fun heading(project: String) = "project-$project"
+    private fun isOpen(project: String) = node(heading(project)).fetchSemanticsNode().config[SemanticsProperties.StateDescription] == words(R.string.home_unfolded)
+    /** The projects in the order of the list. */
+    private fun projects(): List<String> {
+        val at = node("workspace-list").fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+        return ui.runOnUiThread<List<String>> {
+            host.projects.listing.workspaces.map { it.project to at("${host.id}/p/${it.root}") }.distinct().filter { it.second >= 0 }.sortedBy { it.second }.map { it.first }
+        }
     }
 
     private fun see(tag: String) {
@@ -147,7 +158,7 @@ internal class HomeListFlowTest : Tour() {
         wait("snooze-at")
         folded()
         wait("snooze-at")
-        main { fleet.open(AddProject(host)) }
+        main { fleet.open(Panel.Settings) }
         gone("snooze-at")
         back()
         waitFor("the list again") { fleet.panel == null }
@@ -156,11 +167,12 @@ internal class HomeListFlowTest : Tour() {
         ask()
         tap("snooze-at")
         gone(row)
-        wait("away-snoozed")
         wait("list-undo")
+        // Its line is the last of the project, which may be under the list's edge.
+        see("away-snoozed")
         tap("list-undo")
-        wait(row)
         gone("away-snoozed")
+        see(row)
     }
 
     @Test fun aWholeSwipePutsARowAwayAndUndoBringsItBack() {
@@ -174,13 +186,12 @@ internal class HomeListFlowTest : Tour() {
         assertTrue(exists(row))
         drag(row, .6f)
         gone(row)
-        wait("away-done")
         wait("list-undo")
         assertEquals(words(R.string.list_marked_done), ui.runOnUiThread { fleet.notices.shown?.words })
+        see("away-done")
         tap("list-undo")
-        wait(row)
         gone("away-done")
-        ui.waitForIdle()
+        see(row)
         assertEquals(before, place(row).x, .5f)
     }
 
@@ -219,13 +230,6 @@ internal class HomeListFlowTest : Tour() {
 
     @Test fun theListStaysWhereThePersonLooks() {
         scene()
-        val orbit = space("orbit")
-        val atlas = space("atlas")
-        // At its top it stays there: a project that comes before the first one is seen.
-        see(orbit)
-        val top = place(orbit).y
-        main { host.perform(Request.pin(host.projects.listing.workspaces.first { "workspace-${it.id}" == atlas }.terminals.first(), true)) }
-        ui.waitUntil(12_000) { exists(atlas) && abs(place(atlas).y - top) <= 1f }
         // Once a search is over the list is where it was.
         val limits = agent("Limits for four routes")
         see(space("Flaky test"))
@@ -249,19 +253,16 @@ internal class HomeListFlowTest : Tour() {
         for (part in listOf("Review of render.rs", words(Signal.Done.label), "Two findings, both in the resize path")) assertTrue("$part in $said", part in said)
         val ages = listOf(words(R.string.ago_now)) + (1..5).map { context.resources.getQuantityString(R.plurals.list_minutes, it, it) }
         assertTrue("since when in $said", ages.any { said.endsWith(it) })
-        // What a finger does by holding and moving it, too.
-        assertEquals(listOf(R.string.list_mark_done, R.string.home_snooze, R.string.home_rename_tab, R.string.list_mute, R.string.list_up, R.string.list_down, R.string.home_close_tab).map(::words),
+        assertEquals(listOf(R.string.list_mark_done, R.string.home_snooze, R.string.home_rename_tab, R.string.list_mute, R.string.home_close_tab).map(::words),
             config(row)[SemanticsActions.CustomActions].map { it.label })
-        // A heading says whether it is folded, and one of its actions folds it.
-        val orbit = space("orbit")
+        // A heading says whether its drawer is open, and one of its actions opens and shuts that.
+        val orbit = heading("orbit")
         see(orbit)
-        val root = ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" }.root }
-        for ((action, state, folded) in listOf(Triple(R.string.home_fold, R.string.home_unfolded, true), Triple(R.string.home_unfold, R.string.home_folded, false))) {
+        for ((action, state, after) in listOf(Triple(R.string.home_fold, R.string.home_unfolded, false), Triple(R.string.home_unfold, R.string.home_folded, true))) {
             assertEquals(words(state), config(orbit)[SemanticsProperties.StateDescription])
             val fold = config(orbit)[SemanticsActions.CustomActions].first { it.label == words(action) }
             main { assertTrue(fold.action()) }
-            waitFor(words(action)) { (root in host.folded) == folded }
-            ui.waitForIdle()
+            ui.waitUntil(5_000) { isOpen("orbit") == after }
         }
         // An action that asks more opens the row's menu at that part.
         see(row)
@@ -315,33 +316,48 @@ internal class HomeListFlowTest : Tour() {
         }
     }
 
-    /** A project's name opens its page, where new work is written, and starts nothing. Each project keeps its own words. */
-    @Test fun aProjectsNameOpensItsPageAndStartsNothing() {
+    /** A project's name leads to the conversation written in last. New Work in its menu opens its page, and starts nothing; each project keeps its own words. */
+    @Test fun aProjectsNameLeadsToWhatWasWrittenLastAndItsMenuToNewWork() {
         scene()
+        see(heading("atlas"))
+        tap(heading("atlas"))
+        val limits = ui.runOnUiThread<Int> { host.sessions.values.first { it.facts.title == "Limits for four routes" }.id }
+        waitFor("its conversation") { fleet.panel == null && fleet.selected === host && host.selected == limits }
+        // Once more from the list: nothing is opened anew, and its drawer stays open.
+        if (!exists("wide")) back()
+        see(heading("atlas"))
+        assertTrue(isOpen("atlas"))
+        tap(heading("atlas"))
+        waitFor("the same again") { fleet.selected === host && host.selected == limits }
+        if (!exists("wide")) back()
+        see(heading("atlas"))
+        assertTrue(isOpen("atlas"))
+
         val before = ui.runOnUiThread { host.sessions.keys.toSet() }
         val (orbit, notes) = listOf("orbit", "notes").map { name -> ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == name && it.folder == it.root } } }
         fun page(of: WorkspaceInfo): StartDraft {
-            see(space(of.project))
-            tap(space(of.project))
+            see(heading(of.project))
+            hold(heading(of.project))
+            wait("row-new-work")
+            tap("row-new-work")
             waitFor("the page of ${of.project}") { (fleet.panel as? NewWork)?.draft?.source?.root == of.root }
             wait("new-workspace-task")
-            // The keyboard waits for the field to be pressed.
-            settle()
-            assertEquals(0, ime())
+            // Who asks for new work by that name writes it.
+            ui.waitUntil(8_000) { ime() > 0 }
             return ui.runOnUiThread { fleet.newWork!!.draft }
         }
         val draft = page(orbit)
         node("new-workspace-task").performTextInput("Measure the hidden panes")
-        // It comes for the words, and goes before the page does.
-        ui.waitUntil(8_000) { ime() > 0 }
         hide()
         ui.waitUntil(8_000) { ime() == 0 }
         if (!exists("wide")) back()
         val other = page(notes)
         assertEquals("", ui.runOnUiThread { other.words })
+        hide()
         if (!exists("wide")) back()
         assertSame(draft, page(orbit))
         assertEquals("Measure the hidden panes", ui.runOnUiThread { draft.words })
+        hide()
         // "+" goes on with the words left last, and brings the keyboard.
         if (!exists("wide")) back()
         tap("new-workspace")
@@ -352,17 +368,18 @@ internal class HomeListFlowTest : Tour() {
         hide()
         if (!exists("wide")) return
         // Beside the page its project stands lit in the list, and nothing of a session does.
-        node(space("orbit")).assertIsSelected()
+        node(heading("orbit")).assertIsSelected()
         assertEquals(1, ui.onAllNodes(isSelected() and hasAnyAncestor(hasTestTag("workspace-list"))).fetchSemanticsNodes().size)
     }
 
-    /** The arrow folds a project; its sign then leads to the one that waits, or to new work that did not start, and its name to its page still. */
-    @Test fun aFoldedProjectsSignLeadsToWhoeverWantsThePerson() {
+    /** The tile shuts a project's drawer; its sign then leads to the one that waits, or to new work that did not start, and its name opens the drawer again. */
+    @Test fun aShutProjectsSignLeadsToWhoeverWantsThePerson() {
         scene()
-        val heading = space("orbit")
-        see(heading)
+        val orbit = heading("orbit")
+        see(orbit)
         tap("fold-orbit")
         wait("sign-orbit")
+        assertFalse(isOpen("orbit"))
         // Of several that want the person it goes to one of those that want them most.
         val wants = ui.runOnUiThread {
             val there = host.sessions.values.filter { host.projects.listing.workspace(it.id)?.project == "orbit" }
@@ -371,15 +388,16 @@ internal class HomeListFlowTest : Tour() {
         tap("sign-orbit")
         waitFor("who waits, in front") { fleet.panel == null && host.selected in wants }
         if (!exists("wide")) back()
-        see(heading)
-        tap(heading)
-        waitFor("its page") { fleet.panel is NewWork }
-        assertTrue(ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" }.root in host.folded })
-        if (!exists("wide")) back() else main { fleet.back() }
-        see(heading)
-        tap("fold-orbit")
+        see(orbit)
+        // The sign opened nothing in the list, and the name does.
+        assertFalse(isOpen("orbit"))
+        tap(orbit)
+        waitFor("a conversation of it") { fleet.panel == null && host.selectedSession?.let { host.projects.listing.workspace(it.id)?.project } == "orbit" }
+        if (!exists("wide")) back()
+        see(orbit)
+        assertTrue(isOpen("orbit"))
         // Where nobody else wants the person it is of the start that failed.
-        see(space("atlas"))
+        see(heading("atlas"))
         tap("fold-atlas")
         val start = failed("Say why", "No room.", "atlas")
         ui.waitUntil(8_000) { exists("sign-atlas") && words(R.string.home_go_to, "Say why") in node("sign-atlas").fetchSemanticsNode().config[SemanticsProperties.ContentDescription] }
@@ -389,8 +407,6 @@ internal class HomeListFlowTest : Tour() {
             fleet.back()
             fleet.dismiss(start)
         }
-        see(space("atlas"))
-        tap("fold-atlas")
     }
 
     /** A work with no tab open: its row opens the project's page with that work's folder chosen, and no Terminal by itself. */
@@ -413,29 +429,26 @@ internal class HomeListFlowTest : Tour() {
         wait("new-workspace-folder")
     }
 
-    /** Folded, a project stays so when the app is ended and started again; a search shows what is under it all the same. */
-    @Test fun aFoldedProjectStaysFoldedWhenTheAppStartsAgain() {
+    /** Shut by hand, a project stays so when the app is ended and started again; a search shows what is in it all the same. */
+    @Test fun aShutProjectStaysShutWhenTheAppStartsAgain() {
         scene()
-        val orbit = ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" }.root }
-        val heading = space("orbit")
+        val orbit = heading("orbit")
         val fix = agent("Fix the list of projects")
         val review = agent("Review of render.rs")
-        see(heading)
+        see(orbit)
         tap("fold-orbit")
-        waitFor("folded") { orbit in host.folded }
         gone(fix)
         tap("fold-orbit")
-        waitFor("shown") { orbit !in host.folded }
         wait(fix)
         tap("fold-orbit")
-        waitFor("folded again") { orbit in host.folded }
-        // Its long press shows it and folds it, in those words.
-        for ((word, folded) in listOf(R.string.home_unfold to false, R.string.home_fold to true)) {
-            hold(heading)
+        gone(fix)
+        // Its long press opens and shuts it, in those words.
+        for ((word, after) in listOf(R.string.home_unfold to true, R.string.home_fold to false)) {
+            hold(orbit)
             wait("row-fold")
             ui.onNodeWithText(words(word)).assertExists()
             tap("row-fold")
-            waitFor(words(word)) { (orbit in host.folded) == folded }
+            ui.waitUntil(5_000) { isOpen("orbit") == after }
             gone("row-fold")
         }
         node("workspace-search").performTextInput("Review")
@@ -444,7 +457,8 @@ internal class HomeListFlowTest : Tour() {
         node("workspace-search").performTextReplacement("")
         hide()
         gone(review)
-        assertTrue(ui.runOnUiThread { orbit in host.folded })
+        see(orbit)
+        assertFalse(isOpen("orbit"))
         // Ended and started again: a window with a Fleet of its own, whose computers are made anew from what this phone kept.
         // The rule's own window is gone from here on, so nothing below asks it.
         fun until(label: String, timeout: Long = 30_000, predicate: () -> Boolean) {
@@ -470,31 +484,79 @@ internal class HomeListFlowTest : Tour() {
             until("the computer again", 40_000) { now.saved.firstOrNull()?.interactive == true }
             until("its heading", 20_000) { ui.onAllNodesWithTag("fold-orbit").fetchSemanticsNodes().isNotEmpty() }
             assertFalse(exists(fix))
-            var folded = false
-            instrumentation.runOnMainSync { folded = orbit in now.saved.first().folded }
-            assertTrue(folded)
+            assertFalse(isOpen("orbit"))
         } finally {
             again.close()
         }
     }
 
-    @Test fun aComputerThatIsAwaySaysSoInItsHeadingAndOffersTheWayBack() {
+    /** One that never told what it has stands in a line at the end of the list, with the way to it; of the others none says whose it is, but where there is more than one with the same name. */
+    @Test fun aComputerThatIsAwayAndKeepsNothingHereOffersTheWayBack() {
         scene()
-        val orbit = space("orbit")
+        val orbit = heading("orbit")
         val here = ui.runOnUiThread { host.id }
-        main { fleet.app.update(Profile("studio", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
+        main { fleet.app.update(Profile("workbench", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
         waitFor("second computer") { fleet.saved.size == 2 }
         val away = ui.runOnUiThread { fleet.saved.last().id }
-        see("computer-$away")
-        wait("connect-$away")
+        see("list-away-$away")
         // Of the one that is there nothing asks to be connected.
-        see("computer-$here")
-        assertFalse(exists("connect-$here"))
-        // One of the two alone: its name is in the head, and its rows have no heading over them.
+        assertFalse(exists("list-away-$here") || exists("connect-$here"))
+        see(orbit)
+        assertFalse(ui.runOnUiThread { host.profile.name } in node(orbit).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString())
+        // One of the two alone: the list is of that.
         main { fleet.listOnly = here }
-        gone("computer-$here")
+        gone("list-away-$away")
         wait(orbit)
         main { fleet.listOnly = null }
+    }
+
+    @Test fun aProjectIsPinnedAndArchivedFromItsHeading() {
+        scene()
+        val before = projects()
+        val last = before.last()
+        val row = heading(last)
+        fun pick(choice: String) {
+            see(row)
+            hold(row)
+            wait(choice)
+            tap(choice)
+            gone(choice)
+        }
+        fun info() = host.projects.listing.workspaces.first { it.project == last }
+        pick("row-pin")
+        waitFor("the project first") { info().pinned }
+        ui.waitUntil(5_000) { projects() == listOf(last) + (before - last) }
+        see(row)
+        // The list shows it, and nothing is said.
+        assertFalse(exists("list-undo"))
+        pick("row-pin")
+        waitFor("the project at its place") { !info().pinned }
+        ui.waitUntil(5_000) { projects() == before }
+
+        // Taken out of the list it waits under one line at its end, with all its rows; Undo brings it back.
+        pick("project-archive")
+        gone(row)
+        wait("list-undo")
+        see("away-archived")
+        assertEquals(words(R.string.home_folded), node("away-archived").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        tap("list-undo")
+        waitFor("the project again") { !info().archived }
+        see(row)
+        assertFalse(exists("away-archived"))
+        pick("project-archive")
+        gone(row)
+        see("away-archived")
+        // What was said of it lies over the end of the list for a moment.
+        ui.waitUntil(20_000) { !exists("list-undo") }
+        tap("away-archived")
+        see(row)
+        // There it offers Restore in the place of Archive, to TalkBack too.
+        val offered = node(row).fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
+        assertTrue("$offered", words(R.string.list_restore) in offered && words(R.string.home_archive) !in offered)
+        pick("project-restore")
+        waitFor("restored") { !info().archived }
+        gone("away-archived")
+        ui.waitUntil(5_000) { projects() == before }
     }
 
     @Test fun whatIsTypedInTheSearchIsThereAfterAFold() {
@@ -562,7 +624,7 @@ internal class HomeListFlowTest : Tour() {
         Thread.sleep(500)
         tap("delete-confirm")
         gone(row)
-        assertTrue("the project's own folder is there", exists(space("orbit")))
+        assertTrue("the project is there", exists(heading("orbit")))
     }
 
     /** A computer that keeps no work: what to begin with. The conversations' sheet says when the computer is gone and reads again by itself once it is back; so does
@@ -599,14 +661,11 @@ internal class HomeListFlowTest : Tour() {
         ui.waitUntil(40_000) { rows() }
     }
 
-    /** What the plans have left is told in More; a computer's heading says its name and whether it is there. Run with `sample profiles=yes`. */
-    @Test fun aHeadingHasNoRingsAndMoreOpensWhatThePlansHaveLeft() {
+    /** What the plans have left is told in More. Run with `sample profiles=yes`. */
+    @Test fun moreOpensWhatThePlansHaveLeft() {
         assumeTrue(options.getString("profiles") == "yes")
         begin()
-        val here = ui.runOnUiThread { host }
-        main { fleet.app.update(Profile("studio", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
-        waitFor("a plan was read", 40_000) { here.plans["claude"]?.shown != null }
-        wait("computer-" + here.id)
+        waitFor("a plan was read", 40_000) { host.plans["claude"]?.shown != null }
         assertFalse(exists("usage-rings"))
         tap(HomeTab.More.tag)
         wait("more-usage-claude")

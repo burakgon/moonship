@@ -9,11 +9,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import com.bgnresearch.moonship.bridge.Endpoint
-import kotlinx.coroutines.launch
 import org.junit.Test
 
-/** The home list in its states: at work, put away, filtered, searched, asked of, arranged, away and empty. [work], [arranged], [two], [away] and [lying] are run with
- * `scene=yes`, [put] with `sample`, [empty] with `empty`, [shells] with any. */
+/** The list in its states: at work, put away, filtered, searched, asked of, away and empty. [work], [above], [two], [away] and [lying] are run with `scene=yes`, [put] with `sample`,
+ * [empty] with `empty`, [shells] with any. */
 internal class TourList : Tour() {
     private fun scene() {
         begin(workspaces = 5)
@@ -50,13 +49,13 @@ internal class TourList : Tour() {
     @Test fun work() {
         scene()
         val review = "agent-row-" + terminal("Review of render.rs")
-        val orbit = "workspace-" + workspace("orbit")
+        val orbit = "project-orbit"
         val skip = "workspace-" + workspace("Skip idle frames")
         part("list") {
             shot("list", 600)
             see("agent-row-" + terminal("Limits for four routes"))
             shot("list-down", 400)
-            see("project-notes".takeIf(::exists) ?: ("workspace-" + workspace("notes")))
+            see("project-notes")
             shot("list-end", 400)
         }
         part("folded") {
@@ -202,51 +201,10 @@ internal class TourList : Tour() {
         }
     }
 
-    /** As a person arranged it: its groups open and folded, what stands above them and what was archived, and the menus and the question that make them. */
-    @Test fun arranged() {
+    /** What a person set over the others, and what they took out of the list. */
+    @Test fun above() {
         scene()
-        val (orbit, atlas, ledger, notes) = ui.runOnUiThread<List<String>> { listOf("orbit", "atlas", "ledger", "notes").map { name -> host.projects.listing.projects.keys.first { it.endsWith("/$name") } } }
-        fun change(vararg words: String) {
-            var over = false
-            main { host.scope.launch { host.projects.arrange { words.toList() }; over = true } }
-            waitFor(words.joinToString(" "), 20_000) { over }
-        }
-        fun group(name: String) = ui.runOnUiThread<String> { host.projects.listing.groups.first { it.name == name }.id }
-        change("groups", "new", "Work", orbit)
-        change("groups", "put", atlas, group("Work"))
-        change("groups", "color", group("Work"), "blue")
-        change("groups", "new", "Home", notes)
-        change("groups", "color", group("Home"), "yellow")
-        part("groups") {
-            top()
-            shot("arranged", 900)
-            see("group-Home")
-            shot("arranged-end", 400)
-            see("group-Work")
-            tap("group-Work")
-            shot("arranged-folded", 900)
-            hold("group-Work")
-            shot("arranged-menu-group", 500)
-            tap("group-colour")
-            shot("arranged-menu-colours", 500)
-            back()
-        }
-        part("project") {
-            val row = "workspace-" + workspace("ledger")
-            see(row)
-            hold(row)
-            shot("arranged-menu-project", 500)
-            scroll("row-group")
-            tap("row-group")
-            shot("arranged-menu-places", 500)
-            scroll("to-new-group")
-            tap("to-new-group")
-            ui.waitUntil(8_000) { exists("group-name-field") }
-            shot("arranged-name", 900)
-            node("group-name-field").performTextInput("work")
-            shot("arranged-name-taken", 700)
-            leave("group-name-field")
-        }
+        val (ledger, notes) = ui.runOnUiThread<List<String>> { listOf("ledger", "notes").map { name -> host.projects.listing.projects.keys.first { it.endsWith("/$name") } } }
         part("above") {
             main { host.board.pinProject(ledger, true) }
             waitFor("ledger on top") { host.projects.listing.workspaces.any { it.root == ledger && it.pinned } }
@@ -256,45 +214,26 @@ internal class TourList : Tour() {
             waitFor("the word of it") { fleet.notices.shown != null }
             main { while (fleet.notices.shown != null) fleet.notices.turn() }
             top()
-            shot("arranged-above", 900)
+            shot("above", 900)
             see("away-archived")
             tap("away-archived")
-            see("workspace-" + workspace("notes"))
-            shot("arranged-archived", 700)
-        }
-        part("apart") {
-            main { Arranger(fleet, host).apart(host.projects.listing.groups.first { it.name == "Home" }) }
-            waitFor("the word of it") { fleet.notices.shown?.action != null }
-            shot("arranged-apart", 700)
-            main { while (fleet.notices.shown != null) fleet.notices.turn() }
-        }
-        part("older") {
-            main { Arranger(fleet, host).older() }
-            shot("arranged-older", 700)
+            see("project-notes")
+            shot("above-archived", 700)
         }
     }
 
-    /** A second computer that is not there: its heading says so. */
+    /** A second computer that never told what it has: a line at the end of the list says that it is not there. */
     @Test fun two() {
         scene()
-        val here = ui.runOnUiThread { host.id }
-        main { fleet.app.update(Profile("studio", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
+        main { fleet.app.update(Profile("workbench", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
         waitFor("second computer") { fleet.saved.size == 2 }
         val away = ui.runOnUiThread { fleet.saved.last().id }
         part("two") {
             shot("two-list", 900)
-            see("computer-$away")
+            see("list-away-$away")
             shot("two-away", 500)
             tap("list-computer")
             shot("two-menu", 500)
-            back()
-            tap("computer-$away")
-            shot("two-menu-away", 500)
-            back()
-            top()
-            see("computer-$here")
-            tap("computer-$here")
-            shot("two-menu-here", 500)
             back()
         }
     }

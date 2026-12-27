@@ -2,108 +2,149 @@ package com.bgnresearch.moonship
 
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
+import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Facts
-import com.bgnresearch.moonship.bridge.Failure
-import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ListMarks
+import com.bgnresearch.moonship.bridge.ListRow
 import com.bgnresearch.moonship.bridge.Pane
-import com.bgnresearch.moonship.bridge.ProjectGroup
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
-import kotlinx.coroutines.CompletableDeferred
+import com.bgnresearch.moonship.bridge.Wrote
+import com.bgnresearch.moonship.bridge.WroteTimes
+import java.util.Collections
+import org.json.JSONArray
+import org.json.JSONObject
 
-/** The list of a computer that is not there: the test tells what it has, and what is asked of the order of its projects and its groups it does at once and tells, as the computer
- * does, or refuses, or leaves until it [answers]. Only the tabs of its agents cannot be moved: that takes a connection. It is made and told on the main thread. */
-internal class ToldList(activity: ComponentActivity) {
-    /** A project's own folder has its name, and any other work one of its own. */
-    class Work(val project: String, val name: String, val terminals: List<Int>)
+internal fun minutes(count: Int) = count * 60L
+internal fun hours(count: Int) = count * 3_600L
+internal fun days(count: Int) = count * 86_400L
 
-    val host = Computer(activity.application as MoonshipApp, Profile("Studio", Endpoint("192.0.2.1", "guest"), automatic = false)) { null }
+/** The list of computers that are not there: the test tells what each of them has. They are made and told on the main thread. */
+internal class ToldList(private val activity: ComponentActivity) {
     val fleet = ViewModelProvider(activity)[Fleet::class.java]
-    private val works = ArrayList<Work>()
-    /** What stands by itself from the top down: a project, or a group by its name with its projects. */
-    private class Block(val group: String?, val projects: MutableList<String>)
-    private val top = ArrayList<Block>()
-    /** What was asked of it, in the words of its own command. */
-    val heard = mutableListOf<String>()
-    /** It refuses all that is asked, with these words. */
-    var refuses: String? = null
-    /** It does nothing before this is done. */
-    var answers = CompletableDeferred(Unit)
 
-    init {
-        host.now("phase", Phase.Online)
-        host.now("background", false)
-        fleet.saved.add(host)
-        WorkspaceLibrary::class.java.getDeclaredField("turns").apply { isAccessible = true }.set(host.projects,
-            ListTurns({ host.takeIf { it.interactive } }, { host.projects.listing }, { null }) { words ->
-                heard += words.joinToString(" ").replace("/code/", "")
-                answers.await()
-                refuses?.let { throw LinkException(Failure.Remote, it) }
-                does(words.map { it.removePrefix("/code/") })
-                tells()
-            })
-    }
-
-    /** One more project with agents in its own folder, and its other works by their names; [group], the last one that stands there. */
-    fun project(name: String, vararg terminals: Int, group: String? = null, more: Map<String, List<Int>> = emptyMap()) {
-        works += Work(name, name, terminals.toList())
-        for ((work, own) in more) works += Work(name, work, own)
-        val last = top.lastOrNull()
-        if (group != null && last?.group == group) last.projects += name else top += Block(group, mutableListOf(name))
-    }
-    fun gone(project: String) {
-        works.removeAll { it.project == project }
-        take(project)
-    }
-
-    private fun take(project: String) {
-        for (block in top) block.projects.remove(project)
-        top.removeAll { it.projects.isEmpty() }
-    }
-    private fun block(word: String) = top.indexOfFirst { it.group == word || it.group == null && word in it.projects }
-
-    private fun does(words: List<String>) {
-        val (what, thing, side, other) = words + List(4) { "" }
-        when {
-            what == "order" && works.any { it.name == thing && it.project != thing } -> {
-                val own = works.first { it.name == thing }
-                works.remove(own)
-                works.add(works.indexOfFirst { it.name == other } + if (side == "after") 1 else 0, own)
-            }
-            what == "order" -> {
-                val own = top.firstOrNull { it.group == thing }?.also(top::remove) ?: Block(null, mutableListOf(thing)).also { take(thing) }
-                val inside = top.firstOrNull { it.group != null && other in it.projects }
-                if (inside != null) inside.projects.add(inside.projects.indexOf(other) + if (side == "after") 1 else 0, thing)
-                else top.add(block(other) + if (side == "after") 1 else 0, own)
-            }
-            thing == "put" -> {
-                take(side)
-                top.first { it.group == other }.projects += side
-            }
-            thing == "new" -> {
-                val (first, second) = words.drop(3)
-                val at = block(first)
-                take(second)
-                top[block(first).takeIf { it >= 0 } ?: at] = Block(side, mutableListOf(first, second))
-            }
-            else -> error(words)
+    /** One more computer, the first of them the one this phone is connected with. [shells]: it is reached over SSH alone. */
+    fun computer(name: String, shells: Boolean = false, tells: ToldComputer.() -> Unit = {}): ToldComputer {
+        val first = fleet.saved.firstOrNull()?.takeUnless { shells }
+        val profile = Profile(name, if (first == null) Endpoint("192.0.2.1", "guest") else Profile.NOWHERE, automatic = false, mode = if (shells) Mode.Shell else Mode.Moonship,
+            through = if (first == null) emptyList() else listOf(Via(first.id, name)))
+        return ToldComputer(Computer(activity.application as MoonshipApp, profile) { null }).apply(tells).also {
+            it.tells()
+            it.answers(true)
+            fleet.saved.add(it.host)
         }
+    }
+
+    /** All of them go, with what stands open to them. */
+    fun over() {
+        for (host in fleet.saved) host.bridge?.close()
+        fleet.saved.clear()
+        fleet.search = ""
+        ListFoot.note = null
+    }
+}
+
+/** A tab of a computer that is told, with how long ago a person last [wrote] there or [looked] at it and [since] when it goes as it does, all in seconds. An agent of [maker] holds the
+ * conversation [title]; without one it is a shell, or a program by that name. */
+internal class ToldTab(val id: Int, val title: String, val status: String = "idle", val says: String = "", val wrote: Long? = null, val looked: Long? = wrote, val since: Long? = null,
+    val maker: AgentProgram? = AgentProgram.Claude, val kind: String = "", val name: String = "", val unseen: Boolean = status == "done", val under: Int? = null)
+
+/** A piece of work in a folder of its own with its [tabs], or one that shares the project's. */
+internal class ToldWork(val name: String, vararg val tabs: ToldTab, val branch: String = "work", val apart: Boolean = true, val named: Boolean = false, val wrote: Long? = null,
+    val pull: JSONObject? = null, val put: ListMark? = null)
+
+/** What one of them has, and what it is asked. Nothing it is told reaches the list before [tells]. */
+internal class ToldComputer(val host: Computer) {
+    private class Folder(val info: WorkspaceInfo, val tabs: List<ToldTab>, val wrote: Long?, val pull: JSONObject? = null, val put: ListMark? = null)
+    private val projects = ArrayList<Folder>()
+    private val temps = ArrayList<Folder>()
+    private val coming = ArrayList<Coming>()
+    private val comes = ArrayList<ToldTab>()
+    /** What it was asked in the words of its commands, once it is on a [wire]. */
+    val heard: MutableList<String> = Collections.synchronizedList(ArrayList())
+    /** What it refuses with which words, by the first of those it was asked in. */
+    val refuses: MutableMap<String, String> = Collections.synchronizedMap(HashMap())
+    /** How much of the projects on their way is there. */
+    @Volatile var percent = 43
+
+    /** A project with the [tabs] in its own folder and the [works] in it; [wrote] where nothing in it says when that was. */
+    fun project(name: String, vararg tabs: ToldTab, works: List<ToldWork> = emptyList(), wrote: Long? = null, branch: String = "main", mark: String = "", color: Int? = null,
+        pinned: Boolean = false, archived: Boolean = false, pull: JSONObject? = null) {
+        val root = "/code/$name"
+        fun info(id: String, called: String, folder: String, on: String, of: Array<out ToldTab>, named: Boolean) = WorkspaceInfo(id, name, root, called, folder, on, of.map { it.id },
+            git = true, color = color, mark = mark, pinned = pinned, archived = archived, named = named)
+        projects += Folder(info("w-$name", name, root, branch, tabs, false), tabs.toList(), wrote, pull)
+        for (work in works) projects += Folder(info("w-$name-${work.name}", work.name, if (work.apart) "/ws/$name/${work.name}" else root, if (work.apart) work.branch else branch, work.tabs, work.named),
+            work.tabs.toList(), work.wrote, work.pull, work.put)
+    }
+
+    /** Work without a project in [folder]. */
+    fun temp(folder: String, vararg tabs: ToldTab, missing: Boolean = false, wrote: Long? = null) {
+        val name = folder.substringAfterLast('/')
+        temps += Folder(WorkspaceInfo("t-$name", name, folder, name, folder, "", tabs.map { it.id }, temp = true, saved = tabs.any { it.maker != null } || missing, missing = missing), tabs.toList(), wrote)
+    }
+
+    /** A project on its way, with the [chat] that waits for it. */
+    fun comes(title: String, state: Coming.State = Coming.State.Cloning, chat: ToldTab? = null, why: String = "", since: Long = 0) {
+        coming += Coming("c-$title", "k-$title", "/code/$title", title, "github.com/ada/$title", chat?.id, state, why, words = chat != null, since = now() - since)
+        if (chat != null) comes += chat
+    }
+
+    /** It is there, or does not answer. */
+    fun answers(on: Boolean) {
+        host.now("background", false)
+        host.now("phase", if (on) Phase.Online else Phase.Stopped)
+    }
+
+    /** From now on there is a wire to it, on which it answers what it is asked in words. */
+    fun wire() {
+        val bridge = ToldWire { request, words ->
+            val said = words.joinToString(" ")
+            if (words.first() == "coming") """{"state":"cloning","percent":$percent}""" else {
+                heard += said
+                refuses[words.first()]?.let { throw ToldWire.No(it) }
+                if (request == ToldWire.PROJECTS) "{}" else """{"done":true}"""
+            }
+        }.bridge()
+        bridge.start()
+        host.now("link", Connected(host.profile.name, bridge = bridge))
     }
 
     /** Tells all of it, as it is by now. */
     fun tells() {
-        val rows = top.flatMap { it.projects }.flatMap { project -> works.filter { it.project == project } }
-        val open = works.flatMap { it.terminals }
-        host.sessions.keys.retainAll(open)
-        for (id in open) {
-            host.facts[id] = Facts(id, title = "Agent $id", program = "claude", app = "claude-code", status = "idle", message = "Did what was asked")
-            host.sessions.getOrPut(id) { Session(host, id) }
+        val now = now()
+        fun ago(seconds: Long?) = if (seconds == null) 0 else now - seconds
+        fun ToldTab.time() = Wrote(ago(wrote), ago(looked))
+        fun List<Wrote>.last() = Wrote(maxOfOrNull { it.wrote } ?: 0, maxOfOrNull { it.looked } ?: 0)
+        fun Folder.time() = if (wrote != null) Wrote(ago(wrote), ago(wrote)) else tabs.map { it.time() }.last()
+        val tabs = (projects + temps).flatMap { it.tabs } + comes
+        host.sessions.keys.retainAll(tabs.map { it.id })
+        for (tab in tabs) {
+            val maker = tab.maker
+            host.facts[tab.id] = Facts(tab.id, tab.title, program = maker?.command ?: tab.title.substringBefore(' '), status = if (maker == null) "" else tab.status, kind = tab.kind,
+                app = maker?.command.orEmpty(), message = tab.says, name = tab.name, conversation = maker != null, folder = "/code")
+            host.sessions.getOrPut(tab.id) { Session(host, tab.id) }
         }
-        host.now("sidebar", Sidebar(open.sorted().map { Pane.Terminal(it) }, list = ListMarks()))
-        host.projects.take(ProjectListing(rows.map { WorkspaceInfo(it.name, it.project, "/code/${it.project}", it.name, if (it.name == it.project) "/code/${it.project}" else "/ws/${it.name}", "main", it.terminals) },
-            sharedWorkspaces = true, arranges = true, groups = top.filter { it.group != null }.map { block -> ProjectGroup(block.group!!, block.group, null, block.projects.map { "/code/$it" }) }))
+        for (folder in projects) if (folder.pull != null) host.board.pulls[folder.info.id] = folder.pull
+        val all = projects + temps
+        host.now("sidebar", Sidebar(tabs.filter { it.under == null }.map { Pane.Terminal(it.id) }, unseen = tabs.filter { it.unseen }.map { it.id }.toSet(),
+            parents = tabs.mapNotNull { tab -> tab.under?.let { tab.id to it } }.toMap(), since = tabs.mapNotNull { tab -> tab.since?.let { tab.id to now - it } }.toMap(),
+            list = ListMarks(all.flatMap { folder -> folder.tabs.map { it.id to folder.info.id } }.toMap(),
+                all.mapNotNull { folder -> folder.put?.let { ListRow(workspace = folder.info.id) to it } }.toMap(),
+                wrote = WroteTimes(all.associate { it.info.id to it.time() }, tabs.associate { it.id to it.time() },
+                    projects.groupBy { it.info.root }.mapValues { (_, those) -> those.map { it.time() }.last() } + ("" to temps.map { it.time() }.last())))))
+        if (host.profile.isBridge) host.projects.take(ProjectListing(projects.map { it.info }, sharedWorkspaces = true, shelves = true, temps = temps.map { it.info }, coming = coming, tellsTemps = true))
+    }
+
+    private fun now() = System.currentTimeMillis() / 1000
+
+    companion object {
+        /** A pull request as its watcher saw it. */
+        fun pull(number: Int, state: String = "open", checks: String = "passing"): JSONObject = JSONObject().put("number", number).put("state", state).put("checks", checks).put("title", "Keep the list still")
+            .put("url", "https://github.com/ada/orbit/pull/$number")
     }
 }
