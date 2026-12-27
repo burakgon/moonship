@@ -218,6 +218,11 @@ class ChatLineTest {
         while (line.older(200)) pages++
         // Each of them goes back to where a turn begins, too.
         assertTrue("$pages pages", pages >= 5)
+        // Finished turns come folded, with how many steps they have: opened one after the other everything is here.
+        val folded = line.left.keys.toList()
+        assertTrue(folded.isNotEmpty())
+        for (turn in folded) line.wholeTurn(turn)
+        assertTrue("${line.left}", line.left.isEmpty())
         assertTrue("${line.items.size} items", line.items.size >= 3000)
         assertEquals(newest, line.items.last().id)
         assertTrue(line.items.zipWithNext().all { (a, b) -> a.at <= b.at })
