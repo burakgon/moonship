@@ -129,10 +129,18 @@ pub(crate) fn untold(pid: sys::Pid) -> bool {
     usual && silenced(&sys::arguments(pid))
 }
 
+/// The conversation that a Codex started with `arguments` took up in a folder
+/// it was told, and that folder.
+pub(crate) fn taken_up(arguments: &[String]) -> Option<(String, String)> {
+    let after = |words: &[&str]| arguments.iter().position(|word| words.contains(&word.as_str())).and_then(|at| arguments.get(at + 1)).cloned();
+    Some((after(&["resume"]).filter(|id| crate::resume::uuid(id))?, after(&["-C", "--cd"]).filter(|folder| folder.starts_with('/'))?))
+}
+
 /// Whether a Codex started with `arguments` has words with which it tells of
 /// no conversation it shows, though a plain `codex resume` brings that back
-/// as it is: Moonship's, and folders, which a conversation keeps that began
-/// with them. It has none of its person's that would be lost.
+/// as it is: Moonship's, the folder it takes one up in, and folders, which a
+/// conversation keeps that began with them. It has none of its person's that
+/// would be lost.
 pub(crate) fn silenced(arguments: &[String]) -> bool {
     let joins = arguments.windows(2).position(|two| two == JOINS);
     let Some(from) = joins.map(|at| at + 2).or_else(|| arguments.iter().position(|word| word.starts_with('-'))) else { return false };
@@ -147,7 +155,8 @@ pub(crate) fn silenced(arguments: &[String]) -> bool {
     while let Some(word) = words.next() {
         match word {
             "--add-dir" => ours = words.next().is_some(),
-            "-m" | "--model" | "-C" | "--cd" | "-i" | "--image" => drop(words.next()),
+            "-C" | "--cd" => ours |= words.next().is_some() && taken_up(arguments).is_some(),
+            "-m" | "--model" | "-i" | "--image" => drop(words.next()),
             "--no-alt-screen" | "--last" | "--all" => {}
             "--" => break,
             other if other.starts_with('-') => return false,
@@ -478,9 +487,14 @@ mod tests {
         for words in [&["--add-dir", "/dev/server"][..], &["--add-dir", "/dev/server", "--add-dir", "/srv/docs", "-m", "gpt-6", "--", "Fix it"], &["-C", "/dev/web", "--add-dir", "/dev/server"]] {
             assert!(super::silenced(&all(&[&["node", "/x/codex.js"], words].concat())), "{words:?}");
         }
-        for words in [&["-a", "never", "--add-dir", "/dev/server"][..], &["--add-dir", "/dev/server", "--search"], &["--add-dir", "/dev/server", "-c", "shell_environment_policy.exclude=[]"], &["--no-daemon", "--add-dir", "/dev/server"], &["-m", "gpt-6"], &["--add-dir"]] {
+        for words in [&["-a", "never", "--add-dir", "/dev/server"][..], &["--add-dir", "/dev/server", "--search"], &["--add-dir", "/dev/server", "-c", "shell_environment_policy.exclude=[]"], &["--no-daemon", "--add-dir", "/dev/server"], &["-m", "gpt-6"], &["--add-dir"], &["-C", "/dev/web"]] {
             assert!(!super::silenced(&all(&[&["/x/codex"], words].concat())), "{words:?}");
         }
+        // The folder a conversation goes on in, as Moonship says it.
+        let there = ["/x/codex", "resume", "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d", "-C", "/dev/web"];
+        assert!(super::silenced(&all(&there)));
+        assert_eq!(super::taken_up(&all(&there)), Some((there[2].to_owned(), there[4].to_owned())));
+        assert!(!super::silenced(&all(&[&there[..], &["--yolo"]].concat())));
     }
 
     #[test]

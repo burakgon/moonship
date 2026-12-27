@@ -403,8 +403,10 @@ fn a_chat_no_agent_lists_itself_is_offered_by_its_journal_and_none_is_twice() {
     assert!(list_in(&homes, &chats, &mut memo)[0].running);
     drop(open);
     let_go(&mut memo);
-    let found = |agent: &str, id: &str| journals::find(agent, id, &chats).map(|c| c.title);
+    let found = |agent: &str, id: &str| journals::find(agent, id, &chats, false).map(|c| c.title);
     assert_eq!((found("gemini", &id(1)).as_deref(), found("qwen", &id(1)), found("gemini", &id(99)), found("claude", &id(8))), (Some("Review the retry"), None, None, None));
+    // One that went on in another folder has no other name there yet.
+    assert_eq!(journals::find("claude", &id(8), &chats, true).map(|c| (c.id, c.title)), Some((id(8), "Hello there".to_owned())));
 }
 
 /// A program that holds `path` open, called `name`, until it is dropped.

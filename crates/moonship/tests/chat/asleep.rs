@@ -12,7 +12,7 @@ use super::*;
 
 /// Every agent whose conversation in a Terminal is shown as a chat.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Agent {
+pub(super) enum Agent {
     Claude,
     Codex,
     Pi,
@@ -30,7 +30,7 @@ impl Agent {
     }
 
     /// The name of its program, and the stand-in for that.
-    fn program(self) -> (&'static str, &'static str) {
+    pub(super) fn program(self) -> (&'static str, &'static str) {
         match self {
             Agent::Claude => ("claude", STAND_IN),
             Agent::Codex => ("codex", include_str!("shared.pl")),
@@ -39,7 +39,7 @@ impl Agent {
         }
     }
 
-    fn answer(self, words: &str) -> String {
+    pub(super) fn answer(self, words: &str) -> String {
         format!("{}: {words}\"", if self == Agent::Claude { "Terminal answer to" } else { "You said" })
     }
 
@@ -50,6 +50,11 @@ impl Agent {
 
     /// The same in `folder`.
     fn begins_in(self, ms: &Moonship, folder: &std::path::Path, words: &str) -> String {
+        self.begins_by(ms, words, |command| super::apart::open(ms, folder.to_str().unwrap(), &[command], &[]))
+    }
+
+    /// The same where `opens` has its command open a Terminal.
+    pub(super) fn begins_by(self, ms: &Moonship, words: &str, opens: impl FnOnce(&str) -> String) -> String {
         let (command, stand_in) = self.program();
         write_program(&ms.dir.join("bin").join(command), stand_in.as_bytes());
         let begun = match self {
@@ -70,7 +75,7 @@ impl Agent {
             }
             Agent::Antigravity => "Stand-in Antigravity in a terminal",
         };
-        let id = super::apart::open(ms, folder.to_str().unwrap(), &[command], &[]);
+        let id = opens(command);
         ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains(begun)));
         if self == Agent::Codex {
             // Of one begun with /new it tells which it is.
@@ -94,7 +99,7 @@ impl Agent {
     }
 
     /// The words its program was started with, each time.
-    fn starts(self, ms: &Moonship) -> Vec<String> {
+    pub(super) fn starts(self, ms: &Moonship) -> Vec<String> {
         let (wrote, mark) = match self {
             Agent::Claude => ("claude.log", "argv "),
             Agent::Codex => ("codex.log", "argv "),
@@ -108,7 +113,7 @@ impl Agent {
 
     /// How often the agent itself was given a message with `words`, by what
     /// the stand-in wrote down.
-    fn heard(self, ms: &Moonship, words: &str) -> usize {
+    pub(super) fn heard(self, ms: &Moonship, words: &str) -> usize {
         let wrote = match self {
             Agent::Claude => "said",
             Agent::Codex => "codex.log",
@@ -120,7 +125,7 @@ impl Agent {
 }
 
 /// Tells the stand-ins something, by a file in their home.
-fn home(ms: &Moonship, name: &str, what: &str) {
+pub(super) fn home(ms: &Moonship, name: &str, what: &str) {
     std::fs::create_dir_all(ms.dir.join("home")).unwrap();
     std::fs::write(ms.dir.join("home").join(name), what).unwrap();
 }
@@ -200,7 +205,7 @@ fn falls_asleep(ms: &Moonship, id: &str, client: &mut Client) -> String {
 
 /// Sends `words` from the chat: the message's id, and what was told until the
 /// agent answered.
-fn says(agent: Agent, client: &mut Client, words: &str) -> (String, String) {
+pub(super) fn says(agent: Agent, client: &mut Client, words: &str) -> (String, String) {
     let mut lines = client.ask_lines(&format!(r#"{{"do":"send","text":"{words}","when":"now"}}"#));
     let sent = field(lines.last().unwrap(), "id").unwrap_or_else(|| panic!("not sent: {lines:?}"));
     let answer = agent.answer(words);

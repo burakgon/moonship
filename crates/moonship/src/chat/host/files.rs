@@ -184,7 +184,9 @@ impl There {
         let told = talk.times_there();
         let files = kept::files_of(&told, &self.record, &self.parts);
         let late = kept::late(&told, &self.record, &self.parts);
-        talk.files_there(told.turns.iter().zip(files).map(|(turn, files)| (turn.id.clone(), files.map(|files| self.counted(files)))).collect(), late.as_deref());
+        let stood = crate::conversations::moved::stood(&self.agent, session);
+        let then = |turn: &kept::Turn| stood.as_ref().filter(|(_, until)| turn.began < *until as f64).map(|(folder, _)| kept::Files::then(folder));
+        talk.files_there(told.turns.iter().zip(files).map(|(turn, files)| (turn.id.clone(), then(turn).or_else(|| files.map(|files| self.counted(files))))).collect(), late.as_deref());
     }
 
     /// `files` with what its turn changed in all, once that is counted.

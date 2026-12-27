@@ -60,6 +60,7 @@ while (defined(my $in = take())) {
     } elsif ($method =~ m{^session/(?:new|resume|load)$}) {
         $session = $in->{params}{sessionId} // sprintf('0db659c0-9820-4d54-a333-%012x', $$);
         logged('session', $method, $session);
+        logged('works in', $in->{params}{cwd} // '');
         # A load tells all of the conversation: a message of before this chat, and those it was given since.
         if ($method eq 'session/load' && open my $log, '<', "$ENV{HOME}/acp.log") {
             for my $said ('an older question', map { /^prompt (.*)$/ ? $1 : () } <$log>) {

@@ -29,6 +29,24 @@ pub fn typed(screen: &Screen, agent: Agent) -> Option<bool> {
     }
 }
 
+/// The words that stand unsent there, each row of the screen on a line of its
+/// own: enough to know them by. Empty where there are none, or where nobody can
+/// tell.
+pub fn words(screen: &Screen, agent: Agent) -> String {
+    if typed(screen, agent) != Some(true) {
+        return String::new();
+    }
+    let rows = |rows: std::ops::Range<usize>, from: usize| rows.map(|at| row(screen, at, from).0.trim().to_owned()).filter(|row| !row.is_empty()).collect::<Vec<_>>().join("\n");
+    match agent {
+        Agent::Claude => prompt::prompt(screen).map(|prompt| prompt.draft).unwrap_or_default(),
+        Agent::Codex => codex::joined::field_words(screen),
+        Agent::Pi => pi::follow::editor(screen).map(|draft| draft.trim().to_owned()).unwrap_or_default(),
+        Agent::Antigravity => ruled(screen).map(|(above, below)| rows(above + 1..below, 1)).unwrap_or_default(),
+        Agent::OpenCode => framed(screen).map(|frame| rows(frame.top..frame.foot.saturating_sub(2), frame.left + 1)).unwrap_or_default(),
+        Agent::Acp(_) => String::new(),
+    }
+}
+
 /// Whether the field itself is there, and not a list or a question in its
 /// place. Nothing is known of the field of an agent that speaks ACP: it is
 /// taken to be there.
@@ -277,6 +295,24 @@ mod tests {
             ("agy-asks-120", None),
         ] {
             assert_eq!(super::typed(&kept(name), Agent::Antigravity), typed, "{name}");
+        }
+    }
+
+    /// What is told of them is what was typed, and nothing of the program's own.
+    #[test]
+    fn the_words_that_stand_unsent_are_told_of_each_of_them() {
+        for (agent, name) in [
+            (Agent::Claude, "claude-worked-typed-44"),
+            (Agent::Codex, "codex-worked-typed-44"),
+            (Agent::Pi, "pi-worked-typed-44"),
+            (Agent::Antigravity, "agy-typed-44"),
+            (Agent::OpenCode, "opencode-typed-44"),
+        ] {
+            let words = super::words(&kept(name), agent);
+            assert!(!words.is_empty() && !words.contains(['─', '┃', '›', '❯']), "{name}: {words}");
+        }
+        for (agent, name) in [(Agent::Claude, "claude-worked-120"), (Agent::Codex, "codex-worked-120"), (Agent::Pi, "pi-worked-120"), (Agent::Antigravity, "agy-empty-120"), (Agent::OpenCode, "opencode-rests-120")] {
+            assert_eq!(super::words(&kept(name), agent), "", "{name}");
         }
     }
 

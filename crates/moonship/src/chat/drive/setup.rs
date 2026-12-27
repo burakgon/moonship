@@ -72,6 +72,14 @@ impl Plan {
         if self.repository.is_empty() { kept } else { kept.with("repository", self.repository.as_str()) }
     }
 
+    /// Those of a branch that a conversation went to, as the Core `told` them,
+    /// in the `head` of its chat: they wait there for its next message, as the
+    /// branch may go again until then.
+    pub fn later(told: &[J], head: J) -> J {
+        let all = Plan::named(told.iter().filter_map(Plan::of).collect());
+        if all.is_empty() { head } else { Plan::keep(&all, head).with(LATER, "yes") }
+    }
+
     fn of(j: &J) -> Option<Plan> {
         let text = |key: &str| j.str(key).unwrap_or_default().to_owned();
         Some(Plan { command: j.str("command")?.to_owned(), root: text("root"), path: text("path"), name: text("name"), repository: text("repository") })
@@ -121,7 +129,12 @@ impl Plan {
     }
 }
 
+/// Whether the setups in a chat's head wait for its next message.
+const LATER: &str = "setupLater";
+
 enum Phase {
+    /// For something to be said.
+    Later,
     /// For the folder's trust.
     Waiting,
     /// Its beginning told to the journal, which has it on the disk before
@@ -206,7 +219,10 @@ impl Setup {
         match state.as_deref() {
             // None had begun, as while the question of trust waited: they
             // run once that is answered, as the first time.
-            None if began == 0 => Box::new(Setup::new(inner, &talk.chat, plans, at, 0)),
+            None if began == 0 => {
+                let phase = if talk.head.str(LATER) == Some("yes") { Phase::Later } else { Phase::Waiting };
+                Box::new(Setup { phase, ..Setup::new(inner, &talk.chat, plans, at, 0) })
+            }
             Some("failed") if asks() => Box::new(Setup::undecided(inner, &talk.chat, plans, at, began)),
             _ if at + 1 < plans.len() => Box::new(Setup::new(inner, &talk.chat, plans, at + 1, began)),
             _ => inner,
@@ -462,12 +478,16 @@ impl Driver for Setup {
         !matches!(self.phase, Phase::Done) || !self.events.is_empty() || self.inner.blocked()
     }
 
-    /// Also whether one that failed is run again.
+    /// Also whether one that failed is run again, or whether anything is said
+    /// at all.
     fn waits_for_person(&self) -> bool {
-        self.events.is_empty() && (matches!(self.phase, Phase::Failed) || self.inner.waits_for_person())
+        self.events.is_empty() && (matches!(self.phase, Phase::Failed | Phase::Later) || self.inner.waits_for_person())
     }
 
     fn waiting(&mut self) {
+        if matches!(self.phase, Phase::Later) {
+            self.phase = Phase::Waiting;
+        }
         self.inner.waiting();
     }
 

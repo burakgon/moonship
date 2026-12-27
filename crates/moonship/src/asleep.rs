@@ -275,6 +275,17 @@ pub fn put(core: &mut UnixStream, ids: &[u32], knowing: &[&str]) -> Told {
     put::put(core, ids, knowing)
 }
 
+/// What ends with the program of the agent in Terminal `id`, which started it
+/// and left it running: by name, or how much of it where nobody can tell more.
+pub fn ends(core: &mut UnixStream, id: u32) -> Vec<String> {
+    match put::runs(core, id) {
+        Some(Lost::Runs { names, .. }) if !names.is_empty() => names,
+        Some(Lost::Runs { count: 0 | 1, .. }) => vec!["A command it started".into()],
+        Some(Lost::Runs { count, .. }) => vec![format!("{count} commands it started")],
+        _ => Vec::new(),
+    }
+}
+
 /// Wakes agents, and tells which of them wake now or did already.
 pub fn wake(core: &mut UnixStream, ids: &[u32]) -> Vec<u32> {
     ids.iter().copied().filter(|id| projects::access_with(core, &["wake-now", &id.to_string()]).is_ok()).collect()

@@ -477,6 +477,7 @@ impl Claude {
             match &fork.at {
                 Some(at) if self.copied(&fork.from, at)? => command.args(["--resume", &self.session]),
                 Some(at) => command.args(["--resume", &fork.from, "--fork-session", "--session-id", &self.session, "--resume-session-at", at]),
+                None if fork.whole => command.args(whole(&fork.from, &self.session)),
                 None => command.args(["--session-id", &self.session]),
             };
             command.env_remove("CLAUDE_CODE_RESUME_INTERRUPTED_TURN").env_remove("CLAUDE_CODE_RESUME_REASON");
@@ -1953,7 +1954,8 @@ impl Driver for Claude {
             return Err("Claude Code is working: stop it first.".into());
         }
         // Its own program cannot begin a copy up to an answer.
-        if self.fork.is_some() && !self.begun {
+        let copies = self.fork.clone().filter(|_| !self.begun);
+        if copies.as_ref().is_some_and(|fork| !fork.whole) {
             return Err("Claude Code goes on from there with the next message: send it, then show the Terminal.".into());
         }
         // Only once this agent is proven gone does the other start.
@@ -1968,6 +1970,8 @@ impl Driver for Claude {
         Folders::of(Path::new(&self.folder)).give(crate::agents::Agent::Claude, &mut command);
         if self.begun || transcript(&self.session).is_some() {
             command.args(["--resume", &self.session]);
+        } else if let Some(fork) = copies {
+            command.args(whole(&fork.from, &self.session));
         } else {
             command.args(["--session-id", &self.session]);
         }
@@ -2060,7 +2064,7 @@ impl Driver for Claude {
         // an id of its own: the conversation it had stays whole.
         self.rest();
         self.leaves_copy();
-        let fork = super::back::Fork { from: source, at };
+        let fork = super::back::Fork { from: source, at, whole: false };
         self.session = uuid_of(&crate::chat::journal_id());
         self.begun = false;
         self.resume = false;
@@ -2868,6 +2872,14 @@ fn claude_env(key: &str) -> Option<PathBuf> {
 /// scheduled task's check finds it for its profile (`trust::record`).
 pub fn config_file() -> Option<PathBuf> {
     crate::chat::trust::record(crate::chat::trust::Agent::Claude, &[])
+}
+
+/// The words by which Claude Code goes on with all of conversation `from`
+/// under the id `session`, in whatever folder it begins: it looks for one it
+/// is told by its id in every folder of its own, and writes the new one to
+/// that of the folder it is in as it takes the first message there.
+pub fn whole<'a>(from: &'a str, session: &'a str) -> [&'a str; 5] {
+    ["--resume", from, "--fork-session", "--session-id", session]
 }
 
 /// Claude Code's own folder, where its program keeps the person's memory,

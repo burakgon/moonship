@@ -104,11 +104,16 @@ pub struct Acp {
     notes: u64,
 }
 
+/// The question whether `who` may work in `folder`.
+pub fn gate(who: Agent, folder: &str) -> super::Gate {
+    let trust = if who == Agent::Antigravity { crate::chat::trust::Agent::Antigravity } else { crate::chat::trust::Agent::Other };
+    super::Gate::new(trust, who.title(), folder, None)
+}
+
 impl Acp {
     pub fn new(agent: &str, chat: &str, folder: &str, session: &str, model: Option<String>, mode: Option<String>) -> Acp {
         let who = Self::agent(agent).unwrap_or(Agent::Antigravity);
-        let trust = if who == Agent::Antigravity { crate::chat::trust::Agent::Antigravity } else { crate::chat::trust::Agent::Other };
-        let gate = super::Gate::new(trust, who.title(), folder, None);
+        let gate = gate(who, folder);
         Acp {
             had: super::joins::Had::new(gate.all()),
             gate,

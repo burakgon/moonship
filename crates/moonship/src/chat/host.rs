@@ -21,6 +21,7 @@ mod files;
 mod opening;
 mod held;
 mod front;
+mod turning;
 mod wrote;
 
 /// The longest line either side may send.
@@ -283,6 +284,8 @@ pub struct Host {
     /// What the agent's own program in the Terminal it follows is asked to
     /// show.
     opens: opening::Opens,
+    /// It goes to another folder, or comes back.
+    turning: turning::Turning,
     /// Turns in a row that waited for no time and found nothing to do; and
     /// whether the loop's turn so far took in or told anything.
     idle: u32,
@@ -315,6 +318,7 @@ impl Host {
         Ok(Host {
             taking,
             opens: opening::Opens::default(),
+            turning: turning::Turning::default(),
             talk,
             driver,
             show,
@@ -384,7 +388,7 @@ impl Host {
             let stays = self.driver.over() && self.taking.writes();
             // What ran in the last turn waits for its files, a while at most.
             let ran = self.talk.ran_owed().then(|| Instant::now() + Duration::from_millis(500));
-            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("soon", soon), ("later", later), ("ran", ran)];
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("turning", self.turning.wake()), ("soon", soon), ("later", later), ("ran", ran)];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());
@@ -441,6 +445,7 @@ impl Host {
             self.late_there(now);
             self.forms(now);
             self.begins();
+            self.turns(now);
             self.settle();
             // Never while files are being taken back: they are put back as
             // they were first, and whoever asked is told.
@@ -485,7 +490,7 @@ impl Host {
     /// The agent goes on as its own program in the Terminal, from where
     /// the chat is: the chat's agent is proven gone first. The program
     /// still serves windows and phones meanwhile.
-    fn go_to_terminal(&mut self) -> Result<(), String> {
+    pub fn go_to_terminal(&mut self) -> Result<(), String> {
         if self.front.is_some() {
             return Ok(());
         }
@@ -634,26 +639,39 @@ impl Host {
     /// new one, in place, from the journal. Not while a message goes to the
     /// agent, or waited and goes now: once it is quiet again.
     fn replace_if_updated(&mut self) {
-        if self.quiet_since.is_none() {
+        if self.quiet_since.is_none() || self.turning.busy() {
             return;
         }
         let Some((path, id)) = self.exe.as_ref().filter(|_| !self.driver.follows()) else { return };
         if identity(path).is_none_or(|now| now == *id) {
             return;
         }
+        use std::os::unix::ffi::OsStrExt;
+        let env: Vec<std::ffi::CString> = std::env::vars_os()
+            .filter_map(|(k, v)| std::ffi::CString::new([k.as_bytes(), b"=", v.as_bytes()].concat()).ok())
+            .collect();
+        self.renewed(&env, false);
+    }
+
+    /// This program goes on as the one that lies at its path now, in place and
+    /// with `env`, from the journal, and with the agent's own program in the
+    /// Terminal again where that had it (`terminal`). It comes back only where
+    /// it could not, and then goes on itself.
+    fn renewed(&mut self, env: &[std::ffi::CString], terminal: bool) {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
+        let Some((path, _)) = self.exe.as_ref() else { return };
         let (Ok(program), Ok(chat)) = (CString::new(path.as_os_str().as_bytes()), CString::new(self.talk.chat.as_str())) else { return };
-        let argv = [program.clone(), CString::new("chat").unwrap(), CString::new("--open").unwrap(), chat, CString::new("--renew").unwrap()];
-        let env: Vec<CString> = std::env::vars_os()
-            .filter_map(|(k, v)| CString::new([k.as_bytes(), b"=", v.as_bytes()].concat()).ok())
-            .collect();
+        let mut argv = vec![program.clone(), CString::new("chat").unwrap(), CString::new("--open").unwrap(), chat, CString::new("--renew").unwrap()];
+        if terminal {
+            argv.push(CString::new("--terminal").unwrap());
+        }
         self.awake(false);
         self.talk.kept();
         let _ = std::fs::remove_file(&self.path);
-        let error = sys::exec(&program, &argv, &env);
+        let error = sys::exec(&program, &argv, env);
         // It could not: this one goes on.
-        eprintln!("moonship: the update could not take over this chat ({error})");
+        eprintln!("moonship: this chat could not be taken over by a new program ({error})");
         let _ = listen(&self.path, true).map(|listener| {
             let _ = self.kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
             self.listener = listener;
@@ -747,6 +765,8 @@ impl Host {
         }
         self.talk.rouse(self.driver.as_mut());
         self.checkpoints();
+        self.finds_made();
+        self.is_listed();
         // A message that waited, and whose files are kept, may find that a
         // repository joined the project: the person is asked about it first.
         // Nothing else need come after that, so the card is taken in here,
@@ -889,6 +909,7 @@ impl Host {
             self.taking.left(fd);
             self.opens.left(fd);
             self.left_editing(fd);
+            self.turning.left(fd);
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
             drop(client);
         }
@@ -970,7 +991,9 @@ impl Host {
                 }
             }
             if ready {
-                let answer = if let Some(answer) = self.unplanned(fd, &value, &who) {
+                let answer = if let Some(answer) = self.turning(fd, &value, &who) {
+                    answer
+                } else if let Some(answer) = self.unplanned(fd, &value, &who) {
                     Some(answer)
                 } else if let Some(answer) = self.takeback(fd, &value, &who) {
                     answer

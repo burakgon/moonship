@@ -26,9 +26,24 @@ impl General {
         Some(Self { home, usual })
     }
 
+    #[cfg(test)]
+    pub fn of(home: &Path, usual: &Path) -> Self {
+        Self { home: home.to_owned(), usual: usual.to_owned() }
+    }
+
     /// Whether `folder`, by its real path, is for files of all kinds.
     pub fn has(&self, folder: &Path) -> bool {
         everyday(folder, &self.home) || folder == self.usual
+    }
+
+    /// The home, and the folder a person's projects are in: a new one may be
+    /// right in either.
+    pub fn both(&self) -> [&Path; 2] {
+        [&self.home, &self.usual]
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
     }
 }
 

@@ -11,24 +11,33 @@ use crate::chat::js::J;
 
 /// A conversation of the agent's that a chat begins as a copy of, up to
 /// `at` of it (Claude Code's record, Codex's turn, the last row of Pi's);
-/// none, to begin anew without what came before.
+/// none, to begin anew without what came before, or with all of it, `whole`,
+/// as one of Claude Code's that goes on in another folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fork {
     pub from: String,
     pub at: Option<String>,
+    pub whole: bool,
 }
 
 impl Fork {
+    /// All of conversation `from`.
+    pub fn of_all(from: &str) -> Fork {
+        Fork { from: from.to_owned(), at: None, whole: true }
+    }
+
     /// As the chat's head keeps it: `{"from":SESSION,"at":RECORD}`.
     pub fn of(value: Option<&J>) -> Option<Fork> {
         let value = value?;
         let from = value.str("from").filter(|s| id(s))?.to_owned();
         let at = value.str("at").filter(|s| id(s)).map(str::to_owned);
-        Some(Fork { from, at })
+        let whole = at.is_none() && value.flag("whole");
+        Some(Fork { from, at, whole })
     }
 
     pub fn json(&self) -> J {
-        J::obj().with("from", self.from.as_str()).with("at", self.at.as_deref().map_or(J::Null, J::from))
+        let told = J::obj().with("from", self.from.as_str()).with("at", self.at.as_deref().map_or(J::Null, J::from));
+        if self.whole { told.with("whole", true) } else { told }
     }
 }
 
@@ -122,16 +131,16 @@ pub(crate) fn copy_in(head: &J, sessions: &[String], next: Option<&str>, records
                 }
                 // The message is there: the answer above it, or none.
                 if let Some(found) = records(session).and_then(|records| above(&records, next)) {
-                    return found.map(|at| Fork { from: session.to_owned(), at: Some(at) }).ok_or_else(|| NO_ANSWER.to_owned());
+                    return found.map(|at| Fork { from: session.to_owned(), at: Some(at), whole: false }).ok_or_else(|| NO_ANSWER.to_owned());
                 }
             }
             Err(NO_ANSWER.into())
         }
         // The last answer: the record the copy not made yet is cut at, or
         // the last of the conversation's own transcript.
-        None => match pending {
-            Some(fork) => fork.at.map(|at| Fork { from: fork.from, at: Some(at) }).ok_or_else(|| NO_ANSWER.to_owned()),
-            None => records(session).and_then(|records| records.iter().rev().find(|r| r.assistant).map(|r| r.uuid.clone())).map(|at| Fork { from: session.to_owned(), at: Some(at) }).ok_or_else(|| NO_ANSWER.to_owned()),
+        None => match &pending {
+            Some(fork) if !fork.whole => fork.at.clone().map(|at| Fork { from: fork.from.clone(), at: Some(at), whole: false }).ok_or_else(|| NO_ANSWER.to_owned()),
+            _ => records(source).and_then(|records| records.iter().rev().find(|r| r.assistant).map(|r| r.uuid.clone())).map(|at| Fork { from: source.to_owned(), at: Some(at), whole: false }).ok_or_else(|| NO_ANSWER.to_owned()),
         },
     }
 }

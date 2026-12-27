@@ -538,6 +538,15 @@ STATE:
                                           "Moonship was restarted." where some waited as the chat began again: `go`
                                           ends it, and so does a queue none waits in any more. "edit" while one of
                                           them is being changed (0.50): `go` does not send past that
+                                          "folder" (0.50): what waits was written for another folder, below; `go`
+                                          sends none of those. "trust" (0.50): the folder it is to go on in is asked
+                                          about first
+     "folder":"/home/dev/notes"?,         where it works now (0.50), which `hello` says of the moment it was asked: a
+                                          client gives it back as `in` with what it writes, and says its paths by it
+     "moved":{"folder","left","from","loose":["a.py"],"undo":true}?,   it went on in `folder` from `from` (0.50), and
+                                          nothing was said there yet, so that it can be taken back: "Going on in
+                                          another folder" below. `left` names the files that stayed, as a sentence
+                                          does ("a.py and b.py", "a.py and 3 other files"), and `loose` each
      "can":["images","steer","queue","terminal","compact","clear","stop","move","change","draft","instead"],   "hard" too, ten
                                           seconds into a stop; "move" and "draft": it takes the requests of 0.29 below;
                                           "instead" (0.48): `drop` takes a message that was not sent, and `send` puts
@@ -974,6 +983,70 @@ has no `turn`; a message sent into a running turn has it.
             In a Terminal the records of Claude Code and Codex alone tell it.
             `"ran"` (0.39), once it ended: which tests, checks and other commands ran in it and how they ended, the
             pictures and recordings it left and what the person allowed: "What ran in a turn" below.
+            `"made":{"folder","name"}` (0.50), once it ended, of a conversation without a project: the folder its agent
+            made in it, which could be its project as it is. A client has "foto-adlari Turn into Project…" there, where
+            a turn in a project has its changed files. Of several it is the last one made. It is `null` again once the
+            conversation has a project.
+            A turn from before the conversation went on in another folder (0.50) has `checkpoint`
+            `{"why":"its files were in ~ then."}` and neither `files`, `add` nor `del`: going back to it takes back
+            words alone, and a client says that with this `why`, as wherever a turn's files are not kept.
+
+### Going on in another folder
+
+A conversation that began without a project goes on in one once it has become that (0.50; docs/projects.md, ADR-0048).
+A client asks the computer, not the chat, with two words of the Projects request:
+
+    turn-look TERMINAL        what the page needs, and why not now: {"version":1,"can":true,"waits":"","kind":"talk|shell",
+                              "agent":"Claude Code","now":FOLDER,"own":[{"folder","how":"works|made","git":true,"goes"}],
+                              "project":{"id","name","work"?}?,"loose":["a.py"],"ends":["npm run dev"],
+                              "goes":"stays|whole|summary","prompt":""}
+    turn TERMINAL KEY JSON    {"to":"own","folder"}, {"to":"new","folder","title"}, {"to":"project","id","work"?} or
+                              {"to":"branch","id"} → {"version":1,"state":"there|trust","terminal":7,"id":ROW,"with":[8],
+                              "warning"?}; the same KEY again hears the same and does nothing twice
+    turn-undo TERMINAL        {"version":1}, or why not
+
+`own` are the folders it has of its own, the one to choose first the first: the one its agent works in, as the agent's
+own program tells it, and those that it made, the last one first. A folder counts as made where it is the topmost one
+that was, has no dot before its name, lies right in the home folder or beside the projects, and is younger than the
+conversation; where the disk keeps no time of birth, a step has to say it. `project` is what the first of them is of
+already. `goes` says how the conversation goes on there: `stays`, where its agent works in that folder and is not touched;
+`whole`; or `summary`, with words that Moonship writes and that name both folders. `ends` are the commands that end with
+the agent's program, `loose` the files that stay, and `prompt` what stands unsent in the program of its Terminal, which
+keeps it where it is. A `made` of a turn that is not among `own` is gone, or another folder stands in its place.
+
+The chat's own program carries it through, whether or not the client that asked still listens. Nothing changes until all
+of it is done. With a no, or where a step fails, the conversation is where it was: whoever asked hears why, and where the
+person was asked first, or nobody listens any more, a note says it ("foto-adlari is not trusted. Nothing was changed."):
+
+1. Where nobody said yes to the folder, the card of trust stands in the conversation, with `folder`, and `"made":true`
+   where its agent made it: the answer is `trust`, and the rest goes on by itself after the yes. The yes sends none of
+   what waits. One Moonship just made is not asked about.
+2. The agent begins there, to see that it takes the conversation up, and is told nothing yet. Claude Code begins as a
+   copy of the whole of it (`--resume ID --fork-session --session-id NEW`), Pi as well (`--fork FILE`), Codex has the
+   folder with its next turn (`cwd`), and every other one gets the summary with the person's next message.
+3. The computer's list has it in the project: no window or phone sees it in two places, or in none.
+4. The program begins anew in that folder, in its Terminal, under the same chat id. A client's connection ends there and
+   it comes back with `since`, as after an update.
+
+Meanwhile a `send` is kept as one for the folder it leaves, and whatever would reach the agent says "It goes to another
+folder now: a moment." What waited already has `for` from then on.
+
+`moved` stands in the state until something goes to the agent: then it stays there, and `turn-undo` says "It has gone on
+there since, so it cannot be taken back." Which came first is settled here, where both arrive. Undo gives the
+conversation the folder, the name its agent has for it and the turns' files it had, puts those that came `with` it back,
+and removes what the going made and nobody used: the project's entry, a new folder with nothing in it but Git's own
+first commit, a new branch where nothing changed. A new branch's setup runs with the first message there.
+
+A conversation in its agent's own program (`follows`) goes with it: Claude Code by its own `/cd`, typed at its empty
+prompt behind the gate and seen to have worked, in the same process; Codex (`resume ID -C DIR`), Pi and Antigravity as
+their program begins again in the same Terminal, once they are at rest as for sleep (ADR-0062). There the agent asks its
+own question of trust in its Terminal, so that with `trust` a client shows that. Its follower ends at that moment, and
+the next one reads in the new folder. The list tells of it, not a chat: a row without a project has
+`"made":[{"terminal","folder","name"}]`, a project's `"moved":[{"terminal","folder","left","from","loose"}]`.
+
+So that it is listed once from then on, by the name its agent has for it now and in the folder it goes on in, a small
+file says which it was before: `<state>/chats/moved/CHAT.json`, or `AGENT-ID.json` of one in a Terminal. Nothing that was
+said is in it, and it goes with an Undo.
 
 ### What ran in a turn
 
@@ -1105,6 +1178,15 @@ request changed is told before its answer.
 A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
 in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
 other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.
+
+A conversation may work in another folder by the time a message comes there (0.50), as a window that was away still shows
+the one it had. So a client says with every `send`, and every `answer` that has `words`, which folder its screen shows:
+`"in":FOLDER`, the `folder` of the last state it has. A message for another folder is kept and does not go: the answer is
+`{"re","ok":true,"id","held":"folder"}`, and the message a `user` item that is `waiting`, with `"for":FOLDER`, the one it
+was written for. It has no turn in the queue and holds up no other; neither `go`, the end of a turn nor a yes sends it,
+only `now`, the Send that stands on it, with `"in"` the folder the conversation works in: with another it says "It works
+in /home/dev/orbit now, and this was written for /home/dev." A client says both folders beside that button. The same
+holds for a Helper's. Words with no `in`, as a client of before sends them, go as they always did.
 
 Since 0.38 such a conversation takes `rewind`, `undo` and `clear` as well, below, and the agent's own program does them
 (ADR-0055): it opens a copy of the conversation up to before the message, the one of before, or a new one. None is cut.

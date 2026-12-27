@@ -142,6 +142,12 @@ pub fn field_typed(screen: &Screen) -> Option<bool> {
     None
 }
 
+/// What is typed there, a line for each row.
+pub fn field_words(screen: &Screen) -> String {
+    let rows = begins(screen).map_or(0..0, |first| first..screen.cursor().row + 1);
+    rows.map(|at| prompt::row(screen, at, 2).1.trim().to_owned()).filter(|row| !row.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
 /// The first row of the prompt on a screen that Codex left, wherever the
 /// cursor stands: the rule over it, or the row in its color. Under it stand
 /// what it works with and its keys, two columns in.

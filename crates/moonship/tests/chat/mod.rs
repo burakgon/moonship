@@ -40,6 +40,8 @@ mod survives;
 mod tasks;
 mod telling;
 mod trust;
+mod turns;
+mod turns_there;
 
 /// A client of a chat's socket, from outside every Terminal: a window's
 /// or a phone's rights. It speaks through `moonship chat connect`, as a

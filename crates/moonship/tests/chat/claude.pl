@@ -15,6 +15,11 @@ my ($session, $resume) = ('', 0);
 # The mode it is in, as Claude Code tells it: its settings', its start flag's, then each it is set to.
 our $mode = 'default';
 if (open my $own, '<', ($ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude") . '/settings.json') { local $/; $mode = $1 if (<$own> // '') =~ /"defaultMode"\s*:\s*"(\w+)"/ }
+# The conversation it is a copy of, under an id of its own, until something is said in that.
+my $copies;
+if ((grep { $_ eq '--fork-session' } @ARGV) && (grep { $_ eq '--session-id' } @ARGV)) {
+    for my $i (reverse 0 .. $#ARGV) { ($copies) = (splice @ARGV, $i, 2)[1] if $ARGV[$i] eq '--resume' }
+}
 for my $i (0 .. $#ARGV) {
     $session = $ARGV[$i + 1] if $ARGV[$i] eq '--session-id';
     ($session, $resume) = ($ARGV[$i + 1], 1) if $ARGV[$i] eq '--resume';
@@ -46,7 +51,8 @@ sub files_kept {
 sub printed { open my $from, '<', "$ENV{HOME}/printed" or return "done\n"; local $/; return scalar <$from> }
 sub changed { my ($folder) = @_; return unless -e "$ENV{HOME}/changes"; select undef, undef, undef, 0.05; open my $to, '>', "$folder/later.txt" or die "later.txt: $!"; print $to Time::HiRes::time(), "\n"; close $to }
 sub logged { open my $log, '>>', "$ENV{HOME}/claude.log" or return; print $log "@_\n"; close $log }
-logged('argv', @ARGV);
+logged('argv', (defined $copies ? ('--resume', $copies) : ()), @ARGV);
+logged('in', Cwd::getcwd());
 logged('program', $0);
 logged('pid', $$);
 logged('parent', getppid());
@@ -54,6 +60,12 @@ logged('mark', $ENV{MOONSHIP_CHAT} // '', 'token', defined $ENV{OSC7577_TOKEN} ?
 if ($resume && !-e $file) {
     print STDERR "No conversation found with session ID: $session\n";
     exit 1;
+}
+# It finds the one it is to copy in whichever folder that was had.
+if (defined $copies) {
+    my ($of) = glob "\"$home\"/projects/*/$copies.jsonl";
+    if (!defined $of) { print STDERR "No conversation found with session ID: $copies\n"; exit 1 }
+    $copies = $of;
 }
 # As strict as Claude Code: a session it keeps already is resumed, never
 # named afresh.
@@ -101,7 +113,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # The pictures pasted with what is typed, and how many there were ever.
     my ($marked, @pictures) = (0);
     my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh, $shell) = ('', 0, '', undef, 0, '', 0, 0, undef, 0, 0, 0, undef, 0, 0);
-    my @dialog;
+    my (@dialog, $chosen);
     # Its list of models, the one in force and how hard it thinks; what the
     # list asks once more; and what it was told to do of itself: `warm` asks
     # that, `odd` has another key under the list, `stuck` opens no other
@@ -133,7 +145,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # ends with one.
     my ($last, $made) = (undef, 0);
     my $uuid = sub { sprintf('%08x-7777-4777-8777-%012x', $$, ++$made) };
-    my $ends = sub { my $leaf; if (open my $rows, '<', $file) { while (<$rows>) { $leaf = $1 if /"uuid":"([^"]+)"/ && !/"isSidechain":true/ } } $leaf };
+    my $ends = sub { my $leaf; if (open my $rows, '<', $copies // $file) { while (<$rows>) { $leaf = $1 if /"uuid":"([^"]+)"/ && !/"isSidechain":true/ } } $leaf };
     $last = $ends->();
     my ($rows, $cols) = (24, 80);
     # Sessions in the background, as `←` on an empty prompt moves one there
@@ -234,6 +246,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             open my $copy, '<', $from; print {$t} grep { !/^\{[^{]*"continued-in"/ } <$copy>;
             $job->{moved} = 1;
         } elsif (delete $job->{moved}) { $keeps->($job) }
+        if (defined $copies) { open my $of, '<', $copies or die "$copies: $!"; print {$t} <$of>; undef $copies }
         print $t @_; close $t
     };
     # A row longer than the screen goes on in the next, indented.
@@ -698,7 +711,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # Told `early`, it drops the next key, as one that comes right as its
         # question does.
         if ($menu ne '' && delete $told_to{early}) { logged("dropped $key"); next }
-        if ($menu ne '') { if ($key =~ /^[1-3]$/) { logged("chose $key"); $menu = ''; $draw->() } next }
+        if ($menu ne '') {
+            if ($key =~ /^[1-3]$/) { logged("chose $key"); $menu = ''; my $then = $chosen; undef $chosen; $then && $key ne '3' ? $then->() : $draw->() }
+            next;
+        }
         # Return, too, chooses in the list, and for good.
         if ($sure) { if ($key =~ /[\r\n1]/) { $sure = 0; $takes->() } next }
         if ($picker) {
@@ -824,6 +840,22 @@ unless (grep { $_ eq '-p' } @ARGV) {
             select undef, undef, undef, 2.5 if delete $told_to{heavy};
             if (delete $told_to{hook}) { $back->(); $draw->(); select undef, undef, undef, 11 }
             $changes->(); $goes_on->($to); $back->(); $draw->(); $say->('resumed'); next;
+        }
+        # It goes on in another folder, the same process with the same
+        # conversation, and says so. `distrusts` in its home: it asks about
+        # the folder first.
+        if ($line =~ m{^/cd(?: (.+))?$}) {
+            my $to = $1 // $ENV{HOME}; utf8::encode($to); logged('cd', $to);
+            my $answer = sub { my $words = "❯ /cd "; utf8::encode($words); my $sign = "  ⎿  "; utf8::encode($sign); $back->(); $draw->(); $say->("$words$to\n$sign$_[0]") };
+            if ($told_to{stuck} || !-d $to) { $answer->("$to is no folder"); next }
+            my $goes = sub { chdir $to or die "$to: $!"; $there{cwd} = Cwd::getcwd() if %there; $answer->("Moved to $to") };
+            if (-e "$ENV{HOME}/distrusts") {
+                ($menu, $chosen) = ('dialog', $goes);
+                my $asked = $to; utf8::decode($asked);
+                @dialog = ('─', ' Do you trust the files in this folder?', " $asked", '', ' esc to cancel');
+                $draw->();
+            } else { $goes->() }
+            next;
         }
         if ($line =~ m{^/compact(?: (.+))?$}) {
             my $about = $1 // ''; utf8::encode($about); logged('compact', $about);
@@ -975,6 +1007,33 @@ unless (grep { $_ eq '-p' } @ARGV) {
             print "\e]7501;state=idle:app=claude-code\e\\";
             $say->("ran $command"); next;
         }
+        # `makes FOLDER [FILE]`: it makes a folder with Git in it, and a file
+        # beside that.
+        if ($line =~ /^makes (\S+)(?: (\S+))?$/) {
+            my ($folder, $beside, $since) = ($1, $2, int(Time::HiRes::time() * 1000));
+            my $now = sub { my $t = Time::HiRes::time(); require POSIX; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
+            $n++;
+            my $after = $ends->();
+            my $row = sub { my $id = $uuid->(); $write->($json->encode({ uuid => $id, parentUuid => $after, timestamp => $now->(), cwd => Cwd::getcwd(), permissionMode => $mode, @_ }) . "\n"); $after = $id };
+            my $uses = sub { my ($id, $name, $input) = @_; $row->(type => 'assistant', message => { id => "msg_term_$n$id", role => 'assistant', stop_reason => 'tool_use', content => [{ type => 'tool_use', id => "toolu_$id$n", name => $name, input => $input }] }) };
+            my $gave = sub { my ($id, $said, $result) = @_; $row->(type => 'user', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => "toolu_$id$n", content => $said }] }, toolUseResult => $result) };
+            print "\e]7501;state=working:app=claude-code\e\\";
+            $row->(type => 'user', message => { role => 'user', content => $line });
+            select undef, undef, undef, 0.4;
+            $uses->('m', 'Bash', { command => "mkdir -p $folder && git init $folder", description => 'Make the folder' });
+            system 'mkdir', '-p', $folder;
+            system 'git', 'init', '-q', $folder;
+            $gave->('m', 'Initialized', { stdout => 'Initialized', stderr => '', interrupted => JSON::PP::false });
+            if (defined $beside) {
+                my $to = Cwd::getcwd() . "/$beside";
+                $uses->('w', 'Write', { file_path => $to, content => "a\n" });
+                open my $file, '>', $to or die "$to: $!"; print $file "a\n"; close $file;
+                $gave->('w', 'written', { type => 'create', filePath => $to, content => "a\n", structuredPatch => [] });
+            }
+            $row->(type => 'assistant', message => { id => "msg_term_${n}t", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Made $folder." }] });
+            print "\e]7501;state=idle:app=claude-code\e\\";
+            $say->("made $folder"); next;
+        }
         logged('message', length $line);
         # Closed at once: whoever sees the answer finds there what was said.
         if (open my $said, '>>:encoding(UTF-8)', "$ENV{HOME}/said") { print $said "$line\n"; close $said }
@@ -1091,8 +1150,14 @@ sub turn {
     $word //= '';
     # Gone before its first line of the turn was kept.
     exit 5 if $word eq 'gone';
-    mkdir "$home"; mkdir "$home/projects"; mkdir "$home/projects/stand-in";
-    open my $t, '>>', $file; print $t $json->encode({ type => 'user', uuid => $uuid, message => { role => 'user', content => [{ type => 'text', text => $text }] } }), "\n";
+    mkdir "$home"; mkdir "$home/projects"; mkdir $place;
+    # It is copied with the first message, and no sooner.
+    if (defined $copies) {
+        open my $of, '<', $copies or die "$copies: $!";
+        open my $t, '>>', $file; print $t map { s/"sessionId":"[^"]*"/"sessionId":"$session"/r } <$of>;
+        close $t; undef $copies;
+    }
+    open my $t, '>>', $file; print $t $json->encode({ %there, type => 'user', uuid => $uuid, message => { role => 'user', content => [{ type => 'text', text => $text }] } }), "\n";
     # As Claude Code names a conversation while it answers its first message.
     print $t qq({"type":"ai-title","aiTitle":"$1","sessionId":"$session"}\n) if $text =~ /^titled (.+)/;
     close $t;
@@ -1171,6 +1236,23 @@ sub turn {
             print $to "$words\n";
             close $to;
         }
+    }
+    # `makes FOLDER [FILE]`: it makes a folder with Git in it, and a file beside that.
+    if ($text =~ /^makes (\S+)(?: (\S+))?$/) {
+        my ($folder, $beside) = ($1, $2);
+        begin_message($msg);
+        tool_use($msg, "toolu_m$messages", 'Bash', { command => "mkdir -p $folder && git init $folder", description => 'Make the folder' });
+        system 'mkdir', '-p', $folder;
+        system 'git', 'init', '-q', $folder;
+        tool_result("toolu_m$messages", 'Initialized', { stdout => 'Initialized', stderr => '', interrupted => JSON::PP::false });
+        if (defined $beside) {
+            my $to = Cwd::getcwd() . "/$beside";
+            tool_use($msg, "toolu_w$messages", 'Write', { file_path => $to, content => "a\n" });
+            open my $file, '>', $to or die "$to: $!"; print $file "a\n"; close $file;
+            tool_result("toolu_w$messages", 'written', { type => 'create', filePath => $to, content => "a\n", structuredPatch => [] });
+        }
+        stream_text("${msg}b", 0, 'text', "Made $folder.");
+        return finish($uuid);
     }
     if ($word eq 'die') { exit 3 }
     if ($word eq 'spawn') {

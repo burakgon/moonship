@@ -1,8 +1,11 @@
 //! CLI presentation of the same host-pinned workspace picker as the App.
 use super::together::{self, Project};
+use crate::chat::js::J;
 use crate::json::quoted;
+use crate::review::workspaces::making::{self, Sought};
 use crate::review::workspaces::{self, Answer, Call, Checkout, From, Issue, Key, Launch, Target, slug};
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -121,6 +124,8 @@ pub(super) struct Options<'a> {
     /// What each of these starts from, by its id: a branch at its newest, or
     /// a commit.
     pub from: Vec<(&'a str, From<'a>)>,
+    /// For a conversation that goes there later ([`alone`]).
+    pub alone: bool,
 }
 
 /// A starting point's key, as `projects bases` tells it.
@@ -217,8 +222,56 @@ pub(super) fn checked(args: &[&str]) -> Result<(), String> {
     agent_of(args, false).map(drop)
 }
 
-pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str]) -> Result<String, String> {
-    let mut options = options(args, CREATE)?;
+pub(super) fn create(core: UnixStream, id: &str, title: &str, args: &[&str]) -> Result<String, String> {
+    created(core, id, title, options(args, CREATE)?)
+}
+
+/// A new branch of project `id` from its usual one, in a folder of its own,
+/// for a conversation that is named by `words` and goes there once its agent
+/// can: with all that a new piece of work has, and nothing in it that runs. It
+/// is in no list yet: what the Core is told of it once the conversation is
+/// there, with the `trees` that were made, for [`unmake`].
+pub(super) fn alone(core: UnixStream, id: &str, words: &str) -> Result<J, String> {
+    let made = created(core, id, "", Options { task: Some(words), alone: true, ..Options::default() })?;
+    J::parse(&made).ok_or_else(|| super::CHECK.into())
+}
+
+/// What [`alone`] tells of a new branch.
+pub(super) fn made_alone(source: &str, title: &str, folder: &str, trees: &[Sought], warning: &str) -> J {
+    let tree = |it: &Sought| {
+        let path = |path: &Path| path.to_string_lossy().into_owned();
+        J::obj().with("dir", path(&it.dir)).with("path", path(&it.path)).with("branch", it.branch.as_str()).with("head", it.head.as_str())
+    };
+    let told = J::obj().with("source", source).with("title", title).with("folder", folder).with("trees", J::Arr(trees.iter().map(tree).collect()));
+    if warning.is_empty() { told } else { told.with("warning", warning) }
+}
+
+/// Takes a branch away that [`alone`] made and nobody went to, with its
+/// folder: one in which something is by now stays.
+pub(super) fn unmake(made: &J) {
+    let place = made.str("place").map(PathBuf::from);
+    let trees = made.arr("trees").iter().filter_map(|tree| {
+        let path = |key: &str| tree.str(key).filter(|path| path.starts_with('/')).map(PathBuf::from);
+        Some(Sought { dir: path("dir")?, path: path("path")?, work: place.clone(), branch: tree.str("branch")?.to_owned(), head: tree.str("head")?.to_owned(), base: None })
+    });
+    let as_made = |it: &Sought| super::tools::git(&it.path, &["status", "--porcelain"], std::time::Duration::from_secs(20)).is_some_and(|said| said.trim().is_empty());
+    let mut stays = false;
+    // One that lies inside another goes before that one.
+    let mut trees: Vec<Sought> = trees.collect();
+    trees.sort_by_key(|it| std::cmp::Reverse(it.path.components().count()));
+    for tree in trees {
+        if as_made(&tree) {
+            making::unmake(&tree);
+        } else {
+            stays |= tree.path.exists();
+        }
+    }
+    if let Some(place) = place.filter(|_| !stays) {
+        let _ = std::fs::remove_dir_all(place);
+    }
+}
+
+fn created(mut core: UnixStream, id: &str, title: &str, mut options: Options<'_>) -> Result<String, String> {
     if (title.is_empty() && options.task.is_none()) || !super::valid_label(title, 512) {
         return Err(Issue::Invalid.message().into());
     }
@@ -262,23 +315,32 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
         // Only a known collision before Git starts may try another name.
-        let mut creation = workspaces::Creation { task: options.task, choice: options.choice.clone(), latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), ..Default::default() };
+        let mut creation = workspaces::Creation { task: options.task.filter(|_| !options.alone), alone: options.alone, choice: options.choice.clone(), latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), ..Default::default() };
         match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
             Err(Issue::Conflict) => continue,
             Err(_) if !creation.why.is_empty() => return Err(creation.why),
             Err(e) => return Err(e.message().into()),
-            Ok(Answer::Opened(terminal)) => {
+            Ok(answer @ (Answer::Opened(_) | Answer::Created(_))) => {
                 let warning = if creation.incomplete {
-                    r#","warning":"Some ignored files could not be copied. Check .worktreeinclude.""#.to_owned()
+                    "Some ignored files could not be copied. Check .worktreeinclude.".to_owned()
                 } else if !creation.unbrought.is_empty() {
-                    format!(r#","warning":{}"#, quoted(&format!("{} Check the project’s settings.", creation.unbrought.join(" "))))
+                    format!("{} Check the project’s settings.", creation.unbrought.join(" "))
                 } else { String::new() };
+                let terminal = match answer {
+                    Answer::Opened(terminal) => terminal,
+                    Answer::Created(made) if options.alone => {
+                        let branch = super::checkout::describe(&made.path).map(|(_, branch)| branch).unwrap_or_default();
+                        let tree = Sought { dir: folder.into(), path: made.path.clone().into(), work: None, branch, head: made.head.clone(), base: None };
+                        return Ok(made_alone(id, &title, &made.path, &[tree], &warning).text());
+                    }
+                    _ => return Err("Workspace saved. Open it from Projects to retry the terminal.".into()),
+                };
+                let warning = if warning.is_empty() { warning } else { format!(r#","warning":{}"#, quoted(&warning)) };
                 return Ok(format!(
                     r#"{{"version":1,"terminal":{terminal},"name":{},"head":"{}","baseStatus":"{}"{warning}}}"#,
                     quoted(&title), creation.head, creation.status,
                 ));
             }
-            Ok(Answer::Created(_)) => return Err("Workspace saved. Open it from Projects to retry the terminal.".into()),
             _ => return Err(super::CHECK.into()),
         }
     }

@@ -182,7 +182,7 @@ const LATE: Duration = Duration::from_secs(60);
 const RECORD: Duration = Duration::from_secs(1);
 
 /// The chat's Terminal.
-fn terminal() -> Option<u32> {
+pub(super) fn terminal() -> Option<u32> {
     std::env::var("MOONSHIP_TERMINAL").ok().and_then(|t| t.parse::<u32>().ok())
 }
 

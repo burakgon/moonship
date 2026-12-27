@@ -26,10 +26,25 @@ struct Said {
 /// The brief of the conversation in `items` with the agent named `name`,
 /// in `folder`.
 pub fn brief(name: &str, folder: &str, items: &[J]) -> String {
-    let turns = turns(items);
-    let mut out = format!(
+    let first = format!(
         "You are taking over a conversation the person had with {name} in this folder ({folder}). What was said is below; the files are as {name} left them, and Git shows what changed. Go on from there with the person's message at the end.\n"
     );
+    after(first, name, items)
+}
+
+/// The brief of the conversation in `items` with the same agent, where it goes
+/// on in folder `to` and was in `from`: one that cannot take its conversation
+/// there begins there with this.
+pub fn moved(name: &str, from: &str, to: &str, items: &[J]) -> String {
+    let first = format!(
+        "You go on with a conversation the person had with {name} in another folder. It was in {from}; from now on it is in {to}, where you are. What was said is below. What was made before is where it was: a path below is one in {from} unless it says otherwise. Go on from there with the person's message at the end.\n"
+    );
+    after(first, name, items)
+}
+
+/// What was said in `items`, behind the words that say what it is.
+fn after(mut out: String, name: &str, items: &[J]) -> String {
+    let turns = turns(items);
     let Some((first, rest)) = turns.split_first() else { return out };
     out.push_str("\n## The first message\n\n");
     out.push_str(&cut(&first.asked, ONE));

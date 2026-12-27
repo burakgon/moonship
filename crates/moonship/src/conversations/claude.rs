@@ -149,6 +149,28 @@ fn said(record: &J) -> Option<String> {
     (!text.trim_start().starts_with('<') && !text.trim().is_empty()).then_some(text)
 }
 
+/// The folder Claude Code works in at the end of the conversation in `path`:
+/// it says that with every record, and goes along with what its commands do. A
+/// sub-agent's are of where that works. Its process stands `there`: where that
+/// is not where the conversation was begun, it went there by its own command
+/// (`/cd`), and what was written before says where it was.
+pub(crate) fn works_in(path: &Path, there: &str) -> Option<String> {
+    let len = std::fs::metadata(path).ok()?.len();
+    // One record may be long.
+    let told = [TAIL, 16 * TAIL, 256 * TAIL].into_iter().find_map(|most| {
+        let lines: Vec<String> = super::last_lines(path, len, most);
+        let records = lines.iter().rev().filter_map(|line| J::parse_agent(line)).filter(|record| !record.flag("isSidechain"));
+        records.filter_map(|record| record.str("cwd").filter(|cwd| cwd.starts_with('/')).map(str::to_owned)).next()
+    })?;
+    Some(if begun_in(path, there) || Path::new(&told).starts_with(there) { told } else { there.to_owned() })
+}
+
+/// Whether the record at `path` lies where Claude Code keeps those of the
+/// conversations that were begun in `folder`.
+pub(crate) fn begun_in(path: &Path, folder: &str) -> bool {
+    path.parent().and_then(Path::file_name).and_then(|name| name.to_str()).is_some_and(|name| turns_into(folder, name))
+}
+
 /// Whether Claude Code names the folder of `cwd` `name`: each character but
 /// a letter or a digit of ASCII a `-`, one for each half of a character
 /// written with two (as JavaScript counts), or one for each; a long name cut

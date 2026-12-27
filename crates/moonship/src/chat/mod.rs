@@ -9,6 +9,15 @@ pub mod diff;
 mod drive;
 /// The id of the step a new workspace's setup is in a chat.
 pub use drive::fields::Works;
+pub use drive::follow::goes::{Came, goes, is_there};
+pub use brief::moved as moved_brief;
+pub use drive::claude::{kept_in as claude_record, own_folder as claude_home, whole as claude_copies};
+pub use drive::same_folder;
+pub(crate) use unsent::state as state_folder;
+/// The end of the words where all is as it was.
+pub use drive::open::NOTHING as NOTHING_CHANGED;
+pub use drive::pi::copy::undone as pi_copy_undone;
+pub use drive::pi::file::file_there as pi_file;
 pub use drive::setup::STEP as SETUP_STEP;
 /// What a setup runs and says of itself, in a chat and in a Terminal alike.
 pub(crate) use drive::setup::Plan as SetupPlan;
@@ -316,6 +325,7 @@ pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
         loop {
             let saved = restore.as_deref().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
             journal::sweep(&saved);
+            crate::conversations::moved::sweep();
             std::thread::sleep(Duration::from_secs(24 * 60 * 60));
         }
     });
@@ -359,6 +369,11 @@ pub(crate) fn journal_id() -> String {
     journal::new_id().unwrap_or_else(|_| format!("{:032x}", std::process::id()))
 }
 
+/// An id for a new conversation, as agents write theirs.
+pub(crate) fn new_session() -> String {
+    drive::claude::uuid_of(&journal_id())
+}
+
 /// The path the address of a file means, as in `file:///a%20b`; a plain one
 /// is itself.
 pub fn path_of(address: &str) -> String {
@@ -380,6 +395,9 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         // The same program renewed after an update: it goes on with all the
         // person chose, the mode too.
         ["--open", chat, "--renew"] => program(Start::Open(chat, As::Renewed)).map(|()| 0),
+        // One that went to another folder, with the agent's own program in
+        // the Terminal, as it was.
+        ["--open", chat, "--renew", "--terminal"] => program(Start::Open(chat, As::InTerminal)).map(|()| 0),
         // And once what its start waited for is there (0.50): what was
         // written meanwhile goes, or the agent begins as in a new chat.
         ["--open", chat, "--begun"] => program(Start::Open(chat, As::Begun)).map(|()| 0),
@@ -485,6 +503,8 @@ enum As {
     /// As its program left it.
     Before,
     Renewed,
+    /// Renewed, with the agent's own program in the Terminal then.
+    InTerminal,
     Begun,
 }
 
@@ -520,6 +540,7 @@ fn program(start: Start) -> Result<(), String> {
         Some(waits) if journal::exists(&waits.chat) => Start::Open(&waits.chat, As::Before),
         _ => start,
     };
+    let in_terminal = matches!(start, Start::Open(_, As::InTerminal));
     let mut folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let mut first = None;
     // A new workspace's setup: kept in the head, run before the agent.
@@ -578,7 +599,7 @@ fn program(start: Start) -> Result<(), String> {
             // What it waits for goes on without anybody, and so does it.
             if let Some(waits) = talk.begins().and_then(place::waiting) {
                 let (talk, coming) = drive::coming::Coming::again(waits, talk);
-                return shown(talk, Box::new(coming), None);
+                return shown(talk, Box::new(coming), None, false);
             }
             if let Some(key) = talk.head.str("placed").filter(|key| !key.is_empty()) {
                 place::begun_by_now(key);
@@ -621,6 +642,7 @@ fn program(start: Start) -> Result<(), String> {
                     joined.kept(talk.head.str("access").map(str::to_owned));
                     joined.forked(drive::back::Fork::of(talk.head.get("fork")), talk.head.get("from").and_then(|f| f.str("as")) == Some("side"));
                     joined.knows(&talk.head);
+                    joined.placed(talk.head.str("placed") == Some("yes"));
                     // A turn may go on at the server, and Codex may ask:
                     // joined at once, unless a setup is to run first.
                     if !session.is_empty() || talk.head.get("setup").is_none() {
@@ -677,9 +699,15 @@ fn program(start: Start) -> Result<(), String> {
             if let Some(copy) = &copy {
                 copy.mark(&mut head);
             }
+            // One that went on in this folder is told so with each turn.
+            let placed = crate::conversations::moved::goes_on_in("codex", &session, &folder);
+            if placed {
+                head.set("placed", "yes");
+            }
             let mut talk = talk::Talk::create(&chat, with_setup(head))?;
             let chosen = drive::codex::own::Chosen { model: new.model.clone(), effort: new.effort.clone(), mode: new.mode.clone() };
             let mut joined = drive::codex::joined::Joined::own(&chat, &folder, &session, chosen, &[]);
+            joined.placed(placed);
             if let Some(copy) = copy {
                 joined.forked(copy.fork.clone(), copy.side());
                 copy.into(&mut talk);
@@ -799,13 +827,17 @@ fn program(start: Start) -> Result<(), String> {
                 }
             }
             let chat = journal::new_id()?;
-            let session = match &new.resume {
-                Some(session) => session.clone(),
-                None => drive::claude::uuid_of(&journal::new_id()?),
+            // One that went on in this folder and has its record in another's
+            // begins here as a copy of all of it.
+            let whole = new.resume.as_deref().and_then(|of| crate::conversations::moved::copies(claude_home().as_deref(), of, &folder));
+            let session = match (&whole, &new.resume) {
+                (Some((_, session)), _) | (None, Some(session)) => session.clone(),
+                (None, None) => drive::claude::uuid_of(&journal::new_id()?),
             };
             // A copy of another chat up to an answer: what was said there,
             // and Claude's own copy of its conversation up to that answer.
             let copy = copy_of(&mut new, &chat, &mut folder)?;
+            let whole = whole.map(|(of, _)| drive::back::Fork::of_all(&of));
             let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", "claude")
@@ -814,6 +846,9 @@ fn program(start: Start) -> Result<(), String> {
                 .with("session", session.as_str())
                 .with("version", env!("CARGO_PKG_VERSION"))
                 .with("created", js::now_ms());
+            if let Some(fork) = &whole {
+                head.set("fork", fork.json());
+            }
             for (id, chosen) in [("model", &new.model), ("effort", &new.effort), ("mode", &new.mode)] {
                 if let Some(chosen) = chosen {
                     head.set(id, chosen.as_str());
@@ -829,11 +864,15 @@ fn program(start: Start) -> Result<(), String> {
                 claude.forked(copy.fork.clone());
                 copy.into(&mut talk);
             }
-            if new.resume.is_some() {
+            let said = whole.as_ref().map(|fork| fork.from.clone()).or_else(|| new.resume.clone());
+            if whole.is_some() {
+                claude.forked(whole);
+            }
+            if let Some(said) = said {
                 // A conversation begun in a Terminal: what was said there,
                 // from Claude's own transcript. Its agent starts with the
                 // next message, once the Terminal's is gone.
-                talk.import(drive::claude::said_since(&session, None, &folder));
+                talk.import(drive::claude::said_since(&said, None, &folder));
             }
             first = new.message.filter(|m| !m.trim().is_empty());
             // A new chat asks Claude what it offers at once; no turn runs.
@@ -852,7 +891,7 @@ fn program(start: Start) -> Result<(), String> {
     // The setup first, before the agent's first process; opened again in
     // the middle of it, it is not run again by itself.
     let driver = if again { drive::setup::Setup::again(driver, &talk) } else { drive::setup::Setup::before(driver, &talk.chat, setups) };
-    shown(talk, driver, first)
+    shown(talk, driver, first, in_terminal)
 }
 
 /// Says where it is read why an agent did not begin.
@@ -863,8 +902,9 @@ fn said(began: Result<(), String>) {
 }
 
 /// The conversation `talk` with its agent's `driver` in this Terminal, until
-/// it is over; `first` is said to it at once.
-fn shown(talk: talk::Talk, mut driver: Box<dyn drive::Driver>, first: Option<String>) -> Result<(), String> {
+/// it is over; `first` is said to it at once, or its agent's own program has
+/// the Terminal then.
+fn shown(talk: talk::Talk, mut driver: Box<dyn drive::Driver>, first: Option<String>, in_terminal: bool) -> Result<(), String> {
     let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|t| t.parse::<u32>().is_ok()).unwrap_or_else(|| format!("p{}", std::process::id()));
     let path = host::socket_path(&terminal);
     let listener = host::listen(&path, true)?;
@@ -887,6 +927,9 @@ fn shown(talk: talk::Talk, mut driver: Box<dyn drive::Driver>, first: Option<Str
     let mut host = host::Host::new(talk, driver, show, listener, path, raw)?;
     if let Some(text) = first {
         host.say(&text);
+    }
+    if in_terminal {
+        let _ = host.go_to_terminal();
     }
     host.run()
 }
@@ -1139,6 +1182,11 @@ pub fn list_stands(screen: &vt::Screen, agent: Option<crate::agents::Agent>) -> 
 /// The first row of the field that `agent` left on its `screen`.
 pub fn field_begins(screen: &vt::Screen, agent: crate::agents::Agent) -> Option<usize> {
     drive::fields::begins(screen, agent)
+}
+
+/// The words that stand unsent in the field of `agent` on its `screen`.
+pub fn field_words(screen: &vt::Screen, agent: crate::agents::Agent) -> String {
+    drive::fields::words(screen, agent)
 }
 
 /// The same of `agent`, whose `screen` this is.
@@ -1560,6 +1608,44 @@ fn everything(id: &str) -> Result<(Line, Vec<J>), String> {
     }
     items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
     Ok((line, items))
+}
+
+/// A conversation of this computer as what looks at it from outside reads it:
+/// a chat, or one that goes on in its agent's own program in a Terminal.
+pub(crate) struct Reading {
+    line: Line,
+    pub items: Vec<J>,
+}
+
+impl Reading {
+    pub fn at(terminal: u32) -> Result<Reading, String> {
+        let (line, items) = everything(&terminal.to_string())?;
+        Ok(Reading { line, items })
+    }
+
+    /// What its program says of itself as one comes.
+    pub fn hello(&self) -> &J {
+        &self.line.hello
+    }
+
+    pub fn state(&self) -> &J {
+        &self.line.state
+    }
+
+    /// Asks it by `key`, and waits until `until` for the answer: that it does
+    /// what was asked, or why not. None where no answer came, so that it may
+    /// do it all the same.
+    pub fn ask(&mut self, request: J, key: &str, until: Instant) -> Option<Result<J, String>> {
+        self.line.writer.write_all(format!("{}\n", request.with("key", key).text()).as_bytes()).ok()?;
+        while let Some(left) = until.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) {
+            self.line.reader.get_ref().set_read_timeout(Some(left)).ok()?;
+            let told = self.line.next().ok()?;
+            if told.str("re") == Some(key) {
+                return Some(told.str("error").map_or_else(|| Ok(told.clone()), |why| Err(why.to_owned())));
+            }
+        }
+        None
+    }
 }
 
 /// The whole conversation, as plain lines or as its items in JSON.

@@ -227,7 +227,11 @@ impl Talk {
     /// go: to the first of them that has it. One that joined the project since
     /// goes back to where it did. Those beside the conversation's own have
     /// what each of these turns did there.
+    /// None of them goes back to where it was in another folder.
     fn ways_back(&self, gone: &[String]) -> Vec<Goes> {
+        if let Some(folder) = gone.first().and_then(|first| self.stood_as(first)) {
+            return vec![Goes { place: None, to: Err(super::moved::files_then(folder)), works: Vec::new() }];
+        }
         let folder = std::path::Path::new(self.head.str("folder").unwrap_or_default());
         // Each by its folder: none of the one the conversation is in, which
         // no name was told of while the project had it alone.

@@ -57,6 +57,9 @@ pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool, 
     if !conversations::can_be(agent, id) {
         return Err("Name claude, codex, pi, opencode or antigravity, and the id of one of its conversations.".into());
     }
+    // One that went on in another folder as a copy is that copy.
+    let now = conversations::moved::now(agent, id);
+    let id = now.as_deref().unwrap_or(id);
     let (held, others) = held(&mut stream)?;
     let found = conversations::find(agent, id, &others).ok_or(conversations::GONE)?;
     if let Some(there) = there(&held, agent, id) {

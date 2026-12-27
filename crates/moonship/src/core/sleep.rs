@@ -91,6 +91,31 @@ pub(super) struct Rest {
     own: u64,
 }
 
+/// By what the agent of a sleeper is woken: as it slept, or in another folder
+/// that it goes on in or comes back to (`core::turn`). Its record stays as it
+/// was until it is there, and it is woken by that where it does not get there.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Again {
+    pub folder: String,
+    pub command: Vec<String>,
+    pub words: Vec<String>,
+    /// It has the conversation among its own already, and is to find it.
+    pub there: bool,
+}
+
+impl Again {
+    pub fn json(&self) -> J {
+        let words = |words: &[String]| J::Arr(words.iter().map(J::from).collect());
+        J::obj().with("folder", self.folder.as_str()).with("command", words(&self.command)).with("words", words(&self.words)).with("there", self.there)
+    }
+
+    pub fn read(told: &J) -> Option<Self> {
+        let words = |name: &str| told.arr(name).iter().filter_map(|word| word.as_str().map(str::to_owned)).collect::<Vec<_>>();
+        let again = Self { folder: told.str("folder")?.to_owned(), command: words("command"), words: words("words"), there: told.flag("there") };
+        (again.folder.starts_with('/') && !again.command.is_empty()).then_some(again)
+    }
+}
+
 impl Rest {
     /// What it came to before it slept and nobody has looked at, as long as it
     /// reports no `status` but that it stands at its prompt.
@@ -550,7 +575,7 @@ impl Core {
         Ok(String::new())
     }
 
-    fn call(&mut self, id: u32) {
+    pub(super) fn call(&mut self, id: u32) {
         if self.terminals.get(&id).and_then(|t| t.asleep()).is_some_and(|sleeper| !sleeper.wakes()) {
             self.sleeper_is(id, State::Called);
             self.wake_next();
@@ -586,6 +611,8 @@ impl Core {
     /// person's words.
     fn start_again(&mut self, id: u32) -> Result<(), String> {
         let Some((sleeper, size)) = self.terminals.get(&id).and_then(|t| Some((t.rest.sleeper.as_deref()?.clone(), (t.cols, t.rows)))) else { return Ok(()) };
+        let own = self.layout.workspaces.get(&id).cloned();
+        let (at, row) = self.wakes_elsewhere(id).unwrap_or_else(|| (sleeper.again(), own));
         // Someone opened it by hand meanwhile.
         if let Some(there) = self.open_elsewhere(id, sleeper.agent.chat_name(), &sleeper.session) {
             return Err(asleep::open_in(there));
@@ -603,7 +630,7 @@ impl Core {
         let failed = |e: io::Error| e.to_string();
         let exe = self.exe.to_str().ok_or("Use a UTF-8 executable path")?.to_owned();
         let (shell, env) = projects::startup("", "", None, &Default::default())?;
-        let command = crate::launch::back(&exe, &sleeper.command, &sleeper.words, &sleeper.folder, &sleeper.home, sleeper.there);
+        let command = crate::launch::back(&exe, &at.command, &at.words, &at.folder, &sleeper.home, at.there);
         let login = env.iter().find_map(|pair| pair.strip_prefix("SHELL=")).or(shell.first().map(String::as_str)).unwrap_or_default().to_owned();
         let typed = sleeper.typed && resume::goes_on_in(&login);
         let argv = if typed {
@@ -614,8 +641,8 @@ impl Core {
         };
         let token = (sys::uid() != 0).then(resume::token).flatten();
         self.make_ready(profile.as_ref(), &[]);
-        let mut env = self.environment(id, &sleeper.folder, self.layout.workspaces.get(&id).map(String::as_str), &env, token.as_deref(), profile.as_ref());
-        if let Some(first) = self.layout.workspaces.get(&id).and_then(|workspace| self.projects.ports(workspace)) {
+        let mut env = self.environment(id, &at.folder, row.as_deref(), &env, token.as_deref(), profile.as_ref());
+        if let Some(first) = row.as_deref().and_then(|workspace| self.projects.ports(workspace)) {
             crate::projects::ports::tell(&mut env, first);
         }
         let program = argv.first().and_then(|name| find_program(name, &env)).and_then(|path| path.to_str().map(str::to_owned)).ok_or("Moonship's own program is not there any more.")?;
@@ -624,7 +651,7 @@ impl Core {
             program,
             argv,
             env: env.iter().map(|(name, value)| format!("{name}={value}")).collect(),
-            cwd: sleeper.folder,
+            cwd: at.folder,
             cols: size.0,
             rows: size.1,
         });
@@ -770,7 +797,18 @@ impl Core {
         }
         self.changed.insert(id);
         (self.layout_changed, self.restore_changed) = (true, true);
+        self.arrived(id);
         self.wake_next();
+    }
+
+    /// Whether the agent that woke in Terminal `id` asks something first, as
+    /// far as it can be told: it has the Terminal and says nothing of its
+    /// conversation, or that it waits.
+    pub(super) fn asks_as_it_wakes(&self, id: u32) -> bool {
+        let Some(t) = self.terminals.get(&id).filter(|t| t.rest.told.is_none() && t.rest.sleeper.as_deref().is_some_and(|sleeper| sleeper.state == State::Drawn)) else { return false };
+        let still = |since: Option<Instant>, long: Duration| since.is_some_and(|at| at.elapsed() >= long);
+        let blocked = || speaking(t.screen.records()).map(|record| record.status).or_else(|| self.layout.inferred(id).map(|(status, _)| status)) == Some(vt::Status::Blocked);
+        blocked() || still(t.rest.wrote, STILL) || still(t.rest.at, UNTOLD)
     }
 
     /// `woke ID`: whether the agent that woke in a Terminal came as far as
@@ -841,7 +879,7 @@ impl Core {
     fn did_not_wake(&mut self, id: u32, why: String) {
         let Some(t) = self.terminals.get(&id) else { return };
         let Some(sleeper) = t.rest.sleeper.as_deref() else { return };
-        let mut sleeper = Sleeper { state: State::NotWoken(why), ..sleeper.clone() };
+        let mut sleeper = Sleeper { state: State::NotWoken(why.clone()), ..sleeper.clone() };
         // One that never started has nothing to end.
         if !t.ended || t.pid != 0 && t.rest.over.is_some() {
             let top = t.pid;
@@ -853,7 +891,11 @@ impl Core {
         self.falls_asleep(id, sleeper, laid);
         self.keep_sleeper(id);
         self.send_keeper(&ToKeeper::Close { id });
-        self.layout.needs_again(id);
+        // One that did not get to another place is woken in its own, and what
+        // is told is why.
+        if !self.did_not_arrive(id, &why) {
+            self.layout.needs_again(id);
+        }
         (self.layout_changed, self.memory_changed) = (true, true);
         self.wake_next();
     }
@@ -893,12 +935,10 @@ impl Core {
         if !sleeper.followed {
             return Some(Reply::Failed { reason: "This Terminal tells of no conversation.".into() });
         }
-        let still = |since: Option<Instant>, long: Duration| since.is_some_and(|at| at.elapsed() >= long);
-        let blocked = || speaking(t.screen.records()).map(|record| record.status).or_else(|| self.layout.inferred(id).map(|(status, _)| status)) == Some(vt::Status::Blocked);
         let (status, message) = match &sleeper.state {
             State::Asleep => (asleep::TALK_ASLEEP, ""),
             State::Called | State::Started => (asleep::TALK_WAKING, ""),
-            State::Drawn if t.rest.told.is_none() && (blocked() || still(t.rest.wrote, STILL) || still(t.rest.at, UNTOLD)) => (asleep::TALK_WAKING, asleep::ASKS),
+            State::Drawn if self.asks_as_it_wakes(id) => (asleep::TALK_WAKING, asleep::ASKS),
             State::Drawn => (asleep::TALK_WAKING, ""),
             State::NotWoken(why) => (asleep::TALK_NOT_WOKEN, why.as_str()),
         };

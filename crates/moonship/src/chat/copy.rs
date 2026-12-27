@@ -215,7 +215,7 @@ fn fork_of(copied: &Copied, kind: &str, agent: &str, name: &str, home: Option<&s
                 return Err("That conversation has not begun at Codex yet.".into());
             }
             let turn = copied.turn.strip_prefix("t-").ok_or("Codex has no record of that turn.")?.to_owned();
-            Ok(Some(Fork { from, at: Some(turn) }))
+            Ok(Some(Fork { from, at: Some(turn), whole: false }))
         }
         (_, "pi") => super::drive::pi::copy::place(copied).map(Some),
         _ => Err(format!("{name} cannot fork a conversation.")),
@@ -338,13 +338,13 @@ mod tests {
         let journal = went_back();
         // An earlier answer: the one above the message after it.
         let copied = talk::copied(&journal, "msg_1.0").unwrap();
-        assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a2".into()) }));
+        assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a2".into()), whole: false }));
         // The last one left: where the copy not made yet is cut, not the
         // last answer of the transcript, which was gone back from. Undo is
         // that chat's alone.
         let copied = talk::copied(&journal, "msg_2.0").unwrap();
         assert!(!copied.items.iter().any(|item| item.str("kind") == Some("note")), "{:?}", copied.items);
-        assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a4".into()) }));
+        assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a4".into()), whole: false }));
         // Where no transcript has the message after it, none is guessed.
         let copied = talk::copied(&journal, "msg_1.0").unwrap();
         assert_eq!(claude_fork(&copied, find(&[])), Err(back::NO_ANSWER.to_owned()));
@@ -375,7 +375,7 @@ mod tests {
             let transcripts = [(BEFORE, before)];
             for (at, end) in [("msg_1.0", "a2"), ("msg_2.0", "a4")] {
                 let copied = talk::copied(journal.as_bytes(), at).unwrap();
-                assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some(end.into()) }), "{at} of {journal}");
+                assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some(end.into()), whole: false }), "{at} of {journal}");
             }
         }
     }
@@ -406,7 +406,7 @@ mod tests {
         ];
         for (at, from, end, says) in [("i2", BEFORE, "a1", 0), ("i4", BEFORE, "a2", 0), ("i8", COPY, "a3", 1)] {
             let copied = talk::copied(journal.as_bytes(), at).unwrap();
-            assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: from.into(), at: Some(end.into()) }), "{at}");
+            assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: from.into(), at: Some(end.into()), whole: false }), "{at}");
             assert_eq!(copied.items.iter().filter(|item| item.str("kind") == Some("note")).count(), says, "{at}");
             // What was chosen for the conversation goes along.
             let mut head = J::obj();
@@ -436,7 +436,7 @@ mod tests {
             format!(r#"{{"fork":{{"from":"{thread}","at":"01a28d55-fa3d-7a10-b8f7-65d16407b2ae"}}}}"#),
         ];
         let copied = talk::copied(lines.join("\n").as_bytes(), "msg_1").unwrap();
-        assert_eq!(fork_of(&copied, "fork", "codex", "Codex", None), Ok(Some(Fork { from: thread.into(), at: Some("01a28d55-fa3d-7a10-b8f7-65d16407b2ae".into()) })));
+        assert_eq!(fork_of(&copied, "fork", "codex", "Codex", None), Ok(Some(Fork { from: thread.into(), at: Some("01a28d55-fa3d-7a10-b8f7-65d16407b2ae".into()), whole: false })));
     }
 
     #[test]
@@ -457,6 +457,6 @@ mod tests {
         let journal = lines.join("\n").into_bytes();
         let transcripts = [(BEFORE, transcript(BEFORE, &[(&uuid_of("w1-27"), "a2"), (TYPED, "a3")]))];
         let copied = talk::copied(&journal, "msg_1.0").unwrap();
-        assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a2".into()) }));
+        assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a2".into()), whole: false }));
     }
 }

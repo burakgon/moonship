@@ -441,6 +441,11 @@ pub struct Files {
 }
 
 impl Files {
+    /// Of a turn that was in another folder, `folder`.
+    pub fn then(folder: &str) -> Files {
+        Files { checkpoint: J::obj().with("why", crate::chat::talk::files_then(folder)), counts: None, look: None, all: Vec::new() }
+    }
+
     /// Of a repository among others: what is said of the folder is said of
     /// it, behind its name.
     fn of_one(mut self) -> Files {

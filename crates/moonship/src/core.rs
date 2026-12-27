@@ -1072,6 +1072,13 @@ impl Core {
         let woke = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()).filter(|sleeper| !sleeper.sleeps()).map(|sleeper| (sleeper.session.clone(), sleeper.folder.clone()));
         let shows = top.and_then(|(top, _)| {
             let kept = self.codexes.entry(id).or_default();
+            if !tells
+                && kept.names_one()
+                && kept.opened().is_none()
+                && let Some(pid) = Self::front_of(top).and_then(codex::in_front)
+            {
+                kept.begins(pid);
+            }
             if let Some((session, folder)) = woke
                 && kept.names_one()
                 && kept.opened().is_none()
@@ -1101,12 +1108,12 @@ impl Core {
     /// conversation it was found to show, or none.
     fn keep_codex(&mut self, id: u32, shows: Option<&Untold>) {
         let shows = shows.filter(|shown| codex::start::untold(shown.pid)).map(|shown| (shown.pid, codex::resumed(&shown.session), shown.folder.clone()));
-        let kept = self.layout.resumes_by(id).find(|(_, told)| told.time == 0 && codex::resumes(&told.argv)).map(|(pid, told)| (pid, told.argv.clone()));
-        if kept == shows.as_ref().map(|(pid, argv, _)| (*pid, argv.clone())) {
+        let kept = self.layout.resumes_by(id).find(|(_, told)| told.time == 0 && codex::resumes(&told.argv)).map(|(pid, told)| (pid, told.argv.clone(), told.folder.clone()));
+        if kept == shows {
             return;
         }
         // One that ended is kept for its grace, should the computer go down.
-        if let Some((pid, _)) = kept.filter(|(pid, _)| sys::process(*pid).is_some()) {
+        if let Some((pid, ..)) = kept.filter(|(pid, ..)| sys::process(*pid).is_some()) {
             self.layout.forget_resumes(pid, |_| true);
         }
         if let Some((pid, argv, folder)) = shows
@@ -1564,6 +1571,7 @@ impl Core {
                 let _ = self.kq.after(ev.ident, GRACE);
             }
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
+            (sys::EVFILT_TIMER, _) if ev.ident >= turn::TIMER => self.turn_timer((ev.ident - turn::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= sleep::TIMER => self.sleep_timer((ev.ident - sleep::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= gate::TIMER => self.gate_timer((ev.ident - gate::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
@@ -2729,6 +2737,7 @@ impl Core {
         if changed {
             self.judge(id);
         }
+        self.way_drawn(id);
         // What a Restore brought back and could not go on is a shell by
         // the first that this prints.
         if self.returned.contains_key(&id) && !self.terminals.get(&id).is_some_and(goes_on) {

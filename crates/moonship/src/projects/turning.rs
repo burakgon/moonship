@@ -6,15 +6,21 @@
 //! the conversation up in its new folder, and only then the Core's list is
 //! another (`core::turn`): with a no, or where any of it fails, all is as it
 //! was.
+mod agents;
+mod talks;
+
 use super::general::General;
 use super::places::{Listed, Taken, named};
 use super::tools::tilde;
 use super::turn::{Goes, How, Look, Of, Own, To, Turned};
-use super::{UNKNOWN, checkout, creation, deletion, exchange, granted_here, settings};
+use super::{UNKNOWN, begin, checkout, creation, deletion, exchange, granted_here, made, making, settings};
 use crate::chat::js::J;
+use std::collections::BTreeSet;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use talks::Talks;
+pub(crate) use talks::waits;
 
 /// How long one takes at most to go or to come back.
 pub(super) const TAKES: Duration = Duration::from_secs(60);
@@ -81,16 +87,21 @@ impl Stands {
         if self.told.flag("none") { Ok(()) } else { Err(IN_ONE.into()) }
     }
 
+    /// How far it is on the way it went by the same press.
+    fn way(&self, key: &str) -> Option<&J> {
+        self.told.get("way").filter(|way| way.str("key") == Some(key))
+    }
+
     /// What came of the same press before.
     fn went_by(&self, key: &str) -> Option<Turned> {
         let went = self.told.get("went").filter(|went| went.str("key") == Some(key))?;
         let others = went.arr("was").iter().filter_map(|one| one.num("terminal")).map(|one| one as u32).filter(|one| *one != self.terminal());
-        Some(Turned { asks: false, terminal: self.terminal(), id: went.str("row").unwrap_or_default().to_owned(), with: others.collect() })
+        Some(Turned { asks: false, terminal: self.terminal(), id: went.str("row").unwrap_or_default().to_owned(), with: others.collect(), warning: String::new() })
     }
 }
 
 /// The projects of this computer and the folders for files of all kinds.
-struct Places {
+pub(super) struct Places {
     listed: Listed,
     general: General,
 }
@@ -102,9 +113,21 @@ impl Places {
         Ok(Self { listed, general })
     }
 
+    #[cfg(test)]
+    pub fn of_test(home: &Path, usual: &Path) -> Self {
+        Self { listed: Listed::default(), general: General::of(home, usual) }
+    }
+
     /// Whether `folder` is one for files of all kinds, which is no project's.
-    fn general(&self, folder: &Path) -> bool {
+    pub fn general(&self, folder: &Path) -> bool {
         self.general.has(folder)
+    }
+
+    /// The folders a project lies right in: the home folder, the one a new one
+    /// goes to, and those the others are in, but for one inside a project.
+    pub fn parents(&self) -> BTreeSet<PathBuf> {
+        let beside = self.listed.projects().filter_map(Path::parent).filter(|above| !self.general.home().starts_with(above) && self.of(above).is_none());
+        self.general.both().into_iter().chain(beside).map(Path::to_owned).collect()
     }
 
     /// The project that `folder` is, lies in, or is a work tree of.
@@ -219,7 +242,15 @@ fn look(core: &mut UnixStream, id: &str) -> Result<Look, String> {
                 NO_FOLDER.clone_into(&mut look.waits);
             }
         }
-        Kind::Chat | Kind::Agent => return Err(UNKNOWN.into()),
+        Kind::Chat | Kind::Agent => {
+            let talks = Talks::of(&stands)?;
+            look = talks.look(&stands, &places);
+            // Claude Code's own program goes there itself, with all it has
+            // running; the others end first.
+            if stands.kind == Kind::Agent {
+                look.ends = if talks.agent == "claude" { Vec::new() } else { crate::asleep::ends(core, stands.terminal()) };
+            }
+        }
     }
     look.project = look.own.first().and_then(|own| places.of(Path::new(&own.folder)));
     Ok(look)
@@ -242,30 +273,211 @@ fn turn(core: &mut UnixStream, id: &str, key: &str, told: &str) -> Result<Turned
     if let Some(turned) = stands.went_by(key) {
         return Ok(turned);
     }
+    if stands.way(key).is_some() {
+        return agents::follow(core, id, key);
+    }
     stands.without()?;
     let places = Places::read(core)?;
-    let now = stands.folder();
+    let talks = if stands.kind == Kind::Shell { None } else { Some(Talks::of(&stands)?) };
+    let now = talks.as_ref().map_or_else(|| stands.folder(), |talks| talks.now.clone());
     let goal = Goal::of(core, &to, &now, &places)?;
-    match stands.kind {
-        Kind::Shell => {
-            // Where it stands is all there is of it.
-            if !goal.there(&now) {
-                return Err("A shell goes to the project of the folder it stands in, and to no other.".into());
-            }
-            let plan = Plan { folder: now, stays: true, ..Plan::of(goal) };
-            gone(core, &stands, key, &plan)
+    let Some(mut talks) = talks else {
+        // Where it stands is all there is of it.
+        if !goal.there(&now) {
+            return Err("A shell goes to the project of the folder it stands in, and to no other.".into());
         }
-        Kind::Chat | Kind::Agent => Err(UNKNOWN.into()),
+        let plan = Plan { folder: now, stays: true, ..Plan::of(goal) };
+        return gone(core, &stands, key, &plan);
+    };
+    // The same press once more, of one that is on its way or asks first.
+    if stands.kind == Kind::Chat && let Some(told) = talks.on_its_way(key) {
+        return told.map(|told| turned_as(&stands, &told));
     }
+    let why = talks.waits(&stands);
+    if !why.is_empty() {
+        return Err(format!("{why}."));
+    }
+    if !goal.there(&talks.root) {
+        talks.can_go(&stands)?;
+        talks.has_said(&stands)?;
+    }
+    // Nobody else has it go anywhere until this is over.
+    exchange(core, false, &["turn-begins", id, key])?;
+    let stays = goal.there(&talks.root);
+    let made = goal.folder().is_some_and(|folder| talks.made(&places).iter().any(|made| made == folder));
+    let (plan, warning) = Plan::ready(core, goal, &talks.title(&stands))?;
+    // What becomes a project with all that is in it leaves nothing behind.
+    let loose = if stays { Vec::new() } else { talks.loose(&talks.root, &places) };
+    let plan = Plan { from: talks.root.clone(), loose, stays, ..plan };
+    let turned = match stands.kind {
+        Kind::Chat => chat(&stands, &mut talks, key, &plan, made),
+        _ => agents::turn(core, &stands, &talks, key, &plan),
+    };
+    turned.map(|turned| Turned { warning, ..turned })
+}
+
+/// Has a chat's own program carry it out, which goes on with it also where the
+/// person is asked first, and takes back what was made if it does not get
+/// there.
+fn chat(stands: &Stands, talks: &mut Talks, key: &str, plan: &Plan, made: bool) -> Result<Turned, String> {
+    let told = match talks.asks("turn", key, Some(plan.json().with("made", made))) {
+        Some(Ok(told)) => told,
+        Some(Err(why)) => {
+            unmake(&plan.json());
+            return Err(why);
+        }
+        None => return Err(super::CHECK.into()),
+    };
+    Ok(turned_as(stands, &told))
+}
+
+/// What the program of a chat said of it.
+fn turned_as(stands: &Stands, told: &J) -> Turned {
+    let with = told.arr("with").iter().filter_map(J::as_num).map(|one| one as u32).collect();
+    Turned { asks: told.str("state") == Some("trust"), terminal: stands.terminal(), id: told.str("id").unwrap_or_default().to_owned(), with, warning: String::new() }
 }
 
 /// Has the Core put it there, once its agent is.
 fn gone(core: &mut UnixStream, stands: &Stands, key: &str, plan: &Plan) -> Result<Turned, String> {
-    let told = exchange(core, false, &["turn-moves", &stands.terminal().to_string(), key, &plan.json().text()])?;
-    let told = J::parse(&told).ok_or(super::CHECK)?;
+    let told = moves(core, stands.terminal(), key, &plan.json())?;
     let id = told.str("id").ok_or(super::CHECK)?.to_owned();
-    plan.settled(core);
-    Ok(Turned { asks: false, terminal: stands.terminal(), id, with: told.arr("with").iter().filter_map(J::as_num).map(|one| one as u32).collect() })
+    Ok(Turned { asks: false, terminal: stands.terminal(), id, with: told.arr("with").iter().filter_map(J::as_num).map(|one| one as u32).collect(), warning: String::new() })
+}
+
+/// Has this computer's list have what is in `terminal` where `plan` says, and
+/// does what else a new project has: what the Core says of it.
+fn moves(core: &mut UnixStream, terminal: u32, key: &str, plan: &J) -> Result<J, String> {
+    let told = J::parse(&exchange(core, false, &["turn-moves", &terminal.to_string(), key, &plan.text()])?).ok_or(super::CHECK)?;
+    settle(core, plan);
+    Ok(told)
+}
+
+/// What else a project has that is new in the list, as `plan` says.
+fn settle(core: &mut UnixStream, plan: &J) {
+    let folder = plan.str("folder").unwrap_or_default();
+    match plan.str("new") {
+        Some("folder") => {
+            making::note(folder);
+            if let Some(above) = Path::new(folder).parent().and_then(Path::to_str) {
+                settings::note_place(above);
+            }
+        }
+        // Of one that became a project as it is: the repositories in it, where
+        // it has no Git itself.
+        Some("") if plan.str("row").is_none() && checkout::describe(folder).is_none() => drop(super::repositories::look_in(core, folder)),
+        _ => {}
+    }
+}
+
+/// The three of these that this computer's Core has done once it saw an agent
+/// there, or that it did not get there or came back: on a thread, for the disk.
+/// [`settle`] of what went where `plan` says.
+pub(crate) fn settles(plan: J) {
+    beside(move || {
+        with_core(|core| {
+            settle(core, &plan);
+            Ok(())
+        })
+    });
+}
+
+/// [`unmake`] of `plan`.
+pub(crate) fn unmakes(plan: J) {
+    beside(move || {
+        unmake(&plan);
+        Ok(())
+    });
+}
+
+/// [`clean`] of what `went`.
+pub(crate) fn cleans(went: J) {
+    beside(move || {
+        with_core(|core| {
+            clean(core, &went);
+            Ok(())
+        })
+    });
+}
+
+/// How often, and how far apart, a conversation is read again for a folder that
+/// came while its agent worked: its last steps may be written down after it
+/// said that it was done.
+const READS: u32 = 4;
+const READ: Duration = Duration::from_secs(1);
+
+/// The agent in `terminal` is done with what it did since second `since`: the
+/// folders it made are told to the Core. What was said is read only where a
+/// folder came meanwhile.
+pub(crate) fn finds_made(terminal: u32, since: u64) {
+    beside(move || {
+        with_core(|core| {
+            let id = terminal.to_string();
+            for read in 0..READS {
+                let stands = Stands::of(core, &id)?;
+                let places = Places::read(core)?;
+                if stands.without().is_err() || !made::since(since, &places) {
+                    return Ok(());
+                }
+                let folders = Talks::of(&stands)?.made(&places);
+                if !folders.is_empty() || read + 1 == READS {
+                    let folders = folders.iter().map(|folder| super::turn::Made::of(folder).json()).collect();
+                    let told = J::obj().with("of", stands.told.str("session").unwrap_or_default()).with("folders", J::Arr(folders));
+                    return exchange(core, false, &["turn-made", &id, &told.text()]).map(drop);
+                }
+                std::thread::sleep(READ);
+            }
+            Ok(())
+        })
+    });
+}
+
+fn beside(work: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    let _ = std::thread::Builder::new().name("turned".into()).spawn(work);
+}
+
+/// How long the program of a chat looks for the Core, which may begin again at
+/// this moment.
+const COMES_BACK: Duration = Duration::from_secs(3);
+
+/// Asks this computer's Core, for the program of a chat.
+pub(crate) fn ask(args: &[&str]) -> Result<String, String> {
+    with_core(|core| exchange(core, false, args))
+}
+
+/// [`moves`], for the program of a chat.
+pub(crate) fn carry(terminal: u32, key: &str, plan: &J) -> Result<J, String> {
+    with_core(|core| moves(core, terminal, key, plan))
+}
+
+/// The folder that the agent in `terminal` made in `turn`, one of whose
+/// `items` these are: nothing where it has a project.
+pub(crate) fn made_in(terminal: u32, items: &[J], turn: &str, folder: &str) -> Result<J, String> {
+    with_core(|core| {
+        if Stands::of(core, &terminal.to_string())?.without().is_err() {
+            return Ok(J::Null);
+        }
+        let found = made::look(items, folder, Some(turn), &Places::read(core)?);
+        Ok(found.folders.first().map_or(J::Null, |folder| super::turn::Made::of(folder).json()))
+    })
+}
+
+/// Does `work` with this computer's Core, and once more where that went away
+/// in the middle of it: whatever is asked of it here is done once.
+fn with_core<T>(work: impl Fn(&mut UnixStream) -> Result<T, String>) -> Result<T, String> {
+    let until = Instant::now() + COMES_BACK;
+    loop {
+        let came = match crate::cli::local_connection(false) {
+            Ok(Some(mut core)) => {
+                let _ = core.set_read_timeout(Some(Duration::from_secs(20)));
+                work(&mut core)
+            }
+            _ => Err(super::UPDATE.to_owned()),
+        };
+        match came {
+            Err(why) if (why == super::UPDATE || why == super::CHECK) && Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+            came => return came,
+        }
+    }
 }
 
 /// What the Core is told of one that goes, once everything is made: the words
@@ -281,22 +493,39 @@ pub(crate) struct Plan {
     /// [`creation::alone`] made it; else `folder` becomes one.
     pub row: Option<String>,
     pub branch: Option<J>,
-    /// It was made for this: a folder, with what it is called where that is
-    /// spelled otherwise.
+    /// The folder was made for this.
     pub new: bool,
-    pub title: String,
     /// Its agent is where it was.
     pub stays: bool,
 }
 
 impl Plan {
+    /// To `goal`, which is made where it is not there yet, for a conversation
+    /// called `title`; and what of it is not as it should be, in a sentence or
+    /// two.
+    fn ready(core: &mut UnixStream, goal: Goal, title: &str) -> Result<(Self, String), String> {
+        match goal {
+            Goal::New { folder, title } => {
+                let name = if title.is_empty() { folder.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_owned() } else { title };
+                let (folder, made) = begin::made_at(core, &folder.to_string_lossy(), &name, false, || Ok(()))?;
+                Ok((Self { folder, new: true, ..Self::default() }, made.why))
+            }
+            Goal::Branch { id } => {
+                let made = creation::alone(core.try_clone().map_err(|_| super::UPDATE)?, &id, title)?;
+                let folder = made.str("folder").ok_or(super::CHECK)?.to_owned();
+                let warning = made.str("warning").unwrap_or_default().to_owned();
+                Ok((Self { folder, branch: Some(made), ..Self::default() }, warning))
+            }
+            goal => Ok((Self::of(goal), String::new())),
+        }
+    }
+
     /// To where nothing is to be made.
     fn of(goal: Goal) -> Self {
         match goal {
             Goal::Row { id, folder } => Self { folder, row: Some(id), ..Self::default() },
             Goal::Exactly { folder } => Self { folder, ..Self::default() },
-            Goal::New { folder, title } => Self { folder: folder.to_string_lossy().into_owned(), new: true, title, ..Self::default() },
-            Goal::Branch { .. } => Self::default(),
+            Goal::New { .. } | Goal::Branch { .. } => Self::default(),
         }
     }
 
@@ -310,25 +539,34 @@ impl Plan {
         }
         told.with("new", if self.branch.is_some() { "branch" } else if self.new { "folder" } else { "" }).with("stays", self.stays)
     }
-
-    /// It is there: what else a new project has, and what is known of one
-    /// without Git.
-    fn settled(&self, core: &mut UnixStream) {
-        if self.row.is_none() && self.branch.is_none() && !self.new && checkout::describe(&self.folder).is_none() {
-            super::repositories::look_in(core, &self.folder);
-        }
-    }
 }
 
 /// `turn-undo TERMINAL`.
 fn undo(core: &mut UnixStream, id: &str) -> Result<(), String> {
     let stands = Stands::of(core, id)?;
     let went = match stands.kind {
-        Kind::Shell => exchange(core, false, &["turn-back", id])?,
-        Kind::Chat | Kind::Agent => return Err(UNKNOWN.into()),
+        Kind::Shell => J::parse(&exchange(core, false, &["turn-back", id])?).ok_or(super::CHECK)?,
+        // Its own program settles whether something was sent first.
+        Kind::Chat => {
+            let mut talks = Talks::of(&stands)?;
+            talks.has_said(&stands)?;
+            let told = talks.asks("turn-back", &crate::chat::journal_id(), None).ok_or(super::CHECK)??;
+            told.get("went").cloned().ok_or(super::CHECK)?
+        }
+        Kind::Agent => return agents::undo(core, &stands),
     };
-    clean(core, &J::parse(&went).ok_or(super::CHECK)?);
+    clean(core, &went);
     Ok(())
+}
+
+/// Takes away what was made for one that did not get there, as its `plan`
+/// says: only where nothing is in it. Done twice it does nothing more.
+pub(crate) fn unmake(plan: &J) {
+    match plan.str("new") {
+        Some("folder") => clean_folder(Path::new(plan.str("folder").unwrap_or_default())),
+        Some("branch") => creation::unmake(plan),
+        _ => {}
+    }
 }
 
 /// Takes away what a move made that was taken back: a new folder with nothing
@@ -336,6 +574,12 @@ fn undo(core: &mut UnixStream, id: &str) -> Result<(), String> {
 /// stays, and nobody needs to be told.
 fn clean(core: &mut UnixStream, went: &J) {
     let folder = went.get("moved").and_then(|moved| moved.str("folder")).unwrap_or_default();
+    // Pi's own copy of the conversation, as it was made.
+    let talk = went.get("talk").filter(|talk| talk.str("agent") == Some("pi") && talk.str("now") != talk.str("before"));
+    if let Some((now, before)) = talk.and_then(|talk| talk.str("now").zip(talk.str("before"))) {
+        let from = went.get("moved").and_then(|moved| moved.str("from")).unwrap_or_default();
+        crate::chat::pi_copy_undone(now, folder, before, from);
+    }
     match went.str("new") {
         Some("folder") => clean_folder(Path::new(folder)),
         Some("branch") => {
@@ -356,9 +600,9 @@ fn clean(core: &mut UnixStream, went: &J) {
 fn clean_folder(folder: &Path) {
     let empty = std::fs::read_dir(folder).is_ok_and(|entries| entries.flatten().all(|entry| matches!(entry.file_name().to_str(), Some(".git" | ".DS_Store"))));
     // Its first commit and no other, on no other branch either, and nothing
-    // that was set aside.
+    // that was set aside. A checkpoint of Moonship's has what is in it: nothing.
     let alone = || {
-        let count = super::tools::git(folder, &["rev-list", "--all", "--count"], Duration::from_secs(5));
+        let count = super::tools::git(folder, &["rev-list", "--exclude=refs/moonship/*", "--all", "--count"], Duration::from_secs(5));
         !folder.join(".git").exists() || count.is_some_and(|count| matches!(count.trim(), "0" | "1"))
     };
     if empty && alone() && std::fs::remove_dir_all(folder).is_ok()
@@ -392,6 +636,9 @@ mod tests {
         };
         let (new, file, commit) = (made("new"), made("file"), made("commit"));
         std::fs::write(file.join("a.py"), "a").unwrap();
+        git(&new, &["-c", "user.name=a", "-c", "user.email=a@b", "commit", "--quiet", "--allow-empty", "-m", "Kept"]);
+        git(&new, &["update-ref", "refs/moonship/checkpoints/x", "HEAD"]);
+        git(&new, &["reset", "--quiet", "--soft", "HEAD~1"]);
         git(&commit, &["-c", "user.name=a", "-c", "user.email=a@b", "commit", "--quiet", "--allow-empty", "-m", "More"]);
         for folder in [&new, &file, &commit] {
             clean_folder(folder);

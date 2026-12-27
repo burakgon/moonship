@@ -391,6 +391,9 @@ pub(crate) struct Creation<'a> {
     pub commit: Option<String>,
     /// Why nothing was made, in words, where Git says one.
     pub why: String,
+    /// It is made for a conversation that is there and goes to it once it
+    /// can: nothing opens in it, and the Core hears of it then.
+    pub alone: bool,
 }
 
 pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_>) -> Result<Answer> {
@@ -482,6 +485,9 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
             creation.incomplete = include::setup(main, &created.path).is_err();
             // The folders the project brings along, as its settings say.
             creation.unbrought = crate::projects::bring::along(Path::new(main), Path::new(&created.path));
+            if creation.alone {
+                return Ok(Answer::Created(created));
+            }
             if let Some(saved) = call.saved {
                 return crate::projects::open_created(
                     &mut core, &saved.id, created, &first, &saved.title,

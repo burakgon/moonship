@@ -51,7 +51,7 @@ pub(super) fn place(kind: &str, agent: &str, session: &str) -> Option<PathBuf> {
 }
 
 #[cfg(not(test))]
-fn state() -> Option<PathBuf> {
+pub(crate) fn state() -> Option<PathBuf> {
     let file = crate::restore::path_of(None, std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
     file.parent().map(std::path::Path::to_path_buf)
 }

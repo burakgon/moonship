@@ -56,6 +56,7 @@ pub(super) struct Row {
 }
 
 /// What the list has, with every folder that it names.
+#[derive(Default)]
 pub(super) struct Listed {
     rows: Vec<Row>,
     folders: BTreeSet<String>,

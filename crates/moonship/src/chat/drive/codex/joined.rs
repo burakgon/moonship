@@ -13,7 +13,7 @@ mod opening;
 mod parity;
 mod workspace;
 
-pub use opening::{field_begins, field_typed, unsent};
+pub use opening::{field_begins, field_typed, field_words, unsent};
 
 use super::items;
 use super::own::{self, Chosen, Own};
@@ -181,6 +181,11 @@ pub struct Joined {
     /// was said in it, which makes it the chat's.
     there: Option<(Option<String>, Instant, bool)>,
     folder: String,
+    /// The chat was taken to that folder, whichever the server has its
+    /// conversation in; and that this is another still: the next turn takes
+    /// it there.
+    placed: bool,
+    lags: bool,
     socket: Option<Socket>,
     /// Since when the server is away, and when it is looked for next.
     away: Option<(Instant, Instant)>,
@@ -353,6 +358,8 @@ impl Joined {
             tag: String::new(),
             there: None,
             folder: folder.to_owned(),
+            placed: false,
+            lags: false,
             socket: None,
             away: None,
             next: 0,
@@ -418,6 +425,23 @@ impl Joined {
     /// What the person chose last that it may do, as the chat kept it.
     pub fn kept(&mut self, access: Option<String>) {
         self.kept = access.filter(|access| policy_of(access).is_some());
+    }
+
+    /// The chat goes on in its folder whichever Codex has the conversation
+    /// in, as its head says of one that was taken to another.
+    pub fn placed(&mut self, placed: bool) {
+        self.placed = placed;
+    }
+
+    /// The server has the conversation in folder `cwd`: that is where the chat
+    /// is, unless it was taken elsewhere.
+    fn stands_in(&mut self, cwd: Option<&str>) {
+        let Some(cwd) = cwd else { return };
+        if self.placed {
+            self.lags = !crate::chat::drive::same_folder(cwd, &self.folder);
+        } else {
+            cwd.clone_into(&mut self.folder);
+        }
     }
 
     pub fn forked(&mut self, fork: Option<crate::chat::drive::back::Fork>, side: bool) {
@@ -521,7 +545,7 @@ impl Joined {
     fn taken_up(&mut self, joined: &J, until: Instant) -> Result<(), String> {
         let thread = joined.get("thread").cloned().unwrap_or_default();
         self.called(thread.str("name"));
-        self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
+        self.stands_in(thread.str("cwd"));
         self.active = thread.get("status").and_then(|s| s.str("type")) == Some("active");
         self.chosen(joined, joined.str("reasoningEffort"));
         if !self.knows_sandbox()
@@ -735,7 +759,7 @@ impl Joined {
         };
         let thread = started.get("thread").cloned().unwrap_or_default();
         self.session = thread.str("id").unwrap_or_default().to_owned();
-        self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
+        self.stands_in(thread.str("cwd"));
         self.events.push(Event::Session(self.session.clone()));
         // The access chosen before it began, for a chat that opens it again.
         if let Some(access) = self.access_next.clone().or_else(|| self.kept.clone()).filter(|access| policy_of(access).is_some()) {
@@ -1533,6 +1557,7 @@ impl Joined {
             }
             (Some(For::Message(uuid)), None) => {
                 self.answered_roots(id, true);
+                self.lags = false;
                 self.events.extend(self.out.taken(&uuid));
                 self.events.extend(self.out.read_later(&uuid).filter(|_| self.turn.is_some()));
                 // A mode that went with it and changed nothing is never told.
@@ -1660,6 +1685,10 @@ impl Joined {
                 // What it may do unasked, chosen since or before planning:
                 // from this turn on.
                 self.chosen_again(&mut params);
+            }
+            // The folder it was taken to: for this turn and all that follow.
+            if self.lags && self.turn.is_none() {
+                params.set("cwd", self.folder.as_str());
             }
             let roots = self.give_roots(&mut params);
             let request = self.call("turn/start", params, For::Message(going.uuid));
@@ -1945,7 +1974,7 @@ impl Driver for Joined {
             _ => self.session.clone(),
         };
         let at = back.previous.as_deref().and_then(|turn| turn.strip_prefix("t-")).map(str::to_owned);
-        let fork = crate::chat::drive::back::Fork { from, at };
+        let fork = crate::chat::drive::back::Fork { from, at, whole: false };
         self.session.clear();
         self.events.push(Event::Session(String::new()));
         self.events.push(Event::Head(J::obj().with("fork", fork.json())));

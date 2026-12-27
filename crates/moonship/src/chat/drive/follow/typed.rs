@@ -188,6 +188,40 @@ impl Errand for Compact {
     }
 }
 
+/// `/cd`, at an empty prompt alone: words that stand there are in the way.
+/// Done once Claude Code says that it goes on there.
+#[derive(Debug)]
+pub(super) struct There {
+    line: Line,
+    folder: String,
+}
+
+impl There {
+    /// None where a line cannot name `folder`.
+    pub(super) fn new(folder: &str) -> Option<There> {
+        let line = format!("/cd {folder}");
+        let plain = !folder.ends_with(['\\', ' ']) && !folder.contains(char::is_control) && line.chars().count() <= LINE;
+        plain.then(|| There { line: Line::new(line), folder: folder.to_owned() })
+    }
+}
+
+impl Errand for There {
+    fn next(&mut self, screen: &Screen) -> Next {
+        if self.line.at == At::Looks && prompt::stands(screen) == Stands::Words {
+            return Next::Never(open::unsent());
+        }
+        self.line.next(screen).unwrap_or_else(|| if says_there(screen, &self.folder) { Next::Done } else { Next::Wait })
+    }
+}
+
+/// Whether Claude Code says under its last command that it moved to `folder`,
+/// which it may write from the home folder on, or its end alone.
+pub(super) fn says_there(screen: &Screen, folder: &str) -> bool {
+    let name = folder.rsplit('/').next().unwrap_or_default();
+    let home = || std::env::var("HOME").is_ok_and(|home| crate::chat::drive::same_folder(&home, folder));
+    prompt::said_to(screen, "/cd").and_then(|said| said.strip_prefix("Moved to ").map(str::to_owned)).is_some_and(|to| to.contains(name) || to.starts_with('~') && !to.contains('/') && home())
+}
+
 /// What is asked of the program without a key: once nobody types, nothing
 /// runs and no list is open. What stands in the prompt stays there.
 #[derive(Debug, Default)]

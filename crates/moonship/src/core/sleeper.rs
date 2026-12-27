@@ -139,6 +139,11 @@ impl Sleeper {
         file(&self.key, ending)
     }
 
+    /// By what it is woken where it was.
+    pub fn again(&self) -> super::sleep::Again {
+        super::sleep::Again { folder: self.folder.clone(), command: self.command.clone(), words: self.words.clone(), there: self.there }
+    }
+
     /// Where its whole conversation is, if it could be kept.
     pub fn conversation(&self) -> Option<PathBuf> {
         conversation(&self.key)

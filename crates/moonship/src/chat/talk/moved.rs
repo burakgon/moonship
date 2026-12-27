@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::chat::drive::same_folder;
+use crate::conversations::moved::Moved as Listed;
 use crate::projects::turn::{Made, Moved};
 
 /// Why what waits is held where nothing but its folder holds it: a client
@@ -15,8 +16,34 @@ use crate::projects::turn::{Made, Moved};
 pub const FOLDER: &str = "folder";
 /// Of the head: that it went on here from another folder, until that is final.
 pub const MOVED: &str = "moved";
+/// Of the head of one that went on in another folder than its agent's own list
+/// says: what it was there before, which is told no more beside it.
+pub const LEFT: &str = "left";
 /// Of a finished turn: the folder its agent made in it.
 pub const MADE: &str = "made";
+/// Of the head: the folders it worked in before, each with the place of the
+/// last item that is of there (`until`).
+const STOOD: &str = "stood";
+/// Why what waits is held while the new folder's trust is asked for.
+const TRUST: &str = "trust";
+/// Of the record of a going there: what the head said before, and what of the
+/// turns before it is told no more.
+const WAS: &str = "was";
+const TURNS: &str = "turns";
+/// How many files a turn changed, and by how much.
+const COUNTS: [&str; 3] = ["files", "add", "del"];
+/// What it says to whoever asks for more meanwhile.
+pub const ON_ITS_WAY: &str = "It goes to another folder now: a moment.";
+
+/// While it is on its way to another folder, or back: nothing goes to the
+/// agent, and what is written waits for where it will be.
+#[derive(Debug, Default)]
+pub struct Leaving {
+    /// The card that asks whether the new folder is trusted, and what the
+    /// person said.
+    card: Option<String>,
+    said: Option<bool>,
+}
 
 impl Talk {
     /// The folder the conversation works in; empty where that is not known.
@@ -25,7 +52,7 @@ impl Talk {
     }
 
     /// Whether `folder` is another than the one it works in.
-    fn elsewhere(&self, folder: &str) -> bool {
+    pub(super) fn elsewhere(&self, folder: &str) -> bool {
         folder.starts_with('/') && self.folder().starts_with('/') && !same_folder(folder, self.folder())
     }
 
@@ -33,6 +60,12 @@ impl Talk {
     /// another by now. A client of before says none.
     pub(super) fn written_for(&self, request: &J) -> Option<String> {
         request.str("in").filter(|said| self.elsewhere(said)).map(str::to_owned)
+    }
+
+    /// The folder a message that comes now waits for: another than the one it
+    /// works in, or that one where it is about to leave it.
+    pub(super) fn waits_for(&self, request: &J) -> Option<String> {
+        self.written_for(request).or_else(|| self.leaves().then(|| self.folder().to_owned()))
     }
 
     /// Whether the message `id`, which waits, was written for another folder.
@@ -83,9 +116,162 @@ impl Talk {
         if !self.folder().is_empty() {
             state.set("folder", self.folder());
         }
-        if let Some(moved) = self.moved().and_then(Moved::read) {
+        if self.leaves() {
+            if !self.queue().is_empty() {
+                state.set("held", TRUST);
+            }
+        } else if let Some(moved) = self.moved().and_then(Moved::read) {
             state.set(MOVED, moved.json().with("undo", true));
         }
+    }
+
+    /// Whether it is on its way to another folder, or back.
+    pub fn leaves(&self) -> bool {
+        self.leaving.is_some()
+    }
+
+    /// It is on its way: from here on nothing goes to the agent.
+    pub fn leave(&mut self) {
+        self.leaving = Some(Leaving::default());
+    }
+
+    /// It is where it was, or where it was to go.
+    pub fn arrived(&mut self) {
+        self.leaving = None;
+    }
+
+    /// The person is asked by `card` first, which is none of the agent's.
+    pub fn asks_first(&mut self, card: J) {
+        if let Some(leaving) = &mut self.leaving {
+            leaving.card = card.str("id").map(str::to_owned);
+            self.put(card);
+        }
+    }
+
+    /// Whether `card` is that one: then `choice` is what they said.
+    pub(super) fn said_first(&mut self, card: &str, choice: Option<&str>) -> bool {
+        let Some(leaving) = self.leaving.as_mut().filter(|leaving| leaving.card.as_deref() == Some(card)) else { return false };
+        leaving.said = Some(choice == Some("trust"));
+        true
+    }
+
+    /// What they said, once.
+    pub fn take_said(&mut self) -> Option<bool> {
+        self.leaving.as_mut()?.said.take()
+    }
+
+    /// It goes on in another folder from now on: `changes` is what of its head
+    /// that needs, which is kept as it was for the way back, with how many
+    /// messages the agent's copy of it `had` as it was made. A going back that
+    /// could be undone is final with it.
+    pub fn goes_on_in(&mut self, moved: &Moved, changes: &J, had: Option<usize>) {
+        self.settle_back();
+        let mut changes = changes.clone();
+        let elsewhere = self.elsewhere(&moved.folder);
+        if elsewhere {
+            let last = self.entries.last().map_or(0.0, |entry| entry.at);
+            let here = J::obj().with("folder", self.folder()).with("until", last);
+            changes.set(STOOD, J::Arr(self.head.arr(STOOD).iter().cloned().chain(Some(here)).collect()));
+        }
+        let was = changes.members().iter().fold(J::obj(), |was, (key, _)| was.with(key, self.head.get(key).cloned().unwrap_or(J::Null)));
+        let mut record = moved.json().with(WAS, was);
+        if let Some(had) = had {
+            record.set("had", had);
+        }
+        record.set(TURNS, self.turns_are_of(elsewhere));
+        self.leaves_for(changes.with(MOVED, record));
+    }
+
+    /// The turns so far were in the folder it leaves: nobody is asked any more
+    /// to make a project of what they made. Where it works `elsewhere` now, no
+    /// file of theirs is there: they say so to whoever goes back to one, and
+    /// nothing of what they changed. Told is what each of them said before.
+    fn turns_are_of(&mut self, elsewhere: bool) -> J {
+        let why = files_then(self.folder());
+        let mut before = J::obj();
+        let turns: Vec<(String, bool)> = self.entries.iter().filter(|e| e.kind == "turn").map(|e| (e.id.clone(), self.stood(e.at).is_some())).collect();
+        for (turn, gone_from) in turns {
+            let Some(mut item) = self.item(&turn) else { continue };
+            let mut was = J::obj();
+            let mut says = |key: &str, value: J| {
+                let old = item.get(key).cloned().unwrap_or_default();
+                if old != value {
+                    was.set(key, old);
+                    item.set(key, value);
+                }
+            };
+            says(MADE, J::Null);
+            if elsewhere && !gone_from {
+                says(CHECKPOINT, J::obj().with("why", why.as_str()));
+                COUNTS.into_iter().for_each(|count| says(count, J::Null));
+            }
+            if !was.members().is_empty() {
+                before.set(&turn, was);
+                self.put(item);
+            }
+        }
+        before
+    }
+
+    /// It is back in the folder it went on from.
+    pub fn comes_back(&mut self) {
+        let of = |key: &str| self.moved().and_then(|moved| moved.get(key)).cloned().unwrap_or_else(J::obj);
+        let (was, turns) = (of(WAS), of(TURNS));
+        self.leaves_for(was.with(MOVED, J::Null));
+        for (turn, was) in turns.members() {
+            if let Some(item) = self.item(turn) {
+                self.put(was.members().iter().fold(item, |item, (key, old)| item.with(key, old.clone())));
+            }
+        }
+    }
+
+    /// The folder it worked in as the item at place `at` came, where that is
+    /// another than the one it works in now.
+    pub(super) fn stood(&self, at: f64) -> Option<&str> {
+        self.head.arr(STOOD).iter().find(|one| one.num("until").is_some_and(|until| at <= until))?.str("folder")
+    }
+
+    /// The same of the item `id`.
+    pub(super) fn stood_as(&self, id: &str) -> Option<&str> {
+        self.stood(self.entries.get(*self.ids.get(id)?)?.at)
+    }
+
+    /// What the list of old conversations is to have of it, where it went on
+    /// in another folder than its agent's own says.
+    pub fn listed_as(&self) -> Option<Listed> {
+        let Some(J::Arr(left)) = self.head.get(LEFT) else { return None };
+        let word = |key: &str| self.head.str(key).unwrap_or_default().to_owned();
+        Some(Listed { agent: word("agent"), id: word("session"), of: left.iter().filter_map(J::as_str).map(str::to_owned).collect(), folder: word("folder"), chat: self.chat.clone(), stood: None })
+    }
+
+    /// Whether going there changed nothing for its agent, which works in that
+    /// folder all along.
+    pub fn moved_nowhere(&self) -> bool {
+        let was = self.moved().and_then(|moved| moved.get(WAS)).and_then(|was| was.str("folder"));
+        was.is_none_or(|was| !self.elsewhere(was))
+    }
+
+    /// The head says `change` from now on. What waits was written for the
+    /// folder it leaves, if it does.
+    fn leaves_for(&mut self, change: J) {
+        let here = self.folder().to_owned();
+        self.change_head(&change);
+        if self.elsewhere(&here) {
+            for id in self.queue() {
+                if let Some(item) = self.memory(&id).filter(|item| item.get("for").is_none()).cloned() {
+                    self.put(item.with("for", here.as_str()));
+                }
+            }
+        }
+        self.arrived();
+    }
+
+    /// Several members of the head at once, on the disk as one.
+    fn change_head(&mut self, change: &J) {
+        for (key, value) in change.members() {
+            self.head.set(key, value.clone());
+        }
+        let _ = self.journal.append(&change.text(), true);
     }
 
     /// The record of its going there, while that can be undone.
@@ -94,20 +280,43 @@ impl Talk {
     }
 
     /// Something went to the agent there: it stays.
-    pub(super) fn settle_moved(&mut self) {
-        if self.moved().is_some() {
+    pub fn settle_moved(&mut self) {
+        if self.moved().is_some() && !self.leaves() {
             self.set_head(MOVED, J::Null);
+            self.settled = true;
         }
+    }
+
+    /// Whether it did since this was asked last: this computer's list has a
+    /// way back, too.
+    pub fn take_settled(&mut self) -> bool {
+        std::mem::take(&mut self.settled)
+    }
+
+    /// The turns that ended since this was asked last in which something may
+    /// have been made, each with what is known of it.
+    pub fn take_ended(&mut self) -> Vec<(String, Vec<J>)> {
+        let ended = std::mem::take(&mut self.ended);
+        let of = |turn: String| {
+            let steps: Vec<J> = self.entries.iter().filter(|e| e.kind == "step" && e.turn.as_deref() == Some(&turn)).filter_map(|e| self.item(&e.id)).collect();
+            let item = self.item(&turn).filter(|_| !steps.is_empty())?;
+            Some((turn, std::iter::once(item).chain(steps).collect()))
+        };
+        ended.into_iter().filter_map(of).collect()
     }
 
     /// The agent made a folder in turn `turn`, which could be the project of
     /// this conversation.
-    #[allow(dead_code)]
     pub fn made(&mut self, turn: &str, made: &Made) {
         if let Some(item) = self.item(turn).filter(|item| item.str("kind") == Some("turn")) {
             self.put(item.with(MADE, made.json()));
         }
     }
+}
+
+/// Why no file goes back with a turn that was in `folder`, as a turn says it.
+pub fn files_then(folder: &str) -> String {
+    format!("its files were in {} then.", crate::projects::tools::tilde(std::path::Path::new(folder)))
 }
 
 #[cfg(test)]
@@ -223,6 +432,30 @@ mod tests {
         assert!(t.state().get(MOVED).is_some());
         t.request(&person(), &said("Add a README", ORBIT), &mut d);
         assert_eq!((d.sent.len(), t.state().get(MOVED), t.state().str("folder")), (1, None, Some(ORBIT)));
+    }
+
+    #[test]
+    fn the_turns_so_far_tell_of_no_files_there_until_it_is_back() {
+        let (mut t, mut d) = at("turns-before", HOME);
+        t.request(&person(), &plain("Make it"), &mut d);
+        let turn = t.running_turn().unwrap().to_owned();
+        t.settle("done");
+        t.made(&turn, &Made::of(ORBIT));
+        let changed = J::parse(r#"[{"path":"rename_photos.py","add":3,"del":1}]"#).unwrap();
+        let item = t.item(&turn).unwrap().with(CHECKPOINT, J::obj().with("id", "c1"));
+        t.put(item.with("files", changed).with("add", 3u64).with("del", 1u64));
+        let before = t.item(&turn).unwrap();
+        let moved = Moved { folder: ORBIT.into(), from: HOME.into(), loose: Vec::new() };
+        t.goes_on_in(&moved, &J::obj().with("folder", ORBIT), None);
+        let now = t.item(&turn).unwrap();
+        assert_eq!(now.get(CHECKPOINT).map(J::text).as_deref(), Some(r#"{"why":"its files were in /home/dev then."}"#));
+        assert!([MADE, "files", "add", "del"].into_iter().all(|key| now.get(key) == Some(&J::Null)), "{}", now.text());
+        t.comes_back();
+        assert_eq!((t.item(&turn).unwrap().text(), t.folder()), (before.text(), HOME));
+        // In the folder its agent works in all along they stay.
+        t.goes_on_in(&Moved { folder: HOME.into(), from: HOME.into(), loose: Vec::new() }, &J::obj().with("folder", HOME), None);
+        let now = t.item(&turn).unwrap();
+        assert_eq!((now.get(CHECKPOINT), now.num("add"), now.get(MADE)), (before.get(CHECKPOINT), Some(3.0), Some(&J::Null)));
     }
 
     #[test]

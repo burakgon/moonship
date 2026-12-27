@@ -63,6 +63,15 @@ system('mkdir', '-p', $dir);
 opendir my $all, $dir or die "$dir: $!";
 my ($begun) = grep { /_\Q$id\E\.jsonl\z/ } readdir $all;
 my $file = "$dir/" . ($begun // "2026-12-19T09-00-00-000Z_$id.jsonl");
+# `--fork FILE`: it begins as a copy of the conversation in that, with a file of its own here.
+for my $at (grep { $ARGV[$_] eq '--fork' } 0 .. $#ARGV - 1) {
+    if (-e "$home/pi-no-fork") { print "Error: Cannot fork: this Pi copies nothing\r\n"; exit 1 }
+    open my $from, '<', $ARGV[$at + 1] or die "Error: Cannot fork: $ARGV[$at + 1]: $!";
+    my (undef, @copied) = <$from>;
+    open my $to, '>', $file or die "$file: $!";
+    print $to $json->encode({ type => 'session', version => 3, id => $id, timestamp => '2026-12-19T09:00:00.000Z', cwd => $folder, parentSession => $ARGV[$at + 1] }), "\n", @copied;
+    close $to;
+}
 sub noted { my ($name, $text) = @_; open my $out, '>>', "$home/$name" or die; print $out "$text\n"; close $out }
 
 # The conversation: its rows, each by its id, and the one it ends at. No two of any have one id.

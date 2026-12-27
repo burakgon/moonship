@@ -36,9 +36,9 @@ pub(super) fn told(agent: &str) -> Option<&'static str> {
     ["antigravity"].into_iter().chain(SPOKEN.iter().map(|spoken| spoken.program)).find(|name| *name == agent)
 }
 
-/// What the journal at `path` tells: none of another agent's, of one that
-/// was played, or where nothing was said yet.
-fn read(path: &Path) -> Option<Chat> {
+/// What the journal at `path` tells: none of an agent that `told` does not
+/// know, of one that was played, or where nothing was said yet.
+fn read(path: &Path, told: fn(&str) -> Option<&'static str>) -> Option<Chat> {
     let mut chat = Chat::default();
     let mut first = None;
     let mut said = HashSet::new();
@@ -94,10 +94,13 @@ pub(super) fn join(all: &mut Vec<Conversation>, folders: &[PathBuf], memo: &mut 
         files.push((id.to_owned(), entry.path(), used));
     }
     files.sort_by_key(|(.., used)| std::cmp::Reverse(*used));
+    // Two of these folders may be one, by a link.
+    let mut chats = HashSet::new();
+    files.retain(|(id, ..)| chats.insert(id.clone()));
     let mut listed: HashMap<(&str, String), usize> = all.iter().enumerate().filter(|(_, c)| told(c.agent).is_some()).map(|(at, c)| ((c.agent, c.id.clone()), at)).collect();
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for (id, path, used) in files {
-        let Some(chat) = memo.of(&path, |_| read(&path)) else { continue };
+        let Some(chat) = memo.of(&path, |_| read(&path, told)) else { continue };
         let used = super::ms(used);
         // One conversation may have been opened as a chat more than once:
         // the newest tells it.
@@ -118,11 +121,13 @@ pub(super) fn join(all: &mut Vec<Conversation>, folders: &[PathBuf], memo: &mut 
     }
 }
 
-/// Chat `id` of `agent`, as its journal tells it now.
-pub(super) fn find(agent: &str, id: &str, folders: &[PathBuf]) -> Option<Conversation> {
+/// Chat `id` of `agent`, as its journal tells it now: also of an agent whose
+/// own records tell them, where the chat `went` on in another folder and has no
+/// name there until something is said (`moved`).
+pub(super) fn find(agent: &str, id: &str, folders: &[PathBuf], went: bool) -> Option<Conversation> {
     let path = journal::find(folders, id)?;
     let used = std::fs::metadata(&path).and_then(|meta| meta.modified()).map_or(0, super::ms);
-    read(&path).filter(|chat| chat.agent == agent).map(|chat| conversation(id, chat, path, used))
+    read(&path, if went { super::named } else { told }).filter(|chat| chat.agent == agent).map(|chat| conversation(id, chat, path, used))
 }
 
 /// Whether a program has the chat whose journal is at `path` open.

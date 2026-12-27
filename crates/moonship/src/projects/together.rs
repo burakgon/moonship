@@ -4,10 +4,11 @@
 //! agent starts in the project's own repository, or above them all where the
 //! project's folder has no Git. Names are tried for all of them before
 //! anything is made, and where one cannot be made none stays.
-use super::creation::{First, Options, creation_slot};
+use super::creation::{First, Options, creation_slot, made_alone};
 use super::repositories::{self, Kept, Of, Repository};
 use super::tools::each;
 use super::{bring, exchange, loose, names, settings};
+use crate::chat::js::J;
 use crate::json::quoted;
 use crate::review::workspaces::making::{self, Sought, Unmade};
 use crate::review::workspaces::{self, Base, From, Issue, Key, Point, slug};
@@ -235,7 +236,7 @@ fn known(core: &mut UnixStream) -> Result<(), String> {
 pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Options<'_>, project: &Project) -> Result<String, String> {
     let until = Instant::now() + making::PATIENCE;
     known(&mut core)?;
-    let (argv, _) = workspaces::program(options.agent, options.task, &options.choice).map_err(Issue::message)?;
+    let (argv, _) = workspaces::program(options.agent, options.task.filter(|_| !options.alone), &options.choice).map_err(Issue::message)?;
     let first = First { agent: options.agent, executable: if options.agent.is_empty() { "" } else { &argv[0] }, task: options.task, choice: &options.choice };
     let (mut parts, without) = project.parts(options)?;
     let root = project.all.root.as_str();
@@ -309,6 +310,14 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
         // What each brings along, into its own worktree.
         let all: Vec<(&Part<'_>, &Sought)> = parts.iter().zip(&sought).collect();
         warnings.extend(each(&all, |(part, sought)| along(&part.one.name, &part.one.folder, &sought.path)).into_iter().flatten());
+        // The conversation it is for goes there first.
+        if options.alone {
+            let own = all.first().filter(|(part, _)| project.is_own(part.one)).and_then(|(_, sought)| sought.path.to_str());
+            let others = &all[usize::from(own.is_some())..];
+            let part = |(part, sought): &(&Part<'_>, &Sought)| J::obj().with("id", part.one.id.as_str()).with("folder", sought.path.to_string_lossy().into_owned());
+            let made = made_alone(id, &title, own.unwrap_or(at), &sought, &warnings.join(" "));
+            return Ok(made.with("place", at).with("parts", J::Arr(others.iter().map(part).collect())).text());
+        }
         let opened = open(&mut core, id, project, at, &all, &first, &title);
         let (terminal, row, ids) = match opened {
             Ok(opened) => opened,

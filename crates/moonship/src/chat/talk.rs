@@ -24,6 +24,7 @@ pub(crate) use back::copied;
 mod folded;
 mod going_on;
 mod moved;
+pub use moved::{LEFT, ON_ITS_WAY, files_then};
 mod not_sent;
 #[cfg(test)]
 pub use going_on::reset_came;
@@ -320,6 +321,13 @@ pub struct Talk {
     /// conversation, and what is sent waits for that: with what waited its
     /// turn as it was asked (`there`).
     changing: Option<there::Waited>,
+    /// It is on its way to another folder, or back ([`moved`]), and whether
+    /// one it went to is where it stays since that was asked last.
+    leaving: Option<moved::Leaving>,
+    settled: bool,
+    /// The turns that ended and were not looked at yet for what was made in
+    /// them ([`Talk::take_ended`]).
+    ended: Vec<String>,
     /// The place from which on the conversation is the one the Terminal
     /// shows: what stands before was said in another.
     since: f64,
@@ -524,6 +532,9 @@ impl Talk {
             gate: false,
             gated: None,
             changing: None,
+            leaving: None,
+            settled: false,
+            ended: Vec::new(),
             since: f64::NEG_INFINITY,
             times: None,
             ran: ran::Notes::default(),
@@ -1237,6 +1248,7 @@ impl Talk {
         if let Some(item) = self.item(&turn) {
             let checkpoint = item.get(CHECKPOINT).cloned().unwrap_or_default();
             self.marks.push(Mark::Ended { turn: turn.clone(), checkpoint, began: item.num("began").unwrap_or(0.0) });
+            self.ended.push(turn.clone());
             self.ran_waits(&turn);
         }
         let stopped_here = self.stopping.take().is_some();
@@ -1469,7 +1481,8 @@ impl Talk {
     /// The waiting messages that wait for the agent, or for a turn, alone:
     /// none while somebody changes one of them.
     fn unheld(&self) -> impl Iterator<Item = String> {
-        self.lined().into_iter().filter(|id| !self.is_edited() && (self.held.is_none() || self.past.contains(id)))
+        let lined = if self.leaves() || self.is_edited() { Vec::new() } else { self.lined() };
+        lined.into_iter().filter(|id| self.held.is_none() || self.past.contains(id))
     }
 
     /// The waiting message that would go now if the agent takes one: none
@@ -1554,6 +1567,7 @@ impl Talk {
             self.settle_back();
         }
         self.settle_moved();
+        item.remove("for");
         item.set("state", "sending");
         if driver.types() {
             self.untyped.extend(item.str("id").map(str::to_owned));
@@ -2286,7 +2300,7 @@ impl Talk {
                 "paths" => {
                     if !self.later.waits(&key) {
                         let mut later = std::mem::take(&mut self.later);
-                        super::paths::ask(&mut later, &self.head, &key, request, |id| self.item(id));
+                        super::paths::ask(&mut later, &key, request, |id| Some((self.item(id)?, self.stood_as(id).unwrap_or(self.folder()).to_owned())));
                         self.later = later;
                     }
                     return String::new();
@@ -2388,11 +2402,14 @@ impl Talk {
             return Err("Send now or after.".into());
         }
         // One for another folder goes nowhere yet: it makes nothing final.
-        let elsewhere = self.written_for(request);
+        let elsewhere = self.waits_for(request);
         // A message after a going back makes it final; one sent while it, or
         // its undo, is under way does once that is over.
         if self.changing.is_none() && elsewhere.is_none() {
             self.settle_back();
+        }
+        if elsewhere.is_none() {
+            self.settle_moved();
         }
         let id = self.new_id();
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
@@ -2570,7 +2587,8 @@ impl Talk {
             answer.set("copy", J::Arr(request.arr("copy").iter().filter(|path| path.as_str().is_some()).cloned().collect()));
         }
         answer.set("key", key);
-        let told = driver.answer(&ask, &answer)?;
+        // The card of its going to another folder is none of the agent's.
+        let told = self.said_first(id, answer.str("choice")) || driver.answer(&ask, &answer)?;
         ask.set("state", "answered");
         ask.set("answer", answer);
         self.put(ask.clone());
@@ -2677,6 +2695,8 @@ impl Talk {
                     Some("failed") => item,
                     // One that waits for a Helper waits on in the record.
                     Some("waiting" | "sending" | "unsure") if self.helper => return None,
+                    // One for another folder waits for the person alone.
+                    Some("waiting") if item.str("id").is_some_and(|id| self.for_another(id)) => item,
                     Some("waiting") => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
                     Some("sending") if untyped => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
                     Some("sending" | "unsure") => {
@@ -2705,13 +2725,21 @@ impl Talk {
     /// gone did if the agent's record has its words once more than then.
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
-        let (items, claims) = super::unsent::take(&agent, &session);
+        let (mut items, mut claims) = super::unsent::take(&agent, &session);
+        // And what it left by the name it had in the folder it was in before.
+        for (its, held) in crate::conversations::moved::before(&agent, &session).iter().map(|before| super::unsent::take(&agent, before)) {
+            items.extend(its);
+            claims.extend(held);
+        }
         let before = std::mem::replace(&mut self.unsent_for, session);
         for mut item in items.into_iter().filter(|item| item.get("task").is_none()) {
             let said = item.remove(SAID).and_then(|said| said.as_num()).unwrap_or(0.0) as usize;
             let doubt = item.str("state") == Some("unsure");
             if doubt && self.said(&item) > said {
                 continue;
+            }
+            if item.str("state") == Some("waiting") && !item.str("for").is_some_and(|folder| self.elsewhere(folder)) {
+                item = item.with("state", "failed").with("why", super::unsent::NOT_TYPED);
             }
             if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 if doubt {
@@ -2751,7 +2779,9 @@ impl Talk {
         let says = |draft: &J| draft.str("text").is_some_and(|text| !text.trim().is_empty()) || !draft.arr("quotes").is_empty();
         let (own, follows) = (self.draft.clone().filter(says), self.files.is_some());
         let beside = self.draft_beside(&self.unsent_for);
-        let kept = || J::parse(&std::fs::read_to_string(beside.as_ref()?).ok()?).filter(says);
+        // Where it had another name in the folder it was in before, by that.
+        let others: Vec<std::path::PathBuf> = crate::conversations::moved::before(self.head.str("agent").unwrap_or_default(), &self.unsent_for).iter().filter_map(|before| self.draft_beside(before)).collect();
+        let kept = || beside.iter().chain(&others).find_map(|place| J::parse(&std::fs::read_to_string(place).ok()?).filter(says));
         let draft = match own {
             Some(own) if follows => own,
             Some(_) => return,
@@ -2763,7 +2793,7 @@ impl Talk {
         };
         if self.keep_draft(&draft).is_ok() {
             let left = if follows { self.draft_beside(before).filter(|left| beside.as_ref() != Some(left)) } else { beside };
-            left.map(std::fs::remove_file);
+            left.into_iter().chain(others).for_each(|left| drop(std::fs::remove_file(left)));
         }
         self.draft = Some(draft.clone());
         self.line(J::obj().with("draft", draft));
@@ -2933,11 +2963,16 @@ impl Talk {
     /// An agent that sleeps is woken for it.
     fn send_now(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
         let mut item = self.waiting(request)?;
+        if self.leaves() {
+            return Err(moved::ON_ITS_WAY.into());
+        }
         if self.is_edited() {
             return Err("Nothing goes while one of them is being changed.".into());
         }
         let steer = self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
-        if self.sent_there(&mut item, request)? {
+        let another = self.sent_there(&mut item, request)?;
+        self.settle_moved();
+        if another {
             // The Helper's record says whether it goes now or waits.
             if self.helper {
                 self.dispatch(item, false, driver);

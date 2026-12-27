@@ -9,6 +9,7 @@ pub(crate) mod antigravity;
 pub(crate) mod claude;
 mod codex;
 mod journals;
+pub mod moved;
 mod opencode;
 mod pi;
 pub mod said;
@@ -295,6 +296,7 @@ fn all_in(homes: &[Place], chats: &[PathBuf], memo: &mut Memo) -> Vec<Conversati
         all.extend(read.into_iter().map(|c| Conversation { profile: profile.clone(), ..c }));
     }
     journals::join(&mut all, chats, &mut memo.chats);
+    moved::join(&mut all, chats);
     memo.end();
     all.retain(|c| Path::new(&c.folder).is_dir());
     all.sort_by_key(|c| std::cmp::Reverse(c.used));
@@ -330,12 +332,13 @@ fn mark_running(homes: &[Place], all: &mut [&mut Conversation]) {
 /// chat known from its journal alone, by that.
 pub fn find(agent: &str, id: &str, others: &[Elsewhere]) -> Option<Conversation> {
     if crate::chat::journal::valid(id) {
-        let mut found = journals::find(agent, id, &crate::chat::journal::folders())?;
+        let mut found = journals::find(agent, id, &crate::chat::journal::folders(), moved::is_kept(id))?;
         mark_running(&[], &mut [&mut found]);
         return Some(found);
     }
     let agent = self::agent(agent)?;
-    places(others).into_iter().filter(|(of, ..)| of.name == agent.name).find_map(|(agent, home, profile)| find_in(agent, &home?, &profile, id))
+    let kept = |id: &str| places(others).into_iter().filter(|(of, ..)| of.name == agent.name).find_map(|(agent, home, profile)| find_in(agent, &home?, &profile, id));
+    moved::find(agent.name, id, kept)
 }
 
 fn find_in(agent: &'static Agent, home: &Path, profile: &str, id: &str) -> Option<Conversation> {

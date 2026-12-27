@@ -111,8 +111,11 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
     }
     let before: Vec<String> = told.words.into_iter().filter(|_| home.is_none()).collect();
     let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let words = [&before[..], &args].concat();
     let folder = std::env::current_dir().unwrap_or_default();
+    // One that went on here from another folder.
+    let keeps = home.and_then(|home| home.iter().find(|(name, _)| *name == "CLAUDE_CONFIG_DIR")).and_then(|(_, value)| value.map(std::path::PathBuf::from));
+    crate::conversations::moved::resumed(agent, &mut args, keeps.or_else(crate::chat::claude_home).as_deref(), &folder.to_string_lossy());
+    let words = [&before[..], &args].concat();
     if agent == Agent::Codex {
         codex::start::apart(&mut command, &words, &folder);
     }

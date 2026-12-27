@@ -9,6 +9,7 @@
 
 use crate::agents::Agent;
 use crate::chat::js::J;
+use crate::conversations::moved;
 use crate::{resume, sys};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -281,6 +282,8 @@ pub struct Shown {
     names: Option<(SystemTime, u64)>,
     /// The one its chat had it open last, until it shows another.
     opened: Option<Opened>,
+    /// The process of which it is known what it took up as it began.
+    began: Option<sys::Pid>,
 }
 
 /// A conversation that the chat of a Codex had it open.
@@ -330,6 +333,19 @@ impl Shown {
     /// its reports of that change may come a moment later than this.
     pub fn opens(&mut self, pid: sys::Pid, session: String, folder: String) {
         self.opened = Some(Opened { pid, session, folder, at: SystemTime::now(), kept: false });
+    }
+
+    /// The Codex in process `pid` may have taken up one that goes on in another
+    /// folder than its record says, by which it is found nowhere: it shows that
+    /// one, unless its title has the name of another by now.
+    pub fn begins(&mut self, pid: sys::Pid) {
+        let Some((name, _)) = named(&self.said).filter(|_| self.began != Some(pid)) else { return };
+        let Some((session, folder)) = start::taken_up(&sys::arguments(pid)).filter(|(session, folder)| moved::is_in("codex", session, folder)) else { return };
+        let another = home(pid).and_then(|home| names(&home).remove(&session)).is_some_and(|of| !means(name, &of));
+        self.began = Some(pid);
+        if !another {
+            self.opens(pid, session, folder);
+        }
     }
 
     /// Something its chat did not do shows another conversation.

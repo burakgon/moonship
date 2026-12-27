@@ -5,10 +5,12 @@
 //! at once. And here is kept what the way back needs, for as long as nothing
 //! was sent there and nothing else was begun: which comes first is decided on
 //! this one loop.
+use super::sleep::Again;
 use super::*;
 use crate::asleep;
 use crate::chat::js::J;
-use crate::projects::turn::{Listed, Made, Moved};
+use crate::conversations::moved;
+use crate::projects::turn::{Listed, Made, Moved, NO_WAY_BACK};
 use crate::projects::Without;
 
 /// How a chat is told that there is no way back any more, by its socket.
@@ -59,6 +61,92 @@ struct Went {
     /// that are Moonship's, not the person's.
     at: u64,
     begins: bool,
+    /// By what its agent's own program is woken where it was, for one that was
+    /// begun again there.
+    again: Option<Again>,
+    /// The conversation, where its agent's own program has it and another
+    /// folder than before.
+    talk: Option<Talked>,
+}
+
+/// A conversation as its agent names it: before it went, and there. That is
+/// empty while it has no name there yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Talked {
+    agent: String,
+    before: String,
+    now: String,
+}
+
+impl Talked {
+    fn json(&self) -> J {
+        J::obj().with("agent", self.agent.as_str()).with("before", self.before.as_str()).with("now", self.now.as_str())
+    }
+
+    fn read(told: &J) -> Option<Self> {
+        let word = |key: &str| told.str(key).map(str::to_owned);
+        Some(Self { agent: word("agent")?, before: word("before")?, now: word("now")? })
+    }
+
+    /// What the list of old conversations is to have of it, in `folder`, since
+    /// it was in `from` until now.
+    fn listed(&self, folder: &str, from: &str) -> moved::Moved {
+        let of = Some(&self.before).filter(|before| **before != self.now).cloned();
+        let stood = Some((from.to_owned(), crate::chat::js::now_ms() as u64)).filter(|(from, _)| !from.is_empty());
+        moved::Moved { agent: self.agent.clone(), id: self.now.clone(), of: of.into_iter().collect(), folder: folder.to_owned(), chat: String::new(), stood }
+    }
+}
+
+/// What the agent in a Terminal made in the conversation `of`: the folder it
+/// worked in last first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct There {
+    of: String,
+    folders: Vec<Made>,
+}
+
+impl There {
+    fn json(&self) -> J {
+        J::obj().with("of", self.of.as_str()).with("folders", J::Arr(self.folders.iter().map(Made::json).collect()))
+    }
+
+    fn read(told: &J) -> Self {
+        Self { of: told.str("of").unwrap_or_default().to_owned(), folders: told.arr("folders").iter().filter_map(Made::read).take(FOLDERS).collect() }
+    }
+}
+
+/// One on its way by its agent's own program in its Terminal, until that is
+/// seen to be there: whoever asked for it may be gone by then.
+#[derive(Clone, Debug, Default)]
+struct Way {
+    key: String,
+    /// What the list is told once it is there, as for `turn-moves`; nothing
+    /// where it comes back.
+    plan: Option<J>,
+    /// It was put to sleep, and is woken there: by what, and by what it is
+    /// where it was. Else its program was told to go, and asks something first.
+    wakes: Option<(Again, Again)>,
+    talk: Option<Talked>,
+    /// Since when a program that asked something is at its prompt again without
+    /// being there, or ended.
+    over: Option<Instant>,
+    /// Why it is where it was after all.
+    failed: Option<String>,
+}
+
+impl Way {
+    fn json(&self) -> J {
+        let told = J::obj().with("key", self.key.as_str()).with("plan", self.plan.clone().unwrap_or_default()).with("talk", self.talk.as_ref().map(Talked::json).unwrap_or_default());
+        match &self.wakes {
+            Some((there, again)) => told.with("there", there.json()).with("again", again.json()),
+            None => told,
+        }
+    }
+
+    fn read(told: &J) -> Option<Self> {
+        let again = |key: &str| told.get(key).and_then(Again::read);
+        Some(Self { key: told.str("key")?.to_owned(), plan: told.get("plan").filter(|plan| plan.get("folder").is_some()).cloned(), wakes: again("there").zip(again("again")), talk: told.get("talk").and_then(Talked::read), ..Self::default() })
+    }
 }
 
 impl Went {
@@ -82,6 +170,8 @@ impl Went {
             .with("chat", self.chat)
             .with("at", self.at)
             .with("begins", self.begins)
+            .with("again", self.again.as_ref().map(Again::json).unwrap_or_default())
+            .with("talk", self.talk.as_ref().map(Talked::json).unwrap_or_default())
     }
 
     fn read(told: &J) -> Option<Self> {
@@ -99,6 +189,8 @@ impl Went {
             chat: told.flag("chat"),
             at: told.num("at").unwrap_or_default() as u64,
             begins: told.flag("begins"),
+            again: told.get("again").and_then(Again::read),
+            talk: told.get("talk").and_then(Talked::read),
         })
     }
 }
@@ -108,13 +200,20 @@ impl Went {
 pub(super) struct Turns {
     path: Option<PathBuf>,
     went: Vec<Went>,
-    /// The folders that the agents in Terminals made without a project, the
-    /// one worked in last first.
-    made: BTreeMap<u32, Vec<Made>>,
+    /// What the agents in Terminals made without a project.
+    made: BTreeMap<u32, There>,
+    /// The conversations that began anew where they went, until their agent
+    /// has a name for them.
+    unnamed: BTreeMap<u32, moved::Moved>,
+    /// Since which second the agents at work in Terminals are.
+    works: BTreeMap<u32, u64>,
     /// The Terminals of a Keeper before, until they are brought back.
-    before: Option<(Vec<Went>, BTreeMap<u32, Vec<Made>>)>,
+    before: Option<(Vec<Went>, BTreeMap<u32, There>)>,
     /// Those on their way, each with who asked and by which key.
     going: BTreeMap<u32, (RawFd, String)>,
+    ways: BTreeMap<u32, Way>,
+    /// The Terminals of those that are looked at in a moment.
+    looks: BTreeSet<u32>,
     /// What the file holds.
     kept: Vec<u8>,
 }
@@ -127,13 +226,19 @@ impl Turns {
         let mut turns = Self { path, ..Self::default() };
         let Some(told) = std::str::from_utf8(&kept).ok().and_then(J::parse) else { return turns };
         let went: Vec<Went> = told.arr("went").iter().filter_map(Went::read).collect();
-        let made = told.arr("made").iter().filter_map(|one| Some((one.num("terminal")? as u32, one.arr("folders").iter().filter_map(Made::read).collect()))).collect();
+        let made = told.arr("made").iter().filter_map(|one| Some((one.num("terminal")? as u32, There::read(one)))).collect();
+        let ways: BTreeMap<u32, Way> = told.arr("ways").iter().filter_map(|one| Some((one.num("terminal")? as u32, Way::read(one)?))).collect();
+        let unnamed = told.arr("unnamed").iter().filter_map(|one| Some((one.num("terminal")? as u32, moved::Moved::read(one)?))).collect();
         if (told.num("keeper"), told.num("since")) == (Some(f64::from(owner.0)), Some(owner.1 as f64)) {
-            (turns.went, turns.made) = (went, made);
+            (turns.went, turns.made, turns.ways, turns.unnamed) = (went, made, ways, unnamed);
             turns.went.retain(|went| ids.contains(&went.terminal));
             turns.made.retain(|id, _| ids.contains(id));
+            turns.ways.retain(|id, _| ids.contains(id));
+            turns.unnamed.retain(|id, _| ids.contains(id));
         } else {
             turns.before = Some((went, made));
+            // Those on their way are brought back where they were.
+            ways.into_values().filter_map(|way| way.plan).for_each(crate::projects::turning::unmakes);
         }
         turns.kept = kept;
         turns
@@ -155,10 +260,12 @@ impl Turns {
     fn keep(&mut self, owner: restore::Owner) {
         let Some(path) = &self.path else { return };
         let went = self.went.iter().map(Went::json).collect();
-        let folders = |made: &[Made]| J::Arr(made.iter().map(Made::json).collect());
-        let made = self.made.iter().map(|(id, made)| J::obj().with("terminal", f64::from(*id)).with("folders", folders(made))).collect();
-        let nothing = self.went.is_empty() && self.made.is_empty();
-        let bytes = if nothing { Vec::new() } else { J::obj().with("version", 1u64).with("keeper", f64::from(owner.0)).with("since", owner.1).with("went", J::Arr(went)).with("made", J::Arr(made)).text().into_bytes() };
+        let made = self.made.iter().map(|(id, made)| made.json().with("terminal", f64::from(*id))).collect();
+        let unnamed: Vec<J> = self.unnamed.iter().map(|(id, one)| one.json().with("terminal", f64::from(*id))).collect();
+        let ways: Vec<J> = self.ways.iter().filter(|(_, way)| way.failed.is_none()).map(|(id, way)| way.json().with("terminal", f64::from(*id))).collect();
+        let nothing = self.went.is_empty() && self.made.is_empty() && ways.is_empty() && unnamed.is_empty();
+        let told = || J::obj().with("version", 1u64).with("keeper", f64::from(owner.0)).with("since", owner.1).with("went", J::Arr(went)).with("made", J::Arr(made)).with("ways", J::Arr(ways)).with("unnamed", J::Arr(unnamed));
+        let bytes = if nothing { Vec::new() } else { told().text().into_bytes() };
         // Those of a Keeper before wait for their Terminals, until something
         // else goes.
         if bytes == self.kept || nothing && self.before.is_some() {
@@ -184,12 +291,19 @@ impl Turns {
 
 /// The most the file has.
 const MOST: usize = 1 << 20;
+/// How long a program is at its prompt again before it is taken to stay where
+/// it is: it says that it went only after its question is gone.
+const STAYS: Duration = Duration::from_secs(1);
+/// The timers that look after them: one for each Terminal, by its id.
+pub(super) const TIMER: usize = 1 << 43;
+/// When it is looked whether one is there, after something was printed: what a
+/// program draws comes in pieces.
+const DRAWN: Duration = Duration::from_millis(100);
 /// How many folders are kept of one Terminal.
 const FOLDERS: usize = 8;
 
 const IN_ONE: &str = "It is in a project already.";
 const ON_ITS_WAY: &str = "It is on its way to a project already.";
-const NO_WAY_BACK: &str = "It has gone on there since, so it cannot be taken back.";
 const NOT_YOURS: &str = "A program can do this for its own Terminal alone.";
 
 /// Why one waits, as a page says it for one that cannot go now: `why` is as it
@@ -212,6 +326,11 @@ impl Core {
         let path = self.restore_path.as_deref().map(|path| crate::projects::beside(path, ".turned"));
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         self.turns = Turns::load(path, self.owner, &ids);
+        self.turns.works = ids.into_iter().filter_map(|id| Some((id, self.layout.since_of(id).filter(|(phase, _)| matches!(phase, Phase::Works | Phase::Asks))?.1))).collect();
+        // What was drawn while no Core ran.
+        for id in self.turns.ways.keys().copied().collect::<Vec<_>>() {
+            self.way_drawn(id);
+        }
         self.tell_turns();
     }
 
@@ -224,7 +343,7 @@ impl Core {
     /// what can come back; and it is kept for the next Core.
     fn tell_turns(&mut self) {
         self.turns.keep(self.owner);
-        let made = self.turns.made.iter().filter_map(|(id, made)| Some((*id, made.first()?.clone()))).collect();
+        let made = self.turns.made.iter().filter_map(|(id, made)| Some((*id, made.folders.first()?.clone()))).collect();
         let moved = self.turns.went.iter().filter(|went| !went.chat).map(|went| (went.terminal, went.moved.clone())).collect();
         self.projects.turns_are(Listed { made, moved });
     }
@@ -244,7 +363,9 @@ impl Core {
         match (*word, rest) {
             ("turn-stands", []) => Ok(text(self.turn_stands(id).text())),
             ("turn-begins", [key]) => self.turn_begins(client, id, key).map(text),
-            ("turn-moves", [key, told]) => self.turn_moves(id, key, &J::parse(told).ok_or(crate::projects::UNKNOWN)?).map(text),
+            ("turn-moves", [key, told]) => self.turn_moves(id, key, &J::parse(told).ok_or(crate::projects::UNKNOWN)?, None).map(text),
+            ("turn-wakes", [key, told]) => self.turn_wakes(id, key, &J::parse(told).ok_or(crate::projects::UNKNOWN)?).map(text),
+            ("turn-waits", [key, told]) => self.turn_waits(id, key, &J::parse(told).ok_or(crate::projects::UNKNOWN)?).map(text),
             ("turn-back", []) => self.turn_back(id).map(text),
             ("turn-settled", []) => {
                 self.went_on(id);
@@ -267,24 +388,45 @@ impl Core {
     /// Core knows. Whoever asks looks at the rest: at the agent, at its
     /// conversation and at the disk.
     fn turn_stands(&mut self, id: u32) -> J {
+        if self.turns.ways.get(&id).is_some_and(|way| way.failed.is_none()) {
+            self.still_on_its_way(id);
+        }
         let row = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
         let mut told = J::obj().with("version", 1u64).with("terminal", f64::from(id)).with("row", row.as_str()).with("none", self.without_project(id));
         told.set("folder", self.works_at(id).unwrap_or_default());
         if let Some(went) = self.turns.of(id) {
             told.set("went", went.json());
         }
+        if let Some(way) = self.turns.ways.get(&id) {
+            let asks = way.wakes.is_none() || self.asks_as_it_wakes(id);
+            told.set("way", J::obj().with("key", way.key.as_str()).with("asks", asks).with("failed", way.failed.as_deref().unwrap_or_default()));
+            if way.failed.is_none() {
+                told.set("waits", waits(if asks { asleep::ASKS } else { asleep::WORKING }).unwrap_or_default());
+            }
+        }
         if self.layout.opener(id).is_some() || self.aside(id) || self.layout.consultations.latest(id).is_some() {
             return told.with("kind", "other");
         }
-        if let Some((_, chat)) = self.layout.chats().into_iter().find(|(there, _)| *there == id) {
-            return told.with("kind", "chat").with("chat", chat);
+        let facts = self.terminals.get(&id).map(|t| facts(id, t, &self.layout));
+        // What it is called, for a branch that is made for it.
+        if let Some(facts) = &facts {
+            told.set("title", if facts.name.is_empty() { facts.title.as_str() } else { &facts.name });
         }
-        let sleeper = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()).map(|sleeper| (sleeper.agent, sleeper.session.clone(), sleeper.folder.clone(), sleeper.sleeps()));
-        if let Some((agent, session, folder, sleeps)) = sleeper {
+        if let Some((_, chat)) = self.layout.chats().into_iter().find(|(there, _)| *there == id) {
+            let told = told.with("kind", "chat").with("chat", chat);
+            return match self.chat_program(id) {
+                Some(pid) => told.with("pid", f64::from(pid)),
+                None => told,
+            };
+        }
+        let sleeper = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()).map(|sleeper| (sleeper.agent, sleeper.session.clone(), sleeper.again(), sleeper.sleeps()));
+        if let Some((agent, session, again, sleeps)) = sleeper {
+            let (folder, again) = (again.folder.clone(), again.json());
             told.set("asleep", sleeps);
+            told.set("again", again);
             return told.with("kind", "agent").with("agent", agent.name()).with("session", session).with("folder", folder);
         }
-        let app = self.terminals.get(&id).map(|t| facts(id, t, &self.layout).app).unwrap_or_default();
+        let app = facts.map(|facts| facts.app).unwrap_or_default();
         let agent = Agent::offered(&app).or_else(|| self.terminals.get(&id).and_then(|t| t.typed.agent)).or_else(|| Agent::offered(self.layout.program(id)));
         let Some(agent) = agent.filter(|_| self.live(id)) else { return told.with("kind", "shell") };
         told.set("kind", "agent");
@@ -323,15 +465,193 @@ impl Core {
         if !self.without_project(id) {
             return Err(IN_ONE.into());
         }
-        if self.turns.going.get(&id).is_some_and(|(by, _)| *by != client) {
+        if self.turns.going.get(&id).is_some_and(|(by, _)| *by != client) || self.still_on_its_way(id) {
             return Err(ON_ITS_WAY.into());
         }
         self.turns.going.insert(id, (client, key.to_owned()));
         Ok(String::new())
     }
 
+    /// `turn-wakes ID KEY TOLD`: its agent was put to sleep, and is woken in
+    /// another folder, by the `command` and the `words` it has its conversation
+    /// there by. The list is told what `plan` says once it is there; without
+    /// one it comes back from where it went.
+    fn turn_wakes(&mut self, id: u32, key: &str, told: &J) -> Result<String, String> {
+        let plan = self.may_go(id, told)?;
+        let there = Again::read(told).ok_or(crate::projects::UNKNOWN)?;
+        let sleeper = self.terminals.get(&id).and_then(|t| t.asleep()).filter(|sleeper| !sleeper.wakes()).ok_or(asleep::BEGAN)?;
+        let (again, now) = (sleeper.again(), told.str("session").unwrap_or_default().to_owned());
+        let talk = Talked { agent: sleeper.agent.chat_name().to_owned(), before: sleeper.session.clone(), now };
+        self.turns.going.remove(&id);
+        self.turns.ways.insert(id, Way { key: key.to_owned(), plan, wakes: Some((there, again)), talk: Some(talk), ..Way::default() });
+        self.turns.keep(self.owner);
+        self.call(id);
+        Ok(String::new())
+    }
+
+    /// By what the agent that sleeps in Terminal `id` is woken elsewhere, with
+    /// the row whose variables it has there: none where it is woken as it
+    /// slept.
+    pub(super) fn wakes_elsewhere(&self, id: u32) -> Option<(Again, Option<String>)> {
+        let way = self.turns.ways.get(&id).filter(|way| way.failed.is_none())?;
+        let (there, _) = way.wakes.clone()?;
+        let row = match &way.plan {
+            Some(plan) => plan.str("row").map(str::to_owned),
+            None => self.turns.of(id).and_then(|went| went.was.iter().find(|(one, _)| *one == id)).map(|(_, row)| row.clone()).filter(|row| !row.is_empty()),
+        };
+        Some((there, row))
+    }
+
+    /// `turn-waits ID KEY TOLD`: its agent's own program was told to go, and
+    /// asks the person something in its Terminal first. Once it is there, the
+    /// list is told.
+    fn turn_waits(&mut self, id: u32, key: &str, told: &J) -> Result<String, String> {
+        let plan = self.may_go(id, told)?;
+        self.turns.going.remove(&id);
+        self.turns.ways.insert(id, Way { key: key.to_owned(), plan, ..Way::default() });
+        self.turns.keep(self.owner);
+        self.sees_it_there(id);
+        Ok(String::new())
+    }
+
+    /// The plan `told` of one that goes, or none for one that comes back, where
+    /// it may.
+    fn may_go(&self, id: u32, told: &J) -> Result<Option<J>, String> {
+        let plan = told.get("plan").filter(|plan| plan.get("folder").is_some()).cloned();
+        match &plan {
+            Some(_) if !self.without_project(id) => Err(IN_ONE.into()),
+            None if self.turns.of(id).is_none() => Err(NO_WAY_BACK.into()),
+            _ => Ok(plan),
+        }
+    }
+
+    /// Whether the one in Terminal `id` is on its way still. One whose program
+    /// asked something, and whose person said no to it, stands at its prompt
+    /// where it was.
+    fn still_on_its_way(&mut self, id: u32) -> bool {
+        self.sees_it_there(id);
+        let Some(way) = self.turns.ways.get(&id) else { return false };
+        let over = way.failed.is_some() || way.over.is_some_and(|since| since.elapsed() >= STAYS);
+        if over {
+            self.gives_up(id);
+        }
+        !over
+    }
+
+    /// Something was printed in Terminal `id`: one that was told to go may be
+    /// there by now, or have been told no. Nobody may ask for it any more.
+    pub(super) fn way_drawn(&mut self, id: u32) {
+        if self.turns.ways.get(&id).is_some_and(|way| way.wakes.is_none() && way.failed.is_none()) {
+            self.looks_after(id, DRAWN);
+        }
+    }
+
+    fn looks_after(&mut self, id: u32, later: Duration) {
+        if !self.turns.looks.contains(&id) && self.kq.after(TIMER + id as usize, later).is_ok() {
+            self.turns.looks.insert(id);
+        }
+    }
+
+    /// The timer of the one in Terminal `id`.
+    pub(super) fn turn_timer(&mut self, id: u32) {
+        self.turns.looks.remove(&id);
+        // At its prompt it stays where it is, unless it says at once that it
+        // went.
+        if self.still_on_its_way(id)
+            && let Some(since) = self.turns.ways.get(&id).and_then(|way| way.over)
+        {
+            self.looks_after(id, STAYS.saturating_sub(since.elapsed()).max(DRAWN));
+        }
+    }
+
+    /// The one in Terminal `id` goes nowhere any more: what was made for it
+    /// goes.
+    fn gives_up(&mut self, id: u32) {
+        let Some(way) = self.turns.ways.remove(&id) else { return };
+        if let Way { plan: Some(plan), failed: None, .. } = way {
+            crate::projects::turning::unmakes(plan);
+        }
+        self.turns.keep(self.owner);
+    }
+
+    /// Looks whether the program that was told to go is there by now.
+    fn sees_it_there(&mut self, id: u32) {
+        let Some(way) = self.turns.ways.get(&id).filter(|way| way.wakes.is_none() && way.failed.is_none()) else { return };
+        let to = match &way.plan {
+            Some(plan) => plan.str("folder").map(str::to_owned),
+            None => self.turns.of(id).map(|went| went.moved.from.clone()),
+        };
+        let pid = self.layout.conversation(id).map(|shown| shown.pid);
+        let there = to.zip(pid).zip(self.terminals.get(&id)).is_some_and(|((to, pid), t)| crate::chat::is_there(pid, &t.screen, &to));
+        if there {
+            return self.arrived(id);
+        }
+        let over = pid.is_none() || self.terminals.get(&id).is_some_and(|t| crate::chat::field_stands(&t.screen, Agent::Claude));
+        if let Some(way) = self.turns.ways.get_mut(&id) {
+            way.over = over.then(|| way.over.unwrap_or_else(Instant::now));
+        }
+    }
+
+    /// The agent in Terminal `id` has its conversation where it was to go, or
+    /// where it was before: now the list is told.
+    pub(super) fn arrived(&mut self, id: u32) {
+        // One that did not get there is told of until it goes somewhere again.
+        let Some(way) = self.turns.ways.get(&id).filter(|way| way.failed.is_none()).cloned() else { return };
+        self.turns.ways.remove(&id);
+        let over = match &way.plan {
+            Some(plan) => self.turn_moves(id, &way.key, plan, way.talk.clone()).map(|_| {
+                if let Some(went) = self.turns.went.iter_mut().find(|went| went.terminal == id) {
+                    went.again = way.wakes.as_ref().map(|(_, again)| again.clone());
+                }
+                self.turns.keep(self.owner);
+                crate::projects::turning::settles(plan.clone());
+            }),
+            None => self.turn_back(id).map(|went| {
+                if let Some(went) = J::parse(&went) {
+                    crate::projects::turning::cleans(went);
+                }
+            }),
+        };
+        // It is there all the same, and says so where it is asked.
+        if let Err(why) = over {
+            self.turns.ways.insert(id, Way { failed: Some(why), ..way });
+            self.turns.keep(self.owner);
+        }
+    }
+
+    /// The agent that was to wake elsewhere in Terminal `id` did not, for
+    /// `why`: it is woken where it was, and what was made for it goes. Whether
+    /// there was one.
+    pub(super) fn did_not_arrive(&mut self, id: u32, why: &str) -> bool {
+        let Some(way) = self.turns.ways.get_mut(&id).filter(|way| way.wakes.is_some() && way.failed.is_none()) else { return false };
+        way.failed = Some(format!("{}{}", why.trim_end(), crate::chat::NOTHING_CHANGED));
+        if let Some(plan) = way.plan.clone() {
+            crate::projects::turning::unmakes(plan);
+        }
+        self.turns.keep(self.owner);
+        self.call(id);
+        true
+    }
+
+    /// What a workspace made for one that `went` is set up with, a repository at
+    /// a time: what runs, where the repository is, its folder there, and what
+    /// the work is called.
+    fn setups_of(&self, went: &Went) -> Vec<[String; 4]> {
+        if went.new != New::Branch {
+            return Vec::new();
+        }
+        let name = self.projects.workspace_title(&went.row).unwrap_or_default();
+        let new = self.projects.repositories_of(&went.row).map(|of| of.repositories).unwrap_or_default().into_iter().filter(|one| one.source != one.folder);
+        new.filter_map(|one| Some([crate::projects::setup::runs(&one.source)?, one.source, one.folder, name.clone()])).collect()
+    }
+
     fn turned(&self, went: &Went) -> J {
-        J::obj().with("id", went.row.as_str()).with("with", J::Arr(went.with(&self.layout).into_iter().map(|id| J::from(f64::from(id))).collect())).with("folder", went.moved.folder.as_str())
+        let told = J::obj().with("id", went.row.as_str()).with("with", J::Arr(went.with(&self.layout).into_iter().map(|id| J::from(f64::from(id))).collect())).with("folder", went.moved.folder.as_str());
+        if !went.chat {
+            return told;
+        }
+        let setups = self.setups_of(went).into_iter().map(|[command, root, path, name]| J::obj().with("command", command).with("root", root).with("path", path).with("name", name));
+        told.with("setups", J::Arr(setups.collect()))
     }
 
     /// `turn-moves ID KEY WHERE`: its agent has it there, so that it is there
@@ -340,8 +660,9 @@ impl Core {
     /// that of a branch that was just made from `source`, in several
     /// repositories with its `parts` in one `place`, or a new one of just this
     /// folder. Those that work in the very folder come along where it becomes a
-    /// project, and where the conversation stays in it.
-    fn turn_moves(&mut self, id: u32, key: &str, told: &J) -> Result<String, String> {
+    /// project, and where the conversation stays in it. `talk` is the
+    /// conversation of one that began again there.
+    fn turn_moves(&mut self, id: u32, key: &str, told: &J, talk: Option<Talked>) -> Result<String, String> {
         if let Some(went) = self.turns.of(id).filter(|went| went.key == key) {
             return Ok(self.turned(went).text());
         }
@@ -390,6 +711,8 @@ impl Core {
         let without = before.into_iter().filter(|without| left(&without.id)).collect();
         let loose = told.arr("loose").iter().filter_map(J::as_str).map(str::to_owned).collect();
         self.stands_in(id, folder);
+        let same = || self.layout.conversation(id).map(|shown| Talked { agent: shown.agent.to_owned(), before: shown.session.clone(), now: shown.session });
+        let talk = if told.flag("chat") || told.flag("stays") { None } else { talk.or_else(same) };
         let went = Went {
             terminal: id,
             key: key.to_owned(),
@@ -402,12 +725,63 @@ impl Core {
             chat: told.flag("chat"),
             at: seconds(),
             begins: told.flag("begins"),
+            again: None,
+            talk,
         };
         let answer = self.turned(&went).text();
         self.turns.going.remove(&id);
+        self.is_listed(id, &went);
+        if went.talk.is_some() {
+            tells(id, FOLLOWS_ANEW);
+        }
         self.turns.went.push(went);
         self.rows_are_others(id);
         Ok(answer)
+    }
+
+    /// The list of old conversations has the one in Terminal `id` where it
+    /// `went`, by the name it has there; one without a name gets it once its
+    /// agent tells of it. A Claude Code that is the same program all along says
+    /// only with its next message where it is to be opened again.
+    fn is_listed(&mut self, id: u32, went: &Went) {
+        let Some(talk) = &went.talk else { return };
+        let listed = talk.listed(&went.moved.folder, &went.moved.from);
+        if talk.now.is_empty() {
+            self.turns.unnamed.insert(id, listed);
+        } else {
+            moved::note(&listed);
+        }
+        self.opens_in(id, talk, &went.moved.folder);
+    }
+
+    /// The Claude Code in Terminal `id` that has `talk` is to be opened again in
+    /// `folder` from now on; and a Codex, which tells nothing of it once it was
+    /// told a folder, is found there.
+    fn opens_in(&mut self, id: u32, talk: &Talked, folder: &str) {
+        if talk.agent == "codex" {
+            self.codexes.remove(&id);
+            return self.find_codex(id);
+        }
+        let shown = self.layout.conversation(id).filter(|shown| shown.agent == "claude" && shown.session == talk.now);
+        let told = shown.and_then(|shown| Some((shown.pid, self.layout.resumes_by(id).find(|(pid, _)| *pid == shown.pid)?.1.clone())));
+        if let Some((pid, told)) = told {
+            self.layout.set_resume(id, pid, Resume { cwd: folder.to_owned(), ..told });
+            (self.memory_changed, self.restore_changed) = (true, true);
+        }
+    }
+
+    /// Whether the agent in Terminal `id` has a name by now for the
+    /// conversation it began where that went.
+    fn is_named(&mut self, id: u32) {
+        let Some(listed) = self.turns.unnamed.get(&id) else { return };
+        let Some(shown) = self.layout.conversation(id).filter(|shown| shown.agent == listed.agent && !listed.of.contains(&shown.session)) else { return };
+        if let Some(listed) = self.turns.unnamed.remove(&id) {
+            moved::note(&moved::Moved { id: shown.session.clone(), ..listed });
+        }
+        if let Some(talk) = self.turns.went.iter_mut().find(|went| went.terminal == id).and_then(|went| went.talk.as_mut()) {
+            talk.now = shown.session;
+        }
+        self.turns.keep(self.owner);
     }
 
     /// The folder that what is in Terminal `id` works in: as the program that
@@ -448,7 +822,10 @@ impl Core {
     /// went on there, whoever had it do so.
     pub(super) fn tend_turns(&mut self, changed: &[u32]) {
         for &id in changed {
+            self.sees_it_there(id);
+            self.is_named(id);
             let phase = self.layout.since_of(id);
+            self.made_there(id, phase);
             let Some(went) = self.turns.went.iter_mut().find(|went| went.terminal == id && !went.chat) else { continue };
             match phase {
                 // The words it begins with there are no one's.
@@ -488,6 +865,12 @@ impl Core {
             }
         }
         self.turns.went.remove(at);
+        self.turns.unnamed.remove(&id);
+        if let Some(talk) = &went.talk {
+            moved::back(&talk.agent, &talk.before, &talk.now, &went.moved.from);
+            self.opens_in(id, talk, &went.moved.from);
+            tells(id, FOLLOWS_ANEW);
+        }
         if !went.moved.from.is_empty() {
             self.stands_in(id, &went.moved.from);
         }
@@ -515,7 +898,7 @@ impl Core {
         self.tell_turns();
         for went in over {
             if went.chat {
-                tell_settled(went.terminal);
+                tells(went.terminal, SETTLED);
             }
             // What a new piece of work begins with waited until it was to
             // stay.
@@ -527,21 +910,17 @@ impl Core {
 
     /// The setup of a branch that was made for a conversation, where its
     /// agent's own program has the Terminal, and the actions that run as a
-    /// workspace is made: each in a tab of its own. A chat runs the setup
-    /// itself, as its next step.
+    /// workspace is made: each in a tab of its own. A chat was told its setup
+    /// and runs it itself, as its next step.
     fn begins_with(&mut self, went: &Went) {
         let Ok(folder) = self.projects.folder(&went.row) else { return };
-        if !went.chat {
-            let name = self.projects.workspace_title(&went.row).unwrap_or_default();
-            let new = self.projects.repositories_of(&went.row).map(|of| of.repositories).unwrap_or_default().into_iter().filter(|one| one.source != one.folder);
-            let setups: Vec<[String; 4]> = new.filter_map(|one| Some([crate::projects::setup::runs(&one.source)?, one.source, one.folder, name.clone()])).collect();
-            if !setups.is_empty()
-                && let Ok((shell, env)) = projects::startup("", "", None, &Default::default())
-            {
-                self.begin = setups;
-                let _ = self.open_in(&shell, &folder, &env, None, Some(&went.row), None);
-                self.begin.clear();
-            }
+        let setups = if went.chat { Vec::new() } else { self.setups_of(went) };
+        if !setups.is_empty()
+            && let Ok((shell, env)) = projects::startup("", "", None, &Default::default())
+        {
+            self.begin = setups;
+            let _ = self.open_in(&shell, &folder, &env, None, Some(&went.row), None);
+            self.begin.clear();
         }
         self.open_made_actions(&went.row, &folder);
     }
@@ -552,32 +931,63 @@ impl Core {
         self.turns.went.retain(|went| went.terminal != id);
         self.turns.went.iter_mut().for_each(|went| went.was.retain(|(was, _)| *was != id));
         self.turns.made.remove(&id);
+        self.turns.unnamed.remove(&id);
+        self.turns.works.remove(&id);
         self.turns.going.remove(&id);
+        self.gives_up(id);
         if (went, made) != (self.turns.went.len(), self.turns.made.len()) {
             self.tell_turns();
         }
     }
 
-    /// `turn-made ID TOLD`: the folders that its agent made, as somebody
-    /// looked at them once its turn was over.
+    /// What the agent in Terminal `id` does since when is its `phase`: once its
+    /// turn is over, somebody looks for the folders it made, where it has no
+    /// project. Another conversation made none of them.
+    fn made_there(&mut self, id: u32, phase: Option<(Phase, u64)>) {
+        let shown = self.layout.conversation(id);
+        if shown.as_ref().is_some_and(|shown| self.turns.made.get(&id).is_some_and(|made| made.of != shown.session)) {
+            self.turns.made.remove(&id);
+            self.tell_turns();
+        }
+        match phase {
+            Some((Phase::Works, since)) => drop(self.turns.works.entry(id).or_insert(since)),
+            Some((Phase::Asks, _)) => {}
+            _ => {
+                let Some(since) = self.turns.works.remove(&id) else { return };
+                let chat = || self.layout.chats().iter().any(|(there, _)| *there == id);
+                if shown.is_some() && self.without_project(id) && self.layout.opener(id).is_none() && !chat() {
+                    crate::projects::turning::finds_made(id, since);
+                }
+            }
+        }
+    }
+
+    /// `turn-made ID TOLD`: the folders that its agent made in the conversation
+    /// it has now, as somebody looked at them once its turn was over.
     fn turn_made(&mut self, id: u32, told: &J) {
-        let mut made: Vec<Made> = told.arr("made").iter().filter_map(Made::read).collect();
-        made.truncate(FOLDERS);
-        let before = if made.is_empty() { self.turns.made.remove(&id) } else { self.turns.made.insert(id, made.clone()) };
-        if before.unwrap_or_default() != made {
+        let made = There::read(told);
+        let before = if made.folders.is_empty() { self.turns.made.remove(&id) } else { self.turns.made.insert(id, made.clone()) };
+        if before.unwrap_or_default().folders != made.folders {
             self.tell_turns();
         }
     }
 }
 
-/// Tells the chat in Terminal `id` that it has gone on where it is: what the
-/// person began beside it there is nothing its own program can see. A thread
-/// does it, as the Core waits for no program.
-fn tell_settled(id: u32) {
+/// Tells a chat that it has gone on where it is: what the person began beside it
+/// there is nothing its own program can see.
+const SETTLED: &str = "turn-settled";
+/// Has what follows the conversation in a Terminal end, for the next that
+/// anybody reads to begin where that works now: its paths, its files and what
+/// its page says of the folder are of the one it was in.
+const FOLLOWS_ANEW: &str = "yield";
+
+/// Says `what` to the program that shows what is said in Terminal `id`, if one
+/// does. A thread does it, as the Core waits for no program.
+fn tells(id: u32, what: &'static str) {
     let told = move || {
         let Some(mut stream) = crate::chat::reach_running(id) else { return };
         let key = crate::chat::journal_id();
-        let words = format!("{}\n{}\n", J::obj().with("hello", 1u64).with("app", "moonship").with("last", 0u64).text(), J::obj().with("key", key).with("do", "turn-settled").text());
+        let words = format!("{}\n{}\n", J::obj().with("hello", 1u64).with("app", "moonship").with("last", 0u64).text(), J::obj().with("key", key).with("do", what).text());
         let _ = stream.set_write_timeout(Some(TOLD));
         let _ = std::io::Write::write_all(&mut stream, words.as_bytes());
         // It reads what was written before it closes on its side.
@@ -606,13 +1016,16 @@ mod tests {
             chat: false,
             at: 1000,
             begins: false,
+            again: None,
+            talk: Some(Talked { agent: "claude".into(), before: "x".into(), now: "x".into() }),
         }
     }
 
     #[test]
     fn what_went_is_read_as_it_was_kept() {
         for (new, chat) in [(New::Nothing, true), (New::Folder, false), (New::Branch, true)] {
-            let went = Went { new, chat, begins: chat, ..went() };
+            let again = Again::read(&J::parse(r#"{"folder":"/home/dev","command":["codex","resume","x"],"words":[],"there":true}"#).unwrap());
+            let went = Went { new, chat, begins: chat, again: again.filter(|_| !chat), ..went() };
             assert_eq!(Went::read(&J::parse(&went.json().text()).unwrap()), Some(went));
         }
     }
@@ -625,11 +1038,12 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("restore.turned");
         let mut turns = Turns { path: Some(path.clone()), went: vec![went(), Went { terminal: 8, ..went() }], ..Turns::default() };
-        turns.made.insert(9, vec![Made::of("/home/dev/notes")]);
+        turns.made.insert(9, There { of: "one".into(), folders: vec![Made::of("/home/dev/notes")] });
+        turns.unnamed.insert(7, went().talk.unwrap().listed("/home/dev/notes", "/home/dev"));
         turns.keep((41, 1000));
         // The same Keeper: those whose Terminals are there.
         let same = Turns::load(Some(path.clone()), (41, 1000), &[7, 9]);
-        assert_eq!((same.went, same.made.len()), (vec![went()], 1));
+        assert_eq!((same.went, same.made.len(), same.unnamed.len()), (vec![went()], 1, 1));
         // Another one: none until they are back.
         let mut other = Turns::load(Some(path.clone()), (52, 2000), &[1, 2]);
         assert!(other.went.is_empty() && other.made.is_empty());
@@ -638,7 +1052,7 @@ mod tests {
         assert!(Turns::load(Some(path.clone()), (41, 1000), &[7]).went.len() == 1);
         other.brought_back(&BTreeMap::from([(7, 1), (9, 2)]));
         assert_eq!((other.went[0].terminal, other.went[0].was.iter().map(|(id, _)| *id).collect::<Vec<_>>()), (1, vec![1, 2]));
-        assert_eq!((other.went.len(), other.made.get(&2).map(Vec::len)), (1, Some(1)));
+        assert_eq!((other.went.len(), other.made.get(&2).map(|made| made.folders.len())), (1, Some(1)));
         // Nothing left, no file left.
         (other.went, other.made) = Default::default();
         other.keep((52, 2000));

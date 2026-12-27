@@ -67,6 +67,8 @@ my $joins = !$daemon && !$alone && -e "$home/stand-in-server.pid" && reached();
 my $mute = grep { /^-/ && $_ ne '--no-daemon' } @ARGV;
 # Such a one may stand behind the conversation it goes on with.
 @ARGV = grep { $_ ne '--search' } @ARGV;
+# `-C DIR`: that is where it works.
+if (my ($at) = grep { $ARGV[$_] eq '-C' } 0 .. $#ARGV) { chdir((splice @ARGV, $at, 2)[1]) or die "no such folder: $!"; logged('works in', getcwd()) }
 $ENV{PWD} = getcwd();
 my ($project) = $ENV{PWD} =~ m{([^/]+)/*$};
 $project //= '/';

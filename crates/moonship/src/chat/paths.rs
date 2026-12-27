@@ -20,21 +20,30 @@ const LOOKS: usize = 300;
 const BLANKS: usize = 4;
 
 /// Looks, for the request with `key`, which files the answers it asks for
-/// name: `item` is one of the chat of `head` by its id.
-pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, item: impl Fn(&str) -> Option<J>) {
-    let words = |id: &str| item(id).filter(|item| item.str("kind") == Some("text")).and_then(|item| Some((id.to_owned(), item.str("text")?.to_owned())));
-    let answers: Vec<(String, String)> = request.arr("of").iter().filter_map(J::as_str).filter_map(words).take(ANSWERS).collect();
-    let folder = head.str("folder").unwrap_or_default().to_owned();
-    later.job("paths", key, false, move || Ok(told(&answers, &folder)));
+/// name: `item` is one of the chat by its id, with the folder the chat worked
+/// in then.
+pub fn ask(later: &mut Later, key: &str, request: &J, item: impl Fn(&str) -> Option<(J, String)>) {
+    let words = |id: &str| item(id).filter(|(item, _)| item.str("kind") == Some("text")).and_then(|(item, folder)| Some(Answer { id: id.to_owned(), text: item.str("text")?.to_owned(), folder }));
+    let answers: Vec<Answer> = request.arr("of").iter().filter_map(J::as_str).filter_map(words).take(ANSWERS).collect();
+    later.job("paths", key, false, move || Ok(told(&answers)));
+}
+
+struct Answer {
+    id: String,
+    text: String,
+    folder: String,
 }
 
 /// The files that each of `answers` names, by the answer's id: the `words` as
 /// they stand there, the whole `path`, and the `line` where one is named. A
-/// path that begins nowhere begins at `folder`.
-fn told(answers: &[(String, String)], folder: &str) -> J {
-    let mut looks = Looks::new(folder);
-    let named = answers.iter().map(|(id, text)| (id.clone(), J::Arr(named(text, &mut looks)))).collect();
-    J::obj().with("paths", J::Obj(named))
+/// path that begins nowhere begins at the answer's folder.
+fn told(answers: &[Answer]) -> J {
+    let mut looks = Looks::new("");
+    let mut named_in = |answer: &Answer| {
+        looks.begin_at(&answer.folder);
+        (answer.id.clone(), J::Arr(named(&answer.text, &mut looks)))
+    };
+    J::obj().with("paths", J::Obj(answers.iter().map(&mut named_in).collect()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,10 +63,19 @@ struct Looks {
     count: usize,
 }
 
+/// A folder from the root, if `folder` is one.
+fn root(folder: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(folder)).filter(|folder| folder.is_absolute())
+}
+
 impl Looks {
     fn new(folder: &str) -> Looks {
-        let whole = |folder: &str| Some(PathBuf::from(folder)).filter(|folder| folder.is_absolute());
-        Looks { folder: whole(folder), home: std::env::var("HOME").ok().as_deref().and_then(whole), known: HashMap::new(), since: Instant::now(), count: 0 }
+        Looks { folder: root(folder), home: std::env::var("HOME").ok().as_deref().and_then(root), known: HashMap::new(), since: Instant::now(), count: 0 }
+    }
+
+    /// A path that begins nowhere begins at `folder` from now on.
+    fn begin_at(&mut self, folder: &str) {
+        self.folder = root(folder);
     }
 
     /// `path` from the root: none where it cannot be told, and of what is
@@ -249,8 +267,12 @@ mod tests {
         };
         let count = looked(&mut looks);
         assert!(looked(&mut looks) == count && count < 80, "{count}");
-        let told = told(&[("i1".into(), "src/app/feed.rs".into()), ("i2".into(), "a/b".into())], folder.to_str().unwrap());
-        assert_eq!(told.get("paths").map(|paths| paths.members().iter().map(|(id, files)| (id.as_str(), files.as_arr().len())).collect::<Vec<_>>()), Some(vec![("i1", 1), ("i2", 0)]));
+        // Each from the folder it was said in: the chat may have gone on in
+        // another since.
+        let answer = |id: &str, text: &str, folder: std::path::PathBuf| Answer { id: id.into(), text: text.into(), folder: folder.to_str().unwrap().into() };
+        let told = told(&[answer("i1", "src/app/feed.rs", folder.clone()), answer("i2", "src/app/feed.rs and app/feed.rs", folder.join("src")), answer("i3", "a/b", folder.clone())]);
+        let files = |id: &str| told.get("paths").and_then(|paths| paths.get(id)).map(|files| files.as_arr().iter().filter_map(|file| file.str("words")).collect::<Vec<_>>());
+        assert_eq!((files("i1"), files("i2"), files("i3")), (Some(vec!["src/app/feed.rs"]), Some(vec!["app/feed.rs"]), Some(vec![])));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

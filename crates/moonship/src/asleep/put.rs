@@ -86,6 +86,15 @@ pub(super) fn put(core: &mut UnixStream, ids: &[u32], knowing: &[&str]) -> Told 
     told
 }
 
+/// What the agent in Terminal `id` started and left running: nothing of one
+/// that is not to be put to sleep.
+pub(super) fn runs(core: &mut UnixStream, id: u32) -> Option<Lost> {
+    let agent = look(core, id, &Lost::KINDS).ok()??;
+    let all = Processes::now();
+    let left = agent.left(&all);
+    agent.runs(&all, &all.of_terminal(agent.top, agent.pid, &left), &left, agent.served(&all).as_ref())
+}
+
 /// The agent of every tab but the one looked at: what is no such agent goes
 /// without a word.
 pub(super) fn quiet(core: &mut UnixStream) -> Result<Told, String> {

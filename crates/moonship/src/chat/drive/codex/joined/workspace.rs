@@ -87,10 +87,12 @@ impl Joined {
     }
 
     /// All its folders, its own first: those it has, and those of the
-    /// project's other repositories.
+    /// project's other repositories. One that was taken to another folder has
+    /// left those of before.
     fn roots(&self) -> Vec<String> {
         let (folders, mut all) = (self.repositories(), vec![self.folder.clone()]);
-        for folder in self.workspace.has.iter().map(String::as_str).chain(folders.others()) {
+        let has = if self.lags { &[] } else { &self.workspace.has[..] };
+        for folder in has.iter().map(String::as_str).chain(folders.others()) {
             if !all.iter().any(|one| one == folder) {
                 all.push(folder.to_owned());
             }
@@ -108,7 +110,7 @@ impl Joined {
     /// The folders for the turn that `params` begin, if the conversation
     /// lacks one.
     pub(super) fn give_roots(&self, params: &mut J) -> Option<Vec<String>> {
-        let lacks = self.repositories().others().any(|folder| !self.workspace.has.iter().any(|has| has == folder));
+        let lacks = self.lags || self.repositories().others().any(|folder| !self.workspace.has.iter().any(|has| has == folder));
         let roots = (lacks && !self.workspace.refused).then(|| self.roots())?;
         params.set(ROOTS, named(&roots));
         Some(roots)

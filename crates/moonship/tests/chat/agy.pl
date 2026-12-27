@@ -430,7 +430,10 @@ system 'stty', '-icanon', '-echo', 'min', '1' if -t STDIN;
 opens();
 printed('Stand-in Antigravity in a terminal');
 if (($ARGV[0] // '') eq '--conversation') { shows($ARGV[1]); printed('resumed with ' . @{ $shown->{steps} } . ' steps') }
+logged('here', $here);
 status('idle');
+# What it begins with, as if it was typed.
+for my $at (0 .. $#ARGV) { line($ARGV[$at] eq '--prompt-interactive' ? $ARGV[$at + 1] : $1) if $ARGV[$at] =~ /^--prompt-interactive(?:=(.*))?$/s }
 while (1) {
     my $wait = @later ? $later[0][0] - Time::HiRes::time() : 60;
     my $select = IO::Select->new(\*STDIN, $listener ? $listener : (), map { $_->{sock} } @clients);

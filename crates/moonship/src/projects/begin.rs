@@ -337,6 +337,17 @@ fn free(stands: &Stands) -> Result<(), String> {
 /// it is about to; `again` where it was made already and only the rest is to
 /// be done.
 fn new_at(core: &mut UnixStream, folder: &str, title: &str, again: bool, begin: impl FnOnce() -> Result<(), String>) -> Result<New, String> {
+    let (real, made) = made_at(core, folder, title, again, begin)?;
+    let (id, folder) = add(core, &real)?;
+    making::note(&folder);
+    if let Some(above) = Path::new(&folder).parent().and_then(Path::to_str) {
+        settings::note_place(above);
+    }
+    Ok(New { id, folder, made })
+}
+
+/// The same, in no list yet: the folder by its real path.
+pub(super) fn made_at(core: &mut UnixStream, folder: &str, title: &str, again: bool, begin: impl FnOnce() -> Result<(), String>) -> Result<(String, Made), String> {
     let stands = Stands::at(core, folder)?;
     let path = stands.folder.as_path();
     let made = if again {
@@ -361,12 +372,7 @@ fn new_at(core: &mut UnixStream, folder: &str, title: &str, again: bool, begin: 
     if title != named(&real) {
         settings::update(|store| settings::change(store, &real, "name", &[title]))?;
     }
-    let (id, folder) = add(core, &real)?;
-    making::note(&folder);
-    if let Some(above) = Path::new(&folder).parent().and_then(Path::to_str) {
-        settings::note_place(above);
-    }
-    Ok(New { id, folder, made })
+    Ok((real, made))
 }
 
 /// Adds the folder as a project, or finds the one it is: its id and the

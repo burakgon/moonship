@@ -192,7 +192,7 @@ struct Found {
 
 impl Found {
     fn fork(&self) -> Fork {
-        Fork { from: self.session.clone(), at: Some(self.rows.all[self.end].id.clone()) }
+        Fork { from: self.session.clone(), at: Some(self.rows.all[self.end].id.clone()), whole: false }
     }
 
     /// Writes what the copy is made of to `to`, for this user alone.
@@ -253,6 +253,52 @@ pub fn keep(copied: &Copied, chat: &str) -> Result<Fork, String> {
         format!("That conversation could not be copied ({e}).")
     })?;
     Ok(found.fork())
+}
+
+/// Keeps for chat `head` is of what Pi makes its copy of all its own
+/// conversation of, as the chat goes on in another folder: up to where it
+/// ends, or that of the copy it still has to make.
+pub fn whole(head: &J) -> Result<Fork, String> {
+    let (chat, session) = (head.str("chat").unwrap_or_default(), head.str("session").unwrap_or_default());
+    let gone = || "Pi has no record of this conversation on this computer.".to_owned();
+    let mut file = file_for(head, session).and_then(|path| File::open(path).ok()).ok_or_else(gone)?;
+    let rows = Rows::read(&mut file);
+    let told = head.get("file").filter(|told| told.str("session") == Some(session)).and_then(|told| told.str("end"));
+    let end = told.and_then(|end| rows.places.get(end).copied()).or(rows.all.len().checked_sub(1)).filter(|_| rows.head.is_some()).ok_or_else(gone)?;
+    let found = Found { session: session.to_owned(), file, rows, end };
+    let to = place_of(chat).ok_or("no state folder")?;
+    found.write(&to).map_err(|e| {
+        let _ = std::fs::remove_file(&to);
+        format!("That conversation could not be copied ({e}).")
+    })?;
+    Ok(found.fork())
+}
+
+/// How many messages of the person's Pi's conversation `session` has, begun
+/// in `folder`; none where there is no such one.
+pub fn asked(session: &str, folder: &str) -> Option<usize> {
+    let mut file = File::open(file::file_of(session, folder)?).ok()?;
+    Some(Rows::read(&mut file).all.iter().filter(|row| row.asks).count())
+}
+
+/// Chat `chat` does not go on in `folder` after all: the copy `session` that
+/// Pi made there goes, where it has no more than the `had` messages it was
+/// made with, and what it was made of.
+pub fn unmade(chat: &str, session: &str, folder: &str, had: Option<usize>) {
+    if let Some(copy) = file::file_of(session, folder).filter(|_| asked(session, folder) == had) {
+        let _ = std::fs::remove_file(copy);
+    }
+    made(chat);
+}
+
+/// The copy `session` that Pi made in `folder` of the conversation `of`, which
+/// goes on in `from`, is none any more: it goes, where nothing more was said in
+/// it.
+pub fn undone(session: &str, folder: &str, of: &str, from: &str) {
+    let had = asked(of, from);
+    if had.is_some() && asked(session, folder) == had && let Some(copy) = file::file_of(session, folder) {
+        let _ = std::fs::remove_file(copy);
+    }
 }
 
 fn place_of(chat: &str) -> Option<PathBuf> {
@@ -463,7 +509,7 @@ mod tests {
         said.push(format!(r#"{{"file":{{"session":"{OLD}","path":"{}","end":"a3"}}}}"#, path.display()));
         let copied = talk::copied(said.join("\n").as_bytes(), "r-a3.0").unwrap();
         let found = find(&copied).unwrap();
-        assert_eq!(found.fork(), Fork { from: OLD.into(), at: Some("a3".into()) });
+        assert_eq!(found.fork(), Fork { from: OLD.into(), at: Some("a3".into()), whole: false });
         let to = folder.join("new/pi.jsonl");
         found.write(&to).unwrap();
         assert_eq!(std::fs::read_to_string(&to).unwrap(), [&head_row, &rows[0], &rows[1], &rows[4], &rows[5]].map(|line| format!("{line}\n")).concat());

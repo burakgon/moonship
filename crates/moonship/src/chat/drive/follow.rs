@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 mod asked;
 mod chosen;
+pub mod goes;
 mod inside;
 mod left;
 pub mod line;
@@ -109,9 +110,12 @@ pub struct Follow {
     file: Option<u64>,
     read: u64,
     partial: Vec<u8>,
-    /// Where it runs in the background, whether something was said there:
-    /// until then it is read in the transcript of the one it was left from.
-    /// And those that are read after this one, up to its own.
+    /// Whether it was begun again as a copy of the one it was, in another
+    /// folder. And where it is that or runs in the background, whether
+    /// something was said there: until then it is read in the transcript of
+    /// the one it was left from. And those that are read after this one, up to
+    /// its own.
+    went_on: bool,
     begun: bool,
     then: VecDeque<PathBuf>,
     reader: Transcript,
@@ -207,6 +211,7 @@ impl Follow {
             file: None,
             read: 0,
             partial: Vec::new(),
+            went_on: false,
             begun: false,
             then: VecDeque::new(),
             events: Vec::new(),
@@ -333,7 +338,7 @@ impl Follow {
         }
         self.reader = self.reader.anew(&self.told.folder);
         (self.path, self.file, self.read, self.stopped) = (None, None, 0, None);
-        (self.begun, self.then) = (false, VecDeque::new());
+        (self.went_on, self.begun, self.then) = (false, false, VecDeque::new());
         self.partial.clear();
     }
 
@@ -923,18 +928,27 @@ impl Follow {
     }
 
     /// Finds the transcript the conversation is read in. One that was left to
-    /// the background has its own there only once something is said: until
-    /// then it is read in that of the one it was left from. Its own begins
-    /// with a copy of what was said since the last compaction, so what was
-    /// said before is read first.
+    /// the background has its own there only once something is said, and so has
+    /// one that goes on in another folder as a copy: until then it is read in
+    /// that of the one it was left from. Its own begins with a copy of what was
+    /// said since the last compaction, so what was said before is read first.
     fn find(&mut self) {
         use super::claude::transcript_of;
         let own = transcript_of(self.told.pid, &self.told.session);
-        if !self.behind {
-            self.path = own;
-            return;
+        let begun = || own.as_deref().is_some_and(crate::claude::begun);
+        let from = || {
+            let (pid, session) = (self.told.pid, &self.told.session);
+            let left = if self.behind { crate::claude::left_from(pid, session) } else { crate::conversations::moved::copied_from("claude", session) };
+            left.and_then(|from| transcript_of(pid, &from))
+        };
+        if !self.behind && !self.went_on {
+            self.went_on = self.file.is_none() && from().is_some() && !begun();
+            if !self.went_on {
+                self.path = own;
+                return;
+            }
         }
-        let begun = own.as_deref().is_some_and(crate::claude::begun);
+        let begun = begun();
         if self.path.is_some() {
             if begun && self.path != own {
                 self.then.extend(own);
@@ -942,13 +956,10 @@ impl Follow {
         } else if self.file.is_some() {
             // It was gone for a moment.
             self.path = own;
-        } else {
-            let from = || crate::claude::left_from(self.told.pid, &self.told.session).and_then(|from| transcript_of(self.told.pid, &from));
-            if let Some(last) = own.filter(|_| begun).or_else(from) {
-                self.then = crate::claude::before(&last).into();
-                self.then.push_back(last);
-                self.path = self.then.pop_front();
-            }
+        } else if let Some(last) = own.filter(|_| begun).or_else(from) {
+            self.then = crate::claude::before(&last).into();
+            self.then.push_back(last);
+            self.path = self.then.pop_front();
         }
         self.begun = begun;
     }
@@ -959,7 +970,7 @@ impl Follow {
         if self.told.session.is_empty() {
             return;
         }
-        if self.path.is_none() || self.behind && !self.begun {
+        if self.path.is_none() || (self.behind || self.went_on) && !self.begun {
             self.find();
         }
         self.read_on();

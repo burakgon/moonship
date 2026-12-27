@@ -276,7 +276,7 @@ impl Host {
 
     /// Whether the files are being taken back, or the agent's own program is
     /// asked for another conversation.
-    fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         self.taking.busy() || self.opens.busy()
     }
 

@@ -136,6 +136,9 @@ impl Look {
 
 const NOT_NOW: &str = "Not now";
 
+/// Why one that went is not taken back.
+pub(crate) const NO_WAY_BACK: &str = "It has gone on there since, so it cannot be taken back.";
+
 /// Where a conversation goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum To {
@@ -188,12 +191,16 @@ pub(crate) struct Turned {
     /// The others without a project that work in the very same folder, which
     /// came along.
     pub with: Vec<u32>,
+    /// What of the folder that was made for it is not as it should be, in a
+    /// sentence or two; empty where all is.
+    pub warning: String,
 }
 
 impl Turned {
     pub fn text(&self) -> String {
         let with = J::Arr(self.with.iter().map(|terminal| J::from(f64::from(*terminal))).collect());
-        J::obj().with("version", 1u64).with("state", if self.asks { "trust" } else { "there" }).with("terminal", f64::from(self.terminal)).with("id", self.id.as_str()).with("with", with).text()
+        let told = J::obj().with("version", 1u64).with("state", if self.asks { "trust" } else { "there" }).with("terminal", f64::from(self.terminal)).with("id", self.id.as_str()).with("with", with);
+        if self.warning.is_empty() { told } else { told.with("warning", self.warning.as_str()) }.text()
     }
 
     pub fn read(text: &str) -> Option<Self> {
@@ -203,7 +210,7 @@ impl Turned {
             "trust" => true,
             _ => return None,
         };
-        Some(Self { asks, terminal: told.num("terminal")? as u32, id: told.str("id").unwrap_or_default().to_owned(), with: told.arr("with").iter().filter_map(J::as_num).map(|terminal| terminal as u32).collect() })
+        Some(Self { asks, terminal: told.num("terminal")? as u32, id: told.str("id").unwrap_or_default().to_owned(), with: told.arr("with").iter().filter_map(J::as_num).map(|terminal| terminal as u32).collect(), warning: told.str("warning").unwrap_or_default().to_owned() })
     }
 }
 
@@ -357,11 +364,11 @@ mod tests {
 
     #[test]
     fn what_came_of_it_names_the_conversation_and_those_that_came_along() {
-        let there = Turned { asks: false, terminal: 7, id: "0123456789abcdef0123456789abcdef".into(), with: vec![8, 9] };
+        let there = Turned { asks: false, terminal: 7, id: "0123456789abcdef0123456789abcdef".into(), with: vec![8, 9], warning: String::new() };
         assert_eq!(there.text(), r#"{"version":1,"state":"there","terminal":7,"id":"0123456789abcdef0123456789abcdef","with":[8,9]}"#);
         assert_eq!(Turned::read(&there.text()), Some(there));
-        let asks = Turned { asks: true, terminal: 7, id: String::new(), with: vec![] };
-        assert_eq!(asks.text(), r#"{"version":1,"state":"trust","terminal":7,"id":"","with":[]}"#);
+        let asks = Turned { asks: true, terminal: 7, id: String::new(), with: vec![], warning: "Git is not on this computer.".into() };
+        assert_eq!(asks.text(), r#"{"version":1,"state":"trust","terminal":7,"id":"","with":[],"warning":"Git is not on this computer."}"#);
         assert_eq!(Turned::read(&asks.text()), Some(asks));
         assert_eq!(Turned::read(r#"{"version":1,"state":"later","terminal":7}"#), None);
     }
