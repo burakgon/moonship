@@ -313,8 +313,10 @@ internal class TourList : Tour() {
         waitFor("signed in", 30_000) { fleet.saved.singleOrNull()?.interactive == true && !host.profile.isBridge }
         main { fleet.home() }
         part("none") { shot("shells-none", 900) }
+        // The first one opened by itself with the connection.
+        waitFor("a shell", 20_000) { host.sessions.size == 1 }
         for (n in 1..2) {
-            main { fleet.show(host); host.openShell() }
+            main { fleet.show(host, host.sessions.keys.first()); if (n > 1) host.openShell() }
             waitFor("shell $n", 20_000) { host.sessions.size == n && host.selectedSession?.screen != null }
             Thread.sleep(800)
         }
