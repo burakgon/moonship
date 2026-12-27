@@ -235,6 +235,43 @@ import UIKit
         #expect(abs((list.places()["turn-l"] ?? 0) - line) < 1 && talk.feed.stand.follows && atEnd(list))
     }
 
+    /// The last line of a conversation stands on the field, and what it opens would be under that.
+    @Test func whatOpensUnderTheLastLineComesIntoSight() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        let done: [String: Any] = ["id": "t", "kind": "turn", "at": 1, "began": 5, "ms": 9000, "end": "done"]
+        let last: [String: Any] = ["id": "l", "kind": "turn", "at": 41, "began": 5, "ms": 7000, "end": "stopped"]
+        let work: [[String: Any]] = (42...60).map {
+            [
+                "id": "r\($0)", "kind": "step", "at": $0, "turn": "l", "verb": "run", "title": "Ran",
+                "what": "make \($0)", "state": "done",
+            ]
+        }
+        talk.begin(with: [done] + words(2, 40) + [last] + work)
+        talk.feed.opened = ["t"]
+        talk.feed.shows = .everything
+        try await talk.appear()
+        let list = try #require(self.list(talk.field?.window))
+        try await talk.until { list.shown.last == "turn-l" && self.atEnd(list) }
+        try await Task.sleep(for: .milliseconds(200))
+        let line = try #require(list.places()["turn-l"])
+        talk.feed.press("l")
+        try await talk.until { (list.places()["turn-l"] ?? line) < line - 150 }
+        try await talk.until { list.collection.glides == nil }
+        #expect(talk.reads("make 42") && !talk.feed.stand.follows && !atEnd(list))
+        // Folded again, that line is the end.
+        talk.feed.press("l")
+        try await talk.until { talk.feed.stand.follows && self.atEnd(list) }
+        // Of a little all comes into sight, to the end of the list; of much half a view.
+        #expect(ChatListView.goesOn(for: 120, seen: 12, least: 120, room: 540) == 120)
+        #expect(ChatListView.goesOn(for: 900, seen: 90, least: 120, room: 540) == 180)
+        // Nothing moves where enough of it is, or all, where it folds, or where its line is out
+        // of sight.
+        for (high, seen) in [(900.0, 130.0), (40, 40), (-300, 12), (900, -400)] {
+            #expect(ChatListView.goesOn(for: high, seen: seen, least: 120, room: 540) == 0)
+        }
+    }
+
     /// A turn, a fold or another section makes a chat's list anew, and the new one is
     /// there before the old one goes. That is no moment at which nobody looks.
     @Test func aListThatGoesAfterTheNextCameTakesNoPlaceAway() async throws {

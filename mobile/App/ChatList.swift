@@ -248,6 +248,8 @@ final class ChatCollectionView: UICollectionView {
     var carried = false
     /// Some of what it says is marked: it does not go to its end by itself.
     var isMarked = false
+    /// Until then it is on its way somewhere, softly, and goes to no end meanwhile.
+    var glides: ContinuousClock.Instant?
 
     init(_ layout: ChatListLayout) {
         self.layout = layout
@@ -326,6 +328,7 @@ final class ChatListLayout: UICollectionViewLayout {
         guard stand.follows, let view = collectionView else { return stand.follows }
         let list = view as? ChatCollectionView
         return !view.isTracking && !view.isDecelerating && list?.carried != true && list?.isMarked != true
+            && list?.glides.map({ $0 > .now }) != true
     }
 
     init(stand: ChatStand) {
@@ -524,6 +527,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private var waits = false
     /// What was pressed is being laid out, open or folded.
     private var opening: Task<Void, Never>?
+    /// The rows from the one at the top of what is in sight on, as they were then.
+    private var before = [Laid]()
     /// How many pages of older items came by themselves, one after the other, since
     /// somebody moved the list: a turn folded to a line fills no screen, however many of
     /// its steps came.
@@ -1139,9 +1144,11 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
 
     /// What was pressed opens or folds under its line, which stays where it is, also at the
     /// end: that is followed again once all of it is laid out, and only where it is in sight
-    /// still.
+    /// still. Where little of what opened would be, as under the last line of a conversation,
+    /// the list goes on to it.
     func opens() {
         feed.stand.stands(.infinity)
+        before = laid()
         opening?.cancel()
         opening = Task { [weak self] in
             while true {
@@ -1156,12 +1163,64 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private func opened() {
         opening = nil
         if !feed.stand.follows {
-            let under = end - collection.contentOffset.y
-            feed.stand.stands(under <= 1 && !marks.stands ? 0 : .infinity)
+            let place = min(collection.contentOffset.y + intoSight(), max(end, collection.contentOffset.y))
+            if place > collection.contentOffset.y + 1 {
+                if UIAccessibility.isReduceMotionEnabled {
+                    byItself { collection.contentOffset.y = place }
+                } else {
+                    collection.glides = .now + .milliseconds(500)
+                    collection.setContentOffset(CGPoint(x: 0, y: place), animated: true)
+                }
+            }
+            feed.stand.stands(end - place <= 1 && !marks.stands ? 0 : .infinity)
         }
         keepPlace()
         report()
         follow()
+    }
+
+    /// Where a row begins, one of the turn at work by itself, and how high it is.
+    private struct Laid {
+        let id: String
+        let y, high: CGFloat
+    }
+
+    private func laid() -> [Laid] {
+        guard let first = layout.firstInSight()?.index else { return [] }
+        return shown[min(first, shown.count)...].flatMap { id -> [Laid] in
+            guard let y = layout.minY(of: id), let ends = layout.maxY(of: id) else { return [] }
+            guard id.hasPrefix(ChatRowStore.running) else { return [Laid(id: id, y: y, high: ends - y)] }
+            return store.live.compactMap { row in
+                store.places[row.id].map { Laid(id: row.id, y: y + $0.minY, high: $0.height) }
+            }
+        }
+    }
+
+    /// How far the list goes on for what was opened to be in sight.
+    private func intoSight() -> CGFloat {
+        let was = Dictionary(before.map { ($0.id, $0.high) }, uniquingKeysWith: { one, _ in one })
+        let now = laid()
+        // What opens is at the end of the row it was pressed in, or in rows of its own under it.
+        guard !was.isEmpty, let row = now.first(where: { $0.high > (was[$0.id] ?? 0) + 1 }) else { return 0 }
+        let inset = collection.adjustedContentInset
+        let foot = collection.contentOffset.y + collection.bounds.height - inset.bottom
+        // Of rows that came the first lines are enough to read on from. What a row opened in
+        // itself, as what a step printed, is looked at whole, and the way to the end stands over
+        // the last fifty of what is in sight.
+        let least: CGFloat = was[row.id] == nil ? 56 : 120
+        return Self.goesOn(
+            for: now.reduce(0) { $0 + $1.high } - before.reduce(0) { $0 + $1.high },
+            seen: foot - row.y - (was[row.id] ?? 0),
+            least: UIFontMetrics.default.scaledValue(for: least, compatibleWith: traitCollection),
+            room: collection.bounds.height - inset.top - inset.bottom)
+    }
+
+    /// What is `high` was opened under a line in sight, and so much of it is `seen`: with less
+    /// than the `least` of it, and than all, the list goes on until all of it is, or half of its
+    /// `room` full.
+    static func goesOn(for high: CGFloat, seen: CGFloat, least: CGFloat, room: CGFloat) -> CGFloat {
+        guard high > 0, seen > -least / 2, seen < min(high, least) else { return 0 }
+        return max(0, min(high + ChatListLayout.bottom, room / 2) - seen)
     }
 
     /// The end is no longer followed: the meter scrolls.
@@ -1281,6 +1340,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        collection.glides = nil
         marking.scrolls()
         feed.stays()
     }
@@ -1292,6 +1352,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { marking.rests() }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        collection.glides = nil
         if feed.stand.follows { pinToEnd() }
     }
 
