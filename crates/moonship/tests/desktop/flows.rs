@@ -160,6 +160,8 @@ mod telling;
 mod temp;
 #[path = "text_size.rs"]
 mod text_size;
+#[path = "turning.rs"]
+mod turning;
 #[cfg(target_os = "linux")]
 #[path = "updated.rs"]
 mod updated;

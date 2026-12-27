@@ -3,7 +3,7 @@
 //! and work in no project at all. Bare repositories on this disk stand in for
 //! GitHub, by the setting Git has for that, and one of its hooks holds what is
 //! sent back for as long as a test needs.
-use super::starting::{ESCAPE, RETURN, choose_folder, git, half, half_is, new_card, note_of, orbit, page_line, pick, place, take, words};
+use super::starting::{ESCAPE, RETURN, choose_folder, git, half, half_is, list_rows, new_card, note_of, open_list, orbit, page_line, pick, place, press_row, take, words};
 use super::*;
 
 /// The chat's own stand-in for Claude Code.
@@ -234,6 +234,7 @@ fn words_wait_in_the_chat_of_a_clone_and_come_back_with_stop() {
     until(|| start_says(&mut app) == "Clone & Start");
     app.ask(RETURN);
     let told = |app: &mut App, says: &str| app.scene().lines().any(|line| line.starts_with("talk-told ") && line.contains(says));
+    let answered = |app: &mut App| app.scene().lines().any(|line| line.starts_with("talk-text ") && line.contains("You said: Read the README"));
     let waiting = |app: &mut App| -> Vec<String> { app.scene().lines().filter_map(|line| line.strip_prefix("talk-waiting ")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect() };
     until(|| told(&mut app, "Cloning charm/gum") && waiting(&mut app) == ["Read the README"]);
     assert!(!page_is_there(&mut app), "{}", app.scene());
@@ -254,7 +255,7 @@ fn words_wait_in_the_chat_of_a_clone_and_come_back_with_stop() {
     // A press only counts once the card has been there for a moment.
     std::thread::sleep(std::time::Duration::from_millis(700));
     app.click("talk-card choice-trust");
-    until(|| app.scene().lines().any(|line| line.starts_with("talk-") && line.contains("You said: Read the README")));
+    until(|| answered(&mut app));
     until(|| app.row("local.Read_the_README").is_some_and(|row| row.front && row.aside == "gum"));
 }
 
@@ -288,10 +289,60 @@ fn what_stayed_behind_goes_along_with_the_yes_to_the_folder() {
     std::thread::sleep(std::time::Duration::from_millis(700));
     app.click("talk-card tick-1");
     app.click("talk-card choice-trust");
-    until(|| app.scene().lines().any(|line| line.starts_with("talk-") && line.contains("You said: Read the README")));
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-text ") && line.contains("You said: Read the README")));
     assert_eq!(std::fs::read_to_string(folder.join(".env")).unwrap(), "KEY=apricot\n");
     assert!(git_at(&pair.there, &folder, &["status", "--porcelain"]).is_empty());
     assert!(!folder.join("notes.md").exists());
+}
+
+/// The list under the name of the page has the keys while it is open, and
+/// gives them back where they were. A press beside it, as on the button, only
+/// shuts it: nothing starts behind an open list.
+#[test]
+fn the_list_of_the_page_has_the_keys_and_gives_them_back_where_they_were() {
+    const TAB: &str = "key down 30 0 09 09 09";
+    let host = Client::new();
+    terminal_in(&host, "Atlas", "Shell");
+    let mut app = orbit(&host);
+    new_card(&mut app);
+    app.ask("commit Fix the build");
+    let open = |app: &mut App| app.scene().contains("\nnew-list page ");
+    let typed = |app: &mut App| app.scene().lines().find_map(|line| line.strip_prefix("new-list-field ")).and_then(|line| line.split_once(" text ")).map(|(_, text)| text.split(" | ").next().unwrap().to_owned());
+    for _ in 0..12 {
+        if app.scene().lines().any(|line| line.starts_with("chip project ") && line.contains(" focus ")) {
+            break;
+        }
+        app.ask(TAB);
+    }
+    // Letters on the name begin the search, and Tab stays in it.
+    app.ask("commit atl");
+    assert_eq!((open(&mut app), typed(&mut app).as_deref()), (true, Some("atl")), "{}", app.scene());
+    app.ask(TAB);
+    app.ask("commit a");
+    assert_eq!(typed(&mut app).as_deref(), Some("atla"));
+    app.ask(ESCAPE);
+    assert!(!open(&mut app) && app.scene().lines().any(|line| line.starts_with("chip project ") && line.contains(" focus ")), "{}", app.scene());
+    // From repositories alone Esc is one step back, and then it is shut.
+    open_list(&mut app);
+    press_row(&mut app, "Clone Repository…");
+    until(|| list_rows(&mut app).contains(&"All Projects".to_owned()));
+    app.ask(ESCAPE);
+    assert!(open(&mut app) && list_rows(&mut app).contains(&"Clone Repository…".to_owned()), "{}", app.scene());
+    app.ask(ESCAPE);
+    assert!(!open(&mut app));
+    open_list(&mut app);
+    app.click("button start");
+    assert!(!open(&mut app) && page_is_there(&mut app) && host.ok(&["layout"]).matches("tab ").count() == 2, "{}", app.scene());
+    // Nothing found, Return makes nothing.
+    open_list(&mut app);
+    app.ask("commit nowhere");
+    app.ask(RETURN);
+    assert!(open(&mut app) && app.scene().lines().any(|line| line.starts_with("new-list-none ") && line.contains("Nothing found for “nowhere”.")), "{}", app.scene());
+    // One is taken by the arrows and Return, with the words.
+    app.ask("select-all");
+    app.ask("commit atl");
+    app.ask(RETURN);
+    assert_eq!((open(&mut app), page_of(&mut app).as_deref(), words(&mut app).as_str()), (false, Some("Atlas"), "Fix the build"), "{}", app.scene());
 }
 
 /// A computer whose Moonship is of before knows none of this: that is said on
