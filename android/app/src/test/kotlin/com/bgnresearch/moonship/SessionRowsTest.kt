@@ -59,6 +59,20 @@ class SessionRowsTest {
         assertEquals(listOf("About"), ran)
     }
 
+    /** A conversation without a project has the way into one before all else that is its own, and it says for what that waits. */
+    @Test fun aConversationWithoutAProjectHasTheWayIntoOneFirst() {
+        val rows = session(SessionOffers(chat = true, turn = TurnOffer(), computer = "workbench"))
+        assertEquals(listOf("turn-into"), tags(rows)[1])
+        assertNull(rows.row("turn-into").note)
+        rows.row("turn-into").run()
+        assertEquals(listOf("Turn"), ran)
+        for (wait in TurnWait.entries) session(SessionOffers(turn = TurnOffer(wait), computer = "workbench")).row("turn-into").let {
+            assertFalse(it.enabled)
+            assertEquals(words(wait.words) + " workbench", it.note)
+        }
+        assertFalse("turn-into" in everything(session(SessionOffers(chat = true))))
+    }
+
     /** An agent that tells nothing of itself, in a workspace with no actions: About is still there, and no row that opens onto nothing. */
     @Test fun aChatHasAboutWhateverItsAgentTellsAndActionsOnlyWhereThereAreSome() {
         val rows = session(SessionOffers(chat = true))

@@ -13,9 +13,9 @@ import java.util.TimeZone
 /* The page of a project, and every way to it: its name in the list, "+" and its key, a row with no tab to go to, a new branch from a row, a folder that was opened. There is
  * one such page at a time. */
 
-/** A conversation that has not begun, on the page of its project. What is written for it and chosen is the draft's, which stays where the page goes. */
+/** A page on which it is said where something goes: new work, or a conversation that has no project yet. What it shows of that and what its lists do is the same for both. */
 @Stable
-internal class NewWork(val fleet: Fleet, draft: StartDraft) : StartPage(fleet.app.starts, draft, { fleet.startWorld() }), Panel, Closeable {
+internal sealed class StartFront(val fleet: Fleet, drafts: StartDrafts, draft: StartDraft) : StartPage(drafts, draft, { fleet.startWorld() }), Panel, Closeable {
     /** A tab of the folder is being opened, or a computer does what was asked of it for this page. */
     var opening by mutableStateOf(false)
     enum class Field { Name, Words }
@@ -26,14 +26,8 @@ internal class NewWork(val fleet: Fleet, draft: StartDraft) : StartPage(fleet.ap
     /** The keys are the page's: it is being written in one of its fields. */
     var typing by mutableStateOf(false)
     override val keys get() = typing
-    /** The menu of who does it stands open. */
-    var agents by mutableStateOf(false)
     /** What is asked before something is done. */
     var asks by mutableStateOf<StartQuestion?>(null)
-    /** Why a conversation was not gone on with. */
-    var refusal by mutableStateOf<ResumeNote?>(null)
-    /** The computer of the project is to be reached, as the page opens over one that is away. */
-    var reaches by mutableStateOf(false)
 
     private var heeded = 0
     /** Whether the words were to take the keyboard since the last time. */
@@ -41,12 +35,33 @@ internal class NewWork(val fleet: Fleet, draft: StartDraft) : StartPage(fleet.ap
     private var named = 0
     fun nameCalled(): Boolean = (named != nameCalls).also { named = nameCalls }
 
-    override val subject: Any get() = sent?.let { listOf("new-work", it.id) } ?: listOf("new-work", draft.key)
+    /** The ways to begin that there are to choose from. */
+    open val kinds: List<StartKind> get() = StartKind.entries
+    /** It stays on its computer: no other one is offered, and nothing is brought there for it. */
+    open val stays get() = false
+
+    /** The button does what it says. */
+    abstract fun does(view: StartView)
 
     override fun close() {
         sent = null
         drafts.left(draft)
     }
+}
+
+/** A conversation that has not begun, on the page of its project. What is written for it and chosen is the draft's, which stays where the page goes. */
+@Stable
+internal class NewWork(fleet: Fleet, draft: StartDraft) : StartFront(fleet, fleet.app.starts, draft) {
+    /** The menu of who does it stands open. */
+    var agents by mutableStateOf(false)
+    /** Why a conversation was not gone on with. */
+    var refusal by mutableStateOf<ResumeNote?>(null)
+    /** The computer of the project is to be reached, as the page opens over one that is away. */
+    var reaches by mutableStateOf(false)
+
+    override val subject: Any get() = sent?.let { listOf("new-work", it.id) } ?: listOf("new-work", draft.key)
+
+    override fun does(view: StartView) = fleet.send(this, view)
 }
 
 /** What stands on the page as new work is begun with nothing named for it: the words that were left last, with all that was chosen for them. Where none wait it is what was in
@@ -170,7 +185,7 @@ internal fun Fleet.startWorld(say: (String) -> String = { it }, words: Words = {
 
 /** What the page shows, by all that was chosen and all that the computers told. */
 @Composable
-internal fun NewWork.shown(): StartView {
+internal fun StartFront.shown(): StartView {
     val say = engineSays()
     val words = appWords()
     val clock = planClock(fleet.computerOf(draft)?.clockNow ?: 0)

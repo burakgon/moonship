@@ -111,6 +111,8 @@ internal class StartNow(
     private val draft: StartDraft,
     read: StartBranches? = null,
     private val told: StartWithheld? = null,
+    /** It is for a conversation that goes on there: nothing is chosen for that but by the person, and it goes in the project's own folder unless they say otherwise. */
+    private val turns: Boolean = false,
 ) {
     /** The project it starts in, as its computer lists it now. The one it last told of stands while it cannot be asked. */
     val source: WorkspaceInfo?
@@ -131,7 +133,7 @@ internal class StartNow(
         val listed = chosen?.takeIf { its && there != null }?.let { if (there?.known == true) listing?.now(it) else it }
         // Never another one in its place while there are words for it.
         gone = chosen != null && listed == null && !draft.empty
-        source = if (draft.aim != null) null else listed ?: if (gone) chosen else there?.first()
+        source = if (draft.aim != null) null else listed ?: if (gone) chosen else there?.takeIf { !turns }?.first()
         last = draft.found?.takeIf { !draft.empty && it.computer == there?.id && it.root == source?.root } ?: there?.let { of(it, source) } ?: StartFound("", null)
         if (there == null || listing == null || !there.known) {
             agent = draft.agent.orEmpty()
@@ -211,7 +213,7 @@ internal class StartNow(
         if (row != null) return StartPlace.Row
         if (!git) return StartPlace.Folder
         about?.let { about -> if (about.pull == null) branches?.bases?.named(about.branch)?.let { return StartPlace.From(it.name) } }
-        val place = draft.place?.takeIf { it != StartPlace.Row } ?: last.place ?: StartPlace.Main
+        val place = draft.place?.takeIf { it != StartPlace.Row } ?: if (turns) StartPlace.Folder else last.place ?: StartPlace.Main
         return if (place == StartPlace.Folder && !sharesFolder) StartPlace.Main else place
     }
     /** What "@" names files of, that in which its agent starts first: of the folders the work goes in, as they are, or of the branch it starts from in each. Null as long as that

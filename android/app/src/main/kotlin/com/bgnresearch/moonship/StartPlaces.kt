@@ -60,7 +60,11 @@ internal data class StartHalf(val kind: Kind, val title: String, val says: Says,
         /** Of work without a project: the person's own folder, */
         Home,
         /** or another one. */
-        Other
+        Other,
+        /** Of a conversation that becomes a project: the folder it has of its own, */
+        Own,
+        /** or a new one. */
+        Fresh
     }
 
     sealed interface Says {
@@ -193,6 +197,15 @@ internal class StartWords(private val words: Words, locale: Locale) {
     }
     val plain get() = say(R.string.start_half_no_git)
     val hollow get() = say(R.string.start_half_hollow)
+
+    // Of a conversation that becomes a project.
+
+    val worksNow get() = say(R.string.turn_where_works)
+    val madeHere get() = say(R.string.turn_where_made)
+    /** There are [count] more of its own folders than the one this is said of. */
+    fun more(how: String, count: Int) = say(R.string.turn_more, how, count)
+    val newFolder get() = say(R.string.turn_new_folder)
+    fun newAbout(git: Boolean) = say(if (git) R.string.turn_new_about else R.string.turn_new_about_plain)
 
     /** The folder of a work that is there already. */
     fun work(branch: String) = if (branch.isEmpty()) say(R.string.place_has) else say(R.string.place_on_has, on(branch))

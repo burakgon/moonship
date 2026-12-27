@@ -74,7 +74,7 @@ internal enum class StartUse {
 }
 
 /** The sheet over the page, with every place that was gone to in it. */
-internal class StartSheet(val page: NewWork, first: Place, find: String = "") : Panel, Overlay {
+internal class StartSheet(val page: StartFront, first: Place, find: String = "") : Panel, Overlay {
     sealed interface Place {
         data class List(val within: StartIn) : Place
         data class Folders(val computer: String, val use: StartUse) : Place
@@ -115,8 +115,12 @@ internal fun StartSheetScreen(fleet: Fleet, sheet: StartSheet) {
     when (val place = stop.place) {
         is StartSheet.Place.List -> WholeSheet(t(when (place.within) { StartIn.All -> R.string.start_project; StartIn.Clone -> R.string.start_clone_title; StartIn.Which -> R.string.start_which }), leave, "start",
             back = if (sheet.deep) sheet::back else null) { go ->
-            val list = StartList(view, stop.field.text.toString(), place.within)
-            StartRowsOf(fleet, page, list, place.within, stop.field, open = { if (keyboardUp()) StartPills(list, it) else StartFeet(list, view, it) }, pick = { one ->
+            val list = StartList(view, stop.field.text.toString(), place.within, turns = page.stays)
+            StartRowsOf(fleet, list, place.within, stop.field, open = {
+                // Why there is nothing of the other computers.
+                if (page.stays && view.world.many) Note(StartTells(appWords(), LocalConfiguration.current.locales[0]).hereOnly(list.there), "start-find-here")
+                if (keyboardUp()) StartPills(list, it) else StartFeet(list, view, it)
+            }, stays = page.stays, pick = { one ->
                 val thing = one.thing
                 if (thing == null) sheet.go(StartSheet.Place.Folders(one.key.removePrefix("on:"), StartUse.Open)) else {
                     page.pick(thing)
@@ -129,7 +133,7 @@ internal fun StartSheetScreen(fleet: Fleet, sheet: StartSheet) {
                     StartWay.SignIn -> { go(); host?.let(hands::signIn) }
                     StartWay.All -> if (sheet.deep) sheet.back() else sheet.go(StartSheet.Place.List(StartIn.All))
                     // With one computer nobody asks which.
-                    StartWay.Open -> if (view.world.many) sheet.go(StartSheet.Place.List(StartIn.Which)) else view.there?.let { sheet.go(StartSheet.Place.Folders(it.id, StartUse.Open)) }
+                    StartWay.Open -> if (view.world.many && !page.stays) sheet.go(StartSheet.Place.List(StartIn.Which)) else view.there?.let { sheet.go(StartSheet.Place.Folders(it.id, StartUse.Open)) }
                     StartWay.Clone -> sheet.go(StartSheet.Place.List(StartIn.Clone), stop.field.text.toString())
                 }
             }
@@ -142,7 +146,7 @@ internal fun StartSheetScreen(fleet: Fleet, sheet: StartSheet) {
 /** The list: the field with the keyboard at once, what fits what is typed in it, and what to do where that is not among it. Return takes the first that was found; it makes
  * nothing. */
 @Composable
-internal fun ColumnScope.StartRowsOf(fleet: Fleet, page: NewWork, list: StartList, within: StartIn, field: TextFieldState, on: String? = null, open: @Composable ((StartWay) -> Unit) -> Unit,
+internal fun ColumnScope.StartRowsOf(fleet: Fleet, list: StartList, within: StartIn, field: TextFieldState, open: @Composable ((StartWay) -> Unit) -> Unit, stays: Boolean = false,
     pick: (StartItem) -> Unit, way: (StartWay) -> Unit) {
     val tells = StartTells(appWords(), LocalConfiguration.current.locales[0])
     val focus = remember { FocusRequester() }
@@ -150,7 +154,7 @@ internal fun ColumnScope.StartRowsOf(fleet: Fleet, page: NewWork, list: StartLis
     // Of a few computers nobody types the name.
     val few = within == StartIn.Which && list.rows.size <= FEW && find.isEmpty()
     if (!few) WrittenAtOnce(focus)
-    if (!few) SearchField(field, on?.let { tells.findThere(it) } ?: t(if (within == StartIn.Clone) R.string.start_find_repository else if (within == StartIn.Which) R.string.start_which else R.string.start_find),
+    if (!few) SearchField(field, if (stays) (if (list.many) tells.findThere(list.there) else t(R.string.turn_find)) else t(if (within == StartIn.Clone) R.string.start_find_repository else if (within == StartIn.Which) R.string.start_which else R.string.start_find),
         "start-find", most = 512, focus = focus, done = if (find.isEmpty()) null else ({ list.rows.firstOrNull { it.enabled }?.let(pick) }))
     val host = list.hub?.let(fleet::lookup)
     // Only where a repository is asked for: what is typed elsewhere is nobody's but this phone's and the person's computers'.
@@ -165,7 +169,7 @@ internal fun ColumnScope.StartRowsOf(fleet: Fleet, page: NewWork, list: StartLis
                 StartGroup.Folders -> t(R.string.start_group_found)
                 StartGroup.Hub -> tells.hub(list.there)
                 StartGroup.Address -> t(R.string.start_group_address)
-                StartGroup.There -> tells.onIt(list.there)
+                StartGroup.There -> if (list.many) tells.onIt(list.there) else t(R.string.turn_group)
                 StartGroup.Which, null -> null
             }
             Column {

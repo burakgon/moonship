@@ -53,11 +53,14 @@ internal fun Fleet.send(page: NewWork, view: StartView) {
 }
 
 /** Asks [host] for [order] until it answers. */
-private suspend fun Fleet.ask(order: BeginOrder, key: String, host: Computer, until: Long = System.currentTimeMillis() + Starting.LONGEST): Begun {
+private suspend fun Fleet.ask(order: BeginOrder, key: String, host: Computer, until: Long = System.currentTimeMillis() + Starting.LONGEST): Begun = untilTold(host, until) { begin(key, order) }
+
+/** Asks [host] for something that it does once for its key, until it answers: a line that was lost is no answer, and the next one asks again. */
+internal suspend fun <T> Fleet.untilTold(host: Computer, until: Long, ask: suspend ProjectDirectory.() -> T): T {
     var went = false
     while (host in saved && System.currentTimeMillis() < until) {
         if (host.interactive) try {
-            return ProjectDirectory(host::answerTo).begin(key, order)
+            return ProjectDirectory(host::answerTo).ask()
         } catch (error: LinkException) {
             when (error.failure) {
                 Failure.Remote -> throw StartRefused(error.remoteWords().orEmpty())
@@ -455,5 +458,5 @@ internal fun StartAsk.Companion.of(coming: Coming, told: ComingNow, on: String, 
 
 // What is said of it.
 
-private fun Fleet.warn(words: String) = notices.say(Notice(inWords(visibleText(words)), failed = true, tag = "new-work-warning"))
+internal fun Fleet.warn(words: String) = notices.say(Notice(inWords(visibleText(words)), failed = true, tag = "new-work-warning"))
 internal fun Fleet.startRefused(words: String) = notices.say(Notice(inWords(words), failed = true, tag = "new-work-refused"))

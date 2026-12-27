@@ -50,6 +50,7 @@ internal class StartList(private val view: StartView, private val find: String, 
     private val on = view.there?.id.orEmpty()
     /** The computer the page is for, by its name. */
     val there: String = view.there?.name.orEmpty()
+    val many get() = world.many
     /** What is looked for. */
     val text = find.trim()
     private val search = ClientSearch(find)

@@ -142,14 +142,14 @@ internal fun startWords(): StartWords {
 
 // Where.
 
-/** The places on one card, each with what happens to the files there. */
+/** The places on one card, each with what happens to the files there; [bare]: on a card that is there for more than them. */
 @Composable
-private fun StartPlaces(page: NewWork, now: StartNow, hands: StartHands, places: List<StartHalf>, enabled: Boolean) {
+internal fun StartPlaces(page: StartFront, now: StartNow, hands: StartHands, places: List<StartHalf>, enabled: Boolean, bare: Boolean = false) {
     val shape = RoundedCornerShape(21.dp)
     // Side by side neither would have the width for larger words.
     val under = largeText
     Layout({ for (half in places) key(half.kind) { Half(page, now, hands, half, enabled) } },
-        Modifier.clip(shape).background(Plane.raised).border(.75.dp, Plane.line, shape).selectableGroup(), CardPolicy(under))
+        (if (bare) Modifier else Modifier.clip(shape).background(Plane.raised).border(.75.dp, Plane.line, shape)).selectableGroup(), CardPolicy(under))
 }
 
 /** As much of the sentences as there is room for: from all their lines to one, then the names alone. */
@@ -197,7 +197,7 @@ private const val LARGE = 1.3f
 
 /** One place on the card. The one that is chosen stands on its own ground, and has a tick where there is another. */
 @Composable
-private fun Half(page: NewWork, now: StartNow, hands: StartHands, half: StartHalf, enabled: Boolean) {
+private fun Half(page: StartFront, now: StartNow, hands: StartHands, half: StartHalf, enabled: Boolean) {
     val press = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(17.dp)
     val ground = if (!half.chosen) Color.Transparent else if (ink.dark) ink.text.copy(alpha = .12f) else Brand.blue.copy(alpha = .14f)
@@ -207,12 +207,18 @@ private fun Half(page: NewWork, now: StartNow, hands: StartHands, half: StartHal
     // Chooses it; pressed once more, a new branch asks from which it starts. Which other folder it is to be is asked at once.
     val choose: () -> Unit = {
         if (half.kind == StartHalf.Kind.Other) hands.folders(StartUse.Loose)
-        else if (!half.chosen) page.room(when (half.kind) { StartHalf.Kind.Home -> StartRoom.Home; StartHalf.Kind.Folder -> StartRoom.Folder; else -> StartRoom.Branch })
-        else if (half.more) page.fleet.open(BranchSheet(page))
+        else if (!half.chosen) page.room(when (half.kind) {
+            StartHalf.Kind.Home -> StartRoom.Home
+            StartHalf.Kind.Folder -> StartRoom.Folder
+            StartHalf.Kind.Own -> StartRoom.Own
+            StartHalf.Kind.Fresh -> StartRoom.Fresh
+            else -> StartRoom.Branch
+        })
+        else if (half.more && page is NewWork) page.fleet.open(BranchSheet(page))
     }
     val still = !enabled || half.alone && !half.more
     Layout({
-        Glyph(when (half.kind) { StartHalf.Kind.Branch -> G.GitBranch; StartHalf.Kind.Home -> G.House; else -> G.Folder }, Modifier.layoutId(HalfPart.Sign), tint, 16.dp.grown())
+        Glyph(when (half.kind) { StartHalf.Kind.Branch -> G.GitBranch; StartHalf.Kind.Home -> G.House; StartHalf.Kind.Fresh -> G.Plus; else -> G.Folder }, Modifier.layoutId(HalfPart.Sign), tint, 16.dp.grown())
         BasicText(half.title, Modifier.layoutId(HalfPart.Title), Type.row.copy(fontWeight = FontWeight.SemiBold), color = { tint }, overflow = TextOverflow.MiddleEllipsis,
             maxLines = 1, softWrap = false, autoSize = remember { TextAutoSize.StepBased(Type.row.fontSize * .6f, Type.row.fontSize, .5.sp) })
         if (half.chosen && !half.alone) Glyph(G.Check, Modifier.layoutId(HalfPart.Tick), Brand.word, 14.dp.grown())
@@ -273,7 +279,7 @@ private object HalfPolicy : MeasurePolicy {
 }
 
 @Composable
-private fun Says(page: NewWork, now: StartNow, half: StartHalf) {
+private fun Says(page: StartFront, now: StartNow, half: StartHalf) {
     @Composable fun line(words: String, tint: Color, modifier: Modifier = Modifier) =
         Text(words, modifier, color = tint, style = Type.second, maxLines = MOST, overflow = TextOverflow.Ellipsis)
     // As high as it is before it is chosen, and of several repositories as it is before it has its name: nothing moves as the branch gets that.
@@ -393,7 +399,7 @@ internal fun NameAndBase(name: String, base: Pair<String, String>?, more: Boolea
 
 /** What a new branch that is chosen says: its name, as the words in the field give it while they are written, and what it starts from. */
 @Composable
-private fun BranchSays(page: NewWork, now: StartNow, from: String?, more: Boolean) {
+private fun BranchSays(page: StartFront, now: StartNow, from: String?, more: Boolean) {
     val words = startWords()
     val name = now.branch(page.draft.words)
     if (name == null) Branching(words.unnamed(from), ink.muted, more) else NameAndBase(name, from?.let(words::beside), more)

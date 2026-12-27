@@ -91,7 +91,7 @@ private val StartKind.tag get() = "new-workspace-kind-" + name.lowercase()
 
 /** The three ways to begin: side by side, or in a [menu] where the letters are too large for that or the room too low. */
 @Composable
-internal fun StartKinds(page: NewWork, kind: StartKind, menu: Boolean, modifier: Modifier = Modifier) {
+internal fun StartKinds(page: StartFront, kind: StartKind, menu: Boolean, modifier: Modifier = Modifier) {
     val name = t(R.string.start_kinds)
     if (menu) {
         var open by remember { mutableStateOf(false) }
@@ -104,7 +104,7 @@ internal fun StartKinds(page: NewWork, kind: StartKind, menu: Boolean, modifier:
                 Text(told, Modifier.weight(1f, false).clearAndSetSemantics {}, color = ink.text, style = Type.row.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Glyph(G.ChevronDown, tint = ink.muted, size = 14.dp.grown())
             }
-            MenuPopup(open, { open = false }, head = true) { group { for (one in StartKind.entries) item(t(one.words), tag = one.tag, chosen = one == kind) { page.kind(one) } } }
+            MenuPopup(open, { open = false }, head = true) { group { for (one in page.kinds) item(t(one.words), tag = one.tag, chosen = one == kind) { page.kind(one) } } }
         }
         return
     }
@@ -112,7 +112,7 @@ internal fun StartKinds(page: NewWork, kind: StartKind, menu: Boolean, modifier:
         Box(modifier.fillMaxWidth().heightIn(min = Measure.target).selectableGroup().semantics { contentDescription = name }.tagged("new-workspace-kind"), contentAlignment = Alignment.Center) {
             Row(Modifier.fillMaxWidth().height(36.dp).background(Plane.field, CircleShape)) {}
             Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
-                for (one in StartKind.entries) {
+                for (one in page.kinds) {
                     val chosen = one == kind
                     val press = remember { MutableInteractionSource() }
                     val tint = if (chosen) ink.text else ink.muted
@@ -131,13 +131,13 @@ internal fun StartKinds(page: NewWork, kind: StartKind, menu: Boolean, modifier:
 
 /** What the work is for: its sign and its name, the computer, the folder, and the sentence. Where the room is [low] there is one line of it, with the ways to begin before it. */
 @Composable
-internal fun StartLead(page: NewWork, view: StartView, hands: StartHands, low: Boolean, modifier: Modifier = Modifier) {
+internal fun StartLead(page: StartFront, view: StartView, hands: StartHands, low: Boolean, modifier: Modifier = Modifier) {
     val host = view.there?.let { page.fleet.lookup(it.id) }
     if (low) return OneRow {
         Row(modifier.fillMaxWidth().heightIn(min = Measure.target).padding(horizontal = Measure.margin), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             StartKinds(page, view.kind, menu = true)
             Box(Modifier.weight(1f, false)) { Named(page, view, hands, Type.heading) }
-            if (view.kind != StartKind.None) Box(Modifier.weight(1f, false)) { OnComputer(page, view, hands) }
+            if (view.kind != StartKind.None) Box(Modifier.weight(1f, false)) { OnComputer(page, view) }
         }
     }
     val words = StartTells(appWords(), LocalConfiguration.current.locales[0])
@@ -146,7 +146,7 @@ internal fun StartLead(page: NewWork, view: StartView, hands: StartHands, low: B
         if (!largeText) StartSign(view.tile, host, 44.dp)
         Column(Modifier.weight(1f)) {
             Named(page, view, hands, NAME)
-            if (view.kind != StartKind.None) OnComputer(page, view, hands)
+            if (view.kind != StartKind.None) OnComputer(page, view)
             Goes(view, hands)
             Says(page, view, hands, words)
         }
@@ -161,8 +161,9 @@ private val LINE = 28.dp
 // Its name.
 
 @Composable
-private fun Named(page: NewWork, view: StartView, hands: StartHands, style: androidx.compose.ui.text.TextStyle) {
-    if (view.kind == StartKind.New) return NameField(page, view, style)
+private fun Named(page: StartFront, view: StartView, hands: StartHands, style: androidx.compose.ui.text.TextStyle) {
+    if (view.own != null) return OwnName(page, view, style)
+    if (view.kind == StartKind.New) return NameField(page, style)
     // Without a project it is the computer that is large: that is all there is to choose.
     if (view.kind == StartKind.None) return Computers(page, view, "new-workspace-name") { Lead(visibleText(view.name), style, ink.text) }
     val none = view.name.isEmpty()
@@ -172,18 +173,41 @@ private fun Named(page: NewWork, view: StartView, hands: StartHands, style: andr
     }
 }
 
+/** The folder of a conversation itself that becomes its project. Behind its name are the others that it made. */
 @Composable
-private fun Lead(name: String, style: androidx.compose.ui.text.TextStyle, tint: Color) =
+private fun OwnName(page: StartFront, view: StartView, style: androidx.compose.ui.text.TextStyle) {
+    val all = view.turn?.look?.own.orEmpty()
+    val name = visibleText(view.name)
+    if (all.size < 2) return Box(Modifier.tagged("new-workspace-name")) { Lead(name, style, ink.text, more = false) }
+    var open by remember { mutableStateOf(false) }
+    val change = t(R.string.start_change_folder)
+    val (works, made) = all.partition { it.works }
+    val heading = t(R.string.turn_where_made)
+    val now = t(R.string.turn_where_works)
+    Box {
+        Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = change, role = Role.DropdownList) { open = true }.tagged("new-workspace-name")) { Lead(name, style, ink.text) }
+        MenuPopup(open, { open = false }, head = true) {
+            fun rows(of: List<com.bgnresearch.moonship.bridge.TurnLook.Own>, heading: String) = group(heading) {
+                for (one in of) item(visibleText(one.name), tag = "new-workspace-own-" + one.name, note = visibleText(abbreviate(one.folder.over)), chosen = one.folder == view.own?.folder) { page.own(one.folder) }
+            }
+            if (works.isNotEmpty()) rows(works, now)
+            if (made.isNotEmpty()) rows(made, heading)
+        }
+    }
+}
+
+@Composable
+private fun Lead(name: String, style: androidx.compose.ui.text.TextStyle, tint: Color, more: Boolean = true) =
     Row(Modifier.heightIn(min = 32.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         // Of a long name both ends tell it from others that begin alike.
         if (largeText) NameText(name, Modifier.weight(1f, false), tint, style, maxLines = 2)
         else Text(name, Modifier.weight(1f, false), color = tint, style = style, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-        Glyph(G.ChevronDown, tint = ink.muted, size = 16.dp.grown())
+        if (more) Glyph(G.ChevronDown, tint = ink.muted, size = 16.dp.grown())
     }
 
 /** What a new project is called. Return goes on to the words. */
 @Composable
-private fun NameField(page: NewWork, view: StartView, style: androidx.compose.ui.text.TextStyle) {
+private fun NameField(page: StartFront, style: androidx.compose.ui.text.TextStyle) {
     val field = page.draft.name
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
@@ -193,13 +217,13 @@ private fun NameField(page: NewWork, view: StartView, style: androidx.compose.ui
     // Its words stand in line with those under them, and its edge outside of that.
     BasicTextField(field, Modifier.outside(if (largeText) 0.dp else INSET).fillMaxWidth().keepsFocus(field, asks = false, focus) {
         focused = it
-        page.fields(NewWork.Field.Name, it)
+        page.fields(StartFront.Field.Name, it)
     }.onPreviewKeyEvent { key ->
         if (key.key != Key.Enter && key.key != Key.NumPadEnter) return@onPreviewKeyEvent false
         if (key.type == KeyEventType.KeyDown && key.nativeKeyEvent.repeatCount == 0) page.nameDone()
         true
     }.semantics { contentDescription = hint }.tagged("new-workspace-project-name"), textStyle = style.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue),
-        lineLimits = TextFieldLineLimits.SingleLine, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next), onKeyboardAction = { page.nameDone() },
+        lineLimits = TextFieldLineLimits.SingleLine, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = if (page.stays) ImeAction.Done else ImeAction.Next), onKeyboardAction = { page.nameDone() },
         decorator = { words ->
             Box(Modifier.fillMaxWidth().heightIn(min = 34.dp.grown()).background(Plane.field, shape).then(if (focused) Modifier.border(1.5.dp, Brand.blue, shape) else Modifier)
                 .padding(horizontal = INSET, vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
@@ -223,7 +247,13 @@ private fun Modifier.outside(by: Dp) = layout { content, limits ->
 
 /** The computer, brighter where that is another one than the one in front. */
 @Composable
-private fun OnComputer(page: NewWork, view: StartView, hands: StartHands) {
+private fun OnComputer(page: StartFront, view: StartView) {
+    if (page.stays) {
+        val told = t(R.string.start_computer, visibleText(view.there?.name.orEmpty()))
+        return Box(Modifier.semantics(mergeDescendants = true) { contentDescription = told }.tagged("new-workspace-computer")) {
+            Box(Modifier.clearAndSetSemantics {}) { Line(G.Monitor, visibleText(view.there?.name.orEmpty()), ink.muted) }
+        }
+    }
     val other = view.there != null && view.there?.id != page.fleet.selected?.id
     Computers(page, view, "new-workspace-computer") {
         Line(G.Monitor, visibleText(view.there?.name.orEmpty()), if (other) ink.text else ink.muted, more = true)
@@ -232,7 +262,7 @@ private fun OnComputer(page: NewWork, view: StartView, hands: StartHands) {
 
 /** Whatever says the computer opens the menu of all of them, each with what it means to go on there. */
 @Composable
-private fun Computers(page: NewWork, view: StartView, tag: String, content: @Composable () -> Unit) {
+private fun Computers(page: StartFront, view: StartView, tag: String, content: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val told = t(R.string.start_computer, visibleText(view.there?.name.orEmpty()))
     val change = t(R.string.start_change_computer)
@@ -245,7 +275,7 @@ private fun Computers(page: NewWork, view: StartView, tag: String, content: @Com
     }
 }
 
-private fun MenuRows.computerRows(page: NewWork, view: StartView, locale: java.util.Locale) {
+private fun MenuRows.computerRows(page: StartFront, view: StartView, locale: java.util.Locale) {
     val tells = StartTells({ key, values -> t(key, *values) }, locale)
     val rows = view.computers()
     group {
@@ -291,7 +321,7 @@ private fun Line(sign: G?, words: String, tint: Color, more: Boolean = false) = 
 /** The sentence, which is read out as it changes and lights up where the button did nothing because of it; how far a clone is; and what can be done besides. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Says(page: NewWork, view: StartView, hands: StartHands, tells: StartTells) {
+private fun Says(page: StartFront, view: StartView, hands: StartHands, tells: StartTells) {
     val says = view.says
     val sentence = says.sentence?.let(tells::say).orEmpty()
     val voice = remember { Voice() }

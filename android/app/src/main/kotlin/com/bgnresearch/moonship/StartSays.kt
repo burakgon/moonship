@@ -40,7 +40,9 @@ internal sealed interface StartSentence {
     data class From(val whose: String, val branch: String? = null, val pull: Int? = null) : StartSentence
 
     // Of a new project.
-    data class New(val git: Boolean, val makes: String? = null, val inside: String? = null) : StartSentence
+    data class New(val git: Boolean, val makes: String? = null, val inside: String? = null,
+        /** What a conversation that becomes this project made in the folder it leaves, [from], and what stays there. */
+        val stay: List<String> = emptyList(), val from: String = "") : StartSentence
     data object Unnamed : StartSentence
     data object Repository : StartSentence
     data object Address : StartSentence
@@ -59,8 +61,12 @@ internal sealed interface StartSentence {
     data object NotAddedAsItIs : StartSentence
     data object WorksThere : StartSentence
     data object MadeThere : StartSentence
-    /** A new folder, while these files stay where they are. */
-    data class NewBeside(val stay: List<String>, val folder: String) : StartSentence
+    /** Its agent begins anew there, and these commands of it end; [before] is what there is to say besides. */
+    data class Ends(val before: StartSentence, val ends: List<String>) : StartSentence
+    /** What stands at its program's prompt would be lost. */
+    data object Unsent : StartSentence
+    /** It waits for something else first, in the phone's language already. */
+    data class NotNow(val why: String) : StartSentence
 }
 
 /** What the page did last with the project it is on, said until something is started there. */
@@ -106,7 +112,10 @@ internal enum class StartStep(@StringRes val words: Int) {
     Name(R.string.start_step_name),
     Clone(R.string.start_step_clone),
     ChangeName(R.string.start_step_change_name),
-    Agent(R.string.start_step_agent)
+    Agent(R.string.start_step_agent),
+    /** Of a conversation that becomes a project: a folder of its own, or a new one. */
+    Half(R.string.turn_step_folder),
+    Terminal(R.string.chat_show_terminal)
 }
 
 /** What the button does once nothing is missing. */
@@ -190,16 +199,21 @@ internal class StartTells(private val words: Words, locale: Locale) {
         StartSentence.NotAddedAsItIs -> say(R.string.turn_not_added)
         StartSentence.WorksThere -> say(R.string.turn_works)
         StartSentence.MadeThere -> say(R.string.turn_made)
-        is StartSentence.NewBeside -> say(R.string.turn_new_beside, files(sentence.stay, on(abbreviate(sentence.folder)), R.string.turn_stays_one, R.string.turn_stays_some))
+        is StartSentence.Ends -> say(sentence.before) + " " + sentence.ends.let { all ->
+            if (all.size == 1) say(R.string.turn_ends_one, visibleText(all[0])) else say(R.string.turn_ends_some, visibleText(all[0]), all.size - 1)
+        }
+        StartSentence.Unsent -> say(R.string.turn_unsent)
+        is StartSentence.NotNow -> visibleText(sentence.why).trimEnd('.').let { if (it.isEmpty()) say(R.string.turn_not_now) else "$it." }
     }
 
     /** "From charmbracelet/gum". */
     fun from(whose: String) = say(R.string.start_from, visibleText(whose))
 
     private fun new(of: StartSentence.New): String {
-        val made = say(if (of.git) R.string.start_new else R.string.start_new_plain)
+        val stays = of.stay.ifEmpty { null }?.let { files(it, on(abbreviate(of.from)), R.string.turn_stays_one, R.string.turn_stays_some) }
+        val made = if (stays == null) say(if (of.git) R.string.start_new else R.string.start_new_plain) else say(if (of.git) R.string.turn_new else R.string.turn_new_plain)
         val beside = of.inside?.let { say(R.string.start_new_inside, visibleText(it)) } ?: of.makes?.let { say(R.string.start_new_makes, visibleText(abbreviate(it))) }
-        return if (beside == null) made else "$made $beside"
+        return listOfNotNull(made, beside, stays).joinToString(" ")
     }
 
     /** "2 commits, 5 changed files and .env stay on This Mac." */
@@ -239,6 +253,8 @@ internal class StartTells(private val words: Words, locale: Locale) {
     fun findThere(computer: String) = say(R.string.start_find_there, on(computer))
     /** Over one's repositories on GitHub, those that this computer does not have. */
     fun hub(computer: String) = say(R.string.start_group_hub, on(computer))
+    /** Why a conversation that becomes a project is offered this computer's alone. */
+    fun hereOnly(computer: String) = say(R.string.turn_here_only, visibleText(computer))
     fun onIt(computer: String) = say(R.string.start_group_there, on(computer))
     fun found(computer: String) = say(R.string.start_found, on(computer))
     fun anyFolder(computer: String) = say(R.string.start_begin_open, on(computer))

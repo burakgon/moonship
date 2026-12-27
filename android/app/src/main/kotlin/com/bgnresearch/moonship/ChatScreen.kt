@@ -117,15 +117,16 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val list = remember(stand) {
         val at = stand.place?.let(rows::holding) ?: -1
         if (at < 0) stand.follows = true
-        if (at < 0) LazyListState() else LazyListState(at + waiting.size + if (last != null) 1 else 0, stand.under)
+        if (at < 0) LazyListState() else LazyListState(at + waiting.size + (if (room.state?.moved != null) 1 else 0) + if (last != null) 1 else 0, stand.under)
     }
     val hand = rememberHand(list)
     val held = hand.load != null
     val queue = rememberQueue(room, hand)
     val waits = queue.shown(waiting)
     val cloning = room.state?.clone
+    val moved = room.state?.moved
     SideEffect { queue.composed(waiting, waits) }
-    val ahead = waits.size + if (last != null) 1 else 0
+    val ahead = waits.size + (if (moved != null) 1 else 0) + if (last != null) 1 else 0
     val density = LocalDensity.current
     val slack = with(density) { 48.dp.roundToPx() }
     val atEnd by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= slack } }
@@ -199,7 +200,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // Under a finger that holds a message nothing moves but what that makes room.
     fun toEnd() { if (stand.follows && hand.load == null && !list.isScrollInProgress) list.requestScrollToItem(0) }
     // Before the rows that came are laid out, so that this is done once; what only grows stays at the end by itself, where the list stands there.
-    DisposableEffect(rows, waits.size, last != null) {
+    DisposableEffect(rows, waits.size, moved != null, last != null) {
         toEnd()
         onDispose {}
     }
@@ -317,6 +318,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     contentPadding = PaddingValues(horizontal = SIDES, vertical = ENDS),
                 ) {
                     waits(room, waits, queue)
+                    if (moved != null) item(MOVED, MOVED) { MovedLine(moved, busy = room.terminal in host.turning) { state.fleet.turnBack(host, room.terminal) } }
                     if (last != null) item(NOW, NOW) { LastLineRow(room, last) }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         val sought = room.lights?.takeIf { it.row == row.key }?.words.orEmpty()
@@ -618,6 +620,8 @@ internal fun readCached(text: String, open: Boolean): List<MdBlock> =
 @Composable
 private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Foot) = OneRow {
     val change = row.turn.changed
+    // Not while its agent goes on: the folder may not be done yet.
+    val made = row.turn.made?.takeIf { room.host.canTurn(room.terminal) && room.host.offers(it.folder) }
     val ran = ranOf(row.turn)
     val alone = ran?.line?.alone == true
     val tint = if (row.newest) ink.muted else ink.quiet
@@ -631,7 +635,7 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
                 val page = room.pageOf(row.turn, words, session)
                 if (page != null) state.fleet.open(page) else state.openChanges()
             }
-        }
+        } else if (made != null) MadeButton(state.fleet, room, made)
     }, {
         if (ran != null) RanButton(room, row.turn, ran)
     }, {

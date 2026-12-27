@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.FolderName
 import com.bgnresearch.moonship.bridge.RepositoryPlace
+import com.bgnresearch.moonship.bridge.TurnLook
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 
 /** The page of new work as a person moves about on it: from one of the three ways to begin to another, from one project, computer or folder to the next. The words, who does it
@@ -42,13 +43,17 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
         draft.page = this
     }
 
+    /** The conversation without a project that the page is for, once its computer told how it stands. */
+    var turn by mutableStateOf<StartTurn?>(null)
+        private set
+
     val world get() = sites()
     val now: StartNow get() = now(world)
     val view: StartView get() = view(world)
     /** Whose commands go without the project's variables, as the computer told last. */
     var withheld by mutableStateOf<StartWithheld?>(null)
-    fun now(world: StartWorld) = StartNow(world.of(draft), draft, branches, withheld)
-    fun view(world: StartWorld) = StartView(draft, world, now(world), note)
+    fun now(world: StartWorld) = StartNow(world.of(draft), draft, branches, withheld, turns = turn != null)
+    fun view(world: StartWorld) = StartView(draft, world, now(world), note, turn)
 
     /** Shows [next] from now on. What stood here waits for the next time, or goes where nothing was written. */
     fun show(next: StartDraft) {
@@ -89,8 +94,8 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
         when (next) {
             StartKind.Project -> {
                 val was = kept.project
-                // Nothing was chosen there yet: it is the one in front.
-                if (was == null) world.first(from).let { (on, item) -> go(on, item) } else {
+                // Nothing was chosen there yet: it is the one in front. Of a conversation nobody but the person knows to which it belongs.
+                if (was == null) (if (turn != null) from to null else world.first(from)).let { (on, item) -> go(on, item) } else {
                     go(was.computer, was.source, was.aim)
                     if (draft.place == null) was.place?.let { draft.place = it }
                     draft.about = was.about
@@ -230,8 +235,63 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
             StartRoom.Other -> return false
             StartRoom.Home -> loose(null)
             StartRoom.Folder, StartRoom.Branch -> draft.choose(folder = one == StartRoom.Folder)
+            StartRoom.Own -> own(turn?.beside?.folder)
+            StartRoom.Fresh -> own(null)
         }
         return true
+    }
+
+    // A conversation goes on in it.
+
+    /** The conversation's computer told how it stands: what the page begins with is what it says. [pressed] is the folder that the way here named. False where that one is not there any
+     * more, and then the page begins as if none was named. */
+    fun turns(look: TurnLook, pressed: String? = null): Boolean {
+        val before = turn
+        if (before != null) {
+            // Told once more: what was chosen stays as long as it is there. Nothing else takes its place by itself, as the button is under the finger.
+            fun still(one: TurnLook.Own?) = look.own.firstOrNull { it.folder == one?.folder }
+            val own = still(before.own)
+            val lost = own == null && (before.own != null || before.neither && look.now.isEmpty())
+            turn = StartTurn(look, own, lost && look.own.isNotEmpty(), still(before.beside) ?: look.own.firstOrNull())
+            if (own != null && its(own, look) != null) own(own.folder)
+            return true
+        }
+        val named = pressed?.let { folder -> look.own.firstOrNull { it.folder == folder } }
+        val first = named ?: look.own.firstOrNull()
+        val neither = named == null && first != null && look.now.isEmpty()
+        turn = StartTurn(look, null, neither, first)
+        when {
+            neither -> land()
+            first != null -> own(first.folder)
+            else -> its(null, look)?.let { (project, work) -> into(project, work) } ?: land()
+        }
+        return pressed == null || named != null
+    }
+
+    /** One of the folders the conversation has of its own is chosen for its project, or with null a new one. One that is a project of the list by now is that project. */
+    fun own(folder: String?) {
+        val turn = turn ?: return
+        val one = turn.look.own.firstOrNull { it.folder == folder }
+        val its = one?.let { its(it, turn.look) }
+        this.turn = StartTurn(turn.look, one.takeIf { its == null }, false, one ?: turn.beside)
+        if (its != null) return into(its.first, its.second)
+        if (draft.aim !is StartAim.New) kind(StartKind.New) else land()
+    }
+
+    /** The project that one of its folders is of already, and the work there that has it: as the computer told it of the first, else as its list has them. */
+    private fun its(own: TurnLook.Own?, look: TurnLook): Pair<WorkspaceInfo, String>? {
+        val listing = world.site(draft.computer)?.listing ?: return null
+        look.project?.takeIf { own == null || own.folder == look.own.first().folder }?.let { of -> listing.workspaces.firstOrNull { it.id == of.id }?.let { return it to of.work } }
+        val row = own?.let { one -> listing.workspaces.firstOrNull { it.id.isNotEmpty() && it.folder == one.folder } } ?: return null
+        return if (row.folder == row.root) row to "" else (listing.primary(row.root) ?: row) to row.id
+    }
+
+    /** It goes on in a project of the list, or in the folder that a [work] of that one has. */
+    private fun into(project: WorkspaceInfo, work: String = "") {
+        val row = world.site(draft.computer)?.listing?.workspaces?.firstOrNull { work.isNotEmpty() && it.id == work && it.id != project.id }
+        go(draft.computer, row ?: project)
+        if (row != null) draft.place = StartPlace.Row
+        land()
     }
 
     /** Work without a project goes in another folder of a computer: null for the home folder. */
@@ -298,7 +358,7 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
 
     /** The phone's keyboard is up. Where it is not, what is chosen does not bring it up over the page. */
     protected open val keys get() = true
-    private val nameless get() = draft.aim is StartAim.New && draft.name.text.toString().let { isAddress(it) || FolderName.of(it) == null }
+    private val nameless get() = draft.aim is StartAim.New && turn?.let { it.own == null && !it.neither } != false && draft.name.text.toString().let { isAddress(it) || FolderName.of(it) == null }
 
     /** The keys go where the next letters belong. A new project without a name has to be called something, whether or not they were up. */
     fun land() { if (keys || nameless) wake() }

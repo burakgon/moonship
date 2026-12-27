@@ -15,6 +15,7 @@ import com.bgnresearch.moonship.bridge.Places
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.RepositoryPlace
 import com.bgnresearch.moonship.bridge.SecretFile
+import com.bgnresearch.moonship.bridge.TurnLook
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.nio.file.Files
 import java.util.Locale
@@ -145,6 +146,20 @@ internal class Walk(one: Boolean = false) : StartAnswers {
         page = StartPage(drafts, next, ::world)
     }
 
+    /** The page on which a conversation of a computer goes on in a project, which tells of it what [look] says; [pressed] is a folder it made that led here. Whether that is one still. */
+    fun turn(look: TurnLook, on: MadeUp = studio, pressed: String? = null): Boolean {
+        val passing = StartDrafts(object : StartShelf {
+            override var rows: String? = null
+            override var kinds: String? = null
+            override suspend fun settle() {}
+        }, Files.createTempDirectory("turn").toFile().apply { deleteOnExit() }, CoroutineScope(Dispatchers.Unconfined))
+        page = StartPage(passing, passing.begin(), ::world)
+        draft.choose(StartAim.New(), on.id)
+        return page.turns(look, pressed).also { branches() }
+    }
+    /** What the button asks for a conversation; null where it leads to what is missing. */
+    val turns get() = view.turns()
+
     fun words(text: String) = draft.write(text)
     fun name(text: String) = draft.name.edit { replace(0, length, text) }
     val words get() = draft.words
@@ -211,6 +226,12 @@ internal class Walk(one: Boolean = false) : StartAnswers {
         val list = list(find, within)
         val row = list.rows.firstOrNull { name == null || it.name == name } ?: throw AssertionError("nothing found for “$find”")
         page.pick(row.thing!!)
+        branches()
+    }
+
+    /** A row of the list is chosen, whatever was typed in it. */
+    fun pick(thing: StartThing) {
+        page.pick(thing)
         branches()
     }
 

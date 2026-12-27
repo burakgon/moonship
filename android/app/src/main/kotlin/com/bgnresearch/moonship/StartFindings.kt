@@ -133,7 +133,7 @@ internal class StartFindings : StartAnswers {
 /** Asks what [view] needs to be told, while the page is seen: of every computer that is reached where work can go there, for the list knows all of them; of the one chosen what
  * stands at an address or in a folder. */
 @Composable
-internal fun Findings(page: NewWork, view: StartView) {
+internal fun Findings(page: StartFront, view: StartView) {
     val fleet = page.fleet
     val finds = fleet.finds
     for (host in fleet.saved) key(host) {
@@ -148,7 +148,7 @@ internal fun Findings(page: NewWork, view: StartView) {
     val aim = view.aim as? StartAim.Repository
     val waits = aim != null && view.coming == null && view.looked == null
     LaunchedEffect(host, link, aim?.place, aim?.typed, aim?.put?.parent, waits) { if (link != null && aim != null && waits) finds.look(host.id, aim, api) }
-    val folder = view.folder?.takeIf { view.aim is StartAim.New || aim != null && view.coming == null }
+    val folder = view.folder?.takeIf { view.aim is StartAim.New && view.own == null || aim != null && view.coming == null }
     LaunchedEffect(host, link, folder) { if (link != null && folder != null) finds.check(host.id, folder, api) }
     val from = aim?.from
     val other = from?.let { fleet.lookup(it.computer) }

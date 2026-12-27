@@ -128,7 +128,7 @@ internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
     val front = LocalWindowInfo.current.isWindowFocused
     val typing = page.field != null && keyboardUp()
     LaunchedEffect(front, typing) { if (front) page.typing = typing }
-    val writes = page.field == NewWork.Field.Words
+    val writes = page.field == StartFront.Field.Words
     val named = if (writes && page.sent == null && host?.online == true) startSuggestions(draft, now, host)?.takeIf { it.shows } else null
     Column(Modifier.fillMaxSize().testTag("new-workspace-page")) {
         val sent = page.sent
@@ -238,13 +238,7 @@ private fun reads(page: NewWork, now: StartNow, host: Computer?): Boolean {
     }
     /** The connection the computer can be asked on now. */
     val link = host?.connectionId?.takeIf { host.interactive && now.known }
-    // They are read again as the project gets another repository, or has one less.
-    LaunchedEffect(host, link, source?.id, now.home?.repositories?.map { it.id }) {
-        if (host == null || link == null || source == null || now.gone || !source.hasGit) return@LaunchedEffect
-        val read = ask { ProjectDirectory(host::request).bases(source.id) } ?: return@LaunchedEffect
-        val before = page.branches?.takeIf { it.computer == host.id && it.root == source.root }
-        page.branches = StartBranches(host.id, source, read, read.changed?.takeIf { source.folder == source.root } ?: before?.changed, before?.naming)
-    }
+    ReadsBranches(page, now, host)
     /** The project, once it is known to have branches to start from. */
     val started = now.branches?.source?.takeIf { now.git }
     // How the computer names a new branch, and whose commands go without the project's variables: that is to be known where there are no branches, too.
@@ -284,6 +278,19 @@ private fun reads(page: NewWork, now: StartNow, host: Computer?): Boolean {
     val program = now.program?.takeIf { now.profile != null }
     LaunchedEffect(host, link, program) { if (host != null && link != null && program != null) host.readModels(program) }
     return slow && waits
+}
+
+/** The branches of the project the page is on. They are read again as it gets another repository, or has one less. */
+@Composable
+internal fun ReadsBranches(page: StartFront, now: StartNow, host: Computer?) {
+    val source = now.source
+    val link = host?.connectionId?.takeIf { host.interactive && now.known }
+    LaunchedEffect(host, link, source?.id, now.home?.repositories?.map { it.id }) {
+        if (host == null || link == null || source == null || now.gone || !source.hasGit) return@LaunchedEffect
+        val read = ask { ProjectDirectory(host::request).bases(source.id) } ?: return@LaunchedEffect
+        val before = page.branches?.takeIf { it.computer == host.id && it.root == source.root }
+        page.branches = StartBranches(host.id, source, read, read.changed?.takeIf { source.folder == source.root } ?: before?.changed, before?.naming)
+    }
 }
 
 /** The branches, none of them where the project has no commit yet; null where the computer gave no answer. */
@@ -547,7 +554,7 @@ private fun StartField(page: NewWork, view: StartView, press: () -> Unit) {
         share = if (largeText) .25f else .4f, under = named) {
         BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
             focused = it
-            page.fields(NewWork.Field.Words, it)
+            page.fields(StartFront.Field.Words, it)
         }.onPreviewKeyEvent { key ->
             // As in a chat: Return does what the button does, and with Shift begins a line. Held down it counts once.
             if (key.key != Key.Enter && key.key != Key.NumPadEnter || key.isShiftPressed) return@onPreviewKeyEvent false

@@ -141,6 +141,7 @@ internal fun taskRows(page: ListPage, host: Computer, row: TaskRow): (MenuRows.(
     val mark = row.listRow()
     return {
         markRows(page, host, mark, row.put)
+        row.agent?.let { turnRows(page.fleet, host, it.terminal) }
         keepRows(page, host, ws, mark, row.agent?.let { host.sessions[it.terminal] })
         startRows(page, host, ws)
         leaveRows(page, host, ws)
@@ -187,6 +188,7 @@ internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRo
     val fleet = page.fleet
     return {
         if (mark != null) markRows(page, host, mark, put)
+        turnRows(fleet, host, terminal)
         group {
             item(t(R.string.home_rename_tab), G.Pencil, "tab-rename") { ListFoot.renaming = Renaming(fleet.spot, host, tab = target) }
             item(t(R.string.session_copy_number), G.Copy, "tab-number") {

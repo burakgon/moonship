@@ -71,12 +71,14 @@ internal fun SessionTop(state: WorkspaceState) = OneRow {
             val session = session(id)
             if (session != null) {
                 val sleeping = host.sleeping
+                turnRows(fleet, host, session.id)
                 tabRows(!session.raw, { state.rename = Target(session) }, { session.copyNumber(); host.notice = R.string.copied }, { sleepRow(it, sleeping.offer(listOf(session.id)), sleeping::say) { offer ->
                     sleeping.act(state.fleet, offer, ofList = false)
                 } }) { state.close(session) }
             }
             else file(id)?.let { tab -> fileRows(!tab.saving) { tab.close() } }
         }
+        if (current != null) TurnedSign(state, current)
         NewTabControl(state)
         if (current != null && frame.third) HeadControl(G.PanelRight, t(if (fleet.panelOpen) R.string.session_hide_side else R.string.session_show_side), tag = "panel-toggle") {
             fleet.panelOpen = !fleet.panelOpen

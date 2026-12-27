@@ -1,12 +1,20 @@
 package com.bgnresearch.moonship
 
 import android.graphics.Bitmap
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -15,9 +23,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.platform.app.InstrumentationRegistry
+import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.Pane
+import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.bridge.Reply
+import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.kit.Look
 import com.bgnresearch.moonship.kit.LookRule
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -85,6 +99,20 @@ internal class ChatFolderTest {
         ui.waitForIdle()
     }
 
+    /** Its conversation has no project, as its computer's list has it. */
+    private fun ToldChat.isLoose() {
+        val terminal = room.terminal
+        host.sessions[terminal] = session
+        host.now("sidebar", Sidebar(listOf(Pane.Terminal(terminal))))
+        host.facts[terminal] = Facts(terminal, "Name the photos by their date", program = "claude", app = "claude", status = "idle", conversation = true, folder = "/home/ada")
+        val row = of("id" to "t1", "project" to "ada", "root" to "/home/ada", "name" to "ada", "folder" to "/home/ada", "branch" to "", "terminals" to all(terminal), "temp" to true, "general" to true)
+        val listing = of("version" to 1, "workspaces" to JSONArray(), "agents" to all("claude"), "sharedWorkspaces" to true, "begin" to 1, "turns" to 1, "tempProjects" to true, "temps" to all(row))
+        host.projects.take(runBlocking { ProjectDirectory { Reply.Text(listing.toString()) }.list()!! })
+    }
+    /** The turn that made a folder, with its answer. */
+    private fun made(name: String) = arrayOf(said("Write a small script that names photos."),
+        turn("t1").put("made", of("folder" to "/home/ada/Developer/$name", "name" to name)), JSONObject(words.toString()).put("turn", "t1"))
+
     private val states: Map<String, () -> Unit> = linkedMapOf(
         "cloning" to { tell { tells(first, second, more = state("clone" to coming("percent" to 43), "held" to "clone", "queue" to all("u1", "u2"))) } },
         "waits" to { tell { tells(first, more = state("clone" to coming("waits" to "github.com"), "held" to "clone", "queue" to all("u1"))) } },
@@ -120,6 +148,8 @@ internal class ChatFolderTest {
                     more = state("folder" to "/home/ada/Developer/photo-names", "held" to "folder", "queue" to all("u1")))
             }
         },
+        "made" to { tell { isLoose(); tells(*made("photo-names"), more = state("folder" to "/home/ada")) } },
+        "made-long" to { tell { isLoose(); tells(*made("names-for-the-photos-of-every-year"), more = state("folder" to "/home/ada")) } },
         "moved" to {
             tell {
                 tells(said("Write a small script that names photos."), words,
@@ -132,7 +162,13 @@ internal class ChatFolderTest {
     private fun begin() {
         val settings = Preferences(ui.activity)
         settings.selectTheme(look.theme)
-        ui.setContent { MoonTheme(settings) { shown?.let { key(turn) { it.Screen() } } } }
+        // As the app's own window, whose frame leaves the bars and the keyboard their room.
+        main {
+            val bars = if (look.theme == "light") SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0)
+            ui.activity.enableEdgeToEdge(bars, bars)
+            @Suppress("DEPRECATION") ui.activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        ui.setContent { MoonTheme(settings) { shown?.let { key(turn) { Box(Modifier.fillMaxSize().background(chatGround()).safeDrawingPadding()) { it.Screen() } } } } }
         ui.waitForIdle()
     }
 

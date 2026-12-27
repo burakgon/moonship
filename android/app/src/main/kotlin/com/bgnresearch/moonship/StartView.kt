@@ -10,6 +10,8 @@ import com.bgnresearch.moonship.bridge.LeftBehind
 import com.bgnresearch.moonship.bridge.Looked
 import com.bgnresearch.moonship.bridge.OwnRepository
 import com.bgnresearch.moonship.bridge.RepositoryPlace
+import com.bgnresearch.moonship.bridge.TurnLook
+import com.bgnresearch.moonship.bridge.TurnTo
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 
 /* What the page of new work shows at one moment, of all that was chosen on it and all that the computers told: what it is for and where that is, the one sentence, and what the
@@ -150,11 +152,12 @@ internal sealed interface StartTile {
  * [rest] is the whole path. */
 internal data class StartWhere(val over: String?, val rest: String)
 
-/** The two places work can go where it is no project of the list, or the only one there is. */
-internal enum class StartRoom { Folder, Branch, Home, Other }
+/** The two places work can go where it is no project of the list, or the only one there is; and for a conversation that becomes a project a folder of its own, or a new one. */
+internal enum class StartRoom { Folder, Branch, Home, Other, Own, Fresh }
 
 internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who does it on the computer chosen, and where in a project of its list. */ val now: StartNow,
-    /** What the page did last with what it is on. */ private val note: StartNote? = null) {
+    /** What the page did last with what it is on. */ private val note: StartNote? = null,
+    /** The conversation that goes on in it, where the page is for one. */ val turn: StartTurn? = null) {
     val there get() = now.there
     /** Its computer is on this phone no more: what was chosen there is nowhere else. */
     private val strange = draft.computer != null && now.there != null && draft.computer != now.there.id
@@ -162,20 +165,24 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     val kind get() = draft.kind
     private val on get() = there?.id.orEmpty()
     private val typed = draft.name.text.toString()
+    /** The folder of the conversation itself that becomes the project, as it is. */
+    val own: TurnLook.Own? = turn?.own?.takeIf { aim is StartAim.New }
+    /** Neither that one nor a new one is chosen. A name that is written is for a new one. */
+    val neither: Boolean = turn?.neither == true && aim is StartAim.New && typed.isBlank()
 
     /** What stands at the repository's address, once its computer has told. */
     val looked: Looked? = (aim as? StartAim.Repository)?.let { world.answers.looked(on, it.place) }
 
     /** Where what is not there yet goes: the folder over it, and what it is called there; without that while nothing is typed. */
     val put: Pair<String, String?>? = when (val aim = aim) {
-        is StartAim.New -> (aim.put.parent ?: world.usual(on))?.let { it to if (isAddress(typed)) null else aim.put.leaf ?: FolderName.of(typed) }
+        is StartAim.New -> (aim.put.parent ?: world.usual(on))?.takeIf { own == null && !neither }?.let { it to if (isAddress(typed)) null else aim.put.leaf ?: FolderName.of(typed) }
         is StartAim.Repository -> place(aim)
         else -> null
     }
 
     /** The folder the work goes in: of a repository and of a new project the one that is made for it. */
     val folder: String? = when (val aim = aim) {
-        is StartAim.New, is StartAim.Repository -> put?.let { (over, leaf) -> leaf?.let { inFolder(over, it) } }
+        is StartAim.New, is StartAim.Repository -> own?.folder ?: put?.let { (over, leaf) -> leaf?.let { inFolder(over, it) } }
         is StartAim.Folder -> aim.folder
         is StartAim.Loose -> aim.folder ?: there?.places?.home
         is StartAim.Lost -> null
@@ -192,7 +199,7 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     /** What it is called. */
     val name: String = when (val aim = aim) {
         null -> now.source?.project.orEmpty()
-        is StartAim.New -> typed
+        is StartAim.New -> own?.name ?: typed
         is StartAim.Folder -> aim.name
         is StartAim.Repository -> aim.place.name
         is StartAim.Lost -> aim.name
@@ -201,7 +208,7 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
 
     val tile: StartTile = when (aim) {
         null -> now.source?.let(StartTile::Project) ?: StartTile.Nothing
-        is StartAim.New -> if (typed.isBlank() || isAddress(typed)) StartTile.New else StartTile.Soon(typed.trim())
+        is StartAim.New -> if (own != null) StartTile.Folder(name) else if (typed.isBlank() || isAddress(typed)) StartTile.New else StartTile.Soon(typed.trim())
         is StartAim.Folder -> StartTile.Folder(name)
         is StartAim.Repository, is StartAim.Lost -> StartTile.Soon(name)
         is StartAim.Loose -> StartTile.Computer
@@ -212,7 +219,7 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     /** Something is written, or it goes in a Terminal, which needs no words: then the agent starts too. */
     private val starts: Boolean get() = !draft.empty || now.agent.isEmpty() || (if (now.lacks) draft.chat == false else !now.chat)
 
-    val verb: StartVerb get() = when (aim) {
+    val verb: StartVerb get() = if (turn != null) (if (aim == null) StartVerb.Move else StartVerb.Turn) else when (aim) {
         is StartAim.New -> if (starts) StartVerb.CreateAndStart else StartVerb.Create
         // What is on its way already is only waited for.
         is StartAim.Repository -> if (coming != null) StartVerb.Start else if (starts) StartVerb.CloneAndStart else StartVerb.Clone
@@ -226,16 +233,17 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     /** The button waits for what its computer has to tell first. */
     val waits: Boolean get() = there?.let { there ->
         there.reached && says.step == null && (!now.known || draft.reading.isNotEmpty() ||
-            there.listing.begins && there.places == null && (aim is StartAim.New || aim is StartAim.Repository || aim is StartAim.Loose))
+            there.listing.begins && there.places == null && (aim is StartAim.New && own == null || aim is StartAim.Repository || aim is StartAim.Loose))
     } == true
 
     /** A press on it does what it says. A chat in what is there already begins with words. */
-    val ready: Boolean get() = step == null && !waits && there?.opening != true && !now.holds && (verb != StartVerb.Start || !(now.chat && now.asks && draft.empty))
+    val ready: Boolean get() = step == null && !waits && there?.opening != true && !now.holds && turn?.look?.can != false && (verb != StartVerb.Start || !(now.chat && now.asks && draft.empty))
 
     /** Nothing is offered to choose where it goes in there. */
     val whole: Boolean get() = when (val aim = aim) {
         null -> now.source == null || now.away
-        is StartAim.New, is StartAim.Lost -> true
+        is StartAim.New -> turn?.beside == null
+        is StartAim.Lost -> true
         is StartAim.Repository -> looked?.closed == true || looked?.state == Looked.State.NoGit || coming?.terminal != null
         else -> false
     }
@@ -244,12 +252,14 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     val room: StartRoom get() = when (val aim = aim) {
         null -> if (now.place == StartPlace.Folder || now.place == StartPlace.Row) StartRoom.Folder else StartRoom.Branch
         is StartAim.Loose -> if (aim.folder == null) StartRoom.Home else StartRoom.Other
+        is StartAim.New -> if (own != null) StartRoom.Own else StartRoom.Fresh
         else -> if (StartRoom.Branch !in rooms || draft.place == null || draft.place == StartPlace.Folder) StartRoom.Folder else StartRoom.Branch
     }
     /** Both of the places there are to choose from, for what is no project of the list; none where there is one alone. */
     val rooms: List<StartRoom> get() = when (val aim = aim) {
         is StartAim.Loose -> listOf(StartRoom.Home, StartRoom.Other)
-        is StartAim.Folder -> if (aim.git) listOf(StartRoom.Folder, StartRoom.Branch) else emptyList()
+        // A conversation goes on in the folder itself.
+        is StartAim.Folder -> if (aim.git && turn == null) listOf(StartRoom.Folder, StartRoom.Branch) else emptyList()
         is StartAim.Repository -> if (whole || hollow) emptyList() else listOf(StartRoom.Folder, StartRoom.Branch)
         else -> emptyList()
     }
@@ -266,13 +276,20 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
         fun half(kind: StartHalf.Kind, title: String, says: String, room: StartRoom, more: Boolean = false) = half(kind, title, listOf(says), room, more)
         fun alone(says: String) = listOf(StartHalf(StartHalf.Kind.Folder, say.folder, StartHalf.Says.Plain(says)))
         return when (val aim = aim) {
-            null -> now.halves(say)
+            // A conversation has no words that a branch could be named after, and which one that starts from is the project's.
+            null -> now.halves(say).let { all -> if (turn == null) all else all.map { half ->
+                half.copy(more = false, says = when (val told = half.says) {
+                    is StartHalf.Says.Branch -> StartHalf.Says.Plain(say.unnamed(told.from))
+                    is StartHalf.Says.Each -> StartHalf.Says.Plain(say.unnamedEach(told.from))
+                    else -> told
+                })
+            } }
             is StartAim.Loose -> {
                 val other = aim.folder
                 listOf(half(StartHalf.Kind.Home, say.home, say.homeAbout, StartRoom.Home),
                     half(StartHalf.Kind.Other, other?.let { visibleText(it.leaf) } ?: say.another, other?.let { visibleText(abbreviate(it)) } ?: say.anotherAbout(there?.places?.usual?.let(::abbreviate)), StartRoom.Other, more = true))
             }
-            is StartAim.Folder -> if (!aim.git) alone(say.plain) else {
+            is StartAim.Folder -> if (turn != null) emptyList() else if (!aim.git) alone(say.plain) else {
                 val busy = say.busy(there?.atWork(aim.folder).orEmpty())
                 listOf(half(StartHalf.Kind.Folder, say.folder, say.folder(null, null), StartRoom.Folder).let { if (busy == null) it else it.copy(says = StartHalf.Says.Busy(busy)) },
                     half(StartHalf.Kind.Branch, say.branch, if (chosen == StartRoom.Branch) listOf(say.unnamed(null)) else say.branchWays(null), StartRoom.Branch))
@@ -282,14 +299,20 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
                 listOf(half(StartHalf.Kind.Folder, say.folder, say.cloned(visibleText(aim.place.shown).takeIf { aim.from != null }, branch), StartRoom.Folder),
                     half(StartHalf.Kind.Branch, say.branch, say.fresh(aim.place.pull?.let(say::pull) ?: branch, chosen == StartRoom.Branch), StartRoom.Branch))
             }
-            is StartAim.New, is StartAim.Lost -> emptyList()
+            is StartAim.New -> turn?.beside?.let { one ->
+                val how = if (one.works) say.worksNow else say.madeHere
+                val more = turn.look.own.size - 1
+                listOf(half(StartHalf.Kind.Own, visibleText(one.name), if (more == 0) how else say.more(how, more), StartRoom.Own),
+                    half(StartHalf.Kind.Fresh, say.newFolder, say.newAbout(there?.places?.git != false), StartRoom.Fresh)).map { if (neither) it.copy(chosen = false) else it }
+            }.orEmpty()
+            is StartAim.Lost -> emptyList()
         }
     }
 
     /** What the button asks of the computer, and [by] which device; null while something is missing. Of a project of the list it is what a start always was, but for a branch
      * or a pull request that its computer has to fetch first. */
     fun order(by: String): StartOrder? {
-        if (step != null) return null
+        if (step != null || turn != null) return null
         val place = if (room == StartRoom.Branch) LastStart.Place.Branch else LastStart.Place.Folder
         val order = when (val aim = aim) {
             null -> fetched() ?: return now.order()
@@ -306,6 +329,33 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
         // A clone that goes on already gets its start; without one there is nothing to ask for.
         val first = if (verb.starts) start.first(by) else if (coming != null) return null else null
         return now.order(order.copy(start = first), null, start.source.project)
+    }
+
+    // A conversation goes on in it.
+
+    /** What becomes of that conversation in what is chosen: its agent is only touched where that is another folder than its own. */
+    val goes: TurnLook.Goes get() {
+        val look = turn?.look ?: return TurnLook.Goes.Stays
+        val folder = when (aim) {
+            null -> (now.row ?: now.home)?.takeIf { room == StartRoom.Folder }?.folder
+            is StartAim.New -> own?.folder
+            else -> folder
+        }
+        return folder?.let(look::goes) ?: look.goes
+    }
+
+    /** What the button asks for it; null while something is missing. */
+    fun turns(): TurnTo? {
+        if (turn == null || step != null) return null
+        return when (val aim = aim) {
+            is StartAim.New -> own?.let { TurnTo.Own(it.folder) } ?: folder?.let { TurnTo.New(it, typed.trim()) }
+            is StartAim.Folder -> TurnTo.Own(aim.folder)
+            null -> {
+                val project = now.source?.let { there?.listing?.primary(it.root) ?: it } ?: return null
+                if (room == StartRoom.Branch) TurnTo.Branch(project.id) else TurnTo.Project(project.id, now.row?.id.orEmpty())
+            }
+            else -> null
+        }
     }
 
     /** The project has no such branch yet, or it is a pull request's: its computer brings that, and nothing else, into the folder it has. */
@@ -342,6 +392,7 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
         if (strange) (aim as? StartAim.Loose)?.folder?.let { return StartSays(StartSentence.LeftFolder(it.leaf), step = StartStep.ChangeFolder) }
         if (there.trying) return StartSays(StartSentence.Connecting, step = StartStep.Connecting)
         if (chosen && !there.reached) return StartSays(StartSentence.Off, step = StartStep.Connect, bad = true)
+        if (turn != null) return turn(turn, there)
         if (there.older && needs) return StartSays(StartSentence.Older(there.name), step = StartStep.Update)
         return when (val aim = aim) {
             null -> project(there)
@@ -357,6 +408,21 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
                 StartSays(StartSentence.IsProject(it.project), step = StartStep.SwitchTo, to = StartThing.Project(there.id, it.root))
             } ?: StartSays(StartSentence.Loose)
         }
+    }
+
+    /** What there is to say of where a conversation goes on; and where its agent begins anew there, what is in the way of that or ends with it. */
+    private fun turn(turn: StartTurn, there: StartThere): StartSays {
+        val look = turn.look
+        if (there.known && !there.listing.turns) return StartSays(StartSentence.Older(there.name), step = StartStep.Update)
+        if (!look.can) return StartSays(StartSentence.NotNow(look.waits))
+        val says = when (aim) {
+            is StartAim.New -> if (neither) StartSays(step = StartStep.Half) else own?.let { StartSays(if (it.works) StartSentence.WorksThere else StartSentence.MadeThere) } ?: new(there)
+            is StartAim.Folder -> StartSays(StartSentence.NotAddedAsItIs)
+            else -> if (now.source == null) StartSays(step = StartStep.Choose) else project(there).let { if (it.step == null) StartSays(StartSentence.GoesThere) else it }
+        }
+        if (says.step != null || goes == TurnLook.Goes.Stays) return says
+        if (look.prompt.isNotBlank()) return StartSays(StartSentence.Unsent, step = StartStep.Terminal)
+        return if (look.ends.isEmpty() || says.sentence == null) says else says.copy(sentence = StartSentence.Ends(says.sentence, look.ends))
     }
 
     /** Only a computer of now can do it: in a project of its list one of before starts as it always did, and a Terminal opens in any folder. */
@@ -401,12 +467,13 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     }
 
     private fun new(there: StartThere): StartSays {
-        if (isAddress(typed)) return if (RepositoryPlace.pasted(typed) != null) StartSays(StartSentence.Repository, step = StartStep.Clone, address = true)
+        // A conversation stays on its computer, and nothing is brought for it.
+        if (isAddress(typed)) return if (turn == null && RepositoryPlace.pasted(typed) != null) StartSays(StartSentence.Repository, step = StartStep.Clone, address = true)
             else StartSays(StartSentence.Address, step = StartStep.Name, address = true)
         val git = there.places?.git != false
         val checked = folder?.let { world.answers.checked(there.id, it) }
-        val made = StartSentence.New(git, checked?.makes?.firstOrNull(), checked?.inside?.ifEmpty { null })
-        val install = if (git || !installs) emptyList() else listOf(StartAct.InstallGit)
+        val made = StartSentence.New(git, checked?.makes?.firstOrNull(), checked?.inside?.ifEmpty { null }, turn?.look?.loose.orEmpty(), turn?.look?.now.orEmpty())
+        val install = if (git || !installs || turn != null) emptyList() else listOf(StartAct.InstallGit)
         val leaf = put?.second ?: FolderName.of(typed)
         if (leaf == null) return StartSays(if (typed.isBlank()) made else StartSentence.Unnamed, if (typed.isBlank()) install else emptyList(), StartStep.Name)
         val folder = folder ?: return StartSays(made, install)
@@ -415,7 +482,7 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
         }
         unwritable(there, folder)?.let { return it }
         val name = FolderName.of(typed) ?: leaf
-        for (other in world.sites) if (other.id != there.id && other.reached) world.called(name, other.id)?.let { thing ->
+        if (turn == null) for (other in world.sites) if (other.id != there.id && other.reached) world.called(name, other.id)?.let { thing ->
             val clone = StartAct.CloneHere(thing, there.name).takeIf { world.origin(thing).isNotEmpty() }
             return StartSays(StartSentence.Elsewhere(other.name), listOfNotNull(StartAct.SwitchTo(thing), clone))
         }

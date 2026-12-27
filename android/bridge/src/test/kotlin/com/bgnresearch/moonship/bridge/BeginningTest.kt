@@ -198,6 +198,8 @@ class BeginningTest {
         assertEquals(TurnLook.Goes.Summary, look.goes)
         assertEquals("yarım", look.prompt)
         assertTrue(look.can && !look.shell)
+        // One that says nothing of it takes all of the conversation along.
+        assertEquals(TurnLook.Goes.Whole, api("""{"version":1,"can":true,"goes":"later"}""").turnLook(7).goes)
         val turned = api("""{"version":1,"state":"trust","terminal":7,"id":"one","with":[8,9,0]}""")
         assertEquals(Turned(true, 7, "one", listOf(8, 9)), turned.turn(7, key, TurnTo.Own("/h/p/foto")))
         assertEquals(listOf("turn", "7", key), words().dropLast(1))
@@ -207,6 +209,8 @@ class BeginningTest {
             turned.turn(7, key, to)
             assertEquals(told, ordered(words().last()))
         }
+        val without = "Git is not there, so it has none."
+        assertEquals(Turned(false, 7, "one", warning = without), api("""{"version":1,"state":"there","terminal":7,"id":"one","warning":"$without"}""").turn(7, key, TurnTo.New("/h/p/yeni", "Yeni")))
         api("""{"version":1}""").turnUndo(7)
         assertEquals(listOf("turn-undo", "7"), words())
     }

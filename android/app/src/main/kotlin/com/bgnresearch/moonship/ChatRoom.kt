@@ -1037,7 +1037,7 @@ internal class RowMaker(private val rows: ArrayList<ChatRow>, gap: Boolean, priv
                         if (rest == ChatTurns.Rest.Failed || rest != null && !open) rows.add(ChatRow.Rest(item, out ?: 0, rest == ChatTurns.Rest.Failed))
                         val last = own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }
                         val changed = item.changed.files
-                        val tells = changed > 0 || ChatRan.told(item)
+                        val tells = changed > 0 || item.made != null || ChatRan.told(item)
                         val foot = ChatRow.Foot(item, last, file = if (changed == 1) item.onlyFile ?: onlyFile(own) else null)
                         if (open) {
                             val from = rows.size

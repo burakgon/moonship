@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -150,6 +151,8 @@ internal class Computer(
     var hasLogin by mutableStateOf(initial.login != null)
         private set
     var onAttention: (Facts) -> Unit = {}
+    /** The Terminals whose conversation is on its way into a project from here, or back. */
+    val turning = mutableStateListOf<Int>()
     /** The computer that this phone calls so, while it is connected to it. */
     var near: (name: String) -> Computer? = { null }
 

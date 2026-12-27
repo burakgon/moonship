@@ -12,6 +12,7 @@ import com.bgnresearch.moonship.bridge.RepositoryPlace
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.WroteTimes
 import com.bgnresearch.moonship.bridge.Wrote
+import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -53,8 +54,13 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
         val gone: Boolean = false, @Volatile var tabs: List<Int> = emptyList(), val temp: Boolean = false, val id: String = (if (temp) "t" else "w") + folder.replace('/', '-') + if (folder == root) "" else "-$work") {
         /** When the person last wrote in it, in seconds since 1970. */
         @Volatile var wrote = 0L
+        /** What the conversations in it made that could be a project; and those that came here from none, each with where it was and what stayed there. */
+        val made = CopyOnWriteArrayList<Pair<Int, String>>()
+        val moved = CopyOnWriteArrayList<Moved>()
     }
     class Clone(val key: String, val id: String, val order: JSONObject, @Volatile var terminal: Int?, @Volatile var state: String = "cloning", @Volatile var why: String = "", @Volatile var detail: String = "")
+
+    class Moved(val terminal: Int, val from: Row, val loose: List<String>, val anew: Boolean)
 
     val rows = CopyOnWriteArrayList<Row>()
     val clones = CopyOnWriteArrayList<Clone>()
@@ -103,15 +109,44 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
         folders += JSONObject().put("folder", at).put("git", git).put("agents", JSONArray(listOf("claude"))).put("last", now() - days * 86_400).putOpt("origin", origin.takeIf { git && it.isNotEmpty() })
     }
 
-    /** A Terminal of an agent that is called so, there from now on. */
-    fun tab(title: String, program: String = "claude"): Int {
+    /** A Terminal of an agent that is called so, or of a shell alone where [program] is none, there from now on. */
+    fun tab(title: String, program: String = "claude", folder: String = home): Int {
         val id = ++terminal
+        val agent = program.isNotEmpty()
         activity.runOnUiThread {
-            host.facts[id] = Facts(id, title, program = program, app = program, status = "idle", conversation = true, folder = home)
+            host.facts[id] = Facts(id, title, program = program, app = program, status = if (agent) "idle" else "", conversation = agent, folder = folder)
             host.sessions.getOrPut(id) { Session(host, id) }
             tells()
         }
         return id
+    }
+
+    /** A conversation without a project, in the home folder or another [folder]; [made] are the folders of its own by their names, and [loose] the files it left where it is. */
+    fun talk(title: String, folder: String = home, program: String = "claude", made: List<String> = emptyList(), loose: List<String> = emptyList()): Int {
+        val row = rows.firstOrNull { it.temp && it.folder == folder } ?: Row(folder.leaf, folder, git = false, temp = true).also(rows::add)
+        val id = tab(title, program, folder)
+        row.tabs += id
+        row.wrote = now()
+        row.made += made.map { id to if (it.startsWith('/')) it else "$usual/$it" }
+        looks(id) {
+            put("kind", if (program.isEmpty()) "shell" else "talk").put("now", folder).put("agent", if (program == "agy") "Antigravity" else "Claude Code").put("goes", if (program == "agy") "summary" else "whole").put("loose", JSONArray(loose))
+            put("own", JSONArray(row.made.filter { it.first == id }.reversed().map { (_, at) -> JSONObject().put("folder", at).put("how", "made").put("git", true).put("goes", getString("goes")) }
+                .ifEmpty { listOf(JSONObject().put("folder", folder).put("how", "works").put("goes", "stays")).takeIf { program.isEmpty() }.orEmpty() }))
+        }
+        activity.runOnUiThread { tells() }
+        return id
+    }
+
+    /** What it tells of a conversation that is to go into a project, by its Terminal. */
+    private val turns = ConcurrentHashMap<Int, JSONObject>()
+    fun looks(terminal: Int, change: JSONObject.() -> Unit) { turns[terminal] = JSONObject((turns[terminal] ?: ok().put("can", true).put("kind", "talk")).toString()).apply(change) }
+    /** A folder that is none of its own making is asked about in the conversation; until then all is as it was. */
+    @Volatile var trusts = true
+    private var turned: (() -> Unit)? = null
+    fun trusted(yes: Boolean) {
+        if (yes) turned?.invoke()
+        turned = null
+        soon()
     }
 
     /** It is there, on a wire of its own, or does not answer. */
@@ -143,7 +178,18 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
     private fun now() = System.currentTimeMillis() / 1000
     private fun ok() = JSONObject().put("version", 1)
 
-    @Synchronized private fun answer(words: List<String>): String {
+    /** The line goes away as it answers what begins with this word: it is done, and nobody hears of it. */
+    @Volatile var loses: String? = null
+
+    private fun answer(words: List<String>): String {
+        val answer = done(words)
+        if (words.first() != loses) return answer
+        loses = null
+        activity.runOnUiThread { answers(false) }
+        throw IOException("The line is gone.")
+    }
+
+    @Synchronized private fun done(words: List<String>): String {
         heard += words.joinToString(" ")
         refuses[words.first()]?.let { throw ToldWire.No(it) }
         if (!begins && words.first() in LATER) throw ToldWire.No("Unknown Projects command.")
@@ -169,6 +215,9 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
             }
             "coming-stop" -> ok().also { clones.removeAll { it.id == words[1] }; soon() }
             "coming-done" -> ok().also { clones.removeAll { it.id == words[1] }; soon() }
+            "turn-look" -> looks(words[1].toInt())
+            "turn" -> return orders.getOrPut(words[2]) { turn(words[1].toInt(), JSONObject(words[3])).toString() }
+            "turn-undo" -> ok().also { undone(words[1].toInt()) }
             else -> throw ToldWire.No("Unknown Projects command.")
         }.toString()
     }
@@ -176,8 +225,55 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
     /** The app hears of it as it would from a computer that is there: by itself, a moment later. */
     private fun soon() = activity.runOnUiThread { tells() }
 
+    private fun looks(terminal: Int): JSONObject {
+        val at = rows.firstOrNull { terminal in it.tabs && it.temp } ?: throw ToldWire.No("It is in a project already.")
+        val told = JSONObject((turns[terminal] ?: ok().put("can", true).put("kind", "talk").put("agent", "Claude Code").put("now", at.folder)).toString())
+        // One of its folders is a project by now, or work in one.
+        val own = told.optJSONArray("own")?.optJSONObject(0)?.getString("folder")
+        rows.firstOrNull { !it.temp && it.folder == own }?.let { its -> told.put("project", JSONObject().put("id", rows.first { it.root == its.root && it.folder == it.root }.id).put("name", its.name).put("work", its.id)) }
+        return told
+    }
+
+    private fun turn(terminal: Int, to: JSONObject): JSONObject {
+        val from = rows.firstOrNull { terminal in it.tabs && it.temp } ?: throw ToldWire.No("It is in a project already.")
+        val folder = to.optString("folder")
+        val own = to.getString("to") == "own"
+        val project = rows.firstOrNull { it.id == to.optString("work").ifEmpty { to.optString("id") } }
+        if (to.getString("to") == "new" && rows.any { it.folder == folder }) throw ToldWire.No("${folder.leaf} is there already. Choose another name.")
+        val row = when (to.getString("to")) {
+            "own", "new" -> Row(to.optString("title").ifEmpty { folder.leaf }, folder)
+            "branch" -> Row(project!!.name, project.root, folder = "$home/ws/${project.name}/tide", work = "tide", branch = "ada/tide")
+            else -> project!!
+        }
+        val goes = {
+            from.tabs -= terminal
+            row.tabs += terminal
+            row.wrote = now()
+            row.moved += Moved(terminal, from, turns[terminal]?.optJSONArray("loose")?.let { all -> (0 until all.length()).map(all::getString) }.orEmpty(), anew = row !in rows)
+            if (row !in rows) rows.add(row)
+            if (from.tabs.isEmpty()) rows.remove(from)
+        }
+        if (own && !trusts) turned = goes else goes()
+        soon()
+        return ok().put("state", if (own && !trusts) "trust" else "there").put("terminal", terminal).put("id", row.id).put("with", JSONArray())
+    }
+
+    private fun undone(terminal: Int) {
+        val (row, moved) = rows.firstNotNullOfOrNull { row -> row.moved.firstOrNull { it.terminal == terminal }?.let { row to it } } ?: throw ToldWire.No("It has gone on there since, so it cannot be taken back.")
+        row.tabs -= terminal
+        row.moved.remove(moved)
+        if (moved.anew) rows.remove(row)
+        if (moved.from !in rows) rows.add(moved.from)
+        moved.from.tabs += terminal
+        soon()
+    }
+
     private fun row(row: Row) = JSONObject().put("id", row.id).put("project", row.name).put("root", row.root).put("name", row.work).put("folder", row.folder).put("branch", row.branch)
         .put("terminals", JSONArray(row.tabs)).put("git", row.git).putOpt("origin", row.origin.takeIf { it.isNotEmpty() && row.folder == row.root }).putOpt("gone", true.takeIf { row.gone })
+        // For files of all kinds, and so no project.
+        .putOpt("general", true.takeIf { row.temp && (row.folder == home || row.folder in listOf("Desktop", "Documents", "Downloads", "Developer").map { "$home/$it" }) })
+        .putOpt("made", row.made.filter { it.first in row.tabs }.takeIf { it.isNotEmpty() }?.let { all -> JSONArray(all.map { (id, at) -> JSONObject().put("terminal", id).put("folder", at).put("name", at.leaf) }) })
+        .putOpt("moved", row.moved.toList().takeIf { it.isNotEmpty() }?.let { all -> JSONArray(all.map { JSONObject().put("terminal", it.terminal).put("folder", row.folder).put("from", it.from.folder).put("left", it.loose.joinToString()).put("loose", JSONArray(it.loose)) }) })
 
     private fun listing(): JSONObject {
         val agents = JSONArray(listOf("claude", "codex"))
@@ -262,6 +358,6 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
 
     private companion object {
         /** What only a computer of now knows. */
-        val LATER = setOf("places", "repositories", "look", "check", "left", "begin", "coming", "coming-stop", "coming-done", "temp")
+        val LATER = setOf("places", "repositories", "look", "check", "left", "begin", "coming", "coming-stop", "coming-done", "temp", "turn-look", "turn", "turn-undo")
     }
 }

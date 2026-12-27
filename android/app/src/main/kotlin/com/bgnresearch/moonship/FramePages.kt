@@ -46,6 +46,7 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is McpPage -> McpScreen(fleet)
         // Another draft is another page: beside the list one opens in the place of the other, and the keyboard waits until its field is pressed.
         is NewWork -> key(page.draft) { NewWorkScreen(fleet, page) }
+        is IntoProject -> IntoProjectScreen(fleet, page)
         is Overlay -> Unit
     }
 }
@@ -118,6 +119,7 @@ internal val Panel.computer: Computer? get() = when (this) {
     // What is written for new work outlives its computer.
     is TasksPage, is PullsPage, is ProjectsPage, is UpdatesPage, is McpPage, is NewWork -> null
     is NewTab -> host
+    is IntoProject -> host
     is TaskForm -> host
     is ResumeSheet -> host
     is DeleteWorkspace -> host

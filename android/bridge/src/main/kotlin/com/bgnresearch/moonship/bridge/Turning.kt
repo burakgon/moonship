@@ -48,7 +48,7 @@ data class TurnLook(
     /** Commands that stop with its agent's program. */
     val ends: List<String> = emptyList(),
     /** What becomes of the conversation in a folder that is none of its own. */
-    val goes: Goes = Goes.Stays,
+    val goes: Goes = Goes.Whole,
     /** Words that stand unsent at the program's prompt in a Terminal. */
     val prompt: String = "",
 ) {
@@ -86,7 +86,7 @@ data class TurnLook(
                 .distinctBy { it.folder },
             json.optJSONObject("project")?.let { its -> its.written("id").ifEmpty { null }?.let { Its(it, its.written("name"), its.written("work")) } },
             json.optJSONArray("loose").strings().take(64), json.optJSONArray("ends").strings().take(16),
-            Goes.of(json.opt("goes")) ?: Goes.Stays, json.written("prompt", 16_384))
+            Goes.of(json.opt("goes")) ?: Goes.Whole, json.written("prompt", 16_384))
     }
 }
 
@@ -112,7 +112,9 @@ sealed interface TurnTo {
 /** It goes on there: with [trust] as soon as the question that stands in it is answered. */
 data class Turned(val trust: Boolean, val terminal: Int, val id: String,
     /** Those that work in the very same folder and came along. */
-    val with: List<Int> = emptyList())
+    val with: List<Int> = emptyList(),
+    /** What of a folder that was made for it is not as it should be, in the computer's words. */
+    val warning: String = "")
 
 suspend fun ProjectDirectory.turnLook(terminal: Int): TurnLook = call("turn-look", terminal.toString()) { TurnLook.of(this) }
 
@@ -121,7 +123,7 @@ suspend fun ProjectDirectory.turn(terminal: Int, key: String, to: TurnTo): Turne
     verify(key.length == 32 && key.hexId())
     return call("turn", terminal.toString(), key, to.json().toString()) {
         Turned(opt("state") == "trust", (opt("terminal") as? Int)?.takeIf { it > 0 } ?: terminal, written("id"),
-            optJSONArray("with").let { all -> (0 until (all?.length() ?: 0)).mapNotNull { (all?.opt(it) as? Int)?.takeIf { one -> one > 0 } } })
+            optJSONArray("with").let { all -> (0 until (all?.length() ?: 0)).mapNotNull { (all?.opt(it) as? Int)?.takeIf { one -> one > 0 } } }, written("warning"))
     }
 }
 

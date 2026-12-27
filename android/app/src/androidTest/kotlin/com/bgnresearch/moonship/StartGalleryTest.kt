@@ -4,122 +4,33 @@ import android.graphics.Bitmap
 import android.os.Looper
 import android.util.Log
 import android.view.WindowInsets
-import android.view.WindowManager
 import android.view.inspector.WindowInspector
-import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bgnresearch.moonship.bridge.Directory
 import com.bgnresearch.moonship.bridge.RemoteFile
 import com.bgnresearch.moonship.kit.Look
-import com.bgnresearch.moonship.kit.LookRule
 import java.io.File
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Rule
 import org.junit.Test
 
 /** The page of new work as it looks, in the whole app on a device of whatever size, with computers that are told what they have ([ToldStart]): each of the three ways to begin, with and
  * without words, what is in the way of each, a repository from its address until it is there or did not come, and what opens over the page. It holds what is true of all of them: what can
  * be pressed is large enough for a finger and inside the window, and no line ends in a word. `look=dark-tr-2.0` names the look, `pages=new,none` the pages, and `capture=yes` leaves a
  * picture of each. */
-internal class StartGalleryTest {
+internal class StartGalleryTest : StartStage((InstrumentationRegistry.getArguments().getString("look") ?: "light-en-1.0").split('-').let { (theme, language, text) -> Look(theme, language, text) }) {
     private val asked = InstrumentationRegistry.getArguments()
-    private val look = (asked.getString("look") ?: "light-en-1.0").split('-').let { (theme, language, text) -> Look(theme, language, text) }
-
-    @get:Rule(order = 0) val around = LookRule(look)
-    @get:Rule(order = 1) val ui = createAndroidComposeRule<ComponentActivity>()
     private val wrong = mutableListOf<String>()
-    private lateinit var told: ToldStart
-    private val fleet get() = told.fleet
-    private val page get() = fleet.newWork!!
-    private val turkish get() = look.language == "tr"
-    private var there by mutableStateOf(false)
-
-    private fun main(run: () -> Unit) {
-        ui.runOnUiThread(run)
-        ui.waitForIdle()
-    }
-    private fun wait(what: String, until: () -> Boolean) = ui.waitUntil("$what is there", 8_000) { ui.runOnUiThread<Boolean>(until) }
-    private fun shown(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
-    private fun press(tag: String) {
-        ui.waitUntil("$tag is there", 8_000) { shown(tag) }
-        ui.onAllNodesWithTag(tag)[0].performClick()
-        ui.waitForIdle()
-    }
-    private fun type(tag: String, words: String) {
-        press(tag)
-        ui.onNodeWithTag(tag).performTextReplacement(words)
-        ui.waitForIdle()
-    }
-    private fun words() = type("new-workspace-task", if (turkish) "Aramayı hızlandır ve ne kadar sürdüğünü yaz" else "Make the search faster, and write how long it took")
-
-    /** Three computers, the first with a project in front and the last away. */
-    private fun ToldStart.usual(): List<ToldSite> {
-        val studio = site("Studio") {
-            val orbit = project("orbit", tabs = arrayOf("Keep the list still under a finger"))
-            work("retry-uploads", orbit, "Retry uploads that break off")
-            project("atlas", hours = 5)
-            project("ferry", hours = 50)
-            project("notes", git = false, hours = 90)
-            folder("kiln")
-            folder("heart", days = 9)
-            folder("clips", git = false, days = 20)
-            left["$usual/orbit"] = JSONObject().put("version", 1).put("commits", 2).put("changed", 5).put("private", JSONArray().put(JSONObject().put("path", ".env").put("size", 212)))
-        }
-        val bench = site("workbench") {
-            project("lantern", hours = 2)
-            project("hava-durumu", hours = 30)
-        }
-        val laptop = site("laptop") { project("harbor", hours = 40) }
-        laptop.answers(false)
-        front(studio)
-        return listOf(studio, bench, laptop)
-    }
-
-    /** The person is in its first Terminal, which nobody opens here. */
-    private fun ToldStart.front(site: ToldSite) {
-        site.host.now("selected", 1)
-        fleet.show(site.host)
-    }
-
-    private fun usual(): List<ToldSite> {
-        var all = emptyList<ToldSite>()
-        main { all = told.usual() }
-        return all
-    }
-
-    private fun begin(kind: StartKind = StartKind.Project, on: ToldSite? = null) {
-        main { fleet.newWork(on?.host) }
-        wait("where work can go") { fleet.saved.filter { it.interactive }.all { fleet.finds.places(it.id) != null } }
-        if (kind != StartKind.Project) main { page.kind(kind) }
-    }
-
-    private fun repository(address: String) = main { page.pick(StartThing.Repository(StartAim.Repository(com.bgnresearch.moonship.bridge.RepositoryPlace.pasted(address)!!, address))) }
-    private fun told(what: String = "the answer") = wait(what) { page.view.let { !it.waits && (it.aim !is StartAim.Repository || it.looked != null) } }
-
     private val pages: Map<String, () -> Unit> = linkedMapOf(
         "project" to { usual(); begin(); wait("its branches") { page.branches?.naming != null } },
         "project-words" to { usual(); begin(); words() },
@@ -185,27 +96,28 @@ internal class StartGalleryTest {
                 fleet.open(sheet)
             }
         },
+        "turn-made" to { turn("photo-names", made = listOf("photo-names")) },
+        "turn-new" to { turn(loose = listOf("rename_photos.py")); type("new-workspace-project-name", if (turkish) "Fotoğraf Adları" else "Photo Names") },
+        "turn-talk" to { turn() },
+        "turn-several" to { turn(made = listOf("gallery", "scratch", "photo-names")); press("new-workspace-name") },
+        "turn-ends" to { turn("photo-names", made = listOf("photo-names"), program = "agy") { put("ends", JSONArray(listOf("npm run dev", "cargo watch"))) } },
+        "turn-unsent" to { turn("photo-names", made = listOf("photo-names")) { put("prompt", "and the videos") } },
+        "turn-neither" to { turn(made = listOf("photo-names")) { put("now", "") } },
+        "turn-waits" to { turn("photo-names", made = listOf("photo-names")) { put("can", false).put("waits", "Its agent is at work") } },
+        "turn-project" to { turn("photo-names", made = listOf("photo-names")); main { into.kind(StartKind.Project) } },
+        "turn-orbit" to { turn(); main { into.pick(StartThing.Project(fleet.saved[0].id, "/home/ada/Developer/orbit")) }; wait("its branches") { into.branches != null } },
+        "turn-terminal-made" to { talked(made = listOf("photo-names")) },
+        "turn-terminal-menu" to { talked(made = listOf("photo-names")); if (shown("session-turned")) press("session-turned") },
+        "turn-terminal-moved" to { talked(made = listOf("photo-names"), loose = listOf("rename_photos.py"), goes = true); if (shown("session-turned")) press("session-turned") },
+        "turn-list" to { turn(); main { into.kind(StartKind.Project) }; press("new-workspace-name") },
         "path" to { usual(); begin(StartKind.New); type("new-workspace-project-name", "Tide Table"); press("new-workspace-path") },
     )
 
-    @After fun over() = ui.runOnUiThread { told.over() }
-
     @Test fun everyStateInThisLook() {
-        val settings = Preferences(ui.activity)
-        settings.selectTheme(look.theme)
-        ui.runOnUiThread {
-            val bars = if (look.theme == "light") SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0)
-            ui.activity.enableEdgeToEdge(bars, bars)
-            // As the app's own window.
-            @Suppress("DEPRECATION") ui.activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            told = ToldStart(ui.activity)
-        }
-        ui.setContent { MoonTheme(settings) { if (there) CompositionLocalProvider(LocalFleet provides fleet) { ClientWindow(fleet) {} } } }
-        wait("what this phone keeps") { fleet.loaded }
+        opens()
         for ((name, goes) in pages) {
             if (asked.getString("pages")?.split(',')?.let { name in it } == false) continue
-            main { there = false; told.over() }
-            main { there = true }
+            anew()
             val stuck = watch(name)
             try {
                 goes()
@@ -256,8 +168,8 @@ internal class StartGalleryTest {
             if (touch.isEmpty || node.boundsInRoot.let { it.height < node.size.height - 1 || it.width < node.size.width - 1 }) continue
             if (touch.height < 47.5f * dp || touch.width < 43.5f * dp) wrong += "$name: $tag is too small for a finger, ${touch.size / dp}"
         }
-        for (tag in listOf("new-workspace-page", "start")) if (shown(tag)) for (words in ui.brokenIn(tag)) wrong += "$name: “$words” ends a line in a word"
-        if (name != "long" && look.text == "1.0") for (tag in listOf("new-workspace-page", "start")) if (shown(tag)) for (words in ui.cutIn(tag)) if (words.none { it in "/\\" }) wrong += "$name: “$words” is cut"
+        for (tag in listOf("new-workspace-page", "into-project-page", "start")) if (shown(tag)) for (words in ui.brokenIn(tag)) wrong += "$name: “$words” ends a line in a word"
+        if (name != "long" && look.text == "1.0") for (tag in listOf("new-workspace-page", "into-project-page", "start")) if (shown(tag)) for (words in ui.cutIn(tag)) if (words.none { it in "/\\" }) wrong += "$name: “$words” is cut"
     }
 
     /** Fields, which are as wide as what is written in them. */

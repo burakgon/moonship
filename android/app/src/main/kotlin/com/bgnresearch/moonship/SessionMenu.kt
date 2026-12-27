@@ -16,7 +16,7 @@ import com.bgnresearch.moonship.kit.PageMenu
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
-    Changes, Files, Pull, Find, About, Browser, Screens, Full, AsChat, Rename, Number, Sleep, Close,
+    Changes, Files, Pull, Turn, Find, About, Browser, Screens, Full, AsChat, Rename, Number, Sleep, Close,
 }
 
 /** What the tab in front, its workspace and its computer can do now, and what stands beside a word of the menu. */
@@ -31,6 +31,8 @@ internal class SessionOffers(
     /** The pull request in a few words; none where there is none. */
     val pull: String? = null,
     val screens: Boolean = false,
+    /** Whether what goes on in it has no project and can go on in one, on the [computer] of that name. */
+    val turn: TurnOffer? = null, val computer: String = "",
     /** An agent whose computer can only put a chat in its Terminal's place. A conversation that has both forms changes them at the session's
      * foot, and the menu does not say it once more. */
     val asChat: Boolean = false,
@@ -47,6 +49,7 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
         if (can.files) item(t(R.string.files), G.Folder, "workspace-files") { act(SessionAct.Files) }
         if (can.pull != null) item(t(R.string.pull_menu), G.GitPullRequest, "workspace-pull", can.pull) { act(SessionAct.Pull) }
     }
+    turnRows(can.turn, can.computer) { act(SessionAct.Turn) }
     group {
         if (if (can.chat) can.finds else !can.file) item(t(R.string.space_find), G.Search, if (can.chat) "chat-find" else "terminal-find") { act(SessionAct.Find) }
         if (can.asChat) item(t(R.string.chat_continue_chat), G.MessagesSquare, "as-chat") { act(SessionAct.AsChat) }
@@ -112,6 +115,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
         changed = host.projects.active?.let { changedWords(host.ships.looksOf(it).values) },
         files = host.canUseFiles || !session.raw, pull = ws?.let { row -> host.request(row)?.let { pullWords(it, row.called(it.number, it.of), watched = host.board.pulls[it.of] != null) } },
         screens = host.canReadVideo,
+        turn = if (document == null) state.fleet.turnOffer(host, session.id) else null, computer = host.profile.name,
         // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
         asChat = document == null && state.otherForm(session) == null && !host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
             session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude,
@@ -164,6 +168,7 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.Changes -> openChanges()
         SessionAct.Files -> if (!target.selected || !fleet.beside("files")) open { if (host.canUseFiles) FileBrowser(host, session) else ProjectFilesPage(session) }
         SessionAct.Pull -> if (ws != null && (!target.selected || !fleet.beside("pull"))) open { PullPage(host, ws, of = host.request(ws)?.of ?: host.ships.stands(ws)) }
+        SessionAct.Turn -> fleet.turnInto(host, session.id)
         SessionAct.Find -> host.find(target.session)
         SessionAct.About -> if (target.selected && room != null) fleet.about(session, room)
         SessionAct.Browser -> open { BrowserPage(host) }

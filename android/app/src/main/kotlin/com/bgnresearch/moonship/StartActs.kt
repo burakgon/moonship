@@ -44,7 +44,7 @@ internal sealed interface StartQuestion {
 }
 
 /** The hands of the page. [reach] connects a computer again, with whatever that one needs first. */
-internal class StartHands(val fleet: Fleet, val page: NewWork, private val reach: (Computer) -> Unit) {
+internal class StartHands(val fleet: Fleet, val page: StartFront, private val reach: (Computer) -> Unit) {
     private fun host(view: StartView) = view.there?.let { fleet.lookup(it.id) }
 
     /** The button, and Return in the words. While something is missing it leads there; where it cannot do what it says, what stands in the way is shown. */
@@ -53,7 +53,7 @@ internal class StartHands(val fleet: Fleet, val page: NewWork, private val reach
         val step = view.step
         when {
             step != null -> step(step, view)
-            view.ready -> fleet.send(page, view)
+            view.ready -> page.does(view)
             // What its computer has to tell first comes by itself.
             view.waits -> {}
             // A chat begins with words, and they belong in the field.
@@ -75,7 +75,8 @@ internal class StartHands(val fleet: Fleet, val page: NewWork, private val reach
             StartStep.SignIn -> host?.let(::signIn)
             StartStep.TryAgain -> (view.aim as? StartAim.Repository)?.let { aim -> host?.let { again(it, aim) } }
             StartStep.ChangeFolder -> if (view.aim is StartAim.Loose) folders(StartUse.Loose) else path()
-            StartStep.Agent -> page.agents = true
+            StartStep.Agent -> (page as? NewWork)?.agents = true
+            StartStep.Terminal -> (page as? IntoProject)?.terminal()
             else -> {}
         }
     }
@@ -84,7 +85,7 @@ internal class StartHands(val fleet: Fleet, val page: NewWork, private val reach
     fun act(act: StartAct, view: StartView, says: String = "") {
         val host = host(view)
         when (act) {
-            StartAct.Stop -> view.coming?.let { coming -> host?.let { fleet.stop(page, coming, it) } }
+            StartAct.Stop -> (page as? NewWork)?.let { page -> view.coming?.let { coming -> host?.let { fleet.stop(page, coming, it) } } }
             StartAct.Details -> page.asks = StartQuestion.Details(says, view.detail)
             StartAct.Publish -> (view.aim as? StartAim.Lost)?.let(::asksToPublish)
             StartAct.AlreadyThere -> folders(StartUse.There)
@@ -99,7 +100,7 @@ internal class StartHands(val fleet: Fleet, val page: NewWork, private val reach
     fun folders(use: StartUse) { page.view.there?.let { fleet.open(StartSheet(page, StartSheet.Place.Folders(it.id, use))) } }
     fun path() = fleet.open(StartSheet(page, StartSheet.Place.Path))
     /** The folders of the computer; of which one, where there are several, is asked first. */
-    fun openFolder(view: StartView) = if (view.world.many) list(StartIn.Which) else folders(StartUse.Open)
+    fun openFolder(view: StartView) = if (view.world.many && !page.stays) list(StartIn.Which) else folders(StartUse.Open)
 
     /** Git, as that computer gets it, in a Terminal that stays: what it asks is answered there. */
     fun installGit(host: Computer) { fleet.finds.places(host.id)?.gitInstall?.ifEmpty { null }?.let { line(host, it) } }
