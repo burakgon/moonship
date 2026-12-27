@@ -129,6 +129,7 @@ internal class ListGalleryTest(private val look: Look) {
                 comes("gum")
                 comes("lumen", chat = ToldTab(3, "Say in three lines what this is", wrote = minutes(1)))
                 comes("kite", Coming.State.Failed, why = "github.com did not answer.", since = 120)
+                comes("tide", Coming.State.Failed, stopped = true, since = 180)
                 comes("atlas", Coming.State.Stopping)
                 project("orbit", ToldTab(1, "Keep the list still under a finger", wrote = hours(2)), mark = "O", color = 2)
                 wire()

@@ -89,8 +89,8 @@ internal class ToldComputer(val host: Computer) {
     }
 
     /** A project on its way, with the [chat] that waits for it. */
-    fun comes(title: String, state: Coming.State = Coming.State.Cloning, chat: ToldTab? = null, why: String = "", since: Long = 0) {
-        coming += Coming("c-$title", "k-$title", "/code/$title", title, "github.com/ada/$title", chat?.id, state, why, words = chat != null, since = now() - since)
+    fun comes(title: String, state: Coming.State = Coming.State.Cloning, chat: ToldTab? = null, why: String = "", stopped: Boolean = false, since: Long = 0) {
+        coming += Coming("c-$title", "k-$title", "/code/$title", title, "github.com/ada/$title", chat?.id, state, why, words = chat != null, since = now() - since, stopped = stopped)
         if (chat != null) comes += chat
     }
 

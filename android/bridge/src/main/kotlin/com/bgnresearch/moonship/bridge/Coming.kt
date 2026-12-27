@@ -23,6 +23,8 @@ data class Coming(
     val words: Boolean = false,
     /** Since which second, by its computer's clock; null where that does not tell. */
     val since: Long? = null,
+    /** A person stopped it: that is why it did not come. */
+    val stopped: Boolean = false,
 ) {
     enum class State {
         Cloning,
@@ -54,7 +56,7 @@ data class Coming(
             Coming(text("id").also { verify(it.safeLabel()) }, optString("key"), text("folder").also { verify(it.startsWith('/') && it.safeLabel(4096)) },
                 text("title").take(512).also { verify(it.isNotBlank()) }, optString("address").take(2048), (opt("terminal") as? Int)?.takeIf { it > 0 },
                 State.of(opt("state")), optString("why").take(1024), optString("detail").take(16_384), opt("words") == true,
-                (opt("since") as? Number)?.toLong()?.takeIf { it > 0 })
+                (opt("since") as? Number)?.toLong()?.takeIf { it > 0 }, opt("stopped") == true)
         }
     }
 }

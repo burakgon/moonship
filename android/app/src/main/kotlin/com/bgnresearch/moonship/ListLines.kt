@@ -567,7 +567,7 @@ private fun ComingLine(page: ListPage, host: Computer, row: ComingRow, gone: Boo
                 if (far != null) Text(far, color = ink.quiet, style = ListType.age, maxLines = 1, softWrap = false)
                 if (row.signal != Signal.None) StatusGlyph(Status.of(row.signal), size = ListSize.sign.grown())
             }
-            if (line != null) Text(line, color = lineInk(row.signal), style = ListType.line, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (line != null) Text(line, color = if (row.signal.rests) ink.muted else lineInk(row.signal), style = ListType.line, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -155,13 +155,14 @@ class ProjectDirectoryTest {
         fun one(id: String, more: String) = """{"id":"$id","key":"${"0a".repeat(16)}","folder":"/work/gum","title":"gum","address":"github.com/charmbracelet/gum"$more}"""
         val told = listOf(one("c1", ""","state":"cloning","since":1766140440"""), one("c2", ""","terminal":7,"state":"trust","words":true"""), one("c3", ""","state":"stopping","terminal":0"""),
             one("c4", ""","state":"failed","why":"github.com did not answer.","detail":"fatal: unable to access","since":0"""), one("c5", ""","state":"unpacking""""),
-            one("c1", ""), "7", """{"id":"c6","title":"gum"}""", one("c7", "").replace("\"gum\"", "\" \"")).joinToString(",")
+            one("c6", ""","state":"failed","stopped":true"""), one("c1", ""), "7", """{"id":"c7","title":"gum"}""", one("c8", "").replace("\"gum\"", "\" \"")).joinToString(",")
         val list = ProjectDirectory { Reply.Text(listing.replace("\"bots\":[]", "\"coming\":[$told]")) }.list()!!
         assertEquals(3, list.workspaces.size)
-        assertEquals(listOf("c1", "c2", "c3", "c4", "c5"), list.coming.map { it.id })
-        assertEquals(listOf(Coming.State.Cloning, Coming.State.Trust, Coming.State.Stopping, Coming.State.Failed, Coming.State.Cloning), list.coming.map { it.state })
-        assertEquals(listOf(null, 7, null, null, null), list.coming.map { it.terminal })
-        assertEquals(listOf(1766140440L, null, null, null, null), list.coming.map { it.since })
+        assertEquals(listOf("c1", "c2", "c3", "c4", "c5", "c6"), list.coming.map { it.id })
+        assertEquals(listOf(Coming.State.Cloning, Coming.State.Trust, Coming.State.Stopping, Coming.State.Failed, Coming.State.Cloning, Coming.State.Failed), list.coming.map { it.state })
+        assertEquals(listOf(null, 7, null, null, null, null), list.coming.map { it.terminal })
+        assertEquals(listOf(1766140440L, null, null, null, null, null), list.coming.map { it.since })
+        assertEquals(listOf("c6"), list.coming.filter { it.stopped }.map { it.id })
         assertEquals("github.com did not answer." to "fatal: unable to access", list.coming[3].let { it.why to it.detail })
         assertEquals(list.coming, list.with(workspaces = emptyList()).coming)
         assertEquals(emptyList<Coming>(), ProjectDirectory { Reply.Text(listing) }.list()!!.coming)

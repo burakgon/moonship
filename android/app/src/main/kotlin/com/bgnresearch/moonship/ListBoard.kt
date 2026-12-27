@@ -330,8 +330,9 @@ private fun ListChoice.shows(block: Block, piece: Piece, row: Row, startOfDay: L
     else -> maxOf(piece.time.looked, piece.time.wrote, piece.mark?.let { block.stock.sidebar.list?.touched?.get(it) } ?: 0) >= startOfDay
 }
 
-/** How a project on its way goes, where no chat of its own says it. */
+/** How a project on its way goes, where no chat of its own says it. That a person stopped it is no failure. */
 private val Coming.signal get() = when {
+    stopped -> Signal.None
     state == Coming.State.Failed -> Signal.Failed
     terminal != null -> Signal.None
     goes -> Signal.Working
@@ -339,6 +340,7 @@ private val Coming.signal get() = when {
 }
 
 private val Coming.line get() = when {
+    stopped -> Said(word = R.string.turn_stopped)
     state == Coming.State.Failed -> Said(why)
     terminal == null && state == Coming.State.Trust -> Said(word = R.string.home_trust)
     else -> Said()

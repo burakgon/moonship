@@ -174,6 +174,14 @@ class ListBlocksTest {
         assertEquals(Signal.None, signal(Coming.State.Trust, "idle"))
     }
 
+    @Test fun aProjectThatThePersonStoppedOnItsWaySaysSoAndDidNotFail() {
+        fun rows(stopped: Boolean, filter: String = "all") = Coming("c1", "c1", "/code/gum", "gum", "github.com/orbit/gum", null, Coming.State.Failed, if (stopped) "" else "It did not answer.",
+            stopped = stopped).let { way -> listOf(Stock(emptyList(), Sidebar(), emptyMap(), coming = listOf(way)), choice = ListChoice(filter)).filterIsInstance<ComingRow>() }
+        assertEquals(listOf(Signal.None to Said(word = R.string.turn_stopped)), rows(stopped = true).map { it.signal to it.line })
+        assertEquals(listOf(Signal.Failed to Said("It did not answer.")), rows(stopped = false).map { it.signal to it.line })
+        assertEquals(0 to 1, rows(stopped = true, "needs").size to rows(stopped = false, "needs").size)
+    }
+
     @Test fun theShellsOfAComputerThatStandsAloneAreInNoDrawer() {
         val shells = Stock(emptyList(), Sidebar(listOf(Pane.Terminal(1), Pane.Terminal(2))), listOf(1, 2).associateWith { Tab(Facts(it, title = "Shell $it"), Signal.None) }, "nas", "nas",
             alone = "No Project", bare = true).blocks()
