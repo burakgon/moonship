@@ -250,6 +250,13 @@
 "Its setup was not started. Its folder is not trusted." = "Kurulumu başlatılmadı. Klasörüne güvenilmiyor.";
 "It has not started yet." = "Henüz başlamadı.";
 "Cloned %1$@ to %2$@" = "%1$@ klonlandı: %2$@";
+"Made %@, with Git" = "%@ Git ile oluşturuldu";
+"Made %@, without Git" = "%@ Git olmadan oluşturuldu";
+"Added %@ to your projects" = "%@ projelerinize eklendi";
+"In %@, without a project" = "%@ içinde, proje olmadan";
+"Made %1$@ from %2$@, in a folder of its own" = "%1$@, %2$@ üzerinden kendi klasöründe oluşturuldu";
+"Made %1$@ from pull request #%2$@, in a folder of its own" = "%1$@, #%2$@ numaralı pull request’ten kendi klasöründe oluşturuldu";
+"Made %@, in a folder of its own" = "%@ kendi klasöründe oluşturuldu";
 "Copying %1$@ files from %2$@" = "%2$@ bilgisayarından %1$@ dosya kopyalanıyor";
 "Copying %1$@ from %2$@" = "%2$@ bilgisayarından %1$@ kopyalanıyor";
 "Could not copy %1$@ files from %2$@" = "%2$@ bilgisayarından %1$@ dosya kopyalanamadı";

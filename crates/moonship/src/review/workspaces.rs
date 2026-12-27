@@ -125,6 +125,13 @@ impl Base {
         let name = if self.detail == "Remote branch" { self.name.split_once('/').map(|(_, branch)| branch) } else { Some(self.name.as_str()) };
         name.filter(|name| *name != "HEAD").map(str::to_owned)
     }
+
+    /// What starts there, or at the `commit` that was said, begins from as a
+    /// person calls it.
+    fn called(&self, commit: Option<&str>) -> Option<crate::projects::begin::first::From> {
+        let called = commit.map(|commit| commit.chars().take(7).collect()).or_else(|| self.branch());
+        called.map(crate::projects::begin::first::From::Branch)
+    }
 }
 
 impl Project {
@@ -642,6 +649,8 @@ pub(crate) struct Point {
     pub base: Base,
     /// What is checked out in the folder that was asked.
     pub here: Base,
+    /// A commit was said, and not a branch.
+    exact: bool,
 }
 
 impl Point {
@@ -669,7 +678,12 @@ impl Point {
             From::Commit(hash) => (usual(), Some(hash)),
         };
         let (base, head) = aim(&root, &project, key, commit)?;
-        Ok(Self { dir: root, main, head, base, here })
+        Ok(Self { dir: root, main, head, base, here, exact: commit.is_some() })
+    }
+
+    /// As a person calls it.
+    pub fn called(&self) -> Option<crate::projects::begin::first::From> {
+        self.base.called(self.exact.then_some(self.head.as_str()))
     }
 
     /// Its usual branch as the list of its repository has it: marked there,
@@ -731,6 +745,7 @@ fn create(
         return Err(Issue::Invalid);
     }
     let (base, mut head) = aim(root, project, base, creation.commit.as_deref())?;
+    creation.called = creation.called.take().or_else(|| base.called(creation.commit.as_ref().map(|_| head.as_str())));
     let target = Path::new(&project.destination).join(&label);
     let path = target.to_str().ok_or(Issue::NoAccess)?;
     let primary = project.checkouts.iter().find(|c| c.main).map_or(root, |c| c.path.as_str());

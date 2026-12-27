@@ -8,6 +8,7 @@
 use super::*;
 use crate::chat::SetupPlan;
 use crate::chat::drive::{Event, path_words};
+use crate::projects::begin::first;
 use crate::projects::begin::place::{self, Placed};
 use std::os::unix::process::CommandExt;
 
@@ -54,16 +55,20 @@ impl Host {
     fn becomes_chat(&mut self, key: &str, placed: &Placed) -> String {
         let begun = self.talk.head.clone();
         let mut head = J::obj().with("folder", placed.folder.as_str()).with("begin", "").with("placed", key).with("owed", J::Null);
-        let mut setups = Vec::new();
+        let (mut setups, mut says) = (Vec::new(), Vec::new());
         // As a new chat takes them: a word, and its value.
         for [flag, value] in placed.argv.get(2..).unwrap_or_default().as_chunks().0 {
             match flag.as_str() {
                 "--model" | "--effort" | "--mode" => head.set(flag.trim_start_matches('-'), value.as_str()),
+                "--says" => says.extend(first::given(value)),
                 flag => drop(SetupPlan::take(&mut setups, flag, value)),
             }
         }
         self.talk.as_one();
         self.talk.apply(Event::Head(SetupPlan::keep(&SetupPlan::named(setups), head)), self.driver.as_mut());
+        for note in says {
+            self.talk.put(note);
+        }
         if !placed.warning.is_empty() {
             self.talk.put(J::obj().with("id", "placed-amiss").with("kind", "note").with("tone", "bad").with("text", placed.warning.as_str()));
         }

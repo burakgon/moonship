@@ -896,6 +896,13 @@ has no `turn`; a message sent into a running turn has it.
             `"of":"asleep|waking|asks"`, id `asleep`: how an agent stands that was put to sleep (above).
             `"of":"clone"` (0.50), the first of a chat whose folder was cloned for it: "Cloned ada/orbit to
             ~/Developer/orbit", with `"clone":{"address","folder"}`. `"of":"copied"` (0.50): "Copied .env from This Mac".
+            `"of":"made|added|place|branch"` (0.50), before all else in a chat that was begun in something new, with the
+            parts under that name for an app that draws it itself: "Made ~/Developer/orbit, with Git",
+            `"made":{"folder","git"}`; "Added ~/work/orbit to your projects", `"added":{"folder"}`; "In ~, without a
+            project", `"place":{"folder"}`; "Made ms/login from main, in a folder of its own",
+            `"branch":{"name","folder","from"}`, with `pull`, a number, in place of `from` where it began from a pull
+            request, and with neither where several repositories began from different ones. In a project that was there
+            already only a new branch says so.
             Before such a chat's agent starts there may be `not-copied`, a line for each, ".env was not copied: this
             repository would commit it.", with the actions `copy-again` ("Try Again") and `copy-without` ("Go On Without
             It", of several "Go On Without Them"), and `not-started`, why it got no place or its agent did not start,

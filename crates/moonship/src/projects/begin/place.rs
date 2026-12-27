@@ -8,7 +8,7 @@ use super::super::cloning::{self, Job};
 use super::super::{creation, exchange, look, making, settings};
 use super::order::{Behind, Order, Start};
 use super::record::{Record, step};
-use super::{add_as, fetch, private};
+use super::{add_as, fetch, first, private};
 use crate::chat::js::J;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -36,6 +36,9 @@ pub(crate) struct Waiting {
     pub start: Start,
     /// What stayed behind on another computer.
     pub from: Option<Behind>,
+    /// The line that its conversation begins with, where something was made
+    /// or added for it.
+    pub first: Option<J>,
 }
 
 /// Where the start `key` waits: what the Core opens its program in.
@@ -61,7 +64,7 @@ pub(crate) fn waiting(key: &str) -> Option<Waiting> {
     let record = Record::read(key).filter(|record| record.step() == step::COMING && !record.str("chat").is_empty())?;
     let order = Order::parse(record.str("order")).ok()?;
     // What stayed behind is known by the order that cloned it.
-    let first = || Order::parse(Record::read(record.str("asked"))?.str("order")).ok()?.from;
+    let behind = || Order::parse(Record::read(record.str("asked"))?.str("order")).ok()?.from;
     let clone = record.flag("clone");
     Some(Waiting {
         key: key.to_owned(),
@@ -72,7 +75,8 @@ pub(crate) fn waiting(key: &str) -> Option<Waiting> {
         clone,
         asks: (clone || record.flag("asks")) && runs(&order),
         apart: order.apart,
-        from: order.from.clone().or_else(first),
+        first: first::of(&record, &order),
+        from: order.from.clone().or_else(behind),
         start: order.start?,
     })
 }
@@ -260,13 +264,14 @@ pub(super) enum Point {
     /// The project's usual branch.
     Usual,
     Branch(String),
-    Commit(String),
+    /// The commit of a pull request, and its number.
+    Pull(u64, String),
 }
 
 pub(super) fn point(record: &Record, order: &Order) -> Point {
     let commit = Some(record.str("at")).filter(|at| !at.is_empty()).map(str::to_owned).or_else(|| Job::load(record.str("id")).map(|job| job.commit).filter(|commit| !commit.is_empty()));
     match (order.pull, commit) {
-        (Some(_), Some(commit)) => Point::Commit(commit),
+        (Some(number), Some(commit)) => Point::Pull(number, commit),
         _ if !order.branch.is_empty() => Point::Branch(order.branch.clone()),
         _ => Point::Usual,
     }
@@ -280,13 +285,14 @@ pub(super) fn put(core: &UnixStream, id: &str, start: &Start, task: Option<&str>
     let stream = || core.try_clone().map_err(|_| super::super::UPDATE.to_owned());
     let mut options = start.options(task);
     let from = match point {
-        Point::Branch(name) if apart => from_branch(stream()?, id, name)?,
-        Point::Commit(commit) if apart => Some(("--commit", commit.clone())),
+        Point::Branch(name) if apart => Some(from_branch(stream()?, id, name)?),
+        Point::Pull(number, commit) if apart => Some(("--commit", commit.clone(), first::From::Pull(*number))),
         _ => None,
     };
-    if let Some((flag, value)) = &from {
+    if let Some((flag, value, _)) = &from {
         options.extend([*flag, value]);
     }
+    let called = from.as_ref().map(|(.., called)| called);
     let answered = |made: String| {
         let made = J::parse(&made).ok_or(super::super::CHECK)?;
         Ok((made.num("terminal").map_or(0, |n| n as u64), made.str("warning").unwrap_or_default().to_owned()))
@@ -299,7 +305,7 @@ pub(super) fn put(core: &UnixStream, id: &str, start: &Start, task: Option<&str>
     let names: Vec<String> = if !nameless { vec![start.name.clone()] } else { (1..=200).map(|n| format!("Workspace {n}")).collect() };
     let mut why = super::super::NAME_USED.to_owned();
     for name in names {
-        let made = if apart { creation::create(stream()?, id, &name, &options) } else { creation::share(stream()?, id, &name, &options) };
+        let made = if apart { creation::create_from(stream()?, id, &name, &options, called.cloned()) } else { creation::share(stream()?, id, &name, &options) };
         match made {
             Ok(made) => return answered(made),
             Err(taken) if taken == super::super::NAME_USED || taken == crate::review::workspaces::Issue::Conflict.message() => why = taken,
@@ -324,8 +330,8 @@ fn again(core: &UnixStream, id: &str, args: &[J], task: Option<&str>) -> Result<
 /// How a new branch from the one that `said` is about is asked for: by that
 /// branch of the server's as the project's list has it, or one of that name
 /// here, so that what comes of it later goes back to it; by its commit where
-/// the list is too long.
-fn from_branch(core: UnixStream, id: &str, said: &str) -> Result<Option<(&'static str, String)>, String> {
+/// the list is too long. And which it is.
+fn from_branch(core: UnixStream, id: &str, said: &str) -> Result<(&'static str, String, first::From), String> {
     let told = J::parse(&creation::bases(core, id)?).ok_or(super::super::CHECK)?;
     let bases = told.arr("bases");
     let mut stream = crate::cli::connect().map_err(|_| super::super::UPDATE)?;
@@ -334,10 +340,10 @@ fn from_branch(core: UnixStream, id: &str, said: &str) -> Result<Option<(&'stati
         let of_the_server = |base: &&J| base.str("detail") == Some("Remote branch") && base.str("name").and_then(|told| told.split_once('/')).is_some_and(|(_, branch)| branch == name);
         let base = bases.iter().find(of_the_server).or_else(|| bases.iter().find(|base| base.str("name") == Some(&name)));
         if let Some(key) = base.and_then(|base| base.str("key")) {
-            return Ok(Some(("--base", key.to_owned())));
+            return Ok(("--base", key.to_owned(), first::From::Branch(name)));
         }
         if let Some(commit) = fetch::commit(Path::new(&folder), &name) {
-            return Ok(Some(("--commit", commit)));
+            return Ok(("--commit", commit, first::From::Branch(name)));
         }
     }
     Err(format!("It has no branch {said}."))

@@ -48,6 +48,11 @@ pub struct Told {
     first: bool,
 }
 
+/// The computer behind what is said of it: only where there are several.
+fn on(host: &Host) -> String {
+    if host.called.is_empty() { String::new() } else { format!(" on {}", amid(&host.called)) }
+}
+
 /// Words beside those that count, and those.
 fn aside(words: impl Into<String>) -> Span {
     Span { style: ASIDE, ..loud(words) }
@@ -96,7 +101,7 @@ impl Told {
         let button = (goes_on && !stopping).then_some("Stop");
         let whose = whose(told.str("address").unwrap_or_default());
         let lead = if goes_on { "Cloning " } else { "Cloned " };
-        let on = if host.called.is_empty() { String::new() } else { format!(" on {}", amid(&host.called)) };
+        let on = on(host);
         let folder = host.short(told.str("folder").unwrap_or_default());
         // As wide as the widest number, so that nothing moves as it grows.
         let after = if goes_on { BESIDE + if goes { wide("100%") } else { wide(&says) } } else { 0. } + button.map_or(0., |name| BESIDE + button_wide(name));
@@ -135,6 +140,26 @@ impl Told {
         let from = |from: &str| amid(host.near(from).unwrap_or(from)).to_owned();
         let spans = parts.map_or_else(|| vec![aside(words)], |(files, of)| vec![aside("Copied "), loud(files), aside(format!(" from {}", from(of)))]);
         Told::new(Icon::File, &spans, width - TOLD)
+    }
+
+    /// What was made for the chat or came into the list, and where one
+    /// without a project is.
+    fn begun(of: &str, told: &J, host: &Host, width: f64) -> Told {
+        let text = |key: &str| told.str(key).unwrap_or_default();
+        let (folder, on) = (text("folder"), on(host));
+        let home = !host.home.is_empty() && folder == host.home;
+        let from = match told.num("pull") {
+            Some(pull) => format!(" from pull request #{pull}"),
+            None if text("from").is_empty() => String::new(),
+            None => format!(" from {}", text("from")),
+        };
+        let (icon, lead, what, rest) = match of {
+            "made" => (Icon::Folder, "Made ", host.short(folder), format!("{on}, {} Git", if told.flag("git") { "with" } else { "without" })),
+            "added" => (Icon::Folder, "Added ", host.short(folder), format!("{on} to your projects")),
+            "branch" => (Icon::Branch, "Made ", text("name").to_owned(), format!("{from}, in a folder of its own")),
+            _ => (if home { Icon::Home } else { Icon::Folder }, "In ", host.short(folder), on),
+        };
+        Told::new(icon, &[aside(lead), loud(what), aside(rest)], width - TOLD)
     }
 
     /// Where the conversation goes on, what stayed where it was, and Undo
@@ -204,12 +229,19 @@ impl Told {
     }
 }
 
+/// Whether an item only says what was made for the chat, or where it is:
+/// nothing was said in it by that.
+pub(super) fn begins(item: &Item) -> bool {
+    item.kind == "note" && matches!(item.str("of"), "made" | "added" | "place" | "branch")
+}
+
 /// The line of a note about how the folder came to be, laid out in a column
 /// `width` wide.
 pub(super) fn noted(item: &Item, host: &Host, width: f64) -> Option<Told> {
     match item.str("of") {
         "clone" => item.j.get("clone").map(|told| Told::clone(told, host, width, false)),
         "copied" => Some(Told::copied(item, host, width)),
+        of @ ("made" | "added" | "place" | "branch") => item.j.get(of).map(|told| Told::begun(of, told, host, width)),
         _ => None,
     }
 }
@@ -358,5 +390,23 @@ mod tests {
         assert_eq!((noted(&note, &near, 700.).unwrap().words().as_str(), noted(&note, &host(""), 700.).unwrap().words().as_str()), ("Copied .env from This Mac", "Copied .env from ada-mac"));
         // A note of any other kind is as it always was.
         assert!(noted(&Item::of(told(r#"{"id":"n","kind":"note","at":1,"text":"Copied .env"}"#), 1).unwrap(), &host(""), 700.).is_none());
+    }
+
+    #[test]
+    fn what_was_made_for_a_chat_is_told_with_its_computer_where_there_are_several() {
+        let line = |note: &str, called: &str| {
+            let line = noted(&Item::of(told(&format!(r#"{{"id":"n","kind":"note","at":1,{note}}}"#)), 1).unwrap(), &host(called), 700.).unwrap();
+            (line.icon, line.words())
+        };
+        let made = r#""of":"made","made":{"folder":"/Users/ada/Developer/x","git":true}"#;
+        assert_eq!(line(made, ""), (Icon::Folder, "Made ~/Developer/x, with Git".into()));
+        assert_eq!(line(&made.replace("true", "false"), "workbench").1, "Made ~/Developer/x on workbench, without Git");
+        assert_eq!(line(r#""of":"added","added":{"folder":"/srv/orbit"}"#, "This Computer").1, "Added /srv/orbit on this computer to your projects");
+        assert_eq!(line(r#""of":"place","place":{"folder":"/Users/ada"}"#, "workbench"), (Icon::Home, "In ~ on workbench".into()));
+        assert_eq!(line(r#""of":"place","place":{"folder":"/Users/ada/Downloads"}"#, ""), (Icon::Folder, "In ~/Downloads".into()));
+        let branch = r#""of":"branch","branch":{"name":"ms/login","folder":"/w/login","from":"main"}"#;
+        assert_eq!(line(branch, "workbench"), (Icon::Branch, "Made ms/login from main, in a folder of its own".into()));
+        assert_eq!(line(&branch.replace(r#""from":"main""#, r#""pull":812"#), "").1, "Made ms/login from pull request #812, in a folder of its own");
+        assert_eq!(line(&branch.replace(r#","from":"main""#, ""), "").1, "Made ms/login, in a folder of its own");
     }
 }

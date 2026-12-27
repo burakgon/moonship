@@ -389,6 +389,9 @@ pub(crate) struct Creation<'a> {
     pub branch: Option<String>,
     /// A commit to start from by its hash, in place of a branch's (0.31).
     pub commit: Option<String>,
+    /// What it starts from as a person calls it: none said, it is the name
+    /// of the branch, or the commit's.
+    pub called: Option<crate::projects::begin::first::From>,
     /// Why nothing was made, in words, where Git says one.
     pub why: String,
     /// It is made for a conversation that is there and goes to it once it
@@ -489,6 +492,8 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
                 return Ok(Answer::Created(created));
             }
             if let Some(saved) = call.saved {
+                use crate::projects::begin::first::{branch, says};
+                says(&mut core, &plan.agent, &branch(&created.branch, &created.path, creation.called.as_ref()));
                 return crate::projects::open_created(
                     &mut core, &saved.id, created, &first, &saved.title,
                 );

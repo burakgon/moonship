@@ -1,4 +1,5 @@
 //! CLI presentation of the same host-pinned workspace picker as the App.
+use super::begin::first;
 use super::together::{self, Project};
 use crate::chat::js::J;
 use crate::json::quoted;
@@ -124,6 +125,8 @@ pub(super) struct Options<'a> {
     /// What each of these starts from, by its id: a branch at its newest, or
     /// a commit.
     pub from: Vec<(&'a str, From<'a>)>,
+    /// What it starts from, where that has a name the list does not know.
+    pub called: Option<first::From>,
     /// For a conversation that goes there later ([`alone`]).
     pub alone: bool,
 }
@@ -226,6 +229,12 @@ pub(super) fn create(core: UnixStream, id: &str, title: &str, args: &[&str]) -> 
     created(core, id, title, options(args, CREATE)?)
 }
 
+/// The same from what goes by another name than its options say: a pull
+/// request, which they know by its commit.
+pub(super) fn create_from(core: UnixStream, id: &str, title: &str, args: &[&str], called: Option<first::From>) -> Result<String, String> {
+    created(core, id, title, Options { called, ..options(args, CREATE)? })
+}
+
 /// A new branch of project `id` from its usual one, in a folder of its own,
 /// for a conversation that is named by `words` and goes there once its agent
 /// can: with all that a new piece of work has, and nothing in it that runs. It
@@ -315,7 +324,7 @@ fn created(mut core: UnixStream, id: &str, title: &str, mut options: Options<'_>
         let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
         // Only a known collision before Git starts may try another name.
-        let mut creation = workspaces::Creation { task: options.task.filter(|_| !options.alone), alone: options.alone, choice: options.choice.clone(), latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), ..Default::default() };
+        let mut creation = workspaces::Creation { task: options.task.filter(|_| !options.alone), alone: options.alone, choice: options.choice.clone(), latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), called: options.called.clone(), ..Default::default() };
         match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
             Err(Issue::Conflict) => continue,
             Err(_) if !creation.why.is_empty() => return Err(creation.why),
@@ -381,7 +390,11 @@ pub(super) fn tab(mut core: UnixStream, id: &str, options: &[&str]) -> Result<St
 
 /// Work without a project in `folder`, begun with an agent, or a shell.
 pub(super) fn temp(mut core: UnixStream, folder: &str, options: &[&str]) -> Result<String, String> {
-    begin(&mut core, &["temp", folder], &self::options(options, TEMP)?)
+    let options = self::options(options, TEMP)?;
+    if let Some(at) = super::places::named(folder).ok().as_deref().and_then(Path::to_str) {
+        first::says(&mut core, options.agent, &first::at(at));
+    }
+    begin(&mut core, &["temp", folder], &options)
 }
 
 /// Asks the Core to begin `what` with the agent the options say, which is

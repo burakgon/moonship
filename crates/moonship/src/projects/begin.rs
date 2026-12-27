@@ -10,6 +10,7 @@
 //! waits for anything else, by a program in its Terminal ([`place`]).
 mod clone;
 pub(crate) mod coming;
+pub(crate) mod first;
 mod fetch;
 mod order;
 pub(crate) mod place;
@@ -142,7 +143,9 @@ fn carry_out(core: &mut UnixStream, record: &mut Record, order: &Order) -> Resul
                 there(record, &new.id, &new.folder);
             }
             Kind::Add => {
+                let listed = in_the_list(core, &order.folder);
                 let (id, folder) = add(core, &order.folder)?;
+                record.set("added", !listed);
                 there(record, &id, &folder);
             }
             Kind::Clone => return clone::carry_out(core, record, order),
@@ -175,6 +178,9 @@ fn start_in(core: &mut UnixStream, record: &mut Record, order: &Order) -> Result
             // An agent's own program has no other way to hear of a file.
             let words = start.files.iter().fold(start.words.clone(), |words, file| words + &crate::chat::path_words(&J::obj().with("path", file.as_str())));
             let point = place::point(record, order);
+            if let Some(note) = first::of(record, order) {
+                first::says(core, &start.agent, &note);
+            }
             match place::put(core, &id, start, Some(words.as_str()).filter(|words| !words.trim().is_empty()), order.apart, &point) {
                 Ok((terminal, warning)) => {
                     record.set("terminal", terminal);
@@ -386,6 +392,13 @@ pub(super) fn made_at(core: &mut UnixStream, folder: &str, title: &str, again: b
         settings::update(|store| settings::change(store, &real, "name", &[title]))?;
     }
     Ok((real, made))
+}
+
+/// Whether the folder is a project's by now, or in the repository of one.
+fn in_the_list(core: &mut UnixStream, folder: &str) -> bool {
+    let Ok(real) = Path::new(folder).canonicalize() else { return false };
+    let stands = checkout::folder(&real).to_str().and_then(|root| Stands::at(core, root).ok());
+    stands.is_some_and(|stands| matches!(stands.taken, Taken::Project(_)))
 }
 
 /// Adds the folder as a project, or finds the one it is: its id and the

@@ -36,6 +36,11 @@ impl Core {
             ["begin-add", id, folder] => self.projects.save_folder_as(Some(id), folder).map(text),
             ["begin-tab", id, agent, executable, after @ ..] => self.one_more_of(client, id, agent, executable, after).map(text),
             ["begin-over", id] => self.clone_over(id).map(|()| text(String::new())),
+            // Of two notes at most: the folder, and the branch in it.
+            ["begin-says", note] if self.firsts.get(&client).is_none_or(|said| said.len() < 2) => {
+                self.firsts.entry(client).or_default().push((*note).to_owned());
+                Ok(text(String::new()))
+            }
             _ => return None,
         })
     }

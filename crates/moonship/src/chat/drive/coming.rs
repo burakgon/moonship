@@ -168,6 +168,9 @@ impl Coming {
             }
         }
         let mut talk = Talk::create(&waits.chat, head)?;
+        if let Some(first) = waits.first.clone() {
+            talk.put(first);
+        }
         talk.begins_with(&super::claude::uuid_of(&waits.key), &waits.start);
         Ok(Self::again(waits, talk))
     }
@@ -695,7 +698,7 @@ mod tests {
         let at = folder.display().to_string();
         let from = Behind { computer: "This Mac".into(), root: "/w/gum".into(), private: vec![(".env".into(), 6)] };
         let start = Start { agent: "chat:claude".into(), ..Start::default() };
-        (Waiting { key: "0".repeat(32), chat: String::new(), at: at.clone(), folder: at, address: String::new(), clone: false, asks: false, apart: false, start, from: Some(from) }, folder)
+        (Waiting { key: "0".repeat(32), chat: String::new(), at: at.clone(), folder: at, address: String::new(), clone: false, asks: false, apart: false, start, from: Some(from), first: None }, folder)
     }
 
     /// The last of `id` in `events`, and the state of the chat.

@@ -356,7 +356,8 @@ the project, the agent, your words and your files. The computer it is for has al
 of it before it answers, and carries it out once, also where the window or the
 phone you gave it in is gone by then. Asked again because the answer was lost,
 it does nothing twice. It makes exactly the folder you were shown, or one
-sentence says why not. [Why it works this
+sentence says why not. A chat’s first line says what was made for it, or what came
+into your projects, and which branch it has and where that began. [Why it works this
 way](adr/0081-a-start-that-makes-or-brings-something-first-is-carried-out-once-by-its-computer.md).
 
 **A new project** has its folder, with those above it where they are missing, and

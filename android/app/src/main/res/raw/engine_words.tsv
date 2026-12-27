@@ -249,6 +249,13 @@ Its setup can read, change and run files here, and settings kept in the folder c
 Its setup was not started. Its folder is not trusted.	Kurulumu başlatılmadı. Klasörüne güvenilmiyor.
 It has not started yet.	Henüz başlamadı.
 Cloned %1$s to %2$s	%1$s klonlandı: %2$s
+Made %s, with Git	%s Git ile oluşturuldu
+Made %s, without Git	%s Git olmadan oluşturuldu
+Added %s to your projects	%s projelerinize eklendi
+In %s, without a project	%s içinde, proje olmadan
+Made %1$s from %2$s, in a folder of its own	%1$s, %2$s üzerinden kendi klasöründe oluşturuldu
+Made %1$s from pull request #%2$s, in a folder of its own	%1$s, #%2$s numaralı pull request’ten kendi klasöründe oluşturuldu
+Made %s, in a folder of its own	%s kendi klasöründe oluşturuldu
 Copying %1$s files from %2$s	%2$s bilgisayarından %1$s dosya kopyalanıyor
 Copying %1$s from %2$s	%2$s bilgisayarından %1$s kopyalanıyor
 Could not copy %1$s files from %2$s	%2$s bilgisayarından %1$s dosya kopyalanamadı

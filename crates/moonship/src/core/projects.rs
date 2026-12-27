@@ -555,10 +555,10 @@ impl Core {
     /// own, or in the one that a start waits in which this client places.
     pub(super) fn open_workspace(&mut self, client: RawFd, id: &str, (argv, env): Startup) -> Result<u32, String> {
         let folder = self.projects.folder(id)?;
-        let terminal = self
-            .stand_there(client, id, &folder, &argv, &env)
-            .unwrap_or_else(|| self.open_in(&argv, &folder, &env, None, Some(id), None))
-            .map_err(|_| "Cannot start the shell. Check the settings on this computer.")?;
+        self.says = self.firsts.remove(&client).unwrap_or_default();
+        let opened = self.stand_there(client, id, &folder, &argv, &env).unwrap_or_else(|| self.open_in(&argv, &folder, &env, None, Some(id), None));
+        self.says.clear();
+        let terminal = opened.map_err(|_| "Cannot start the shell. Check the settings on this computer.")?;
         self.keep_layout_now();
         Ok(terminal)
     }

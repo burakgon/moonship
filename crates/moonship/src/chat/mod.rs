@@ -71,7 +71,7 @@ pub use talk::begins;
 pub use talk::{NO_WORDS, valid_key};
 pub mod trust;
 
-use crate::projects::begin::place;
+use crate::projects::begin::{first, place};
 use js::J;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -429,10 +429,12 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                     "--setup" | "--setup-root" | "--setup-path" | "--setup-name" => {
                         SetupPlan::take(&mut new.setups, flag, &value);
                     }
+                    // What was made for it, over all that is said (0.50).
+                    "--says" => new.says.extend(first::given(&value)),
                     _ => return Err(USAGE.into()),
                 }
             }
-            program(Start::New(new)).map(|()| 0)
+            program(Start::New(Box::new(new))).map(|()| 0)
         }
         ["list"] => list().map(|()| 0),
         ["read", id] => read(id, false).map(|()| 0),
@@ -493,7 +495,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
 enum Start<'a> {
     Play(&'a str),
     Open(&'a str, As),
-    New(New<'a>),
+    New(Box<New<'a>>),
     /// The start by its key, whose repository is cloned first, or whose
     /// files are on their way (`drive::coming`).
     Begin(&'a str),
@@ -527,6 +529,8 @@ struct New<'a> {
     message: Option<String>,
     /// What runs before the agent's first process, one after the other.
     setups: Vec<SetupPlan>,
+    /// The lines it begins with: what was made for it.
+    says: Vec<J>,
     /// A chat of this computer it begins as a copy of, up to the end of the
     /// turn of an item of it; and whether that is a side question.
     /// The chat, the item, and how (`--as`).
@@ -554,8 +558,9 @@ fn program(start: Start) -> Result<(), String> {
         Start::New(new) => (SetupPlan::named(new.setups.clone()), false),
         _ => (Vec::new(), true),
     };
+    let says = if let Start::New(new) = &start { new.says.clone() } else { Vec::new() };
     let with_setup = |head: J| SetupPlan::keep(&setups, head);
-    let (talk, driver): (talk::Talk, Box<dyn drive::Driver>) = match start {
+    let (mut talk, driver): (talk::Talk, Box<dyn drive::Driver>) = match start {
         Start::Play(file) => {
             let (head, player) = play::load(file)?;
             let chat = journal::new_id()?;
@@ -894,6 +899,9 @@ fn program(start: Start) -> Result<(), String> {
             (talk, Box::new(claude))
         }
     };
+    for note in says {
+        talk.put(note);
+    }
     // The setup first, before the agent's first process; opened again in
     // the middle of it, it is not run again by itself.
     let driver = if again { drive::setup::Setup::again(driver, &talk) } else { drive::setup::Setup::before(driver, &talk.chat, setups) };

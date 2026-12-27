@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 /// What the feed keeps of the height when much stands at the foot, and the
 /// least a card is then, in points.
 const FEED_LEAST: f64 = 120.;
+/// How high the feed of an untouched chat is at least for a line at its top
+/// and the field in its middle.
+const FRESH_LEAST: f64 = 160.;
 /// What the feed keeps while an approval's command needs the room.
 const FEED_LEAST_ASKED: f64 = 60.;
 const CARD_LEAST: f64 = 116.;
@@ -307,11 +310,19 @@ impl Talk {
         self.conv.state.str("then") == Some("terminal") && self.composer.editing.is_none()
     }
 
+    /// Whether nothing was said here yet, so that the field stands in the
+    /// middle: what was made for the chat is said over it, at the top, where
+    /// the feed is high enough for both.
+    fn fresh(&self, high: f64) -> bool {
+        let items = &self.conv.items;
+        self.conv.ready && self.conv.state.get("clone").is_none() && items.iter().all(super::arriving::begins) && (items.is_empty() || high >= FRESH_LEAST)
+    }
+
     /// Draws what stands at the foot: the composer, the line over it, the
     /// notices, a panel and what the agent asks. Where the caret is, for
     /// the input method.
     pub fn paint_writing(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) -> Option<Rect> {
-        let fresh = self.conv.ready && self.conv.items.is_empty() && self.conv.state.get("clone").is_none();
+        let fresh = self.fresh(f64::from(frame.feed.height) / frame.scale);
         let empty = self.composer.empty();
         let files_ready = self.composer.files.iter().all(File::ready);
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
@@ -2612,6 +2623,18 @@ mod tests {
         assert!(!talk.fieldless() && high(&talk) == with);
         talk.put_back();
         assert!(talk.fieldless());
+    }
+
+    /// What was made for a chat is no word said in it: its field stays in the
+    /// middle until something is, but not over that line in a low pane.
+    #[test]
+    fn a_chat_that_only_says_what_was_made_for_it_is_as_one_in_which_nothing_was_said() {
+        let mut talk = chat();
+        assert!(talk.fresh(600.) && talk.fresh(100.));
+        hears(&mut talk, &[r#"{"n":3,"set":[{"id":"branch","kind":"note","at":0.875,"tone":"plain","text":"Made ms/login from main, in a folder of its own","of":"branch","branch":{"name":"ms/login","folder":"/w/login","from":"main"}}]}"#.into()]);
+        assert!(talk.fresh(600.) && !talk.fresh(100.));
+        hears(&mut talk, &[r#"{"n":4,"set":[{"id":"i1","kind":"user","at":1,"text":"Fix the login","state":"sent"}]}"#.into()]);
+        assert!(!talk.fresh(600.));
     }
 
     /// Each request that depends on the folder says which one the person saw.

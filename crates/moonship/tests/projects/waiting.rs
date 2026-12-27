@@ -605,6 +605,69 @@ fn a_pull_request_begins_in_a_branch_of_its_own_from_what_it_has_also_where_the_
     assert_eq!(host.fails(&["projects", "begin", &key(4), &clone(&folder, &format!(r#","branch":"fix/none","place":"branch"{}"#, start("codex", "The login", "")))]).trim_end(), "moonship: It has no branch fix/none.");
 }
 
+/// What Moonship says of the folder in the chat of `terminal` once its first
+/// turn is over: before all that is said there, and nothing of it after.
+#[track_caller]
+fn says_first(host: &Host, terminal: u64) -> Vec<String> {
+    let read = shows(host, terminal, r#""end":"done""#);
+    let notes = |read: &str| read.split(r#""kind":"note""#).skip(1).map(|note| field(note, "text").to_owned()).collect::<Vec<_>>();
+    let over = notes(read.split(r#""kind":"user""#).next().unwrap());
+    assert_eq!(notes(&read), over, "{read}");
+    over
+}
+
+#[test]
+fn a_chat_says_before_all_else_what_was_made_for_it_and_nothing_in_a_project_that_was_there() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    let chat = |more: &str| start("chat:claude", "Read it", more);
+    let begins = |n: u32, order: String| integer(&host.ok(&["projects", "begin", &key(n), &order]), "terminal");
+    let branch = || said_by_git(&workspace(&host), &["branch", "--show-current"]);
+    let made = begins(1, format!(r#"{{"kind":"new","folder":"~/Developer/notes"{}}}"#, chat("")));
+    assert_eq!(says_first(&host, made), ["Made ~/Developer/notes, with Git"]);
+    // Its parts are beside the words, and it is not said again by a chat that
+    // is begun there later.
+    let read = shown(&host, made);
+    assert!(read.contains(&format!(r#""of":"made","made":{{"folder":"{}","git":true}}"#, host.0.join("Developer/notes").display())), "{read}");
+    let list = host.ok(&["projects", "list"]);
+    let later = host.ok(&["projects", "share", field(&list, "id"), "Later", "--agent", "chat:claude", "--task", "Read it"]);
+    assert_eq!(says_first(&host, integer(&later, "terminal")), Vec::<String>::new());
+    // One that is there comes into the list with the first, and gets a branch
+    // with the second.
+    let orbit = host.repo();
+    let adds = |more: &str| format!(r#"{{"kind":"add","folder":"{}"{more}}}"#, orbit.display());
+    let added = begins(2, adds(&chat("")));
+    drop(trusts(&host, added));
+    assert_eq!(says_first(&host, added), ["Added ~/Orbit to your projects"]);
+    let apart = begins(3, adds(&format!(r#","place":"branch"{}"#, chat(""))));
+    assert_eq!(says_first(&host, apart), [format!("Made {} from main, in a folder of its own", branch())]);
+    // Without a project it says where it is.
+    let none = integer(&host.ok(&["projects", "temp", orbit.to_str().unwrap(), "--agent", "chat:claude", "--task", "Read it"]), "terminal");
+    assert_eq!(says_first(&host, none), ["In ~/Orbit, without a project"]);
+}
+
+/// The same where the chat was there before its place.
+#[test]
+fn a_chat_that_waited_says_what_was_made_for_it_before_what_was_written_meanwhile() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    let file = host.0.join("notes.txt");
+    fs::write(&file, "notes").unwrap();
+    let files = format!(r#","files":["{}"]"#, file.display());
+    let new = format!(r#"{{"kind":"new","folder":"~/Developer/notes"{}}}"#, start("chat:claude", "Read it", &files));
+    let made = integer(&host.ok(&["projects", "begin", &key(1), &new]), "terminal");
+    assert_eq!(says_first(&host, made), ["Made ~/Developer/notes, with Git"]);
+    // A clone says that it is one, and its branch what it began from.
+    let work = host.0.join("made/charm-gum.git");
+    git(&work, &["push", "--quiet", host.0.join("srv/charm/gum.git").to_str().unwrap(), "+fix/login:refs/pull/812/head"]);
+    let folder = host.0.join("gum");
+    let terminal = integer(&host.ok(&["projects", "begin", &key(2), &clone(&folder, &format!(r#","pull":812{}"#, start("chat:claude", "Look at it", "")))]), "terminal");
+    drop(trusts(&host, terminal));
+    let said = says_first(&host, terminal);
+    let branch = said_by_git(&workspace(&host), &["branch", "--show-current"]);
+    assert_eq!(said, ["Cloned charm/gum to ~/gum".to_owned(), format!("Made {branch} from pull request #812, in a folder of its own")]);
+}
+
 /// `tree/fix/login/src` in a link: a branch, and a folder in it. The page
 /// orders what stands there where nobody told it yet which is which.
 #[test]

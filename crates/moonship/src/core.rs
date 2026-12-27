@@ -321,6 +321,8 @@ struct Core {
     /// the other: of each the command, the folder of its repository in the
     /// project, the one it runs in and the workspace's name.
     begin: Vec<[String; 4]>,
+    /// The first lines of the chat that is opened next.
+    says: Vec<String>,
     runtime: Runtime,
     /// The path this Core was started from. A Handoff executes whatever
     /// binary is at this path at that moment.
@@ -435,6 +437,8 @@ struct Core {
     /// The connections that give a start its place in the Terminal it waits
     /// in.
     placing: BTreeMap<RawFd, begin::Placing>,
+    /// What the next chat that a connection has opened is to say first.
+    firsts: BTreeMap<RawFd, Vec<String>>,
     /// The Terminals into which only one connection's words go now, with
     /// what others wrote there meanwhile.
     gates: BTreeMap<u32, gate::Gate>,
@@ -1404,6 +1408,7 @@ impl Core {
         let exe = if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) };
         let mut core = Core {
             begin: Vec::new(),
+            says: Vec::new(),
             runtime,
             exe,
             began: Instant::now(),
@@ -1455,6 +1460,7 @@ impl Core {
             installs: BTreeMap::new(),
             runs: BTreeMap::new(),
             placing: BTreeMap::new(),
+            firsts: BTreeMap::new(),
             gates: BTreeMap::new(),
             opened: BTreeSet::new(),
             far_ends: far::FarEnds::default(),
@@ -2280,6 +2286,7 @@ impl Core {
         self.inboxes.remove(&fd);
         self.projects.client_gone(fd);
         self.placing.remove(&fd);
+        self.firsts.remove(&fd);
         self.turns.client_gone(fd);
         self.set_up.client_gone(fd);
         self.window_gone(fd);
@@ -3122,6 +3129,10 @@ impl Core {
             } else {
                 start = [exe, "begin".into()].into_iter().chain(told).chain(["--".into()]).chain(start).collect();
             }
+        }
+        let says = std::mem::take(&mut self.says);
+        if called.chat {
+            start.extend(says.into_iter().flat_map(|note| ["--says".to_owned(), note]));
         }
         let path = start.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", called.argv.first().map_or("", |s| s)))
