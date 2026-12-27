@@ -316,6 +316,8 @@ final class Computer: Identifiable {
         self.profile = profile
         id = profile.id
         selected = profile.selected
+        letGo = Self.gone.contains(profile.id.uuidString)
+        userStopped = letGo
         heldAlerts.tell = { [weak self] facts in self?.onStatus?(facts) }
     }
 
@@ -372,9 +374,33 @@ final class Computer: Identifiable {
         changed?()
     }
 
+    /// Its person disconnected it: it is out of the list, also once the app was
+    /// closed, until they connect it again.
+    private(set) var letGo: Bool {
+        didSet {
+            guard letGo != oldValue else { return }
+            Self.gone = Self.gone.filter { $0 != id.uuidString } + (letGo ? [id.uuidString] : [])
+        }
+    }
+    private static let goneKey = "let-go"
+    private static var gone: [String] {
+        get { UserDefaults.standard.stringArray(forKey: goneKey) ?? [] }
+        set { UserDefaults.standard.set(newValue.isEmpty ? nil : newValue, forKey: goneKey) }
+    }
+
+    /// As its page's Disconnect does.
+    func leave() {
+        disconnect()
+        letGo = true
+    }
+
+    /// Nothing of it is kept on this device any more.
+    static func forget(_ id: UUID) { gone.removeAll { $0 == id.uuidString } }
+
     func connect(credential: Credential? = nil, remember: Bool = false) {
         disconnect(permanent: false)
         userStopped = false
+        letGo = false
         if let credential {
             temporaryCredential = credential
             #if DEBUG && targetEnvironment(simulator)
@@ -1495,7 +1521,7 @@ final class Computer: Identifiable {
         for id in order where terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
         if newLink {
             for terminal in unanswered where terminals[terminal.id] === terminal {
-                onUnclosed?(terminal.facts.displayName)
+                onUnclosed?(terminal.called)
             }
             unanswered = []
         }

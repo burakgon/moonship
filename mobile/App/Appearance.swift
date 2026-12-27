@@ -4,6 +4,9 @@ import UIKit
 /// The colours of the screens around the Terminal. The two dark looks share
 /// the dark ones.
 enum Ink {
+    /// The brightest a list's words are. The system's own primary shines
+    /// through the glass of a column, and as bright where its row is fainter.
+    static let bright = Color.adaptive(light: 0x000000, dark: 0xffffff)
     static let secondary = Color.adaptive(
         page: (0x646876, 0x8e8e93), sheet: 0x9a9aa0, column: (0x646876, 0xaeaeb4), chosen: (0x545864, 0xd2d2d7))
     /// The quietest a word is written in, legible still on what it stands on,

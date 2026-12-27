@@ -191,7 +191,7 @@ struct TabStrip: View {
     }
 
     private func title(_ item: Tab, _ terminal: Terminal) -> String {
-        let name = TabNames.title(terminal.facts.displayName, folder: terminal.workspaceFolder)
+        let name = TabNames.title(terminal.called, folder: terminal.workspaceFolder)
         return item.panes > 1 ? "\(name) +\(item.panes - 1)" : name
     }
 }

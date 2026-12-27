@@ -1,0 +1,406 @@
+import Foundation
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+/// The order of the list over the hours in which the phone is used and is not,
+/// with computers that answer late and clocks that differ. Which place each
+/// project takes in it `docs/cases/order.txt` says.
+@MainActor @Suite struct TheListWhileItIsUsed {
+    /// A phone with a clock of its own, and what it keeps.
+    @MainActor private final class Phone {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let store: UserDefaults
+        private let suite = "list-keeper-" + UUID().uuidString
+        let host = UUID()
+
+        init() { store = UserDefaults(suiteName: suite)! }
+        func end() { store.removePersistentDomain(forName: suite) }
+
+        func keeper() -> ListKeeper { ListKeeper(store: store) { [unowned self] in now } }
+
+        /// A project written in so many seconds ago by the clock of its
+        /// computer, which is `ahead` of the phone's.
+        func project(_ name: String, _ ago: TimeInterval, ahead: TimeInterval = 0) -> ListDrawer {
+            let time = UInt64(now.timeIntervalSince1970 + ahead - ago)
+            return ListDrawer(
+                id: ListDrawer.key(host, name), host: host, kind: .project, root: name, name: name,
+                blocks: [ListBlock(line: .init(key: "a1", wrote: time, looked: time), rows: [], put: nil)],
+                time: Wrote(wrote: time, looked: time), ahead: ahead)
+        }
+
+        /// The same, written in now.
+        func written(_ drawer: ListDrawer) -> ListDrawer {
+            var drawer = drawer
+            let time = UInt64(now.timeIntervalSince1970 + drawer.ahead)
+            drawer.time = Wrote(wrote: time, looked: time)
+            drawer.blocks = [ListBlock(line: .init(key: "a1", wrote: time, looked: time), rows: [], put: nil)]
+            return drawer
+        }
+    }
+
+    private func names(_ shown: [ListOrder.Shown]) -> [String] {
+        shown.map { $0.key.split(separator: "\t").last.map(String.init)! + ($0.open ? "" : " shut") }
+    }
+
+    /// The first touch after an hour changes nothing under itself: the list was
+    /// made anew before it was seen.
+    @Test func theOrderHoldsWhileThePhoneIsUsedAndIsMadeAnewAfterAnHour() {
+        let phone = Phone()
+        defer { phone.end() }
+        let keeper = phone.keeper()
+        var (orbit, notes) = (phone.project("orbit", 600), phone.project("notes", 7200))
+        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"])
+        phone.now += 60
+        keeper.touch()
+        notes = phone.written(notes)
+        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"], "Nothing moves that is open")
+        // Every touch holds it for an hour more.
+        phone.now += 3000
+        keeper.touch()
+        phone.now += 3000
+        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"])
+        phone.now += 700
+        keeper.returned()
+        #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
+        phone.now += 11
+        keeper.touch()
+        orbit = phone.written(orbit)
+        #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
+    }
+
+    /// A person who touches the screen while the computers are still on their
+    /// way has the list by what they tell, and not by what was kept: but never
+    /// under the finger.
+    @Test func theOrderIsMadeOfWhatTheComputersTellAlsoAfterAnEarlyTouch() {
+        let phone = Phone()
+        defer { phone.end() }
+        let keeper = phone.keeper()
+        var (orbit, notes) = (phone.project("orbit", 600), phone.project("notes", 7200))
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes"])
+        phone.now += 1
+        keeper.hand(down: true)
+        notes = phone.written(notes)
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes"], "A finger is on it")
+        phone.now += 1
+        keeper.hand(down: false)
+        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"], "It presses something now")
+        phone.now += 2
+        #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
+        // All have told theirs: from now on it holds, by that touch.
+        orbit = phone.written(orbit)
+        #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
+    }
+
+    /// One that never answers is not waited for longer than ten seconds.
+    @Test func aComputerThatDoesNotAnswerKeepsNoListOpen() {
+        let phone = Phone()
+        defer { phone.end() }
+        let keeper = phone.keeper()
+        var (orbit, notes) = (phone.project("orbit", 600), phone.project("notes", 7200))
+        keeper.touch()
+        phone.now += 5
+        notes = phone.written(notes)
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["notes", "orbit"])
+        phone.now += 6
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["notes", "orbit"])
+        orbit = phone.written(orbit)
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["notes", "orbit"])
+    }
+
+    /// How far a clock is ahead is read again and again and is never twice the
+    /// same: that is no writing of the person's.
+    @Test func anotherSecondOfAComputersClockIsNoWriting() {
+        let phone = Phone()
+        defer { phone.end() }
+        let keeper = phone.keeper()
+        let orbit = phone.project("orbit", 600)
+        var notes = phone.project("notes", 7200, ahead: 300)
+        _ = keeper.take([orbit, notes])
+        phone.now += 11
+        keeper.touch()
+        keeper.shut(notes.id)
+        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes shut"])
+        for ahead in [299.0, 298, 301] {
+            notes.ahead = ahead
+            #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes shut"], "\(ahead)")
+        }
+        // Written in, it comes to the top at once, and open.
+        notes = phone.written(notes)
+        #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
+    }
+
+    /// By this phone's own clock a computer whose clock is an hour ahead stands
+    /// no higher for it.
+    @Test func eachComputersTimesAreByItsOwnClock() {
+        let phone = Phone()
+        defer { phone.end() }
+        let ahead = phone.project("notes", 1200, ahead: 3600)
+        #expect(names(phone.keeper().take([ahead, phone.project("orbit", 600)])) == ["orbit", "notes"])
+        #expect(names(phone.keeper().take([ahead, phone.project("orbit", 1800)])) == ["notes", "orbit"])
+    }
+
+    @Test func whatAHandDidIsThereWithTheNextStartAndGoesWithItsComputer() {
+        let phone = Phone()
+        defer { phone.end() }
+        let (orbit, notes) = (phone.project("orbit", 600), phone.project("notes", 90_000))
+        var keeper = phone.keeper()
+        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes shut"])
+        keeper.shut(orbit.id)
+        keeper.open(notes.id)
+        #expect(names(keeper.take([orbit, notes])) == ["orbit shut", "notes"])
+        phone.now += 7200
+        keeper = phone.keeper()
+        #expect(names(keeper.take([orbit, notes])) == ["orbit shut", "notes"])
+        // Opened by hand it is open as if they had written there: for twelve hours.
+        phone.now += 11 * 3600
+        #expect(names(phone.keeper().take([orbit, notes])) == ["orbit shut", "notes shut"])
+        // Shut by hand it is shut until they write there.
+        #expect(names(phone.keeper().take([phone.written(orbit), notes])) == ["orbit", "notes shut"])
+
+        keeper.shut(orbit.id)
+        keeper.look(at: orbit.id)
+        #expect(phone.keeper().looked(at: orbit.id) > 0)
+        keeper.forget(phone.host)
+        #expect(phone.keeper().looked(at: orbit.id) == 0)
+        #expect(names(phone.keeper().take([phone.project("orbit", 60)])) == ["orbit"])
+    }
+}
+
+/// The list of several computers, as the app's own window has it.
+@MainActor @Suite struct TheListOfSeveralComputers {
+    private let fleet = Fleet(windows: ProfileWindows())
+
+    /// A computer with one project and an agent in it, written to so many
+    /// seconds ago.
+    private func computer(_ name: String, _ project: String, _ id: TerminalID, _ ago: UInt64) throws -> Computer {
+        let host = fleet.add(Profile(name: name, endpoint: .init(host: "\(name).invalid", user: "dev")))
+        host.state = .online
+        host.projects.take(
+            try ProjectCatalog(
+                reading: Data(
+                    #"""
+                    {"version":1,"agents":[],"begin":1,"workspaces":[{"id":"w-\#(name)","root":"/code/\#(project)","project":"\#(project)",
+                    "name":"\#(project)","folder":"/code/\#(project)","branch":"main","terminals":[\#(id)],"git":true}]}
+                    """#.utf8)), on: host)
+        var facts = Facts(id: id)
+        (facts.program, facts.app, facts.status, facts.title) = ("claude", "claude-code", "working", "Agent \(id)")
+        host.facts[id] = facts
+        host.terminals[id] = Terminal(id: id, host: host)
+        let time = UInt64(Date.now.timeIntervalSince1970) - ago
+        var list = ListState()
+        list.wrote = WroteTimes(
+            rows: [.terminal(id): Wrote(wrote: time, looked: time)],
+            projects: ["/code/" + project: Wrote(wrote: time, looked: time)])
+        host.layout.rows = [.terminal(id)]
+        host.layout.list = list
+        host.projects.arrange(on: host)
+        return host
+    }
+
+    /// The page as it stands now: each drawer with its computer, and the state
+    /// of its rows.
+    private func stands() -> [String] {
+        let drawers = fleet.drawers(of: fleet.listed)
+        let page = ListPage(drawers, ListOrder.fresh(drawers))
+        return page.rows.map { row in
+            let drawer = page.drawers[row.drawer]
+            if row.kind == .project {
+                return drawer.name + (drawer.computer.map { "@" + $0 } ?? "") + (drawer.lost ? " lost" : "")
+            }
+            let look = page.look(row)
+            return "- " + look.name + (look.state.rests ? "" : " \(look.state)")
+        }
+    }
+
+    @Test func theComputerThePhoneIsConnectedWithBearsNoNameAndTheOthersDo() throws {
+        defer { fleet.shutdown() }
+        let studio = try computer("Studio", "orbit", 1, 600)
+        #expect(stands() == ["orbit", "- Agent 1 working"], "One alone has no name anywhere")
+        let other = try computer("workbench", "notes", 2, 60)
+        #expect(stands() == ["notes@workbench", "- Agent 2 working", "orbit", "- Agent 1 working"])
+        // Another project of that name: both say which is which.
+        let third = try computer("attic", "orbit", 3, 6000)
+        #expect(stands().filter { !$0.hasPrefix("-") } == ["notes@workbench", "orbit@Studio", "orbit@attic"])
+
+        // It does not answer: its places stay, without a sign of work.
+        other.disconnect()
+        #expect(stands().prefix(2) == ["notes@workbench lost", "- Agent 2"])
+        #expect(stands().count == 6)
+        // The person disconnects one: it leaves the list at once.
+        third.leave()
+        #expect(stands() == ["notes@workbench lost", "- Agent 2", "orbit", "- Agent 1 working"])
+        #expect(fleet.listed.map(\.id) == [studio.id, other.id])
+    }
+
+    /// One the person disconnected is out of the list also when the app begins
+    /// again, until they connect it.
+    @Test func oneThatWasDisconnectedStaysOutUntilItIsConnected() throws {
+        defer { fleet.shutdown() }
+        _ = try computer("Studio", "orbit", 1, 600)
+        let other = try computer("workbench", "notes", 2, 60)
+        defer { Computer.forget(other.id) }
+        other.leave()
+        #expect(other.letGo && !Computer(other.profile).online && Computer(other.profile).letGo)
+        fleet.connect(other)
+        #expect(!other.letGo && !Computer(other.profile).letGo)
+        #expect(fleet.listed.count == 2)
+        // The only one of a phone stays: there is no list without it.
+        let one = Fleet(windows: ProfileWindows())
+        defer { one.shutdown() }
+        let alone = one.add(Profile(name: "Box", endpoint: .init(host: "box.invalid", user: "dev")))
+        defer { Computer.forget(alone.id) }
+        alone.leave()
+        #expect(one.listed.map(\.id) == [alone.id])
+    }
+
+    /// What a computer told last is on this phone: the next start has every
+    /// place before that one answers, and a press leads to what stands there.
+    @Test func aStartHasEveryPlaceBeforeTheComputersAnswer() throws {
+        defer { fleet.shutdown() }
+        let (studio, other) = (try computer("Studio", "orbit", 1, 600), try computer("workbench", "notes", 2, 60))
+        defer { for host in [studio, other] { KeptLists.forget(host.id) } }
+        fleet.keepLists()
+        KeptLists.reread()
+
+        let next = Fleet(windows: ProfileWindows())
+        defer { next.shutdown() }
+        for host in [studio, other] { _ = next.add(host.profile) }
+        let drawers = next.drawers(of: next.listed)
+        let page = ListPage(drawers, ListOrder.fresh(drawers))
+        #expect(page.drawers.map(\.name) == ["notes", "orbit"])
+        #expect(page.drawers.filter { !$0.lost }.isEmpty)
+        let looks = page.rows.filter(\.kind.isWork).map(page.look)
+        #expect(looks.map(\.name) == ["Agent 2", "Agent 1"])
+        // How it went nobody knows, but when they last wrote there.
+        #expect(looks.filter { !$0.state.rests || $0.age == nil }.isEmpty)
+        let row = try #require(page.rows.first { $0.kind.isWork })
+        guard case .tab(2) = page.lead(.name, row) else {
+            Issue.record("It leads to \(page.lead(.name, row))")
+            return
+        }
+        next.follow(page.lead(.name, row), of: page.drawers[row.drawer])
+        #expect(next.current?.id == other.id && next.current?.selected == 2)
+
+        // Forgotten, nothing of it is here.
+        KeptLists.forget(other.id)
+        KeptLists.reread()
+        #expect(KeptLists.of(other.id) == nil && KeptLists.of(studio.id) != nil)
+    }
+
+    /// A second computer that is reached over SSH alone has one drawer, by when
+    /// it was in front last; alone it has no heading, for the title is its name.
+    @Test func aComputerReachedOverSSHIsADrawerOfItsOwn() throws {
+        defer { fleet.shutdown() }
+        let box = fleet.add(Profile(name: "Box", endpoint: .init(host: "box.invalid", user: "dev"), mode: .tmux))
+        defer { fleet.list.forget(box.id) }
+        box.state = .online
+        let id = box.shells.add(.init(program: .tmux, session: "notes"))
+        box.syncShells()
+        let alone = fleet.drawers(of: fleet.listed)
+        #expect(ListPage(alone, ListOrder.fresh(alone), untitled: true).rows.map(\.kind) == [.sessions])
+
+        _ = try computer("Studio", "orbit", 1, 600)
+        #expect(stands().first == "orbit")
+        fleet.list.look(at: ListDrawer.key(box.id, ""))
+        let drawers = fleet.drawers(of: fleet.listed)
+        let page = ListPage(drawers, ListOrder.fresh(drawers))
+        #expect(page.drawers.map(\.name) == ["Box", "orbit"])
+        #expect(page.drawers[0].computer == nil && page.drawers[1].computer == nil)
+        #expect(page.rows.map(\.kind).prefix(2) == [.project, .sessions])
+        guard case .tab(id) = page.lead(.name, page.rows[0]) else {
+            Issue.record("It leads to \(page.lead(.name, page.rows[0]))")
+            return
+        }
+    }
+
+    /// A project on its way says how much of it is there for as long as its row
+    /// is in sight: in its heading, or where it has a chat, in the row of that.
+    @Test func aProjectOnItsWaySaysHowMuchOfItIsThere() async throws {
+        var (coming, percent) = (
+            #"{"id":"c1","folder":"/code/gum","title":"gum","state":"cloning"}"#, #","percent":43"#
+        )
+        let computer = try await ScriptedComputer([
+            "list": { _ in
+                #"""
+                {"version":1,"agents":[],"begin":1,"coming":[\#(coming)],"workspaces":[{"id":"w","root":"/shop","project":"shop",
+                "name":"shop","folder":"/shop","branch":"main","terminals":[1],"git":true}]}
+                """#
+            },
+            "coming": { _ in #"{"version":1,"state":"cloning"\#(percent)}"# },
+        ])
+        defer { computer.stop() }
+        let host = computer.host
+        /// What its rows say, and which of them asks its computer.
+        func stands() -> [String] {
+            let drawers = host.listing.drawers(on: host.id, called: "Studio").filter { $0.coming != nil }
+            let page = ListPage(drawers, ListOrder.fresh(drawers))
+            return page.rows.map { row in
+                let told = page.heading(row)
+                let says = row.kind == .project ? told.arrived.map(ComingProject.percent) ?? "" : page.look(row).line
+                return says + (page.arriving(row) == nil ? "" : " asks")
+            }
+        }
+        #expect(stands() == [" asks"])
+        let project = try #require(host.projects.coming.first)
+        let watching = Task { await host.projects.watch(project, on: host) }
+        defer { watching.cancel() }
+        try await computer.until { host.projects.arrived == ["c1": 43] }
+        #expect(stands() == [ComingProject.percent(43) + " asks"])
+        // Nothing comes from its server: it does not say how much.
+        percent = #","waits":"github.com""#
+        try await computer.until { host.projects.arrived.isEmpty }
+        // Its chat says it, once it has one.
+        percent = #","percent":44"#
+        try await computer.until { host.projects.arrived == ["c1": 44] }
+        var facts = Facts(id: 7)
+        (facts.program, facts.app, facts.status, facts.title) = ("moonship", "claude-code", "working", "Look into it")
+        host.facts[7] = facts
+        host.terminals[7] = Terminal(id: 7, host: host)
+        host.layout.rows.append(.terminal(7))
+        coming = #"{"id":"c1","folder":"/code/gum","title":"gum","state":"cloning","terminal":7,"words":true}"#
+        host.projects.refresh(on: host)
+        try await computer.until { host.projects.coming.first?.terminal == 7 }
+        #expect(stands() == ["", String(localized: "Cloning…") + " " + ComingProject.percent(44) + " asks"])
+        // It is there, and nothing of it is kept.
+        coming = ""
+        host.projects.refresh(on: host)
+        try await computer.until { host.projects.coming.isEmpty }
+        #expect(host.projects.arrived.isEmpty && stands().isEmpty)
+        #expect(computer.asked("coming").allSatisfy { $0 == ["coming", "c1"] })
+    }
+
+    /// The row of what is in front beside the list, whatever that is.
+    @Test func theRowOfWhatIsInFrontIsLit() throws {
+        defer { fleet.shutdown() }
+        let studio = try computer("Studio", "orbit", 1, 600)
+        let other = try computer("workbench", "notes", 2, 60)
+        let drawers = fleet.drawers(of: fleet.listed)
+        var order = ListOrder()
+        var page = ListPage(drawers, order.take(0, drawers.map { $0.told { time, _ in time } }))
+        func lit(_ focus: ListFocus) -> String? {
+            page.lit(focus).flatMap { id in
+                page.rows.first { $0.id == id }.map { row in
+                    row.kind == .project ? page.drawers[row.drawer].name : page.look(row).name
+                }
+            }
+        }
+        #expect(lit(.tab(studio.id, 1)) == "Agent 1" && lit(.tab(other.id, 2)) == "Agent 2")
+        #expect(lit(.tab(other.id, 1)) == nil)
+        #expect(lit(.page(other.id, root: "/code/notes", work: nil)) == "notes")
+        // In a drawer that is shut its heading stands for it.
+        order.shut(ListDrawer.key(other.id, "/code/notes"))
+        page = ListPage(drawers, order.take(0, drawers.map { $0.told { time, _ in time } }))
+        #expect(lit(.tab(other.id, 2)) == "notes")
+    }
+}
+
+extension ListOrder {
+    /// How drawers stand at the start of a window that nobody has touched.
+    fileprivate static func fresh(_ drawers: [ListDrawer]) -> [Shown] {
+        var order = ListOrder()
+        let now = UInt64(Date.now.timeIntervalSince1970)
+        return order.take(now, drawers.map { drawer in drawer.told { time, _ in time } })
+    }
+}

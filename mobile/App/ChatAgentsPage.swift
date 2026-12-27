@@ -74,7 +74,7 @@ struct ChatAgentsPage: View {
         .task(id: chat) { await read() }
         .task(id: feed.helpersApart) { await feed.bringHelpers() }
         .navigationTitle("Sub-agents")
-        .barSubtitle(terminal.facts.displayName)
+        .barSubtitle(terminal.called)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("chat-panel-agents")
     }

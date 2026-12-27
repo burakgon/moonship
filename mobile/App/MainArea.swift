@@ -317,7 +317,7 @@ private struct SessionName: ViewModifier {
 
     private var name: String {
         guard tabsInBar, let terminal = host.selectedTerminal else { return "" }
-        return TabNames.title(terminal.facts.displayName, folder: terminal.workspaceFolder)
+        return TabNames.title(terminal.called, folder: terminal.workspaceFolder)
     }
 
     func body(content: Content) -> some View {
@@ -709,7 +709,7 @@ struct PaneView: View {
             } label: {
                 HStack(spacing: 6) {
                     host.sign(of: terminal)
-                    Text(verbatim: TabNames.title(terminal.facts.displayName, folder: terminal.workspaceFolder))
+                    Text(verbatim: TabNames.title(terminal.called, folder: terminal.workspaceFolder))
                         .font(.footnote.weight(active ? .semibold : .regular)).lineLimit(1)
                 }
                 .foregroundStyle(active ? Color.primary : Ink.secondary)

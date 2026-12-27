@@ -664,19 +664,16 @@ extension Computer {
         for entry in entries {
             if entry.apart, let item = entry.row.workspace { apart.insert(item.id.word) }
             for agent in entry.agents {
-                // A workspace of one agent is called by its own name there.
                 agents.append(
                     .init(
-                        id: agent.id, mark: agent.mark, name: entry.one?.id == agent.id ? entry.name : agent.name,
-                        project: entry.project, line: agent.line, ago: agent.ago, state: agent.state, apart: entry.apart)
-                )
+                        id: agent.id, mark: agent.mark, name: agent.name, project: entry.project, line: agent.line,
+                        ago: agent.ago, state: agent.state, apart: entry.apart))
             }
-            for helper in entry.helpers {
-                let since = layout.since[helper.id].map { Int(clamping: clockNow > $0 ? clockNow - $0 : 0) }
+            for helper in entry.helpers.map(\.agent) {
                 agents.append(
                     .init(
                         id: helper.id, mark: helper.mark, name: helper.name, project: entry.project, line: helper.line,
-                        ago: since, state: helper.state))
+                        ago: helper.ago, state: helper.state))
             }
         }
         var workspaces = [String: (project: String, name: String)]()

@@ -11,6 +11,8 @@ struct ComputerPage: View {
     @State private var clearing = false
     /// How it is signed in to, as the Keychain has it.
     @State private var login: Login?
+    /// Says over the page's foot what came of putting its agents to sleep.
+    @State private var marking = ListMarking()
 
     private enum Login { case key, password }
 
@@ -23,19 +25,26 @@ struct ComputerPage: View {
             asks
             Section { if host.profile.byItself { reached } else { through } }
             Section {
+                QuietSleepItem(host: host, say: marking.say).labelStyle(.titleOnly)
                 NavigationLink("Diagnostics", value: MoreRoute.diagnostics).accessibilityIdentifier("diagnostics")
                 clear
             }
             Section {
                 if host.online || host.state == .dialing {
-                    Button("Disconnect") { host.disconnect() }.accessibilityIdentifier("computer-disconnect")
+                    Button("Disconnect") { host.leave() }.accessibilityIdentifier("computer-disconnect")
                 }
                 remove
             }
         }
         .accessibilityIdentifier("computer-page")
         .measures([host])
-        .pageFoot(cards: true) { ComputerFoot(host: host) }
+        .pageFoot(cards: true) {
+            VStack(spacing: 0) {
+                ListSaid(marking: marking).padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
+                ComputerFoot(host: host)
+            }
+            .animation(.snappy, value: marking.said?.id)
+        }
         .navigationTitle(Text(verbatim: name)).navigationBarTitleDisplayMode(.inline)
         .asksDeviceName(of: .computer(host.id))
         .task(id: host.state) {

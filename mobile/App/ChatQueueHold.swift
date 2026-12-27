@@ -285,6 +285,21 @@ struct HoldToMove: UIGestureRecognizerRepresentable {
 
     @objc private func tick(_ link: CADisplayLink) { goes(for: link.targetTimestamp - link.timestamp) }
 
+    /// So near to an end of what is seen of the list it scrolls by itself, and
+    /// at most so fast: in points, and in points a second.
+    private static let edge: CGFloat = 56
+    private static let speed: CGFloat = 900
+
+    /// How far a list goes on by itself in `time` under a finger that is near
+    /// an end of what is `seen` of it: the nearer, the faster. One that came
+    /// down `from` there does not take it along before it moves that way.
+    static func pull(_ finger: CGFloat, from: CGFloat, in seen: CGRect, for time: TimeInterval) -> CGFloat {
+        guard seen.height > 4 * edge else { return 0 }
+        let over = finger < from ? (seen.minY + edge - finger) / edge : 0
+        let under = finger > from ? (finger - seen.maxY + edge) / edge : 0
+        return (over > 0 ? -min(1, over) : max(0, min(1, under))) * speed * time
+    }
+
     func goes(for time: TimeInterval) {
         // Gone from under the finger, nothing is held any more.
         guard let hold, let one, let view = hold.view, let window = view.window,
@@ -295,7 +310,7 @@ struct HoldToMove: UIGestureRecognizerRepresentable {
         let seen = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: window)
         // So much of them lies over what is seen, and under it.
         let (over, under) = (max(0, seen.minY - finger + y), max(0, finger - y + reach - seen.maxY))
-        let by = min(under, max(-over, ListCarrier.pull(finger, from: from, in: seen, for: time)))
+        let by = min(under, max(-over, Self.pull(finger, from: from, in: seen, for: time)))
         if by != 0 {
             self.list = list
             (list as? ChatCollectionView)?.carried = true
@@ -306,5 +321,21 @@ struct HoldToMove: UIGestureRecognizerRepresentable {
         guard now != y else { return }
         y = now
         one.step(.moved, y)
+    }
+}
+
+extension CADisplayLink {
+    /// As often as the display can.
+    @MainActor func hastens(in window: UIWindow?) {
+        let rate = Float(window?.windowScene?.screen.maximumFramesPerSecond ?? 60)
+        preferredFrameRateRange = CAFrameRateRange(minimum: min(60, rate), maximum: rate, preferred: rate)
+    }
+}
+
+extension UIView {
+    /// What in it opens a menu at a touch.
+    var menuButtons: [UIControl] {
+        let own = (self as? UIControl).flatMap { $0.showsMenuAsPrimaryAction ? $0 : nil }
+        return subviews.flatMap(\.menuButtons) + (own.map { [$0] } ?? [])
     }
 }

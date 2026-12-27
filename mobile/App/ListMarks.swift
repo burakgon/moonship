@@ -376,23 +376,9 @@ extension ListMarking {
     }
 }
 
-/// A pull request's state on its workspace's row: its number, in the ink
-/// of its checks or of how it ended.
-struct PullMark: View {
-    let note: PullNote
-    let size: CGFloat
-
-    var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: note.state == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
-            Text(verbatim: "\(note.number)")
-        }
-        .font(.system(size: 12 * size, weight: .medium)).monospacedDigit()
-        .foregroundStyle(Self.ink(note))
-        .padding(.trailing, 6)
-        .accessibilityHidden(true)
-    }
-
+/// How a pull request stands, wherever it is told by its number alone: in the
+/// ink of its checks or of how it ended, and as VoiceOver says it.
+enum PullMark {
     static func ink(_ note: PullNote) -> Color {
         switch (note.state, note.checks) {
         case ("merged", _): Ink.merged

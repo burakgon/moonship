@@ -361,6 +361,11 @@ struct LastStarted: Equatable {
     /// project's last new workspace did.
     var place: StartPlace?
 
+    /// The program its agent's mark goes by; "" for a Terminal only.
+    var program: String? {
+        profile.map { AgentName.mark(String($0.prefix { $0 != "@" })) }
+    }
+
     init(profile: String? = nil, place: StartPlace? = nil) {
         self.profile = profile
         self.place = place

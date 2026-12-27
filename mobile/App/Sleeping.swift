@@ -395,9 +395,7 @@ struct LosingQuestion: ViewModifier {
 
     /// The name on its tab.
     private func name(_ id: TerminalID) -> String {
-        let facts = host.facts[id] ?? Facts(id: id)
-        return ReviewSource.visible(
-            TabNames.title(facts.displayName, folder: host.terminals[id]?.workspaceFolder ?? facts.folder))
+        TabNames.title(host.called(id), folder: host.terminals[id]?.workspaceFolder ?? host.facts[id]?.folder ?? "")
     }
 
     private static func refusal(_ error: any Error) -> String {

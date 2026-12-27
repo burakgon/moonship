@@ -63,11 +63,6 @@ extension Fleet {
         }
         bind("New Work", "n") { self.startWorkspace() }
         bind("Next Waiting Agent", "j") { self.nextWaitingAgent() }
-        // The lit row of the list, where that is beside the work.
-        if expanded, let step = stepInFront {
-            bind("Move Up", UIKeyCommand.inputUpArrow, [.control, .alternate, .command]) { step(true) }
-            bind("Move Down", UIKeyCommand.inputDownArrow, [.control, .alternate, .command]) { step(false) }
-        }
         // A page over the session has the keys: none of them is the Terminal's.
         guard let host = current, let terminal = host.selectedTerminal, showsDetail, openPages.isEmpty else {
             return keys
@@ -249,6 +244,7 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
     }
 
     @objc private func performBinding(_ command: UIKeyCommand) {
+        rootView.fleet.hand.key()
         bindings.first { $0.input == command.input && $0.flags == command.modifierFlags }?.action()
     }
 }

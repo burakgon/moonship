@@ -84,6 +84,8 @@ public struct ListState: Equatable, Sendable {
 public struct Wrote: Hashable, Sendable, Codable {
     public let wrote, looked: UInt64
     public init(wrote: UInt64, looked: UInt64) { (self.wrote, self.looked) = (wrote, looked) }
+    /// Of two that are told of one thing the later ones.
+    public func or(later other: Self) -> Self { Self(wrote: max(wrote, other.wrote), looked: max(looked, other.looked)) }
 }
 
 /// ``Wrote`` of what the list has of a computer: each workspace, each agent by

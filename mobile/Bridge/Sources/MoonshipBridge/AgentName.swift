@@ -1,7 +1,9 @@
 /// The names a computer's interactive agents go by.
 public enum AgentName {
+    /// Whether the program is an agent's own.
+    static func known(_ program: String) -> Bool { called(program) != nil || chats[program] != nil }
     /// What people call the agent of that name; nil for a program that is none.
-    private static func known(_ program: String) -> String? {
+    private static func called(_ program: String) -> String? {
         switch program {
         case "claude", "claude-code": "Claude Code"
         case "codex": "Codex"
@@ -16,7 +18,7 @@ public enum AgentName {
         "gemini": "Gemini CLI", "qwen": "Qwen Code", "auggie": "Auggie", "kimi": "Kimi", "cline": "Cline",
         "droid": "Droid",
     ]
-    public static func title(_ program: String) -> String { known(program) ?? chats[program] ?? program }
+    public static func title(_ program: String) -> String { called(program) ?? chats[program] ?? program }
     /// The agent in a tab, by the name of its program: what it tells of
     /// itself, as Claude Code does with a longer one, or else what the tab was
     /// opened to run. An agent typed in a shell is known by its word alone.
@@ -28,7 +30,15 @@ public enum AgentName {
     /// its mark is found by, and what people call it.
     public static func maker(_ facts: Facts) -> (program: String, title: String)? {
         let program = program(facts)
-        return known(program).map { (program == "antigravity" ? "agy" : program, $0) }
+        return called(program).map { (mark(program), $0) }
+    }
+    /// What an agent's mark is found by, however its program is called.
+    public static func mark(_ program: String) -> String {
+        switch program {
+        case "claude-code": "claude"
+        case "antigravity": "agy"
+        default: program
+        }
     }
     /// The agent in a tab by the name a chat knows it by: also one that opens
     /// as a chat alone, where a person started it by its command.
@@ -51,6 +61,26 @@ extension Facts {
         if app.isEmpty && program == "moonship" { return String(localized: "Chat") }
         let called = AgentName.title(self)
         return called.isEmpty ? "Terminal \(id)" : called
+    }
+
+    /// What its agent calls the conversation: nil where the title says no more
+    /// than whose it is, and where a person typed the agent to a shell and it
+    /// is the folder which that shell wrote there.
+    public var conversationTitle: String? {
+        let title = (conversation ? Self.talk(title) : title).trimmingCharacters(in: .whitespaces)
+        let own = [AgentName.title(self), AgentName.program(self), app, program]
+        guard !title.isEmpty, !own.contains(where: { title.caseInsensitiveCompare($0) == .orderedSame }) else {
+            return nil
+        }
+        let typed = !app.isEmpty && program != "moonship" && !AgentName.known(program)
+        return typed && Self.isPlace(title) ? nil : title
+    }
+
+    /// "~", "~/orbit", "/srv/logs" and "me@studio: ~/orbit", as shells say
+    /// where they are.
+    private static func isPlace(_ title: String) -> Bool {
+        let path = title.firstMatch(of: /^[^\s@]+@[^\s:]+:\s?/).map { title[$0.range.upperBound...] } ?? title[...]
+        return path == "~" || path.hasPrefix("~/") || path.hasPrefix("/") && !path.contains(where: \.isWhitespace)
     }
 
     /// Where one agent asks another the title ends with what its composer

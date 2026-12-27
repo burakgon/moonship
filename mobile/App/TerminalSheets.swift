@@ -113,7 +113,6 @@ struct Closing {
                 running = busy
             }
         }
-        let facts = host.facts[id] ?? Facts(id: id)
         var lines = [String]()
         if host.shells.targets[id]?.program != nil {
             lines.append(String(localized: "This detaches the client. The session stays on the computer."))
@@ -133,6 +132,6 @@ struct Closing {
             lines.append(String(localized: "What you wrote there and did not send is lost."))
         }
         return Closing(
-            host: host.id, id: id, name: facts.displayName, helpers: helpers, words: lines.joined(separator: "\n"))
+            host: host.id, id: id, name: host.called(id), helpers: helpers, words: lines.joined(separator: "\n"))
     }
 }

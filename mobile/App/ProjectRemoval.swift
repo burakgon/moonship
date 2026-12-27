@@ -43,7 +43,7 @@ struct ProjectRemoval: Equatable {
             lines.append(String(localized: "What you wrote there and did not send is lost."))
         }
         if let working = WorkspaceDeletion.working(tabs, on: host) { lines.append(working) }
-        let names = Self.listed(tabs.map { (host.facts[$0] ?? Facts(id: $0)).displayName }, of: tabs.count)
+        let names = Self.listed(tabs.map { host.called($0) }, of: tabs.count)
         if tabs.count == 1 {
             lines.append(String(localized: "Its tab closes: \(names)."))
         } else if !tabs.isEmpty {

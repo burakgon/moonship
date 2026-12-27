@@ -387,29 +387,26 @@ private let sharedFolder = #"""
     #expect(try await catalog(absent).workspaces.count == 4)
 }
 
-/// How a person arranged the list stands beside its rows, for every device
-/// alike: a computer of before tells none of it.
-@Test @MainActor func theListsOrderAndGroupsAreRead() async throws {
+/// What a person pinned or archived stands on its rows, for every device alike.
+/// That the computer keeps it, one of before says with the order a person gave
+/// its list by hand, which is read no more; and one of before that has none of it.
+@Test @MainActor func whatIsPinnedOrArchivedIsRead() async throws {
     let plain = try await catalog(sharedFolder)
-    #expect(!plain.arranges && plain.groups.isEmpty)
+    #expect(!plain.shelves)
     #expect(plain.workspaces.allSatisfy { !$0.isPinned && !$0.isArchived && $0.place == nil })
-    let arranged = sharedFolder
-        .replacingOccurrences(
-            of: #""sharedWorkspaces":true"#,
-            with: #"""
-                "sharedWorkspaces":true,"projectOrder":true,"groups":[
-                {"id":"5f","name":"İş","color":"teal","projects":["/gone","/Ay","/Ay"]},
-                {"id":"6a","name":"Again","color":"mauve","projects":["/Ay"]},{"id":"6b","name":"","projects":["/Ay"]}]
-                """#)
+    let marked = sharedFolder
         .replacingOccurrences(of: #""issue":"","shared":true"#, with: #""issue":"","shared":true,"pinned":true,"added":3"#)
         .replacingOccurrences(of: #""terminals":[],"issue":"""#, with: #""terminals":[],"issue":"","archived":true,"pinned":0,"added":-1"#)
-    let list = try await catalog(arranged)
-    #expect(list.arranges && list.groups.map(\.name) == ["İş"])
-    let group = try #require(list.groups.first)
-    #expect(group.id == "5f" && group.colour == "teal" && group.projects == ["/Ay"])
-    #expect(list.workspaces.map(\.isPinned) == [true, false, true, true])
-    #expect(list.workspaces.map(\.isArchived) == [false, true, false, false])
-    #expect(list.workspaces.map(\.place) == [3, -1, 3, 3])
+    for says in [
+        #""projectOrder":true,"groups":[{"id":"5f","name":"İş","color":"teal","projects":["/Ay"]}]"#, #""begin":1"#,
+    ] {
+        let list = try await catalog(
+            marked.replacingOccurrences(of: #""sharedWorkspaces":true"#, with: #""sharedWorkspaces":true,"# + says))
+        #expect(list.shelves)
+        #expect(list.workspaces.map(\.isPinned) == [true, false, true, true])
+        #expect(list.workspaces.map(\.isArchived) == [false, true, false, false])
+        #expect(list.workspaces.map(\.place) == [3, -1, 3, 3])
+    }
 }
 
 /// How often something changed on the computer about its phones stands beside
@@ -421,7 +418,7 @@ private let sharedFolder = #"""
     func told(_ number: String) async throws -> ProjectCatalog {
         let json = sharedFolder.replacingOccurrences(
             of: #""sharedWorkspaces":true"#,
-            with: #""sharedWorkspaces":true,"projectOrder":true,"network":\#(number),"groups":[]"#)
+            with: #""sharedWorkspaces":true,"projectOrder":true,"network":\#(number)"#)
         #expect(json != sharedFolder)
         return try await catalog(json)
     }
@@ -431,7 +428,7 @@ private let sharedFolder = #"""
     #expect(try await told("18446744073709551615").network == .max)
     for number in [#""41""#, "-1", "4.5", "null", "{}"] {
         let list = try await told(number)
-        #expect(list.network == nil && list.arranges && list.workspaces.count == 4)
+        #expect(list.network == nil && list.shelves && list.workspaces.count == 4)
     }
 }
 

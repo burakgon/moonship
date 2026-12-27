@@ -207,7 +207,8 @@ extension Refusal {
     /// was given to it and it has a row under the project.
     @Test func onlyWorkInAFolderOfItsOwnIsSigned() throws {
         let host = Computer(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
-        let work = [("orbit", "/orbit"), ("Read the log", "/orbit"), ("Fix the header", "/ws/header")]
+        let work = [("orbit", "/orbit"), ("Can you read the log", "/orbit"), ("The header is off", "/ws/header")]
+        let titles = ["Skip idle frames", "Read the log", "Fix the header"]
         let rows = work.enumerated().map { at, one in
             #"""
             {"id":"w\#(at)","root":"/orbit","project":"orbit","name":"\#(one.0)","folder":"\#(one.1)","branch":"main",
@@ -220,7 +221,8 @@ extension Refusal {
             on: host)
         for id: TerminalID in [1, 2, 3] {
             var facts = Facts(id: id)
-            (facts.program, facts.app, facts.status, facts.title) = ("claude", "claude-code", "blocked", "Agent \(id)")
+            (facts.program, facts.app, facts.status) = ("claude", "claude-code", "blocked")
+            facts.title = titles[Int(id) - 1]
             host.facts[id] = facts
             host.terminals[id] = Terminal(id: id, host: host)
             host.layout.rows.append(.terminal(id))
@@ -229,7 +231,7 @@ extension Refusal {
         #expect(host.entries.map(\.name) == ["orbit", "Read the log", "Fix the header"])
         #expect(host.entries.map(\.apart) == [false, false, true])
         let bell = Dictionary(uniqueKeysWithValues: host.inboxRows(tasks: nil).map { ($0.title, $0.apart) })
-        #expect(bell == ["Agent 1": false, "Read the log": false, "Fix the header": true])
+        #expect(bell == ["Skip idle frames": false, "Read the log": false, "Fix the header": true])
     }
 
     /// The row of pull request 7, whose notification said that it conflicts,

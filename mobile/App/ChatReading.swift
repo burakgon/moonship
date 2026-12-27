@@ -506,7 +506,7 @@ struct ChatAboutPage: View {
             }
         }
         .navigationTitle("About")
-        .barSubtitle(terminal.facts.displayName)
+        .barSubtitle(terminal.called)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             PageMenu {

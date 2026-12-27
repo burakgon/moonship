@@ -58,13 +58,13 @@ struct NewsPage: View {
                         "A Terminal scrolls like every other list, also over a slow connection, and stays where you leave it."
                 )
                 NewRow(
-                    sign: "folder", name: "Your own order, and groups",
+                    sign: "list.bullet", name: "One list, your last work on top",
                     detail:
-                        "Hold a project, a workspace or a group to move it, or to put projects into a group with a name and a colour."
+                        "A project stands where you last wrote in it, whichever computer it is on. After twelve hours it is shut; press its name to go on where you left off."
                 )
             } footer: {
                 Text(
-                    "Add All needs Moonship 0.43 on the computer your phone is connected with; several repositories need 0.42 there, sleep and MCP servers 0.40, what ran 0.39, and groups 0.38."
+                    "Add All needs Moonship 0.43 on the computer your phone is connected with; the order of the list needs 0.50 there, several repositories 0.42, sleep and MCP servers 0.40, and what ran 0.39."
                 )
             }
             Section {

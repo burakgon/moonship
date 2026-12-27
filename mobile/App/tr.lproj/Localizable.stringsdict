@@ -102,14 +102,14 @@
 			<string>Artık bu telefonda %lld bilgisayar var</string>
 		</dict>
 	</dict>
-	<key>Add All needs Moonship 0.43 on the computer your phone is connected with; several repositories need 0.42 there, sleep and MCP servers 0.40, what ran 0.39, and groups 0.38.</key>
+	<key>Add All needs Moonship 0.43 on the computer your phone is connected with; the order of the list needs 0.50 there, several repositories 0.42, sleep and MCP servers 0.40, and what ran 0.39.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
 		<dict>
 			<key>ipad</key>
-			<string>Tümünü Ekle için iPad’inizin bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39, gruplar için 0.38 yeter.</string>
+			<string>Tümünü Ekle için iPad’inizin bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada listenin sırası için 0.50, birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39 yeter.</string>
 			<key>iphone</key>
-			<string>Tümünü Ekle için telefonunuzun bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39, gruplar için 0.38 yeter.</string>
+			<string>Tümünü Ekle için telefonunuzun bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada listenin sırası için 0.50, birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39 yeter.</string>
 		</dict>
 	</dict>
 	<key>All your computers on your phone</key>

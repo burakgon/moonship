@@ -39,19 +39,13 @@ import Testing
         #expect(CommandSearch("  ").isEmpty && CommandSearch("  ").score("İnceleme") == 0)
     }
 
-    @Test func aProjectsRowsStandTogetherWhereItFirstAppearsAndPinnedRowsComeFirst() {
-        func listed(_ rows: [Projects.Row], ordered: [TerminalID], pins: Set<TerminalID>) -> [[TerminalID]] {
-            var layout = Sidebar()
-            layout.rows = ordered.map { .terminal($0) }
-            layout.pins = pins
-            return ListComputer(rows: rows, facts: [:], layout: layout).entries().map(\.row.terminals)
-        }
+    /// A computer of before Projects tells folders alone: each stands for its
+    /// project, and another row of it under it.
+    @Test func aProjectsRowsStandTogetherWhereItFirstAppears() {
         let rows = [row("/code/orbit", [1]), row("/code/atlas", [2]), row("/code/orbit", [3]), row("/code/notes", [4])]
-        #expect(listed(rows, ordered: [1, 2, 3, 4], pins: []) == [[1], [3], [2], [4]])
-        // A project that holds a pinned Terminal comes first, in the order of
-        // the pins, and the pinned workspace first in it, as on the desktop.
-        let pinned = listed(rows + [row("/code/atlas", [5])], ordered: [4, 1, 2, 3, 5], pins: [5, 4])
-        #expect(pinned == [[4], [5], [2], [1], [3]])
+        let entries = ListComputer(rows: rows, facts: [:], layout: Sidebar()).entries()
+        #expect(entries.map(\.row.terminals) == [[1], [3], [2], [4]])
+        #expect(entries.map(\.place) == [.own, .task, .own, .own])
     }
 
     @Test func theSecondLineSaysWhatTheAgentAsksAsTheDesktopDoes() {
@@ -101,8 +95,8 @@ import Testing
         #expect(host.says(9, words: words) == "Running the migration")
     }
 
-    /// A press on a workspace's row goes to the one in it that asks, failed or is done, as the row
-    /// says of it; else back to where the person was, as on the desktop.
+    /// A press on a piece of work goes to its agent where that asks, failed or is done, as the row
+    /// says of it; else back to where the person was in it, as on the desktop.
     @Test func aPressOnARowOpensTheAgentTheRowSpeaksOf() throws {
         let fleet = Fleet(windows: ProfileWindows())
         fleet.started = true
@@ -133,7 +127,10 @@ import Testing
             host.facts[2]?.status = status
             host.layout.unseen = unseen ? [2] : []
             fleet.select(host, 1)
-            fleet.open(try #require(host.entries.first), on: host)
+            let drawers = fleet.drawers(of: [host])
+            let page = ListPage(drawers, fleet.list.take(drawers))
+            let work = try #require(page.rows.first { $0.kind == .task })
+            fleet.follow(page.lead(.name, work), of: page.drawers[work.drawer])
             return host.selected
         }
         #expect(try opens("blocked") == 2, "It asks")
@@ -141,9 +138,9 @@ import Testing
         #expect(try opens("done", unseen: true) == 2, "It is done")
         #expect(try opens("working") == 1, "It works: back to where the person was")
         #expect(try opens("idle") == 1, "Nothing is new")
-        // With a row for each agent, the workspace's own line says nothing of them.
+        // With a row for each agent, each leads to its own.
         host.facts[3]?.app = "codex"
-        #expect(try opens("blocked") == 1, "Its row is the agent's own")
+        #expect(try opens("working") == 2, "Its row is that of its first agent")
     }
 
     /// A plan's stop, as `sidebar/list.rs` tells it: no failure; under
@@ -346,6 +343,47 @@ import Testing
         #expect(called("", "zsh") == "zsh" && called("", "zsh", title: "~/orbit") == "~/orbit")
         #expect(called("my-agent", "zsh") == "my-agent" && called("", "") == "Terminal 7")
         #expect(called("", "moonship") == String(localized: "Chat"))
+    }
+
+    /// A conversation has one name wherever it is said: in the list, on its tab
+    /// and over its chat.
+    @Test func aConversationHasOneNameWhereverItIsSaid() throws {
+        /// The names of the two agents of a piece of work, whose first words
+        /// were "Look into the bridge", as the list has them and as their tabs do.
+        func names(
+            named: Bool = false, title: String = "", given: String = "", folder: String = "/ws/bridge"
+        ) throws -> [String] {
+            let host = Computer(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "dev")))
+            host.projects.take(
+                try ProjectCatalog(
+                    reading: Data(
+                        #"""
+                        {"version":1,"agents":[],"workspaces":[{"id":"w","root":"/orbit","project":"orbit",
+                        "name":"\#(folder == "/orbit" ? "orbit" : "Look into the bridge")","folder":"\#(folder)","branch":"main",
+                        "terminals":[1,2],"git":true,"named":\#(named)}]}
+                        """#.utf8)), on: host)
+            for (id, title) in [(TerminalID(1), title), (2, "")] {
+                var facts = Facts(id: id)
+                (facts.program, facts.app, facts.status) = ("claude", "claude-code", "idle")
+                (facts.title, facts.name) = (title, id == 1 ? given : "")
+                host.facts[id] = facts
+                host.terminals[id] = Terminal(id: id, host: host)
+            }
+            host.layout.rows = [.terminal(1), .terminal(2)]
+            host.projects.arrange(on: host)
+            let listed = host.entries.flatMap(\.agents).map(\.name)
+            #expect([1, 2].compactMap { host.terminals[$0]?.called } == listed)
+            #expect(host.called(1, given: false) == (given.isEmpty ? listed[0] : try names(named: named, title: title, folder: folder)[0]))
+            return listed
+        }
+        #expect(try names() == ["Look into the bridge", "Claude Code"])
+        #expect(try names(title: "Flaky bridge") == ["Flaky bridge", "Claude Code"])
+        #expect(try names(title: "Claude Code") == ["Look into the bridge", "Claude Code"], "It says no more than its agent's name")
+        #expect(try names(named: true, title: "Flaky bridge") == ["Look into the bridge", "Claude Code"])
+        #expect(try names(named: true, title: "Flaky bridge", given: "Mine") == ["Mine", "Claude Code"])
+        // In the project's own folder the project's name is none of a conversation.
+        #expect(try names(folder: "/orbit") == ["Claude Code", "Claude Code"])
+        #expect(try names(title: "Flaky bridge", folder: "/orbit") == ["Flaky bridge", "Claude Code"])
     }
 
     @Test func aNameFromATaskEndsBeforeItsLittleWords() {

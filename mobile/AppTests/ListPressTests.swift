@@ -8,8 +8,8 @@ import XCTest
 /// folder that was pressed.
 @MainActor final class ListPressTests: XCTestCase {
     /// Four projects: one with a shell and an agent that waits, one with
-    /// nothing open, one whose own folder is not in the list, and one folded
-    /// with an agent that works. Two works on a branch have no tab any more.
+    /// nothing open, one whose own folder is not in the list, and one with an
+    /// agent that works. Two works on a branch have no tab any more.
     private static func list() -> String {
         func row(_ id: String, _ project: String, _ name: String? = nil, _ terminals: [Int] = []) -> String {
             #"""
@@ -22,7 +22,8 @@ import XCTest
             row("shop", "shop", nil, [1, 2]), row("ring", "shop", "Draw the ring"), row("notes", "notes"),
             row("other", "atlas", "Other work"), row("orbit", "orbit", nil, [3]),
         ]
-        return #"{"version":1,"workspaces":[\#(rows.joined(separator: ","))],"agents":["claude"],"sharedWorkspaces":true}"#
+        return
+            #"{"version":1,"workspaces":[\#(rows.joined(separator: ","))],"agents":["claude"],"sharedWorkspaces":true}"#
     }
 
     /// What the computer is asked that opens a Terminal there.
@@ -38,7 +39,19 @@ import XCTest
             host.terminals[id] = Terminal(id: id, host: host)
         }
         host.layout.rows = [1, 2, 3].map { .terminal($0) }
+        // They wrote to both an hour ago.
+        let time = UInt64(Date.now.timeIntervalSince1970) - 3600
+        var list = ListState()
+        list.wrote = WroteTimes(
+            rows: [.terminal(2): Wrote(wrote: time, looked: time), .terminal(3): Wrote(wrote: time - 60, looked: time)])
+        host.layout.list = list
         host.projects.arrange(on: host)
+        // As the app's own window has it with a computer that is added.
+        host.onSelect = { [weak fleet = stage.fleet, weak host] in
+            guard let fleet, let host else { return }
+            fleet.show(host)
+            fleet.opensDrawer(of: host)
+        }
         stage.fleet.compactColumn = .sidebar
         return stage
     }
@@ -56,47 +69,82 @@ import XCTest
         return id
     }
 
+    /// Presses a row and waits for the tab it leads to.
+    private func leads(_ row: String, to tab: TerminalID, on stage: Stage, line: UInt = #line) async throws {
+        stage.fleet.compactColumn = .sidebar
+        try await stage.press(row, line: line)
+        try await stage.until("“\(row)” does not lead to \(tab)", line: line) {
+            stage.host.selected == tab && stage.fleet.compactColumn == .detail
+        }
+        XCTAssertFalse(stage.fleet.newWork, line: line)
+    }
+
     func testNoPressInTheListStartsATerminal() async throws {
-        let folded = UserDefaults.standard.string(forKey: "folded-projects")
-        defer { UserDefaults.standard.set(folded, forKey: "folded-projects") }
-        UserDefaults.standard.removeObject(forKey: "folded-projects")
         let stage = try await stage()
         defer { stage.close() }
-        let fleet = stage.fleet
+        let host = stage.host
 
-        // A project's name is its page, with a tab open, with none, and where
-        // only a work of it is in the list.
-        for (row, project) in [("shop", "shop"), ("notes", "notes"), ("atlas", "other"), ("orbit", "orbit")] {
+        // A project's name leads to the conversation the person last wrote in,
+        // whatever was in front there, and where it has none to the page for
+        // new work: also where only a work of it is in the list.
+        XCTAssertEqual(host.selected, 1)
+        try await leads("workspace-row-shop", to: 2, on: stage)
+        try await leads("workspace-row-orbit", to: 3, on: stage)
+        for (row, project) in [("notes", "notes"), ("atlas", "other")] {
             let opened = try await opens("workspace-row-" + row, on: stage)
             XCTAssertEqual(opened, project, row)
         }
-        // A work without a tab is the page at its folder.
-        let opened = try await opens("workspace-row-Draw the ring", on: stage)
-        XCTAssertEqual(opened, "ring")
-        XCTAssertEqual(stage.host.selected, 1, "A press on a name changed the tab in front")
-
-        // Folded, the name does the same, and the sign goes to the one that waits.
-        UserDefaults.standard.set(
-            ["/w/shop", "/w/orbit"].map { stage.host.id.uuidString + "\t" + $0 }.joined(separator: "\n"),
-            forKey: "folded-projects")
-        let name = try await opens("workspace-row-shop", on: stage)
-        XCTAssertEqual(name, "shop")
-        fleet.compactColumn = .sidebar
-        try await stage.press("sign-shop")
-        try await stage.until("The sign does not go to the agent that waits") { stage.host.selected == 2 }
-        XCTAssertFalse(fleet.newWork)
-        // One that works asks for nobody: its sign is no button.
-        fleet.compactColumn = .sidebar
-        try await stage.until("The list is not there") { stage.takes("workspace-row-orbit") }
-        XCTAssertFalse(stage.takes("sign-orbit"))
-
+        // A work without a tab is the page at its folder. The drawer of the one
+        // nobody wrote in stands open since its name was pressed.
+        try await stage.until("The name does not open the drawer") { stage.has("workspace-row-Other work") }
+        for (row, work) in [("Draw the ring", "ring"), ("Other work", "other")] {
+            let opened = try await opens("workspace-row-" + row, on: stage)
+            XCTAssertEqual(opened, work)
+        }
+        XCTAssertEqual(host.selected, 3, "A press on a work without a tab changed the one in front")
         XCTAssertEqual(stage.computer.asked.compactMap(\.first).filter(Self.starts.contains), [])
     }
 
-    func testAProjectOfAComputerThatIsAwayOpensItsPageAndTheComputerIsReached() async throws {
+    /// The arrow only opens and shuts, and what is in front stays. The name
+    /// opens the drawer too, and never shuts it; the sign of one that is shut
+    /// leads to the one that waits.
+    func testTheArrowOnlyOpensAndShutsAndTheNameNeverShuts() async throws {
+        let stage = try await stage()
+        defer { stage.close() }
+        let (fleet, host) = (stage.fleet, stage.host)
+        host.selected = 3
+        try await stage.act("workspace-row-shop", String(localized: "Fold"))
+        try await stage.until("The drawer does not shut") { !stage.has("agent-row-2") }
+        XCTAssertEqual(host.selected, 3)
+        XCTAssertEqual(fleet.compactColumn, .sidebar)
+        // It asks for the person, and says so shut.
+        try await leads("sign-shop", to: 2, on: stage)
+
+        host.selected = 3
+        fleet.list.shut(ListDrawer.key(host.id, "/w/shop"))
+        fleet.compactColumn = .sidebar
+        try await stage.until("The drawer does not shut") { !stage.has("agent-row-2") }
+        try await leads("workspace-row-shop", to: 2, on: stage)
+        fleet.compactColumn = .sidebar
+        try await stage.until("The name does not open the drawer") { stage.has("agent-row-2") }
+        try await leads("workspace-row-shop", to: 2, on: stage)
+        fleet.compactColumn = .sidebar
+        try await stage.until("The name shut the drawer") { stage.has("agent-row-2") }
+
+        // One that works asks for nobody: its sign is no button.
+        try await stage.act("workspace-row-orbit", String(localized: "Fold"))
+        try await stage.until("The drawer does not shut") { !stage.has("agent-row-3") }
+        XCTAssertFalse(stage.takes("sign-orbit"))
+    }
+
+    func testAProjectOfAComputerThatIsAwayOpensAndTheComputerIsReached() async throws {
         let stage = try await stage()
         defer { stage.close() }
         stage.host.disconnect()
+        try await leads("workspace-row-shop", to: 2, on: stage)
+        XCTAssertNotEqual(stage.host.state, .idle)
+        stage.host.disconnect()
+        stage.fleet.panel = nil
         let opened = try await opens("workspace-row-notes", on: stage)
         XCTAssertEqual(opened, "notes")
         XCTAssertNotEqual(stage.host.state, .idle)
@@ -108,10 +156,6 @@ import XCTest
         let stage = try await stage()
         defer { stage.close() }
         XCTAssertEqual(stage.host.selected, 1)
-        // As the app's own window has it with a computer that is added.
-        stage.host.onSelect = { [weak fleet = stage.fleet, weak host = stage.host] in
-            if let host { fleet?.show(host) }
-        }
         stage.host.disconnect()
         try await stage.press("agent-row-2")
         XCTAssertEqual(stage.host.selected, 2)

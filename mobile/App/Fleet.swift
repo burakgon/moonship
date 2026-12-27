@@ -140,11 +140,10 @@ final class Fleet {
     /// What the Tasks place has open.
     let tasksPlace = TasksPlace()
     let morePlace = MorePlace()
-    /// What of the list is being moved in this window.
-    let moving = ListMoving()
-    /// Moves what the lit row of the list is of a step up (true) or down, while
-    /// there is a list.
-    @ObservationIgnored var stepInFront: ((Bool) -> Void)?
+    /// How this window's list stands: its order, and what a hand did there.
+    let list = ListKeeper()
+    /// The person's hand on this window.
+    let hand: ListHand
     /// What is being written in the window's sheets and questions.
     let forms = FormWords()
     /// A computer that is being added, as far as that has come.
@@ -372,6 +371,7 @@ final class Fleet {
     init(target: WorkspaceTarget? = nil, windows: ProfileWindows = .shared) {
         self.target = target
         self.windows = windows
+        hand = ListHand(list)
         startDraft.acted = { [weak self] in
             for host in self?.computers ?? [] { host.opensBehind = true }
         }
@@ -408,6 +408,8 @@ final class Fleet {
                 if try openFixtureIfRequested() { return }
             #endif
             let other = windows.active
+            other?.keepLists()
+            list.returned()
             let profiles = try other?.computers.map(\.profile) ?? Vault.read([Profile].self, "profiles") ?? []
             for p in profiles {
                 let host = add(p)
@@ -435,7 +437,7 @@ final class Fleet {
                 host.showing = host.id == focused && showsDetail
                 // Do not start extra raw shells in a second window.
                 let wanted = requested != nil ? requested === host : (other == nil || host.profile.mode == .moonship)
-                if wanted && host.profile.automatic && host.state != .login { host.connect() }
+                if wanted && host.profile.automatic && !host.letGo && host.state != .login { host.connect() }
             }
             if requested?.selected != nil {
                 compactColumn = .detail
@@ -641,6 +643,7 @@ final class Fleet {
         host.onSelect = { [weak self, weak host] in
             guard let self, let host else { return }
             show(host)
+            opensDrawer(of: host)
         }
         host.inSight = { [weak self] in self?.sessionInSight != false }
         host.onUnclosed = { [weak self, weak host] name in
@@ -769,7 +772,10 @@ final class Fleet {
             link = nil
             authentication?.invalidate()
             authentication = nil
-            if started { try? save() }
+            if started {
+                try? save()
+                keepLists()
+            }
             for host in computers { host.active(false) }
             if Preferences.shared.lock {
                 let over = locked ? behindLock : panel
@@ -788,7 +794,10 @@ final class Fleet {
             }
             if started { lookForDelivered() } else { start() }
             for host in computers { host.active(true) }
-        case .inactive: pendingClose?.wait()
+        case .inactive:
+            pendingClose?.wait()
+            // The app comes back: its list is made anew before it is seen.
+            if suspended { list.returned() }
         @unknown default: break
         }
     }
@@ -817,6 +826,7 @@ final class Fleet {
     func unlocked() {
         if panel == nil { panel = behindLock }
         locked = false
+        list.returned()
         if started { lookForDelivered() } else { start() }
         for host in computers { host.active(true) }
     }

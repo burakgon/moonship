@@ -1,0 +1,441 @@
+import MoonshipBridge
+import SwiftUI
+import UIKit
+
+/// The list's sizes: on the phone's page, or in the column beside the work
+/// (an iPad, an open Duo). Words grow with the person's text size, signs
+/// less.
+struct ListMetrics {
+    /// The person's text size: 1 at the standard one.
+    let scale: CGFloat
+    var signs: CGFloat { min(scale, 1.5) }
+    /// The heading of a drawer that is open, and of one that is shut, which is
+    /// a row itself.
+    var heading: CGFloat { 40 * scale }
+    var shut: CGFloat { 44 * scale }
+    var tile: CGFloat { 28 * signs }
+    var project: CGFloat { 20 * scale }
+    /// A name alone, and one over what is said there.
+    var short: CGFloat { 42 * scale }
+    var tall: CGFloat { 54 * scale }
+    /// The line of the older rows.
+    var more: CGFloat { 38 * scale }
+    /// One line by a name, a shell's or a session's, as the system's own rows stand.
+    var single: CGFloat { 52 * scale }
+    var mark: CGFloat { 20 * signs }
+    /// The mark of an agent that is not the usual one.
+    var strange: CGFloat { 19 * signs }
+    var name: CGFloat { 17 * scale }
+    var line: CGFloat { 15 * scale }
+    var age: CGFloat { 12 * scale }
+    var sign: CGFloat { 20 * signs }
+    var helper: CGFloat { 34 * scale }
+    var helperTall: CGFloat { 48 * scale }
+    var helperWords: CGFloat { 15 * scale }
+    var helperSign: CGFloat { 16 * signs }
+    /// So far in stands what is under another row.
+    var step: CGFloat { 18 * signs }
+    /// Over a project that is open, and under one.
+    let between: CGFloat = 14
+    /// The column of the projects' tiles, and the room between it and the
+    /// words, which begin at one place in every row.
+    var column: CGFloat { 30 * signs }
+    let gap: CGFloat = 10
+    /// Between what stands at the end of a row.
+    let apart: CGFloat = 9
+    /// From the list's edge to the face of the row in front, and from that
+    /// face to the row's signs: together the margin of the search above.
+    let outside: CGFloat = 8
+    let inside: CGFloat = 8
+    /// Where the words begin.
+    var words: CGFloat { outside + inside + column + gap }
+    /// So much a computer's name keeps beside a long one of a project, and with
+    /// its sign.
+    var place: CGFloat { 62 * min(scale, 1.5) + ComputerSign.width(line) + ComputerSign.gap }
+}
+
+/// The sign of an agent: its maker's mark, in one ink, the app's spark for any
+/// other program, or a branch.
+struct ListMark: View {
+    /// The program the mark goes by: "claude", "codex", "opencode", "pi" or
+    /// "agy"; none for the spark.
+    let program: String?
+    var branch = false
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if branch {
+                Image(systemName: "arrow.triangle.branch").font(.system(size: size * 0.8))
+            } else if let program, UIImage(named: "agent-" + (program == "agy" ? "antigravity" : program)) != nil {
+                Image("agent-" + (program == "agy" ? "antigravity" : program)).renderingMode(.template).resizable()
+                    .scaledToFit()
+            } else if let program, let first = program.first {
+                // An agent the app has no mark of: its first letter.
+                Text(verbatim: String(first).uppercased())
+                    .font(.system(size: size * 0.8, weight: .semibold, design: .rounded))
+            } else {
+                Image(systemName: "sparkle").font(.system(size: size * 0.75))
+            }
+        }
+        .frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
+/// Two things on one line, as a name and what is said of it: the first takes
+/// the room it needs, and the second keeps what a long one leaves of the row,
+/// at most a bit less than half. Their words stand on one baseline.
+struct HelperLine: Layout {
+    let gap: CGFloat
+    /// So much the second has in any case, where that is said, and no more
+    /// than three fifths of the row.
+    var keeps: CGFloat?
+
+    private func bases(_ subviews: Subviews) -> [CGFloat] {
+        subviews.map { $0.dimensions(in: .unspecified)[VerticalAlignment.firstTextBaseline] }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let wide = sizes.map(\.width).reduce(0, +) + gap * CGFloat(max(0, sizes.count - 1))
+        let bases = bases(subviews)
+        let under = zip(sizes, bases).map { $0.height - $1 }.max() ?? 0
+        return CGSize(width: min(proposal.width ?? wide, wide), height: (bases.max() ?? 0) + under)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let name = subviews.first else { return }
+        let says = subviews.dropFirst().first.map { $0.sizeThatFits(.unspecified).width + gap } ?? 0
+        let room = bounds.width
+        let kept = keeps.map { min($0 + gap, room * 0.6) } ?? room * 0.45
+        let most = ProposedViewSize(width: room - min(says, kept), height: bounds.height)
+        // One that is cut leaves the second what it does not fill.
+        let width = min(name.sizeThatFits(.unspecified).width, name.sizeThatFits(most).width, most.width ?? room)
+        let bases = bases(subviews)
+        let base = bounds.minY + (bases.max() ?? 0)
+        name.place(
+            at: CGPoint(x: bounds.minX, y: base - bases[0]), anchor: .topLeading,
+            proposal: ProposedViewSize(width: width, height: bounds.height))
+        let x = bounds.minX + width + gap
+        subviews.dropFirst().first?.place(
+            at: CGPoint(x: x, y: base - bases[1]), anchor: .topLeading,
+            proposal: ProposedViewSize(width: max(0, bounds.maxX - x), height: bounds.height))
+    }
+}
+
+/// The sign of a computer beside its name, crossed out where that one does not
+/// answer.
+struct ComputerSign: View {
+    var crossed = false
+    let size: CGFloat
+
+    nonisolated static func width(_ size: CGFloat) -> CGFloat { size * 1.07 }
+    /// Between it and the name.
+    nonisolated static let gap: CGFloat = 4
+
+    private struct Stroke: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path { path in
+                path.move(to: CGPoint(x: rect.minX + 1, y: rect.minY))
+                path.addLine(to: CGPoint(x: rect.maxX - 1, y: rect.maxY))
+            }
+        }
+    }
+
+    var body: some View {
+        Image(systemName: "display").font(.system(size: size * 0.86))
+            .frame(width: Self.width(size), height: size)
+            .overlay {
+                if crossed {
+                    let thin = max(1, size / 13)
+                    // Clear beside the line, so that it is seen over the sign.
+                    Stroke().stroke(style: StrokeStyle(lineWidth: 3 * thin, lineCap: .round))
+                        .blendMode(.destinationOut)
+                    Stroke().stroke(style: StrokeStyle(lineWidth: thin, lineCap: .round))
+                }
+            }
+            .compositingGroup()
+            .accessibilityHidden(true)
+    }
+}
+
+/// The square at the start of a drawer: a project's letters in its colours,
+/// or for what is no project the sign of what it is.
+struct DrawerTile: View {
+    let drawer: ListDrawer
+    let size: ListMetrics
+
+    var body: some View {
+        switch drawer.kind {
+        case .project, .coming: ProjectTile(letters: drawer.letters, hue: drawer.hue, edge: size.tile)
+        case .loose, .shells:
+            Image(systemName: drawer.kind == .loose ? "display" : "apple.terminal")
+                .font(.system(size: size.tile * 0.46, weight: .medium)).foregroundStyle(Ink.secondary)
+                .frame(width: size.tile, height: size.tile)
+                .background(Ink.bright.opacity(0.1), in: .rect(cornerRadius: size.tile * 0.29))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// What a drawer is called: its project, and beside that its computer and its
+/// branch where either is told. A long name gives way to the computer's, which
+/// is cut in its middle; the branch is there only whole.
+struct DrawerName: View {
+    let drawer: ListDrawer
+    let open: Bool
+    let size: ListMetrics
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var name: some View {
+        Text(verbatim: drawer.name)
+            .font(.system(size: open ? size.project : size.name, weight: open ? .semibold : .medium))
+            .foregroundStyle(open ? Ink.bright : Ink.secondary)
+    }
+
+    /// The name of its computer, with the sign of one, which alone says of a
+    /// computer that is the drawer itself that it does not answer.
+    @ViewBuilder private var place: some View {
+        if drawer.computer != nil || drawer.kind == .shells && drawer.lost {
+            HStack(alignment: .firstTextBaseline, spacing: ComputerSign.gap) {
+                ComputerSign(crossed: drawer.lost, size: size.line)
+                if let computer = drawer.computer {
+                    Text(verbatim: computer).font(.system(size: size.line)).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .foregroundStyle(Ink.tertiary)
+        }
+    }
+
+    private func on(_ branch: String) -> some View {
+        Text(verbatim: branch).font(.system(size: size.line)).foregroundStyle(Ink.tertiary)
+    }
+
+    var body: some View {
+        if type.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                name.lineLimit(2)
+                place
+                if let branch = drawer.branch { on(branch).lineLimit(1).truncationMode(.middle) }
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                if let branch = drawer.branch {
+                    HStack(alignment: .firstTextBaseline, spacing: size.gap) {
+                        name
+                        place
+                        on(branch)
+                    }
+                    .fixedSize()
+                }
+                HelperLine(gap: size.gap, keeps: size.place) {
+                    name.lineLimit(1)
+                    place
+                }
+            }
+        }
+    }
+}
+
+/// How many are in a drawer that is shut.
+struct DrawerCount: View {
+    let count: Int
+    let size: ListMetrics
+
+    var body: some View {
+        Text(verbatim: "\(count)").font(.system(size: size.age)).monospacedDigit().foregroundStyle(Ink.secondary)
+            .padding(.horizontal, 6).frame(minWidth: 22 * size.signs, minHeight: 20 * size.signs)
+            .background(Ink.bright.opacity(0.1), in: .rect(cornerRadius: 10 * size.signs))
+    }
+}
+
+/// How long ago something was: at the end of its row.
+struct ListAge: View {
+    let seconds: Int
+    let size: ListMetrics
+
+    /// In minutes, in hours, then in days.
+    static func words(_ seconds: Int, bundle: Bundle = .main) -> String {
+        ConversationAge.words(seconds: seconds, weeks: false, bundle: bundle)
+    }
+    static func spoken(_ seconds: Int) -> String { ConversationAge.spoken(seconds: seconds, weeks: false) }
+
+    var body: some View { ListEnd(words: Self.words(seconds), size: size) }
+}
+
+/// The few words at the end of a row.
+struct ListEnd: View {
+    let words: String
+    let size: ListMetrics
+
+    var body: some View {
+        Text(verbatim: words).font(.system(size: size.age)).monospacedDigit().foregroundStyle(Ink.tertiary).fixedSize()
+    }
+}
+
+/// Behind the row that says how much of a project on its way is there: its
+/// computer is asked for as long as that row is in sight.
+struct ArrivingWatch: View {
+    let project: ComingProject
+    let host: Computer
+
+    var body: some View {
+        Color.clear.task(id: project.id) { await host.projects.watch(project, on: host) }
+    }
+}
+
+/// The number of a pull request, in the ink of its checks or of how it ended.
+struct PullNumber: View {
+    let note: PullNote
+    let size: ListMetrics
+
+    var body: some View {
+        Text(verbatim: "#\(note.number)").font(.system(size: size.line)).monospacedDigit()
+            .foregroundStyle(PullMark.ink(note)).fixedSize().accessibilityHidden(true)
+    }
+}
+
+/// What a row under a project shows.
+struct RowLook {
+    var name: String
+    /// How much of its name another one's there begins with too.
+    var shared = 0
+    var state = WorkspaceState.quiet
+    /// What is said to the person: a second line.
+    var line = ""
+    var age: Int?
+    /// The program of an agent that is not the usual one there.
+    var mark: String?
+    var pull: PullNote?
+    /// How far in it stands.
+    var deep = 0
+    /// A Helper's, smaller than the agent's it stands under.
+    var helper = false
+    /// It is what the work beside the list shows.
+    var lit = false
+
+    fileprivate var ink: Color {
+        switch state {
+        case .waiting, .planNeedsYou: Ink.waitingText
+        case .failed: Ink.failedText
+        default: Ink.secondary
+        }
+    }
+}
+
+/// A row under a project: a name, and at its end how it goes or how long ago
+/// the person wrote there. A second line stands under it only where something
+/// is said to the person.
+struct WorkRow: View {
+    let look: RowLook
+    let size: ListMetrics
+    /// How wide the list is.
+    let width: CGFloat
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var named: CGFloat { look.helper ? size.helperWords : size.name }
+    private var signed: CGFloat { look.helper ? size.helperSign : size.sign }
+
+    var body: some View {
+        Group {
+            if type.isAccessibilitySize {
+                // Words have the whole width there, on two lines.
+                VStack(alignment: .leading, spacing: 4) {
+                    name.lineLimit(2)
+                    if !look.line.isEmpty { line.lineLimit(3) }
+                    if !look.state.rests || look.age != nil || look.mark != nil || look.pull != nil {
+                        HStack(spacing: size.apart) {
+                            sign
+                            age
+                            aside
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+            } else if look.line.isEmpty {
+                HStack(spacing: size.apart) {
+                    name.lineLimit(1).truncationMode(cut).frame(maxWidth: .infinity, alignment: .leading)
+                    aside
+                    if tells { age }
+                    sign
+                }
+                .frame(minHeight: look.helper ? size.helper : size.short)
+            } else {
+                VStack(spacing: 2) {
+                    HStack(spacing: size.apart) {
+                        name.lineLimit(1).truncationMode(cut).frame(maxWidth: .infinity, alignment: .leading)
+                        aside
+                        sign
+                    }
+                    HStack(spacing: size.apart) {
+                        line.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        age
+                    }
+                }
+                .frame(minHeight: look.helper ? size.helperTall : size.tall)
+            }
+        }
+        .padding(.leading, size.words + CGFloat(look.deep) * size.step).padding(.trailing, size.outside + size.inside)
+        .background {
+            // As a sidebar marks the one chosen: it begins a little before the
+            // names, which stay in their column.
+            if look.lit {
+                RoundedRectangle(cornerRadius: Measure.corner).fill(Color.primary.opacity(0.12))
+                    .padding(.leading, size.words - size.gap).padding(.trailing, size.outside)
+            }
+        }
+        .transformEnvironment(\.wordsGround) { if look.lit { $0 = .chosen } }
+    }
+
+    private var name: some View {
+        Text(verbatim: look.name).font(.system(size: named, weight: .medium))
+            .foregroundStyle(look.state.rests && !look.lit ? Ink.secondary : Ink.bright)
+    }
+    private var line: some View {
+        Text(verbatim: look.line).font(.system(size: size.line)).foregroundStyle(look.ink)
+    }
+    @ViewBuilder private var age: some View { if let age = look.age { ListAge(seconds: age, size: size) } }
+    @ViewBuilder private var sign: some View {
+        if !look.state.rests { StatusGlyph(state: .init(look.state), size: signed) }
+    }
+    @ViewBuilder private var aside: some View {
+        if let pull = look.pull { PullNumber(note: pull, size: size) }
+        if let mark = look.mark { ListMark(program: mark, size: size.strange).foregroundStyle(Ink.tertiary) }
+    }
+
+    /// The room the name has before all that is at the end, but for the age.
+    private var room: CGFloat {
+        let ends = (look.state.rests ? 0 : signed + size.apart) + (look.mark == nil ? 0 : size.strange + size.apart)
+        let pull = look.pull.map { wide("#\($0.number)", size.line, .regular) + size.apart } ?? 0
+        return width - size.words - size.outside - size.inside - CGFloat(look.deep) * size.step - ends - pull
+    }
+
+    private func wide(_ words: String, _ size: CGFloat, _ weight: UIFont.Weight) -> CGFloat {
+        (words as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: weight)]).width
+    }
+
+    /// In a narrow list the time of one at work goes before its name is cut to
+    /// a few letters.
+    private var tells: Bool {
+        guard width > 0, !look.state.rests, let age = look.age else { return true }
+        let words = wide(ListAge.words(age), size.age, .regular) + size.apart
+        return room - words >= min(wide(look.name, named, .medium), 6 * named)
+    }
+
+    /// How a name is cut where it has no room: in its middle where another
+    /// one under the project begins alike for so long that both would be
+    /// cut to the same text.
+    private var cut: Text.TruncationMode {
+        guard look.shared > 0, width > 0 else { return .tail }
+        return wide(String(look.name.prefix(look.shared)) + "…", named, .medium) >= room ? .middle : .tail
+    }
+}
+
+extension View {
+    /// A row as the list draws it: edge to edge, with no line under it, on
+    /// the list's own ground.
+    func listLine() -> some View {
+        listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+}

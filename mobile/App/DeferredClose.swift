@@ -34,7 +34,7 @@ final class DeferredClose: Identifiable {
         left = duration
     }
 
-    var name: String { terminal.facts.displayName }
+    var name: String { terminal.called }
     /// It was closed over a connection that is there still.
     var reached: Bool { host.online && host.connectionID == link }
     /// The tab was closed elsewhere meanwhile, or another took its place.

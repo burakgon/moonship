@@ -184,7 +184,6 @@
                 ProjectBadge(letters: "No", tint: .green)
                 ProjectBadge(letters: "Mo", hue: 2, dark: theme.isDark)
                 ProjectBadge(letters: "Ap", hue: 5, dark: theme.isDark, size: 38)
-                ProjectBadge(letters: "Ka", hue: 1, dark: theme.isDark, closed: true)
             }
         }
 

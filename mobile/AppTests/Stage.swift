@@ -119,13 +119,32 @@ import XCTest
         return find(window)
     }
 
-    /// What opens the menu of a row that is held, from the top down.
-    var rowDoors: [UIControl] {
-        func lists(_ view: UIView) -> [UICollectionView] {
-            ((view as? UICollectionView).map { [$0] } ?? []) + view.subviews.flatMap(lists)
+    /// The list, as the system draws it.
+    var list: UICollectionView? {
+        func find(_ view: UIView) -> UICollectionView? {
+            if let list = view as? UICollectionView, list.bounds.height > 300 { return list }
+            for inner in view.subviews { if let list = find(inner) { return list } }
+            return nil
         }
-        return lists(window).flatMap(\.visibleCells).flatMap(\.menuButtons)
-            .sorted { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }
+        return find(window)
+    }
+
+    /// Holds a finger on something of that name for as long as opens its menu.
+    func hold(_ id: String, line: UInt = #line) async throws -> UIContextMenuInteraction {
+        try await until("There is no “\(id)” to hold", line: line) { self.frame(id) != nil }
+        let place = try XCTUnwrap(frame(id), line: line)
+        let middle = CGPoint(x: place.midX, y: place.midY)
+        func menus(_ view: UIView) -> [UIContextMenuInteraction] {
+            view.interactions.compactMap { $0 as? UIContextMenuInteraction }
+                + view.subviews.filter { !$0.isHidden && $0.convert($0.bounds, to: nil).contains(middle) }.flatMap(menus)
+        }
+        // What a finger is on hears of it before what holds that.
+        let menu = try XCTUnwrap(menus(window).last, "Nothing of “\(id)” has a menu", line: line)
+        let present = Selector(("_presentMenuAtLocation:"))
+        XCTAssertTrue(menu.responds(to: present), line: line)
+        typealias Present = @convention(c) (AnyObject, Selector, CGPoint) -> Void
+        unsafeBitCast(menu.method(for: present), to: Present.self)(menu, present, menu.view?.convert(middle, from: nil) ?? .zero)
+        return menu
     }
 
     /// The rows of the menu that is open.
@@ -166,6 +185,17 @@ import XCTest
     func press(_ id: String, line: UInt = #line) async throws {
         try await until("There is no “\(id)” to press", line: line) { self.takes(id) }
         _ = heard { ScriptedChat.name(of: $0) == id }?.accessibilityActivate()
+    }
+
+    /// Does what VoiceOver offers for it by that name.
+    func act(_ id: String, _ words: String, line: UInt = #line) async throws {
+        func offered() -> UIAccessibilityCustomAction? {
+            heard { ScriptedChat.name(of: $0) == id }?.accessibilityCustomActions?.first { $0.name == words }
+        }
+        try await until("“\(words)” is not offered for “\(id)”", line: line) { offered() != nil }
+        let action = try XCTUnwrap(offered(), line: line)
+        _ = action.actionHandler?(action)
+        try await Task.sleep(for: .milliseconds(60))
     }
 
     private func heard(_ meant: (NSObject) -> Bool) -> NSObject? {

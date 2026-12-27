@@ -119,6 +119,7 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     }
 
     override func deleteBackward() {
+        fleet?.hand.key()
         guard deletion != .awaitingRelease else { return }
         if deletion == .idle { deletion = .software }
         if markedTextRange != nil || (textStorage.length > 0 && text != Self.boundary) {
@@ -216,6 +217,7 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        fleet?.hand.key()
         if presses.contains(where: { $0.key?.keyCode == .keyboardDeleteOrBackspace }) {
             deletion = .hardware
         }
@@ -532,7 +534,7 @@ final class GridView: UIView {
             setNeedsLayout()
             setNeedsDisplay()
         }
-        accessibilityLabel = terminal.facts.displayName
+        accessibilityLabel = terminal.called
     }
 
     func setKeyboard(_ desired: Bool) {

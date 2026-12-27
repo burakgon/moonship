@@ -92,7 +92,7 @@ private struct HandsWords: ViewModifier {
                     Button {
                         give(words, to: agent)
                     } label: {
-                        Text(verbatim: agent.facts.displayName)
+                        Text(verbatim: agent.called)
                     }
                     .accessibilityIdentifier("send-to-\(agent.id)")
                 }
@@ -176,7 +176,7 @@ struct SendToAgent: View {
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: agent.facts.displayName)
+                                Text(verbatim: agent.called)
                                 Text(blocked ? "Answer the agent first, then send this again." : "Return stays yours.")
                                     .font(.caption).foregroundStyle(blocked ? Ink.waitingText : Ink.secondary)
                             }

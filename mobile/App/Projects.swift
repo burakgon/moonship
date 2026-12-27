@@ -31,7 +31,17 @@ final class Projects {
     private(set) var rows: [Row] = []
     private(set) var groups: [Group] = []
     private var labels = [Data: String]()
-    private(set) var ungrouped: [TerminalID] = []
+    /// The folders in no project that something runs in, each with its
+    /// Terminals: known also while the computer is away.
+    private(set) var loose: [Row] = []
+    /// The projects on their way there, known in the same way.
+    private(set) var coming = [ComingProject]()
+    /// How much of each of them is there, in percent, by its id: asked for
+    /// while its row is in sight.
+    private(set) var arrived = [String: Int]()
+    /// The agent new work starts with, by the folder of its project and by ""
+    /// that of every project that chose none: known in the same way.
+    private(set) var usual = ["": "claude"]
     private(set) var catalog: ProjectCatalog? {
         didSet {
             profiles = catalog?.profiles
@@ -89,9 +99,6 @@ final class Projects {
     @ObservationIgnored private var last = [Data: TerminalID]()
     @ObservationIgnored private var legacy = false
     @ObservationIgnored private var refreshAfterSave = false
-    /// The last change of the list's order that was asked for: the next one
-    /// waits for it (`arrange(on:_:)`).
-    @ObservationIgnored var arranging: Task<ArrangeIssue?, Never>?
 
     func disconnect() {
         read?.cancel()
@@ -108,6 +115,7 @@ final class Projects {
         last = [:]
         catalog = nil
         failure = nil
+        arrived = [:]
         saving = false
         refreshAfterSave = false
         legacy = false
@@ -115,7 +123,7 @@ final class Projects {
 
     /// Another account's work is not this one's.
     func forget() {
-        (rows, groups, told, labels, ungrouped, known) = ([], [], [], [:], [], [])
+        (rows, groups, told, labels, loose, coming, known) = ([], [], [], [:], [], [], [])
         (books, pulls, several, homes) = ([:], [:], [:], [:])
         (byItself, agentSetup) = (nil, nil)
     }
@@ -483,10 +491,49 @@ final class Projects {
             told = groups
             labels = Self.distinctNames(groups)
         }
-        let remaining = order.filter { !grouped.contains($0) }
-        if ungrouped != remaining { ungrouped = remaining }
+        if catalog != nil || failure != nil {
+            let loose = loose(on: host, order.filter { !grouped.contains($0) }, positions)
+            if self.loose != loose { self.loose = loose }
+        }
+        if let catalog {
+            if coming != catalog.coming {
+                coming = catalog.coming
+                arrived = arrived.filter { at in coming.contains { $0.id.word == at.key } }
+            }
+            let usual = usual(on: host)
+            if self.usual != usual { self.usual = usual }
+        }
         last = last.filter { positions[$0.value] != nil }
         if let current = host.selected { remember(current) }
+    }
+
+    private func usual(on host: Computer) -> [String: String] {
+        let program = { (root: String?) in host.lastStarted(in: root).program?.nilIfEmpty }
+        var usual = ["": program(nil) ?? host.installedAgents.first.map(AgentName.mark) ?? "claude"]
+        for item in rows.compactMap(\.workspace) where item.lastStart != nil { usual[item.root] = program(item.root) }
+        return usual
+    }
+
+    /// What is in no project: the folders the computer tells of, and of what
+    /// it does not say a folder of, that in which each was opened.
+    private func loose(
+        on host: Computer, _ open: [TerminalID], _ positions: [TerminalID: Int]
+    ) -> [Row] {
+        var rows = (catalog?.temps ?? []).map { Self.row($0, positions: positions) }
+        // The chat of a project on its way stands under that.
+        let known = Set(rows.flatMap(\.terminals) + (catalog?.coming.compactMap(\.terminal) ?? []))
+        for id in open where !known.contains(id) {
+            // A Helper stands under the one that opened it, wherever that is.
+            if let opener = host.layout.parents[id], positions[opener] != nil { continue }
+            let first = host.terminals[id]?.firstFolder ?? ""
+            let folder = first.isEmpty ? host.facts[id]?.folder ?? "" : first
+            if let at = rows.firstIndex(where: { $0.workspace == nil && $0.folder.utf8.elementsEqual(folder.utf8) }) {
+                rows[at].terminals.append(id)
+            } else {
+                rows.append(Row(workspace: nil, folder: folder, terminals: [id]))
+            }
+        }
+        return rows.filter { !$0.terminals.isEmpty || $0.workspace?.isGone == true || $0.workspace?.isSaved == true }
     }
 
     /// A workspace with those of its Terminals that are open, in the order
@@ -543,8 +590,27 @@ final class Projects {
     }
 
     func remember(_ terminal: TerminalID) {
-        if let row = row(for: terminal) { last[row.id] = terminal }
+        if let row = row(for: terminal) ?? loose(for: terminal) { last[row.id] = terminal }
     }
+
+    /// Asks once a second how much of a project on its way to `host` is there.
+    /// One that the computer knows no more is there by now or was given up:
+    /// the next list says which.
+    func watch(_ project: ComingProject, on host: Computer) async {
+        let id = project.id.word
+        while !Task.isCancelled {
+            if host.canInteract, case .success(let told) = await host.projectAnswer(["coming", id]),
+                coming.contains(where: { $0.id == project.id })
+            {
+                let percent = CloneProgress(told)?.percent
+                if arrived[id] != percent { arrived[id] = percent }
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// The folder in no project that a Terminal is in.
+    func loose(for terminal: TerminalID) -> Row? { loose.first { $0.terminals.contains(terminal) } }
 
     /// A workspace by its id in the computer's list, or by that of one of its
     /// repositories, and a project by its folder, as the computer told them last.
@@ -597,6 +663,9 @@ final class Projects {
 }
 
 extension Terminal {
+    /// The one name of what is in it: in the list, on its tab and over its chat.
+    var called: String { host?.called(id) ?? facts.displayName }
+
     /// Used to start a sibling or group existing sessions. Reads, edits and
     /// transfers continue checking the live path advertised by the terminal.
     var workspaceFolder: String {
@@ -665,18 +734,7 @@ extension Fleet {
         }
     }
 
-    /// A workspace by its row in the list: the agent that wants the person,
-    /// as the row says of it, else back to where they were. Where each agent
-    /// has a row of its own, the workspace's says nothing.
-    func open(_ entry: ListEntry, on host: Computer) {
-        if !entry.spreads, let wants = entry.wants, host.terminals[wants] != nil {
-            panel = nil
-            select(host, wants)
-        } else {
-            open(entry.row, on: host)
-        }
-    }
-
+    /// A workspace: back to where the person was in it.
     func open(_ row: Projects.Row, on host: Computer) {
         if let terminal = host.projects.preferred(in: row), host.terminals[terminal] != nil {
             panel = nil

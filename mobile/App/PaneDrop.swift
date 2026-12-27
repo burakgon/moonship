@@ -27,7 +27,7 @@ extension View {
     func draggablePane(_ id: TerminalID, on host: Computer) -> some View {
         let facts = host.facts[id] ?? Facts(id: id)
         return draggable(PaneReference(id, on: host)) {
-            Label(facts.displayName, systemImage: facts.glyph)
+            Label(host.called(id), systemImage: facts.glyph)
                 .lineLimit(1)
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 14).frame(minHeight: 44)

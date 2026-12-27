@@ -22,15 +22,10 @@ struct ProjectBadge: View {
         self.init(letters: letters, ink: tint, fill: tint.opacity(0.16), size: size)
     }
 
-    /// A project of the product's hues (`ProjectHue`); a closed one is grey.
-    init(letters: String, hue: Int, dark: Bool, closed: Bool = false, size: CGFloat = 28) {
-        if closed {
-            self.init(letters: letters, ink: Ink.secondary, fill: Ink.hover, size: size)
-        } else {
-            self.init(
-                letters: letters, ink: ProjectHue.ink(hue, dark: dark), fill: ProjectHue.fill(hue, dark: dark),
-                size: size)
-        }
+    /// A project of the product's hues (`ProjectHue`).
+    init(letters: String, hue: Int, dark: Bool, size: CGFloat = 28) {
+        self.init(
+            letters: letters, ink: ProjectHue.ink(hue, dark: dark), fill: ProjectHue.fill(hue, dark: dark), size: size)
     }
 
     var body: some View {

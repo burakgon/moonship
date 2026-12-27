@@ -100,9 +100,7 @@ struct WorkspaceDeletion: View {
         let working = tabs.filter { host.state(of: $0) == .working }
         guard let first = working.first else { return nil }
         if working.count > 1 { return String(localized: "\(working.count) agents are still working there.") }
-        return (host.facts[first]?.displayName).map {
-            String(localized: "\(ReviewSource.visible($0)) is still working there.")
-        }
+        return String(localized: "\(host.called(first)) is still working there.")
     }
 
     /// In the order of what matters: what is lost, what still works there,

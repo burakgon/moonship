@@ -321,6 +321,7 @@ struct WindowRoot: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             for host in fleet.computers { host.trimCache(aggressive: true) }
         }
+        .background { HearsTheHand(hand: fleet.hand) }
         .background {
             Color.clear
                 .onGeometryChange(for: CGSize.self) { $0.size } action: {

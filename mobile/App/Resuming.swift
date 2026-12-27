@@ -150,16 +150,18 @@ enum ConversationAge {
         words(minutes: minutes(used, now), bundle: bundle)
     }
 
-    /// The same for `seconds`, and "now" ("şimdi") under a minute.
-    static func words(seconds: Int, bundle: Bundle = .main) -> String {
-        seconds < 60 ? String(localized: "now", bundle: bundle) : words(minutes: seconds / 60, bundle: bundle)
+    /// The same for `seconds`, and "now" ("şimdi") under a minute. `weeks`
+    /// off: in days, however many those are, as the list tells it.
+    static func words(seconds: Int, weeks: Bool = true, bundle: Bundle = .main) -> String {
+        seconds < 60
+            ? String(localized: "now", bundle: bundle) : words(minutes: seconds / 60, weeks: weeks, bundle: bundle)
     }
 
-    private static func words(minutes: Int, bundle: Bundle) -> String {
+    private static func words(minutes: Int, weeks: Bool = true, bundle: Bundle) -> String {
         switch minutes {
         case ..<60: String(localized: "\(minutes)m", bundle: bundle)
         case ..<1440: String(localized: "\(minutes / 60)h", bundle: bundle)
-        case ..<10080: String(localized: "\(minutes / 1440)d", bundle: bundle)
+        case _ where !weeks || minutes < 10080: String(localized: "\(minutes / 1440)d", bundle: bundle)
         default: String(localized: "\(minutes / 10080)w", bundle: bundle)
         }
     }
@@ -167,13 +169,14 @@ enum ConversationAge {
     /// The same, said whole: "12 minutes".
     static func spoken(used: UInt64, now: Date = .now) -> String { spoken(minutes: minutes(used, now)) }
 
-    static func spoken(seconds: Int) -> String {
-        seconds < 60 ? String(localized: "now") : spoken(minutes: seconds / 60)
+    static func spoken(seconds: Int, weeks: Bool = true) -> String {
+        seconds < 60 ? String(localized: "now") : spoken(minutes: seconds / 60, weeks: weeks)
     }
 
-    private static func spoken(minutes: Int) -> String {
-        Duration.seconds(minutes * 60).formatted(
-            .units(allowed: [.weeks, .days, .hours, .minutes], width: .wide, maximumUnitCount: 1))
+    private static func spoken(minutes: Int, weeks: Bool = true) -> String {
+        let units: Set<Duration.UnitsFormatStyle.Unit> = [.days, .hours, .minutes]
+        return Duration.seconds(minutes * 60).formatted(
+            .units(allowed: weeks ? units.union([.weeks]) : units, width: .wide, maximumUnitCount: 1))
     }
 }
 

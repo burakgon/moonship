@@ -9,35 +9,123 @@ private final class ListCasesMarker {}
 /// The list shows what `docs/cases/list.txt` says, the one table the window,
 /// the iPhone and Android are tested by (ADR-0024).
 @MainActor @Suite struct TheListsCases {
-    /// The computer's clock while a case is told.
+    /// The clock of every computer, and of the phone, while a case is told.
     private static let clock: UInt64 = 1_800_000_000
+    /// What an agent calls itself, by its program.
+    nonisolated private static func itself(_ program: String) -> String {
+        ["claude": "claude-code", "agy": "antigravity"][program] ?? program
+    }
 
     /// A computer as a case describes it, made of what the computer sends:
     /// its projects' JSON, its Sidebar and the facts of its Terminals.
-    @MainActor private struct Case {
+    private struct Told {
+        let name: String
+        /// here, there, lost or off.
+        let how: String
+        var usual = "claude-code"
         var workspaces = [[String: Any]]()
+        var temps = [[String: Any]]()
+        var coming = [[String: Any]]()
         var facts = [TerminalID: Facts]()
         var layout = Sidebar()
-        var folded = Set<String>()
+        var list = ListState()
+        /// What a case says of when the person wrote: of a row, or of a project
+        /// by its folder.
+        var wrote = [MarkedRow: Wrote]()
+        var projects = [String: Wrote]()
+        /// The number of a workspace's pull request.
+        var pulls = [String: String]()
+
+        init(_ name: String = "Studio", _ how: String = "here") { (self.name, self.how) = (name, how) }
+
+        func catalog() throws -> ProjectCatalog {
+            let programs = ["claude", "codex", "agy", "pi"]
+            let agent = programs.first { TheListsCases.itself($0) == usual } ?? "claude"
+            return try ProjectCatalog(
+                reading: JSONSerialization.data(withJSONObject: [
+                    "version": 1, "workspaces": workspaces, "temps": temps, "coming": coming, "agents": programs,
+                    "profiles": programs.map { ["id": $0, "agent": $0, "title": AgentName.title($0)] },
+                    "lastStart": ["profile": agent, "always": agent],
+                ]))
+        }
+
+        /// When a person wrote in each row: a piece of work, a folder or a
+        /// project was written in when the last of its own was, where the case
+        /// does not say it. None of it, where that says nothing at all.
+        func times() -> WroteTimes? {
+            guard !wrote.isEmpty || !projects.isEmpty else { return nil }
+            var (rows, roots) = (wrote, projects)
+            func last(_ all: [Wrote]) -> Wrote? {
+                all.isEmpty
+                    ? nil : Wrote(wrote: all.map(\.wrote).max() ?? 0, looked: all.map(\.looked).max() ?? 0)
+            }
+            var by = [String: [Wrote]]()
+            for (rowed, loose) in workspaces.map({ ($0, false) }) + temps.map({ ($0, true) }) {
+                guard let id = rowed["id"] as? String, let its = rowed["terminals"] as? [TerminalID] else { continue }
+                let row = MarkedRow.workspace(id)
+                if rows[row] == nil { rows[row] = last(its.compactMap { wrote[.terminal($0)] }) }
+                by[loose ? "" : rowed["root"] as? String ?? "", default: []] += [rows[row]].compactMap { $0 }
+            }
+            for (root, all) in by where roots[root] == nil { roots[root] = last(all) }
+            return WroteTimes(rows: rows, projects: roots)
+        }
+    }
+
+    /// The computers of a case on this phone, its list of them, and what the
+    /// case says of both.
+    @MainActor private final class Case {
+        var told = [Told]()
+        var shut = [String]()
         var said = [String]()
         /// What is pressed there, and what that opens.
         var presses = [(what: String, which: String, opens: String)]()
+        private let fleet = Fleet(windows: ProfileWindows())
+        private let store: UserDefaults
+        private let suite = "list-cases-" + UUID().uuidString
+        private(set) lazy var keeper = ListKeeper(store: store) { Date(timeIntervalSince1970: TimeInterval(clock)) }
+        /// What each computer of the case is here.
+        private var hosts = [(told: Told, host: Computer)]()
 
-        func catalog() throws -> ProjectCatalog {
-            try ProjectCatalog(
-                reading: JSONSerialization.data(withJSONObject: ["version": 1, "workspaces": workspaces, "agents": []]))
+        init() { store = UserDefaults(suiteName: suite)! }
+
+        func end() {
+            fleet.shutdown()
+            store.removePersistentDomain(forName: suite)
         }
 
+        /// The drawers as the list has them, by the app's own ways.
+        func drawers() throws -> [ListDrawer] {
+            if hosts.isEmpty {
+                for one in told {
+                    let host = fleet.add(
+                        Profile(name: one.name, endpoint: .init(host: "\(one.name).invalid", user: "guest")))
+                    host.state = .online
+                    (host.layout, host.facts) = (one.layout, one.facts)
+                    host.projects.take(try one.catalog(), on: host)
+                    // The phone opens on the tab that is in front there.
+                    host.selected = one.how == "here" ? one.layout.focus : nil
+                    hosts.append((one, host))
+                }
+            }
+            let shown = hosts.filter { $0.told.how != "off" }
+            let drawers = shown.flatMap { one, host in
+                var listing = host.listing
+                (listing.now, listing.ahead, listing.lost) = (clock, 0, one.how == "lost")
+                return listing.drawers(on: host.id, called: one.name)
+            }
+            return shown.count > 1 ? drawers.naming(here: shown.first { $0.told.how == "here" }?.host.id) : drawers
+        }
+
+        /// The page after what the case says that hands did.
         func page(search: String = "") throws -> ListPage {
-            let catalog = try catalog()
-            let positions = Dictionary(uniqueKeysWithValues: layout.ordered.enumerated().map { ($1, $0) })
-            let computer = ListComputer(
-                rows: catalog.workspaces.map { Projects.row($0, positions: positions) }, facts: facts, layout: layout,
-                selected: layout.focus)
-            return ListPage(
-                computer.entries(now: TheListsCases.clock), folded: folded, search: CommandSearch(search),
-                computer: "Studio")
+            let drawers = try drawers()
+            _ = keeper.take(drawers)
+            for name in shut { keeper.shut(try #require(drawers.first { $0.name == name }).id) }
+            return ListPage(drawers, keeper.take(drawers), search: CommandSearch(search))
         }
+
+        func told(_ drawer: ListDrawer) -> Told? { hosts.first { $0.host.id == drawer.host }?.told }
+        func host(_ drawer: ListDrawer) -> Computer? { hosts.first { $0.host.id == drawer.host }?.host }
     }
 
     private static func cases() throws -> [(String, [Substring])] {
@@ -56,155 +144,233 @@ private final class ListCasesMarker {}
     }
 
     private static func make(_ lines: [Substring]) -> Case {
-        var made = Case()
+        let made = Case()
         for line in lines {
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map {
                 $0 == "-" ? "" : String($0)
             }
-            let id = TerminalID(fields.count > 1 ? fields[1] : "") ?? 0
-            switch fields[0] {
-            case "workspace":
-                let (key, project, name, branch) = (fields[1], fields[2], fields[3], fields[4])
-                let root = "/code/" + project
-                let folder = name == project ? root : "/ws/" + key
-                let terminals = fields[5].split(separator: ",").compactMap { TerminalID($0) }
-                for terminal in terminals {
-                    made.layout.rows.append(.terminal(terminal))
-                    var facts = made.facts[terminal] ?? Facts(id: terminal)
-                    facts.folder = folder
-                    made.facts[terminal] = facts
-                }
-                made.workspaces.append([
-                    "id": key, "root": root, "project": project, "name": name, "folder": folder, "branch": branch,
-                    "terminals": terminals, "git": !branch.isEmpty, "deletable": name != project,
-                ])
-            case "terminal":
-                var facts = made.facts[id] ?? Facts(id: id)
-                (facts.program, facts.app, facts.status) = (fields[2], fields[3], fields[4])
-                (facts.message, facts.title, facts.name) = (fields[5], fields[6], fields[7])
-                made.facts[id] = facts
-            case "chat": made.facts[id]?.conversation = true
-            case "sleep":
-                let sleeps: [String: Sleep] = ["asleep": .asleep, "waking": .waking, "not-woken": .notWoken]
-                if sleeps[fields[2]] == nil { Issue.record("Unknown sleep: \(line)") }
-                made.facts[id]?.sleep = sleeps[fields[2]] ?? .untold
-                made.facts[id]?.sleepSays = fields[3]
-            case "bell": made.facts[id]?.inferred = true
-            case "ended": made.facts[id]?.exitStatus = 0
-            case "helper": made.layout.parents[id] = TerminalID(fields[2])
-            case "unseen": made.layout.unseen.insert(id)
-            case "since": made.layout.since[id] = clock - UInt64(fields[2])!
-            case "folded": made.folded.insert("/code/" + fields[1])
-            case "front": made.layout.focus = id
-            case "row": made.said.append(fields.dropFirst().map { $0.isEmpty ? "-" : $0 }.joined(separator: "\t"))
-            case "press": made.presses.append((fields[1], fields[2], fields[4].isEmpty ? fields[3] : fields[3] + " " + fields[4]))
-            default: Issue.record("Unknown line: \(line)")
+            if fields[0] == "computer" {
+                made.told.append(Told(fields[1], fields[2]))
+                continue
             }
+            if made.told.isEmpty { made.told.append(Told()) }
+            read(fields, line, into: &made.told[made.told.count - 1], of: made)
         }
-        // A Helper stands under the one that opened it, not among the tabs.
-        made.layout.rows.removeAll { row in made.layout.parents.keys.contains { row.ids == [$0] } }
-        made.layout.clock = clock
+        for at in made.told.indices {
+            // A Helper stands under the one that opened it, not among the tabs.
+            let helpers = made.told[at].layout.parents.keys
+            made.told[at].layout.rows.removeAll { row in helpers.contains { row.ids == [$0] } }
+            made.told[at].layout.clock = clock
+            made.told[at].list.wrote = made.told[at].times()
+            made.told[at].layout.list = made.told[at].list
+        }
         return made
     }
 
-    /// A row as the cases tell it: how deep, kind, name, state, age, line.
-    /// The words the app translates are said in the phone's language.
-    private static func told(_ row: ListRow, _ page: ListPage, folded: Set<String>) -> String {
-        let entry = page.entries[row.entry]
-        let age = { (ago: Int?) in ago.map { ConversationAge.words(seconds: $0, bundle: Bundle(for: ListCasesMarker.self)) } ?? "" }
-        // As the window's `State::word` says it.
-        let word = { (state: WorkspaceState) in
-            switch state {
-            case .asleep: "asleep"
-            case .quiet: "quiet"
-            case .waking: "waking"
-            case .plan: "plan"
-            case .done: "done"
-            case .working: "working"
-            case .planNeedsYou: "plan-needs-you"
-            case .waiting: "waiting"
-            case .failed: "failed"
+    private static func read(_ fields: [String], _ line: Substring, into one: inout Told, of made: Case) {
+        let id = TerminalID(fields.count > 1 ? fields[1] : "") ?? 0
+        func ago(_ field: String) -> UInt64 { UInt64(field).map { clock - $0 } ?? 0 }
+        func open(_ terminals: String, in folder: String) -> [TerminalID] {
+            let terminals = terminals.split(separator: ",").compactMap { TerminalID($0) }
+            for terminal in terminals {
+                one.layout.rows.append(.terminal(terminal))
+                var facts = one.facts[terminal] ?? Facts(id: terminal)
+                facts.folder = folder
+                one.facts[terminal] = facts
             }
+            return terminals
         }
-        let words: [String]
-        switch row.kind {
-        // No case has a group: `ArrangedListTests` has theirs.
-        case .group: return ["0", "group", entry.group?.name ?? "-"].joined(separator: "\t")
-        case .project:
-            let folded = folded.contains(entry.root)
-            let sum = page.sum(row.entry)
-            words = [entry.project, folded ? word(sum.state) : "", folded ? "\(sum.agents)" : "", entry.own ? entry.aside : ""]
-            return (["0", "project"] + words).map { $0.isEmpty ? "-" : $0 }.joined(separator: "\t")
-        case .task where entry.says:
-            words = [entry.name, word(entry.state), age(entry.ago), entry.line]
-        case .task:
-            words = [entry.name, entry.spreads ? "" : word(entry.state), "", ""]
-        case .agent(let n):
-            let agent = entry.agents[n]
-            words = [agent.name, word(agent.state), age(agent.ago), agent.line]
-        case .helper(let n):
-            let helper = entry.helpers[n]
-            words = [helper.name, word(helper.state), "", helper.line]
-        case .away(let put, let n):
-            return ["\(row.deep)", "away", "\(put)", "\(n)"].joined(separator: "\t")
+        switch fields[0] {
+        case "usual": one.usual = fields[1]
+        case "workspace":
+            let (key, project, name, branch) = (fields[1], fields[2], fields[3], fields[4])
+            let root = "/code/" + project
+            let folder = name == project ? root : "/ws/" + key
+            one.workspaces.append([
+                "id": key, "root": root, "project": project, "name": name, "folder": folder, "branch": branch,
+                "terminals": open(fields[5], in: folder), "git": !branch.isEmpty, "deletable": name != project,
+            ])
+        case "beside", "named":
+            guard let at = one.workspaces.firstIndex(where: { $0["id"] as? String == fields[1] }) else {
+                Issue.record("Of no workspace: \(line)")
+                return
+            }
+            guard fields[0] == "beside" else {
+                one.workspaces[at]["named"] = true
+                return
+            }
+            let root = one.workspaces[at]["root"] as? String
+            for other in one.workspaces.indices where one.workspaces[other]["folder"] as? String == root {
+                one.workspaces[other]["shared"] = true
+            }
+            (one.workspaces[at]["folder"], one.workspaces[at]["shared"]) = (root, true)
+        case "temp":
+            one.temps.append([
+                "id": fields[1], "root": fields[2], "project": fields[3], "name": fields[3], "folder": fields[2],
+                "branch": "", "terminals": open(fields[4], in: fields[2]), "git": false, "deletable": false,
+                "temp": true, "saved": true,
+            ])
+        case "coming":
+            var coming: [String: Any] = [
+                "id": fields[1], "key": "k" + fields[1], "folder": "/code/" + fields[2], "title": fields[2],
+                "state": fields[3], "why": fields[5],
+            ]
+            if let terminal = open(fields[4], in: "/code/" + fields[2]).first { coming["terminal"] = terminal }
+            one.coming.append(coming)
+        case "pull": one.pulls[fields[1]] = fields[2]
+        case "terminal":
+            var facts = one.facts[id] ?? Facts(id: id)
+            (facts.program, facts.app, facts.status) = (fields[2], fields[3], fields[4])
+            (facts.message, facts.title, facts.name) = (fields[5], fields[6], fields[7])
+            one.facts[id] = facts
+        case "chat": one.facts[id]?.conversation = true
+        case "sleep":
+            let sleeps: [String: Sleep] = ["asleep": .asleep, "waking": .waking, "not-woken": .notWoken]
+            if sleeps[fields[2]] == nil { Issue.record("Unknown sleep: \(line)") }
+            one.facts[id]?.sleep = sleeps[fields[2]] ?? .untold
+            one.facts[id]?.sleepSays = fields[3]
+        case "bell": one.facts[id]?.inferred = true
+        case "ended": one.facts[id]?.exitStatus = 0
+        case "helper": one.layout.parents[id] = TerminalID(fields[2])
+        case "unseen": one.layout.unseen.insert(id)
+        case "since":
+            if let at = one.coming.firstIndex(where: { $0["id"] as? String == fields[1] }) {
+                one.coming[at]["since"] = Double(ago(fields[2]))
+            } else {
+                one.layout.since[id] = ago(fields[2])
+            }
+        case "wrote":
+            let time = Wrote(wrote: ago(fields[2]), looked: ago(fields[3]))
+            if id > 0 {
+                one.wrote[.terminal(id)] = time
+            } else if (one.workspaces + one.temps).contains(where: { $0["id"] as? String == fields[1] }) {
+                one.wrote[.workspace(fields[1])] = time
+            } else {
+                one.projects["/code/" + fields[1]] = time
+            }
+        case "touched": one.list.touched[id > 0 ? .terminal(id) : .workspace(fields[1])] = ago(fields[2])
+        case "shut": made.shut.append(fields[1])
+        case "front": one.layout.focus = id
+        case "row": made.said.append(fields.dropFirst().map { $0.isEmpty ? "-" : $0 }.joined(separator: "\t"))
+        case "press":
+            made.presses.append(
+                (fields[1], fields[2], [fields[3], fields[4]].filter { !$0.isEmpty }.joined(separator: " ")))
+        default: Issue.record("Unknown line: \(line)")
         }
-        let kind = switch row.kind {
-        case .task: "task"
-        case .agent: "agent"
-        default: "helper"
-        }
-        return (["\(row.deep)", kind] + words).map { $0.isEmpty ? "-" : $0 }.joined(separator: "\t")
     }
 
-    /// What a press opens, as the cases tell it, by the app's own ways in a
-    /// window with that computer: a page of new work, a tab, or neither.
-    private static func opens(_ what: String, _ which: String, _ made: Case) throws -> String {
-        let page = try made.page()
-        let first = page.rows.first { $0.kind == .project && page.entries[$0.entry].project == which }?.entry
-        let fleet = Fleet(windows: ProfileWindows())
-        let host = fleet.add(Profile(name: "Studio", endpoint: .init(host: "private.invalid", user: "me")))
-        defer { fleet.shutdown() }
-        host.state = .online
-        fleet.focused = host.id
-        (host.layout, host.facts) = (made.layout, made.facts)
-        // The phone opens on the tab that is in front there.
-        host.selected = made.layout.focus
-        for id in made.layout.ordered { host.terminals[id] = Terminal(id: id, host: host) }
-        host.projects.take(try made.catalog(), on: host)
-        switch what {
-        case "project":
-            guard let first, let item = host.projects.group(of: page.entries[first].root)?.primary else { return "none" }
-            fleet.openPage(of: item, on: host)
-        case "fold": return first.map(page.folds) == true ? "fold " + which : "none"
-        case "sign":
-            guard let first, made.folded.contains(page.entries[first].root), case .tab(let id, _) = page.sum(first).wants
-            else { return "none" }
-            fleet.select(host, id)
-        case "task":
-            let row = page.rows.first { $0.kind == .task && page.entries[$0.entry].row.workspace?.id.word == which }
-            guard let row else { return "none" }
-            fleet.open(page.entries[row.entry].row, on: host)
-        default:
-            let there = page.rows.contains { row in
-                switch row.kind {
-                case .agent(let n): what == "agent" && "\(page.entries[row.entry].agents[n].id)" == which
-                case .helper(let n): what == "helper" && "\(page.entries[row.entry].helpers[n].id)" == which
-                default: false
-                }
-            }
-            return there ? "tab " + which : "none"
+    /// As the window's `State::word` says it.
+    private static func word(_ state: WorkspaceState) -> String {
+        switch state {
+        case .asleep: "asleep"
+        case .quiet: "quiet"
+        case .waking: "waking"
+        case .plan: "plan"
+        case .done: "done"
+        case .working: "working"
+        case .planNeedsYou: "plan-needs-you"
+        case .waiting: "waiting"
+        case .failed: "failed"
         }
-        guard fleet.newWork else { return "tab \(host.selected ?? 0)" }
-        guard let source = fleet.startDraft.source else { return "none" }
-        return fleet.startDraft.place == .row ? "folder " + source.id.word : "page " + source.project
+    }
+
+    /// A row as the cases tell it. The words the app translates are said in
+    /// the phone's language.
+    private static func told(_ row: ListRow, _ page: ListPage, _ of: Case) -> String {
+        let drawer = page.drawers[row.drawer]
+        let one = of.told(drawer)
+        let age = { (ago: Int?) in
+            ago.map { ListAge.words($0, bundle: Bundle(for: ListCasesMarker.self)) } ?? ""
+        }
+        let pull = page.pulls(row).flatMap { one?.pulls[$0.id.word] } ?? ""
+        // "here" is the name that the one here goes by.
+        let computer = drawer.computer.map { one?.how == "here" ? "here" : $0 } ?? ""
+        let words: [String]
+        switch row.kind {
+        case .project:
+            let heading = page.heading(row)
+            let goes = drawer.lost ? "lost" : heading.state.rests ? "" : word(heading.state)
+            if drawer.coming != nil {
+                words = ["0", "coming", drawer.name, goes, age(heading.age), heading.line, computer]
+            } else {
+                let door =
+                    switch row.door {
+                    case .open: "open"
+                    case .shut: "shut"
+                    case .none: ""
+                    }
+                words = [
+                    "0", "project", drawer.name, goes, age(heading.age), door,
+                    heading.count > 0 ? "\(heading.count)" : "", drawer.branch ?? "", pull, computer,
+                ]
+            }
+        case .older(let count): words = ["0", "older", "\(count) more"]
+        case .away, .sessions: words = ["\(row.kind)"]
+        case .task, .agent, .helper, .folder:
+            let look = page.look(row)
+            let kind =
+                switch row.kind {
+                case .task: "task"
+                case .agent: "agent"
+                case .helper: "helper"
+                default: "folder"
+                }
+            words = [
+                "\(look.deep)", kind, look.name, drawer.lost ? "lost" : word(look.state), age(look.age), look.line,
+                look.mark.map(itself) ?? "", pull,
+            ]
+        }
+        return words.map { $0.isEmpty ? "-" : $0 }.joined(separator: "\t")
+    }
+
+    /// What a press leads to, as the cases tell it.
+    private static func opens(_ what: String, _ which: String, _ page: ListPage, _ of: Case) -> String {
+        /// By its project, with its computer where that is not the one here.
+        func named(_ drawer: ListDrawer) -> String {
+            let one = of.told(drawer)
+            return drawer.name + (one?.how == "here" ? "" : "@" + (one?.name ?? ""))
+        }
+        let row = page.rows.first { row in
+            let drawer = page.drawers[row.drawer]
+            guard row.kind.isWork else {
+                let older = if case .older = row.kind { true } else { false }
+                return named(drawer) == which && older == (what == "older") && (older || row.kind == .project)
+            }
+            let entry = drawer.entries[row.entry]
+            return switch row.kind {
+            case .task: what == "task" && entry.row.workspace?.id.word == which
+            case .folder: what == "folder" && entry.row.workspace?.id.word == which
+            case .agent(let n): what == "agent" && "\(entry.agents[n].id)" == which
+            case .helper(let n): what == "helper" && "\(entry.helpers[n].id)" == which
+            default: false
+            }
+        }
+        guard let row else { return "no row" }
+        let press: ListPress = ["arrow": .arrow, "+": .add, "sign": .sign][what] ?? .name
+        let drawer = page.drawers[row.drawer]
+        switch page.lead(press, row) {
+        case .tab(let id): return (drawer.lost ? "later " : "tab ") + "\(id)"
+        case .page: return "page " + named(drawer)
+        case .folder(let item): return "folder " + item.id.word
+        case .coming(let coming): return (coming.state == .failed ? "back " : "page ") + named(drawer)
+        case .start: return "start"
+        case .open: return "open " + named(drawer)
+        case .shut: return "shut " + named(drawer)
+        case .more: return "more " + named(drawer)
+        case .none: return "none"
+        }
     }
 
     /// What the app says in words of its own: in the phone's language.
     private static func local(_ said: String) -> String {
         let translated: Set<String> = [
             "Ended", "Chat", "Wants your attention", "Needs your answer", "Needs your approval", "Asleep", "Waking…",
+            "No Project", "Cloning…",
         ]
-        return said.split(separator: "\t", omittingEmptySubsequences: false).map(String.init).map { field in
+        var fields = said.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        // Why a project did not come is a sentence of the engine's.
+        if fields[1] == "coming" { fields[5] = ChatWords.sentences(fields[5]) }
+        return fields.map { field in
             if translated.contains(field) { return String(localized: String.LocalizationValue(field)) }
             // Its own words stay behind the app's; why it did not wake is the computer's.
             if let words = field.wholeMatch(of: /Asleep · (.+)/)?.1 {
@@ -218,52 +384,60 @@ private final class ListCasesMarker {}
     }
 
     /// What is typed finds an agent by its name, by what it says and by its
-    /// maker's name, under its project's heading; a task's name stands over
-    /// the agents found in it; a project or task found shows all of it; and
-    /// nothing is folded meanwhile.
+    /// maker's name, under its project's heading; the first agent of a piece
+    /// of work stands over the others found in it; a project, a piece of work
+    /// or a computer found shows all of it; and nothing is shut meanwhile.
     @Test func theSearchFindsAgentsUnderTheirProjects() throws {
-        var made = Self.make(
-            [
-                "workspace w1 orbit orbit main 1,2", "workspace w2 orbit Skip_idle_frames skip 3,4",
-                "workspace w3 atlas atlas main 5",
-                "terminal 1 claude claude-code working Running_cargo_test Fix_the_list -",
-                "terminal 2 codex codex done Two_findings Review_of_render.rs -",
-                "terminal 3 claude claude-code working Measuring_frame_times Skip_the_frames -",
-                "terminal 4 codex codex idle Reviewing Second_opinion -",
-                "terminal 5 agy agy done All_tests_pass Limits_for_four_routes -",
-            ].map { Substring($0.replacingOccurrences(of: " ", with: "\t").replacingOccurrences(of: "_", with: " ")) })
-        made.folded = ["/code/orbit"]
-        func found(_ query: String) throws -> [String] {
+        func found(_ query: String, _ more: String...) throws -> [String] {
+            let made = Self.make(
+                ([
+                    "workspace w1 orbit orbit main 1,2", "workspace w2 orbit Skip_idle_frames skip 3,4",
+                    "workspace w3 atlas atlas main 5",
+                    "terminal 1 claude claude-code working Running_cargo_test Fix_the_list -",
+                    "terminal 2 codex codex done Two_findings Review_of_render.rs -",
+                    "terminal 3 claude claude-code working Measuring_frame_times Skip_the_frames -",
+                    "terminal 4 codex codex idle Reviewing Second_opinion -",
+                    "terminal 5 agy agy done All_tests_pass Limits_for_four_routes -",
+                    "wrote 1 120 120", "wrote 2 60 60", "wrote 3 300 300", "wrote 4 240 240", "wrote 5 600 600",
+                    "shut orbit",
+                ] + more).map {
+                    Substring($0.replacingOccurrences(of: " ", with: "\t").replacingOccurrences(of: "_", with: " "))
+                })
+            defer { made.end() }
             let page = try made.page(search: query)
             return page.rows.map { row in
-                let entry = page.entries[row.entry]
-                return switch row.kind {
-                case .group: "group " + (entry.group?.name ?? "")
-                case .project: "project " + entry.project
-                case .task: "task " + entry.name
-                case .agent(let n): "agent " + entry.agents[n].name
-                case .helper(let n): "helper " + entry.helpers[n].name
-                case .away(let put, let n): "away \(put) \(n)"
+                switch row.kind {
+                case .project: "project " + page.drawers[row.drawer].name
+                case .task: "task " + page.look(row).name
+                case .agent: "agent " + page.look(row).name
+                default: "\(row.kind)"
                 }
             }
         }
         #expect(try found("render") == ["project orbit", "agent Review of render.rs"])
-        #expect(try found("measuring") == ["project orbit", "task Skip idle frames", "agent Skip the frames"])
+        #expect(try found("measuring") == ["project orbit", "task Skip the frames"])
         #expect(
             try found("codex")
-                == ["project orbit", "agent Review of render.rs", "task Skip idle frames", "agent Second opinion"])
+                == ["project orbit", "agent Review of render.rs", "task Skip the frames", "agent Second opinion"])
         #expect(try found("antigravity") == ["project atlas", "agent Limits for four routes"])
-        #expect(try found("skip idle") == ["project orbit", "task Skip idle frames", "agent Skip the frames", "agent Second opinion"])
+        #expect(try found("skip idle") == ["project orbit", "task Skip the frames", "agent Second opinion"])
         #expect(try found("atlas") == ["project atlas", "agent Limits for four routes"])
         #expect(try found("nothing like it").isEmpty)
+        // All of a computer, by its name, in the order it stands in.
+        #expect(
+            try found("studio")
+                == [
+                    "project orbit", "agent Review of render.rs", "agent Fix the list", "task Skip the frames",
+                    "agent Second opinion", "project atlas", "agent Limits for four routes",
+                ])
         // One that sleeps by that word in both languages, also while nobody
         // has read its answer, and by what it said last.
-        made.facts[5]?.sleep = .asleep
-        made.facts[5]?.sleepSays = "All tests pass"
         for query in ["asleep", "Sleeping", "uyku", "uyuyor", "tests pass"] {
-            #expect(try found(query) == ["project atlas", "agent Limits for four routes"], "\(query)")
+            #expect(
+                try found(query, "sleep 5 asleep All_tests_pass") == ["project atlas", "agent Limits for four routes"],
+                "\(query)")
         }
-        // Not typing, the folded project shows its heading alone.
+        // Not typing, the project that was shut shows its heading alone.
         #expect(try found("") == ["project orbit", "project atlas", "agent Limits for four routes"])
     }
 
@@ -281,18 +455,23 @@ private final class ListCasesMarker {}
 
     @Test func theListShowsWhatTheCasesSay() throws {
         let cases = try Self.cases()
-        #expect(cases.count > 5)
+        #expect(cases.count > 20)
         var pressed = 0
         for (name, lines) in cases {
             let made = Self.make(lines)
+            defer { made.end() }
             let page = try made.page()
-            let shown = page.rows.map { Self.told($0, page, folded: made.folded) }
-            #expect(shown == made.said.map(Self.local), "\(name)")
+            #expect(page.rows.map { Self.told($0, page, made) } == made.said.map(Self.local), "\(name)")
             pressed += made.presses.count
             for press in made.presses {
-                #expect(try Self.opens(press.what, press.which, made) == press.opens, "\(name): \(press.what) \(press.which)")
+                let here = { (words: String) in
+                    words.replacingOccurrences(of: "No Project", with: String(localized: "No Project"))
+                }
+                #expect(
+                    Self.opens(press.what, here(press.which), page, made) == here(press.opens),
+                    "\(name): \(press.what) \(press.which)")
             }
         }
-        #expect(pressed > 10)
+        #expect(pressed > 50)
     }
 }

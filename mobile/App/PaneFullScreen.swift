@@ -22,7 +22,7 @@ struct PaneFullScreenButton: View {
         }
         .labelStyle(.iconOnly)
         .accessibilityIdentifier("pane-fullscreen-\(terminal.id)")
-        .accessibilityValue(Text(verbatim: terminal.facts.displayName))
+        .accessibilityValue(Text(verbatim: terminal.called))
         .help("Full Screen")
     }
 }
@@ -60,7 +60,7 @@ struct ExitTerminalFullScreen: View {
                     host.toggleFullScreen(terminal.id)
                 }
                 .accessibilityIdentifier("pane-restore")
-                .accessibilityValue(Text(verbatim: terminal.facts.displayName))
+                .accessibilityValue(Text(verbatim: terminal.called))
             }
         }
     }

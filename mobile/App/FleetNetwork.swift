@@ -476,6 +476,9 @@ extension Fleet {
     private func forget(_ id: UUID) {
         (computers.first { $0.id == id }?.projects.shelf ?? .shared).forget(id)
         ChatWriting.forget(of: id)
+        list.forget(id)
+        KeptLists.forget(id)
+        Computer.forget(id)
         Task {
             do { try await DraftArchive.shared.forget(id) } catch {
                 notice = String(localized: "Drafts of its Terminals couldn’t be deleted from this device.")
