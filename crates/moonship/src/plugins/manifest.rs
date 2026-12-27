@@ -11,7 +11,8 @@ const API: &str = "1";
 
 const MEMBERS: [&str; 12] = ["api", "moonship", "id", "name", "version", "description", "agents", "icon", "skills", "panel", "screen", "commands"];
 const PANEL_MEMBERS: [&str; 2] = ["name", "data"];
-const SCREEN_MEMBERS: [&str; 3] = ["name", "sweep", "script"];
+const SCREEN_MEMBERS: [&str; 4] = ["name", "sweep", "script", "page"];
+const PAGE_MEMBERS: [&str; 2] = ["label", "path"];
 const COMMAND_MEMBERS: [&str; 6] = ["id", "name", "skill", "words", "input", "script"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +39,8 @@ pub struct Screen {
     pub name: String,
     pub sweep: Option<String>,
     pub script: Option<String>,
+    /// An HTML page of its own the head opens, by its label and path.
+    pub page: Option<(String, String)>,
 }
 
 /// A panel of rows beside a project, of the value `data` its commands keep
@@ -172,7 +175,19 @@ fn screen(value: &Value, commands: &[Command]) -> Result<Option<Screen>, String>
             None => Err(format!("the screen's {name} {id} is no command of this plugin.")),
         }
     };
-    Ok(Some(Screen { name: string(screen, "name")?, sweep: named("sweep", false)?, script: named("script", true)? }))
+    let page = match screen.get("page") {
+        None => None,
+        Some(page) => {
+            known(page, &PAGE_MEMBERS)?;
+            let path = string(page, "path")?;
+            inside(&path)?;
+            if !path.ends_with(".html") {
+                return Err(format!("the screen's page {path} is no HTML page."));
+            }
+            Some((string(page, "label")?, path))
+        }
+    };
+    Ok(Some(Screen { name: string(screen, "name")?, sweep: named("sweep", false)?, script: named("script", true)?, page }))
 }
 
 fn panel(value: &Value) -> Result<Option<Panel>, String> {
@@ -283,7 +298,7 @@ mod tests {
     #[test]
     fn a_screen_names_a_skill_command_that_sweeps_and_a_script_that_does_without_an_agent() {
         let text = SWEEP.replace(r#""commands":"#, r#""screen": {"name": "Post-Quantum", "sweep": "sweep"}, "commands":"#);
-        assert_eq!(Manifest::parse(&text, "0.49.0").unwrap().screen, Some(Screen { name: "Post-Quantum".into(), sweep: Some("sweep".into()), script: None }));
+        assert_eq!(Manifest::parse(&text, "0.49.0").unwrap().screen, Some(Screen { name: "Post-Quantum".into(), sweep: Some("sweep".into()), script: None, page: None }));
         let text = SWEEP.replace(r#""commands":"#, r#""screen": {"name": "P", "script": "sweep"}, "commands":"#);
         assert_eq!(Manifest::parse(&text, "0.49.0").unwrap_err(), "moonship-plugin.json: the screen's script sweep is no script command.");
         let text = SWEEP.replace(r#""commands":"#, r#""screen": {"name": "P", "sweep": "none"}, "commands":"#);

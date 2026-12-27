@@ -547,6 +547,13 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     // The run of a Plugin for the project of a folder, for its screen
     // (ADR-0082): "same" where it is as the window last read it.
+    // The address of an HTML page of a Plugin or of the project's reports,
+    // served on this computer's loopback (ADR-0082).
+    if let ["plugin-page", id, folder, path] = args
+        && !remote
+    {
+        return crate::plugins::page_address(id, folder, path);
+    }
     if let ["plugin-run", id, folder, have] = args
         && !remote
     {

@@ -180,3 +180,41 @@ fn sweep_and_a_findings_button_run_the_plugins_commands_and_the_screen_shows_wha
     until(|| app.scene().contains("\nplugin-step checkednginx done Checked nginx | \n"));
     assert!(app.scene().contains("\nplugin-screen sweeper "), "the screen stays in front: {}", app.scene());
 }
+
+/// The page a plugin's screen names opens in Moonship's browser, served from
+/// the plugin's own folder on its computer's loopback.
+#[test]
+fn a_plugins_own_page_opens_in_moonships_browser() {
+    let host = Client::new();
+    github_fixture(&host);
+    let source = host.0.join("sweeper");
+    std::fs::create_dir_all(source.join("skills/sweeper")).unwrap();
+    std::fs::create_dir_all(source.join("explainer")).unwrap();
+    let manifest = SCREEN.replace(r#""script": "detect"}"#, r#""script": "detect", "page": {"label": "Explainer", "path": "explainer/index.html"}}"#);
+    std::fs::write(source.join("moonship-plugin.json"), manifest).unwrap();
+    std::fs::write(source.join("skills/sweeper/SKILL.md"), "---\nname: sweeper\n---\n").unwrap();
+    std::fs::write(source.join("skills/sweeper/detect.sh"), "echo found\n").unwrap();
+    std::fs::write(source.join("explainer/index.html"), "<title>Why post-quantum</title><p>Harvest now, decrypt later.</p>").unwrap();
+    added(&host, &source);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1500 900");
+    until(|| app.scene().lines().any(|line| line == "projects-ready"));
+    app.click("button search");
+    app.ask("paste Open Sweeper");
+    until(|| app.scene().contains("Open Sweeper"));
+    app.ask("key down 24 0 0d 0d 0d");
+    until(|| app.scene().contains("\nbutton plugin-screen-page "));
+    app.click("button plugin-screen-page");
+    // Without a Terminal beside which a page stands, the address is what
+    // the window opens; the window serves it.
+    until(|| app.ask("links").contains("127.0.0.1"));
+    let links = app.ask("links");
+    let url = links.split_whitespace().find(|word| word.starts_with("http://127.0.0.1:")).unwrap();
+    assert!(url.ends_with("/explainer/index.html"), "{url}");
+    let (port, path) = url.trim_start_matches("http://127.0.0.1:").split_once('/').unwrap();
+    let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+    std::io::Write::write_all(&mut stream, format!("GET /{path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
+    let mut answer = String::new();
+    std::io::Read::read_to_string(&mut stream, &mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("Harvest now, decrypt later."), "{answer}");
+}

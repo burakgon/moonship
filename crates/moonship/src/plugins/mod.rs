@@ -6,6 +6,7 @@ mod data;
 mod icon;
 mod install;
 mod manifest;
+pub mod pages;
 pub mod panel;
 pub mod progress;
 mod run;
@@ -235,7 +236,10 @@ fn listed_of(plugins: &Plugins) -> String {
     let items: Vec<String> = plugins.list().into_iter().map(|(manifest, kept)| {
         let panel = manifest.panel.as_ref().map_or("null".to_owned(), |panel| format!(r#"{{"name":{},"data":{}}}"#, quoted(&panel.name), quoted(&panel.data)));
         let text = |value: &Option<String>| value.as_deref().map_or("null".to_owned(), quoted);
-        let screen = manifest.screen.as_ref().map_or("null".to_owned(), |screen| format!(r#"{{"name":{},"sweep":{},"script":{}}}"#, quoted(&screen.name), text(&screen.sweep), text(&screen.script)));
+        let screen = manifest.screen.as_ref().map_or("null".to_owned(), |screen| {
+            let page = screen.page.as_ref().map_or("null".to_owned(), |(label, path)| format!(r#"{{"label":{},"path":{}}}"#, quoted(label), quoted(path)));
+            format!(r#"{{"name":{},"sweep":{},"script":{},"page":{page}}}"#, quoted(&screen.name), text(&screen.sweep), text(&screen.script))
+        });
         let icon = manifest.icon.as_ref().and_then(|icon| std::fs::read_to_string(plugins.root(&manifest.id).join(icon)).ok()).and_then(|svg| icon::path_of(&svg).ok()).map_or("null".to_owned(), |path| quoted(&path));
         format!(r#"{{"id":{},"name":{},"on":{},"icon":{icon},"panel":{panel},"screen":{screen},"commands":{}}}"#, quoted(&manifest.id), quoted(&manifest.name), kept.on, commands_json(&manifest))
     }).collect();
@@ -268,6 +272,24 @@ pub fn kept_run(id: &str, folder: &str, have: &str) -> String {
         return "same".into();
     }
     format!("{stamp}\n{}", std::fs::read_to_string(&file).unwrap_or_default())
+}
+
+/// The address of page `path` of Plugin `id` for the project of `folder`:
+/// one under `reports/` is the project's, any other the Plugin's own, only
+/// while it is on and as it was allowed.
+pub fn page_address(id: &str, folder: &str, path: &str) -> Result<String, String> {
+    let plugins = known(id)?;
+    let kept = plugins.kept(id).ok_or_else(|| format!("There is no plugin {id} here."))?;
+    if !kept.on || !plugins.as_allowed(id, &kept) {
+        return Err(format!("{id} is off or changed since it was allowed."));
+    }
+    match path.strip_prefix("reports/") {
+        Some(report) => match Place::of(Path::new(folder)) {
+            Place::Folder(root) => pages::address(&root.join("reports"), report),
+            Place::Computer => Err(format!("{folder} is in no project.")),
+        },
+        None => pages::address(&plugins.root(id), path),
+    }
 }
 
 /// Tells the Core that Plugins changed, so that it tells its windows and

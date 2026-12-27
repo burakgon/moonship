@@ -16,6 +16,8 @@ pub(super) struct ScreenCard {
     pub(super) page: Option<PluginScreen>,
     asking: Option<mpsc::Receiver<String>>,
     asked: Option<Instant>,
+    /// The address of a page asked for, to open once it is told.
+    paging: Option<mpsc::Receiver<Result<String, String>>>,
 }
 
 impl Viewer {
@@ -30,7 +32,7 @@ impl Viewer {
         self.agent_picker = None;
         self.finding = None;
         self.screen = None;
-        self.plugin_screen = ScreenCard { page: Some(page), asking: None, asked: None };
+        self.plugin_screen = ScreenCard { page: Some(page), ..ScreenCard::default() };
         self.pressed = None;
         self.forget_pointer(view);
         self.ask_plugin_run(view);
@@ -65,6 +67,14 @@ impl Viewer {
 
     /// Takes in the run as it was told, and asks again once it is time.
     fn tend_plugin_screen(&mut self, view: View) {
+        if let Some(told) = self.plugin_screen.paging.as_ref().and_then(|told| told.try_recv().ok()) {
+            self.plugin_screen.paging = None;
+            match told {
+                Ok(url) => self.open_link_in(view, None, &url, super::previews::Open::Moonship),
+                Err(why) => self.say_on_plugin_screen(why),
+            }
+            view.request_frame();
+        }
         if let Some(answer) = &self.plugin_screen.asking {
             match answer.try_recv() {
                 Ok(answer) => {
@@ -204,9 +214,21 @@ impl Viewer {
         self.plugin_screen.asked = None;
     }
 
-    /// An HTML page of the Plugin, or of the project's reports: in task 4.
-    fn open_plugin_page(&mut self, _view: View, _id: &str, path: &str) {
-        self.say_on_plugin_screen(format!("{path} cannot be opened yet."));
+    /// An HTML page of the Plugin, or of the project's reports, which the
+    /// computer of the folder serves and its browser opens.
+    fn open_plugin_page(&mut self, view: View, id: &str, path: &str) {
+        let Some(root) = self.plugin_screen.page.as_ref().map(|page| page.root.clone()) else { return };
+        let words = [id.to_owned(), root, path.to_owned()];
+        let (route, waker, (tx, rx)) = (self.connection.clone(), view.waker(), mpsc::channel());
+        let spawned = std::thread::Builder::new().name("plugin-page".into()).spawn(move || {
+            let told = crate::app::projects::request(&route, &["plugin-page", &words[0], &words[1], &words[2]]).map(|url| url.trim().to_owned());
+            if tx.send(told).is_ok() {
+                waker.wake();
+            }
+        });
+        if spawned.is_ok() {
+            self.plugin_screen.paging = Some(rx);
+        }
     }
 
     pub(super) fn draw_plugin_screen(&self, view: View, over: &mut Vec<Mark<'_>>) {

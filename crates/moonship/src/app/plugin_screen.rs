@@ -41,6 +41,8 @@ pub enum By {
 pub enum Spot {
     Sweep,
     With,
+    /// The Plugin's own page, in the head.
+    Page,
     Close,
     /// Button `n` of finding `at`.
     Act(usize, usize),
@@ -51,6 +53,7 @@ impl Spot {
         match self {
             Spot::Sweep => "sweep".into(),
             Spot::With => "with".into(),
+            Spot::Page => "page".into(),
             Spot::Close => "close".into(),
             Spot::Act(at, n) => format!("act {at}.{n}"),
         }
@@ -84,6 +87,7 @@ impl Layout {
         let head = self.head.spots.at(x as i32, y as i32).and_then(|part| match part {
             page::Part::Main => Some(Spot::Sweep),
             page::Part::MainArrow => Some(Spot::With),
+            page::Part::Plain(0) => Some(Spot::Page),
             page::Part::Close => Some(Spot::Close),
             _ => None,
         });
@@ -100,6 +104,8 @@ pub struct PluginScreen {
     pub root: String,
     pub sweep: Option<String>,
     pub script: Option<String>,
+    /// The Plugin's own page: its label and path.
+    pub page: Option<(String, String)>,
     pub by: By,
     /// The run as last read, and its stamp, for `plugin-run`.
     pub stamp: String,
@@ -129,6 +135,7 @@ impl PluginScreen {
             root,
             sweep: screen.sweep.clone(),
             script: screen.script.clone(),
+            page: screen.page.clone(),
             by,
             stamp: String::new(),
             progress: Progress::default(),
@@ -191,7 +198,8 @@ impl PluginScreen {
         let bits = [page::Bit::new(&state)];
         let words = format!("Sweep with {}", self.who());
         let main = page::Main { arrow: true, arrow_tip: "Sweep with Another", ..page::Main::new(&words) };
-        with(&page::Head { name: &self.name, state: &bits, main: Some(main), close: true, rule: true, clear: self.clear, ..page::Head::default() })
+        let plain: Vec<page::Button<'_>> = self.page.iter().map(|(label, _)| page::Button::words(label)).collect();
+        with(&page::Head { name: &self.name, state: &bits, plain: &plain, main: Some(main), close: true, rule: true, clear: self.clear, ..page::Head::default() })
     }
 
     /// The findings in the order they are shown: what is wrong first.
@@ -302,6 +310,7 @@ impl PluginScreen {
             Spot::Close => Outcome::Close,
             Spot::Sweep => Outcome::Sweep(self.by.clone()),
             Spot::With => Outcome::With(layout.head.spots.rect(page::Part::Main).unwrap_or_default()),
+            Spot::Page => self.page.clone().map_or(Outcome::Stay, |(label, path)| Outcome::Act(Action { label, does: crate::plugins::progress::Does::Page(path) })),
             Spot::Act(at, n) => self.progress.findings.get(at).and_then(|finding| finding.actions.get(n)).map_or(Outcome::Stay, |action| Outcome::Act(action.clone())),
         }
     }
@@ -312,7 +321,7 @@ impl PluginScreen {
         let mut p = Paint { marks, scale };
         p.fill(room, 0., tint(theme.plane(0), 255));
         let lit = |spot: Spot, part: page::Part| (self.hover.as_ref() == Some(&spot)).then_some(part);
-        let hover = lit(Spot::Sweep, page::Part::Main).or_else(|| lit(Spot::With, page::Part::MainArrow)).or_else(|| lit(Spot::Close, page::Part::Close));
+        let hover = lit(Spot::Sweep, page::Part::Main).or_else(|| lit(Spot::With, page::Part::MainArrow)).or_else(|| lit(Spot::Close, page::Part::Close)).or_else(|| lit(Spot::Page, page::Part::Plain(0)));
         self.with_head(|h| page::head(&mut p, &layout.head, h, page::Lit { hover, ..page::Lit::default() }, theme, &mut |_, _, _| {}));
         p.marks.push(Mark::Clip(Some(layout.view)));
         if let Some(r) = layout.note {
@@ -388,9 +397,13 @@ impl PluginScreen {
             let finding = &self.progress.findings[*at];
             let _ = writeln!(out, "plugin-finding {at} {} {:?} {} | {}", finding.id, finding.tone, finding.title, finding.evidence);
         }
-        for (part, spot) in [(page::Part::Main, Spot::Sweep), (page::Part::MainArrow, Spot::With), (page::Part::Close, Spot::Close)] {
+        for (part, spot) in [(page::Part::Main, Spot::Sweep), (page::Part::MainArrow, Spot::With), (page::Part::Plain(0), Spot::Page), (page::Part::Close, Spot::Close)] {
             if let Some(r) = layout.head.spots.rect(part) {
-                let words = if spot == Spot::Sweep { format!("Sweep with {}", self.who()) } else { String::new() };
+                let words = match spot {
+                    Spot::Sweep => format!("Sweep with {}", self.who()),
+                    Spot::Page => self.page.as_ref().map(|(label, _)| label.clone()).unwrap_or_default(),
+                    _ => String::new(),
+                };
                 let _ = writeln!(out, "button plugin-screen-{} {r} | {words}", spot.word());
             }
         }
