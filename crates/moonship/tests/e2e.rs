@@ -6180,25 +6180,24 @@ fn the_sidebar_hears_each_time_an_agent_needs_the_user() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let sidebar = ms.follow();
-    assert_eq!(sidebar.next(), format!("tab {id}\n"));
+    let quiet = format!("tab {id}\n");
+    assert_eq!(sidebar.next(), quiet);
     assert_eq!(sidebar.next(), format!("terminal {id}\t-\tsh\t-\tworking\t-\ttest-agent\tReading files\t0\n"));
     ms.ok(&["write", &id, "\r"]);
-    assert_eq!(sidebar.next(), format!("tab {id}\nunseen {id}\n"));
+    // When a person last wrote to it goes with the list, and is not printed.
+    assert_eq!(sidebar.next_but(&quiet), format!("tab {id}\nunseen {id}\n"));
     assert_eq!(sidebar.next(), format!("terminal {id}\t-\tsh\t-\tblocked\tpermission\ttest-agent\t\t1\n"));
     ms.ok(&["focus", &id]);
     assert_eq!(sidebar.next(), format!("tab {id}\nfocus {id}\n"));
     // Back at work, it needs nothing: the Sidebar's rows stay as they are.
     // Told with them is the second since which it works: in another one than
     // it asked in they come again.
+    let looked_at = format!("tab {id}\nfocus {id}\n");
     ms.ok(&["write", &id, "\r"]);
-    let mut told = sidebar.next();
-    if told == format!("tab {id}\nfocus {id}\n") {
-        told = sidebar.next();
-    }
-    assert_eq!(told, format!("terminal {id}\t-\tsh\t-\tworking\t-\ttest-agent\t\t1\n"));
-    sidebar.silent();
+    assert_eq!(sidebar.next_but(&looked_at), format!("terminal {id}\t-\tsh\t-\tworking\t-\ttest-agent\t\t1\n"));
+    sidebar.silent_but(&looked_at);
     ms.ok(&["write", &id, "\r"]);
-    assert_eq!(sidebar.next(), format!("tab {id}\nunseen {id}\nfocus {id}\n"));
+    assert_eq!(sidebar.next_but(&looked_at), format!("tab {id}\nunseen {id}\nfocus {id}\n"));
     let done = format!("terminal {id}\t-\tsh\t-\tdone\t-\ttest-agent\t\t2\n");
     assert_eq!(sidebar.next(), done);
     // What was counted stays counted, once: through a crash and a Handoff.
