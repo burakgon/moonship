@@ -125,6 +125,46 @@ class ProjectDirectoryTest {
         assertFalse(ProjectDirectory { Reply.Text(arranged.replace("\"projectOrder\":true", "\"projectOrder\":1")) }.list()!!.arranges)
     }
 
+    /** Work without a project is told beside the list and is never in it; a computer of before has some of it too, and says less. */
+    @Test fun workWithoutAProjectStandsBesideTheList() = runBlocking {
+        val before = """{"id":"t1","project":"Downloads","root":"/home/guest/Downloads","name":"Downloads","folder":"/home/guest/Downloads","git":false,"branch":"","stage":"",
+            "terminals":[21],"issue":"","temp":true}"""
+        val now = """{"id":"t2","project":"Night","root":"/home/guest","name":"Night","folder":"/home/guest","git":false,"branch":"","stage":"","terminals":[22,23],"issue":"",
+            "temp":true,"named":true,"general":true,"saved":true,"missing":true}"""
+        suspend fun told(temps: String) = ProjectDirectory { Reply.Text(listing.replace("\"bots\":[]", "\"tempProjects\":true,\"temps\":$temps")) }.list()!!
+        val list = told("[$before,$now]")
+        assertEquals(listOf("one", "two", "three"), list.workspaces.map { it.id })
+        assertEquals(listOf(listOf(true, false, false, false, false), listOf(true, true, true, true, true)), list.temps.map { listOf(it.temp, it.named, it.general, it.saved, it.missing) })
+        assertEquals(listOf("Downloads" to listOf(21), "Night" to listOf(22, 23)), list.temps.map { it.name to it.terminals })
+        assertNull(list.workspace(21))
+        assertEquals(list.temps, list.with(workspaces = emptyList()).temps)
+        // One that does not read, or has the id of a saved one, takes nothing else with it.
+        assertEquals(listOf("t2"), told("""[7,${before.replace("t1", "one")},{"id":"t3"},$now]""").temps.map { it.id })
+        for (none in listOf("{}", "null", "[]")) assertEquals(emptyList<WorkspaceInfo>() to 3, told(none).let { it.temps to it.workspaces.size })
+    }
+
+    /** A project whose repository is being brought is in no list yet: how it goes stands beside it, and how far it is where that is asked. */
+    @Test fun aProjectOnItsWayIsToldBesideTheListAndSaysHowFarItIsWhereItIsAsked() = runBlocking {
+        fun one(id: String, more: String) = """{"id":"$id","key":"${"0a".repeat(16)}","folder":"/work/gum","title":"gum","address":"github.com/charmbracelet/gum"$more}"""
+        val told = listOf(one("c1", ""","state":"cloning","since":1766140440"""), one("c2", ""","terminal":7,"state":"trust","words":true"""), one("c3", ""","state":"stopping","terminal":0"""),
+            one("c4", ""","state":"failed","why":"github.com did not answer.","detail":"fatal: unable to access","since":0"""), one("c5", ""","state":"unpacking""""),
+            one("c1", ""), "7", """{"id":"c6","title":"gum"}""", one("c7", "").replace("\"gum\"", "\" \"")).joinToString(",")
+        val list = ProjectDirectory { Reply.Text(listing.replace("\"bots\":[]", "\"coming\":[$told]")) }.list()!!
+        assertEquals(3, list.workspaces.size)
+        assertEquals(listOf("c1", "c2", "c3", "c4", "c5"), list.coming.map { it.id })
+        assertEquals(listOf(Coming.State.Cloning, Coming.State.Trust, Coming.State.Stopping, Coming.State.Failed, Coming.State.Cloning), list.coming.map { it.state })
+        assertEquals(listOf(null, 7, null, null, null), list.coming.map { it.terminal })
+        assertEquals(listOf(1766140440L, null, null, null, null), list.coming.map { it.since })
+        assertEquals("github.com did not answer." to "fatal: unable to access", list.coming[3].let { it.why to it.detail })
+        assertEquals(list.coming, list.with(workspaces = emptyList()).coming)
+        assertEquals(emptyList<Coming>(), ProjectDirectory { Reply.Text(listing) }.list()!!.coming)
+        val asked = mutableListOf<Request>()
+        suspend fun now(answer: String) = ProjectDirectory { asked += it; Reply.Text("""{"version":1,$answer}""") }.coming("c1")
+        assertEquals(ComingNow(Coming.State.Cloning, 43, ""), now(""""state":"cloning","percent":43"""))
+        assertEquals(ComingNow(Coming.State.Cloning, null, "github.com"), now(""""state":"cloning","percent":140,"waits":"github.com""""))
+        assertEquals(List(2) { Request.projects(arrayOf("coming", "c1")).frame.toList() }, asked.map { it.frame.toList() })
+    }
+
     @Test fun aProjectIsPinnedAndArchivedAmongItsSettings() = runBlocking {
         val asked = mutableListOf<Request>()
         val client = ProjectDirectory { asked += it; Reply.Text("""{"version":1}""") }

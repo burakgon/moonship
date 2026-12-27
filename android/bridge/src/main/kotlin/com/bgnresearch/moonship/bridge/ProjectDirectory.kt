@@ -2,6 +2,7 @@ package com.bgnresearch.moonship.bridge
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class WorkspaceInfo(
@@ -31,6 +32,16 @@ data class WorkspaceInfo(
     /** Its Git repositories, where the computer tells them: there are more than one, or its folder has no Git of its own and holds some. The one that
      * agents start in comes first. A project of one repository has none here: the row alone stands for it. */
     val repositories: List<ProjectRepository> = emptyList(),
+    /** A person gave it its name (0.50, and of work without a project before); else the name was made of the first words written there. */
+    val named: Boolean = false,
+    /** It is work without a project: a folder as it is, in no list of what the computer keeps as a project. */
+    val temp: Boolean = false,
+    /** Of such work: its folder is one of those that never become a project, as the home folder and Downloads. */
+    val general: Boolean = false,
+    /** Of such work: it has a conversation, and comes back after a restart of the computer. */
+    val saved: Boolean = false,
+    /** Its folder is not there now. */
+    val missing: Boolean = false,
 ) {
     /** Work here has something to do with Git: its folder is a repository, or holds some. */
     val hasGit get() = git || repositories.isNotEmpty()
@@ -135,12 +146,16 @@ class ProjectListing(
     val setup: AgentSetup? = null,
     /** It keeps a list of MCP servers for its agents, and tells and changes it ([McpBook]). */
     val servers: Boolean = false,
+    /** Work without a project, one for each folder with something open or kept there. None of it is among the [workspaces]. */
+    val temps: List<WorkspaceInfo> = emptyList(),
+    /** The projects on their way there. */
+    val coming: List<Coming> = emptyList(),
 ) {
     /** The same list with other rows or profiles, or with what the computer answered about itself: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles, byItself: ByItself? = this.byItself,
         setup: AgentSetup? = this.setup) = ProjectListing(
         workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges, groups,
-        ports, holdsRepositories, network, byItself, setup, servers)
+        ports, holdsRepositories, network, byItself, setup, servers, temps, coming)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -356,33 +371,13 @@ private fun JSONObject.listing(): ProjectListing {
 private const val WHOLE = "workspaceCatalog"
 
 private fun JSONObject.rows(): ProjectListing {
+    val ids = mutableSetOf<String>()
     val entries = getJSONArray("workspaces")
     verify(entries.length() <= 1024, Failure.Overflow)
-    val ids = mutableSetOf<String>()
-    val workspaces = List(entries.length()) { index ->
-        with(entries.getJSONObject(index)) {
-            val id = text("id")
-            verify(id.safeLabel() && ids.add(id))
-            val terminals = getJSONArray("terminals")
-            val root = text("root").also { verify(it.validFolder()) }
-            val folder = text("folder").also { verify(it.validFolder()) }
-            val branch = text("branch")
-            WorkspaceInfo(
-                id, text("project"), root, text("name"), folder, branch,
-                List(terminals.length()) {
-                    val terminal = terminals.get(it) as? Int ?: throw LinkException(Failure.Invalid)
-                    terminal.also { verify(it > 0) }
-                },
-                if (has("git")) get("git") as? Boolean ?: throw LinkException(Failure.Invalid)
-                else branch.isNotEmpty() || root != folder,
-                enabled("shared"), enabled("deletable"), LastStart.of(opt("lastStart")),
-                (opt("color") as? String)?.let { WorkspaceInfo.COLORS.indexOf(it) }?.takeIf { it >= 0 },
-                WorkspaceInfo.markOf(opt("mark") as? String ?: ""),
-                opt("pinned") == true, opt("archived") == true, opt("added") as? Int,
-                ProjectRepository.list(opt("repositories")),
-            )
-        }
-    }
+    val workspaces = List(entries.length()) { entries.getJSONObject(it).row().also { row -> verify(ids.add(row.id)) } }
+    // What of the work without a project does not read is left out by itself: the list of projects stands.
+    val temps = (opt("temps") as? JSONArray).let { all -> List(minOf(all?.length() ?: 0, 1024)) { runCatching { all!!.getJSONObject(it).row(temp = true) }.getOrNull() } }
+        .filterNotNull().filter { ids.add(it.id) }
     val tasks = enabled("workspaceTasks")
     val arranges = opt("projectOrder") == true
     return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
@@ -391,7 +386,33 @@ private fun JSONObject.rows(): ProjectListing {
         LastStart.of(opt("lastStart")), enabled("actions"), arranges,
         if (arranges) ProjectGroup.list(optJSONArray("groups"), workspaces.map { it.root }) else emptyList(), enabled("ports"),
         opt("projectRepositories") == true, when (val told = opt("network")) { is Int -> told.toLong(); is Long -> told; else -> null }?.takeIf { it >= 0 },
-        ByItself.of(optJSONObject("byItself")), AgentSetup.of(optJSONObject("agentSetup")), opt("mcpServers") == true)
+        ByItself.of(optJSONObject("byItself")), AgentSetup.of(optJSONObject("agentSetup")), opt("mcpServers") == true,
+        temps, Coming.list(opt("coming")))
+}
+
+/** A workspace, or work without a project ([temp]), whose name is that of its folder where nobody gave it one. */
+private fun JSONObject.row(temp: Boolean = false): WorkspaceInfo {
+    val id = text("id")
+    verify(id.safeLabel())
+    val terminals = getJSONArray("terminals")
+    val root = text("root").also { verify(it.validFolder()) }
+    val folder = text("folder").also { verify(it.validFolder()) }
+    val branch = text("branch")
+    return WorkspaceInfo(
+        id, text("project"), root, text("name"), folder, branch,
+        List(terminals.length()) {
+            val terminal = terminals.get(it) as? Int ?: throw LinkException(Failure.Invalid)
+            terminal.also { verify(it > 0) }
+        },
+        if (has("git")) get("git") as? Boolean ?: throw LinkException(Failure.Invalid)
+        else branch.isNotEmpty() || root != folder,
+        enabled("shared"), enabled("deletable"), LastStart.of(opt("lastStart")),
+        (opt("color") as? String)?.let { WorkspaceInfo.COLORS.indexOf(it) }?.takeIf { it >= 0 },
+        WorkspaceInfo.markOf(opt("mark") as? String ?: ""),
+        opt("pinned") == true, opt("archived") == true, opt("added") as? Int,
+        ProjectRepository.list(opt("repositories")), opt("named") == true, temp, temp && opt("general") == true, temp && opt("saved") == true,
+        opt("missing") == true,
+    )
 }
 
 private fun JSONObject.programs(field: String): List<String> {
