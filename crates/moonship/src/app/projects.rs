@@ -10,8 +10,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Weak};
 use std::time::{Duration, Instant};
 
+// The page new work starts on reads the rest of it.
+#[allow(dead_code)]
 mod offers;
 mod several;
+#[allow(unused_imports)]
 pub use offers::{Arriving, Made, Moved, Offers, Origin, Stage};
 pub use several::{GONE, Out, Repository, plain, way};
 #[cfg(test)]

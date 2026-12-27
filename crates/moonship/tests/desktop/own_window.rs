@@ -863,8 +863,10 @@ fn what_is_refused_is_said_in_the_window_that_asked_for_it() {
     let beside = terminal_in(&host, "Atlas", "Notes");
     let mut app = main_window(&host, &beside);
     let own = open(&mut app, &project(&host, "Orbit"));
-    // No name can be kept: there is a folder where their file goes.
-    std::fs::create_dir_all(host.0.join("state/restore.projects.names/mine")).unwrap();
+    // No name can be kept: there is a folder where their file was.
+    let names = host.0.join("state/restore.projects.names");
+    std::fs::remove_file(&names).unwrap();
+    std::fs::create_dir_all(names.join("mine")).unwrap();
     let says = "Cannot save Projects. Check your Moonship state folder";
     for name in ["a", "b", "c", "d", "e", "f"] {
         within(&mut app, own, |app| {
@@ -880,7 +882,7 @@ fn what_is_refused_is_said_in_the_window_that_asked_for_it() {
         assert!(!app.scene().contains(says), "{}", app.scene());
         within(&mut app, own, |app| {
             see(app, says);
-            keys::key(app, 0x35, 0, "\u{1b}");
+            app.click("button notice");
             until(|| !app.scene().contains(says));
         });
     }
