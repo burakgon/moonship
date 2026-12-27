@@ -784,7 +784,7 @@ fn return_on_the_new_work_page_opens_the_sign_in_of_another_computer_here() {
     new_card(&mut app);
     until(|| chip(&mut app, "agent") == "Claude Code | Sign in");
     app.ask("commit Fix the login");
-    let waits = "Not signed in: Return opens its sign-in. Your words wait here.";
+    let waits = "Not signed in. Your words wait here.";
     until(|| note_of(&mut app).is_some_and(|(_, says)| says == waits));
     let before = pair.there.ok(&["layout"]);
     send_key(&mut app, 0x24, 0);

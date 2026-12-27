@@ -5456,8 +5456,8 @@ fn asked_over(host: &Client, written: impl FnOnce(&mut App, &str)) -> (App, Stri
     let script = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"state":{"can":["stop","queue","steer","move"],"form":"chat"}}
 {"after":0,"set":[{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
-{"after":5000,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"},{"id":"green","name":"Green"}]}],"state":"open"}]}
-{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Took it."}]}
+{"after":5000,"hold":true,"set":[{"id":"i30","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"},{"id":"green","name":"Green"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i40","kind":"text","turn":"i2","text":"Took it."}]}
 "#;
     let id = play(host, script);
     let mut app = open(host);
@@ -5467,7 +5467,7 @@ fn asked_over(host: &Client, written: impl FnOnce(&mut App, &str)) -> (App, Stri
     see(&mut app, "\ntalk-said i1 ");
     written(&mut app, &id);
     assert!(!app.scene().contains("\ntalk-ask "), "the question came before the words: {}", app.scene());
-    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    see(&mut app, "\ntalk-ask i30 0 0 0 0 choose");
     // What is typed on as it comes is for the field in any case.
     std::thread::sleep(std::time::Duration::from_millis(1700));
     see(&mut app, "at 0 chosen  guarded false");
@@ -5483,7 +5483,7 @@ fn asked_over(host: &Client, written: impl FnOnce(&mut App, &str)) -> (App, Stri
 fn what_is_open_in_the_field_has_its_keys_before_a_question() {
     let asks = |host: &Client, id: &str, app: &mut App, after: &str| {
         std::thread::sleep(std::time::Duration::from_millis(300));
-        assert_eq!(answer_of(host, id, "i3"), None, "{after}");
+        assert_eq!(answer_of(host, id, "i30"), None, "{after}");
         see(app, " question 1 at 0 chosen  ");
     };
     let host = Client::new();
@@ -5502,7 +5502,7 @@ fn what_is_open_in_the_field_has_its_keys_before_a_question() {
     asks(&host, &id, &mut app, "Esc closed the menu");
     // Then it is the question's again.
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
-    see(&mut app, "\ntalk-folded i3 ");
+    see(&mut app, "\ntalk-folded i30 ");
     drop(app);
 
     let host = Client::new();
@@ -5549,7 +5549,7 @@ fn what_was_written_for_a_question_stays_out_of_the_waiting_message_being_change
     });
     type_keys(&mut app, "a little of both", std::time::Duration::from_millis(10));
     see(&mut app, " written a little of both");
-    host.ok(&["chat", "answer", &id, "i3", "red"]);
+    host.ok(&["chat", "answer", &id, "i30", "red"]);
     see(&mut app, "what you wrote for it is in the field once this change is done.");
     assert_eq!(composer(&mut app), "");
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
@@ -5568,13 +5568,13 @@ fn words_gone_on_with_under_a_question_answer_nothing() {
     type_keys(&mut app, " 2 threads", std::time::Duration::from_millis(30));
     until(|| composer(&mut app) == "Use 2 threads");
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(answer_of(&host, &id, "i3"), None);
+    assert_eq!(answer_of(&host, &id, "i30"), None);
     see(&mut app, " question 1 at 0 chosen  ");
     press(&mut app, 0x24, 0, ["\r"; 3]);
     see(&mut app, "Your message waits its turn: it goes once this question is answered.");
     // With the field empty a number is an answer.
     press(&mut app, 0x13, 0, ["2", "2", "\""]);
-    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""q1":["blue"]"#)));
+    until(|| answer_of(&host, &id, "i30").is_some_and(|a| a.contains(r#""q1":["blue"]"#)));
 }
 
 /// A press is for what was seen where it falls: the second one of a double

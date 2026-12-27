@@ -50,7 +50,7 @@ fn an_earlier_computer_puts_work_on_a_branch_with_the_name_it_was_given() {
         }
         until(|| app.scene().lines().any(|line| line.starts_with("new-place branch ") && line.ends_with(" holds New Branch | Named after your task, from main")));
         // It could not tell an agent what to do: the words are a name.
-        assert!(app.scene().lines().any(|line| line.starts_with("new-hint field ") && line.contains(" Name it, or just start")), "{version}: {}", app.scene());
+        assert!(app.scene().lines().any(|line| line.starts_with("new-hint field ") && line.contains(" Name it, if you like")), "{version}: {}", app.scene());
         app.ask("commit Better search");
         app.ask(RETURN);
         until(|| app.row("studio.Better_search").is_some_and(|row| row.front && row.terminal == "2" && row.aside == "Orbit"));
