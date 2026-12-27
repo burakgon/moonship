@@ -9,8 +9,11 @@ use super::shipping::{git_in, repository, shell_in};
 use super::talking::{COMMAND, OPTION, RUNNING, SHIFT, composer, first_in_view, one_question, play, press};
 use super::*;
 
+/// All that a window shows, but for how long ago something was: a minute goes
+/// by while a slow computer still puts it there.
 fn shows(app: &mut App) -> Vec<String> {
-    app.scene().trim_start_matches("ok ").lines().map(str::to_owned).collect()
+    let ago = |word: &str| word == "now" || word.strip_suffix('m').is_some_and(|minutes| minutes.parse::<u8>().is_ok());
+    app.scene().trim_start_matches("ok ").lines().map(|line| line.split(' ').map(|word| if ago(word) { "ago" } else { word }).collect::<Vec<_>>().join(" ")).collect()
 }
 
 /// Waits until a window shows what it did, and tells what differs else.
