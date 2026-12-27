@@ -207,7 +207,7 @@ fn the_main_window_finds_the_tab_it_had_at_a_computer_whose_background_program_e
     });
     until(|| app.row("local.Atlas").is_some_and(|row| row.terminal != "0"));
     app.menu_from("button computers");
-    app.choose(if cfg!(target_os = "macos") { "This Mac" } else { "This computer" });
+    app.choose(if cfg!(target_os = "macos") { "This Mac" } else { "This Computer" });
     see(&mut app, "active-computer local ");
     until(|| answers(&mut app) && !front(&mut app).is_empty());
     assert_eq!(front(&mut app), "Two", "{}", app.scene());

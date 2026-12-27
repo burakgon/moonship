@@ -344,11 +344,11 @@ fn given(host: &Client, name: &str) -> String {
     format!("open-path {}", folder.display())
 }
 
-/// A folder opened from outside the window is a project from then on, and its
-/// page has what is typed next, also right after a split: nothing is started
-/// in it, and no shell gets a letter.
+/// A folder opened from outside the window is chosen on the page of new work,
+/// which has what is typed next, also right after a split: nothing is started
+/// in it, no shell gets a letter, and it is a project once its button says so.
 #[test]
-fn a_folder_opened_from_outside_is_a_project_whose_page_has_the_next_input() {
+fn a_folder_opened_from_outside_is_chosen_on_a_page_that_has_the_next_input() {
     let host = Client::new();
     terminal_in(&host, "Orbit", "Console");
     let mut app = App::start(&host, &["app", "--control"]);
@@ -360,7 +360,8 @@ fn a_folder_opened_from_outside_is_a_project_whose_page_has_the_next_input() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     // The split came behind it.
     assert_eq!(page_words(&mut app), "Fix the list today");
-    assert!(app.row("local.Atlas").is_some_and(|row| row.terminal == "0"), "{}", app.scene());
+    until(|| start_says(&mut app) == "Add & Start");
+    assert!(app.row("local.Atlas").is_none(), "{}", app.scene());
     let layout = host.ok(&["layout"]);
     assert!(!layout.contains("tab ") && layout.lines().count() == 2, "{layout}");
     for id in ["1", "2"] {
@@ -373,6 +374,10 @@ fn a_folder_opened_from_outside_is_a_project_whose_page_has_the_next_input() {
         until(|| page_of(&mut app).as_deref() == Some(name));
         assert!(!app.scene().contains("\nsettings page "), "{}", app.scene());
     }
+    until(|| start_says(&mut app) == "Add & Start");
+    app.click("button start");
+    until(|| app.row("local.Sketches").is_some() && app.scene().contains("\npane 3 "));
+    assert!(app.row("local.Atlas").is_none() && app.row("local.Notes").is_none(), "{}", app.scene());
 }
 
 /// The same where the folder is chosen with Open Folder….
@@ -403,8 +408,10 @@ fn a_folder_opened_through_a_link_is_the_project_it_is() {
     assert_eq!(page_of(&mut app).as_deref(), Some("Atlas"), "{}", app.scene());
 }
 
+/// The page is the last one's; those given right before it are projects by
+/// that alone, since nothing else would tell of them.
 #[test]
-fn of_several_folders_opened_from_outside_each_is_a_project_and_the_last_one_has_the_page() {
+fn of_several_folders_opened_from_outside_the_last_one_has_the_page_and_the_others_are_projects() {
     let host = Client::new();
     let mut app = App::start(&host, &["app", "--control"]);
     // The App opens with them: nothing of its computer is known yet.
@@ -412,14 +419,14 @@ fn of_several_folders_opened_from_outside_each_is_a_project_and_the_last_one_has
     until(|| page_of(&mut app).as_deref() == Some("Kite"));
     assert_eq!(page_words(&mut app), "For the last");
     app.ask("resize 1280 800");
-    for name in ["Atlas", "Comet", "Kite"] {
+    for name in ["Atlas", "Comet"] {
         until(|| app.row(&format!("local.{name}")).is_some());
     }
-    assert!(!host.ok(&["layout"]).contains("tab "));
+    assert!(app.row("local.Kite").is_none() && !host.ok(&["layout"]).contains("tab "), "{}", app.scene());
 }
 
-/// Whoever turned to something else as a folder was read is not taken away
-/// from it: the folder is in the list, and its page is one press away.
+/// Whoever turned to something else before the page of a folder came is not
+/// taken away from it, and what they type is not that page's.
 #[test]
 fn a_folder_opened_from_outside_takes_nobody_away_from_what_they_turned_to() {
     let host = Client::new();
@@ -429,12 +436,11 @@ fn a_folder_opened_from_outside_takes_nobody_away_from_what_they_turned_to() {
     until(|| app.row("local.Orbit").is_some() && app.scene().contains("pane 1 "));
     for (name, turns) in [("Atlas", "command 27"), ("Comet", "key down 35 0 - - -")] {
         app.at_once(&[given(&host, name), turns.into(), "commit here".into()]);
-        until(|| app.row(&format!("local.{name}")).is_some());
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        assert_eq!(page_of(&mut app), None, "{name}");
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        assert!(page_of(&mut app).is_none() && app.row(&format!("local.{name}")).is_none(), "{name} {}", app.scene());
     }
     until(|| host.ok(&["read", "1"]).contains("herehere"));
-    app.click("workspace local.Atlas");
+    app.ask(&given(&host, "Atlas"));
     until(|| page_of(&mut app).as_deref() == Some("Atlas"));
     assert_eq!(page_words(&mut app), "");
 }

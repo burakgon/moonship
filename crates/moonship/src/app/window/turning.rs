@@ -41,7 +41,7 @@ pub(super) struct Turning {
     along: Option<(Connection, u32)>,
 }
 
-const NO_ROOM: &str = "This computer has no room for another task right now.";
+pub(super) const NO_ROOM: &str = "This computer has no room for another task right now.";
 
 /// What is said where a computer gave no reason of its own.
 fn unsaid(why: String) -> String {

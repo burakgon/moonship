@@ -1,7 +1,8 @@
 //! A folder given to the App from outside its window: by the Finder, the
 //! Dock or a file manager. The page of new work comes in front with it
 //! chosen. Its button adds it, and nothing is started in it before the
-//! person asks there.
+//! person asks there. Of several given at once the last one has the page, and
+//! those before it are projects right away: nothing else would tell of them.
 use super::*;
 use crate::app::new_work::world::{Link, Spot};
 
@@ -19,9 +20,13 @@ struct Page {
     held: Vec<Event>,
 }
 
+/// What became of a folder that is added without a page: why it was not.
+type Added = mpsc::Receiver<Option<String>>;
+
 #[derive(Default)]
 pub(super) struct Given {
     page: Option<Page>,
+    adding: Vec<(Connection, Added)>,
 }
 
 impl Given {
@@ -81,7 +86,15 @@ impl Viewer {
         }
         // What was on its way before goes on without the window.
         self.stop_waiting(view);
-        let held = self.given.page.take().map(|page| page.held).unwrap_or_default();
+        let held = match self.given.page.take() {
+            Some(before) => {
+                if before.folder != folder {
+                    self.add_given(view, before.folder);
+                }
+                before.held
+            }
+            None => Vec::new(),
+        };
         self.given.page = Some(Page { folder, name, since: Instant::now(), held });
         for wait in [super::projects::SHOW_AFTER, PATIENCE] {
             view.waker().wake_after(wait + Duration::from_millis(1));
@@ -89,9 +102,49 @@ impl Viewer {
         view.waker().wake();
     }
 
+    /// Adds a folder that another one was given right behind.
+    fn add_given(&mut self, view: View, folder: String) {
+        // One's home is no project.
+        if self.world().find("local").and_then(|here| here.home()).as_deref() == Some(folder.trim_end_matches('/')) {
+            return;
+        }
+        let here = Some(&self.connection).filter(|front| !front.remote()).cloned();
+        let Some(route) = here.or_else(|| self.fleet.routes().into_iter().find(|route| !route.remote())) else { return };
+        let (tx, answer) = mpsc::channel();
+        let (asked, waker) = (route.clone(), view.waker());
+        let adding = std::thread::Builder::new().name("add-given".into()).spawn(move || {
+            // The App opens with it, or its Core is just being replaced.
+            let until = Instant::now() + PATIENCE;
+            while asked.stale() && !asked.retired() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if tx.send(crate::app::projects::add(&asked, &folder).err()).is_ok() {
+                waker.wake();
+            }
+        });
+        match adding {
+            Ok(_) => self.given.adding.push((route, answer)),
+            Err(_) => self.toast_failed(view, super::turning::NO_ROOM),
+        }
+    }
+
     /// The page comes once this computer told its projects: the folder may
     /// be one of them.
     pub(super) fn tend_given(&mut self, view: View) {
+        let mut added = Vec::new();
+        self.given.adding.retain(|(route, answer)| match answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => true,
+            told => {
+                added.push((route.clone(), told.ok().flatten()));
+                false
+            }
+        });
+        for (route, trouble) in added {
+            if let Some(bar) = self.bar_of(&route) {
+                bar.projects.refresh();
+                bar.word = trouble.or(bar.word.take());
+            }
+        }
         if self.bar.is_none() || self.given.page.is_none() {
             return;
         }
@@ -119,6 +172,8 @@ impl Viewer {
                 there.type_on_page(view, held);
             });
         }
+        // Settings, or whatever else stands over the page, makes room for it.
+        self.clear_front(view);
         self.work_in_folder(view, "local", &folder);
         self.type_on_page(view, held);
     }

@@ -443,7 +443,8 @@ fn a_folder_still_opens_after_the_last_terminal_of_another_computer_was_closed()
     pair.there.ok(&["close", &terminal]);
     until(|| !app.scene().contains("\npane ") && app.row("studio.Orbit").is_some());
     // The page stands where nothing is shown; a folder opened from the list
-    // is a project, and what the page is on.
+    // is what it is on, and a project once its button is pressed, which
+    // opens a shell there where no agent is chosen.
     see(&mut app, "new-workspace page ");
     app.click("open-folder studio");
     see(&mut app, "folders studio ");
@@ -451,12 +452,10 @@ fn a_folder_still_opens_after_the_last_terminal_of_another_computer_was_closed()
     app.pick("Atlas");
     until(|| app.scene().lines().any(|line| line.starts_with("folders studio ") && line.ends_with("/Atlas")));
     app.click("button pick-done");
-    until(|| page_of(&mut app).as_deref() == Some("Atlas") && app.row("studio.Atlas").is_some_and(|row| row.terminal == "0"));
+    until(|| page_of(&mut app).as_deref() == Some("Atlas") && start_says(&mut app) == "Add & Start");
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(!app.scene().contains("\npane ") && !pair.there.ok(&["layout"]).contains("tab "), "{}", app.scene());
-    // A shell opens there once it is asked for.
-    app.menu_of("workspace studio.Atlas");
-    app.choose("New Tab");
+    assert!(app.row("studio.Atlas").is_none() && !app.scene().contains("\npane ") && !pair.there.ok(&["layout"]).contains("tab "), "{}", app.scene());
+    app.click("button start");
     until(|| app.row("studio.Atlas").is_some_and(|row| row.front && row.terminal == "2") && app.scene().contains("\npane 2 "));
     assert_terminal_folder(&pair.there, "2", "Atlas");
     assert!(!pair.here.ok(&["layout"]).contains("tab "));

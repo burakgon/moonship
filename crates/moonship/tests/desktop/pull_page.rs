@@ -746,7 +746,7 @@ fn a_pull_requests_tab_stays_with_its_computer_and_comes_back_with_the_reply_beg
     until(|| pair.there.ok(&["read", "1"]).contains("for-the-shell"));
     app.still();
     app.menu_from("button computers");
-    app.choose(if cfg!(target_os = "macos") { "This Mac" } else { "This computer" });
+    app.choose(if cfg!(target_os = "macos") { "This Mac" } else { "This Computer" });
     see(&mut app, "active-computer local ");
     app.click(&pull);
     see(&mut app, " text Half a thought\n");
