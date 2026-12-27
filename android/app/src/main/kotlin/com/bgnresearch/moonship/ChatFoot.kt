@@ -152,10 +152,12 @@ private fun saying(room: ChatRoom): Saying {
     val chat = room.state
     val asks = room.asking != null
     val can = chat?.can.orEmpty()
+    // Nor does anything while its repository is still being cloned: what is said waits for that, and Stop stands on the line that tells of it.
+    val clones = chat?.clone != null
     return Saying(
         // The agent asks also after its turn, and before its first (trust in a folder): then nothing runs that could be stopped or waited for.
-        working = chat?.working == true && (!asks || chat.began != null), asks = asks, steers = "steer" in can, queues = can.isEmpty() || "queue" in can,
-        stops = room.host.online && room.connected && "stop" in can, stopping = room.stops.turns(chat), ends = room.stops.ends(chat), empty = writing.empty,
+        working = chat?.working == true && !clones && (!asks || chat.began != null), asks = asks, steers = "steer" in can, queues = can.isEmpty() || "queue" in can,
+        stops = room.host.online && room.connected && "stop" in can && !clones, stopping = room.stops.turns(chat) && !clones, ends = room.stops.ends(chat), empty = writing.empty,
         instead = room.instead != null, runs = writing.alone && room.ours(writing.draft) != null, line = writing.runs, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null)
 }
 

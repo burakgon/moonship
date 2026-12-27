@@ -381,6 +381,8 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     /** It is known how the computer gets Git: else that is the person's to do. */
     private val installs get() = there?.places?.gitInstall?.isNotEmpty() == true
 
+    /** The address its repository was typed by: that stands in the list again, to be mended there. */
+    val address: String get() = (aim as? StartAim.Repository)?.typed.orEmpty()
     /** What Git or a server said behind the sentence. */
     val detail: String get() = (aim as? StartAim.Repository)?.let { aim -> if (aim.failed.isNotEmpty()) aim.detail else looked?.takeIf { it.closed }?.why }.orEmpty()
 

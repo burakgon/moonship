@@ -40,10 +40,10 @@ internal val UnderClone = object : Arrangement.Vertical {
 /** A repository on its way into the folder of the chat: from where, to which computer and folder, how far it is, and Stop, which brings the page back that it was begun on. */
 @Composable
 internal fun CloneLine(fleet: Fleet, room: ChatRoom, clone: ChatClone) {
-    val coming = room.host.projects.listing.coming.firstOrNull { it.terminal == room.terminal }
+    val coming = room.coming
     val stopping = clone.stopping || coming != null && fleet.finds.stops(room.host.id, coming.id)
     FolderLine(room, t(R.string.clone_on, called(clone.address)), clone.folder, "chat-cloning", end = if (stopping) null else ({
-        Act(t(R.string.start_stop), "chat-cloning-stop") { fleet.stop(room, coming) }
+        Act(t(R.string.start_stop), "chat-cloning-stop") { fleet.stop(room) }
     })) {
         val percent = clone.percent
         when {

@@ -367,10 +367,13 @@ internal fun Fleet.stop(page: NewWork, coming: Coming, host: Computer) {
     }
 }
 
+/** The clone that the chat waits for, as its computer's list tells of it. */
+internal val ChatRoom.coming: Coming? get() = host.projects.listing.coming.firstOrNull { it.terminal == terminal }
+
 /** Stop in the chat that waits for its clone. The page it was begun on is there again, with all that was written since; where the list does not tell of the clone its own program stops it. */
-internal fun Fleet.stop(room: ChatRoom, coming: Coming?) {
+internal fun Fleet.stop(room: ChatRoom) {
     val host = room.host
-    if (coming == null) return room.halt()
+    val coming = room.coming ?: return room.halt()
     if (!finds.stop(host.id, coming.id)) return
     host.scope.launch {
         try {

@@ -140,7 +140,7 @@ internal fun StartLead(page: StartFront, view: StartView, hands: StartHands, low
             if (view.kind != StartKind.None) Box(Modifier.weight(1f, false)) { OnComputer(page, view) }
         }
     }
-    val words = StartTells(appWords(), LocalConfiguration.current.locales[0])
+    val words = startTells()
     Row(modifier.fillMaxWidth().padding(horizontal = Measure.margin), Arrangement.spacedBy(Measure.margin)) {
         // Large words have all of the width.
         if (!largeText) StartSign(view.tile, host, 44.dp)
@@ -168,7 +168,7 @@ private fun Named(page: StartFront, view: StartView, hands: StartHands, style: a
     if (view.kind == StartKind.None) return Computers(page, view, "new-workspace-name") { Lead(visibleText(view.name), style, ink.text) }
     val none = view.name.isEmpty()
     val change = t(R.string.start_change_project)
-    Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = change, role = Role.Button) { hands.list() }.tagged("new-workspace-name")) {
+    Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = change, role = Role.Button) { hands.list(find = view.address) }.tagged("new-workspace-name")) {
         Lead(if (none) t(R.string.start_step_choose) else visibleText(view.name), style, if (none) ink.muted else ink.text)
     }
 }
