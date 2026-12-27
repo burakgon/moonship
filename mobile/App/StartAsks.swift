@@ -2,10 +2,13 @@ import MoonshipBridge
 import SwiftUI
 
 extension StartNow {
-    /// The repository to be looked at, as it would be cloned there: nothing
-    /// is asked of one that is there already.
+    /// The repository to be looked at, as it would be cloned there. Of one that
+    /// is there already nothing is asked but which branch a link into one is
+    /// about, where its folders may stand behind the name.
     var looksAt: (address: String, folder: String?)? {
-        guard case .clone(let clone)? = goals.other, kind == .project, cloneThere(clone) == nil else { return nil }
+        guard case .clone(let clone)? = goals.other, kind == .project,
+            cloneThere(clone) == nil || clone.place.pull == nil && clone.place.branch?.contains("/") == true
+        else { return nil }
         return (clone.address, clonePath(of: clone, asked: true))
     }
 

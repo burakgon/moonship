@@ -117,7 +117,8 @@ extension Fleet {
                 draft.answered()
                 guard begun.there else {
                     host.projects.refresh(on: host)
-                    if stands(), case .clone(let clone)? = goals.other {
+                    if stands(), case .clone(var clone)? = goals.other {
+                        (clone.place.branch, clone.place.pull) = (order.branch, order.pull)
                         draft.follow(
                             StartComing(id: begun.id, folder: begun.folder, title: clone.place.name, clone: clone))
                     }
@@ -336,8 +337,8 @@ extension Fleet {
         case .project:
             guard case .clone(let clone)? = now.goals.other else { return }
             switch now.cloneThere(clone) {
-            case .project(let root, _)?: stand(on: root, on: host, about: clone.place)
-            case .folder(let folder, _)?: stand(on: folder.folder, on: host, about: clone.place)
+            case .project(let root, _)?: stand(on: root, on: host, about: now.about(clone))
+            case .folder(let folder, _)?: stand(on: folder.folder, on: host, about: now.about(clone))
             default: break
             }
         }

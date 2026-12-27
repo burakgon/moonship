@@ -244,12 +244,14 @@ extension StartNow {
 
     private func cloneScene(_ clone: StartClone) -> StartScene.Clone {
         var says = StartScene.Clone(clone.place.shown)
-        let look = look(of: clone)
+        let there = cloneThere(clone) != nil
+        // One that is there already is not cloned, whatever its server says.
+        let look = there ? nil : look(of: clone)
         says.failed = clone.failed
         says.told = (clone.failed == nil ? look?.why : clone.detail)?.nilIfEmpty != nil
         says.refused = look?.refuses == true ? look?.signIn == "github" ? .gitHub : StartScene.Clone.Help.none : nil
         says.noGit = look?.state == .nogit || places?.git == false
-        says.has = cloneThere(clone) != nil
+        says.has = there
         says.named = clone.named
         if clone.named, let path = clonePath(of: clone) {
             says.taken = asked(path).flatMap { facts.checks[$0] }.map { $0.taken != nil && !$0.empty } == true
@@ -265,10 +267,20 @@ extension StartNow {
         return says
     }
 
-    /// The branch or the pull request its address leads to; neither once the computer found that
-    /// it is not there.
+    /// The branch or the pull request its address leads to, as the computer found it: a link
+    /// into a folder of a branch has that folder behind the branch's name. Neither once it found
+    /// that there is none; and before it has answered, what the address says.
     func want(of clone: StartClone) -> (branch: String?, pull: Int?) {
-        look(of: clone)?.lacks == true ? (nil, nil) : (clone.place.branch, clone.place.pull)
+        let (place, look) = (clone.place, look(of: clone))
+        if look?.lacks == true { return (nil, nil) }
+        return (place.branch == nil || place.pull != nil ? place.branch : look?.branch ?? place.branch, place.pull)
+    }
+
+    /// Its repository, with that branch or pull request.
+    func about(_ clone: StartClone) -> RepositoryPlace {
+        var place = clone.place
+        (place.branch, place.pull) = want(of: clone)
+        return place
     }
 
     /// That very repository on this computer, as a project or as a folder.

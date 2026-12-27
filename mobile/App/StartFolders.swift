@@ -183,7 +183,7 @@ struct StartFolders: View {
         case .open: fleet.stand(on: path, on: host, git: git)
         case .loose: draft.choose(loose: fleet.isHome(path, on: host) ? nil : path)
         case .parent: draft.put(in: path, leaf: draft.leaf)
-        case .there: fleet.stand(on: path, on: host, about: draft.goals.clone?.place, git: git)
+        case .there: fleet.stand(on: path, on: host, about: draft.goals.clone.map(StartNow(fleet).about), git: git)
         case .moved:
             guard let source = StartNow(fleet).source else { return }
             Task { await fleet.relocate(source, to: path, on: host) }

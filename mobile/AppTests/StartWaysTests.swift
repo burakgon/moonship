@@ -698,6 +698,33 @@ import Testing
         try await walk.find("https://git.example.com/ada/secret")
         #expect(walk.press == "Try Again ?")
         walk.computers[0].answers["look"] = { _ in #"{"version":1,"state":"silent","why":"","signIn":""}"# }
+    /// A link into a folder of a branch has that folder behind the branch's name: which of
+    /// it is the branch the computer tells, and that one is shown, cloned and gone on from.
+    @Test func aLinkIntoAFolderOfABranchIsAboutThatBranch() async throws {
+        let walk = try await Walk({ $0.near.look = #","branch":"dev""# })
+        defer { walk.close() }
+        let (fleet, draft) = (walk.fleet, walk.draft)
+        try await walk.find("https://github.com/ada/gum/tree/dev/docs")
+        #expect(draft.goals.clone?.place.branch == "dev/docs" && walk.press == "Clone")
+        #expect(
+            walk.places == [
+                Self.half(.folder, String(localized: "On \(BranchWords.on("dev"))"), chosen: true),
+                Self.half(.branch, String(localized: "From \(PlaceWords.from("dev")), in a folder of its own")),
+            ])
+        fleet.pressNewWork()
+        try await walk.made()
+        #expect(walk.near.orders.map(\.order.branch) == ["dev"])
+        let coming = try #require(walk.now.coming)
+        #expect(coming.clone.place.branch == "dev")
+        walk.near.arrives("gum", origin: "github.com/ada/gum")
+        await fleet.follow(coming, on: walk.mac)
+        #expect(walk.title == "gum" && draft.goals.want?.branch == "dev")
+        // Of one that is here already too.
+        try await walk.find("https://github.com/ada/orbit/tree/dev/docs")
+        fleet.pressNewWork()
+        #expect(walk.title == "orbit" && draft.place == .from("dev") && draft.goals.want?.branch == "dev")
+    }
+
         walk.fleet.pressNewWork()
         await walk.look()
         #expect(walk.press == "Clone" && walk.says == "From git.example.com/ada/secret")
