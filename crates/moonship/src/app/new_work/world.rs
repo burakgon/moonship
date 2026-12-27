@@ -195,6 +195,12 @@ impl<'a> Computer<'a> {
         })
     }
 
+    /// What is said where a sign-in to GitHub would be offered and it has not
+    /// the program that does it.
+    pub fn needs_gh(&self) -> Option<String> {
+        self.places().filter(|places| places.github.is_none()).map(|_| format!("Install GitHub CLI (gh) on {} to see your repositories.", amid(&self.called)))
+    }
+
     pub fn branch_of(&self, folder: &str) -> Option<String> {
         self.row(folder).map(|ws| ws.branch.clone())
     }
@@ -307,13 +313,14 @@ pub(crate) mod made {
         arriving: Vec<String>,
         git: bool,
         github: &'static str,
+        gh: bool,
         begins: bool,
     }
 
     impl Made {
         pub fn new(name: &'static str, called: &'static str, home: &'static str, usual: &'static str) -> Self {
             let route = if name == "local" { Connection::default() } else { Connection::new(Some(crate::bridge::Destination::other(name)), true) };
-            let mut made = Self { name, called, link: Link::There, route, bar: Bar::new(Shared::default()), heard: Heard::default(), home, usual, rows: vec![], folders: vec![], arriving: vec![], git: true, github: "ada", begins: true };
+            let mut made = Self { name, called, link: Link::There, route, bar: Bar::new(Shared::default()), heard: Heard::default(), home, usual, rows: vec![], folders: vec![], arriving: vec![], git: true, github: "ada", gh: true, begins: true };
             made.bar.away = true;
             made.tell();
             made
@@ -392,6 +399,14 @@ pub(crate) mod made {
             self
         }
 
+        /// It has no `gh`: it tells of no account, signed in or not.
+        pub fn without_gh(mut self) -> Self {
+            self.gh = false;
+            self.github = "";
+            self.tell();
+            self
+        }
+
         pub fn of_before(mut self) -> Self {
             self.begins = false;
             self.tell();
@@ -406,7 +421,8 @@ pub(crate) mod made {
             let begins = if self.begins { r#","begin":1,"turns":1"# } else { "" };
             self.bar.projects = projects::listed_as(&format!(r#"{{"version":1,"agents":["claude"],"tempProjects":true,"workspaces":[{}],"coming":[{}]{begins}}}"#, self.rows.join(","), self.arriving.join(",")));
             let general = ["Downloads", "Desktop"].map(|name| format!(r#""{}/{name}""#, self.home)).join(",");
-            self.heard.places = Places::read(&format!(r#"{{"version":1,"home":"{}","usual":"{}","usualThere":true,"last":[],"general":["{}",{general}],"git":{},"gitInstall":"xcode-select --install","github":"{}","folders":[{}]}}"#, self.home, self.usual, self.usual, self.git, self.github, self.folders.join(",")));
+            let github = if self.gh { format!(r#","github":"{}""#, self.github) } else { String::new() };
+            self.heard.places = Places::read(&format!(r#"{{"version":1,"home":"{}","usual":"{}","usualThere":true,"last":[],"general":["{}",{general}],"git":{},"gitInstall":"xcode-select --install"{github},"folders":[{}]}}"#, self.home, self.usual, self.usual, self.git, self.folders.join(",")));
             self.heard.repositories = (!self.github.is_empty()).then(|| Repositories::read(r#"{"version":1,"login":"ada","repositories":[{"name":"ada/envelope","private":false},{"name":"ada/homebrew","private":false},{"name":"ada/super-zarta","private":true},{"name":"ada/keeper","private":false},{"name":"ada/pg-flash","private":false}]}"#).unwrap());
         }
     }

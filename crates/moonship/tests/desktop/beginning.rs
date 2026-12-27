@@ -563,6 +563,22 @@ fn work_without_a_project_begins_on_the_computer_that_is_its_name() {
     see(&mut app, "\nfolders studio ");
 }
 
+/// One's own repositories come through GitHub's own program: where a computer
+/// has none, the list says that in the place of a sign-in.
+#[test]
+fn a_computer_without_githubs_program_says_so_where_the_sign_in_would_be() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    new_card(&mut app);
+    open_list(&mut app);
+    press_row(&mut app, "Clone Repository…");
+    let has = std::path::Path::new("/usr/bin/gh").exists();
+    see(&mut app, "\nnew-list-none page ");
+    let says = app.scene().lines().find(|line| line.starts_with("new-list-none page ")).unwrap().to_owned();
+    assert_eq!(says.contains("Paste a repository’s address. Install GitHub CLI (gh) on This "), !has, "{says}");
+    assert_eq!(list_rows(&mut app).contains(&"Sign In to GitHub…".to_owned()), has, "{}", app.scene());
+}
+
 /// A computer whose Moonship is of before knows none of this: that is said on
 /// the page before anything is pressed, and what is there works as it did.
 #[test]

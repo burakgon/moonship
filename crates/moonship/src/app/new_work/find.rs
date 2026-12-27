@@ -256,9 +256,10 @@ impl Finder {
         foot
     }
 
-    /// Whether nobody is signed in to GitHub on the computer that is chosen.
+    /// Whether nobody is signed in to GitHub on the computer that is chosen,
+    /// which has the program for it.
     fn signed_out(&self, aim: &Aim, world: &World<'_>) -> bool {
-        world.find(&aim.at).and_then(Computer::places).is_some_and(|places| places.github.as_deref().is_none_or(str::is_empty))
+        world.find(&aim.at).and_then(Computer::places).is_some_and(|places| places.github.as_deref() == Some(""))
     }
 
     /// What is said in the place of rows: that nothing was found, with what
@@ -267,9 +268,15 @@ impl Finder {
         if !rows.is_empty() {
             return None;
         }
+        // Without that program there is nothing to sign in with.
+        let program = world.find(&aim.at).filter(|_| self.within == Within::Repositories).and_then(Computer::needs_gh);
         if self.typed().is_empty() {
-            let signs = self.within == Within::Repositories && self.signed_out(aim, world);
-            return signs.then(|| "Paste a repository’s address. Your own repositories are listed here once you sign in to GitHub.".to_owned());
+            let more = match program {
+                Some(says) => says,
+                None if self.within == Within::Repositories && self.signed_out(aim, world) => "Your own repositories are listed here once you sign in to GitHub.".to_owned(),
+                None => return None,
+            };
+            return Some(format!("Paste a repository’s address. {more}"));
         }
         let silent = if aim.turn.is_some() { vec![] } else { world.silent() };
         let silent = match silent.split_last() {
@@ -277,7 +284,8 @@ impl Finder {
             Some((one, [])) => format!(" {one} is not connected."),
             Some((last, more)) => format!(" {} and {last} are not connected.", more.join(", ")),
         };
-        Some(format!("Nothing found for “{}”.{silent}", self.typed()))
+        let program = program.map(|says| format!(" {says}")).unwrap_or_default();
+        Some(format!("Nothing found for “{}”.{silent}{program}", self.typed()))
     }
 
     pub fn hint(&self, aim: &Aim, world: &World<'_>) -> String {

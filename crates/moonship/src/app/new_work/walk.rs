@@ -454,8 +454,20 @@ fn inside_clone_repository_there_are_only_those_not_here_with_where_they_are() {
     let mut page = Page::of(vec![Made::new("local", "This Mac", "/Users/ada", "/Users/ada/Developer").signed_out()]);
     page.open(Within::Repositories, "");
     assert_eq!(page.foot(), ["Sign In to GitHub…", "All Projects"]);
-    let nothing = page.list.as_ref().unwrap().nothing(&page.aim, &world(&page.computers), &[]).unwrap();
-    assert!(nothing.starts_with("Paste a repository’s address."), "{nothing}");
+    let nothing = |page: &Page| page.list.as_ref().unwrap().nothing(&page.aim, &world(&page.computers), &[]).unwrap();
+    assert!(nothing(&page).starts_with("Paste a repository’s address."), "{}", nothing(&page));
+    // Without GitHub's own program there is no sign-in to offer: that it is
+    // missing is said in its place, and where a repository cannot be read.
+    let mut page = Page::of(vec![Made::new("local", "This Mac", "/Users/ada", "/Users/ada/Developer").without_gh()]);
+    page.open(Within::Repositories, "");
+    assert_eq!(page.foot(), ["All Projects"]);
+    assert_eq!(nothing(&page), "Paste a repository’s address. Install GitHub CLI (gh) on This Mac to see your repositories.");
+    page.open(Within::Repositories, "zarta");
+    assert_eq!(nothing(&page), "Nothing found for “zarta”. Install GitHub CLI (gh) on This Mac to see your repositories.");
+    page.find("github.com/ada/super-zarta");
+    let On::Repository(repo) = &page.aim.on else { panic!() };
+    page.asked.look = Some((HERE.to_owned(), repository_key(repo), told::Look::read(r#"{"version":1,"folder":"/x","state":"refused","signIn":"github"}"#).unwrap()));
+    assert_eq!((page.tells().as_str(), page.step().as_deref()), ("This Mac can’t read ada/super-zarta. Install GitHub CLI (gh) on This Mac to see your repositories.", Some("Try Again")));
 }
 
 #[test]

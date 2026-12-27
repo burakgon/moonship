@@ -224,10 +224,13 @@ impl Aim {
         if let Some(look) = look {
             match look.reach {
                 Reach::Refused => {
-                    let says = Says::bad(format!("{} can’t read {whose}.", there.called));
+                    // Nobody signs in there without GitHub's own program.
+                    let program = there.needs_gh().filter(|_| look.sign_in == SignIn::GitHub);
+                    let more = program.as_ref().map(|says| format!(" {says}")).unwrap_or_default();
+                    let says = Says::bad(format!("{} can’t read {whose}.{more}", there.called));
                     let says = if look.why.is_empty() { says } else { says.link("Details", Do::Details) };
                     return match look.sign_in {
-                        SignIn::GitHub => says.next("Sign In There…", Do::SignIn),
+                        SignIn::GitHub if program.is_none() => says.next("Sign In There…", Do::SignIn),
                         _ => says.next("Try Again", Do::LookAgain),
                     };
                 }
