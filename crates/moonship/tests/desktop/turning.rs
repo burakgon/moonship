@@ -147,6 +147,45 @@ fn a_chat_goes_to_a_project_there_is_and_what_was_half_written_stays() {
     assert_eq!((page_of(&mut app).as_deref(), words(&mut app).as_str()), (Some("Orbit"), "Half written"), "{}", app.scene());
 }
 
+/// One of another computer has it in the menu of its row while something of
+/// this one is in front. A press goes there first, and asks what it asks of
+/// any other.
+#[test]
+fn a_conversation_of_another_computer_turns_from_the_menu_of_its_row() {
+    let pair = Pair::new();
+    github(&pair.there, &[]);
+    chats(&pair.there);
+    works_at_home(&pair.there);
+    let mut app = computers::both(&pair);
+    app.back_to("studio.Atlas");
+    see(&mut app, "active-computer studio ");
+    chat_without_a_project(&mut app, "makes photo-names rename.py");
+    let chat = row_of(&mut app, "talk-state").unwrap().split(' ').next_back().unwrap().to_owned();
+    app.back_to("local.Atlas");
+    see(&mut app, "active-computer local ");
+    let row = format!("agent studio.{chat}");
+    assert_eq!(app.menu_of(&row)[..2], ["Open", "Turn into Project…"]);
+    app.choose("Turn into Project…");
+    see(&mut app, "active-computer studio ");
+    until(|| app.scene().contains("\nnew-workspace page ") && start_says(&mut app) == "Turn into Project");
+    assert_eq!(page_line(&mut app, "new-lead page").as_deref(), Some("photo-names"), "{}", app.scene());
+    // Esc stays with it, and nothing was done.
+    app.ask(ESCAPE);
+    until(|| !app.scene().contains("\nnew-workspace page ") && app.scene().contains("\ntalk-becomes "));
+    assert!(!saved(&pair.there).contains("/photo-names\""), "{}", saved(&pair.there));
+    // While its agent works the row says for what it waits.
+    app.ask("commit wait for me");
+    app.ask(RETURN);
+    app.back_to("local.Atlas");
+    see(&mut app, "active-computer local ");
+    until(|| app.scene().lines().any(|line| line.starts_with(&format!("{row} ")) && line.contains(" working ")));
+    app.menu_of(&row);
+    let turns = |app: &mut App| app.scene().lines().find(|line| line.starts_with("menu-row ") && line.contains("Turn into Project…")).map(str::to_owned);
+    until(|| turns(&mut app).is_some());
+    let line = turns(&mut app).unwrap();
+    assert!(line.contains("off Turn into Project…") && line.ends_with("| When it is done"), "{line}");
+}
+
 /// A shell has no conversation to ask about: its folder is a project at once.
 #[test]
 fn a_shell_without_a_project_turns_its_folder_into_one_at_once() {

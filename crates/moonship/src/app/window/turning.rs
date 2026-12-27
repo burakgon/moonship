@@ -74,33 +74,54 @@ impl<T> Asked<T> {
 }
 
 impl Viewer {
-    /// The conversation in Terminal `id` of the computer in front, or the
-    /// shell in a folder that can be a project, while it has none.
-    pub(super) fn turnable(&self, id: u32) -> Option<&Workspace> {
-        let bar = self.bar.as_ref().filter(|bar| bar.projects.ready)?;
+    /// The conversation in Terminal `id` of a computer, or the shell in a
+    /// folder that can be a project, while it has none.
+    fn turnable(&self, computer: &str, id: u32) -> Option<&Workspace> {
+        let bar = self.list_named(computer).filter(|bar| bar.projects.ready)?;
         let ws = bar.workspace_of(id).filter(|ws| ws.temp && bar.root(id) == id)?;
         if bar.kind(id) != Icon::Prompt {
             return Some(ws);
         }
         // Where a shell went since it opened is not in the list.
         let now = bar.terminal_facts(id).map(|facts| facts.folder.as_str()).filter(|folder| !folder.is_empty()).unwrap_or(&ws.folder);
-        let general = if now == ws.folder { bar.projects.offers.general(&ws.id) } else { self.world().find(self.connection.name()).is_some_and(|there| there.everyday(now)) };
+        let general = if now == ws.folder { bar.projects.offers.general(&ws.id) } else { self.world().find(computer).is_some_and(|there| there.everyday(now)) };
         (!general).then_some(ws)
     }
 
-    /// "Turn into Project…" in the menus of such a one, grey with why where it
-    /// is not for now. Whether it is there.
-    pub(super) fn turn_item(&self, menu: &mut Menu, id: u32) -> bool {
-        let (Some(_), Some(bar)) = (self.turnable(id), &self.bar) else { return false };
-        menu.add("Turn into Project…", Offer::Turn(id));
-        if !bar.projects.offers.turns {
-            menu.line(&format!("{} has an older Moonship.", bar.computer_called(self.connection.name())));
+    /// The shell of a folder without a project where shells alone are open
+    /// that can turn that folder into one.
+    pub(super) fn turnable_in(&self, computer: &str, workspace: &str) -> Option<u32> {
+        let bar = self.list_named(computer)?;
+        bar.ids().into_iter().find(|&id| bar.has_terminal(id) && bar.workspace_id(id) == Some(workspace) && self.turnable(computer, id).is_some())
+    }
+
+    /// "Turn into Project…" in the menus of such a one of any computer, grey
+    /// with why where it is not for now. Whether it is there.
+    pub(super) fn turn_item(&self, menu: &mut Menu, computer: &str, id: u32) -> bool {
+        let Some(bar) = self.list_named(computer).filter(|_| self.turnable(computer, id).is_some()) else { return false };
+        let front = computer == self.connection.name();
+        menu.add("Turn into Project…", if front { Offer::Turn(id) } else { Offer::TurnThere(computer.to_owned(), id) });
+        if !front && !self.answers(computer) {
+            // Nobody knows how it stands there.
+            menu.key("Not connected");
+            menu.off();
+        } else if !bar.projects.offers.turns {
+            menu.line(&format!("{} has an older Moonship.", bar.computer_called(computer)));
             menu.off();
         } else if let Some(why) = bar.turn_waits(id) {
             menu.key(why);
             menu.off();
         }
         true
+    }
+
+    /// The same of one on a computer that is not in front, which is gone to
+    /// first, as Open does.
+    pub(super) fn turn_there(&mut self, view: View, computer: String, terminal: u32) {
+        self.list_action(view, crate::app::sidebar::Action::Agent { computer: computer.clone(), terminal });
+        if self.connection.name() == computer && self.bar.as_ref().is_some_and(|bar| bar.has_terminal(terminal)) {
+            self.turn_into_project(view, terminal, None);
+        }
     }
 
     /// A conversation of the computer in front is to go on in a project: its

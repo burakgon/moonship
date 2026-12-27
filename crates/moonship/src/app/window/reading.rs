@@ -64,7 +64,7 @@ impl Viewer {
         use super::menu::TalkDo;
         let route = &self.connection;
         // What has no project can go on in one.
-        if self.turn_item(menu, id) {
+        if self.turn_item(menu, self.connection.name(), id) {
             menu.rule();
         }
         // Find in the chat, with its key.

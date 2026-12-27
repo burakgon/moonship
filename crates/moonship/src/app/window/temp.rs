@@ -61,8 +61,9 @@ impl Viewer {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
         menu.caption(&ws.name);
-        if let Some(shell) = bar.ids().into_iter().find(|&id| bar.has_terminal(id) && bar.workspace_id(id) == Some(&ws.id) && self.turnable(id).is_some()) {
-            self.turn_item(&mut menu, shell);
+        let here = self.connection.name();
+        if let Some(shell) = self.turnable_in(here, &ws.id) {
+            self.turn_item(&mut menu, here, shell);
         }
         if bar.projects.ready {
             menu.add("Rename…", Offer::RenameWorkspace(ws.id.clone()));

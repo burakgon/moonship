@@ -35,8 +35,10 @@ pub(super) enum Offer {
     /// Where its row of the list is.
     RenameRow(u32),
     RenameWorkspace(String),
-    /// The conversation in a Terminal is to go on in a project.
+    /// The conversation in a Terminal is to go on in a project: of the
+    /// computer in front, or of another one by its name.
     Turn(u32),
+    TurnThere(String, u32),
     /// Closes all that is open in a folder without a project: by its id.
     CloseLoose(String),
     /// Its folder and branch go with it, or it only leaves the list.
@@ -1094,6 +1096,9 @@ impl Viewer {
                 let row = crate::rows::Row::Workspace(workspace.clone());
                 menu.caption(&bar.row_words(computer, &row));
                 menu.add("Open", Offer::List(away.clone()));
+                if let Some(shell) = self.turnable_in(computer, workspace) {
+                    self.turn_item(&mut menu, computer, shell);
+                }
                 self.tidy_items(&mut menu, computer, row, None);
                 menu.rule();
                 self.far_window_items(&mut menu, computer, workspace);
@@ -1134,7 +1139,7 @@ impl Viewer {
             Action::Agent { computer, terminal } if computer == self.connection.name() => {
                 let folder = bar.workspace_of(terminal).filter(|ws| ws.temp);
                 self.tab_jobs(&mut menu, terminal, Offer::RenameRow(terminal));
-                self.turn_item(&mut menu, terminal);
+                self.turn_item(&mut menu, &computer, terminal);
                 let several = self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal), None);
                 if let Some(ws) = folder {
                     self.loose_items(&mut menu, ws);
@@ -1145,6 +1150,7 @@ impl Viewer {
                 let row = crate::rows::Row::Terminal(terminal);
                 menu.caption(&bar.row_words(&computer, &row));
                 menu.add("Open", Offer::List(Action::Agent { computer: computer.clone(), terminal }));
+                self.turn_item(&mut menu, &computer, terminal);
                 if !self.tidy_items(&mut menu, &computer, row, None) {
                     menu.rule();
                     self.sleep_item(&mut menu, &[(computer, terminal)], 1);
@@ -1343,6 +1349,7 @@ impl Viewer {
             Offer::RenameRow(id) if there(&id) => self.start_rename(view, Named::Row(id)),
             Offer::RenameWorkspace(id) => self.rename_workspace(view, id),
             Offer::Turn(id) if there(&id) => self.turn_into_project(view, id, None),
+            Offer::TurnThere(computer, id) => self.turn_there(view, computer, id),
             Offer::CloseLoose(id) => self.close_loose(view, &id),
             Offer::Delete(id) => self.delete_workspace(view, &id),
             Offer::DeleteThere(computer, id) => self.go_to_computer(view, computer, computers::Then::Delete(id)),
