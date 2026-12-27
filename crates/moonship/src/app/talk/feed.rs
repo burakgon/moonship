@@ -446,6 +446,9 @@ pub const NEW: &str = "New";
 pub const LINE: f64 = 30.;
 const BESIDE: f64 = 6.;
 
+/// How wide the name of the one file that changed is there at most.
+const NAMED: f64 = 260.;
+
 /// "152K", "9.8K", "1.2M": a count of tokens, short.
 pub fn tokens(n: f64) -> String {
     match n {
@@ -1096,12 +1099,19 @@ impl<'a> Builder<'a> {
         // How far the line under the turn goes, and where it is.
         let mut line: Option<(f64, f64)> = None;
         if let Some(sum) = several::sum(&turn.j).filter(|sum| sum.files > 0) {
-            let counts = counted(sum.add, sum.del);
-            let file = sum.file.clone().or_else(|| only_file(inside).filter(|_| sum.files == 1));
-            let wide = |place: &str| 11. + 14. + 8. + text::wide(Style::Entry, &changed(sum.files, file.as_deref(), place)) + counts.iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>() + 11.;
+            let least = 11. + 14. + 8. + 11.;
+            let lines = |add, del| counted(add, del).iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>();
+            // In a narrow pane at the largest letters the files stand alone.
+            let room = self.width - least - text::wide(Style::Entry, &of_files(sum.files));
+            let (add, del) = if lines(sum.add, sum.del) <= room { (sum.add, sum.del) } else { (0, 0) };
+            let rest = least + lines(add, del);
+            // Of a long name the end: what ran has its room beside it.
+            let named = |name: String| text::folder(&name, Style::Entry, (self.width - rest).min(NAMED));
+            let file = sum.file.clone().or_else(|| only_file(inside).filter(|_| sum.files == 1)).map(named);
+            let wide = |place: &str| rest + text::wide(Style::Entry, &changed(sum.files, file.as_deref(), place));
             let place = sum.place(|place| wide(place) <= self.width);
             let width = wide(&place);
-            self.push(turn, 2, Kind::Summary, LINE, 0., width, Body::Summary { files: sum.files, file, place, add: sum.add, del: sum.del }, Some(Act::Changes(turn.id.clone())));
+            self.push(turn, 2, Kind::Summary, LINE, 0., width, Body::Summary { files: sum.files, file, place, add, del }, Some(Act::Changes(turn.id.clone())));
             line = Some((self.y - LINE, width));
         }
         let ran = turn.j.get("ran").and_then(|ran| Some((ran, ran::said(ran)?)));
@@ -2615,6 +2625,16 @@ mod tests {
         assert_eq!([said(42, 7).0, said(3, 0).0, said(0, 1).0, said(0, 0).0], ["1 file +42 −7", "1 file +3", "1 file −1", "1 file"]);
         // Its button is as wide as its words.
         assert!(said(0, 0).1 < said(3, 0).1 && said(3, 0).1 < said(42, 7).1);
+        // A name longer than there is room for has its end.
+        let named = |width: f64| {
+            let turn = r#"{"n":1,"set":[{"id":"t1","kind":"turn","at":1,"began":0,"ms":72000,"end":"done","files":1,"add":14,"del":3,"checkpoint":{"before":"aa","file":"how_the_window_lays_out_what_is_long_in_a_narrow_pane.rs"}},{"id":"a","kind":"text","turn":"t1","at":2,"text":"Done."}]}"#;
+            let feed = build(&conversation(&[turn]), &mut Cache::default(), &Opened::default(), width, 0.);
+            feed.rows.iter().find(|row| matches!(row.body, Body::Summary { .. })).map(|row| (words(row), row.width)).unwrap()
+        };
+        for (width, most) in [(190., 190.), (600., 420.)] {
+            let (words, wide) = named(width);
+            assert!(words.starts_with('…') && words.ends_with("pane.rs +14 −3") && wide <= most, "{words} {wide}");
+        }
     }
 
     #[test]
