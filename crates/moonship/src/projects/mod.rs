@@ -40,6 +40,8 @@ pub(crate) mod ports;
 pub(crate) mod repositories;
 pub(crate) mod settings;
 pub(crate) mod tools;
+#[allow(dead_code)]
+pub(crate) mod turn;
 pub(crate) mod variables;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot, read_private, temps_now};

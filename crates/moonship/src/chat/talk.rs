@@ -23,6 +23,7 @@ pub use ran::width;
 pub(crate) use back::copied;
 mod folded;
 mod going_on;
+mod moved;
 mod not_sent;
 #[cfg(test)]
 pub use going_on::reset_came;
@@ -670,7 +671,7 @@ impl Talk {
         for item in changes {
             self.put(item);
         }
-        if self.entries.iter().any(|e| e.kind == "user" && e.item.as_ref().and_then(|i| i.str("state")) == Some("waiting")) {
+        if !self.lined().is_empty() {
             self.hold(RESTARTED);
         }
     }
@@ -685,7 +686,7 @@ impl Talk {
     /// The hold of a stop or a restart is about what waited then: once each
     /// of those is sent or taken away, nothing is held (0.29).
     fn hold_ends(&mut self) {
-        if self.queue().is_empty() && matches!(self.held.as_deref(), Some(PAUSED | RESTARTED)) {
+        if self.lined().is_empty() && matches!(self.held.as_deref(), Some(PAUSED | RESTARTED)) {
             self.was_held = self.held.take();
         }
     }
@@ -1309,7 +1310,7 @@ impl Talk {
             // again, nor of the plan.
             ("done", Some(FAILED | going_on::WAITS)) if !self.ran_only(&turn) => self.held = None,
             // Stopped in the Terminal, with Esc (0.48).
-            ("stopped", None) if !stopped_here && self.told.flag("follows") && !self.queue().is_empty() && !self.said_no(&turn) => self.hold(PAUSED),
+            ("stopped", None) if !stopped_here && self.told.flag("follows") && !self.lined().is_empty() && !self.said_no(&turn) => self.hold(PAUSED),
             _ => {}
         }
     }
@@ -1468,7 +1469,7 @@ impl Talk {
     /// The waiting messages that wait for the agent, or for a turn, alone:
     /// none while somebody changes one of them.
     fn unheld(&self) -> impl Iterator<Item = String> {
-        self.queue().into_iter().filter(|id| !self.is_edited() && (self.held.is_none() || self.past.contains(id)))
+        self.lined().into_iter().filter(|id| !self.is_edited() && (self.held.is_none() || self.past.contains(id)))
     }
 
     /// The waiting message that would go now if the agent takes one: none
@@ -1492,7 +1493,7 @@ impl Talk {
     /// that did not wake is not sent then, and waits no more.
     pub fn rouse(&mut self, driver: &mut dyn Driver) {
         driver.stays(self.goes_on_later());
-        driver.holds(self.held.is_some() && !self.queue().is_empty());
+        driver.holds(self.held.is_some() && !self.queue().is_empty() || self.held_by_folder() && self.lined().is_empty());
         // One that is changed, or put back, waits as one that was sent now.
         let edited = std::mem::take(&mut self.edited_since) && driver.blocked();
         if (driver.asleep() || edited) && self.unheld().next().is_some() {
@@ -1552,6 +1553,7 @@ impl Talk {
         if self.changing.is_none() {
             self.settle_back();
         }
+        self.settle_moved();
         item.set("state", "sending");
         if driver.types() {
             self.untyped.extend(item.str("id").map(str::to_owned));
@@ -1921,17 +1923,18 @@ impl Talk {
             state.set("options", options.clone());
         }
         state.set("asks", J::Arr(asks.into_iter().map(J::Str).collect()));
-        let waiting = !queue.is_empty();
         state.set("queue", J::Arr(queue.into_iter().map(J::Str).collect()));
-        // Held is told only while something waits to go.
+        // Held is told only while something waits to go. What waits for its
+        // folder says so where nothing else holds the others.
         let held = match self.told.str("held") {
             // A Helper's record says it, or what its start waits for first.
             told if self.helper || told.is_some() => told.map(str::to_owned),
             _ => self.held.as_deref().or_else(|| self.held_by_form()).or(self.is_edited().then_some("edit")).map(str::to_owned).or_else(|| self.awaited()),
         };
-        if let Some(held) = held.filter(|_| waiting) {
+        if let Some(held) = held.filter(|_| !self.lined().is_empty()).or_else(|| self.held_by_folder().then(|| moved::FOLDER.to_owned())) {
             state.set("held", held);
         }
+        self.tell_moved(&mut state);
         let mut can = self.told.arr("can").to_vec();
         if self.in_terminal() {
             can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear" | "rewind")));
@@ -2253,6 +2256,8 @@ impl Talk {
                     }
                 }
                 "option" => self.option(request, driver),
+                // One for another folder is not in the record yet.
+                "now" if self.helper && request.str("id").is_some_and(|id| self.for_another(id)) => self.send_now(request, driver),
                 // Its place and its words are the record's: taken out of it,
                 // a message is sent anew.
                 "edit" | "move" | "now" | "change" if self.helper => Err("A message that waits for a Helper can only be taken back.".into()),
@@ -2266,7 +2271,7 @@ impl Talk {
                 "go" => {
                     self.held = None;
                     self.next(driver);
-                    if driver.blocked() && !self.queue().is_empty() {
+                    if driver.blocked() && !self.lined().is_empty() {
                         driver.waiting();
                     }
                     Ok(J::obj())
@@ -2307,7 +2312,10 @@ impl Talk {
                 },
                 // The agent's own program has the conversation meanwhile.
                 "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),
-                "compact" | "clear" | "form" => driver.control(what, request).map(|()| J::obj()),
+                "compact" | "clear" | "form" => driver.control(what, request).map(|()| {
+                    self.settle_moved();
+                    J::obj()
+                }),
                 // What stayed behind on another computer, where it is wanted.
                 "bring" if self.told.get("wants").is_some() => driver.control(what, request).map(|()| J::obj()),
                 "bring" => Err("Nothing waits for that file here.".into()),
@@ -2379,9 +2387,11 @@ impl Talk {
         if !matches!(when, "now" | "after") {
             return Err("Send now or after.".into());
         }
+        // One for another folder goes nowhere yet: it makes nothing final.
+        let elsewhere = self.written_for(request);
         // A message after a going back makes it final; one sent while it, or
         // its undo, is under way does once that is over.
-        if self.changing.is_none() {
+        if self.changing.is_none() && elsewhere.is_none() {
             self.settle_back();
         }
         let id = self.new_id();
@@ -2404,6 +2414,9 @@ impl Talk {
             item.set("task", task);
         }
         self.sends.insert(key.to_owned(), id.clone());
+        if let Some(folder) = elsewhere {
+            return Ok(self.wait_for_word(item, folder));
+        }
         // Whether it goes now or waits is the record's to say.
         if self.helper {
             self.dispatch(item, false, driver);
@@ -2423,7 +2436,7 @@ impl Talk {
             self.put(item);
             return Ok(J::obj().with("id", id));
         }
-        let waiting = !self.queue().is_empty();
+        let waiting = !self.lined().is_empty();
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
         // The chat's own "continue" at its plan's reset is no person's, and
@@ -2493,7 +2506,7 @@ impl Talk {
         }
         // What waits does not go on by itself once a person stopped the
         // turn: Resume sends it.
-        if !self.helper && !self.queue().is_empty() && !go_on {
+        if !self.helper && !self.lined().is_empty() && !go_on {
             let why = self.held.take().unwrap_or_else(|| PAUSED.into());
             self.hold(&why);
         }
@@ -2574,7 +2587,11 @@ impl Talk {
                 self.put(said);
             }
             Some(words) => {
-                self.send(who, &format!("{key}-words"), &J::obj().with("text", words), driver)?;
+                let mut said = J::obj().with("text", words);
+                if let Some(folder) = request.get("in") {
+                    said.set("in", folder.clone());
+                }
+                self.send(who, &format!("{key}-words"), &said, driver)?;
             }
             None => {}
         }
@@ -2919,8 +2936,24 @@ impl Talk {
         if self.is_edited() {
             return Err("Nothing goes while one of them is being changed.".into());
         }
-        let name = self.head.str("name").filter(|n| !n.is_empty()).unwrap_or("The agent").to_owned();
         let steer = self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
+        if self.sent_there(&mut item, request)? {
+            // The Helper's record says whether it goes now or waits.
+            if self.helper {
+                self.dispatch(item, false, driver);
+                return Ok(J::obj());
+            }
+            // It has its turn from now on, before what is held.
+            if self.holds() || self.running.is_some() && !steer || self.gated.is_some() || self.running.is_none() && driver.blocked() {
+                self.goes_past(&mut item);
+                self.put(item);
+                if self.running.is_none() {
+                    driver.waiting();
+                }
+                return Ok(J::obj());
+            }
+        }
+        let name = self.head.str("name").filter(|n| !n.is_empty()).unwrap_or("The agent").to_owned();
         if let Some(why) = self.held_by_form() {
             return Err(why.replace("They go", "It goes"));
         }
@@ -2962,7 +2995,7 @@ impl Talk {
             Some(item) if driver.withdraw(id) => item,
             _ => self.waiting(request)?,
         };
-        if self.helper && item.str("state") == Some("waiting") {
+        if self.helper && item.str("state") == Some("waiting") && !self.for_another(id) {
             driver.take_back(id)?;
         }
         if let Some(key) = item.str("key") {

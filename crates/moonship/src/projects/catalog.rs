@@ -68,6 +68,9 @@ const MOONSHIP: u8 = 10;
 const ITSELF: u8 = 11;
 /// How Moonship is set up in the agents of its computer: JSON, as text.
 const SET_UP: u8 = 8;
+/// That a conversation without a project can go on in one, and what the list
+/// says of those in Terminals: JSON, as text.
+const TURNS: u8 = 14;
 /// The workspaces that a person named (0.50): their ids, as text.
 const NAMED: u8 = 15;
 
@@ -209,6 +212,9 @@ pub(crate) struct Snapshot {
     set_up: Option<String>,
     /// The saved workspaces that a person named.
     named: BTreeSet<String>,
+    /// What the agents of its Terminals made without a project, and which
+    /// conversations went to one; none from a Core where none can go.
+    pub(crate) turns: Option<super::turn::Listed>,
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -243,7 +249,7 @@ impl Snapshot {
     /// reads the saved list alone.
     pub(crate) fn without_temps(mut self) -> Self {
         self.rows.retain(|(w, _)| !w.temp);
-        (self.temps, self.arranged, self.tens, self.repositories, self.set_up) = (false, None, None, None, None);
+        (self.temps, self.arranged, self.tens, self.repositories, self.set_up, self.turns) = (false, None, None, None, None, None);
         self.kept.clear();
         self.named.clear();
         self
@@ -306,6 +312,9 @@ impl Snapshot {
                 if let Some(itself) = &self.can.itself {
                     w.u32(ITSELF.into()).bytes(itself.text().as_bytes());
                 }
+                if let Some(turns) = &self.turns {
+                    w.u32(TURNS.into()).bytes(turns.text().as_bytes());
+                }
                 if !self.named.is_empty() {
                     self.write_named(w);
                 }
@@ -343,7 +352,7 @@ impl Snapshot {
         // folders, the repositories of the projects, what the Core can, and
         // whatever a later version adds, which is skipped.
         let (mut temps, mut arranged, mut kept, mut tens, mut repositories, mut can, mut set_up) = (false, None, Vec::new(), None, None, Can::default(), None);
-        let mut named = BTreeSet::new();
+        let (mut named, mut turns) = (BTreeSet::new(), None);
         while titles && !r.0.is_empty() {
             let tag = r.u32()?;
             let section = r.bytes()?;
@@ -387,6 +396,10 @@ impl Snapshot {
                 set_up = std::str::from_utf8(section).ok().and_then(crate::chat::js::J::parse).map(|told| told.text());
                 continue;
             }
+            if tag == u32::from(TURNS) {
+                turns = std::str::from_utf8(section).ok().and_then(super::turn::Listed::read);
+                continue;
+            }
             if tag == u32::from(NAMED) {
                 named = Self::read_named(section);
                 continue;
@@ -419,7 +432,7 @@ impl Snapshot {
         if let Some(kept) = &mut repositories {
             Kept::stand(kept, rows.iter().map(|(w, _)| (w.id.as_str(), w.folder.as_str())));
         }
-        Some(Self { rows, titles, temps, arranged, kept, tens, repositories, can, set_up, named })
+        Some(Self { rows, titles, temps, arranged, kept, tens, repositories, can, set_up, named, turns })
     }
 
     /// Each folder once, with the Terminals of every workspace in it. That
@@ -441,7 +454,7 @@ impl Snapshot {
             rows[at].1.extend(ids);
             rows[at].1.sort_unstable();
         }
-        Self { rows, titles: false, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: BTreeSet::new() }
+        Self { rows, titles: false, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: BTreeSet::new(), turns: None }
     }
 
     /// For a Bridge, whose other end may be of an earlier version: that
@@ -551,6 +564,10 @@ impl Snapshot {
                 if let Some(kept) = &of.repositories {
                     flags += &kept.row(&w.id, &w.folder).json();
                 }
+                // Since 0.50 what came here from no project and can go back.
+                if let Some(turns) = &of.turns {
+                    flags += &turns.moved_flag(ids);
+                }
                 w.json(ids, &flags, checkout, marked.map(|(name, ..)| name.as_str()))
             }).collect();
             format!(r#"{{"version":1,"workspaces":[{}],"bots":[],"agents":[{agents}]"#, rows.join(","))
@@ -656,9 +673,18 @@ impl Snapshot {
                         if !w.named_by_itself() {
                             flags += r#","named":true"#;
                         }
+                        // Since 0.50 the folder an agent of its Terminals
+                        // made, which could be a project.
+                        if let Some(turns) = &self.turns {
+                            flags += &turns.made_flag(ids);
+                        }
                         w.json(ids, &flags, &checkout, Some(&w.title))
                     }).collect();
                     whole += &format!(r#","tempProjects":true,"temps":[{}]"#, rows.join(","));
+                }
+                // Since 0.50 what began without a project goes on in one.
+                if self.turns.is_some() {
+                    whole += r#","turns":1"#;
                 }
             }
         }
@@ -684,7 +710,7 @@ impl Data {
             members.entry(workspace).or_insert_with(Vec::new).push(terminal);
         }
         let rows = self.workspaces.iter().map(|w| (w.clone(), members.remove(&w.id).unwrap_or_default())).collect();
-        Snapshot { rows, titles: false, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: self.given.clone() }
+        Snapshot { rows, titles: false, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: self.given.clone(), turns: None }
     }
 
     /// The catalog as every version since 0.15 reads it: one workspace for
@@ -891,6 +917,9 @@ pub(crate) struct Catalog {
     set_up: Option<String>,
     /// What this Core does of itself about newer versions ([`Self::itself_is`]).
     itself: Option<Itself>,
+    /// What goes with the list of conversations that began without a project
+    /// ([`Self::turns_are`]).
+    turns: super::turn::Listed,
     revision: u64,
     unpublished: bool,
 }
@@ -972,6 +1001,16 @@ impl Catalog {
         }
     }
 
+    /// The same of the folders that agents made without a project, and of the
+    /// conversations that went to one and can go back.
+    #[allow(dead_code)]
+    pub fn turns_are(&mut self, turns: super::turn::Listed) {
+        if self.turns != turns {
+            self.turns = turns;
+            self.changed();
+        }
+    }
+
     /// The same of what this computer does of itself about newer versions.
     pub fn itself_is(&mut self, itself: Option<Itself>) {
         if self.itself != itself {
@@ -1049,6 +1088,7 @@ impl Catalog {
             heads: Default::default(),
             set_up: None,
             itself: None,
+            turns: Default::default(),
             revision,
             unpublished: false,
         };
@@ -1326,6 +1366,7 @@ impl Catalog {
         snapshot.repositories = Some(self.repositories.kept().clone());
         snapshot.can = Can { itself: self.itself, ..Can::ALL };
         snapshot.set_up = self.set_up.clone();
+        snapshot.turns = Some(self.turns.clone());
         snapshot.kept = self.temps.iter().zip(0..).filter(|(temp, _)| self.kept.contains(&temp.id) || self.waits.contains(&temp.id)).map(|(_, n)| n).collect();
         for temp in &self.temps {
             let terminals = opened.iter().filter(|(_, workspace)| **workspace == temp.id).map(|(&terminal, _)| terminal).collect();
@@ -1790,7 +1831,7 @@ mod tests {
     #[test]
     fn when_a_row_was_added_the_ports_the_repositories_and_what_the_core_can_are_told_together() {
         let row = |id: char, folder: &str| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
-        for n in 0..1024 {
+        for n in 0..2048 {
             let (order, ports, repositories) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
             let itself = (n & 128 != 0).then_some(Itself { moonship: Mode::Check, agents: Mode::Download });
             let can = Can { updates: n & 8 != 0, signs: n & 16 != 0, moonship: n & 64 != 0, itself };
@@ -1805,6 +1846,7 @@ mod tests {
                 can,
                 set_up: (n & 32 != 0).then(|| r#"{"later":true,"profiles":[]}"#.to_owned()),
                 named: if n & 512 != 0 { ["b".repeat(32)].into() } else { BTreeSet::new() },
+                turns: (n & 1024 != 0).then(Default::default),
             };
             let mut w = Writer::default();
             w.tag(1);
@@ -1820,7 +1862,7 @@ mod tests {
     #[test]
     fn a_section_after_the_names_that_this_version_does_not_know_is_skipped() {
         let row = |id: char, folder: &str, temp: bool| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: if temp { "Notes".into() } else { "Orbit".into() }, additional: false, temp }, vec![1, 2]);
-        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: BTreeSet::new() };
+        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: BTreeSet::new(), turns: None };
         let mut w = Writer::default();
         w.tag(1);
         snapshot.write(&mut w);
@@ -1835,7 +1877,7 @@ mod tests {
         // no list.
         let mut w = Writer::default();
         w.tag(1);
-        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: BTreeSet::new() }.without_temps().write(&mut w);
+        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: BTreeSet::new(), turns: None }.without_temps().write(&mut w);
         let saved = w.finish();
         let section = later[saved.len()..later.len() - 11].to_vec();
         let mut before = saved.clone();
@@ -1855,7 +1897,7 @@ mod tests {
     fn how_the_agents_are_set_up_is_read_with_and_without_the_section_before_it() {
         let told = r#"{"later":true,"profiles":[{"id":"claude","state":"set"}]}"#;
         let row = (Workspace { id: "a".repeat(32), folder: "/work/orbit".into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
-        let list = |set_up: Option<&str>| Snapshot { rows: vec![row.clone()], titles: true, temps: true, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::ALL, set_up: set_up.map(str::to_owned), named: BTreeSet::new() };
+        let list = |set_up: Option<&str>| Snapshot { rows: vec![row.clone()], titles: true, temps: true, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::ALL, set_up: set_up.map(str::to_owned), named: BTreeSet::new(), turns: None };
         let written = |list: &Snapshot| {
             let mut w = Writer::default();
             w.tag(1);
@@ -1873,5 +1915,32 @@ mod tests {
         // What is no JSON goes to no window.
         let odd = [&without[..], &u32::from(SET_UP).to_le_bytes(), &2u32.to_le_bytes(), b"{,"].concat();
         assert!(Snapshot::read(&mut Reader(&odd)).unwrap().set_up.is_none());
+    }
+
+    /// The folder an agent made stands on its row without a project, what went
+    /// to a project on that one's, each with its Terminal: and that a list says
+    /// `turns` tells that what began without a project can go on in one there.
+    #[test]
+    fn what_began_without_a_project_is_told_on_the_row_it_is_in() {
+        use crate::projects::turn::{Listed, Made, Moved};
+        let row = |id: &str, folder: &str, temp: bool, terminals: &[u32]| (Workspace { id: id.repeat(32), folder: folder.into(), title: "Orbit".into(), additional: false, temp }, terminals.to_vec());
+        let turns = Listed {
+            made: vec![(7, Made::of("/nowhere/hava-durumu"))],
+            moved: vec![(3, Moved { folder: "/nowhere/orbit".into(), from: "/nowhere".into(), loose: vec!["rename_photos.py".into()] })],
+        };
+        let list = |turns: Option<Listed>| Snapshot { rows: vec![row("a", "/nowhere/orbit", false, &[3, 4]), row("b", "/nowhere", true, &[7, 8])], titles: true, temps: true, arranged: None, tens: None, repositories: None, can: Can::ALL, set_up: None, turns };
+        let mut w = Writer::default();
+        w.tag(1);
+        list(Some(turns.clone())).write(&mut w);
+        let read = Snapshot::read(&mut Reader(&w.finish()[5..])).unwrap();
+        assert!(read == list(Some(turns)));
+        let told = crate::chat::js::J::parse(&read.json(false, true)).unwrap();
+        assert_eq!(told.num("turns"), Some(1.0));
+        assert_eq!(told.arr("temps")[0].arr("made")[0].text(), r#"{"terminal":7,"folder":"/nowhere/hava-durumu","name":"hava-durumu"}"#);
+        let moved = &told.arr("workspaces")[0].arr("moved")[0];
+        assert_eq!((moved.num("terminal"), moved.str("folder"), moved.str("left")), (Some(3.0), Some("/nowhere/orbit"), Some("rename_photos.py")));
+        // One from a Core that cannot says nothing of it.
+        let before = crate::chat::js::J::parse(&list(None).json(false, true)).unwrap();
+        assert!(before.get("turns").is_none() && before.arr("temps")[0].get("made").is_none());
     }
 }

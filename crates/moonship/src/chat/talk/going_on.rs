@@ -245,7 +245,7 @@ impl Talk {
     /// not.
     fn armable(&self) -> Result<f64, &'static str> {
         let stopped = self.standing().ok_or("Only a conversation its plan stopped goes on at the reset.")?;
-        if !self.queue().is_empty() {
+        if !self.lined().is_empty() {
             return Err(WAITS);
         }
         if stopped.unread {
@@ -441,7 +441,7 @@ impl Talk {
             return;
         }
         let unknown = self.going.stopped.as_ref().is_none_or(|s| s.unread || s.passed());
-        if unknown || !self.queue().is_empty() || armed.profile != profile() || now > armed.late(span) {
+        if unknown || !self.lined().is_empty() || armed.profile != profile() || now > armed.late(span) {
             self.arm(None);
             return;
         }

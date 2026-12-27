@@ -95,6 +95,11 @@ fn bare(folder: &str) -> &str {
     folder.strip_prefix("/private").filter(|rest| rest.starts_with("/tmp") || rest.starts_with("/var")).unwrap_or(folder)
 }
 
+/// Whether two names are of one folder.
+pub fn same_folder(one: &str, other: &str) -> bool {
+    bare(one) == bare(other)
+}
+
 /// A command without the `cd` into the chat's own folder it begins with,
 /// as agents write in front of nearly every command in a worktree:
 /// `cd "/…/orbit" && python3 -m unittest` is `python3 -m unittest`. Also

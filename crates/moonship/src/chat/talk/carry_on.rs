@@ -58,7 +58,7 @@ impl Talk {
     /// where Claude is its agent.
     fn gone_cold(&mut self) -> Option<(String, Option<String>)> {
         let compacts = self.told.arr("can").iter().any(|can| can.as_str() == Some("compact"));
-        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.queue().is_empty() || !compacts || self.head.str("agent") != Some("claude") {
+        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.lined().is_empty() || !compacts || self.head.str("agent") != Some("claude") {
             return None;
         }
         let holds = self.told.get("context")?.num("used").filter(|used| *used >= MUCH)?;
@@ -83,7 +83,7 @@ impl Talk {
     /// since, and the note that says why. None where that has a way out of
     /// its own, as signing in, or where its plan stopped it.
     fn cut_off(&self) -> Option<(String, Option<String>)> {
-        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.queue().is_empty() {
+        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.lined().is_empty() {
             return None;
         }
         let mut why = None;

@@ -21,7 +21,7 @@ pub const CARRY: &str = "carry";
 /// The widest access a turn ran with, and what ran in it: told in its item.
 pub const ACCESS: &str = "access";
 pub const RAN: &str = "ran";
-const CARRIED: [&str; 6] = [CHECKPOINT, "files", "add", "del", ACCESS, RAN];
+const CARRIED: [&str; 7] = [CHECKPOINT, "files", "add", "del", ACCESS, RAN, super::moved::MADE];
 
 /// A turn that began or ended, for its checkpoint.
 #[derive(Debug, Clone, PartialEq)]
