@@ -425,7 +425,13 @@ private fun StartChips(page: NewWork, now: StartNow, host: Computer?, enabled: B
 private fun AgentChip(page: NewWork, now: StartNow, host: Computer?, left: Pair<String, String?>?, enabled: Boolean) {
     val press = remember { MutableInteractionSource() }
     val offers = host != null && now.there?.agents == true
-    val name = if (now.agent.isEmpty()) t(R.string.new_work_terminal_only) else now.title
+    val tells = startTells()
+    val name = when {
+        now.agent.isEmpty() -> t(R.string.new_work_terminal_only)
+        now.lacks -> tells.lacks(now.title, host?.profile?.name.orEmpty())
+        else -> now.title
+    }
+    val color = if (now.lacks) ink.warning else ink.text
     val model = if (now.choice == now.own) null else now.model ?: t(R.string.new_tab_default)
     val told = listOfNotNull(name, model, left?.first).joinToString(", ")
     val agent = t(R.string.picker_agent)
@@ -434,7 +440,7 @@ private fun AgentChip(page: NewWork, now: StartNow, host: Computer?, left: Pair<
         val small = Type.small.copy(fontWeight = FontWeight.Medium)
         Layout(listOf(
             { if (now.agent.isEmpty()) Glyph(G.SquareTerminal, tint = ink.text, size = 16.dp.grown()) else MakerMark(now.program, 16.dp.grown(), ink.text) },
-            { BasicText(name, Modifier, Type.row.copy(fontWeight = FontWeight.Medium), color = ink.text.let { { it } }, overflow = TextOverflow.MiddleEllipsis, maxLines = 1, softWrap = false,
+            { BasicText(name, Modifier, Type.row.copy(fontWeight = FontWeight.Medium), color = { color }, overflow = TextOverflow.MiddleEllipsis, maxLines = 1, softWrap = false,
                 autoSize = remember { TextAutoSize.StepBased(Type.row.fontSize * .7f, Type.row.fontSize, .5.sp) }) },
             { if (model != null) Text(model, color = ink.muted, style = small, maxLines = 1, softWrap = false) },
             { if (left != null) Text(left.first, color = ink.warning, style = small, maxLines = 1, softWrap = false) },
