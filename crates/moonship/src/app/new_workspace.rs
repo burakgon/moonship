@@ -14,7 +14,7 @@ use super::{
     icons::Icon,
     new_tab::{Profile, Told},
     new_work::{
-        Aim, Do, Kind, On, Want,
+        Aim, Do, Fell, Kind, On, Want,
         begin::{Begins, Unanswered},
         find::{Finder, Within},
         says::{self as sentence, Says},
@@ -460,6 +460,8 @@ pub struct NewWorkspace {
     /// Its project was in the list since it was chosen: gone from it, it
     /// was forgotten.
     listed: bool,
+    /// There was no project at all to choose: the first that comes is taken.
+    none_yet: bool,
     /// Its profile is signed out, and a Return here opened its sign-in.
     signing: bool,
     /// The chat's own composer: the words, and the pictures and files that
@@ -594,6 +596,11 @@ pub fn agent_title(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether no computer has a project, so that there is none to choose.
+fn nothing_yet(world: &World<'_>) -> bool {
+    world.0.iter().all(|there| there.projects().next().is_none())
+}
+
 /// The profiles the page offers: those whose agent takes first words on
 /// that computer. None where it has none to tell of.
 fn offered(bar: &Bar) -> Option<Vec<Profile>> {
@@ -671,6 +678,7 @@ impl NewWorkspace {
             lacks: None,
             aside: None,
             listed: false,
+            none_yet: nothing_yet(world),
             signing: false,
             composer: Composer::new(None),
             agent,
@@ -2700,12 +2708,21 @@ impl NewWorkspace {
 
     /// Follows the list of its computer: what was on its way may be there or
     /// have come to nothing, and a project that was in it and is gone was
-    /// forgotten: the page goes on with none. One that had one place alone
-    /// may have both now. Whether that was so, and what its computer can
-    /// forget of a clone that failed, by its id.
-    pub fn follow_list(&mut self, view: View, world: &World<'_>) -> (bool, Option<String>) {
+    /// forgotten: the page goes on with none. One that opened before there
+    /// was any project goes on with the `first` that comes, by its folder.
+    /// One that had one place alone may have both now. Whether that was so,
+    /// and the clone that came to nothing.
+    pub fn follow_list(&mut self, view: View, world: &World<'_>, first: impl FnOnce() -> Option<String>) -> (bool, Option<Fell>) {
         let fell = self.aim.fell(world);
-        let changed = fell.is_some() | self.aim.settle(world);
+        let mut changed = fell.is_some() | self.aim.settle(world);
+        self.none_yet |= nothing_yet(world);
+        // Not under the hand of whoever is choosing just now.
+        let asks = self.none_yet && self.aim.turn.is_none() && self.finder.is_none() && (self.aim.kind, &self.aim.on) == (Kind::Existing, &On::Nothing);
+        if asks && let Some(root) = first() {
+            let at = self.aim.at.clone();
+            self.aim.project(&at, &root);
+            (self.none_yet, changed) = (false, true);
+        }
         if changed {
             self.follow_aim(view, world);
         }
@@ -2933,6 +2950,7 @@ mod tests {
             lacks: None,
             aside: None,
             listed: false,
+            none_yet: false,
             signing: false,
             composer: Composer::new(None),
             agent: String::new(),

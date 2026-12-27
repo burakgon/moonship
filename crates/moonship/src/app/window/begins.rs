@@ -508,7 +508,11 @@ impl Viewer {
             None => false,
         };
         let watched = self.starting.watched.take();
-        if let Some(watched) = watched.filter(|_| fell && !self.starting.in_front()) {
+        // Its Terminal may have been the last: the page that came for want of
+        // anything else is nothing one went on to, but for what is on it.
+        let empty = self.starting.card.as_ref().is_some_and(|card| card.draft().nothing());
+        let free = !self.starting.in_front() || self.starting.gives_way() && empty;
+        if let Some(watched) = watched.filter(|_| fell && free) {
             self.take_back(view, &watched.computer, &watched.id);
         }
     }
@@ -544,36 +548,51 @@ impl Viewer {
             }
         });
         for (computer, connection, id, told) in came {
-            let Some(progress) = told else { continue };
-            self.page_comes_back(view, &computer, &progress);
-            self.forget_coming(connection, id);
+            if told.is_some_and(|progress| self.page_comes_back(view, &computer, progress)) {
+                self.forget_coming(connection, id);
+            }
         }
     }
 
     /// The page an order was given on, with everything that was written for
-    /// it since, in order, and why it came to nothing.
-    fn page_comes_back(&mut self, view: View, computer: &str, progress: &Progress) {
+    /// it since, in order, also what stood unsent in the field of its chat,
+    /// and why it came to nothing. Whether it is there.
+    fn page_comes_back(&mut self, view: View, computer: &str, mut progress: Progress) -> bool {
+        let Some(ordered) = begin::Ordered::read(&progress.order) else { return false };
         let there = self.starting.writing();
+        let front = self.starting.card.as_ref().filter(|card| card.turns().is_none() && !card.draft().nothing()).map(|card| card.aim.kept_by());
         self.starting.set_down();
         let mut aim = self.starting.aim_on(self.connection.name());
-        let Some(ordered) = begin::Ordered::read(&progress.order) else { return };
-        ordered.onto(&mut aim, computer, progress);
+        ordered.onto(&mut aim, computer, &progress);
         let (at, key) = aim.kept_by();
-        let words = progress.said.iter().map(|words| words.trim()).filter(|words| !words.is_empty()).collect::<Vec<_>>().join("\n\n");
+        let (mut written, unsent) = crate::app::talk::all_written(&progress.chat, &progress.said, &progress.draft);
+        // What is on the page for this very one goes on behind it.
+        let own = if front.is_some_and(|of| of == (at.clone(), key.clone())) { self.starting.drafts.open(&at, &key) } else { Default::default() };
+        written.extend(Some(own.words.trim().to_owned()).filter(|words| !words.is_empty()));
+        let words = written.join("\n\n");
         self.starting.drafts.again(&at, &key, &words);
         let sent = self.starting.sent.iter().find(|(key, _)| *key == progress.key).map(|(_, files)| files.clone()).unwrap_or_default();
-        let (files, gone) = ordered.files_back(self.route_of(computer).is_some_and(|route| !route.remote()), progress, &sent);
+        // Its files lie here, or came to its computer already.
+        progress.attached.extend(unsent.iter().filter_map(|file| Some((file.str("name").unwrap_or_default().to_owned(), file.str("path")?.to_owned()))));
+        let (mut files, gone) = ordered.files_back(self.route_of(computer).is_some_and(|route| !route.remote()), &progress, &sent);
+        for path in unsent.iter().filter_map(|file| file.str("local")).chain(own.files.iter().map(String::as_str)) {
+            if !files.iter().any(|file| file == path) {
+                files.push(path.to_owned());
+            }
+        }
         let draft = crate::app::new_workspace::Draft { words, files, ..Default::default() };
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         let mut card = NewWorkspace::open(view, &world, aim, None, false, draft).with_form(self.settings.chat);
         card.began_with(&ordered);
-        self.starting.card = Some(card);
+        (self.starting.card, self.starting.auto) = (Some(card), false);
         self.starting.keep();
+        crate::app::talk::forget_field(&progress.chat);
         self.lay_page(view, there);
         if !gone.is_empty() {
             self.toast_failed(view, format!("{} did not come back with it. Attach {} again.", crate::app::page::names(&gone), if gone.len() == 1 { "it" } else { "them" }));
         }
         view.request_frame();
+        true
     }
 
     /// Stops what is on its way to a computer.

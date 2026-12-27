@@ -244,6 +244,10 @@ pub struct Progress {
     /// its computer, by their names and where they are there.
     pub key: String,
     pub attached: Vec<(String, String)>,
+    /// Its chat, by which each screen keeps what stands in its field, and what
+    /// its computer has of that.
+    pub chat: String,
+    pub draft: String,
 }
 
 impl Progress {
@@ -260,6 +264,8 @@ impl Progress {
             order: root.get("order").map(|order| body[order.start..order.end].to_owned()).unwrap_or_default(),
             said,
             key: words(&root, "key"),
+            chat: words(&root, "chat"),
+            draft: root.get("draft").map(|draft| body[draft.start..draft.end].to_owned()).unwrap_or_default(),
             attached: array(&root, "attached").unwrap_or_default().iter().filter_map(|file| Some((text(file, "name").unwrap_or_default(), text(file, "path")?))).collect(),
         })
     }
@@ -307,8 +313,9 @@ mod tests {
         let check = Check::read(r#"{"version":1,"folder":"/h/Developer/sera","taken":"","makes":["/h/Developer"],"writes":true,"inside":{"root":"/h","name":"acme"},"empty":false}"#).unwrap();
         assert_eq!((check.taken, check.makes.len(), check.writes, check.inside.as_str()), (Taken::Nothing, 1, true, "acme"));
         assert_eq!(Check::read(r#"{"version":1,"folder":"/h/a","taken":"file","writes":false}"#).unwrap().taken, Taken::File);
-        let on = Progress::read(r#"{"version":1,"state":"cloning","percent":43,"waits":"","order":{"kind":"clone","folder":"/h/gum"},"said":["One\ntwo","Three"]}"#).unwrap();
+        let on = Progress::read(r#"{"version":1,"state":"cloning","percent":43,"waits":"","order":{"kind":"clone","folder":"/h/gum"},"said":["One\ntwo","Three"],"chat":"c0ffee","draft":{"text":"Not sent","at":5}}"#).unwrap();
         assert_eq!((on.percent, on.order.as_str(), on.said.len()), (Some(43), r#"{"kind":"clone","folder":"/h/gum"}"#, 2));
+        assert_eq!((on.chat.as_str(), on.draft.as_str()), ("c0ffee", r#"{"text":"Not sent","at":5}"#));
         assert_eq!(Progress::read(r#"{"version":1,"state":"failed","why":"github.com did not answer.","detail":"a\nb"}"#).unwrap().detail, "a\nb");
     }
 }

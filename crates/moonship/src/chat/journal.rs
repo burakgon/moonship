@@ -135,6 +135,15 @@ pub fn unsent(chat: &str) -> Option<Vec<J>> {
     Some(unsent.collect())
 }
 
+/// What stood in the field of the chat `chat` and was not sent, as its program
+/// has it for every screen. None where that is nothing.
+pub fn draft(chat: &str) -> Option<J> {
+    let chat = Some(chat).filter(|chat| valid(chat))?;
+    let kept = folders().iter().find_map(|folder| std::fs::read_to_string(folder.join(chat).join("draft.json")).ok())?;
+    let says = |draft: &J| draft.str("text").is_some_and(|text| !text.trim().is_empty()) || !draft.arr("quotes").is_empty() || !draft.arr("files").is_empty();
+    J::parse(&kept).filter(says)
+}
+
 /// Takes away the conversation of `chat`, with its files, or those alone where
 /// it is somewhere else by now: never one that a program has open.
 pub fn forget(chat: &str) {

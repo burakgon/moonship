@@ -3,7 +3,7 @@
 use super::{above, alike, joined, leaf, told::{Found, Places, Repositories}};
 use crate::app::{
     connection::Connection,
-    projects::{Arriving, Workspace},
+    projects::{Arriving, Stage, Workspace},
     sidebar::Bar,
 };
 use crate::projects::address::{self, Place as Site};
@@ -231,7 +231,8 @@ impl<'a> Computer<'a> {
     pub fn taken(&self, folder: &str) -> Option<Spot> {
         let projects = &self.bar.projects;
         let listed = projects.saved().find(|ws| alike(&ws.folder, folder) || alike(&ws.root, folder)).map(|ws| Spot::Project(ws.root.clone()));
-        let comes = || projects.offers.arriving.iter().find(|one| alike(&one.folder, folder)).map(|one| Spot::Folder(one.folder.clone()));
+        // One that came to nothing holds no folder.
+        let comes = || projects.offers.arriving.iter().find(|one| one.stage != Stage::Failed && alike(&one.folder, folder)).map(|one| Spot::Folder(one.folder.clone()));
         listed.or_else(comes).or_else(|| self.found(folder).map(|found| Spot::Folder(found.folder.clone())))
     }
 
@@ -334,7 +335,13 @@ pub(crate) mod made {
 
         pub fn arrives(&mut self, id: &str, at: &str, origin: &str, state: &str, terminal: Option<u32>) {
             let (folder, terminal) = (self.whole(at), terminal.map_or(String::new(), |id| format!(r#","terminal":{id}"#)));
-            self.arriving.push(format!(r#"{{"id":"{id}","key":"k","folder":"{folder}","title":"{}","address":"github.com/{origin}","state":"{state}","why":"{}","detail":"fatal: could not read","since":99{terminal}}}"#, leaf(at), if state == "failed" { "github.com did not answer." } else { "" }));
+            let state = match state {
+                "failed" => r#""failed","why":"github.com did not answer.","detail":"fatal: could not read""#.to_owned(),
+                "stopped" => r#""failed","stopped":true"#.to_owned(),
+                "unsent" => r#""failed","why":"github.com did not answer.","words":true"#.to_owned(),
+                state => format!(r#""{state}""#),
+            };
+            self.arriving.push(format!(r#"{{"id":"{id}","key":"k","folder":"{folder}","title":"{}","address":"github.com/{origin}","state":{state},"since":99{terminal}}}"#, leaf(at)));
             self.tell();
         }
 

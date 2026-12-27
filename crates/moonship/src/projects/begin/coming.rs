@@ -218,6 +218,14 @@ fn told(job: &Job) -> Result<String, String> {
     }
     told.set("order", order);
     told.set("said", J::Arr(said));
+    // What was written and not sent: each screen keeps its own by the name of
+    // the chat, and the chat's program the last of them.
+    if !record.str("chat").is_empty() {
+        told.set("chat", record.str("chat"));
+    }
+    if let Some(draft) = journal::draft(record.str("chat")) {
+        told.set("draft", draft);
+    }
     if !files.is_empty() {
         let files = files.into_iter().map(|file| {
             let mut one = J::obj();

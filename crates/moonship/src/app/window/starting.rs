@@ -1085,14 +1085,18 @@ impl Viewer {
         // so, and goes on with what was written.
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         if let Some(card) = &mut self.starting.card {
-            let (changed, fell) = card.follow_list(view, &world);
-            let route = card.connection.clone();
+            let bar = self.bar.as_ref().filter(|_| card.aim.at == self.connection.name());
+            let (changed, fell) = card.follow_list(view, &world, || Some(bar?.creation_source()?.root.clone()));
+            let (route, at) = (card.connection.clone(), card.aim.at.clone());
             if changed {
                 self.starting.keep();
                 view.request_frame();
             }
-            if let Some(id) = fell {
-                self.forget_coming(route, id);
+            match fell {
+                // What was written for it comes with its own page.
+                Some(fell) if fell.words => self.take_back(view, &at, &fell.id),
+                Some(fell) => self.forget_coming(route, fell.id),
+                None => {}
             }
         }
         if self.starting.waits && self.starting.card.as_ref().is_some_and(|card| !card.unlisted()) {

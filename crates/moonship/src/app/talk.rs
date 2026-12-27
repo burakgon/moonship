@@ -86,7 +86,7 @@ pub(crate) use reading::Read;
 pub(crate) use line::signed;
 pub(crate) use view::{Hit, Want};
 pub(crate) use chips::{Fill, Quote};
-pub(crate) use closing::{Written, put_aside, take_back};
+pub(crate) use closing::{Written, all_written, forget_field, put_aside, take_back};
 pub(crate) use drafts::let_go_pending;
 
 /// The computer of a chat's project and the project's folder there, whose

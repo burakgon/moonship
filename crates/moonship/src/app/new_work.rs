@@ -126,6 +126,14 @@ pub struct Failed {
     pub detail: String,
 }
 
+/// A clone the page stood on that came to nothing. Its computer can forget it
+/// once the page has the words that were written for it there, if any were.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fell {
+    pub id: String,
+    pub words: bool,
+}
+
 /// What a press on the page leads to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Do {
@@ -458,9 +466,9 @@ impl Aim {
     }
 
     /// Follows the project on its way it stands on. Gone from the list and
-    /// not there, it was stopped somewhere; failed, its reason stays with the
-    /// repository, and the one with this id can be forgotten.
-    pub fn fell(&mut self, world: &World<'_>) -> Option<String> {
+    /// not there, or failed for no reason, it was stopped somewhere; else its
+    /// reason stays with the repository. Which one came to nothing.
+    pub fn fell(&mut self, world: &World<'_>) -> Option<Fell> {
         let On::Arriving(id) = &self.on else { return None };
         let there = world.find(&self.at).filter(|there| there.bar.projects.ready)?;
         let id = id.clone();
@@ -473,8 +481,8 @@ impl Aim {
                 if one.stage != crate::app::projects::Stage::Failed || one.terminal.is_some() {
                     return None;
                 }
-                self.came_to_nothing(Some(Failed { why: says::failed(&one.why), detail: one.detail.clone() }));
-                Some(id)
+                self.came_to_nothing((!one.why.is_empty()).then(|| Failed { why: says::failed(&one.why), detail: one.detail.clone() }));
+                Some(Fell { id, words: one.words })
             }
             None => {
                 if self.seen && !there.bar.projects.saved().any(|ws| ws.id == id) {

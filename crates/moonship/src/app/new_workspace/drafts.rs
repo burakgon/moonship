@@ -54,7 +54,7 @@ pub struct Set {
 }
 
 impl Draft {
-    fn nothing(&self) -> bool {
+    pub fn nothing(&self) -> bool {
         self.words.trim().is_empty() && self.files.is_empty()
     }
 

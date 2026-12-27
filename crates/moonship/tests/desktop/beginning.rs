@@ -3,13 +3,21 @@
 //! and work in no project at all. Bare repositories on this disk stand in for
 //! GitHub, by the setting Git has for that, and one of its hooks holds what is
 //! sent back for as long as a test needs.
-use super::starting::{ESCAPE, RETURN, choose_folder, git, half, half_is, list_rows, new_card, note_of, open_list, orbit, page_line, pick, place, press_row, take, words};
+use super::shipping::repository;
+use super::starting::{ESCAPE, RETURN, choose_folder, git, half, half_is, list_rows, new_card, note_of, open_list, orbit, page_line, pick, place, press_row, signed_in, take, words};
 use super::*;
 
-/// The chat's own stand-in for Claude Code.
-const CHAT: &str = include_str!("../chat/claude.pl");
+/// Has chats on `host` as a person has them: Claude Code's stand-in is there
+/// and signed in, and they find what its Moonship keeps where a person's do.
+pub(super) fn chats(host: &Client) {
+    install_in(host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(host);
+    let usual = host.0.join(".local/state/moonship");
+    std::fs::create_dir_all(usual.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(host.0.join("state"), usual).unwrap();
+}
 
-fn git_at(host: &Client, folder: &std::path::Path, args: &[&str]) -> String {
+pub(super) fn git_at(host: &Client, folder: &std::path::Path, args: &[&str]) -> String {
     let out = Command::new("/usr/bin/git").arg("-C").arg(folder).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").args(args).output().unwrap();
     assert!(out.status.success(), "{args:?}: {out:?}");
     String::from_utf8(out.stdout).unwrap()
@@ -20,8 +28,9 @@ fn git_at(host: &Client, folder: &std::path::Path, args: &[&str]) -> String {
 pub(super) fn github(host: &Client, names: &[&str]) {
     let srv = host.0.join("srv");
     std::fs::create_dir_all(&srv).unwrap();
-    // What a repository has is sent once the gate is gone.
-    install_in(host, "srv/held", "#!/bin/sh\nwhile [ -e \"$HOME/gate\" ]; do sleep 0.05; done\nexec \"$@\"\n");
+    // What a repository has is sent once the gate is gone, and never where
+    // the server is broken.
+    install_in(host, "srv/held", "#!/bin/sh\nwhile [ -e \"$HOME/gate\" ]; do sleep 0.05; done\n[ -e \"$HOME/broken\" ] && exit 1\nexec \"$@\"\n");
     let srv = srv.canonicalize().unwrap();
     let config = format!(
         "[user]\n\tname = Ada\n\temail = ada@example.invalid\n[url \"file://{srv}/\"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = git@github.com:\n[uploadpack]\n\tpackObjectsHook = {srv}/held\n",
@@ -61,7 +70,8 @@ pub(super) fn take_address(app: &mut App, address: &str, name: &str) {
     app.click("chip project");
     see(app, "\nnew-list page ");
     app.ask(&format!("paste {address}"));
-    until(|| app.scene().lines().any(|line| line.starts_with("new-list-row 0 ") && line.contains(&format!(" {name}"))));
+    // One that is a project here goes by its name, any other by its owner too.
+    until(|| app.scene().lines().any(|line| line.starts_with("new-list-row 0 ") && [" ", "/"].iter().any(|before| line.contains(&format!("{before}{name} |")))));
     app.ask(RETURN);
     until(|| !app.scene().contains("\nnew-list page "));
 }
@@ -76,24 +86,28 @@ fn a_new_project_is_made_where_the_page_shows_it() {
     let mut app = orbit(&host);
     let before = listed(&host);
     new_card(&mut app);
+    // A Terminal would be there with it: a chat waits for its first words.
+    pick(&mut app, "agent", "As a Chat");
     app.click("new-kind new");
     until(|| kind(&mut app) == "new" && start_says(&mut app) == "next Name It");
     app.ask("commit Hava Durumu");
-    until(|| page_line(&mut app, "new-folder page").is_some_and(|line| line.ends_with(" /hava-durumu")) && start_says(&mut app) == "Create");
+    until(|| page_line(&mut app, "new-folder page").as_deref() == Some("/hava-durumu") && start_says(&mut app) == "Create");
     let above = page_line(&mut app, "chip way").unwrap().rsplit(' ').next().unwrap().replace('~', host.0.to_str().unwrap());
     let folder = std::path::PathBuf::from(above).join("hava-durumu");
     // To look, to type and to wait make nothing.
     assert!(!folder.exists() && listed(&host) == before);
-    app.at_once(&[RETURN.to_owned(), RETURN.to_owned()]);
+    // The first leads from the name to the words.
+    app.at_once(&[RETURN.to_owned(), RETURN.to_owned(), RETURN.to_owned()]);
     until(|| note_of(&mut app) == Some(("plain".into(), "Made just now, empty, with Git.".into())));
     assert_eq!((kind(&mut app).as_str(), page_of(&mut app).as_deref()), ("existing", Some("Hava Durumu")));
     until(|| app.row("local.Hava_Durumu").is_some_and(|row| row.front));
     assert_eq!(git_at(&host, &folder, &["log", "--format=%s"]), "Begin Hava Durumu\n");
     assert_eq!((listed(&host), host.ok(&["layout"]).matches("tab ").count()), (before + 1, 1));
     // What is written now is for it.
+    pick(&mut app, "agent", "In a Terminal");
     app.ask("commit Read the thermometer");
     app.ask(RETURN);
-    until(|| app.row("local.Read_the_thermometer").is_some_and(|row| row.front && row.aside == "Hava Durumu"));
+    until(|| app.row("local.Read_the_thermometer").is_some_and(|row| row.front && row.aside == "Hava_Durumu"));
     until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| std::path::Path::new(told.trim()) == folder.canonicalize().unwrap()));
     // Its name is taken from now on, however it is written.
     new_card(&mut app);
@@ -101,7 +115,7 @@ fn a_new_project_is_made_where_the_page_shows_it() {
     app.ask("select-all");
     app.ask("commit hava durumu");
     until(|| start_says(&mut app) == "next Change the Name");
-    assert_eq!(note_of(&mut app), Some(("wrong".into(), "That name is taken.".into())), "{}", app.scene());
+    assert_eq!(note_of(&mut app), Some(("plain".into(), "That name is taken.".into())), "{}", app.scene());
 }
 
 /// With words it is one press: the project, the agent in it and what it is
@@ -118,7 +132,9 @@ fn a_start_makes_its_project_first_and_goes_into_it() {
     until(|| kind(&mut app) == "new" && words(&mut app) == "Count the petals");
     app.ask("commit Çiçekler");
     until(|| start_says(&mut app) == "Create & Start");
-    assert!(page_line(&mut app, "new-folder page").unwrap().ends_with(" /cicekler"), "{}", app.scene());
+    assert_eq!(page_line(&mut app, "new-folder page").as_deref(), Some("/cicekler"), "{}", app.scene());
+    // From the name to the words, and then it starts.
+    app.ask(RETURN);
     app.ask(RETURN);
     until(|| app.row("local.Count_the_petals").is_some_and(|row| row.front && row.aside == "Çiçekler"));
     until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| told.trim().ends_with("/cicekler")));
@@ -143,10 +159,11 @@ fn work_without_a_project_goes_into_another_folder_and_adds_none() {
     app.ask("command 350");
     until(|| kind(&mut app) == "none" && half_is(&mut app, "home", "holds"));
     assert_eq!(place(&mut app), "Home Folder | Your own files. Changes can’t be taken back");
-    app.click("new-place another");
+    app.menu_from("new-place another");
+    app.choose("Choose Folder…");
     choose_folder(&mut app, "Downloads");
     until(|| half_is(&mut app, "another", "holds"));
-    assert_eq!(half(&mut app, "another"), "Downloads | ~", "{}", app.scene());
+    assert_eq!(half(&mut app, "another"), "Downloads | ~/Downloads", "{}", app.scene());
     app.ask("commit Sort them by month");
     app.ask(RETURN);
     until(|| super::agent_row(&mut app, "local.2").is_some_and(|row| row.contains(" front ")));
@@ -165,15 +182,20 @@ fn a_folder_is_a_project_once_the_page_adds_it() {
     let before = listed(&host);
     app.ask("command 69"); // Open Folder…
     choose_folder(&mut app, "Notes");
-    until(|| page_of(&mut app).as_deref() == Some("Notes") && start_says(&mut app) == "Add");
+    until(|| page_of(&mut app).as_deref() == Some("Notes"));
+    pick(&mut app, "agent", "As a Chat");
+    assert_eq!(start_says(&mut app), "Add");
     assert_eq!(note_of(&mut app), Some(("plain".into(), "Not in your projects yet.".into())));
     assert_eq!(listed(&host), before);
     app.ask(ESCAPE);
     until(|| !page_is_there(&mut app));
     assert_eq!(listed(&host), before);
-    // It is among what the list has, and there it is added.
+    // The list finds it by its name, and there it is added.
     new_card(&mut app);
-    take(&mut app, "Notes");
+    open_list(&mut app);
+    app.ask("commit note");
+    press_row(&mut app, "Notes");
+    pick(&mut app, "agent", "As a Chat");
     until(|| page_of(&mut app).as_deref() == Some("Notes") && start_says(&mut app) == "Add");
     app.ask(RETURN);
     until(|| note_of(&mut app) == Some(("plain".into(), "In your projects now.".into())));
@@ -192,6 +214,7 @@ fn a_repository_is_cloned_on_the_page_and_stop_leaves_nothing_of_it() {
     std::fs::write(host.0.join("gate"), "").unwrap();
     let before = listed(&host);
     new_card(&mut app);
+    pick(&mut app, "agent", "As a Chat");
     take_address(&mut app, "https://github.com/charm/gum", "gum");
     until(|| start_says(&mut app) == "Clone" && note_of(&mut app) == Some(("plain".into(), "From charm/gum".into())));
     let above = page_line(&mut app, "chip way").unwrap().rsplit(' ').next().unwrap().replace('~', host.0.to_str().unwrap());
@@ -214,7 +237,9 @@ fn a_repository_is_cloned_on_the_page_and_stop_leaves_nothing_of_it() {
     app.ask(ESCAPE);
     new_card(&mut app);
     take_address(&mut app, "git@github.com:charm/gum.git", "gum");
-    until(|| page_of(&mut app).as_deref() == Some("gum") && start_says(&mut app).ends_with("Start"));
+    until(|| note_of(&mut app) == Some(("plain".into(), "You have it already.".into())) && start_says(&mut app) == "next Switch to It");
+    app.ask(RETURN);
+    until(|| page_of(&mut app).as_deref() == Some("gum") && page_line(&mut app, "new-folder page").as_deref() == Some("~/gum") && start_says(&mut app) == "Start");
 }
 
 /// With words the chat is there from the press on. What is written while the
@@ -225,7 +250,7 @@ fn words_wait_in_the_chat_of_a_clone_and_come_back_with_stop() {
     let host = Client::new();
     github(&host, &["charm/gum"]);
     let mut app = orbit(&host);
-    install_in(&host, ".local/bin/claude", CHAT);
+    chats(&host);
     std::fs::write(host.0.join("gate"), "").unwrap();
     new_card(&mut app);
     take_address(&mut app, "https://github.com/charm/gum", "gum");
@@ -241,22 +266,92 @@ fn words_wait_in_the_chat_of_a_clone_and_come_back_with_stop() {
     app.ask("commit Then run the tests");
     app.ask(RETURN);
     until(|| waiting(&mut app) == ["Read the README", "Then run the tests"]);
+    // What was not sent yet is in the field as the clone is stopped.
+    app.ask("commit And tell me");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.ends_with(" And tell me")));
+    // What the agent was told so far.
+    let told_it = || std::fs::read_to_string(host.0.join("claude.log")).unwrap_or_default().lines().any(|line| line.starts_with("turn "));
     let stop = app.scene().lines().find_map(|line| line.strip_prefix("talk-told-button ")).map(|line| line.split(' ').next().unwrap().to_owned()).unwrap();
     app.click(&format!("talk-told-button {stop}"));
     // The page has it all again, on that repository.
-    until(|| page_is_there(&mut app) && words(&mut app) == "Read the README⏎⏎Then run the tests");
+    until(|| page_is_there(&mut app) && words(&mut app) == "Read the README⏎⏎Then run the tests⏎⏎And tell me");
     assert_eq!((page_of(&mut app).as_deref(), start_says(&mut app).as_str()), (Some("gum"), "Clone & Start"), "{}", app.scene());
     until(|| !host.ok(&["layout"]).contains("tab 2"));
-    assert!(!host.0.join("claude.log").exists());
+    assert!(!told_it());
     std::fs::remove_file(host.0.join("gate")).unwrap();
     app.ask(RETURN);
     see(&mut app, "\ntalk-card choice-trust ");
-    assert!(told(&mut app, "Cloned charm/gum") && !host.0.join("claude.log").exists(), "{}", app.scene());
+    assert!(told(&mut app, "Cloned charm/gum") && !told_it(), "{}", app.scene());
     // A press only counts once the card has been there for a moment.
     std::thread::sleep(std::time::Duration::from_millis(700));
     app.click("talk-card choice-trust");
     until(|| answered(&mut app));
     until(|| app.row("local.Read_the_README").is_some_and(|row| row.front && row.aside == "gum"));
+}
+
+/// A clone that fails while its chat is all that is open gives its page back
+/// by itself: with why, and with everything that was written for it, also what
+/// was not sent.
+#[test]
+fn a_clone_that_fails_gives_its_page_back_with_why_and_with_all_that_was_written() {
+    let host = Client::new();
+    let folder = repository(&host, "Orbit");
+    host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    github(&host, &["charm/gum"]);
+    chats(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1736 1100");
+    until(|| app.row("local.Orbit").is_some() && page_is_there(&mut app));
+    std::fs::write(host.0.join("gate"), "").unwrap();
+    take_address(&mut app, "https://github.com/charm/gum", "gum");
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Read the README");
+    until(|| start_says(&mut app) == "Clone & Start");
+    app.ask(RETURN);
+    let told = |app: &mut App, says: &str| app.scene().lines().any(|line| line.starts_with("talk-told ") && line.contains(says));
+    until(|| told(&mut app, "Cloning charm/gum") && !page_is_there(&mut app));
+    app.ask("commit And tell me");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.ends_with(" And tell me")));
+    std::fs::write(host.0.join("broken"), "").unwrap();
+    std::fs::remove_file(host.0.join("gate")).unwrap();
+    until(|| page_is_there(&mut app) && words(&mut app) == "Read the README⏎⏎And tell me");
+    assert_eq!((page_of(&mut app).as_deref(), start_says(&mut app).as_str()), (Some("gum"), "Clone & Start"), "{}", app.scene());
+    assert!(note_of(&mut app).is_some_and(|(how, says)| how == "failed" && says.starts_with("Couldn’t clone it")), "{}", app.scene());
+    // Nothing of it is on its way any more, and the next press goes.
+    until(|| !app.scene().contains("\ncoming local.gum "));
+    std::fs::remove_file(host.0.join("broken")).unwrap();
+    app.ask(RETURN);
+    see(&mut app, "\ntalk-card choice-trust ");
+}
+
+/// Whoever has gone on to something else is not taken away from it: the row
+/// says what came of the clone, and its address gives back what was written.
+#[test]
+fn a_clone_that_fails_behind_another_page_leaves_that_and_its_address_gives_the_words_back() {
+    let host = Client::new();
+    github(&host, &["charm/gum"]);
+    let mut app = orbit(&host);
+    chats(&host);
+    std::fs::write(host.0.join("gate"), "").unwrap();
+    new_card(&mut app);
+    take_address(&mut app, "https://github.com/charm/gum", "gum");
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Read the README");
+    until(|| start_says(&mut app) == "Clone & Start");
+    app.ask(RETURN);
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-told ") && line.contains("Cloning charm/gum")));
+    new_card(&mut app);
+    take(&mut app, "Orbit");
+    app.ask("commit Something else");
+    std::fs::write(host.0.join("broken"), "").unwrap();
+    std::fs::remove_file(host.0.join("gate")).unwrap();
+    until(|| app.scene().lines().any(|line| line.starts_with("coming local.gum ") && line.contains(" failed | ")));
+    assert_eq!((page_of(&mut app).as_deref(), words(&mut app).as_str()), (Some("Orbit"), "Something else"), "{}", app.scene());
+    // What stands on the page goes along to it, behind what was written.
+    take_address(&mut app, "https://github.com/charm/gum", "gum");
+    until(|| page_of(&mut app).as_deref() == Some("gum") && words(&mut app) == "Read the README⏎⏎Something else");
+    assert!(note_of(&mut app).is_some_and(|(how, says)| how == "failed" && says.starts_with("Couldn’t clone it")), "{}", app.scene());
+    until(|| !app.scene().contains("\ncoming local.gum "));
 }
 
 /// A project of this computer goes to another one by its address. What Git
@@ -271,7 +366,7 @@ fn what_stayed_behind_goes_along_with_the_yes_to_the_folder() {
     std::fs::write(pair.here.0.join("Orbit/.env"), "KEY=apricot\n").unwrap();
     std::fs::write(pair.here.0.join("Orbit/notes.md"), "not committed\n").unwrap();
     github(&pair.there, &["charm/gum"]);
-    install_in(&pair.there, ".local/bin/claude", CHAT);
+    chats(&pair.there);
     terminal_in(&pair.there, "Lantern", "Far shell");
     pair.run(&["bridge", "connect", "studio"]);
     until(|| app.row("studio.Lantern").is_some());
@@ -279,7 +374,7 @@ fn what_stayed_behind_goes_along_with_the_yes_to_the_folder() {
     until(|| page_of(&mut app).as_deref() == Some("Orbit"));
     app.menu_from("chip computer");
     app.choose("studio");
-    until(|| start_says(&mut app) == "Clone" && note_of(&mut app).is_some_and(|(_, says)| says.contains(".env") && says.contains("uncommitted")));
+    until(|| start_says(&mut app).starts_with("Clone") && note_of(&mut app).is_some_and(|(_, says)| says == "1 commit, 2 changed files and .env stay on this computer."));
     pick(&mut app, "agent", "As a Chat");
     app.ask("commit Read the README");
     app.ask(RETURN);

@@ -711,11 +711,23 @@ fn a_clone_without_words_stays_on_the_page_and_gives_the_repository_back_where_i
     page.computers[0].goes("c1");
     assert_eq!(page.aim.fell(&world(&page.computers)), None);
     assert_eq!((page.aim.kept_by(), page.tells().as_str(), page.aim.parent(&world(&page.computers)).as_deref()), (written, "From charm/gum", Some("/Users/ada/work")));
+    // As one its computer still tells of says it.
+    page.aim.began("c3");
+    page.computers[0].arrives("c3", "/Users/ada/work/gum", "charm/gum", "stopped", None);
+    let fell = |id: &str, words: bool| Some(Fell { id: id.into(), words });
+    assert_eq!((page.aim.fell(&world(&page.computers)), page.says().bad, page.tells().as_str()), (fell("c3", false), false, "From charm/gum"));
+    page.computers[0].goes("c3");
     // It failed: why is said there, and its row can be forgotten.
     page.aim.began("c2");
     page.computers[0].arrives("c2", "/Users/ada/work/gum", "charm/gum", "failed", None);
-    assert_eq!(page.aim.fell(&world(&page.computers)).as_deref(), Some("c2"));
+    assert_eq!(page.aim.fell(&world(&page.computers)), fell("c2", false));
     assert_eq!((page.says().bad, page.tells().as_str(), page.links()), (true, "Couldn’t clone it: github.com did not answer.", vec!["Details".to_owned()]));
+    page.computers[0].goes("c2");
+    // One that failed elsewhere with words for it is found by its address:
+    // they are its computer's until the page has them.
+    page.computers[0].arrives("c4", "/Users/ada/work/gum", "charm/gum", "unsent", None);
+    page.find("https://github.com/charm/gum");
+    assert_eq!((page.aim.on.clone(), page.aim.fell(&world(&page.computers))), (On::Arriving("c4".into()), fell("c4", true)));
 }
 
 #[test]
