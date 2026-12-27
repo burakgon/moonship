@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::rows::Wrote;
 use crate::wire::{Reader, Writer};
 
 /// A Sidebar row, or a part of a Split: a Terminal, or parts side by side
@@ -1050,6 +1051,8 @@ impl Layout {
             helper_chats: Vec::new(),
             asleep: Vec::new(),
             updates: String::new(),
+            wrote: Vec::new(),
+            tells_wrote: false,
         }
     }
 
@@ -1797,6 +1800,13 @@ pub struct Sidebar {
     /// agents asleep and the flag, only where there is any, and the flag
     /// again.
     pub updates: String,
+    /// When a person last wrote in each workspace, to each agent and in each
+    /// project, and when they last looked at it (0.50). After the updates and
+    /// the flag, and the flag again.
+    pub wrote: Vec<Wrote>,
+    /// Whether the computer tells that at all: one that does tells the part
+    /// also where there is nothing in it, and one of before never.
+    pub tells_wrote: bool,
 }
 
 impl Sidebar {
@@ -1842,6 +1852,7 @@ impl Sidebar {
         self.list = std::mem::take(&mut self.list).by_clock(self.clock, now);
         let clock = self.clock;
         self.plans = std::mem::take(&mut self.plans).into_iter().map(|(id, stop)| (id, stop.by_clock(clock, now))).collect();
+        self.wrote.iter_mut().for_each(|one| one.by_clock(clock, now));
         self.clock = now;
         self
     }
@@ -1873,7 +1884,7 @@ impl Sidebar {
         w.u64(self.clock);
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
-        let updates = !self.updates.is_empty();
+        let updates = !self.updates.is_empty() || self.tells_wrote;
         let asleep = !self.asleep.is_empty() || updates;
         let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0) || !self.plans.is_empty() || !self.helper_chats.is_empty() || asleep;
         let flag = self.awake_flag();
@@ -1929,6 +1940,14 @@ impl Sidebar {
             // And the updates of agents.
             if updates {
                 w.str(&self.updates).u32(flag);
+            }
+            // And when a person last wrote in what the list shows.
+            if self.tells_wrote {
+                w.u32(self.wrote.len() as u32);
+                for one in &self.wrote {
+                    one.write(w);
+                }
+                w.u32(flag);
             }
         }
     }
@@ -2011,18 +2030,25 @@ impl Sidebar {
         };
         // Behind them and the flag, the agents asleep.
         let asleep = match helper_chats.is_some().then(|| r.u32().and(r.u32())).flatten() {
-            Some(n) if n as usize <= r.0.len() / 12 => (0..n).map(|_| Some((r.u32()?, r.u64()?))).collect::<Option<Vec<_>>>().unwrap_or_default(),
-            _ => Vec::new(),
+            Some(n) if n as usize <= r.0.len() / 12 => (0..n).map(|_| Some((r.u32()?, r.u64()?))).collect::<Option<Vec<_>>>(),
+            _ => None,
         };
-        let helper_chats = helper_chats.unwrap_or_default();
         // Behind those and the flag, the updates of agents.
-        let updates = r.u32().and_then(|_| r.str()).unwrap_or_default();
+        let updates = asleep.is_some().then(|| r.u32().and_then(|_| r.str())).flatten();
+        // Behind them and the flag, when a person wrote and looked: a part
+        // that does not read whole is not told.
+        let wrote = match updates.is_some().then(|| r.u32().and(r.u32())).flatten() {
+            Some(n) if n as usize <= r.0.len() / Wrote::LEAST => (0..n).map(|_| Wrote::read(r)).collect::<Option<Vec<_>>>(),
+            _ => None,
+        };
+        let (helper_chats, asleep, updates) = (helper_chats.unwrap_or_default(), asleep.unwrap_or_default(), updates.unwrap_or_default());
+        let (tells_wrote, wrote) = (wrote.is_some(), wrote.into_iter().flatten().flatten().collect());
         let (awake, awake_as) = (flag == 1, match flag {
             2 => 2,
             3 => 1,
             _ => 0,
         });
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans, helper_chats, asleep, updates })
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans, helper_chats, asleep, updates, wrote, tells_wrote })
     }
 }
 
@@ -2471,6 +2497,57 @@ mod tests {
                 assert_eq!(Sidebar::read(&mut Reader(&with[5..end])).as_ref(), Some(&before), "{end}");
             }
         }
+    }
+
+    /// When a person wrote comes behind all that a reader of before knows,
+    /// where the flag ended the answer, and the flag ends it again. That the
+    /// part is there says that the computer tells it, also where it knows of
+    /// nothing yet.
+    #[test]
+    fn when_a_person_wrote_comes_last_and_a_reader_of_before_reads_what_it_knew() {
+        use crate::rows::Place;
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let plain = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], since: vec![(3, 5000)], clock: 5060, ..Sidebar::default() };
+        let whole = Sidebar {
+            workspaces: vec![(3, "ab".repeat(16))],
+            helper_chats: vec![(4, "cd".repeat(16))],
+            asleep: vec![(3, 5010)],
+            updates: r#"[{"id":1,"profile":"codex","state":"runs"}]"#.into(),
+            ..plain.clone()
+        };
+        let of = |kind, key: &str, wrote, looked| Wrote { kind, key: key.to_owned(), wrote, looked };
+        let wrote = vec![of(Place::Workspace, &"ab".repeat(16), 4000, 5050), of(Place::Terminal, "4", 0, 5055), of(Place::Project, "/work/orbit", 4000, 5050), of(Place::Project, "", 3700, 0)];
+        for (before, awake, flag) in [plain.clone(), whole].into_iter().flat_map(|before| [(before.clone(), true, 1u32), (before, false, 0)]) {
+            let before = Sidebar { awake, ..before };
+            assert!(!Sidebar::read(&mut Reader(&bytes(&before)[5..])).unwrap().tells_wrote);
+            for wrote in [vec![], wrote.clone()] {
+                let told = Sidebar { wrote, tells_wrote: true, ..before.clone() };
+                let with = bytes(&told);
+                assert_eq!(Sidebar::read(&mut Reader(&with[5..])).as_ref(), Some(&told));
+                assert_eq!(with[with.len() - 4..], flag.to_le_bytes());
+                // A reader of before stops ahead of it and has all the rest;
+                // so has one of now where it is cut short.
+                let theirs = with.len() - (4 + told.wrote.iter().map(|one| Wrote::LEAST + one.key.len()).sum::<usize>() + 4);
+                assert_eq!(with[theirs - 4..theirs], flag.to_le_bytes());
+                for end in theirs..with.len() - 4 {
+                    assert_eq!(Sidebar::read(&mut Reader(&with[5..end])).as_ref(), Some(&before), "{end}");
+                }
+            }
+        }
+        // One of a kind that a later version tells is read past.
+        let told = Sidebar { wrote: wrote.clone(), tells_wrote: true, ..plain };
+        let mut later = bytes(&told);
+        let first = later.len() - (4 + wrote.iter().map(|one| Wrote::LEAST + one.key.len()).sum::<usize>());
+        later[first..first + 4].copy_from_slice(&9u32.to_le_bytes());
+        assert_eq!(Sidebar::read(&mut Reader(&later[5..])), Some(Sidebar { wrote: wrote[1..].to_vec(), ..told.clone() }));
+        // A computer whose clock is an hour ahead; what it does not know
+        // stays so.
+        let here: Vec<(u64, u64)> = Sidebar { clock: 5060 + 3600, ..told }.by_clock(5060).wrote.iter().map(|one| (one.wrote, one.looked)).collect();
+        assert_eq!(here, [(400, 1450), (0, 1455), (400, 1450), (100, 0)]);
     }
 
     #[test]

@@ -533,6 +533,51 @@ impl Told {
     }
 }
 
+/// What a person writes in and looks at, as the list tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Place {
+    /// A workspace, by its id in the projects' catalog.
+    Workspace,
+    /// An agent, by the number of its Terminal.
+    Terminal,
+    /// A project, by its folder as the projects are listed; by "" all that
+    /// is in no project of the computer.
+    Project,
+}
+
+/// When a person last wrote there or began it, and when they last looked at
+/// it: seconds by the clock of its computer, 0 where that is not known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrote {
+    pub kind: Place,
+    pub key: String,
+    pub wrote: u64,
+    pub looked: u64,
+}
+
+impl Wrote {
+    /// The fewest bytes one is told in.
+    pub const LEAST: usize = 4 + 4 + 8 + 8;
+
+    pub fn write(&self, w: &mut Writer) {
+        w.u32(self.kind as u32).str(&self.key).u64(self.wrote).u64(self.looked);
+    }
+
+    /// One of a kind that only a later version knows is read past.
+    pub fn read(r: &mut Reader) -> Option<Option<Wrote>> {
+        let (kind, key, wrote, looked) = (r.u32()?, r.str()?, r.u64()?, r.u64()?);
+        let kind = [Place::Workspace, Place::Terminal, Place::Project].get(kind as usize).copied();
+        Some(kind.map(|kind| Wrote { kind, key, wrote, looked }))
+    }
+
+    /// Tells both by the clock that says `now`, as [`Told::by_clock`] does.
+    pub fn by_clock(&mut self, clock: u64, now: u64) {
+        for at in [&mut self.wrote, &mut self.looked].into_iter().filter(|at| **at != 0) {
+            *at = now.saturating_sub(clock.saturating_sub(*at));
+        }
+    }
+}
+
 /// The request that marks a row Done, from a window, the command line or
 /// another computer. `Why::Merged` applies only where the settings of the
 /// computer the row is on leave `done-when-merged` on.
