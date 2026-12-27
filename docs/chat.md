@@ -329,24 +329,25 @@ for the folder itself or its repository's main folder, read as strictly as Codex
 trusts nothing); and Moonship's own record, `<state>/trusted`, one folder a line, 0600, whose yes covers the repository
 with its worktrees, whichever agent works there. Since 0.50 a line says which folder that is, by its disk, its number
 there and when it was made: a yes is for that folder and not for its path, so another one in its place is asked about
-again. A line of before, a path alone, stands for the folder that is there as it is first looked at. One that Moonship
-made itself for a new project is in it too, marked `made`: nobody is asked about that one, and it is written into no
-agent's own record; one inside another repository is asked about, as the agent reads the settings of that too. A
-repository goes by its main folder; one that Git keeps as anything but the `.git` of a folder, a bare one or a
-submodule's, goes by where it is kept (`~/git/orbit.git`), as Claude Code names it, and never by the folder around
-that, which may hold other projects. A `.git` file counts as a worktree's only where the repository names that folder
-as well, among the `worktrees` it keeps itself. A project's folder that lies in no repository goes for the workspaces
-Moonship made of it too, by what it keeps of these and by nothing in their folders: the card there names the project's
-folder, and Moonship's yes for that, as Claude Code's own, is one for what lies in such a workspace outside its
-worktrees, down to where anything else has a `.git`. Where none says yes, the agent does not start: an ask of allow,
-with no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository (or the folder), `why`
-"Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.",
-choices `trust` "Trust and Go On" (main) and `deny` "Don’t Trust" (no). The phase is asking and the first words wait in
-the queue. The yes is kept in Moonship's record (never the agent's: Codex itself writes its record for the folder when
-the chat begins a conversation there, as it does for its own program) and the words go; the no is a note "Claude Code
-was not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
-once more. People answer it, as any approval. OpenCode and the agents over ACP but Antigravity have Moonship's record
-alone, and Pi's chat asks nothing.
+again. On a disk that does not tell when a folder was made it is for that path as well, since such a disk gives the
+number of a folder that is gone to the next one. A line of before, a path alone, stands for the folder that is there as
+it is first looked at. One that Moonship made itself for a new project is in it too, marked `made`: nobody is asked
+about that one, and it is written into no agent's own record; one inside another repository is asked about, as the agent
+reads the settings of that too. A repository goes by its main folder; one that Git keeps as anything but the `.git` of a
+folder, a bare one or a submodule's, goes by where it is kept (`~/git/orbit.git`), as Claude Code names it, and never by
+the folder around that, which may hold other projects. A `.git` file counts as a worktree's only where the repository
+names that folder as well, among the `worktrees` it keeps itself. A project's folder that lies in no repository goes for
+the workspaces Moonship made of it too, by what it keeps of these and by nothing in their folders: the card there names
+the project's folder, and Moonship's yes for that, as Claude Code's own, is one for what lies in such a workspace
+outside its worktrees, down to where anything else has a `.git`. Where none says yes, the agent does not start: an ask
+of allow, with no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository (or the folder),
+`why` "Claude Code can read, change and run files here, and settings kept in the folder can run commands without
+asking.", choices `trust` "Trust and Go On" (main) and `deny` "Don’t Trust" (no). The phase is asking and the first
+words wait in the queue. The yes is kept in Moonship's record (never the agent's: Codex itself writes its record for the
+folder when the chat begins a conversation there, as it does for its own program) and the words go; the no is a note
+"Claude Code was not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent.";
+sending again asks once more. People answer it, as any approval. OpenCode and the agents over ACP but Antigravity have
+Moonship's record alone, and Pi's chat asks nothing.
 
 A start whose folder is not there yet (0.50, `projects begin`, [Make or clone the project
 first](projects.md#make-or-clone-the-project-first)) has its chat from the press on: `moonship chat --begin KEY`, in a

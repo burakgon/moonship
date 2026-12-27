@@ -4,9 +4,11 @@
 //! folder's path and, since 0.50, which folder that is: its disk, its number
 //! there and when it was made. So a yes belongs to the folder it was said of:
 //! one that stands in its place later is asked about again, and one that was
-//! moved keeps it. A line of before has the path alone: it stands for the
-//! folder that is there the first time it is looked at after the update, and
-//! for none where there is none.
+//! moved keeps it. Some disks do not tell when a folder was made, and give the
+//! number of one that is gone to the next: there a yes belongs to the path as
+//! well. A line of before has the path alone: it stands for the folder that is
+//! there the first time it is looked at after the update, and for none where
+//! there is none.
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -85,6 +87,11 @@ fn read(file: &Path) -> Vec<Line> {
 /// they lie elsewhere now. With `made` those that Moonship made as well: a
 /// person's yes alone goes into the record of an agent.
 pub fn of(file: &Path, about: &[&Path], made: bool) -> Vec<PathBuf> {
+    found(file, about, made, Which::at)
+}
+
+/// [`of`], where `at` tells which folder is at a path.
+fn found(file: &Path, about: &[&Path], made: bool, at: impl Fn(&Path) -> Option<Which>) -> Vec<PathBuf> {
     let mut lines = read(file);
     if lines.iter().any(|line| line.which.is_none()) {
         settle(file);
@@ -94,13 +101,14 @@ pub fn of(file: &Path, about: &[&Path], made: bool) -> Vec<PathBuf> {
     if lines.is_empty() {
         return Vec::new();
     }
-    let stands = |line: &Line| line.which.is_some_and(|which| Which::at(&line.path).is_some_and(|now| now.is(which)));
+    let stands = |line: &Line| line.which.is_some_and(|which| at(&line.path).is_some_and(|now| now.is(which)));
     let mut found: Vec<PathBuf> = lines.iter().filter(|line| stands(line)).map(|line| line.path.clone()).collect();
     for folder in about.iter().flat_map(|folder| folder.ancestors()) {
         // A folder that was moved is on the disk it was on: between two disks
-        // it is copied, and the copy is another folder.
-        let moved = |now: Which| lines.iter().any(|line| line.which.is_some_and(|which| which.is(now) && which.disk == now.disk));
-        if !found.iter().any(|known| known == folder) && Which::at(folder).is_some_and(moved) {
+        // it is copied, and the copy is another folder. One whose disk does
+        // not tell when it was made may have the number of one that is gone.
+        let moved = |now: Which| now.born != 0 && lines.iter().any(|line| line.which.is_some_and(|which| which.is(now) && which.disk == now.disk));
+        if !found.iter().any(|known| known == folder) && at(folder).is_some_and(moved) {
             found.push(folder.to_owned());
         }
     }
@@ -162,6 +170,21 @@ mod tests {
         // Another in its place has none.
         std::fs::create_dir(&orbit).unwrap();
         assert!(of(&file, &[&orbit], true).is_empty());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn where_no_disk_tells_when_a_folder_was_made_a_yes_belongs_to_the_path_too() {
+        let base = empty("unborn");
+        let (file, orbit, notes) = (base.join("trusted"), base.join("orbit"), base.join("notes"));
+        std::fs::write(&file, format!("{}\t1:7:0\n", orbit.display())).unwrap();
+        // The one number there is goes to whichever of the two is there.
+        let at = |path: &Path| [&orbit, &notes].iter().any(|one| *one == path && one.is_dir()).then_some(Which { disk: 1, number: 7, born: 0 });
+        std::fs::create_dir(&orbit).unwrap();
+        assert_eq!(found(&file, &[&orbit.join("src")], true, at), [orbit.as_path()]);
+        std::fs::remove_dir(&orbit).unwrap();
+        std::fs::create_dir(&notes).unwrap();
+        assert!(found(&file, &[&notes], true, at).is_empty());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
