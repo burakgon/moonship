@@ -135,6 +135,47 @@ import Testing
         #expect(asked.brought.count == 1)
     }
 
+    /// Whatever its program asks for, nothing leaves that computer but what the person ticked,
+    /// from the folder that was named to them as they did.
+    @Test func nothingIsBroughtThatWasNotTicked() async throws {
+        let asked = try await Asked()
+        defer { asked.close() }
+        let chat = asked.chat
+        _ = try await asked.ask("t1", [".env", "keys/dev.pem"])
+        try await chat.press("ask-copies")
+        try await chat.press("ask-copy-.env")
+        try await chat.press("ask-allow")
+        try await chat.until { !chat.asked("answer").isEmpty }
+        #expect(chat.asked("answer").last?["copy"] as? [String] == [".env"])
+        // Another question stands there by then, of another folder.
+        chat.begin(with: [
+            Asked.cloned("t2", [".env", "keys/dev.pem"]).merging(["root": "/Users/ada/Developer/bank"]) { $1 }
+        ])
+        asked.wants(["keys/dev.pem", "../bank/.env", ".env"])
+        try await chat.until { asked.brought.count == 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(asked.read == [["left-file", "/Users/ada/Developer/gum", ".env"]])
+        #expect(asked.brought == [".env S0VZPTE="])
+        // Tried again it is what the note names that is said yes to.
+        asked.wants([])
+        chat.begin(with: [
+            Asked.cloned("t1", [".env", "keys/dev.pem"]).merging([
+                "kind": "ask", "state": "answered", "answer": ["choice": "trust"],
+            ]) { $1 },
+            [
+                "id": "not-copied", "kind": "note", "tone": "bad",
+                "text": "keys/dev.pem was not copied: MacBook did not send it.",
+                "actions": [["id": "copy-again", "name": "Try Again"]],
+            ],
+        ])
+        try await chat.press("note-action-copy-again")
+        try await chat.until { !chat.asked("act").isEmpty }
+        asked.wants([".env", "keys/dev.pem"])
+        try await chat.until { asked.brought.count == 2 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(asked.read.last == ["left-file", "/Users/ada/Developer/gum", "keys/dev.pem"] && asked.read.count == 2)
+    }
+
     @Test func severalAreCountedAndOpenAsAListByTheirPaths() async throws {
         let asked = try await Asked()
         defer { asked.close() }

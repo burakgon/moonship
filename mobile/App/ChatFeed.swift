@@ -458,7 +458,7 @@ final class ChatFeed {
         if !told.isEmpty { line["words"] = told }
         if !copy.isEmpty {
             line["copy"] = copy
-            bringing.begins()
+            bringing.begins(copy, of: card.trust)
         }
         line["in"] = session.folder
         do {

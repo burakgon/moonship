@@ -124,8 +124,13 @@ final class ChatBringing {
     private var ticked = [String: Set<String>]()
     @ObservationIgnored var read: Read?
     @ObservationIgnored var tell: Tell?
-    /// It was said here: another device that shows the conversation brings nothing.
-    @ObservationIgnored private var isAsked = false
+    /// What was said yes to here: these files of that folder of that computer, and no
+    /// others, whatever the conversation asks for. Another device that shows it brings none.
+    private struct Said {
+        let computer, root: String
+        let paths: Set<String>
+    }
+    @ObservationIgnored private var said: Said?
     /// What the conversation wants, and whether it told of any since that was said.
     @ObservationIgnored private var wanted = [String]()
     @ObservationIgnored private var hasWanted = false
@@ -147,24 +152,30 @@ final class ChatBringing {
         return ticked.isEmpty ? [] : (item.trust?.behind ?? []).map(\.path).filter(ticked.contains)
     }
 
-    func begins() { (isAsked, hasWanted) = (true, false) }
-    func ends() { isAsked = false }
+    /// A yes was said here to `paths`, of those that `trust` tells of.
+    func begins(_ paths: [String], of trust: ChatTrust?) {
+        hasWanted = false
+        said = trust.map {
+            Said(computer: $0.from, root: $0.root, paths: Set(paths).intersection($0.behind.map(\.path)))
+        }
+    }
+    func ends() { said = nil }
 
-    /// The conversation wants these files of the project that `trust` tells of.
-    func look(_ wants: [String], of trust: ChatTrust?) {
+    /// The conversation wants these files.
+    func look(_ wants: [String]) {
         wanted = wants
         handed.formIntersection(wants)
-        guard isAsked else { return }
+        guard said != nil else { return }
         if wants.isEmpty {
-            if hasWanted { isAsked = false }
+            if hasWanted { said = nil }
             return
         }
         hasWanted = true
-        guard task == nil, let read, let tell, let trust else { return }
+        guard task == nil, let read, let tell else { return }
         task = Task {
-            while isAsked, let path = wanted.first(where: { !handed.contains($0) }) {
+            while let said, let path = wanted.first(where: { said.paths.contains($0) && !handed.contains($0) }) {
                 var line: [String: Any] = ["do": "bring", "path": path]
-                switch await read(path, trust.root, trust.from) {
+                switch await read(path, said.root, said.computer) {
                 case .success(let data): line["data"] = data
                 case .failure(let why): line["failed"] = why.words
                 }
@@ -188,14 +199,26 @@ extension ChatFeed {
     /// What the conversation wants of the files that stayed behind is brought from where they are.
     func bringWanted() {
         guard ready else { return }
-        bringing.look(state?.wants ?? [], of: items.last { $0.trust?.behind.isEmpty == false }?.trust)
+        bringing.look(state?.wants ?? [])
+    }
+
+    /// The files that a note says were not copied, a line for each, of those that `trust`
+    /// tells of: what is said yes to where they are tried again.
+    private func uncopied(in note: String, of trust: ChatTrust?) -> [String] {
+        let lines = (items.last { $0.id == note }?["text"]?.string ?? "").split(separator: "\n")
+        return (trust?.behind ?? []).map(\.path).filter { path in
+            lines.contains { $0.hasPrefix(path + " was not copied") }
+        }
     }
 
     /// One of the choices under a note of the conversation's program.
     func choose(_ action: String, under note: String) {
         // What did not come is read again by the phone it is tried again on.
         let again = action == "copy-again"
-        if again { bringing.begins() }
+        if again {
+            let trust = items.last { $0.trust?.behind.isEmpty == false }?.trust
+            bringing.begins(uncopied(in: note, of: trust), of: trust)
+        }
         Task {
             do {
                 try await session.request(["do": "act", "id": note, "action": action])
