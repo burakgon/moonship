@@ -444,15 +444,16 @@ impl NewWorkspace {
 
     fn draw_start(&self, p: &mut Paint<'_, '_>, theme: &Theme, card: &Card, keys: bool) {
         let c = &theme.chrome;
-        let (ready, over) = (self.ready(), self.hover == Some(Part::Start));
+        let over = self.hover == Some(Part::Start);
         let accent = theme.blue();
         // A step before the start is a button as others are: blue is only
         // what makes something.
-        let (ground, ink) = match (card.step, ready) {
-            (true, _) => (tint(c.label, if over { 0x34 } else { 0x26 }), c.label),
-            (false, false) => (c.tile, c.tertiary),
-            (false, true) if over => (tint(std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)), 0xff), [0xff; 3]),
-            (false, true) => (tint(accent, 0xff), [0xff; 3]),
+        let (ground, ink) = if card.step {
+            (tint(c.label, if over { 0x34 } else { 0x26 }), c.label)
+        } else if over {
+            (tint(std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)), 0xff), [0xff; 3])
+        } else {
+            (tint(accent, 0xff), [0xff; 3])
         };
         p.fill(card.start, size::CONTROL, ground);
         if card.arrow {
@@ -551,7 +552,7 @@ impl NewWorkspace {
             None => self.describe_words(out, card, keys),
         }
         let focus = |part: Part| if self.focus == part { " focus" } else { "" };
-        let state = if card.step { " next" } else if self.ready() { "" } else { " off" };
+        let state = if card.step { " next" } else { "" };
         let _ = writeln!(out, "button start {}{}{state} {}", card.start, focus(Part::Start), card.does);
         for laid in &card.halves {
             let half = &laid.half;

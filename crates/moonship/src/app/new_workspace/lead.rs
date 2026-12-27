@@ -126,26 +126,24 @@ impl NewWorkspace {
     /// is in the way, and then what is so.
     pub(super) fn says(&self, world: &World<'_>) -> Says {
         let says = self.aim.says(world, &self.asked, &self.who());
+        let note = if says.stops() || self.aim.turn.is_some() { None } else { self.note(world.bar(&self.aim.at)) };
         if let Some((why, bad)) = &self.says {
             let said = if *bad { Says::bad(why.clone()) } else { Says::warns(why.clone()) };
             // What has to come before a start still does.
-            return Says { next: says.next, ..said };
-        }
-        if says.stops() || self.aim.turn.is_some() {
-            return says;
+            return Says { next: says.next.or_else(|| note?.next), ..said };
         }
         // Words that wait under those on the page are named before what it
         // makes: nothing else shows that they are not lost.
         let waits = |note: &Says| self.kept_note.as_ref().is_some_and(|(kept, _)| *kept == note.words);
-        self.note(world.bar(&self.aim.at)).filter(|note| note.stops() || says.words.is_empty() || waits(note)).unwrap_or(says)
+        note.filter(|note| note.stops() || says.words.is_empty() || waits(note)).unwrap_or(says)
     }
 
     /// The step before a start, where there is one: to wait, while what was
-    /// pressed is not there yet.
+    /// pressed is not there yet, or its computer was lost this moment.
     pub(super) fn next(&self, says: &Says) -> Option<(String, Do)> {
         match self.begun {
             Some(words) => Some((words.to_owned(), Do::Wait)),
-            None => self.aim.next(says, &self.who()),
+            None => self.aim.next(says, &self.who()).or_else(|| self.connection.disconnected().then(|| ("Connecting…".to_owned(), Do::Wait))),
         }
     }
 

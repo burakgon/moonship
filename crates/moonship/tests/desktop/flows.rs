@@ -235,7 +235,7 @@ fn page_of(app: &mut App) -> Option<String> {
 }
 
 /// What the button of that page says it does; before it "next " where that is
-/// what has to be done first, and "off " where nothing can be.
+/// what has to be done first.
 #[track_caller]
 fn start_says(app: &mut App) -> String {
     let scene = app.scene();

@@ -2436,10 +2436,13 @@ fn a_computer_before_0_19_takes_files_with_a_chat_and_names_none_after_an_at() {
     let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, first.display()));
     assert_eq!(card_files(&mut app), ["login (1).png"]);
-    // In a Terminal there they cannot go: Start waits, and says for what.
+    // In a Terminal there they cannot go: that is said, and the button leads
+    // to where it is put right.
     until(|| app.scene().contains("new-note wrong ") && app.scene().contains("Files go with a chat on studio."));
-    assert_eq!(start_says(&mut app), "off Start", "{}", app.scene());
+    assert_eq!(start_says(&mut app), "next Choose an Agent…", "{}", app.scene());
     app.ask(RETURN);
+    see(&mut app, "\nagent-picker ");
+    close_picker(&mut app);
     assert!(app.scene().contains("new-workspace page "), "Start waited");
     // One press away: as a chat.
     pick(&mut app, "agent", "As a Chat");

@@ -1851,19 +1851,19 @@ impl NewWorkspace {
             _ => {}
         }
         if !self.files_go() {
-            return Some(Says::warns(if self.agent.is_empty() {
-                "Choose an agent for the files to go to.".to_owned()
+            return Some(if self.agent.is_empty() {
+                Says::warns("Choose an agent for the files to go to.").next(sentence::AGENT, Do::Agent)
             } else if self.takes_task() && self.can_chat() {
-                format!("Files go with a chat on {}.", self.computer())
+                Says::warns(format!("Files go with a chat on {}.", self.computer())).next(sentence::AGENT, Do::Agent)
             } else {
-                format!("Update Moonship on {} to start its agents with files.", self.computer())
-            }));
+                Says::warns(format!("Update Moonship on {} to start its agents with files.", self.computer())).next("Update It", Do::Update)
+            });
         }
         if self.task_length() > crate::projects::TASK_LIMIT {
-            return Some(Says::warns(TOO_LONG));
+            return Some(Says::warns(TOO_LONG).next("Shorten It", Do::Shorten));
         }
         if let Some(why) = self.branch_refused().filter(|_| there.is_some()) {
-            return Some(Says::warns(why));
+            return Some(Says::warns(why).next("Change the Name", Do::Branch));
         }
         if !self.tasks && !self.agent.is_empty() {
             return Some(Says::plain(format!("Update Moonship on {} to start its agents with a task.", self.computer())));
@@ -1896,12 +1896,6 @@ impl NewWorkspace {
             "local" => "this computer",
             name => name,
         }
-    }
-
-    /// Whether nothing stands in the way of a start: an agent can also be
-    /// opened with nothing to do yet.
-    fn ready(&self) -> bool {
-        !self.connection.disconnected() && self.task_length() <= crate::projects::TASK_LIMIT && self.files_go() && (self.source.is_none() || self.branch_refused().is_none())
     }
 
     /// How long the first message is: in a Terminal, with the files' paths
@@ -2308,6 +2302,20 @@ impl NewWorkspace {
                 self.light();
                 return Outcome::Stay;
             }
+            Do::Shorten => {
+                self.shut_over();
+                self.focus = Part::Words;
+                self.light();
+                return Outcome::Stay;
+            }
+            Do::Branch => {
+                self.shut_over();
+                self.open_options();
+                self.branch_name.select_all();
+                self.keep_card_in_view(world, room);
+                self.light();
+                return Outcome::Stay;
+            }
             Do::Agent => {
                 self.shut_over();
                 return Outcome::Menu(Part::Agent, self.form(world, room).card.rect);
@@ -2367,11 +2375,7 @@ impl NewWorkspace {
             // way is not asked for twice.
             Part::Start => match self.next(&self.says(world)) {
                 Some((_, step)) => self.does(world, room, step),
-                None if self.ready() => Outcome::Start,
-                None => {
-                    self.light();
-                    Outcome::Stay
-                }
+                None => Outcome::Start,
             },
             Part::Kind(kind) => self.does(world, room, Do::Kind(kind)),
             // Behind the name of a folder it has of its own are the others.
@@ -2932,6 +2936,16 @@ mod tests {
     /// The computers of a window that has this one alone, by its list.
     fn alone<'a>(card: &NewWorkspace, bar: &'a Bar) -> World<'a> {
         World(vec![Computer { name: "local", called: "This Mac".into(), link: Link::There, route: card.connection.clone(), bar, heard: None }])
+    }
+
+    /// The step before a start, by its words: none where a press starts.
+    fn step(card: &NewWorkspace) -> Option<String> {
+        let bar = bar();
+        card.next(&card.says(&alone(card, &bar))).map(|(words, _)| words)
+    }
+
+    fn ready(card: &NewWorkspace) -> bool {
+        step(card).is_none()
     }
 
     fn ordered(card: &NewWorkspace) -> Order {
@@ -3544,7 +3558,12 @@ mod tests {
         card.branch_name.value = "fix/idle".into();
         assert_eq!((card.halves(&alone(&card, &bar))[1].says.words().as_str(), ordered(&card).branch.as_deref()), ("fix/idle from main", Some("fix/idle")));
         card.branch_name.value = "fix idle..".into();
-        assert!(!card.ready() && noted(&card).is_some_and(|(_, wrong)| wrong));
+        assert!(noted(&card).is_some_and(|(_, wrong)| wrong));
+        // The button leads to it, from wherever the keys are.
+        assert_eq!(step(&card).as_deref(), Some("Change the Name"));
+        card.close_options();
+        assert!(matches!(card.press(&alone(&card, &bar), room(), Part::Start, &form), Outcome::Stay));
+        assert_eq!((card.options, card.focus), (true, Part::Branch));
         card.branch_name.value.clear();
         // The same keys put it away; the branch stays chosen.
         card.focus = Part::Name;
@@ -3663,7 +3682,7 @@ mod tests {
         assert_eq!(card.chip().says(), format!("Claude Code | used up{until}"), "no model beside it");
         assert_eq!(card.note(&bar), Some(Says::plain(format!("Claude Code’s plan is used up{until}. Codex starts instead."))));
         // It starts all the same: the window asks the computer who does.
-        assert!(card.ready());
+        assert!(ready(&card));
         // The other's is used up too, or there is none: nobody is named.
         card.connection.keep("codex", Some(up(100.)), None);
         assert_eq!(card.note(&bar), None);
@@ -3684,7 +3703,7 @@ mod tests {
         card.rules = options::Asked::Got(Ok(options::Rules { pattern: "ms/{name}".into(), user: String::new(), naming: true, withheld: vec!["codex".into()] }));
         let says = Some(Says::plain("Codex’s commands in a Terminal go without this project’s variables. In a chat they have them."));
         assert_eq!(card.note(&bar), says);
-        assert!(card.ready());
+        assert!(ready(&card));
         // Told an effort, it runs them by itself.
         card.choice.effort = "high".into();
         assert_eq!(card.note(&bar), None);
@@ -3741,14 +3760,14 @@ mod tests {
             card.says(&world)
         };
         card.connection.follow(true);
-        assert!(card.ready());
+        assert!(ready(&card));
         card.connection.follow(false);
         card.composer.set("Fix the login");
         let says = off(&card);
         assert_eq!((says.words.as_str(), says.bad, card.next(&says)), ("Not connected.", true, Some(("Connect".to_owned(), Do::Connect))));
-        assert!(!card.ready());
+        assert!(!ready(&card));
         card.connection.follow(true);
-        assert!(card.ready() && noted(&card).is_none() && card.composer.text() == "Fix the login");
+        assert!(ready(&card) && noted(&card).is_none() && card.composer.text() == "Fix the login");
     }
 
     #[test]
@@ -3776,18 +3795,27 @@ mod tests {
         let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None };
         card.composer.files = vec![file("notes.txt", "/tmp/a b/notes.txt")];
         // The shell takes no first message: the files would go nowhere.
-        assert!(!card.ready());
+        assert!(!ready(&card));
         assert_eq!(noted(&card), Some(("Choose an agent for the files to go to.".into(), true)));
+        assert_eq!(step(&card).as_deref(), Some("Choose an Agent…"));
         card.agent = "claude".into();
-        assert!(card.ready() && noted(&card).is_none());
+        assert!(ready(&card) && noted(&card).is_none());
         let order = ordered(&card);
         assert!(order.task && order.words.is_empty() && order.files == ["/tmp/a b/notes.txt"]);
         assert_eq!(crate::app::starts::behind("Fix it\n", &order.files), "Fix it /tmp/a\\ b/notes.txt");
         // In a Terminal the paths count in the first message's length.
         card.composer.editor.field.value = "x".repeat(crate::projects::TASK_LIMIT - 5);
-        assert!(!card.ready());
+        assert_eq!(step(&card).as_deref(), Some("Shorten It"));
+        // That step gives the keys to the words, and says it whatever the
+        // last start came to.
+        (card.focus, card.says) = (Part::Agent, Some(("The name is taken.".into(), true)));
+        assert_eq!(step(&card).as_deref(), Some("Shorten It"));
+        let bar = bar();
+        assert!(matches!(card.does(&alone(&card, &bar), room(), Do::Shorten), Outcome::Stay));
+        assert_eq!(card.focus, Part::Words);
+        card.says = None;
         card.composer.files.clear();
-        assert!(card.ready());
+        assert!(ready(&card));
     }
 
     // The agent chip had a menu of its own, the agents, the form, models

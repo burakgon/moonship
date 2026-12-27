@@ -153,6 +153,10 @@ pub enum Do {
     Name,
     /// The menu of the folder's way.
     Path,
+    /// The keys go to the words, which are too long for a start, and to the
+    /// name of the branch, which Git refuses.
+    Shorten,
+    Branch,
     /// The menu of agents, and the sign-in of the one that is chosen.
     Agent,
     AgentSignIn,

@@ -365,9 +365,12 @@ impl Aim {
     /// The step before a start: that of the sentence, or an agent where the
     /// one that was chosen is not there.
     pub fn next(&self, says: &Says, who: &Who) -> Option<(String, Do)> {
-        says.next.clone().or_else(|| (who.lacks && self.starts(who)).then(|| ("Choose an Agent…".to_owned(), Do::Agent)))
+        says.next.clone().or_else(|| (who.lacks && self.starts(who)).then(|| (AGENT.to_owned(), Do::Agent)))
     }
 }
+
+/// The step where who was chosen cannot start here.
+pub const AGENT: &str = "Choose an Agent…";
 
 /// Where a folder cannot be made, why.
 fn cannot(check: &Check) -> Option<Says> {
