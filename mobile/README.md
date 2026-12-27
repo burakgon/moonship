@@ -270,11 +270,44 @@ typed in a shell. It asks first while the agent works.
 ## Start something
 
 **+** over the list opens the page of new work for the project you are in, and
-**New Work…** in the menu of a project the same page for that one. The page's
-title is the project: tap it for another one,
-or to open a folder. **Open** holds the Terminals open in the project's
-folder that have no row in the list, **Resume** its last conversations. Tap
-one to go on there, or write what should be done and send it.
+**New Work…** in the menu of a project the same page for that one. At its top
+stand the three ways to begin:
+
+- **Existing Project** works in one of your projects, on any of your
+  computers. Tap its name for the list: type to find a project, a folder that
+  is none yet or a repository of yours on GitHub, or paste a repository's
+  address. **Open Folder…** and **Clone Repository…** stand at its foot.
+- **New Project** needs a name and nothing else. It gets an empty folder of
+  that name, with Git, beside your other projects. Tap its path to have it
+  somewhere else.
+- **No Project** works in your home folder, or in another one you choose, and
+  adds nothing to your projects.
+
+Under the name stand the computer, the folder, and a sentence where there is
+something to know. Nothing is made, cloned or added before you press the
+button, and the button says what it will do: **Create & Start**, **Clone &
+Start**, **Add & Start**, or without a word **Create**, **Clone** or **Add**.
+What only has to start has the arrow of a chat. Where something is missing the
+button leads to it, as **Name It**, **Change the Name** or **Switch to It**.
+
+Tap the computer to work on another one. A project that is there too goes on
+in its folder there. One that is not is cloned there, and the page says what
+stays behind: commits you did not push, changed files, and private ones as
+`.env`. Where you have it in an unusual place, **It Is There Already…** points
+to that. A computer with an older Moonship says so, with **Update It**.
+
+What you clone has its chat at once: how much of it is there, **Stop**, and
+your words, which wait and go in their order once the folder is there. Until
+then each can be changed or taken back. If the clone does not come about, or
+you stop it, the page is there again with all you wrote and the reason. An
+agent asks first whether you trust the folder: the question names the
+computer, the folder and the address it came from. Private files that stayed
+behind on another computer can be ticked there; the phone brings them over and
+keeps none of them. A folder that Moonship made for you is not asked about.
+
+Under all that **Open** holds the Terminals open in the project's folder that
+have no row in the list, **Resume** its last conversations. Tap one to go on
+there, or write what should be done and send it.
 
 Over the field you see where the work goes. **Project Folder** works on the
 files that are there: its line says the branch, how many files you have
@@ -292,9 +325,27 @@ folder.
 What you sent stays in sight until the work is ready, then the app goes into
 it; leave the page, and its row in the list says Starting… A start that
 fails gives back everything you wrote, with the reason, and so does a tap on
-its row. What you have not sent yet waits in the project it was written for;
-choose another one in the title and it goes along. On a computer without
-tasks the field names the work.
+its row. Your words go along as you switch between the three ways, projects
+and computers; what you leave unsent waits where it was meant for, also when
+the app was closed. On a computer without tasks the field names the work.
+
+### A conversation becomes a project
+
+What began in no project can go on in one. **Turn into Project…** is in the
+**…** of such a conversation and in the menu of its row, and stands under an
+answer in which the agent made a folder. The page has the conversation where
+your words would be, and asks where it goes on: in the folder it works in or
+made, just as that is; in a new, empty one; or in a project that computer has
+already, with **Move to It**. A conversation stays on its computer.
+
+It goes on there with all that was said. An agent that cannot take that along
+goes on with a summary, and the page says so before. Files it made in your
+home folder stay there, and are named. Under the conversation then stands
+where it goes on, with **Undo** until something was sent there. Undo takes
+back the move and no file. A message that was still waiting keeps waiting,
+with **Send**, as it was written for the other folder. While the agent works
+or waits for you the menu says what has to happen first. A shell needs no
+page: the folder it stands in becomes the project.
 
 ## Review and ship
 

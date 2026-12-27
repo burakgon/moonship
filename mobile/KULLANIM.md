@@ -281,9 +281,44 @@ biçiminde sürdürür; kabukta elle açtığınız bir konuşmayı da. Ajan
 ## Yeni iş başlatma
 
 Listenin üstündeki **+** içinde olduğunuz projenin yeni iş sayfasını, bir
-projenin menüsündeki **Yeni İş…** o projeninkini açar. Sayfanın başlığı
-projedir: dokununca başka birini seçer veya bir klasör açarsınız. **Açık**, projenin klasöründe açık olan ve listede satırı
-bulunmayan Terminalleri, **Sürdür** son konuşmaları gösterir. Birine dokunup
+projenin menüsündeki **Yeni İş…** o projeninkini açar. Sayfanın en üstünde işe
+başlamanın üç yolu durur:
+
+- **Mevcut Proje**, bilgisayarlarınızın herhangi birindeki bir projenizde
+  çalışır. Adına dokununca liste açılır: yazarak bir projeyi, henüz proje
+  olmayan bir klasörü ya da GitHub’daki bir deponuzu bulun veya bir deponun
+  adresini yapıştırın. Altında **Klasör Aç…** ve **Depo Klonla…** durur.
+- **Yeni Proje** yalnızca bir ad ister. Öteki projelerinizin yanında o adla
+  boş, Git’li bir klasörü olur. Başka bir yerde olsun isterseniz yoluna
+  dokunun.
+- **Projesiz**, ev klasörünüzde ya da seçtiğiniz başka bir klasörde çalışır
+  ve projelerinize bir şey eklemez.
+
+Adın altında bilgisayar, klasör ve bilinmesi gereken bir şey varsa onu
+söyleyen bir cümle durur. Düğmeye basana kadar hiçbir şey oluşturulmaz,
+klonlanmaz ya da eklenmez; düğme de ne yapacağını söyler: **Oluştur ve
+Başlat**, **Klonla ve Başlat**, **Ekle ve Başlat** ya da söz yazmadıysanız
+**Oluştur**, **Klonla** veya **Ekle**. Yalnızca başlayacak olanda sohbetin oku
+durur. Bir şey eksikse düğme sizi ona götürür: **Adını Yaz**, **Adı
+Değiştir**, **Ona Geç**.
+
+Başka bir bilgisayarda çalışmak için bilgisayara dokunun. Proje orada da varsa
+iş oradaki klasöründe sürer. Yoksa oraya klonlanır ve sayfa neyin geride
+kaldığını söyler: göndermediğiniz commit’ler, değişen dosyalar ve `.env` gibi
+özel olanlar. Alışılmadık bir yerde duruyorsa **Orada Zaten Var…** ile
+gösterin. Moonship’i eski olan bir bilgisayar bunu **Güncelle** ile söyler.
+
+Klonladığınızın sohbeti hemen açılır: ne kadarının geldiği, **Durdur** ve
+yazdıklarınız orada durur; klasör gelince hepsi sırasıyla gider. O zamana
+kadar her birini değiştirebilir ya da geri alabilirsiniz. Klonlanamazsa ya da
+siz durdurursanız sayfa, yazdığınız her şeyle ve nedeniyle birlikte geri
+gelir. Ajan önce klasöre güvenip güvenmediğinizi sorar: soruda bilgisayar,
+klasör ve geldiği adres yazar. Başka bir bilgisayarda kalan özel dosyaları
+orada işaretleyebilirsiniz; telefon onları taşır ve hiçbirini kendinde
+tutmaz. Moonship’in sizin için oluşturduğu klasör sorulmaz.
+
+Bunların altında **Açık**, projenin klasöründe açık olan ve listede satırı
+bulunmayan Terminalleri, **Sürdür** son konuşmalarını gösterir. Birine dokunup
 sürdürün ya da ne yapılacağını yazıp gönderin.
 
 Alanın üstünde işin nereye gideceği görünür. **Proje Klasörü** oradaki
@@ -300,9 +335,27 @@ klasörde bir sekme açılır.
 Gönderdiğiniz, iş hazır olana kadar orada durur, sonra uygulama içine geçer;
 sayfadan çıkarsanız listedeki satırı Başlatılıyor… der. Başlamayan bir iş,
 yazdığınız her şeyi nedeniyle birlikte geri verir; satırına dokunmak da öyle.
-Göndermediğiniz, yazıldığı projede sizi bekler; başlıktan başka bir proje
-seçerseniz onunla gider. Görev desteği olmayan bir bilgisayarda alan, işin
-adını alır.
+Üç yol, projeler ve bilgisayarlar arasında geçerken sözleriniz sizinle gelir;
+göndermediğiniz, yazıldığı yerde bekler, uygulama kapansa da. Görev desteği
+olmayan bir bilgisayarda alan, işin adını alır.
+
+### Bir konuşmayı projeye dönüştürme
+
+Projesiz başlayan bir konuşma bir projede sürebilir. **Projeye Dönüştür…**
+böyle bir konuşmanın **…** menüsünde, satırının menüsünde ve ajanın bir klasör
+oluşturduğu yanıtın altında durur. Sayfada yazdıklarınızın yerinde konuşmanın
+kendisi vardır ve nerede süreceği sorulur: şimdi çalıştığı ya da oluşturduğu
+klasörde, olduğu gibi; yeni, boş bir klasörde; ya da **Ona Taşı** ile o
+bilgisayardaki bir projenizde. Konuşma kendi bilgisayarında kalır.
+
+Söylenenlerin tamamı onunla gider. Bunu yapamayan bir ajan konuşmanın özetiyle
+sürdürür, sayfa da bunu önceden söyler. Ev klasörünüzde oluşturduğu dosyalar
+orada kalır ve adlarıyla yazılır. Ardından konuşmanın altında artık nerede
+sürdüğü, orada bir şey gönderilene kadar da **Geri Al** durur. Geri almak
+taşımayı geri alır, dosyaları değil. Beklemekte olan bir mesaj öteki klasör
+için yazıldığından **Gönder** ile bekler. Ajan çalışıyorsa ya da sizi
+bekliyorsa menü önce neyin olması gerektiğini söyler. Kabuk için sayfa
+açılmaz: durduğu klasör proje olur.
 
 ## İnceleme ve gönderme
 
