@@ -128,7 +128,7 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
     assert_eq!(app.menu(), ["Resume as a Chat", "Resume in a Terminal"]);
     app.choose("Resume in a Terminal");
     until(|| started(&host.0).contains(&format!("codex resume {codex} in {orbit}\n")));
-    // Its folder opens as a project, as Open Folder… would.
+    // Its folder is no project, and is none by it.
     app.ask("command 83");
     listed(&mut app, 5);
     for _ in 0..2 {
@@ -138,7 +138,7 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
     assert_eq!(app.menu(), ["Resume as a Chat", "Resume in a Terminal"]);
     app.choose("Resume in a Terminal");
     until(|| started(&host.0).contains(&format!("claude --resume {TWO} in {atlas}\n")));
-    until(|| app.row("local.Atlas").is_some_and(|row| row.front));
+    until(|| app.scene().lines().any(|line| line.starts_with("temp local.Atlas ") && line.contains(" front ")));
     // Atlas in front, its own come first. One open in a tab leads there:
     // nothing starts twice.
     let tabs = host.ok(&["layout"]).matches("tab ").count();

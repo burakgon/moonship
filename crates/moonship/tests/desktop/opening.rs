@@ -71,7 +71,8 @@ fn an_explicit_tab_on_first_launch_does_not_also_create_an_automatic_shell() {
     app.ask(r#"commit printf ready > "$HOME/received""#);
     send_key(&mut app, 0x24, 0);
     until(|| std::fs::read_to_string(host.0.join("received")).is_ok_and(|s| s == "ready"));
-    see(&mut app, "\nworkspace local.");
+    // It is in the home folder, which is no project by it.
+    see(&mut app, "\ntemp local.Home ");
     assert_eq!(host.ok(&["layout"]).trim(), "tab 1\nfocus 1");
 }
 
