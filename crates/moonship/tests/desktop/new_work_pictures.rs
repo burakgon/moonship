@@ -10,6 +10,10 @@ use super::starting::{
 use super::turning::{chat_without_a_project, goes_on, press_becomes, works_at_home};
 use super::*;
 
+/// Close Tab closes a menu of the window alone: Esc of the seam goes on to the
+/// page behind it.
+const CLOSES: &str = "command 7";
+
 /// Where they go and which are asked for: all, or those whose name has one
 /// of the words asked for.
 pub(super) struct Pictures {
@@ -298,7 +302,7 @@ fn pictures_of_all_that_new_work_begins_with() {
     app.click("chip computer");
     std::thread::sleep(std::time::Duration::from_millis(400));
     pictures.take(&mut app, "begin-computers");
-    app.ask(ESCAPE);
+    app.ask(CLOSES);
     // To another computer: what stays is said.
     app.menu_from("chip computer");
     app.choose("studio");

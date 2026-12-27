@@ -570,9 +570,9 @@ fn work_without_a_project_begins_on_the_computer_that_is_its_name() {
     assert!(on_it(&mut app), "{}", app.scene());
     app.ask(RETURN);
     see(&mut app, "\nmenu-from ");
-    send_key(&mut app, 0x35, 0);
-    until(|| !app.scene().contains("\nmenu shown "));
+    // The menu goes as something is written.
     app.ask("commit Sort them");
+    until(|| !app.scene().contains("\nmenu shown "));
     assert_eq!((words(&mut app).as_str(), app.scene().contains("\nnew-list page ")), ("Sort them", false), "{}", app.scene());
     // A new project stays on that computer, and so does the folder that is
     // there already.
