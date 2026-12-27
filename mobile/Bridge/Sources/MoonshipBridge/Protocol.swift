@@ -699,7 +699,7 @@ struct Reader {
         if available > 0, let list = listState(Set(all)) {
             layout.list = list
             if let awake = list.awake { layout.awake = awake }
-            layout.updates = (try? updates()) ?? []
+            try? ending(of: &layout)
         }
         guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }
         return layout
@@ -766,23 +766,46 @@ struct Reader {
 
     /// What stands at the list's very end, each part there only where it or
     /// one behind it has something to tell, and closed by the awake flag: the
-    /// Helpers a chat shows, the agents asleep, and the updates (0.42.2). The
-    /// first two the phone knows by other ways.
-    mutating func updates() throws -> [UpdateEntry] {
-        guard available >= 4 else { return [] }
+    /// Helpers a chat shows, the agents asleep, the updates (0.42.2), and when
+    /// a person last wrote in what the list has (0.50). The first two the phone
+    /// knows by other ways. A part that does not read whole is not told, and
+    /// what is behind it cannot be found then.
+    mutating func ending(of layout: inout Sidebar) throws {
+        guard available >= 4 else { return }
         for _ in 0..<(try count(stride: 8)) {
             _ = try u32()
             _ = try string()
         }
         _ = try u32()
-        guard available >= 4 else { return [] }
+        guard available >= 4 else { return }
         for _ in 0..<(try count(stride: 12)) {
             _ = try u32()
             _ = try u64()
         }
         _ = try u32()
-        guard available >= 4 else { return [] }
-        return UpdateEntry.book(reading: try string())
+        guard available >= 4 else { return }
+        layout.updates = UpdateEntry.book(reading: try string())
+        _ = try u32()
+        guard available >= 4 else { return }
+        layout.list?.wrote = try wroteTimes()
+    }
+
+    /// Each thing a person writes in, by what it is and its name there. A kind
+    /// that a later version tells is read past.
+    private mutating func wroteTimes() throws -> WroteTimes {
+        var times = WroteTimes()
+        for _ in 0..<(try count(stride: 24)) {
+            let kind = try u32()
+            let key = try string()
+            let at = Wrote(wrote: try u64(), looked: try u64())
+            switch kind {
+            case 0: times.rows[.workspace(key)] = at
+            case 1: if let id = TerminalID(key) { times.rows[.terminal(id)] = at }
+            case 2: times.projects[key] = at
+            default: break
+            }
+        }
+        return times
     }
 
     /// The plans' stops of the Sidebar answer (0.29): each with its

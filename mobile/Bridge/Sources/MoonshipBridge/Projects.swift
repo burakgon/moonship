@@ -73,13 +73,13 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     /// what was made in it; on any what came here out of no project.
     private let origin: Loose<String>?
     private let remotes: Loose<[String]>?
-    private let gone, missing, temp, general, saved: Loose<Bool>?
+    private let gone, missing, temp, general, saved, named: Loose<Bool>?
     private let madeFolders: Loose<Lossy<MadeFolder>>?
     private let movedHere: Loose<Lossy<MovedWork>>?
 
     private enum CodingKeys: String, CodingKey {
         case id, root, project, name, folder, branch, deletable, terminals, git, shared, lastStart, color, mark, pinned
-        case archived, added, repositories, origin, remotes, gone, missing, temp, general, saved
+        case archived, added, repositories, origin, remotes, gone, missing, temp, general, saved, named
         case madeFolders = "made"
         case movedHere = "moved"
     }
@@ -102,6 +102,9 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     /// Its folder is one for files of all kinds, as the home folder: it never
     /// becomes a project.
     public var isGeneral: Bool { general?.value == true }
+    /// A person gave it its name; else that was made of the first words
+    /// written for it, or its computer does not tell (before 0.50).
+    public var isNamed: Bool { named?.value == true }
     /// A conversation in it comes back after a restart.
     public var isSaved: Bool { saved?.value == true }
     /// The folders that agents made in it, each by its Terminal.
@@ -768,7 +771,7 @@ extension ProjectWorkspace {
             id: repo.id, root: repo.source, project: project, name: name, folder: repo.folder, branch: repo.branch,
             deletable: deletable, terminals: terminals, git: true, shared: shared, lastStart: nil, color: color, mark: mark,
             pinned: pinned, archived: archived, added: added, repositories: nil, origin: nil, remotes: nil, gone: nil,
-            missing: nil, temp: nil, general: nil, saved: nil, madeFolders: nil, movedHere: nil)
+            missing: nil, temp: nil, general: nil, saved: nil, named: named, madeFolders: nil, movedHere: nil)
     }
 
     /// What names it on every connection, to keep while the app is closed.

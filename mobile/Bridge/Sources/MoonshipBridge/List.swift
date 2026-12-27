@@ -72,7 +72,29 @@ public struct ListState: Equatable, Sendable {
     public var plans: [TerminalID: PlanStop] = [:]
     /// The awake flag told again at its end; nil where it was not.
     public var awake: Bool?
+    /// When a person last wrote in all of it, also where that was long ago
+    /// (0.50); nil from a computer that does not tell it.
+    public var wrote: WroteTimes?
     public init() {}
+}
+
+/// When a person last wrote somewhere or began it, and when they last looked
+/// at it, in seconds since 1970 by the clock of the computer that tells it: 0
+/// where it does not know.
+public struct Wrote: Hashable, Sendable, Codable {
+    public let wrote, looked: UInt64
+    public init(wrote: UInt64, looked: UInt64) { (self.wrote, self.looked) = (wrote, looked) }
+}
+
+/// ``Wrote`` of what the list has of a computer: each workspace, each agent by
+/// its Terminal, and each project by its folder, where "" is all that is in no
+/// project there.
+public struct WroteTimes: Equatable, Sendable {
+    public var rows: [MarkedRow: Wrote]
+    public var projects: [String: Wrote]
+    public init(rows: [MarkedRow: Wrote] = [:], projects: [String: Wrote] = [:]) {
+        (self.rows, self.projects) = (rows, projects)
+    }
 }
 
 /// A conversation whose turn its agent's plan stopped: it waits for its
