@@ -1,0 +1,58 @@
+# What a person pastes for a repository, as cases. The tests of the window
+# (crates/moonship/src/projects/address.rs), of the iPhone (mobile) and of
+# Android read this one file. Fields are divided by a tab, and - is none.
+#
+# address   what is pasted; the server, the owner, the name; the branch and the
+#           number of the pull request it leads to
+# short     the same for owner/name alone, which stands for GitHub: only where a
+#           repository is looked for, never where a name is written
+# not       what is none: a name, or a page of no repository
+# same      two that name one repository; other: two that do not
+#
+# The rules. "://" or "git@" at its start or in it makes an address of a text,
+# and so does the name of a server with a dot, a slash and two parts after it.
+# The server is told in small letters, without a login and without a port. An
+# owner may have a slash in it (GitLab's groups). What a page has after the name
+# is dropped, but for the branch of /tree/… and of /-/tree/…, all of it, and the
+# number of /pull/…, /pull-requests/… and /-/merge_requests/….
+# Two are one repository where server, owner and name are the same, capital and
+# small letters alike; ssh.github.com is github.com, www. is nothing.
+
+address	https://github.com/charmbracelet/gum	github.com	charmbracelet	gum	-	-
+address	https://github.com/charmbracelet/gum.git	github.com	charmbracelet	gum	-	-
+address	https://github.com/charmbracelet/gum/	github.com	charmbracelet	gum	-	-
+address	https://www.github.com/charmbracelet/gum?tab=readme-ov-file#install	github.com	charmbracelet	gum	-	-
+address	http://github.com/charmbracelet/gum	github.com	charmbracelet	gum	-	-
+address	github.com/charmbracelet/gum	github.com	charmbracelet	gum	-	-
+address	git@github.com:ada/orbit.git	github.com	ada	orbit	-	-
+address	ssh://git@ssh.github.com:443/ada/orbit.git	github.com	ada	orbit	-	-
+address	ssh://git@host.example:2222/team/app.git	host.example	team	app	-	-
+address	https://me:secret@github.com/ada/orbit.git	github.com	ada	orbit	-	-
+address	https://github.com/ada/orbit/tree/main	github.com	ada	orbit	main	-
+address	https://github.com/ada/orbit/tree/fix/login	github.com	ada	orbit	fix/login	-
+address	https://github.com/ada/orbit/tree/fix%2Flogin	github.com	ada	orbit	fix/login	-
+address	https://github.com/ada/orbit/blob/main/src/a.rs	github.com	ada	orbit	-	-
+address	https://github.com/ada/orbit/issues/12	github.com	ada	orbit	-	-
+address	https://github.com/ada/orbit/pull/812	github.com	ada	orbit	-	812
+address	https://github.com/ada/orbit/pull/812/files#diff-1	github.com	ada	orbit	-	812
+address	https://gitlab.com/group/sub/app	gitlab.com	group/sub	app	-	-
+address	https://gitlab.com/group/sub/app/-/tree/main	gitlab.com	group/sub	app	main	-
+address	https://gitlab.com/group/app/-/merge_requests/7	gitlab.com	group	app	-	7
+address	https://bitbucket.org/team/app/pull-requests/3	bitbucket.org	team	app	-	3
+address	git@gitlab.com:group/sub/app.git	gitlab.com	group/sub	app	-	-
+short	ada/orbit	github.com	ada	orbit	-	-
+short	ada/orbit.git	github.com	ada	orbit	-	-
+not	hava durumu
+not	orbit
+not	ada/
+not	a/b/c
+not	https://github.com/
+not	https://github.com/ada
+not	https://example.com
+not	~/Developer/orbit
+not	/Users/ada/Developer/orbit
+same	git@github.com:Ada/Orbit.git	https://github.com/ada/orbit
+same	ssh://git@ssh.github.com:443/ada/orbit.git	https://www.github.com/ada/orbit/
+other	https://github.com/ada/orbit	https://gitlab.com/ada/orbit
+other	https://github.com/ada/orbit	https://github.com/charm/orbit
+other	https://github.com/ada/orbit	https://github.com/ada/orbit-2

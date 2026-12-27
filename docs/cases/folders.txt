@@ -1,0 +1,51 @@
+# How the folder of a new project is spelled from the name a person types, as
+# cases. The tests of the window (crates/moonship/src/app/new_work/spelling.rs),
+# of the iPhone (mobile) and of Android read this one file. Fields are divided
+# by a tab, and - is none.
+#
+# name      what is typed, how its folder is spelled
+#
+# The rules, in this order.
+#
+# - Every letter is a small one.
+# - A letter from a to z loses its marks (é, ş, ğ, and ı is i), also where the
+#   mark is a character of its own after it (U+0300 to U+036F). ß is ss, æ ae,
+#   œ oe, ø o, đ and ð d, ł l, þ th.
+# - What else is not a letter or a digit is a hyphen, one for as many as come
+#   together, and none at the start or the end: every other character below
+#   U+00C0, × and ÷, U+2000 to U+2BFF, U+3000 to U+3004, U+3008 to U+3020,
+#   U+3030, U+E000 to U+F8FF, U+FE00 to U+FE1F, U+FE30 to U+FE4F, U+FEFF,
+#   U+FF00 to U+FF0F, U+FF1A to U+FF20, U+FF3B to U+FF40, U+FF5B to U+FF65,
+#   U+1F000 to U+1FAFF, and all from U+E0000 on. Every other character stays as
+#   it was typed: tools take the letters of other scripts.
+# - At most 64 characters, and no hyphen at the end of them.
+# - Where nothing is left there is no folder, and the page asks for a letter or
+#   a digit. The project keeps the name as it was typed, whatever its folder is.
+
+name	Hava Durumu	hava-durumu
+name	Işık  Takvimi	isik-takvimi
+name	İSTANBUL REHBERİ	istanbul-rehberi
+name	Öğrenci Şikâyetleri	ogrenci-sikayetleri
+name	my_app 2.0	my-app-2-0
+name	ECHO	echo
+name	already-fine	already-fine
+name	Café Noir	cafe-noir
+name	Café Noir	cafe-noir
+name	Straße nach København	strasse-nach-kobenhavn
+name	Đà Nẵng	da-nang
+name	Łódź, Æsir & Œuvre	lodz-aesir-oeuvre
+name	погода дня	погода-дня
+name	天気　アプリ	天気-アプリ
+name	שלום עולם	שלום-עולם
+name	ที่พัก	ที่พัก
+name	नमस्ते दुनिया	नमस्ते-दुनिया
+name	ＡＢＣ（テスト）	ａｂｃ-テスト
+name	🚀 Rocket!	rocket
+name	🚀	-
+name	---	-
+name	.hidden	hidden
+name	C++ / CLI	c-cli
+name	it’s “fine”…	it-s-fine
+name	a×b÷c · d	a-b-c-d
+name	2048	2048
+name	A name that goes on and on until nobody can read it on one line any more	a-name-that-goes-on-and-on-until-nobody-can-read-it-on-one-line
