@@ -150,11 +150,13 @@ internal fun ColumnScope.StartRowsOf(fleet: Fleet, list: StartList, within: Star
     val tells = startTells()
     val focus = remember { FocusRequester() }
     val find = list.text
+    val stands = remember(field) { StartStands() }
+    val rows = remember(list) { stands.rows(list) }
     // Of a few computers nobody types the name.
-    val few = within == StartIn.Which && list.rows.size <= FEW && find.isEmpty()
+    val few = within == StartIn.Which && rows.size <= FEW && find.isEmpty()
     if (!few) WrittenAtOnce(focus)
     if (!few) SearchField(field, if (stays) (if (list.many) tells.findThere(list.there) else t(R.string.turn_find)) else t(if (within == StartIn.Clone) R.string.start_find_repository else if (within == StartIn.Which) R.string.start_which else R.string.start_find),
-        "start-find", most = 512, focus = focus, done = if (find.isEmpty()) null else ({ list.rows.firstOrNull { it.enabled }?.let(pick) }))
+        "start-find", most = 512, focus = focus, done = if (find.isEmpty()) null else ({ rows.firstOrNull { it.enabled }?.let(pick) }))
     val host = list.hub?.let(fleet::lookup)
     // Only where a repository is asked for: what is typed elsewhere is nobody's but this phone's and the person's computers'.
     if (within == StartIn.Clone && host != null && list.address == null) LaunchedEffect(host, host.connectionId, host.interactive, find) {
@@ -162,14 +164,16 @@ internal fun ColumnScope.StartRowsOf(fleet: Fleet, list: StartList, within: Star
     }
     val asks = within == StartIn.Clone && host != null && fleet.finds.finds(host.id, find)
     LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("start-rows"), contentPadding = PaddingValues(bottom = Measure.gap)) {
-        itemsIndexed(list.rows, { _, one -> one.key }) { at, one ->
-            val group = one.group.takeIf { it != list.rows.getOrNull(at - 1)?.group }
-            val heading = when (group) {
+        itemsIndexed(rows, { _, one -> one.key }) { at, one ->
+            val before = rows.getOrNull(at - 1)
+            val heading = if (before != null && before.group == one.group) null else when (one.group) {
                 StartGroup.Folders -> t(R.string.start_group_found)
                 StartGroup.Hub -> tells.hub(list.there)
                 StartGroup.Address -> t(R.string.start_group_address)
                 StartGroup.There -> if (list.many) tells.onIt(list.there) else t(R.string.turn_group)
-                StartGroup.Which, null -> null
+                StartGroup.Which -> null
+                // The project of a computer that told of it late stands under what was found meanwhile.
+                null -> if (before == null) null else t(R.string.turn_group)
             }
             Column {
                 if (heading != null) SectionTitle(heading)

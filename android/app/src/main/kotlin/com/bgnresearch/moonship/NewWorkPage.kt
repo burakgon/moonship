@@ -342,17 +342,16 @@ private fun StartHave(view: StartView, hands: StartHands) = FlowRow(Modifier.orA
     Act(t(R.string.start_clone_asked), "new-workspace-have-clone", close = true) { hands.list(StartIn.Clone, view.name.trim()) }
 }
 
-/** Nothing is chosen, for there is no project yet: folders in which the person's agents have worked, or the ways to a first one. */
+/** Nothing is chosen, for there is no project yet: folders in which the person's agents have worked, or where there is none the ways to a first one. */
 @Composable
 private fun StartFirst(page: NewWork, view: StartView, hands: StartHands) {
     val tells = startTells()
-    val name = view.there?.name.orEmpty()
-    val found = StartList(view, "").rows.filter { it.thing is StartThing.Folder }.take(4)
+    val worked = view.worked()
     Column(Modifier.fillMaxWidth().scrolls()) {
-        if (found.isNotEmpty()) {
-            SectionTitle(tells.found(name), tag = "new-workspace-found")
+        if (worked != null) {
+            SectionTitle(tells.found(worked.first.name), tag = "new-workspace-found")
             NameText(t(R.string.start_found_about), Modifier.padding(horizontal = Measure.margin).padding(bottom = 4.dp), ink.muted, Type.second)
-            for (one in found) StartRowOf(one, null, tells) {
+            for (one in worked.second) StartRowOf(one, null, tells) {
                 one.thing?.let(page::pick)
                 page.wake()
             }

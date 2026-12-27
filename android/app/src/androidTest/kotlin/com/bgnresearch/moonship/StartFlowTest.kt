@@ -2,6 +2,9 @@ package com.bgnresearch.moonship
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -20,6 +23,7 @@ import org.junit.Test
  * conversation that goes into a project afterwards, and back. The computers are made up ([ToldStart]) and do what is asked of them. */
 internal class StartFlowTest : StartStage(Look("light", "en", "1.0")) {
     private lateinit var studio: ToldSite
+    private lateinit var workbench: ToldSite
 
     @Before fun app() {
         opens()
@@ -39,7 +43,10 @@ internal class StartFlowTest : StartStage(Look("light", "en", "1.0")) {
 
     /** The person is in the first Terminal of orbit, and presses "+" in the list. */
     private fun plus() {
-        studio = usual().first()
+        usual().let { (first, second) ->
+            studio = first
+            workbench = second
+        }
         main { fleet.leave() }
         press("new-workspace")
         wait("the page") { fleet.newWork != null }
@@ -95,6 +102,53 @@ internal class StartFlowTest : StartStage(Look("light", "en", "1.0")) {
         assertEquals("new", order.getString("kind"))
         assertEquals("/home/ada/Developer/tide-table" to "Tide Table", order.getString("folder") to order.getString("title"))
         assertEquals("one project with one agent", listOf(1), studio.rows.filter { it.name == "Tide Table" }.map { it.tabs.size })
+    }
+
+    /** A phone is none of the computers itself: the one last written on is where a new project begins, whatever is in front. */
+    @Test fun aNewProjectBeginsOnTheComputerLastWrittenOn() {
+        plus()
+        wait("the project in front") { page.view.name == "orbit" }
+        main {
+            workbench.rows.first().wrote = System.currentTimeMillis() / 1000
+            workbench.tells()
+        }
+        press("new-workspace-kind-new")
+        type("new-workspace-project-name", "Tide Table")
+        wait("workbench for it") { page.view.there?.id == workbench.host.id }
+        press("start-workspace")
+        wait("made there") { workbench.rows.any { it.name == "Tide Table" } }
+        assertTrue(asked("begin").isEmpty())
+    }
+
+    /** What a computer tells while the list is open joins below: a finger on its way to a row finds that one. */
+    @Test fun noRowOfTheOpenListMovesAsAComputerTellsMore() {
+        plus()
+        press("new-workspace-name")
+        wait("the list") { shown("start-find-atlas") }
+        // Under them stands who could not be asked.
+        fun rows() = ui.onAllNodes(SemanticsMatcher("a row of the list") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("start-find-") == true } and hasAnyAncestor(hasTestTag("start-rows")))
+            .fetchSemanticsNodes().associate { it.config[SemanticsProperties.TestTag] to it.boundsInRoot.top } - "start-find-silent"
+        val before = rows()
+        main {
+            workbench.project("tide", hours = 0)
+            workbench.tells()
+        }
+        wait("what came late") { shown("start-find-tide") }
+        val after = rows()
+        assertEquals(before, after.filterKeys { it in before })
+        assertTrue("$after", after.getValue("start-find-tide") > before.values.max())
+    }
+
+    /** Which other folder is asked at once, by those that most work is in; any one is behind them. */
+    @Test fun anotherFolderIsOneOfAFewOrAny() {
+        plus()
+        press("new-workspace-kind-none")
+        press("new-workspace-other")
+        press("new-workspace-in-Downloads")
+        wait("that folder") { page.view.folder == "/home/ada/Downloads" }
+        press("new-workspace-other")
+        press("new-workspace-in-any")
+        wait("the folders") { fleet.panel is StartSheet }
     }
 
     @Test fun workWithoutAProjectIsInTheHomeFolder() {

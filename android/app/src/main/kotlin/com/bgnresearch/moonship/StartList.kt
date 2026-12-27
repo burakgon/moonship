@@ -152,6 +152,34 @@ internal class StartList(private val view: StartView, private val find: String, 
     }
 }
 
+/** What stands in the list for the letters that are typed. What comes late, as from a computer that takes its time, joins below it: no row moves under a finger, and Return takes the one
+ * that was first in sight. */
+internal class StartStands {
+    private var text: String? = null
+    private var keys = emptyList<String>()
+
+    fun rows(list: StartList): List<StartItem> {
+        val found = list.rows.associateBy { it.key }
+        val stood = if (text == list.text) keys.mapNotNull(found::get) else emptyList()
+        val before = stood.mapTo(HashSet()) { it.key }
+        return (stood + found.values.filter { it.key !in before }).also { rows ->
+            text = list.text
+            keys = rows.map { it.key }
+        }
+    }
+}
+
+/** What a person begins in on the first day, where there is no project yet: the folders in which their agents have worked, of the computer the page is for, else of the first that has some. */
+internal fun StartView.worked(): Pair<StartThere, List<StartItem>>? = (listOfNotNull(there) + world.sites).filter { it.reached }.firstNotNullOfOrNull { site ->
+    val all = site.places?.worked.orEmpty().filter { site.listing.primary(it.folder) == null }
+    all.take(FIRST).map { one ->
+        StartItem("folder:${site.id}:${one.folder}", one.name, StartThing.Folder(site.id, one.folder, one.git, one.origin), group = StartGroup.Folders,
+            side = StartSide.Plain(abbreviate(one.folder.over)).takeIf { all.any { it.folder != one.folder && it.name.equals(one.name, true) } })
+    }.ifEmpty { null }?.let { site to it }
+}
+/** So many of them are offered. */
+private const val FIRST = 4
+
 /** What it means to begin on a computer. */
 internal sealed interface StartMeans {
     /** It is there, in this folder; [fork]: as a repository of its own that was forked from the one that is chosen. */

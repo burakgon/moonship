@@ -24,6 +24,9 @@ data class Places(
     /** What is no project yet: those an agent worked in come first, the newest first. */
     val folders: List<FoundFolder> = emptyList(),
 ) {
+    /** Those of them in which an agent worked. */
+    val worked get() = folders.filter { it.agents.isNotEmpty() }
+
     internal companion object {
         fun of(json: JSONObject) = Places(
             json.text("home").also { verify(it.wholeFolder()) }, json.text("usual").also { verify(it.wholeFolder()) }, json.opt("usualThere") != false,

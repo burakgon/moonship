@@ -439,7 +439,7 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
 
     private fun project(there: StartThere): StartSays {
         val source = now.source ?: return StartSays(
-            StartSentence.NothingFound(there.name).takeIf { now.known && world.sites.none { it.listing.workspaces.isNotEmpty() || it.places == null && it.listing.begins || it.places?.folders?.isNotEmpty() == true } },
+            StartSentence.NothingFound(there.name).takeIf { now.known && world.sites.none { it.listing.workspaces.isNotEmpty() || it.places == null && it.listing.begins || it.places?.worked?.isNotEmpty() == true } },
             step = StartStep.Choose)
         if (now.gone) return StartSays(StartSentence.Left(source.project, there.name.takeIf { draft.computer == there.id }), step = StartStep.Choose)
         if (now.away) return StartSays(StartSentence.Gone, step = StartStep.Find, bad = true)

@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.BeginOrder
 import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.Directory
+import com.bgnresearch.moonship.bridge.FoundFolder
 import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.LeftBehind
 import com.bgnresearch.moonship.bridge.Looked
@@ -799,6 +800,65 @@ class StartWalkTest {
             kind(StartKind.New)
             assertEquals("name", keys)
         }
+    }
+
+    /** The computer tells of every folder beside the projects: only those that agents worked in are offered before anybody looks for one. */
+    @Test fun theFirstDayOffersTheFoldersThatAgentsWorkedIn() {
+        fun Walk.bare(vararg all: MadeUp) {
+            for (one in all) {
+                one.rows.clear()
+                one.front = null
+            }
+            new()
+        }
+        fun Walk.worked() = view.worked()?.let { (on, rows) -> on.name to rows.map { it.name } }
+        walk(one = true) {
+            bare(studio)
+            assertEquals("Studio" to listOf("kiln", "heart"), worked())
+            studio.folders.removeAll { it.agents.isNotEmpty() }
+            assertNull(worked())
+            says("Nothing found on Studio yet.")
+        }
+        walk {
+            bare(studio, bench, laptop, mini)
+            bench.folders += FoundFolder("/home/ada/Developer/reef", "github.com/ada/reef", agents = listOf("codex"), last = 70)
+            assertEquals("Studio" to listOf("kiln", "heart"), worked())
+            // Of another one by its name, where this one has none.
+            studio.folders.removeAll { it.agents.isNotEmpty() }
+            assertEquals("workbench" to listOf("reef"), worked())
+            page.pick(view.worked()!!.second.single().thing!!)
+            stands("reef", "workbench", "~/Developer/reef")
+        }
+    }
+
+    /** What a computer tells late joins below: the row under the finger stays, and Return takes the one that was first. */
+    @Test fun noRowOfTheListMovesAsAnswersComeIn() = walk {
+        val stands = StartStands()
+        fun rows(find: String = "") = stands.rows(list(find)).map { it.name }
+        bench.reached = false
+        val late = bench.rows.toList()
+        bench.rows.clear()
+        assertEquals(listOf("orbit", "atlas", "ferry", "notes", "harbor-hq", "harbor-docs"), rows())
+        bench.rows += late
+        bench.reached = true
+        // Something was written in the last of them meanwhile, too.
+        studio.wrote[studio.row("notes").root] = 5_000
+        assertEquals(listOf("orbit", "atlas", "ferry", "notes", "harbor-hq", "harbor-docs", "lantern", "arena", "harbor"), rows())
+        // Other letters are another list, and opened anew it is in its order.
+        assertEquals("harbor", rows("harbor").first())
+        assertEquals("notes", rows().first())
+        // What is there no more goes, and moves nothing else about.
+        studio.rows.removeAll { it.project == "orbit" }
+        assertEquals(listOf("notes", "lantern", "atlas"), rows().take(3))
+        // A folder found before the project of a slower computer stays over that.
+        laptop.reached = false
+        val slow = laptop.rows.toList()
+        laptop.rows.clear()
+        studio.folders += FoundFolder("/Users/ada/Developer/harbor-old", git = false)
+        assertEquals(listOf("harbor", "harbor-old"), rows("harbor"))
+        laptop.rows += slow
+        laptop.reached = true
+        assertEquals(listOf("harbor", "harbor-old", "harbor-hq", "harbor-docs"), rows("harbor"))
     }
 
     @Test fun aFileThatLiesOnOneComputerIsMissedOnAnother() = walk {
