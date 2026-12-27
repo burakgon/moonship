@@ -840,15 +840,20 @@ fn hue_of(name: &str) -> usize {
     (name >> 8) as usize % HUES
 }
 
-/// A color for each project that stays with its name, the next free one
-/// where two would look the same: in the order they were added, so that each
-/// keeps its own wherever it stands in the list.
+/// The color of a project called `name` beside those that are `taken`: the
+/// next free one where two would look the same.
+fn free_hue(name: &str, taken: &[usize; HUES]) -> usize {
+    let first = hue_of(name);
+    (0..HUES).map(|step| (first + step) % HUES).min_by_key(|&hue| taken[hue]).unwrap_or(first)
+}
+
+/// A color for each project that stays with its name: in the order they were
+/// added, so that each keeps its own wherever it stands in the list.
 fn hues(projects: &projects::Projects) -> HashMap<&str, usize> {
     let mut taken = [0usize; HUES];
     let mut found = HashMap::new();
     for ws in projects.firsts() {
-        let first = hue_of(&ws.project);
-        let hue = (0..HUES).map(|step| (first + step) % HUES).min_by_key(|&hue| taken[hue]).unwrap_or(first);
+        let hue = free_hue(&ws.project, &taken);
         taken[hue] += 1;
         found.insert(ws.root.as_str(), hue);
     }
@@ -1195,13 +1200,14 @@ impl Bar {
         let began = if one.since > 0 { one.since.saturating_add_signed(-self.ahead) } else { 0 };
         let times = agents.iter().map(|agent| agent.times).fold(Times { wrote: began, looked: began }, Times::or_later);
         let terminal = agents.first().map(|agent| agent.terminal);
+        let (letters, hue) = self.tile(&one.folder, &one.title);
         Entry {
             workspace: one.id.clone(),
             root: one.folder.clone(),
             project: one.title.clone(),
             terminal,
-            letters: self.badge(&one.folder, &one.title),
-            hue: one.title.bytes().fold(0, |sum, byte| sum + usize::from(byte)) % HUES,
+            letters,
+            hue,
             name: one.title.clone(),
             shared: 0,
             aside: String::new(),
@@ -1262,11 +1268,16 @@ impl Bar {
         shown
     }
 
-    /// The letters and the color a project goes by here.
+    /// The letters and the color a project goes by here. One that is still to
+    /// come is the next to be added, and has them already.
     pub fn tile(&self, root: &str, project: &str) -> (String, usize) {
         let mark = self.projects.marks.get(root);
         let letters = mark.map(|mark| mark.letters.clone()).filter(|letters| !letters.is_empty()).unwrap_or_else(|| self.badge(root, project));
-        (letters, mark.and_then(|mark| mark.hue).unwrap_or_else(|| hues(&self.projects).get(root).copied().unwrap_or_else(|| hue_of(project))))
+        let hue = mark.and_then(|mark| mark.hue).unwrap_or_else(|| {
+            let hues = hues(&self.projects);
+            hues.get(root).copied().unwrap_or_else(|| free_hue(project, &std::array::from_fn(|hue| hues.values().filter(|&&taken| taken == hue).count())))
+        });
+        (letters, hue)
     }
 
     /// What a project is called here, wherever it is named: the folder a
@@ -3181,6 +3192,15 @@ mod tests {
         };
         assert_eq!(coming(&mut bar), "working | Cloning…");
         assert_eq!(bar.arriving_shown(), [("local".to_owned(), "c1".to_owned())]);
+        // It keeps its color as it comes, also beside one that has the same.
+        for beside in ["orbit", "notes"] {
+            let hue = |bar: &Bar| bar.entries().iter().rfind(|entry| entry.project == "notes").unwrap().hue;
+            let mut on_its_way = listing(&[(beside, "", beside, "main", &[1])]);
+            on_its_way.projects.offers.arriving.push(Arriving { folder: "/there/notes".into(), title: "notes".into(), ..Arriving::default() });
+            let mut came = listing(&[(beside, "", beside, "main", &[1]), ("there", "", "there", "main", &[])]);
+            came.projects.workspaces[1].project = "notes".into();
+            assert_eq!(hue(&on_its_way), hue(&came), "{beside}");
+        }
         // The same number again is no news.
         assert!(bar.arrives("c1", Some(43)) && !bar.arrives("c1", Some(43)));
         assert_eq!(coming(&mut bar), "working | Cloning… 43%");
