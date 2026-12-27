@@ -294,6 +294,8 @@ private class InboxWays(private val fleet: Fleet, private val context: Context, 
         when (goes) {
             is InboxRow.Goes.Tab -> fleet.show(host, goes.terminal)
             is InboxRow.Goes.Workspace -> host.workspace(goes.id)?.let { host.projects.activate(fleet, it) } ?: say(R.string.inbox_gone)
+            is InboxRow.Goes.Coming -> host.projects.listing.coming.firstOrNull { it.id == goes.id }?.let { fleet.open(it, host) }
+                ?: host.workspace(goes.id)?.let { host.projects.activate(fleet, it) } ?: say(R.string.inbox_gone)
             is InboxRow.Goes.Pull -> host.workspace(goes.workspace)?.let { fleet.openRow(PullPage(host, it, goes.number, goes.of, goes.link)) } ?: context.openOut(goes.link)
             is InboxRow.Goes.Page -> context.openOut(goes.link)
             is InboxRow.Goes.Task -> if (goes.id != null) fleet.openRow(TaskPage(host, goes.id)) else find(host, goes.name)
@@ -351,7 +353,7 @@ private fun Computer.inboxRows(fleet: Fleet, words: InboxWords): List<InboxRow> 
         workspaces = listing.associate { row ->
             row.id to InboxComputer.Place(visibleText(row.project), visibleText(row.displayName), row.apart, row.repositories.associate { it.name to it.id })
         },
-        projects = listing.associate { it.root to visibleText(it.project) },
+        projects = listing.associate { it.root to visibleText(it.project) }, coming = projects.listing.coming.mapTo(HashSet()) { it.id },
         pulls = board.pulls.keys.mapNotNull { of -> board.pull(of)?.let { of to it } }.toMap(),
         tasks = schedule.tasks?.let { InboxComputer.Read(it, schedule.clock.now) }, mutes = board.noticeBook::mutes).rows()
 }

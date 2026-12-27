@@ -145,6 +145,8 @@ internal data class InboxRow(
         data class Tab(val terminal: Int) : Goes
         /** The workspace of a tab that was closed since. */
         data class Workspace(val id: String) : Goes
+        /** A repository that did not come here, or is still on its way: its page, or its chat, as from the list. */
+        data class Coming(val id: String) : Goes
         /** [of]: whose it is, the workspace's or that of one of its repositories, by its id. */
         data class Pull(val workspace: String, val number: Long?, val link: String, val of: String = workspace) : Goes
         data class Page(val link: String) : Goes
@@ -188,6 +190,8 @@ internal class InboxComputer(
     val pulls: Map<String, PullNote> = emptyMap(),
     val tasks: Read<List<JSONObject>>? = null,
     val mutes: (Notice) -> Boolean = { false },
+    /** The ids of the repositories that are on their way here, or did not come and wait for their person. */
+    val coming: Set<String> = emptySet(),
 ) {
     /** An agent or a Helper of the list: called there as here. */
     class Agent(
@@ -384,6 +388,7 @@ internal class InboxComputer(
             plan -> InboxRow.Goes.Usage
             notice.terminal in tabs -> InboxRow.Goes.Tab(notice.terminal)
             home in workspaces -> InboxRow.Goes.Workspace(home)
+            home in coming -> InboxRow.Goes.Coming(home)
             notice.link.isNotEmpty() -> InboxRow.Goes.Page(notice.link)
             notice.terminal != 0 || notice.workspace.isNotEmpty() -> InboxRow.Goes.Gone
             else -> InboxRow.Goes.Nowhere

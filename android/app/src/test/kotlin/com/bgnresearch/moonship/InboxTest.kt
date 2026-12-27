@@ -34,9 +34,9 @@ class InboxTest {
     private fun computer(news: InboxNews, agents: List<InboxComputer.Agent> = emptyList(), tabs: Set<Int> = emptySet(), unseen: Set<Int> = emptySet(),
         workspaces: Map<String, InboxComputer.Place> = emptyMap(), projects: Map<String, String> = emptyMap(),
         pulls: Map<String, PullNote> = emptyMap(), tasks: InboxComputer.Read<List<JSONObject>>? = null, ahead: Long = 0,
-        muted: Set<String> = emptySet()) =
+        muted: Set<String> = emptySet(), coming: Set<String> = emptySet()) =
         InboxComputer("mac", InboxWords({ id, _ -> said[id] ?: "?" }), now = 2000, ahead, news, agents, tabs, unseen, workspaces, projects, pulls, tasks,
-            mutes = { it.workspace in muted }).rows()
+            mutes = { it.workspace in muted }, coming).rows()
 
     private fun agent(terminal: Int, name: String, signal: Signal, line: String, ago: Long? = null, maker: AgentProgram? = AgentProgram.Claude, project: String = "orbit",
         plan: PlanStop? = null, apart: Boolean = false) =
@@ -95,6 +95,16 @@ class InboxTest {
         assertTrue(!happened[1].past && happened[1].sign == Signal.Done && happened[1].state == Signal.Done.label)
         assertEquals(listOf(listOf(5L), emptyList()), happened.map { it.unread })
         assertEquals(listOf(4L), waiting.last().unread)
+    }
+
+    /** The words that were written for it wait behind its row: nothing says that they are gone. */
+    @Test fun aRepositoryThatDidNotComeLeadsToItsPage() {
+        val news = news(notice(9, "failed", "Couldn’t clone arena", """"workspace":"c1","body":"github.com did not answer.""""))
+        val row = computer(news, coming = setOf("c1")).single()
+        assertEquals(listOf("Couldn’t clone arena", "github.com did not answer.", Goes.Coming("c1")), listOf(row.title, row.line.text, row.goes))
+        // Its page took them back.
+        assertEquals(Goes.Gone, computer(news).single().goes)
+        assertEquals(Goes.Workspace("c1"), computer(news, workspaces = mapOf("c1" to InboxComputer.Place("arena", "arena"))).single().goes)
     }
 
     @Test fun aRowLeadsToWhatItIsOf() {
