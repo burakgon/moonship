@@ -127,6 +127,12 @@ public struct ChatItem: Sendable, Equatable, Identifiable {
         return by.isEmpty || by == "Terminal" ? nil : by
     }
 
+    /// Who changes it while it waits (0.50): nothing of the queue goes until they are done.
+    public var changing: String? { fields["changing"]?["by"]?.string }
+    /// The folder a message was written for, where the conversation works in another by now
+    /// (0.50): it goes by its own Send alone.
+    public var written: String? { kind == "user" ? fields["for"]?.string.flatMap { $0.isEmpty ? nil : $0 } : nil }
+
     /// The part of Moonship that gave these words, as its watcher of pull requests does: a client
     /// draws them as Moonship's, never as the person's (`chat::part_of`).
     public var part: String? {
@@ -209,6 +215,52 @@ public struct ChatState: Sendable, Equatable {
     public var compacting: Double? { fields["compacting"]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
     /// The list of what the agent does, while one stands over the field (0.49).
     public var todos: ChatTodos? { ChatTodos(fields["todos"]) }
+    /// The repository that is cloned for it, until its folder is there (0.50).
+    public var clone: ChatClone? { ChatClone(fields["clone"]) }
+    /// The files that it waits for from the computer its project came from (0.50),
+    /// each from the folder of that project on.
+    public var wants: [String] { (fields["wants"]?.array ?? []).compactMap { $0["path"]?.string } }
+    /// It goes on in another folder than it did, while that can be taken back (0.50).
+    public var moved: ChatMoved? { ChatMoved(fields["moved"]) }
+    /// The folder it works in, where its program tells that as it changes (0.50).
+    public var folder: String? { fields["folder"]?.string.flatMap { $0.isEmpty ? nil : $0 } }
+}
+
+/// The repository that is cloned for a chat (0.50): what is written waits for it.
+public struct ChatClone: Sendable, Equatable {
+    /// `server/owner/name`.
+    public let address: String
+    public let folder: String
+    /// One number for the whole.
+    public let percent: Int?
+    /// The server that nothing comes from.
+    public let waits: String?
+    public let stopping: Bool
+
+    init?(_ value: ChatValue?) {
+        guard let value, let address = value["address"]?.string, let folder = value["folder"]?.string
+        else { return nil }
+        (self.address, self.folder) = (address, folder)
+        percent = value["percent"]?.int.map { min(100, max(0, $0)) }
+        waits = value["waits"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        stopping = value["stopping"]?.bool ?? false
+    }
+
+    public var repository: RepositoryPlace? { RepositoryPlace(origin: address) }
+}
+
+/// Where a conversation goes on that was in no project (0.50), and what stayed
+/// in the folder it was in.
+public struct ChatMoved: Sendable, Equatable {
+    public let folder, left: String
+    public let undo: Bool
+
+    init?(_ value: ChatValue?) {
+        guard let folder = value?["folder"]?.string, !folder.isEmpty else { return nil }
+        self.folder = folder
+        left = value?["left"]?.string ?? ""
+        undo = value?["undo"]?.bool ?? false
+    }
 }
 
 /// What the agent does now, as one line says it (0.48).
@@ -396,6 +448,10 @@ public final class ChatSession {
     }
 
     public func item(_ id: String) -> ChatItem? { items.first { $0.id == id } }
+    /// The folder the conversation works in, by what its program said last.
+    public var folder: String? {
+        state?.folder ?? state?.moved?.folder ?? hello.flatMap { $0.folder.isEmpty ? nil : $0.folder }
+    }
     /// Whether all that came after it is held, and so all that is in it.
     public func follows(_ item: ChatItem) -> Bool { floor.map { item.at >= $0 } ?? true }
     /// Whether a finished turn is asked for to have all that is in it: it was told

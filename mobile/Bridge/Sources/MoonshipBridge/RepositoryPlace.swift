@@ -113,7 +113,8 @@ public struct RepositoryPlace: Codable, Hashable, Sendable {
     /// What the address of Git's or of a page names: nil where it has no owner
     /// or no name.
     private static func read(_ url: String) -> RepositoryPlace? {
-        guard url.utf8.count <= 2048, !url.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
+        guard url.utf8.count <= 2048,
+            !url.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
             let (host, rest) = parts(of: url)
         else { return nil }
         var server = host.lowercased()

@@ -68,12 +68,47 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     private let pinned, archived: Loose<Bool>?
     private let added: Loose<Int>?
     private let repositories: Loose<ProjectRepository.Row>?
+    /// Since 0.50: on the row of a project's own folder its repository and the
+    /// others it knows of; on that of a folder in no project what it is, and
+    /// what was made in it; on any what came here out of no project.
+    private let origin: Loose<String>?
+    private let remotes: Loose<[String]>?
+    private let gone, missing, temp, general, saved: Loose<Bool>?
+    private let madeFolders: Loose<Lossy<MadeFolder>>?
+    private let movedHere: Loose<Lossy<MovedWork>>?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, root, project, name, folder, branch, deletable, terminals, git, shared, lastStart, color, mark, pinned
+        case archived, added, repositories, origin, remotes, gone, missing, temp, general, saved
+        case madeFolders = "made"
+        case movedHere = "moved"
+    }
 
     /// Its Git repositories, where the computer tells them: there are more
     /// than one, or its folder has no Git of its own and holds some. The one
     /// that agents start in comes first. A project of one repository has
     /// none here: the row alone stands for it.
     public var repos: [ProjectRepository] { repositories?.value?.all ?? [] }
+
+    /// The repository of its project's folder, on the server that has it.
+    public var repository: RepositoryPlace? { origin?.value.flatMap(RepositoryPlace.init(origin:)) }
+    /// The others that folder has as remotes: where it is a fork, what it is
+    /// one of.
+    public var upstreams: [String] { Array((remotes?.value ?? []).prefix(64)) }
+    /// Its folder is not there any more.
+    public var isGone: Bool { gone?.value == true || missing?.value == true }
+    /// It is in no project: something runs in this folder, or did.
+    public var isLoose: Bool { temp?.value == true }
+    /// Its folder is one for files of all kinds, as the home folder: it never
+    /// becomes a project.
+    public var isGeneral: Bool { general?.value == true }
+    /// A conversation in it comes back after a restart.
+    public var isSaved: Bool { saved?.value == true }
+    /// The folders that agents made in it, each by its Terminal.
+    public var made: [MadeFolder] { madeFolders?.value?.items ?? [] }
+    /// The conversations that came here out of no project, while that can be
+    /// taken back.
+    public var moved: [MovedWork] { movedHere?.value?.items ?? [] }
 
     /// Its project stands before the others in every list.
     public var isPinned: Bool { pinned?.value == true }
@@ -202,10 +237,20 @@ public struct ProjectCatalog: ProjectResponse {
     public private(set) var byItself: ByItself?
     /// How Moonship is set up in its agents (0.43).
     public private(set) var agentSetup: MoonshipSetup?
+    /// It makes, clones and adds the folder of a start (0.50): ``BeginOrder``.
+    public private(set) var begins = false
+    /// It turns a conversation without a project into one (0.50): ``TurnLook``.
+    public private(set) var turns = false
+    /// The folders that something runs in there, or did, and that are in no
+    /// project (0.50), each as a row of its own.
+    public private(set) var temps = [ProjectWorkspace]()
+    /// The repositories that it is cloning as projects (0.50).
+    public private(set) var coming = [ComingProject]()
 
     private enum Key: String, CodingKey {
         case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
-        case actions, pullRequests, ports, groups, network, byItself, agentSetup
+        case actions, pullRequests, ports, groups, network, byItself, agentSetup, temps, coming, turns
+        case begins = "begin"
         case arranges = "projectOrder"
         case holdsRepositories = "projectRepositories"
         case named = "sharedWorkspaces"
@@ -240,6 +285,15 @@ public struct ProjectCatalog: ProjectResponse {
         network = (try? list.decodeIfPresent(UInt64.self, forKey: .network)) ?? nil
         byItself = (try? list.decodeIfPresent(ByItself.self, forKey: .byItself)) ?? nil
         agentSetup = (try? list.decodeIfPresent(MoonshipSetup.self, forKey: .agentSetup)) ?? nil
+        begins = ((try? list.decodeIfPresent(Int.self, forKey: .begins)) ?? nil) ?? 0 > 0
+        turns = ((try? list.decodeIfPresent(Int.self, forKey: .turns)) ?? nil) ?? 0 > 0
+        let ids = Set(workspaces.map(\.id))
+        temps = ((try? list.decode(Lossy<ProjectWorkspace>.self, forKey: .temps))?.items ?? []).filter {
+            $0.folder.hasPrefix("/") && !ids.contains($0.id)
+        }
+        coming = ((try? list.decode(Lossy<ComingProject>.self, forKey: .coming))?.items ?? []).filter {
+            !ids.contains($0.id)
+        }
         if arranges {
             let told = (try? list.decode(Lossy<ProjectGroup>.self, forKey: .groups))?.items ?? []
             groups = ProjectGroup.holding(told, of: workspaces)
@@ -424,6 +478,8 @@ struct Lossy<Element: Decodable & Sendable>: Decodable, Sendable {
     }
 }
 
+extension Lossy: Equatable where Element: Equatable {}
+
 struct ProjectLaunch: ProjectResponse {
     let version: Int
     let terminal: TerminalID
@@ -440,7 +496,10 @@ public struct ProjectRequest: Sendable {
     var readOnly: Bool {
         switch args.first {
         case "list", "ship", "bases", "files", "conversations", "pulls", "pull-page", "pull-log": true
+        case "places", "look", "check", "left", "left-file", "coming", "turn-look": true
         case "actions", "ports": args.count == 2
+        // Of a person's own on GitHub; those of a project by its folder.
+        case "repositories": args.dropFirst().first?.hasPrefix("--") == true
         default: false
         }
     }
@@ -708,7 +767,8 @@ extension ProjectWorkspace {
         return ProjectWorkspace(
             id: repo.id, root: repo.source, project: project, name: name, folder: repo.folder, branch: repo.branch,
             deletable: deletable, terminals: terminals, git: true, shared: shared, lastStart: nil, color: color, mark: mark,
-            pinned: pinned, archived: archived, added: added, repositories: nil)
+            pinned: pinned, archived: archived, added: added, repositories: nil, origin: nil, remotes: nil, gone: nil,
+            missing: nil, temp: nil, general: nil, saved: nil, madeFolders: nil, movedHere: nil)
     }
 
     /// What names it on every connection, to keep while the app is closed.
