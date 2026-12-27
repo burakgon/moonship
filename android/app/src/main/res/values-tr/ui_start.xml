@@ -94,7 +94,7 @@
     <string name="start_new">Yeni klasör, boş, Git’li.</string>
     <string name="start_new_plain">Yeni klasör, boş, Git’siz: dal ve kontrol noktası olmaz.</string>
     <string name="start_new_inside">%1$s klasörünün içinde.</string>
-    <string name="start_new_makes">%1$s da oluşturulur.</string>
+    <string name="start_new_makes">%1$s klasörü de oluşturulur.</string>
     <string name="start_unnamed">Adında bir harf ya da rakam olsun.</string>
     <string name="start_repository">Bu, bir deponun adresi.</string>
     <string name="start_address">Bu bir ad değil, adres.</string>

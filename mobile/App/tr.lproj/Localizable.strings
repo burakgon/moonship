@@ -2670,7 +2670,7 @@
 "Not there: %@" = "Orada yok: %@";
 "Begin with" = "Şununla başlayın";
 "An empty folder, with Git" = "Boş bir klasör, Git’li";
-"Any folder on %@, with or without Git" = "%@ Git’li ya da Git’siz herhangi bir klasör";
+"Any folder on %@, with or without Git" = "%@ herhangi bir klasör, Git’li ya da Git’siz";
 "From your GitHub or any address" = "GitHub’ınızdan ya da bir adresten";
 "Have it already?" = "Zaten var mı?";
 /* 0.50: starting work: what is asked */
