@@ -27,8 +27,14 @@ final class ListKeeper {
     @ObservationIgnored private var settles = Date.distantPast
     @ObservationIgnored private var early: UInt64?
     @ObservationIgnored private var again: Task<Void, Never>?
+    /// How often it was put in order again for a person who had used it before:
+    /// what they saw of it then is somewhere else, and they see it from its top.
+    @ObservationIgnored private(set) var renewals = 0
+    /// A hand held the order since it was made last.
+    @ObservationIgnored private var held = false
     @ObservationIgnored private let store: UserDefaults
-    @ObservationIgnored private let now: () -> Date
+    /// What time it is; the tests have a clock of their own.
+    @ObservationIgnored var now: () -> Date
 
     /// A computer is not waited for longer than so, and a finger that was
     /// lifted so long ago is about to press nothing.
@@ -66,7 +72,7 @@ final class ListKeeper {
         if order.free(second), touched < settles {
             early = early ?? second
         } else {
-            early = nil
+            (early, held) = (nil, true)
             order.touch(second)
         }
     }
@@ -84,7 +90,10 @@ final class ListKeeper {
             drawer.told { here($0, $1, ahead: drawer.ahead) }
         }
         defer { save() }
-        guard let first = early else { return order.take(second, told) }
+        guard let first = early else {
+            renew()
+            return order.take(second, told)
+        }
         guard !down, now().timeIntervalSince(touched) >= Self.rest else {
             // Nothing changes its place under a finger.
             order.touch(second)
@@ -92,14 +101,20 @@ final class ListKeeper {
             look(after: Self.rest)
             return order.take(second, told)
         }
+        renew()
         let shown = order.take(second, told)
         if !waits || now() >= settles {
-            early = nil
+            (early, held) = (nil, true)
             order.touch(first)
         } else {
             look(after: settles.timeIntervalSince(now()))
         }
         return shown
+    }
+
+    /// Before it is taken: it is made anew where nobody holds it any more.
+    private func renew() {
+        if held, order.free(second) { (held, renewals) = (false, renewals + 1) }
     }
 
     private func look(after wait: TimeInterval) {

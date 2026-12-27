@@ -271,6 +271,7 @@ struct WorkspaceList: View {
         let _ = minute
         let hosts = computers
         let page = page(of: hosts, search)
+        let renewals = fleet.list.renewals
         let lit = focus.flatMap(page.lit)
         let talks = hosts.flatMap { host in conversations(on: host, search).map { Found(talk: $0, host: host) } }
         let away = search.isEmpty && filter == .all && hosts.count > 1 ? page.unheard(of: hosts).away : []
@@ -320,6 +321,7 @@ struct WorkspaceList: View {
             line = NetworkLine(fleet)
         }
         .onDisappear { seen = false }
+        .onChange(of: renewals) { fleet.hand.toTop() }
         .task(id: NetworkLine(fleet)) { await say(NetworkLine(fleet)) }
         // Nothing runs while the list is not seen.
         .task(id: seen && phase == .active) {

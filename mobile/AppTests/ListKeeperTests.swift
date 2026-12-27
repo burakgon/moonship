@@ -93,6 +93,41 @@ import Testing
         #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
     }
 
+    /// Put in order again for a person who used it before, it is seen from its
+    /// top: once, and never while they use it.
+    @Test func theListIsSeenFromItsTopOnceItWasMadeAnew() {
+        let phone = Phone()
+        defer { phone.end() }
+        let keeper = phone.keeper()
+        let all = [phone.project("orbit", 600), phone.project("notes", 7200)]
+        func renewals() -> Int {
+            _ = keeper.take(all)
+            return keeper.renewals
+        }
+        #expect(renewals() == 0, "It begins there")
+        phone.now += 11
+        keeper.touch()
+        #expect(renewals() == 0)
+        phone.now += 3500
+        #expect(renewals() == 0)
+        phone.now += 200
+        keeper.returned()
+        #expect(renewals() == 1)
+        #expect(renewals() == 1)
+        // The first touch comes while the computers still tell theirs.
+        keeper.touch()
+        phone.now += 2
+        #expect(renewals() == 1)
+        // Two hours later that touch comes before the list was looked at.
+        phone.now += 7200
+        keeper.returned()
+        keeper.touch()
+        #expect(renewals() == 1, "Under the finger nothing moves")
+        phone.now += 2
+        #expect(renewals() == 2)
+        #expect(renewals() == 2)
+    }
+
     /// One that never answers is not waited for longer than ten seconds.
     @Test func aComputerThatDoesNotAnswerKeepsNoListOpen() {
         let phone = Phone()

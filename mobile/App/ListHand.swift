@@ -35,6 +35,12 @@ final class ListHand {
         return there.isDescendant(of: list) || list.isDescendant(of: there)
     }
 
+    /// Shows the list from its top, as one that was just opened.
+    func toTop() {
+        guard let list, !list.isTracking else { return }
+        list.setContentOffset(CGPoint(x: list.contentOffset.x, y: -list.adjustedContentInset.top), animated: false)
+    }
+
     private var atTop: Bool { list.map { $0.contentOffset.y <= 4 - $0.adjustedContentInset.top } ?? true }
 
     /// Waits until nobody has a hand on the list, for what moves all that

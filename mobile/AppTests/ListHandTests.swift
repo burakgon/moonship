@@ -7,9 +7,9 @@ import XCTest
 /// While a person has a hand on the list nothing of it moves away from under
 /// that, and what a hand did to it stays.
 @MainActor final class ListHandTests: XCTestCase {
-    /// Three projects, each with an agent; that of the last waits.
-    private func stage() async throws -> Stage {
-        let rows = ["shop", "orbit", "atlas"].enumerated().map { at, name in
+    /// These projects, each with an agent; that of the third waits.
+    private func stage(_ names: [String] = ["shop", "orbit", "atlas"]) async throws -> Stage {
+        let rows = names.enumerated().map { at, name in
             #"""
             {"id":"\#(name)","project":"\#(name)","root":"/w/\#(name)","name":"\#(name)","folder":"/w/\#(name)",
             "branch":"main","terminals":[\#(at + 1)],"git":true}
@@ -18,14 +18,15 @@ import XCTest
         let told = #"{"version":1,"agents":[],"begin":1,"workspaces":[\#(rows.joined(separator: ","))]}"#
         let stage = try await Stage(["list": { _ in told }])
         let host = stage.host
-        for id: TerminalID in 1...3 {
+        let ids = names.indices.map { TerminalID($0 + 1) }
+        for id in ids {
             var facts = Facts(id: id)
             (facts.program, facts.app, facts.status) = ("claude", "claude-code", id == 3 ? "blocked" : "working")
             facts.title = "Agent \(id)"
             host.facts[id] = facts
             host.terminals[id] = Terminal(id: id, host: host)
         }
-        host.layout.rows = [1, 2, 3].map { .terminal($0) }
+        host.layout.rows = ids.map { .terminal($0) }
         host.layout.list = ListState()
         host.projects.arrange(on: host)
         stage.fleet.compactColumn = .sidebar
@@ -98,6 +99,27 @@ import XCTest
         XCTAssertFalse(stage.has("network-more"), "It came under the finger")
         fleet.hand.finger(on: nil)
         try await stage.until("It does not come after that") { stage.has("network-more") }
+    }
+
+    /// After an hour without a touch the list is in another order: it is seen
+    /// from its top then, where what they wrote in last stands. While it is
+    /// used it stays where it was left.
+    func testTheListIsSeenFromItsTopOnceItsOrderWasMadeAnew() async throws {
+        let stage = try await stage((1...30).map { "work \($0)" })
+        defer { stage.close() }
+        let keeper = stage.fleet.list
+        try await stage.until("There is no list") { (stage.list?.contentSize.height ?? 0) > 2000 }
+        let list = try XCTUnwrap(stage.list)
+        let top = list.contentOffset.y
+        keeper.now = { .now.addingTimeInterval(20) }
+        keeper.touch()
+        list.setContentOffset(CGPoint(x: 0, y: 700), animated: false)
+        keeper.returned()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(list.contentOffset.y, 700, accuracy: 1)
+        keeper.now = { .now.addingTimeInterval(7200) }
+        keeper.returned()
+        try await stage.until("It stays down there") { abs(list.contentOffset.y - top) < 1 }
     }
 
     /// A drawer opens and shuts where it stands, whatever goes on in it, and
