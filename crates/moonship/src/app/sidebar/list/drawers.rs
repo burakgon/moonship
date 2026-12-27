@@ -120,7 +120,6 @@ impl List {
     pub(super) fn shut_by_hand(&self, drawer: &Drawer) -> bool {
         self.order.hands().any(|(key, hand)| *key == drawer.key && matches!(hand, Hand::Shut(_)))
     }
-
 }
 
 impl Bar {
@@ -322,9 +321,12 @@ impl Bar {
         self.lay_out(self.size, self.scale);
     }
 
-    /// What the window before this one had opened and shut by hand.
+    /// What the window before this one had opened and shut by hand. The file of
+    /// what was folded before 0.50 goes: it does not say when that was done.
     pub fn drawers_as_before(&mut self) {
-        let kept = hands_path().and_then(|path| crate::notifications::read_limited(&path, 1 << 20)).unwrap_or_default();
+        let Some(path) = hands_path() else { return };
+        let _ = std::fs::remove_file(path.with_file_name("folded"));
+        let kept = crate::notifications::read_limited(&path, 1 << 20).unwrap_or_default();
         self.list.kept = String::from_utf8_lossy(&kept).into_owned();
         self.list.order = order::Order::with_hands(hands_from(&self.list.kept));
     }
@@ -386,7 +388,63 @@ fn hand_lines<'a>(hands: impl Iterator<Item = (&'a String, &'a Hand)>) -> String
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{agent, listing, names, wrote};
     use super::*;
+
+    /// Two projects, each with a conversation in its own folder.
+    fn two() -> Bar {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("atlas", "", "atlas", "main", &[2])]);
+        [1, 2].iter().for_each(|&id| agent(&mut bar, id, "idle", ""));
+        wrote(&mut bar, &[(1, 600), (2, 60)]);
+        names(&mut bar);
+        bar
+    }
+
+    #[test]
+    fn nothing_moves_under_a_hand_and_whoever_comes_back_finds_the_order_of_now() {
+        let mut bar = two();
+        assert_eq!(names(&mut bar), ["workspace atlas", "agent 2", "workspace orbit", "agent 1"]);
+        // Somebody writes in the lower one, and uses the window meanwhile.
+        bar.touch(false);
+        wrote(&mut bar, &[(1, 5), (2, 60)]);
+        assert_eq!(names(&mut bar), ["workspace atlas", "agent 2", "workspace orbit", "agent 1"]);
+        // An hour without a hand on it: it is made anew as time goes by, and
+        // the window hears that something moved.
+        let now = crate::core::seconds();
+        bar.list.order.touch(now - 3601);
+        assert!(bar.order_moves());
+        bar.lay_out((1280, 1200), 1.);
+        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "workspace atlas", "agent 2"]);
+        assert!(!bar.order_moves());
+        // The computer slept for as long: the first move of the pointer finds
+        // what is so now, but a press goes to what was under it.
+        wrote(&mut bar, &[(1, 5), (2, 1)]);
+        bar.list.taken = now - 7200;
+        assert!(!bar.touch(true));
+        assert_eq!(bar.list.drawers.iter().map(|drawer| drawer.key.as_str()).collect::<Vec<_>>(), ["local\t/code/orbit", "local\t/code/atlas"]);
+        bar.list.order.touch(now - 3601);
+        bar.list.taken = now - 7200;
+        assert!(bar.touch(false));
+        assert_eq!(bar.list.drawers.iter().map(|drawer| drawer.key.as_str()).collect::<Vec<_>>(), ["local\t/code/atlas", "local\t/code/orbit"]);
+        // From then on it holds again.
+        assert!(!bar.touch(false));
+    }
+
+    #[test]
+    fn a_drawer_opens_where_it_stands_for_what_is_gone_to_in_it_and_never_shuts_for_that() {
+        let mut bar = two();
+        bar.turn_drawer("local", "/code/orbit");
+        assert_eq!(names(&mut bar), ["workspace atlas", "agent 2", "workspace orbit"]);
+        assert_eq!((bar.drawer_open("local", "/code/orbit"), bar.drawer_open("local", "/code/atlas")), (Some(false), Some(true)));
+        // By Search, by an alert or with a key.
+        bar.look_at(1);
+        assert_eq!(bar.drawer_open("local", "/code/orbit"), Some(true));
+        bar.open_drawer("local", "/code/orbit");
+        assert_eq!(names(&mut bar), ["workspace atlas", "agent 2", "workspace orbit", "agent 1"]);
+        // One that is nowhere has none to open.
+        assert_eq!(bar.drawer_open("workbench", "/code/orbit"), None);
+        bar.open_drawer("workbench", "/code/orbit");
+    }
 
     #[test]
     fn what_a_hand_did_to_the_drawers_reads_back() {

@@ -203,7 +203,7 @@ mod tests {
             assert!(words(&bar).iter().any(|(word, ..)| word == asks));
         }
         assert_eq!(tip(&bar, "workspace local.asks"), "asks · orbit · /ws/asks · In its own window\nClaude Code · Allow edit?");
-        assert_eq!(tip(&bar, "workspace local.notes"), "notes · /home/notes · In its own window");
+        assert_eq!(tip(&bar, "temp local.notes"), "notes · /home/notes · In its own window");
         assert_eq!(tip(&bar, "project local.lumen"), "lumen · In its own window");
         assert_eq!(tip(&bar, "workspace local.orbit"), "orbit · next · /code/orbit");
         // One on its way out says that alone.

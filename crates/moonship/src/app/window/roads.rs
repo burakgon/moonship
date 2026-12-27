@@ -49,16 +49,20 @@ impl Viewer {
         if !told && !self.main() {
             return None;
         }
-        let holds = match action {
-            action => bar.leads_to(action),
-        };
-        self.another(computer, holds)
+        self.another(computer, bar.leads_to(action))
     }
 
     /// The computer a press in a list is about.
     fn computer_of<'a>(&'a self, action: &'a Action) -> &'a str {
         match action {
-            Action::Open { computer, .. } | Action::Work { computer, .. } | Action::Project { computer, .. } | Action::Add { computer, .. } | Action::Agent { computer, .. } | Action::Helper { computer, .. } => computer,
+            Action::Open { computer, .. }
+            | Action::Work { computer, .. }
+            | Action::Project { computer, .. }
+            | Action::Coming { computer, .. }
+            | Action::Add { computer, .. }
+            | Action::Temp(computer)
+            | Action::Agent { computer, .. }
+            | Action::Helper { computer, .. } => computer,
             _ => self.connection.name(),
         }
     }

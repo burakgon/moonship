@@ -220,14 +220,17 @@ impl Starting {
 }
 
 impl Viewer {
-    /// The page for the project in front, or the one used last. Where it
-    /// is there, the keys go to its words again.
+    /// The page for the project in front, or for the folder in front that is
+    /// none, or for the project used last. Where it is there, the keys go to
+    /// its words again.
     pub(super) fn new_selected_workspace(&mut self, view: View) {
         if self.starting.writing() {
             return self.write_on(view);
         }
         let Some(bar) = &self.bar else { return };
-        if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
+        if let Some(loose) = bar.loose_in_front().map(|ws| ws.id.clone()) {
+            self.new_work_at(view, &loose);
+        } else if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
             self.compose(view, Some(source), To::Usual);
         } else if bar.projects.ready && !self.main() {
             // A temp project's: the main window knows the project used last.

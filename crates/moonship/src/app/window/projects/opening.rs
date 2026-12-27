@@ -840,7 +840,7 @@ impl Viewer {
         }
         self.project_actions.failure = None;
         if let Some((computer, then)) = self.project_actions.again.take() {
-            self.go_to_computer(view, computer, then);
+            self.go_again(view, computer, then);
         }
         view.request_frame();
         true
@@ -1451,7 +1451,10 @@ impl Viewer {
     fn opening_area(&self, says: &str) -> (Rect, Vec<String>) {
         let again = self.project_actions.failure.as_ref().and(self.project_actions.again.as_ref());
         let button = again.map_or(0, |_| crate::app::look::button_wide(crate::app::computers::TRY_AGAIN, false, self.glyphs.scale));
-        let (area, lines) = self.said_at_foot(says, (self.glyphs.scale * 84.).round() as i32 + button, HIGH);
+        // The words begin at 34 and end 38 before "Esc", or 12 before the
+        // button, which stands 48 from the end.
+        let beside = if button > 0 { 34. + 12. + 48. } else { 84. };
+        let (area, lines) = self.said_at_foot(says, (self.glyphs.scale * beside).round() as i32 + button, HIGH);
         let low = self.told_of().is_some_and(|job| job.asks() && job.question.as_ref().is_some_and(|asked| asked.low));
         let y = if low { self.main_workspace().y + (self.glyphs.scale * 16.).round() as i32 } else { area.y };
         (Rect { y, ..area }, lines)
@@ -1526,7 +1529,7 @@ impl Viewer {
         let end = area.x + area.width - p.px(12.);
         p.text(Rect { x: end - p.px(30.), width: p.px(30.), ..area }, "Esc", Style::Note, Align::End, chrome.tertiary);
         let again = self.again_button();
-        let to = again.map_or(end - p.px(34.), |button| button.x - p.px(8.));
+        let to = again.map_or(end - p.px(34.), |button| button.x - p.px(12.));
         for (n, line) in lines.iter().enumerate() {
             p.text(Rect { x, y: area.y + p.px(super::super::link::LINE) * n as i32, width: to - x, ..area }, line, Style::Tab, Align::Start, chrome.label);
         }

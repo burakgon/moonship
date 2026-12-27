@@ -279,7 +279,7 @@ mod tests {
         for (holds, rows) in [
             (Holds::Project("/code/orbit".into()), ["workspace local.orbit ", "workspace local.Fix_the_login "].as_slice()),
             (fix(), &["project local.orbit ", "workspace local.Fix_the_login "]),
-            (Holds::Workspace("notes".into()), &["project local.No_Project ", "workspace local.notes "]),
+            (Holds::Workspace("notes".into()), &["project local.No_Project ", "temp local.notes "]),
         ] {
             let mut bar = window(holds.clone(), FIX, 1200);
             bar.foot.on = false;

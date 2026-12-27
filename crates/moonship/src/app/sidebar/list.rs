@@ -1530,11 +1530,16 @@ impl Bar {
         fixed
     }
 
-    /// The rows the keys ⌘1 to ⌘9 go to, in the list's order. A drawer that
-    /// is shut and a line of older rows give no other row its number; what
-    /// left the list has none: an archived workspace, an archived project
-    /// while those are not shown, and what a task's row stands for.
+    /// What a press on the row of that number does, for the keys ⌘1 to ⌘9.
     pub fn row_action(&self, number: usize) -> Option<Action> {
+        self.list.action(*self.numbered().get(number)?)
+    }
+
+    /// The rows those keys go to, in the list's order. A drawer that is shut
+    /// and a line of older rows give no other row its number; what left the
+    /// list has none: an archived workspace, an archived project while those
+    /// are not shown, and what a task's row stands for.
+    fn numbered(&self) -> Vec<Kind> {
         let mut rows = Vec::new();
         for drawer in &self.list.drawers {
             let first = &self.list.groups[drawer.group].rows[drawer.first];
@@ -1556,7 +1561,7 @@ impl Bar {
                 }
             }
         }
-        self.list.action(*rows.get(number)?)
+        rows
     }
 
     /// The tab a press on the row of a workspace shows, by its id.
@@ -1855,6 +1860,10 @@ impl Bar {
 
     pub(super) fn describe_list(&self, out: &mut String) {
         let _ = writeln!(out, "active-computer {} 0 0 0 0", self.list.active);
+        // How each other computer is, which its projects show by their look.
+        for group in self.list.groups.iter().filter(|group| group.name != "local") {
+            let _ = writeln!(out, "computer-way {} {}", group.name, group.status);
+        }
         if !self.listed() {
             return;
         }
@@ -1891,6 +1900,13 @@ impl Bar {
         for place in &self.list.places {
             self.describe_place(place, out);
         }
+        // What each of the keys for rows goes to, also where it has no line of
+        // its own.
+        out.push_str("numbered");
+        for (group, entry) in self.numbered().into_iter().take(9).filter_map(|kind| self.list.entry(kind)) {
+            let _ = write!(out, " {}.{}", group.name, word(&entry.name));
+        }
+        out.push('\n');
         self.describe_tidy(out);
     }
 
@@ -1952,6 +1968,10 @@ impl Bar {
         // In front is the workspace of what the Main area shows, whichever row
         // of it is lit.
         let front = if group.name == self.list.active && self.holds_front(entry) { "front" } else { "back" };
+        // A folder without a project, where shells alone are open in it.
+        if entry.temp {
+            return format!("temp {}.{} {rect} {} {front} {} | {}", group.name, word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0), entry.line);
+        }
         let mut line = format!("workspace {}.{} {rect} {} {front} {} {} | {}", group.name, word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0), word(&entry.aside), entry.line);
         if let Some((held, _)) = self.held_in(&entry.workspace) {
             let _ = write!(line, "\nworkspace-held {}.{} {rect} {held}", group.name, word(&entry.name));
@@ -2112,7 +2132,7 @@ mod tests {
         bar.groups_changed("local", vec![Group::local()]);
         let row = |line: &str| -> Option<(String, i32, i32, String)> {
             let mut words = line.splitn(7, ' ');
-            let kind = words.next().filter(|kind| ["workspace", "project", "agent", "helper", "coming", "older"].contains(kind))?;
+            let kind = words.next().filter(|kind| ["workspace", "project", "temp", "agent", "helper", "coming", "older"].contains(kind))?;
             let name = words.next()?.trim_start_matches("local.");
             let mut number = || words.next()?.parse::<i32>().ok();
             let (x, _, _, height) = (number()?, number()?, number()?, number()?);
@@ -2981,6 +3001,15 @@ mod tests {
         bar.projects.workspaces[0].git = true;
         bar.lay_out((1280, 800), 1.);
         assert!(!bar.describe().contains("open-folder"));
+        // With others in the list it is there while none of them has one, and
+        // one that told nothing so far does not hide it.
+        bar.projects.workspaces[0].git = false;
+        let offers = |bar: &mut Bar, told: bool, bare: bool| {
+            let other = Group { name: "studio".into(), status: "online".into(), told, bare, ..Group::local() };
+            bar.groups_changed("local", vec![Group::local(), other]);
+            bar.describe().contains("open-folder local ")
+        };
+        assert_eq!([(false, false), (true, true), (true, false)].map(|(told, bare)| offers(&mut bar, told, bare)), [true, true, false]);
     }
 
     #[test]
@@ -3007,7 +3036,7 @@ mod tests {
         for look in ["dark", "light", "oled"] {
             assert!(!bar.marks(&Theme::named(look).unwrap()).is_empty());
         }
-        assert_eq!(names(&mut bar), ["project No_Project", "agent 3", "workspace Old_notes", "workspace orbit", "agent 1"]);
+        assert_eq!(names(&mut bar), ["project No_Project", "agent 3", "temp Old_notes", "workspace orbit", "agent 1"]);
         // The shell beside the agent has no row: the heading is lit for it.
         let lit: Vec<_> = bar.list.places.iter().filter(|place| bar.in_front(place.kind)).map(|place| place.kind).collect();
         assert!(matches!(lit[..], [Kind::Project(..)]), "{lit:?}");
@@ -3016,7 +3045,7 @@ mod tests {
         let to = |id: &str, terminal: u32| Some(Action::Open { computer: "local".into(), workspace: id.into(), terminal: Some(terminal) });
         assert_eq!(press(&bar, "project local.No_Project"), Some(Action::Project { computer: "local".into(), project: String::new(), terminal: Some(3) }));
         assert_eq!(press(&bar, "project-new local.No_Project"), Some(Action::Temp("local".into())));
-        assert_eq!((press(&bar, "agent local.3"), press(&bar, "workspace local.Old_notes")), (goes_to(3), to("t2", 5)));
+        assert_eq!((press(&bar, "agent local.3"), press(&bar, "temp local.Old_notes")), (goes_to(3), to("t2", 5)));
         let (x, y) = middle(&bar, "project local.No_Project").unwrap();
         assert_eq!(bar.heading_at(x, y), None);
         // An agent there says in which folder it is.
@@ -3032,6 +3061,107 @@ mod tests {
         bar.projects.workspaces.retain(|ws| !ws.temp);
         bar.projects.index();
         assert_eq!(names(&mut bar), ["workspace orbit", "agent 1"]);
+    }
+
+    #[test]
+    fn a_conversation_has_one_name_in_its_row_on_its_tab_and_over_its_chat() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/w/fix", "Fix the scroll of the long list", "ms/fix", &[2, 3])]);
+        [2, 3].iter().for_each(|&id| agent(&mut bar, id, "idle", ""));
+        wrote(&mut bar, &[(2, 60), (3, 120)]);
+        bar.facts.get_mut(&3).unwrap().title = "Read the notes".into();
+        let named = |bar: &mut Bar, name: &str| {
+            let row = format!("workspace {}", name.replace(' ', "_"));
+            assert!(names(bar).contains(&row), "{row}: {:?}", names(bar));
+            assert_eq!((bar.name(2), bar.terminal_title(2)), (name.into(), name.into()));
+            assert_eq!(bar.name_held(&Holds::Workspace(bar.projects.workspaces[1].id.clone())).as_deref(), Some(name));
+            // The other agent of the work goes by its own.
+            assert_eq!(bar.name(3), "Read the notes");
+        };
+        // What it was asked for first, until its conversation has a title.
+        named(&mut bar, "Fix the scroll of the long list");
+        bar.facts.get_mut(&2).unwrap().title = "The list keeps its place".into();
+        named(&mut bar, "The list keeps its place");
+        // One that says no more than who is there is none.
+        bar.facts.get_mut(&2).unwrap().title = "Claude Code".into();
+        named(&mut bar, "Fix the scroll of the long list");
+        // What a person called the work stands before all of that.
+        bar.facts.get_mut(&2).unwrap().title = "The list keeps its place".into();
+        (bar.projects.workspaces[1].name, bar.projects.workspaces[1].named) = ("Scrolling".into(), true);
+        named(&mut bar, "Scrolling");
+        // An earlier version kept that at the tab.
+        bar.facts.get_mut(&2).unwrap().name = "Long list".into();
+        named(&mut bar, "Long list");
+        assert_eq!(bar.named_with(2), Some(("id-Fix the scroll of the long list".into(), true)));
+        assert_eq!(bar.named_with(3), None);
+    }
+
+    #[test]
+    fn a_project_on_its_way_says_how_far_it_is_and_has_nothing_that_needs_its_folder() {
+        let now = crate::core::seconds();
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        bar.projects.offers.arriving.push(Arriving { id: "c1".into(), key: "k".into(), folder: "/code/notes".into(), title: "notes".into(), since: now, ..Arriving::default() });
+        let coming = |bar: &mut Bar| {
+            shown(bar);
+            let scene = bar.describe();
+            assert!(!scene.contains("project-new local.notes"), "{scene}");
+            scene.lines().find(|line| line.starts_with("coming local.notes ")).unwrap().splitn(7, ' ').nth(6).unwrap().to_owned()
+        };
+        assert_eq!(coming(&mut bar), "working | Cloning…");
+        assert_eq!(bar.arriving_shown(), [("local".to_owned(), "c1".to_owned())]);
+        // The same number again is no news.
+        assert!(bar.arrives("c1", Some(43)) && !bar.arrives("c1", Some(43)));
+        assert_eq!(coming(&mut bar), "working | Cloning… 43%");
+        for look in ["dark", "light"] {
+            assert!(!bar.marks(&Theme::named(look).unwrap()).is_empty());
+        }
+        assert_eq!(press(&bar, "coming local.notes"), Some(Action::Coming { computer: "local".into(), id: "c1".into() }));
+        let (x, y) = middle(&bar, "coming local.notes").unwrap();
+        assert_eq!(bar.heading_at(x, y), None);
+        // It failed: it says why, and nobody is asked any more how far it is.
+        (bar.projects.offers.arriving[0].stage, bar.projects.offers.arriving[0].why) = (Stage::Failed, "The server did not answer.".into());
+        assert_eq!(coming(&mut bar), "failed | The server did not answer.");
+        assert_eq!(bar.arriving_shown(), []);
+        // It is a project now.
+        bar.projects.offers.arriving.clear();
+        assert_eq!(names(&mut bar), ["workspace orbit"]);
+        assert!(!bar.arrives("c1", None));
+    }
+
+    /// Before any computer was heard each project has its place, at half its
+    /// strength; and none moves as they answer one after the other.
+    #[test]
+    fn a_new_window_has_every_computer_in_its_place_before_one_of_them_answers() {
+        let there = |project: &str, ago: u64| {
+            let mut bar = listing(&[(project, "", project, "main", &[1])]);
+            agent(&mut bar, 1, "blocked", "May I?");
+            wrote(&mut bar, &[(1, ago)]);
+            bar.group(project, "online", "Online")
+        };
+        let mut kept = kept::Kept::default();
+        kept.hear(&[there("workbench", 60), there("attic", 7200)]);
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        agent(&mut bar, 1, "idle", "");
+        wrote(&mut bar, &[(1, 600)]);
+        bar.lay_out((1280, 1200), 1.);
+        let before = |name: &str| kept.group(name, "connecting", "Connecting…").unwrap();
+        let stands = |bar: &mut Bar, workbench: Group, attic: Group| {
+            bar.groups_changed("local", vec![Group::local(), workbench, attic]);
+            let scene = bar.describe();
+            scene.lines().filter(|line| line.starts_with("heading ")).map(|line| line.split(' ').enumerate().filter(|(at, _)| [1, 3, 6].contains(at)).map(|(_, word)| word.to_owned()).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>()
+        };
+        let first = stands(&mut bar, before("workbench"), before("attic"));
+        assert_eq!(first.iter().map(|line| line.rsplit(' ').next().unwrap()).collect::<Vec<_>>(), ["lost", "open", "lost"]);
+        // Nobody knows whether it still asks.
+        assert!(!bar.asks("workbench", &Row::Terminal(1)));
+        // A press on a row there says where it wants to go.
+        assert_eq!(press(&bar, "agent workbench.1"), Some(Action::Agent { computer: "workbench".into(), terminal: 1 }));
+        bar.touch(false);
+        for (workbench, attic) in [(there("workbench", 60), before("attic")), (there("workbench", 60), there("attic", 7200))] {
+            let now = stands(&mut bar, workbench, attic);
+            let order = |lines: &[String]| lines.iter().map(|line| line.split(' ').next().unwrap().to_owned()).collect::<Vec<_>>();
+            assert_eq!(order(&now), order(&first));
+        }
+        assert!(stands(&mut bar, there("workbench", 60), there("attic", 7200)).iter().all(|line| line.ends_with(" open")));
     }
 
     /// The line of the scene that begins so, and its rectangle.

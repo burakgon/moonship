@@ -400,7 +400,7 @@ mod tests {
             let (kind, rest) = line.split_once(' ')?;
             let name = rest.split(' ').next()?.trim_start_matches("local.");
             let star = if line.contains(" front ") { "*" } else { "" };
-            ["project", "workspace", "starting", "task"].contains(&kind).then(|| format!("{kind} {name}{star}"))
+            ["project", "workspace", "temp", "starting", "task"].contains(&kind).then(|| format!("{kind} {name}{star}"))
         };
         bar.describe().lines().filter_map(row).collect()
     }
@@ -681,7 +681,7 @@ mod tests {
             bar.starting.push(starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), failed: None });
             (rows(&mut bar), bar)
         };
-        let all = ["workspace orbit", "workspace skip", "starting 7", "workspace fix", "workspace atlas", "workspace port", "project No_Project", "workspace api", "workspace notes"];
+        let all = ["workspace orbit", "workspace skip", "starting 7", "workspace fix", "workspace atlas", "workspace port", "project No_Project", "temp api", "temp notes"];
         let lit = |rows: &[&str], front: &str| rows.iter().map(|row| if *row == front { format!("{row}*") } else { row.to_string() }).collect::<Vec<_>>();
         // Alone, the main window has it all.
         let (listed, bar) = see(&MAIN, &[]);
@@ -708,7 +708,7 @@ mod tests {
         // That of a folder without a project: its row in the drawer of all
         // those. Work kept from it goes to the project its folder is in.
         let (listed, bar) = see(&api, &open);
-        assert_eq!(listed, ["project No_Project", "workspace api*"]);
+        assert_eq!(listed, ["project No_Project", "temp api*"]);
         assert_eq!(numbers(&bar), ["id-api"]);
         assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(7), vec![vec![7]], Some("id-orbit")));
         // A workspace that left its project's window still has its row there.
@@ -894,7 +894,7 @@ mod tests {
             rows(&mut bar)
         };
         // Archived, its project is not in the main window's list.
-        assert_eq!(see(&MAIN), ["workspace atlas*", "workspace port", "project No_Project", "workspace api", "workspace notes"]);
+        assert_eq!(see(&MAIN), ["workspace atlas*", "workspace port", "project No_Project", "temp api", "temp notes"]);
         // A task's row stands for the workspaces its runs made, but in the
         // window of one of them.
         assert_eq!(see(&orbit), ["workspace orbit*", "workspace skip", "task nightly"]);

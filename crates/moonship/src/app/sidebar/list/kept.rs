@@ -92,7 +92,7 @@ impl Group {
     fn bare_bones(&self, now: u64) -> Group {
         let mut group = self.clone();
         group.rows.retain(|entry| entry.start.is_none() && entry.coming.is_none());
-        (group.heard, group.told, group.status) = (now, false, "retrying".into());
+        (group.heard, group.told, group.status, group.detail) = (now, false, "retrying".into(), String::new());
         group.tell(0);
         group
     }
@@ -323,4 +323,91 @@ fn agent_from(fields: &mut Fields<'_>) -> Option<Agent> {
         muted,
         pinned,
     })
+}
+
+#[cfg(test)]
+impl Kept {
+    /// What is kept where a computer once told one project, with an agent in
+    /// it: for the tests of whoever puts the list together.
+    pub fn of_one(computer: &str) -> Kept {
+        let mut bar = super::tests::listing(&[("notes", "", "notes", "main", &[4])]);
+        super::tests::agent(&mut bar, 4, "idle", "");
+        let mut kept = Kept::default();
+        kept.hear(&[bar.group(computer, "online", "Online")]);
+        kept
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{agent, listing, wrote};
+    use super::*;
+
+    /// A computer with a project that has a piece of work with two agents,
+    /// one of which asks, a row put away, and one that is on its way.
+    fn workbench() -> Group {
+        let mut bar = listing(&[("notes", "", "notes", "main", &[1]), ("notes", "/w/sync", "Sync across ağ", "ms/sync", &[2, 3]), ("orbit", "", "orbit", "main", &[4])]);
+        agent(&mut bar, 1, "idle", "Finished the list");
+        agent(&mut bar, 2, "blocked", "May I delete secret.txt?");
+        agent(&mut bar, 3, "working", "Reading");
+        agent(&mut bar, 4, "idle", "");
+        wrote(&mut bar, &[(1, 600), (2, 60), (3, 7200), (4, 90_000)]);
+        let done = Placed { put: Put::Snoozed(crate::core::seconds() + 3600), at: 100, why: crate::rows::Why::Person };
+        bar.sidebar.list = crate::rows::Told { marks: vec![(Row::Terminal(1), done)], ..Default::default() };
+        bar.sidebar.pinned = vec![3];
+        let coming = Arriving { id: "c1".into(), folder: "/code/hello".into(), title: "hello".into(), ..Default::default() };
+        bar.projects.offers.arriving.push(coming);
+        bar.projects.index();
+        bar.group("workbench", "online", "Online")
+    }
+
+    #[test]
+    fn what_a_computer_told_last_is_there_for_the_next_window_with_no_word_that_was_said() {
+        let told = workbench();
+        let mut kept = Kept::default();
+        kept.hear(&[Group::local(), told.clone()]);
+        assert_eq!(kept.names().collect::<Vec<_>>(), ["workbench"]);
+        let text = write(&kept.groups, true);
+        for said in ["Finished the list", "secret.txt", "Reading", "hello"] {
+            assert!(!text.contains(said), "{said}: {text}");
+        }
+        // Each row reads back as it was, and says how old it is.
+        let read = read(&text);
+        assert_eq!(write(&read, true), text);
+        let rows = |group: &Group| group.rows.iter().map(|entry| (entry.name.clone(), entry.times, entry.last, entry.agents.iter().map(|agent| (agent.terminal, agent.times, agent.put, agent.pinned)).collect::<Vec<_>>())).collect::<Vec<_>>();
+        assert_eq!(rows(&read[0]), rows(&Group { rows: told.rows.iter().filter(|entry| entry.coming.is_none()).cloned().collect(), ..told.clone() }));
+        assert!(read[0].lost() && read[0].heard > 0 && read[0].rows.iter().all(|entry| !entry.state.signed() && entry.line.is_empty()));
+        // While the way there is broken it stays as it is; it leaves with the
+        // person's own word.
+        for (status, stays) in [("retrying", true), ("connecting", true), ("failed", true), ("offline", false)] {
+            let mut kept = Kept { groups: read.clone(), ..Kept::default() };
+            kept.hear(&[Group { status: status.into(), rows: vec![], told: false, ..told.clone() }]);
+            assert_eq!(kept.group("workbench", "retrying", "").is_some(), stays, "{status}");
+        }
+        let mut gone = Kept { groups: read, ..Kept::default() };
+        gone.hear(&[Group::local()]);
+        assert_eq!(gone.names().count(), 0);
+    }
+
+    #[test]
+    fn a_kept_list_that_is_cut_short_or_of_another_version_gives_only_what_is_whole() {
+        let mut kept = Kept::default();
+        kept.hear(&[workbench()]);
+        let text = write(&kept.groups, true);
+        let whole = read(&text);
+        for at in (0..text.len()).filter(|&at| text.is_char_boundary(at)) {
+            let cut = read(&text[..at]);
+            assert!(cut.iter().flat_map(|group| &group.rows).count() <= whole[0].rows.len());
+        }
+        assert!(read(&text.replacen(FIRST, "moonship list 2", 1)).is_empty());
+        // A row whose line is broken takes its agents with it: they are not
+        // the row's before it.
+        let broken: String = text.lines().map(|line| if line.contains("Sync") { "row\tid\n".to_owned() } else { format!("{line}\n") }).collect();
+        let rows: Vec<_> = read(&broken)[0].rows.iter().map(|entry| (entry.name.clone(), entry.agents.len())).collect();
+        assert_eq!(rows, [("notes".to_owned(), 1), ("orbit".to_owned(), 1)]);
+        // A name keeps to its line and its field, whatever is in it.
+        assert_eq!(Line::new("row").text("one\ttwo\nthree").text("four").0, "row\tone two three\tfour");
+        // Nothing is cut into the middle of a letter.
+        assert_eq!([0, 1, 2, 3, 9].map(|shared| alike_in("ağ", shared)), [0, 1, 1, 3, 3]);
+    }
 }

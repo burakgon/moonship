@@ -151,7 +151,6 @@ impl Then {
     fn kept(&self) -> bool {
         matches!(self, Then::Terminal { .. } | Then::Told { .. })
     }
-
 }
 
 /// What a person waits for on a computer, until it answers.
@@ -159,6 +158,9 @@ impl Then {
 struct Visit {
     name: String,
     then: Then,
+    /// Whether it waits for a way that comes back by itself, and begins none
+    /// to a computer that the person let go of.
+    kept: bool,
     until: Instant,
     /// Whether the way there is seen to, where it needs that. The list of
     /// computers is up to a second old: a way that broke since stands in it
@@ -315,7 +317,8 @@ impl Fleet {
     /// Goes over to a computer as soon as it answers, unless that is so.
     pub(super) fn visit(&mut self, view: View, name: &str, then: Then) {
         if self.after.is_none() && !self.jobs.contains_key(name) {
-            self.awaits(view, Visit { name: name.to_owned(), then, until: Instant::now() + VISIT, begun: true, from: None });
+            let kept = then.kept();
+            self.awaits(view, Visit { name: name.to_owned(), then, kept, until: Instant::now() + VISIT, begun: true, from: None });
         }
     }
 
@@ -327,9 +330,9 @@ impl Fleet {
 
     /// Sees to the way to a computer that somebody waits for, where the list
     /// says that there is none now. Whether it said so.
-    fn sees_to(&mut self, view: View, name: &str, then: &Then) -> bool {
+    fn sees_to(&mut self, view: View, name: &str, kept: bool) -> bool {
         let away = self.away(name);
-        if then.kept() {
+        if kept {
             // What is kept for it waits as long as it takes to come back.
             if away {
                 let name = name.to_owned();
@@ -1326,8 +1329,8 @@ impl Viewer {
         if self.machine_blocked() && self.fleet.after.as_ref().is_some_and(|visit| visit.from.is_none()) {
             self.fleet.after = None;
         }
-        if let Some(Visit { name, then, until, begun, from }) = self.fleet.after.clone() {
-            if !begun && !self.fleet.jobs.contains_key(&name) && self.fleet.sees_to(view, &name, &then) {
+        if let Some(Visit { name, then, kept, until, begun, from }) = self.fleet.after.clone() {
+            if !begun && !self.fleet.jobs.contains_key(&name) && self.fleet.sees_to(view, &name, kept) {
                 if let Some(visit) = &mut self.fleet.after {
                     visit.begun = true;
                 }
@@ -1345,7 +1348,7 @@ impl Viewer {
                 if Instant::now() > until || !self.connection.stale() {
                     self.fleet.after = None;
                 }
-            } else if Instant::now() > until || then.kept() && !self.answers(&name) && !self.fleet.jobs.contains_key(&name) && !self.fleet.renews(&name) {
+            } else if Instant::now() > until || kept && !self.answers(&name) && !self.fleet.jobs.contains_key(&name) && !self.fleet.renews(&name) {
                 // It took too long, or the way was given up, or somebody
                 // disconnected it.
                 if let Some(visit) = self.fleet.after.take() {
@@ -1376,6 +1379,8 @@ impl Viewer {
         let why = match machine.map(|machine| machine.link) {
             Some(Link::Retrying(Some(trouble))) => trouble.while_retrying(),
             Some(Link::Failed(trouble)) => trouble.says,
+            // The person let go of it meanwhile.
+            Some(Link::Offline) => format!("{} is not connected.", visit.name),
             _ => match visit.name.as_str() {
                 "local" if cfg!(target_os = "macos") => "This Mac does not answer.".to_owned(),
                 "local" => "This computer does not answer.".to_owned(),
@@ -1745,11 +1750,19 @@ impl Viewer {
 
     /// Goes to a computer, connecting to it first if it has to.
     pub(super) fn go_to_computer(&mut self, view: View, name: String, then: Then) {
-        self.go_for(view, name, then, None);
+        let kept = then.kept();
+        self.go_for(view, name, then, kept, None);
+    }
+
+    /// Goes once more to one that was not reached. The person asks for the way
+    /// itself now: it is begun also where they let go of that computer.
+    pub(super) fn go_again(&mut self, view: View, name: String, then: Then) {
+        let kept = then.kept() && self.fleet.connected(&name) == Some(true);
+        self.go_for(view, name, then, kept, None);
     }
 
     /// The same for a person in the window of its own `from`.
-    fn go_for(&mut self, view: View, name: String, then: Then, from: Option<View>) {
+    fn go_for(&mut self, view: View, name: String, then: Then, kept: bool, from: Option<View>) {
         if name != self.connection.name() {
             // It leads to the page of new work, or may.
             if then.asks_projects() {
@@ -1762,8 +1775,8 @@ impl Viewer {
         if there && !self.awaits_projects(&then) {
             return self.once_there(view, then);
         }
-        let begun = there || self.fleet.sees_to(view, &name, &then);
-        self.fleet.awaits(view, Visit { name, then, until: Instant::now() + VISIT, begun, from });
+        let begun = there || self.fleet.sees_to(view, &name, kept);
+        self.fleet.awaits(view, Visit { name, then, kept, until: Instant::now() + VISIT, begun, from });
         self.refresh_machines(view);
     }
 
@@ -1877,7 +1890,7 @@ impl Viewer {
         if name == "local" {
             self.start_keeper(view);
         } else if name == self.connection.name() {
-            self.go_for(view, name.clone(), Then::Show, from);
+            self.go_for(view, name.clone(), Then::Show, false, from);
         } else {
             self.fleet.run(view, name.clone(), Doing::Connect);
         }
@@ -1918,5 +1931,60 @@ impl Viewer {
             journal: false,
         };
         self.resume_conversation(view, self.connection.clone(), conversation, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(state: &str, detail: &str) -> Computer {
+        Computer { name: "workbench".into(), address: "someone@workbench.lan".into(), port: None, route: "someone@workbench.lan".into(), state: state.into(), detail: detail.into(), version: None }
+    }
+
+    /// The window beside a computer that told a project once, before the
+    /// computers were looked at (`none`) or as `host` is now.
+    fn fleet(host: Option<Computer>) -> Fleet {
+        Fleet { read: host.is_some(), hosts: host.into_iter().collect(), kept: Some(Kept::of_one("workbench")), ..Fleet::default() }
+    }
+
+    fn told(fleet: &Fleet, front: &Connection) -> Option<(String, String, usize)> {
+        fleet.groups(front).into_iter().find(|group| group.name == "workbench").map(|group| (group.status, group.detail, group.rows.len()))
+    }
+
+    #[test]
+    fn a_computer_keeps_its_places_until_the_person_lets_go_of_it() {
+        let here = Connection::new(None, false);
+        let status = |fleet: &Fleet| told(fleet, &here).map(|(status, _, rows)| (status, rows > 0));
+        let is = |status: &str, stays: bool| Some((status.to_owned(), stays));
+        // Before the computers were looked at, and while each has yet to be
+        // heard.
+        assert_eq!(status(&fleet(None)), is("connecting", true));
+        for (state, says) in [("online", "connecting"), ("connecting", "connecting"), ("retrying", "retrying")] {
+            assert_eq!(status(&fleet(Some(saved(state, "")))), is(says, true), "{state}");
+        }
+        // It showed another key: it waits for the person, and says why.
+        let refused = fleet(Some(saved("offline", "Host key verification failed.")));
+        assert_eq!(status(&refused), is("failed", true));
+        assert!(told(&refused, &here).unwrap().1.starts_with("Failed · "));
+        // They disconnected it, or do so now.
+        assert_eq!(status(&fleet(Some(saved("offline", "")))), is("offline", false));
+        // Off the list, it is in none.
+        let mut removed = fleet(Some(saved("retrying", "")));
+        removed.hosts.clear();
+        assert_eq!(status(&removed), None);
+    }
+
+    #[test]
+    fn a_computer_in_front_that_was_not_heard_yet_shows_what_it_told_last() {
+        let there = Connection::new(Some(crate::bridge::Destination::other("workbench")), false);
+        // In its own place, before and after the computers were looked at,
+        // and once.
+        for fleet in [fleet(None), fleet(Some(saved("online", "")))] {
+            let groups = fleet.groups(&there);
+            assert_eq!(groups.iter().filter(|group| group.name == "workbench").count(), 1);
+            assert_eq!(groups[0].name, "local");
+            assert!(told(&fleet, &there).is_some_and(|(.., rows)| rows > 0));
+        }
     }
 }

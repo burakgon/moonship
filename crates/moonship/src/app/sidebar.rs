@@ -2291,6 +2291,17 @@ impl Bar {
         self.spin
     }
 
+    /// What is in front in a folder that is no project, in the main window or
+    /// in its own.
+    pub fn loose_in_front(&self) -> Option<&super::projects::Workspace> {
+        let of = match &self.holds {
+            Holds::Everything => self.focus().and_then(|id| self.projects.workspace(self.sidebar.helpers.root(id))),
+            Holds::Project(_) => None,
+            Holds::Workspace(id) => self.projects.find(id),
+        };
+        of.filter(|ws| self.projects.ready && ws.temp)
+    }
+
     /// The project a new workspace is offered for first: the one in front,
     /// or else the one used last. A separate task starts where the project
     /// does, not from the work that happens to be open. The main window
@@ -3158,6 +3169,29 @@ mod tests {
         bar.start_drag(id, (600., 400.), whole);
         bar.drag_to(to);
         bar.end_drag()
+    }
+
+    /// The order of the list goes by when a person last wrote somewhere: a
+    /// time that is told twice has to be the same time.
+    #[test]
+    fn a_time_told_twice_is_the_same_time_whatever_the_clocks_do_meanwhile() {
+        let at = |told: &mut Told, clock: u64, wrote: u64, now: u64| {
+            let one = crate::rows::Wrote { kind: crate::rows::Place::Terminal, key: "1".into(), wrote, looked: 0 };
+            told.put_right(Sidebar { clock, wrote: vec![one], tells_wrote: true, ..Sidebar::default() }, now).wrote[0].wrote
+        };
+        // One clock: what is told takes a moment to come, now more and now
+        // less of it.
+        let mut here = Told::default();
+        assert_eq!([(5000, 5000), (5010, 5011), (5020, 5020), (5030, 5032)].map(|(clock, now)| at(&mut here, clock, 4900, now)), [4900; 4]);
+        // An hour before this one: what was written there a hundred seconds
+        // ago was so by this clock too, and is each time it is told.
+        let mut ahead = Told::default();
+        assert_eq!([(8600, 5000), (8610, 5011), (8620, 5019)].map(|(clock, now)| at(&mut ahead, clock, 8500, now)), [4900; 3]);
+        // Its clock is set meanwhile.
+        assert_eq!(at(&mut ahead, 5040, 4940, 5040), 4940);
+        // And one behind this one.
+        let mut behind = Told::default();
+        assert_eq!([(1400, 5000), (1410, 5009)].map(|(clock, now)| at(&mut behind, clock, 1300, now)), [4900; 2]);
     }
 
     #[test]

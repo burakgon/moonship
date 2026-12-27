@@ -228,9 +228,14 @@ impl Bar {
             places.push(place(y, WORDS, 26., Kind::Archived(archived)));
             y += px(27.);
         }
-        // No project anywhere yet: the way to the first.
-        let mut answering = self.list.groups.iter().filter(|group| group.connected()).peekable();
-        if answering.peek().is_some() && answering.all(|group| group.bare) && !self.list.groups.iter().any(|group| group.lost() && !group.rows.is_empty()) {
+        // No project anywhere yet: the way to the first, as soon as the
+        // computer in front told that it has none. One that told nothing so
+        // far, as this one where nothing of Moonship runs on it, has none to
+        // show either.
+        let tells = |group: &Group| group.told && group.connected();
+        let none = |group: &Group| if tells(group) { group.bare } else { group.rows.is_empty() };
+        let front = self.list.groups.iter().find(|group| group.name == self.list.active);
+        if front.is_some_and(tells) && self.list.groups.iter().all(none) {
             places.push(place(y, 10., 34., Kind::Folder));
             y += px(35.);
         }

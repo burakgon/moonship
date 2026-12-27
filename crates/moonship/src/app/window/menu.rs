@@ -1152,6 +1152,8 @@ impl Viewer {
                 return self.workspace_menu(ws, &computer);
             }
             Action::Add { computer, project } => menu.add("New Work…", Offer::List(Action::Add { computer, project })),
+            Action::Project { computer, project, .. } if project.is_empty() => menu.add("New Work…", Offer::List(Action::Temp(computer))),
+            Action::Temp(computer) => menu.add("New Work…", Offer::List(Action::Temp(computer))),
             // A named row under the list goes, and comes back in Settings
             // (0.30).
             ref named if let Some(page) = crate::app::sidebar::named::Page::of(named) => {
