@@ -326,9 +326,6 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["rows-seen"], 1, Need::Person(REPOSITORIES)),
     line(Request::PROJECTS_TAG, &["join"], 1, Need::Person(JOIN)),
     line(Request::PROJECTS_TAG, &["repository-join"], 1, Need::Person(JOIN)),
-    // The order of the list and its groups are the person's own.
-    line(Request::PROJECTS_TAG, &["order"], 2, Need::Person("arrange the list")),
-    line(Request::PROJECTS_TAG, &["groups"], 2, Need::Person("arrange the list")),
     line(Request::PROJECTS_TAG, &["setup"], 3, Need::Person("change a project's setup")),
     line(Request::PROJECTS_TAG, &["awake"], 2, Need::Person("change when a computer is kept awake")),
     // What an agent asleep would lose is a person's to give up.

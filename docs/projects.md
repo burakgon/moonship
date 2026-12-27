@@ -420,34 +420,16 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
   **⌘P**, **Find file**, and **@** in a chat or on the page for new work find
   the files of all of them.
 
-## Arrange the list
+## The order of the list
 
-The projects of a computer stand in the order you give them. Drag one by its
-name to where you want it: a line shows where it lands, and Escape leaves it
-where it was. A workspace is dragged among those of its project, and an agent
-among those of its folder: its tab goes there too, with what it is split with.
-What is pinned stays on top, a project’s own folder stays the first of its rows,
-and a new project comes last.
+A project stands where you last wrote in it, the newest first: your message to a
+chat, your answer to a question, words you type at an agent in a terminal, and
+the work you begin. What an agent does moves nothing, nor does a scheduled task.
+A project with terminals alone counts by when you last looked at it.
 
-Drop a project on the middle of another, and the two are a **group**: write its
-name, and more can be dragged in, or out again. Without dragging, **Move to
-Group** in a project’s menu has your groups, **No Group** and **New Group…**. A
-group holds projects of one computer, and goes with the last project that
-leaves it.
-
-- A press on the heading of a group folds it, on this computer alone. Folded, it
-  says how many agents are in it, and only the rows that wait for you stay in
-  sight.
-- A second click on its name writes it anew. Its menu has that as **Rename
-  Group…**, its **Colour**, and **Take Group Apart**, which leaves the projects
-  where they are and offers **Undo**.
-- **Move Up** and **Move Down** in the menu of a project, a workspace or a group
-  go one step. On a Mac **⌃⌥⌘↑** and **⌃⌥⌘↓** do so with what you are in.
-- While a filter leaves out part of the list, nothing in it is moved.
-
-The computer that has the projects keeps their order and their groups, so every
-window and phone shows the same. Only a person changes them; a program in a
-terminal, an agent too, can read them. [Why it works this
+There is nothing to arrange. Each computer keeps when you last wrote in its
+projects, so every window and phone has the same order. **Pin to Top** in a
+project’s menu holds it above the others. [Why it works this
 way](adr/0057-the-lists-order-and-its-groups-are-kept-by-the-computer-that-has-the-projects.md).
 
 ## Open it in a window of its own
@@ -623,12 +605,6 @@ moonship projects publish FOLDER private|public [NAME]
 moonship projects cleanup FOLDER|all
 moonship projects locate FOLDER
 moonship projects relocate FOLDER NEW [--anyway]
-moonship projects order WHAT before|after OTHER
-moonship projects groups new "Side work" FOLDER...
-moonship projects groups put FOLDER ID|none
-moonship projects groups rename ID NAME
-moonship projects groups color ID COLOR|none
-moonship projects groups apart ID
 moonship projects remove FOLDER [--look | KEY]
 ```
 
@@ -958,19 +934,11 @@ moonship projects remove FOLDER [--look | KEY]
   row of the new folder then says in `formerly` what the folder of the
   project's workspaces was called for each one it was in before, the last one
   first: by that, whoever has the project by its folder finds it again.
-- `order` puts a project, named by its folder, beside another one or beside a
-  group, named by its id: beside a project of a group it goes into that group,
-  beside the group itself into none. It moves a group the same way, and a
-  workspace, by its id, among those of its project. `groups` makes a group where
-  the first of its projects stands, puts a project into one as its last or, with
-  `none`, out of its own, and renames, colours or takes one apart. The colours
-  are `blue`, `orange`, `purple`, `teal`, `red`, `green`, `pink` and `yellow`.
-  Each answers with the list as it is then. Only a person may.
-- `list` has the rows in that order. `"projectOrder":true` says that the
-  computer can be arranged, and beside it stand its `groups`, each with `id`,
-  `name`, `color` (`""` for none) and `projects`, their folders. Once something
-  was moved, each row says in `added` which it was in the order of adding: a
-  project without a colour of its own gets one by that.
+- `list` has the rows as they were added, or as they were once arranged by hand,
+  which `order` and `groups` did until 0.49. There each row says in `added` which
+  it was in the order of adding: a project without a colour of its own gets one
+  by that. When you last wrote in a project is told with the rows put away
+  ([below](#storage-and-compatibility)).
 - `remove` takes a project out of Moonship: its rows in the list and what was
   set for it, never its folder, those of its workspaces or their branches.
   With `--look` it does nothing and answers what goes: `workspaces`, the ids
@@ -995,9 +963,9 @@ The Core writes private files beside Restore in
 `restore.projects` holds up to 1,024 workspaces within 1 MiB.
 `restore.projects.names` holds the names you gave workspaces, and the
 workspaces that share a folder. `restore.projects.order` holds the order
-you gave the list and your groups, and is not there until you moved
-something; one that cannot be read is left as it is, and the list then
-stands as it was added. `restore.projects.ports` holds which folder has
+that was once given to the list by hand, and is not there where nobody
+ever did; what is added comes last in it. One that cannot be read is left
+as it is, and the list then stands as it was added. `restore.projects.ports` holds which folder has
 which ten ports, and the tens given back, by their first.
 `restore.projects.repositories` holds which
 [repositories](#several-repositories-in-one-project) a project has
@@ -1084,6 +1052,22 @@ workspace's id, then the rows put away, the workspaces muted and the rows looked
 at lately, then how the notifications changed and how many are unread, each list
 with its count first, and then the awake flag once more, so that it still ends
 the answer. They are told only where one of them holds any.
+
+Since 0.50 the same answer ends with when a person last wrote, always, also where
+that is nowhere, by which a list knows that the computer tells it: a count, then
+for each a kind, its word, the second by that computer’s clock at which they last
+wrote there and the one at which they last looked, 0 for what is not known, and
+the awake flag once more. Kind 0 is a workspace by its id, 1 the Terminal of an
+agent by its number, 2 a project by its folder as `list` has it, or by nothing
+for all that is in no project; a reader passes by another kind. A workspace and
+an agent’s Terminal are told as written in when they were made, whoever made
+them. What counts is a message to a chat, an answer to a question, an approval or
+a plan, of which the chat’s own program says `wrote TERMINAL` to its Core; a
+Return typed at an agent in a Terminal that works, or works within 15 seconds;
+the key by which one that asked goes on; and what a person begins. What a
+Helper is told counts for the one that opened it too. It is kept in the file
+`list` beside Restore’s with the rows put away, for as long as the Terminal, the
+workspace or the project is there.
 
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a

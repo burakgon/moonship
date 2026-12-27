@@ -404,8 +404,6 @@ if ($version eq "0.37" || $version eq "0.42") { @asks = (); @tells = () }
 # refused as any word it does not know: `kinds` is changed so.
 my $before31 = $version eq "0.30";
 if ($before31) { @asks = (); @tells = () }
-# Before 0.38 the list has no order of its own and no groups.
-push @asks, qw(order groups); push @tells, "projectOrder";
 # Before 0.40 no agent sleeps.
 push @asks, qw(sleep wake);
 # None of them has a list of MCP servers.

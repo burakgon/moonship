@@ -29,7 +29,7 @@ mod cleanup;
 mod cloning;
 mod loose;
 mod making;
-pub(crate) mod order;
+mod order;
 pub(crate) mod ports;
 pub(crate) mod repositories;
 pub(crate) mod settings;
@@ -73,12 +73,14 @@ const REMOVED: &str =
     "Bots, the Board and GitHub Tasks left Moonship in 0.17. A device that still shows them needs an update.";
 const ISSUES_REMOVED: &str = "The Issues page left Moonship in 0.37. A device that still shows it needs an update.";
 const FIND_REMOVED: &str = "Find in Files left Moonship in 0.36. A device that still shows it needs an update.";
+const ORDER_REMOVED: &str = "The order by hand and the groups left Moonship in 0.50. A device that still shows them needs an update.";
 
 /// A device or a script from before still asks for what left since.
 pub(crate) fn check_removed(args: &[&str]) -> Result<(), String> {
     match args {
         ["move" | "link" | "github" | "github-state", ..] => Err(REMOVED.into()),
         ["find" | "replace" | "replace-undo", ..] => Err(FIND_REMOVED.into()),
+        ["order" | "groups", ..] => Err(ORDER_REMOVED.into()),
         [command, ..] if command.starts_with("bot-") => Err(REMOVED.into()),
         // A project's open pull requests are asked for by this word too.
         ["issues", "pulls", ..] => Ok(()),
@@ -272,14 +274,6 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         where a project's folder moved to, or use
                                         NEW; one that may be another repository
                                         asks first
-  order WHAT before|after OTHER         put a project, by its folder, or a group, by
-                                        its ID, beside another in the list; or a
-                                        workspace, by its ID, among its project's
-  groups new NAME FOLDER...             a group of these projects, where the first is
-  groups put FOLDER ID|none             put a project into a group, or out of its own
-  groups rename ID NAME | color ID COLOR|none | apart ID
-                                        change a group; apart leaves its projects
-                                        where they are
   remove FOLDER [--look | KEY]          take a project out of Moonship: its rows and
                                         settings, once its tabs are closed; --look
                                         shows all that goes, and the key shown closes
@@ -300,7 +294,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     // A command of a project's page with too few or too many words after
     // it: how it goes, on this command line only. Another computer and
     // the App are told it is unknown, as an earlier Moonship tells them.
-    typed(args).map_err(|why| match asked::usage(args).or_else(|| order::usage(args)) {
+    typed(args).map_err(|why| match asked::usage(args) {
         Some(usage) if why == UNKNOWN => usage.into(),
         _ => why,
     })
@@ -387,17 +381,6 @@ fn typed(args: &[&str]) -> Result<(), String> {
             let mut owned: Vec<&str> = vec![word, first, absolute.as_str()];
             owned.extend_from_slice(rest);
             return run(stream, false, &owned).map(|text| print(&text));
-        }
-        // The projects of an order or of a group, named from here.
-        args if !remote && order::named(args).is_some_and(|named| named.iter().any(|&at| order::from_here(args[at]))) => {
-            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
-            let mut owned: Vec<String> = args.iter().map(|word| (*word).to_owned()).collect();
-            for at in order::named(args).unwrap_or_default() {
-                if order::from_here(args[at]) {
-                    owned[at] = cwd.join(args[at]).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-                }
-            }
-            return run(stream, false, &owned.iter().map(String::as_str).collect::<Vec<_>>()).map(|text| print(&text));
         }
         args => args,
     };
@@ -624,17 +607,6 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["delete", id, key] = args {
         return deletion::delete(stream, id, Some(key));
     }
-    // The order and the groups know a project by its folder as the list has
-    // it, whatever way to it was named.
-    if !remote && let Some(named) = order::named(args) {
-        let mut words: Vec<String> = args.iter().map(|word| (*word).to_owned()).collect();
-        for at in named {
-            if words[at].starts_with('/') {
-                words[at] = asked::root(&mut stream, &words[at])?;
-            }
-        }
-        return transact(&mut stream, route, &words.iter().map(String::as_str).collect::<Vec<_>>());
-    }
     let answer = transact(&mut stream, route, args).map_err(|why| repositories::older_there(route, args, why))?;
     match args {
         ["add" | "keep", saved] if !remote => Ok(repositories::after_saving(&mut stream, saved, answer)),
@@ -850,7 +822,7 @@ fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<Stri
 fn transact(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
     // Only the worker and its own Core use the binary snapshot. A Bridge
     // continues to exchange ordinary commands and version-one JSON.
-    if route != Route::Remote && matches!(args, ["list" | "add" | "rename" | "forget" | "keep" | "order" | "groups", ..]) {
+    if route != Route::Remote && matches!(args, ["list" | "add" | "rename" | "forget" | "keep", ..]) {
         // Only an explicit refusal identifies an older Core. Never
         // repeat a change on a timeout or a lost answer.
         for version in ["with-temps", "with-tasks", "with-titles"] {

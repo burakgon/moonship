@@ -34,3 +34,15 @@ A group over two computers has no one to keep it. Both Cores would hold a half, 
 - A window shows a move at once, by the same rules the Core has, and takes it back with the reason where the Core refuses it.
 - A project's pin, name, colour and mark are told as the order is, so that every window and phone shows them without being asked to read the list again.
 - Nothing is moved while a filter leaves out part of the list, or on a computer that is not connected: what lies between is not seen.
+
+## Addendum, 2026-12-27 (0.50): the list orders itself, by when the person last wrote
+
+An order by hand is right on the day it is made. A person works in one project this week and in another one the next, on several computers, and nobody goes on arranging: the order told of a month ago, and what a person had just written in stood anywhere.
+
+**Dragging, the groups, `projects order` and `projects groups` are gone.** A project stands where its person last wrote in it: their message to a chat, their answer, words typed at an agent in its own program, work they begin. What an agent does moves nothing, nor does a scheduled task. A shell alone is written to nobody: a project with nothing else counts by when it was last looked at.
+
+- **Each computer keeps when that was**, for each agent, each workspace and each project, and for what is in no project, in its file `list`, and tells it at the end of the `Sidebar` message with no limit of age. So every window and phone knows the same, also one that was closed meanwhile.
+- **Each window and phone makes the order of it by itself**, of all computers together, which no single computer could keep. That is what this decision had against an order in each window, and it no longer holds: they all go by the same times. How long a list lets something stand where it is while a person is at it depends on where their hand is, and only the window or the phone knows that.
+- **A pin stays**, the one way to hold a project on top.
+- **`restore.projects.order` stays as it is on each computer**, and `projects list` tells the rows in that order, with `added` where a person once arranged them: for older windows and phones, which show the list as it is told, and for a project's automatic colour. Nothing changes it any more but what is added and removed. A group that stood in it gave its place to its projects.
+- **`projectOrder` and `groups` are not told any more**, so that an older window or phone offers no dragging and no groups. One that asks all the same reads that they left with 0.50.

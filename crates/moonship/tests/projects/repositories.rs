@@ -242,9 +242,10 @@ fn a_project_with_one_repository_writes_no_file_and_its_rows_are_as_they_were() 
     let notes = host.0.join("Notes");
     std::fs::create_dir(&notes).unwrap();
     let plain = add(&host, &notes);
+    // As it was once arranged by hand.
+    super::order::arranged(&host, &[("", &[(notes.to_str().unwrap(), &[plain.as_str()])]), ("", &[(repo.to_str().unwrap(), &[own.as_str()])])]);
     host.ok(&["projects", "create", &own, "Fix login"]);
     host.ok(&["projects", "open", &own]);
-    host.ok(&["projects", "order", notes.to_str().unwrap(), "before", repo.to_str().unwrap()]);
     let list = host.ok(&["projects", "list"]);
     let made = list.split(r#"{"id":""#).find(|row| row.contains(r#""name":"Fix login""#)).unwrap();
     let (work, folder, port) = (&made[..32], field(made, "folder"), integer(made, "port"));
@@ -359,7 +360,8 @@ fn a_list_with_section_four_is_read_by_a_window_from_before() {
         let frame = host.core(&["with-temps", "list"]);
         let (read, known) = read_by_0_39(&frame);
         let listed: Vec<_> = rows(&list).iter().map(|row| (field(row, "id").to_owned(), field(row, "folder").to_owned(), String::new())).collect();
-        assert_eq!((read, known), (listed, vec![1, 2, 3]), "{case}");
+        // How the list was arranged by hand is told no more.
+        assert_eq!((read, known), (listed, vec![1, 3]), "{case}");
         // What it does not know comes last: this part, as the file has it,
         // and one with nothing in it for each thing the Core can: to keep the
         // updates of its agents, to sign one in for a window elsewhere, and to

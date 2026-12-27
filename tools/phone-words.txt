@@ -446,6 +446,7 @@ A device that still shows them needs an update.
 The Issues page left Moonship in 0.37.
 A device that still shows it needs an update.
 Find in Files left Moonship in 0.36.
+The order by hand and the groups left Moonship in 0.50.
 180) is how long it may take
 THREAD, comment TEXT, merge|auto METHOD HEAD,
 NEW; one that may be another repository
@@ -465,8 +466,6 @@ Use projects upload NAME BYTES, then projects upload-part ID OFFSET BASE64.
 When it is kept awake is agents, always or off.
 The screen sleeps or stays on: sleep or on.
 Use awake, or awake set agents|always|off sleep|on.
-Use projects order or groups as projects help says.
-A group’s colour is one of %s, or none.
 A list is of open, closed or merged pull requests.
 Name comments by their ids.
 Name a pull request by its number.

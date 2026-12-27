@@ -1,6 +1,6 @@
 //! The Core is the only writer. A private file beside Restore remembers
 //! closed workspaces independently of whether a user restores any shells.
-use super::order::{Order, Told};
+use super::order::Order;
 use super::repositories::{Holder, Kept, KeptRow, Of, Row, Store};
 use crate::json::quoted;
 use crate::profiles::Can;
@@ -22,7 +22,6 @@ pub(crate) const FULL: &str = "Projects is full. Forget a closed workspace first
 pub(super) const STORAGE: &str = "Cannot save Projects. Check your Moonship state folder.";
 pub(super) const UNREADABLE: &str = "Cannot read Projects. Check your Moonship state folder and version.";
 const STALE: &str = "This workspace is no longer saved. Refresh Projects.";
-const ORDER_UNREADABLE: &str = "Cannot read the order of your projects. Check your Moonship state folder and version.";
 /// The stage of a workspace on the Board and its link to a GitHub issue,
 /// which left in 0.17. Every earlier version still reads both, in the
 /// catalog, in a private reply and in a client's list.
@@ -34,8 +33,10 @@ const LEAVING: &str = "This workspace is being deleted.";
 /// Of the file in the runtime folder that holds the temp projects, and of
 /// their part of a private reply.
 const TEMPS: u8 = 1;
-/// Of the part of a private reply that tells how the list is arranged.
-const ARRANGED: u8 = 2;
+/// Of the part of a private reply that tells when each row was added, where
+/// the list stands in another order (0.50). 2 told that with the groups that
+/// projects could be put in.
+const ADDED: u8 = 12;
 /// More than a person keeps open at once; each is a row of the list.
 const MAX_TEMPS: usize = 64;
 const TEMPS_FULL: &str = "Too many temp projects are open. Close one first.";
@@ -173,8 +174,11 @@ pub(crate) struct Snapshot {
     /// Whether whoever asked reads temp projects: one that does not is
     /// told of none, and its list is the saved one as it always was.
     pub(crate) temps: bool,
-    /// How the person arranged the list, from a Core that keeps it.
-    arranged: Option<Arranged>,
+    /// When each saved workspace was added, by its place among all, where the
+    /// person once arranged the list by hand: what goes by the order of
+    /// adding, as a project's automatic colour, stays as it was. None where
+    /// they stand as they were added.
+    arranged: Option<Vec<u32>>,
     /// The ports of the folders that have some; none from a Core that
     /// gives no workspace any.
     tens: Option<super::ports::Tens>,
@@ -187,56 +191,6 @@ pub(crate) struct Snapshot {
     /// How Moonship is set up in the agents there, as its Core told it last;
     /// none from one that does not look, or has not yet.
     set_up: Option<String>,
-}
-
-/// The order the rows of a list are in is the person's own; this is what
-/// goes with it.
-#[derive(Default, PartialEq)]
-struct Arranged {
-    /// When each saved workspace was added, by its place among all: what
-    /// goes by the order of adding, as a project's automatic colour, stays
-    /// as it was. None while nothing was moved: they stand as added.
-    added: Vec<u32>,
-    groups: Vec<Told>,
-}
-
-impl Arranged {
-    fn write(&self) -> Vec<u8> {
-        let mut w = Writer::default();
-        w.tag(ARRANGED).u32(self.added.len() as u32);
-        for place in &self.added {
-            w.u32(*place);
-        }
-        w.u32(self.groups.len() as u32);
-        for group in &self.groups {
-            w.str(&group.id).str(&group.name).str(&group.color).strs(&group.projects);
-        }
-        w.finish()
-    }
-
-    /// Of a list of `rows` saved workspaces.
-    fn read(bytes: &[u8], rows: usize) -> Option<Self> {
-        let mut r = Reader(bytes);
-        let n = r.u32()? as usize;
-        if n != 0 && n != rows {
-            return None;
-        }
-        let added = (0..n).map(|_| r.u32()).collect::<Option<_>>()?;
-        let n = r.u32()? as usize;
-        if n > MAX_WORKSPACES {
-            return None;
-        }
-        let groups = (0..n).map(|_| Some(Told { id: r.str()?, name: r.str()?, color: r.str()?, projects: r.strs()? })).collect::<Option<_>>()?;
-        r.end(Self { added, groups })
-    }
-
-    fn json(&self) -> String {
-        let group = |group: &Told| {
-            let projects: Vec<_> = group.projects.iter().map(|root| quoted(root)).collect();
-            format!(r#"{{"id":{},"name":{},"color":{},"projects":[{}]}}"#, quoted(&group.id), quoted(&group.name), quoted(&group.color), projects.join(","))
-        };
-        format!(r#""projectOrder":true,"groups":[{}]"#, self.groups.iter().map(group).collect::<Vec<_>>().join(","))
-    }
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -309,8 +263,9 @@ impl Snapshot {
                 // Without the frame's length and tag.
                 let framed = section.finish();
                 w.u32(TEMPS.into()).bytes(framed.get(5..).unwrap_or_default());
-                if let Some(arranged) = &self.arranged {
-                    w.u32(ARRANGED.into()).bytes(arranged.write().get(5..).unwrap_or_default());
+                if let Some(places) = &self.arranged {
+                    let places: Vec<u8> = places.iter().flat_map(|place| place.to_le_bytes()).collect();
+                    w.u32(ADDED.into()).bytes(&places);
                 }
                 if let Some(tens) = &self.tens {
                     w.u32(PORTS.into()).bytes(&super::ports::section(tens));
@@ -358,16 +313,20 @@ impl Snapshot {
                 workspace.read_title(r)?;
             }
         }
-        // The sections after the names: the temp projects, how the list is
-        // arranged, the ports of its folders, the repositories of its
-        // projects, what the Core can, and whatever a later version adds,
-        // which is skipped.
+        // The sections after the names: the temp projects, when each row was
+        // added, the ports of its folders, the repositories of its projects,
+        // what the Core can, and whatever a later version adds, which is
+        // skipped.
         let (mut temps, mut arranged, mut tens, mut repositories, mut can, mut set_up) = (false, None, None, None, Can::default(), None);
         while titles && !r.0.is_empty() {
             let tag = r.u32()?;
             let section = r.bytes()?;
-            if tag == u32::from(ARRANGED) {
-                arranged = Some(Arranged::read(section, n)?);
+            if tag == u32::from(ADDED) {
+                let places = section.as_chunks::<4>();
+                if places.0.len() != n || !places.1.is_empty() {
+                    return None;
+                }
+                arranged = Some(places.0.iter().map(|place| u32::from_le_bytes(*place)).collect());
                 continue;
             }
             if tag == u32::from(PORTS) {
@@ -534,7 +493,7 @@ impl Snapshot {
                         flags += &format!(r#","mark":{}"#, quoted(mark));
                     }
                 }
-                if let Some(place) = of.arranged.as_ref().and_then(|arranged| arranged.added.get(n)) {
+                if let Some(place) = of.arranged.as_ref().and_then(|places| places.get(n)) {
                     flags += &format!(r#","added":{place}"#);
                 }
                 // The repositories of a row that has several.
@@ -577,13 +536,6 @@ impl Snapshot {
                 // Since 0.29 its workspaces' pull requests, and an agent
                 // that writes a commit message or a pull request.
                 whole += r#","pullRequests":true"#;
-                // `workspaces` are in the person's order, and their groups
-                // beside it: that it says so at all tells that the list can
-                // be arranged here. One that reads neither has the order
-                // all the same.
-                if let Some(arranged) = &self.arranged {
-                    whole += &format!(",{}", arranged.json());
-                }
                 // Another number after every change that concerns the phone
                 // this end serves: it asks then what changed (`network`).
                 // That there is one at all tells that it can ask.
@@ -822,7 +774,7 @@ fn names(catalog: &Path) -> PathBuf {
     beside(catalog, ".names")
 }
 
-/// And the one that holds the person's order of it.
+/// And the one that holds the order a person once gave it.
 fn order_file(catalog: &Path) -> PathBuf {
     beside(catalog, ".order")
 }
@@ -866,10 +818,9 @@ struct Names {
 pub(crate) struct Catalog {
     path: Option<PathBuf>,
     data: Data,
-    /// The person's order of `data`, once they moved something.
+    /// The order a person once gave `data` by hand. None where they never
+    /// did, and where its file does not read, which is left as it is.
     order: Option<Order>,
-    /// Its file does not read: it is left as it is, and nothing is moved.
-    order_unread: bool,
     /// The temp projects, in the order they were made. Never in `data`,
     /// which is what the catalog's files hold.
     temps: Vec<Workspace>,
@@ -881,7 +832,7 @@ pub(crate) struct Catalog {
     /// The repositories of projects and works that have several.
     repositories: Store,
     /// The project each row is of, as it was last seen: by the Core as it
-    /// saved the row, by the person's order, and by the worker that looks at
+    /// saved the row, by the kept order, and by the worker that looks at
     /// every row once a Core has started ([`Self::seen`]). Whatever follows
     /// the rows goes by this and looks at no folder: the Core has one loop,
     /// and one row on a drive that does not answer would hold up every
@@ -1021,11 +972,9 @@ impl Catalog {
         // gone leaves at the first sweep, as after a reboot all of them do.
         let mut temps = read_private(&held, MAX_BYTES).ok().flatten().and_then(|bytes| decode_temps(&bytes)).unwrap_or_default();
         temps.retain(|temp| !data.workspaces.iter().any(|w| w.id == temp.id));
-        let kept = path.as_deref().map_or(Ok(None), |path| read_private(&order_file(path), MAX_BYTES));
-        let order = kept.as_ref().ok().and_then(Option::as_deref).and_then(Order::decode);
-        let order_unread = order.is_none() && !matches!(kept, Ok(None));
+        let order = path.as_deref().and_then(|path| read_private(&order_file(path), MAX_BYTES).ok().flatten()).and_then(|bytes| Order::decode(&bytes));
         // One that stands there as a project of its own may have been away
-        // as the person arranged the list: the worker says.
+        // as its project was looked at for it: the worker says.
         let folders: BTreeMap<&str, &str> = data.places().into_iter().collect();
         let of_another = order.iter().flat_map(Order::rows).filter(|(id, root)| folders.get(id).is_some_and(|folder| folder != root));
         let roots: BTreeMap<String, String> = of_another.map(|(id, root)| (id.to_owned(), root.to_owned())).collect();
@@ -1034,7 +983,6 @@ impl Catalog {
             path,
             data,
             order,
-            order_unread,
             temps,
             held,
             ports,
@@ -1160,31 +1108,6 @@ impl Catalog {
         restore::write(&order_file(path), &bytes).map_err(|_| STORAGE.into())
     }
 
-    /// Arranges the list as a command says. Which project each workspace is
-    /// of is looked at again first, so that it is the list the person sees.
-    fn arrange(&mut self, words: &[&str]) -> Result<(), String> {
-        let id = crate::consult::receipt().map_err(|_| STORAGE)?;
-        // Words that are no command of it are answered before its file is
-        // minded.
-        if super::order::named(words).is_none() {
-            return Err(super::UNKNOWN.into());
-        }
-        if self.order_unread {
-            return Err(ORDER_UNREADABLE.into());
-        }
-        let rows: Vec<_> = self.data.workspaces.iter().map(|w| (w.id.as_str(), self.project_of(w))).collect();
-        let mut order = self.order.clone().unwrap_or_default();
-        order.follow(&rows);
-        let before = order.clone();
-        order.change(words, &id).ok_or(super::UNKNOWN)??;
-        if order != before {
-            self.write_order(&order)?;
-            self.order = Some(order);
-            self.changed();
-        }
-        Ok(())
-    }
-
     /// The project a workspace is of, by its folder as it is now.
     fn project_of(&self, w: &Workspace) -> String {
         self.repositories.kept().project_of(&w.id, &w.folder)
@@ -1203,8 +1126,8 @@ impl Catalog {
         self.repositories.kept().project_from(id, &w.folder, folder)
     }
 
-    /// A project's folder moved: it stands where it stood, in its group,
-    /// and has the repositories it had.
+    /// A project's folder moved: it stands where it stood, and has the
+    /// repositories it had.
     pub fn moved(&mut self, from: &str, to: &str) {
         // A project inside it moved along.
         self.roots.values_mut().for_each(|root| super::repositories::follow(root, from, to));
@@ -1221,8 +1144,8 @@ impl Catalog {
         }
     }
 
-    /// The catalog's workspaces in the person's order, each by its place
-    /// there: project by project, a project's own folder before the others.
+    /// The catalog's workspaces in the kept order, each by its place in the
+    /// catalog: project by project, a project's own folder before the others.
     fn arranged(&self, order: &Order) -> Vec<usize> {
         let all = &self.data.workspaces;
         let known: BTreeMap<&str, usize> = all.iter().enumerate().map(|(n, w)| (w.id.as_str(), n)).collect();
@@ -1336,7 +1259,6 @@ impl Catalog {
                 self.save(data)?;
             }
             ["keep", id] => self.keep(id)?,
-            ["order" | "groups", ..] => self.arrange(args)?,
             _ => return Err(super::UNKNOWN.into()),
         }
         Ok(self.list(opened))
@@ -1346,14 +1268,12 @@ impl Catalog {
     /// Terminals. Who did not ask for temp projects gets it without them.
     fn list(&self, opened: &BTreeMap<u32, String>) -> Snapshot {
         let mut snapshot = self.data.list(opened);
-        let mut arranged = Arranged::default();
         if let Some(order) = &self.order {
             let places = self.arranged(order);
             let mut rows: Vec<_> = snapshot.rows.into_iter().map(Some).collect();
             snapshot.rows = places.iter().filter_map(|&n| rows[n].take()).collect();
-            arranged = Arranged { added: places.into_iter().map(|n| n as u32).collect(), groups: order.told() };
+            snapshot.arranged = Some(places.into_iter().map(|n| n as u32).collect());
         }
-        snapshot.arranged = Some(arranged);
         snapshot.tens = Some(self.ports.tens().clone());
         snapshot.repositories = Some(self.repositories.kept().clone());
         snapshot.can = Can { itself: self.itself, ..Can::ALL };
@@ -1969,13 +1889,12 @@ mod tests {
     use super::*;
     use crate::app::updater::Mode;
 
-    /// The order of the list, the ports of its folders, the repositories of
+    /// When each row was added, the ports of its folders, the repositories of
     /// its projects and what the Core can are told beside each other: none is
     /// taken for another.
     #[test]
-    fn the_order_the_ports_the_repositories_and_what_the_core_can_are_told_together() {
+    fn when_a_row_was_added_the_ports_the_repositories_and_what_the_core_can_are_told_together() {
         let row = |id: char, folder: &str| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
-        let group = || Told { id: "g".repeat(32), name: "Work".into(), color: "blue".into(), projects: vec!["/work/orbit".into()] };
         for n in 0..256 {
             let (order, ports, repositories) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
             let itself = (n & 128 != 0).then_some(Itself { moonship: Mode::Check, agents: Mode::Download });
@@ -1984,7 +1903,7 @@ mod tests {
                 rows: vec![row('a', "/work/orbit"), row('b', "/work/orbit-status")],
                 titles: true,
                 temps: true,
-                arranged: order.then(|| Arranged { added: vec![1, 0], groups: vec![group()] }),
+                arranged: order.then(|| vec![1, 0]),
                 tens: ports.then(|| [("/work/orbit-status".to_owned(), 21_340)].into()),
                 repositories: repositories.then(super::super::repositories::tests::full),
                 can,

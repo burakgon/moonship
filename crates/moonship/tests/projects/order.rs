@@ -1,6 +1,7 @@
-//! The order of the list and its groups are the person's: kept by the
-//! computer that has the projects, seen by everyone who lists them, and
-//! changed by nobody else.
+//! The order in which a list stands: as the projects were added, or as a
+//! person once arranged it by hand, which a file beside the catalog keeps.
+//! Nobody arranges it any more: each window and phone has an order of its
+//! own.
 use super::*;
 
 /// Folders of a computer's home, each saved as a project: their paths.
@@ -20,82 +21,128 @@ fn listed(list: &str) -> String {
     rows.split(r#"{"id":""#).skip(1).map(|row| field(row, "name")).collect::<Vec<_>>().join(" ")
 }
 
-/// The groups as a list tells them: `Work/blue: Orbit Atlas; …`.
-fn grouped(list: &str) -> String {
-    let (_, groups) = list.split_once(r#""projectOrder":true,"groups":["#).unwrap_or_else(|| panic!("{list}"));
-    let (groups, _) = groups.split_once(r#"],""#).unwrap();
-    let group = |one: &str| {
-        let folders = one.split_once(r#""projects":["#).unwrap().1.split_once(']').unwrap().0;
-        let names: Vec<_> = folders.split(',').map(|folder| folder.trim_matches('"').rsplit('/').next().unwrap()).collect();
-        format!("{}/{}: {}", field(one, "name"), field(one, "color"), names.join(" "))
-    };
-    groups.split(r#"{"id":""#).skip(1).map(group).collect::<Vec<_>>().join("; ")
-}
-
-/// The id of the group called `name`.
-fn group(list: &str, name: &str) -> String {
-    let (_, groups) = list.split_once(r#""groups":["#).unwrap();
-    let before = groups.split_once(&format!(r#"","name":"{name}""#)).unwrap_or_else(|| panic!("no {name} in {list}")).0;
-    before[before.len() - 32..].to_owned()
-}
-
 fn id<'a>(list: &'a str, name: &str) -> &'a str {
     let row = list.split(r#"{"id":""#).find(|row| row.contains(&format!(r#""name":"{name}""#))).unwrap_or_else(|| panic!("no {name} in {list}"));
     &row[..32]
 }
 
-#[test]
-fn the_list_has_the_order_a_person_gave_it_in_every_window_and_after_a_restart() {
-    let (there, here) = (Host::new(), Host::new());
-    let [orbit, atlas, notes, lumen] = projects(&there, ["Orbit", "Atlas", "Notes", "Lumen"]);
-    here.bridge_to(&there);
-    let before = there.ok(&["projects", "list"]);
-    assert_eq!(listed(&before), "Orbit Atlas Notes Lumen");
-    // A computer that can arrange its list says so, before anything moved.
-    assert_eq!(grouped(&before), "");
-    assert!(!before.contains(r#""added":"#), "{before}");
+/// The file of the order.
+fn file(host: &Host) -> PathBuf {
+    host.0.join("state/restore.projects.order")
+}
 
-    let mut watcher = here.client(19, &[]);
-    let first = watcher.projects_revision();
-    let moved = there.ok(&["projects", "order", &lumen, "before", &orbit]);
-    assert_eq!(listed(&moved), "Lumen Orbit Atlas Notes");
-    // Everyone who follows the list hears of it, and lists the same.
-    assert_ne!(watcher.projects_revision(), first);
-    assert_eq!(here.ok(&["--on", "studio", "projects", "list"]), moved);
-    // When each was added is told with it.
-    let places: Vec<u64> = ["Lumen", "Orbit", "Atlas", "Notes"].map(|name| integer(moved.split_once(&format!(r#""name":"{name}""#)).unwrap().1, "added")).into();
-    assert_eq!(places, [3, 0, 1, 2]);
-    // Another window's change is one of its own, and goes beside this one's.
-    let moved = here.ok(&["--on", "studio", "projects", "order", &orbit, "after", &notes]);
-    assert_eq!(listed(&moved), "Lumen Atlas Notes Orbit");
-    // One that changes nothing is no news.
-    let now = || here.client(12, &[]).projects_revision();
-    let revision = now();
-    assert_eq!(there.ok(&["projects", "order", &orbit, "after", &notes]), moved);
-    assert_eq!(now(), revision);
+/// A project of the order: its folder and the ids of its workspaces.
+type Project<'a> = (&'a str, &'a [&'a str]);
 
-    there.ok(&["handoff"]);
-    assert_eq!(there.ok(&["projects", "list"]), moved);
-    there.ok(&["shutdown"]);
-    assert_eq!(there.ok(&["projects", "list"]), moved);
-    // A new project comes last.
-    projects(&there, ["Ingest"]);
-    assert_eq!(listed(&there.ok(&["projects", "list"])), "Lumen Atlas Notes Orbit Ingest");
-    // What is not in the list moves nothing, and nothing moves beside it.
-    let gone = there.0.join("Gone").display().to_string();
-    for words in [[gone.as_str(), "before", &atlas], [&atlas, "after", &gone]] {
-        let said = there.fails(&[&["projects", "order"], &words[..]].concat());
-        assert_eq!(said.trim_end(), "moonship: This project is not in Moonship. Refresh Projects.");
+/// Has the list stand as a person arranged it by hand, in the file as the
+/// Moonship they did it with wrote it: `projects`, or those of a group of
+/// that name.
+pub(super) fn arranged(host: &Host, tops: &[(&str, &[Project<'_>])]) {
+    let mut bytes = vec![1];
+    let n = |bytes: &mut Vec<u8>, n: usize| bytes.extend(u32::try_from(n).unwrap().to_le_bytes());
+    let word = |bytes: &mut Vec<u8>, word: &str| {
+        n(bytes, word.len());
+        bytes.extend(word.as_bytes());
+    };
+    n(&mut bytes, tops.len());
+    for (at, (group, projects)) in tops.iter().enumerate() {
+        n(&mut bytes, usize::from(!group.is_empty()));
+        if !group.is_empty() {
+            for said in [&format!("{at:032x}"), *group, "blue"] {
+                word(&mut bytes, said);
+            }
+            n(&mut bytes, projects.len());
+        }
+        for (root, rows) in *projects {
+            word(&mut bytes, root);
+            n(&mut bytes, rows.len());
+            rows.iter().for_each(|id| word(&mut bytes, id));
+        }
     }
-    assert_eq!(there.fails(&["projects", "order", &atlas, "beside", &orbit]).trim_end(), "moonship: Use projects order or groups as projects help says.");
+    host.ok(&["shutdown"]);
+    let length = u32::try_from(bytes.len()).unwrap().to_le_bytes();
+    std::fs::write(file(host), [&length[..], &bytes].concat()).unwrap();
+    std::fs::set_permissions(file(host), std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+}
+
+/// The four projects of a computer whose person put two of them in a group,
+/// before the first.
+fn grouped(host: &Host) -> [String; 4] {
+    let all = projects(host, ["Orbit", "Atlas", "Notes", "Lumen"]);
+    let list = host.ok(&["projects", "list"]);
+    let [orbit, atlas, notes, lumen] = ["Orbit", "Atlas", "Notes", "Lumen"].map(|name| id(&list, name));
+    arranged(host, &[("Trials", &[(&all[3], &[lumen]), (&all[1], &[atlas])]), ("", &[(&all[0], &[orbit])]), ("", &[(&all[2], &[notes])])]);
+    all
 }
 
 #[test]
-fn a_window_of_before_reads_the_same_order_without_the_groups() {
+fn a_list_once_arranged_by_hand_stands_so_and_what_is_added_comes_last() {
+    let host = Host::new();
+    let [orbit, atlas, _, lumen] = grouped(&host);
+    let list = host.ok(&["projects", "list"]);
+    assert_eq!(listed(&list), "Lumen Atlas Orbit Notes");
+    // When each was added is told with it: its colour goes by that.
+    let places = ["Lumen", "Atlas", "Orbit", "Notes"].map(|name| integer(list.split_once(&format!(r#""name":"{name}""#)).unwrap().1, "added"));
+    assert_eq!(places, [3, 1, 0, 2]);
+    // That it can be arranged is told no more, and no group.
+    assert!(!list.contains("projectOrder") && !list.contains(r#""groups""#) && !list.contains("Trials"), "{list}");
+    host.ok(&["handoff"]);
+    assert_eq!(host.ok(&["projects", "list"]), list);
+    host.ok(&["shutdown"]);
+    assert_eq!(host.ok(&["projects", "list"]), list);
+    projects(&host, ["Ingest"]);
+    assert_eq!(listed(&host.ok(&["projects", "list"])), "Lumen Atlas Orbit Notes Ingest");
+    // One removed and added again is a new one.
+    host.ok(&["projects", "remove", &atlas]);
+    projects(&host, ["Atlas"]);
+    let last = host.ok(&["projects", "list"]);
+    assert_eq!(listed(&last), "Lumen Orbit Notes Ingest Atlas");
+    // Its file has the same order, and no group is left in it.
+    let kept = String::from_utf8_lossy(&std::fs::read(file(&host)).unwrap()).into_owned();
+    assert!(!kept.contains("Trials") && kept.find(&lumen) < kept.find(&orbit) && kept.find(&orbit) < kept.find(&atlas), "{kept}");
+    host.ok(&["shutdown"]);
+    assert_eq!(host.ok(&["projects", "list"]), last);
+}
+
+/// A list nobody ever arranged is as it always was, with no file.
+#[test]
+fn a_list_nobody_arranged_stands_as_it_was_added() {
+    let host = Host::new();
+    projects(&host, ["Orbit", "Atlas", "Notes"]);
+    let list = host.ok(&["projects", "list"]);
+    assert_eq!(listed(&list), "Orbit Atlas Notes");
+    assert!(!list.contains(r#""added":"#) && !list.contains("projectOrder") && !file(&host).exists(), "{list}");
+}
+
+/// A window or a phone that still shows the groups, and a script that
+/// arranges the list, are told once what became of it, and nothing moves.
+#[test]
+fn whoever_arranges_the_list_as_before_is_told_that_this_left() {
+    const LEFT: &str = "The order by hand and the groups left Moonship in 0.50. A device that still shows them needs an update.";
     let (there, here) = (Host::new(), Host::new());
-    let [orbit, atlas, notes] = projects(&there, ["Orbit", "Atlas", "Notes"]);
+    let [orbit, atlas] = projects(&there, ["Orbit", "Atlas"]);
     here.bridge_to(&there);
-    there.ok(&["projects", "groups", "new", "Work", &notes, &orbit]);
+    let before = there.ok(&["projects", "list"]);
+    for words in [&["order", &atlas, "before", &orbit][..], &["order"], &["groups", "new", "Trials", &orbit], &["groups", "apart", "x"]] {
+        assert_eq!(there.fails(&[&["projects"], words].concat()).trim_end(), format!("moonship: {LEFT}"), "{words:?}");
+        assert_eq!(here.fails(&[&["--on", "studio", "projects"], words].concat()).trim_end(), format!("moonship: {LEFT}"), "{words:?}");
+        // As a window of before asks its Core, with what it reads said first.
+        for asked in [&[&["with-temps"], words].concat()[..], words] {
+            let told = there.core(asked);
+            assert_eq!((told[0], String::from_utf8_lossy(&told[5..]).as_ref()), (4, LEFT), "{asked:?}");
+        }
+    }
+    assert_eq!(there.ok(&["projects", "list"]), before);
+    assert!(!file(&there).exists());
+    let help = there.ok(&["projects", "help"]);
+    assert!(!help.contains("order WHAT") && !help.contains("group"), "{help}");
+}
+
+#[test]
+fn a_window_of_before_reads_the_same_order() {
+    let (there, here) = (Host::new(), Host::new());
+    let [orbit, atlas, notes, lumen] = grouped(&there);
+    here.bridge_to(&there);
     // As a phone asks its Bridge: the names of the rows, wherever they are
     // read from.
     let mut call = vec![56];
@@ -103,119 +150,50 @@ fn a_window_of_before_reads_the_same_order_without_the_groups() {
     call.extend(4u32.to_le_bytes());
     call.extend(b"list");
     let raw = here.frame(&call).read();
-    let json = std::str::from_utf8(&raw[5..]).unwrap();
-    assert_eq!((raw[0], listed(json).as_str(), grouped(json).as_str()), (18, "Atlas Notes Orbit", "Work/blue: Notes Orbit"));
+    assert_eq!((raw[0], listed(std::str::from_utf8(&raw[5..]).unwrap()).as_str()), (18, "Lumen Atlas Orbit Notes"));
     // As a window that was open over an update asks its Core: the rows in
     // that order, and nothing it cannot read.
     for word in ["with-tasks", "with-titles"] {
         let told = String::from_utf8_lossy(&there.core(&[word, "list"])).into_owned();
         let at = |folder: &str| told.find(folder).unwrap_or_else(|| panic!("no {folder}"));
-        assert!(at(&atlas) < at(&notes) && at(&notes) < at(&orbit), "{word}");
-        assert!(!told.contains("Work"), "{word}");
+        assert!(at(&lumen) < at(&atlas) && at(&atlas) < at(&orbit) && at(&orbit) < at(&notes), "{word}");
+        assert!(!told.contains("Trials"), "{word}");
     }
 }
 
 #[test]
-fn a_workspace_moves_among_those_of_its_project_and_the_projects_own_folder_stays_first() {
+fn the_workspaces_of_a_project_stand_together_with_its_own_folder_first() {
     let host = Host::new();
     let (repo, main) = host.saved_repo();
     for name in ["Flaky test", "Rate limits"] {
         host.ok(&["projects", "create", &main, name]);
     }
     host.ok(&["projects", "share", &main, "Review"]);
-    projects(&host, ["Atlas"]);
+    let [atlas] = projects(&host, ["Atlas"]);
     let list = host.ok(&["projects", "list"]);
     // The names of the rows stand apart, as some have a space.
     let names = |list: &str| listed(list).replace("Flaky test", "flaky").replace("Rate limits", "limits");
     assert_eq!(names(&list), "main flaky limits Atlas Review");
-    let (flaky, limits, review, atlas) = (id(&list, "Flaky test"), id(&list, "Rate limits"), id(&list, "Review"), id(&list, "Atlas"));
-    // Those of a project stand together from the first move on, and one
-    // that shares a folder among the others.
-    let moved = host.ok(&["projects", "order", review, "before", flaky]);
-    assert_eq!(names(&moved), "main Review flaky limits Atlas");
-    let moved = host.ok(&["projects", "order", limits, "before", &main]);
-    assert_eq!(names(&moved), "main limits Review flaky Atlas");
-    assert_eq!(host.fails(&["projects", "order", limits, "after", atlas]).trim_end(), "moonship: A workspace stays in its project.");
+    let (flaky, limits, review) = (id(&list, "Flaky test"), id(&list, "Rate limits"), id(&list, "Review"));
+    arranged(&host, &[("", &[(repo.to_str().unwrap(), &[limits, review, &main, flaky])]), ("", &[(&atlas, &[id(&list, "Atlas")])])]);
+    assert_eq!(names(&host.ok(&["projects", "list"])), "main limits Review flaky Atlas");
     // A new one comes last of its project.
     let made = host.ok(&["projects", "share", &main, "Docs"]);
     assert!(made.contains(r#""terminal":"#), "{made}");
-    assert_eq!(names(&host.ok(&["projects", "list"])), "main limits Review flaky Docs Atlas");
-    assert!(repo.is_dir());
+    // Once the Core that began with this order has seen which project the
+    // others are of.
+    assert!(comes(|| names(&host.ok(&["projects", "list"])) == "main limits Review flaky Docs Atlas"), "{}", host.ok(&["projects", "list"]));
 }
 
 #[test]
-fn a_person_puts_projects_in_groups_of_their_own_and_takes_them_apart() {
-    let host = Host::new();
-    let [orbit, atlas, notes, lumen] = projects(&host, ["Orbit", "Atlas", "Notes", "Lumen"]);
-    // By the folders' names from where it is typed, as `add` takes them.
-    let list = host.ok(&["projects", "groups", "new", "Work", "Atlas", "./Lumen"]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Orbit Atlas Lumen Notes", "Work/blue: Atlas Lumen"));
-    let work = group(&list, "Work");
-    for (name, why) in [("", "A group needs a name."), (" work ", "There is a group of that name.")] {
-        assert_eq!(host.fails(&["projects", "groups", "new", name, &orbit]).trim_end(), format!("moonship: {why}"));
-    }
-    let list = host.ok(&["projects", "groups", "new", "Side work", &orbit]);
-    assert_eq!(grouped(&list), "Side work/orange: Orbit; Work/blue: Atlas Lumen");
-    let side = group(&list, "Side work");
-    assert_eq!(host.fails(&["projects", "groups", "rename", &side, "WORK"]).trim_end(), "moonship: There is a group of that name.");
-    host.ok(&["projects", "groups", "rename", &side, "Trials"]);
-    host.ok(&["projects", "groups", "color", &side, "green"]);
-    let list = host.ok(&["projects", "groups", "color", &work, "none"]);
-    assert_eq!(grouped(&list), "Trials/green: Orbit; Work/: Atlas Lumen");
-    // A group moves as a project does, and a project goes in and out.
-    let list = host.ok(&["projects", "order", &work, "before", &side]);
-    assert_eq!(listed(&list), "Atlas Lumen Orbit Notes");
-    let list = host.ok(&["projects", "groups", "put", &notes, &work]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Atlas Lumen Notes Orbit", "Work/: Atlas Lumen Notes; Trials/green: Orbit"));
-    let list = host.ok(&["projects", "groups", "put", &lumen, "none"]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Atlas Notes Lumen Orbit", "Work/: Atlas Notes; Trials/green: Orbit"));
-    // The last project that leaves takes the group with it.
-    let list = host.ok(&["projects", "order", &orbit, "after", &atlas]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Atlas Orbit Notes Lumen", "Work/: Atlas Orbit Notes"));
-    let list = host.ok(&["projects", "groups", "apart", &work]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Atlas Orbit Notes Lumen", ""));
-    assert_eq!(host.fails(&["projects", "groups", "apart", &work]).trim_end(), "moonship: This group is not in the list any more. Refresh Projects.");
-    assert_eq!(host.fails(&["projects", "groups", "new", "Work"]).trim_end(), "moonship: Use projects order or groups as projects help says.");
-}
-
-#[test]
-fn a_project_removed_and_added_again_comes_last_in_no_group() {
-    let host = Host::new();
-    let [orbit, atlas, notes] = projects(&host, ["Orbit", "Atlas", "Notes"]);
-    host.ok(&["projects", "groups", "new", "Work", &orbit, &atlas]);
-    host.ok(&["projects", "remove", &orbit]);
-    let list = host.ok(&["projects", "list"]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Atlas Notes", "Work/blue: Atlas"));
-    projects(&host, ["Orbit"]);
-    let list = host.ok(&["projects", "list"]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Atlas Notes Orbit", "Work/blue: Atlas"));
-    // With the look and its key, as its page removes it, the same; and the
-    // last of a group takes the group with it.
-    let look = host.ok(&["projects", "remove", &atlas, "--look"]);
-    host.ok(&["projects", "remove", &atlas, field(&look, "key")]);
-    let list = host.ok(&["projects", "list"]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Notes Orbit", ""));
-    // A Moonship of before took one out and put it back meanwhile: it is
-    // another workspace, and comes last too.
-    host.ok(&["projects", "groups", "new", "Work", &notes]);
-    let order = host.0.join("state/restore.projects.order");
-    let kept = std::fs::read(&order).unwrap();
-    host.ok(&["projects", "remove", &notes]);
-    projects(&host, ["Notes"]);
-    host.ok(&["shutdown"]);
-    std::fs::write(&order, &kept).unwrap();
-    let list = host.ok(&["projects", "list"]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Orbit Notes", ""));
-}
-
-#[test]
-fn a_project_whose_folder_moved_keeps_its_place_and_its_group() {
+fn a_project_whose_folder_moved_keeps_its_place() {
     let host = Host::new();
     let (repo, main) = host.saved_repo();
     host.ok(&["projects", "create", &main, "Fix"]);
-    let [atlas, _] = projects(&host, ["Atlas", "Notes"]);
-    let list = host.ok(&["projects", "groups", "new", "Work", repo.to_str().unwrap(), &atlas]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("main Fix Atlas Notes", "Work/blue: Orbit Atlas"));
+    let [atlas, notes] = projects(&host, ["Atlas", "Notes"]);
+    let list = host.ok(&["projects", "list"]);
+    arranged(&host, &[("", &[(&notes, &[id(&list, "Notes")])]), ("Trials", &[(repo.to_str().unwrap(), &[&main, id(&list, "Fix")]), (&atlas, &[id(&list, "Atlas")])])]);
+    assert_eq!(listed(&host.ok(&["projects", "list"])), "Notes main Fix Atlas");
     host.ok(&["projects", "about", repo.to_str().unwrap()]);
     let there = host.0.join("Moved");
     std::fs::rename(&repo, &there).unwrap();
@@ -225,7 +203,7 @@ fn a_project_whose_folder_moved_keeps_its_place_and_its_group() {
     let said = host.ok(&["projects", "relocate", repo.to_str().unwrap(), there.to_str().unwrap()]);
     assert!(said.contains(r#""joined":1,"note":"""#), "{said}");
     let list = host.ok(&["projects", "list"]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("main Fix Atlas Notes", "Work/blue: Moved Atlas"));
+    assert_eq!(listed(&list), "Notes main Fix Atlas");
     // On its own row alone, whoever has it by its folder finds it again.
     assert_eq!(list.matches(r#","formerly":["orbit-"#).count(), 1, "{list}");
 }
@@ -275,27 +253,11 @@ fn what_the_list_shows_of_a_project_is_told_to_every_window_once_it_is_changed()
     assert_eq!(here.client(12, &[]).projects_revision(), revision);
 }
 
+/// What a worker tells its own Core is nobody else's to say.
 #[test]
-fn a_program_in_a_terminal_reads_the_order_and_never_changes_it() {
+fn nobody_sends_what_a_worker_tells_its_own_core() {
     let host = Host::new();
     let [orbit, atlas] = projects(&host, ["Orbit", "Atlas"]);
-    let before = host.ok(&["projects", "list"]);
-    let out = host.0.join("said");
-    let script = format!(
-        r#"run() {{ HOME='{home}' TMPDIR='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' MOONSHIP_SETTINGS='{home}/config/settings' '{bin}' projects "$@" 2>&1; echo "exit $?"; }}
-run order '{atlas}' before '{orbit}'; run groups new Work '{orbit}'; run list; echo end"#,
-        home = host.0.display(),
-        bin = env!("CARGO_BIN_EXE_moonship"),
-    );
-    std::fs::write(host.0.join("asks.sh"), script).unwrap();
-    let line = format!("sh '{}' > '{}'", host.0.join("asks.sh").display(), out.display());
-    assert!(host.command(&["open", "--", "/bin/sh", "-c", &line]).current_dir(&orbit).status().unwrap().success());
-    until(|| std::fs::read_to_string(&out).is_ok_and(|text| text.ends_with("end\n")));
-    let said = std::fs::read_to_string(&out).unwrap();
-    assert_eq!(said.matches("so nothing there can arrange the list. Use the App, or a shell outside Moonship.\nexit 1\n").count(), 2, "{said}");
-    assert!(said.contains(r#""projectOrder":true,"groups":[]"#), "{said}");
-    assert_eq!(listed(&host.ok(&["projects", "list"])), listed(&before));
-    // Nor does anyone send what a worker tells its own Core.
     for word in [&["list-changed"][..], &["moved", &orbit, &atlas]] {
         assert_eq!(host.fails(&[&["projects"], word].concat()).trim_end(), "moonship: Unknown Projects command.");
     }
@@ -304,19 +266,13 @@ run order '{atlas}' before '{orbit}'; run groups new Work '{orbit}'; run list; e
 #[test]
 fn an_order_that_does_not_read_is_left_as_it_is_and_the_list_stands_as_it_was_added() {
     let host = Host::new();
-    let [orbit, atlas] = projects(&host, ["Orbit", "Atlas"]);
-    host.ok(&["projects", "order", &atlas, "before", &orbit]);
-    let file = host.0.join("state/restore.projects.order");
-    host.ok(&["shutdown"]);
-    let mut later = std::fs::read(&file).unwrap();
+    grouped(&host);
+    let mut later = std::fs::read(file(&host)).unwrap();
     later[4] = 9;
-    std::fs::write(&file, &later).unwrap();
-    let list = host.ok(&["projects", "list"]);
-    assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("Orbit Atlas", ""));
-    let said = host.fails(&["projects", "order", &atlas, "before", &orbit]);
-    assert_eq!(said.trim_end(), "moonship: Cannot read the order of your projects. Check your Moonship state folder and version.");
+    std::fs::write(file(&host), &later).unwrap();
+    assert_eq!(listed(&host.ok(&["projects", "list"])), "Orbit Atlas Notes Lumen");
     // Projects come and go all the same, and the file stays.
-    projects(&host, ["Notes"]);
-    assert_eq!(listed(&host.ok(&["projects", "list"])), "Orbit Atlas Notes");
-    assert_eq!(std::fs::read(&file).unwrap(), later);
+    projects(&host, ["Ingest"]);
+    assert_eq!(listed(&host.ok(&["projects", "list"])), "Orbit Atlas Notes Lumen Ingest");
+    assert_eq!(std::fs::read(file(&host)).unwrap(), later);
 }

@@ -680,7 +680,6 @@ fn a_phone_sees_in_the_list_of_projects_that_something_changed() {
     let pair = Pair::through_to(there, "", "");
     let list = || pair.run(&["--on", "studio", "projects", "list"]);
     let first = list();
-    assert!(first.contains(r#""projectOrder":true"#), "{first}");
     let number = revision(&first, "network");
     assert_eq!(revision(&list(), "network"), number);
     // Whoever follows the projects there hears of a change at once.
