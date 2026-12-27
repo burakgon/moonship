@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.BeginOrder
+import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.Directory
 import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.LeftBehind
@@ -851,5 +852,29 @@ class StartWalkTest {
         // The whole disk is only where a folder goes, and the home folder is no repository.
         assertEquals(listOf(StartUse.Parent), StartUse.entries.filter { fits(it, "/", home) })
         assertEquals(listOf(StartUse.Open, StartUse.Loose, StartUse.Parent), StartUse.entries.filter { fits(it, home, home) })
+    }
+
+    /** Whoever waits for a clone in its chat has its page again where it does not come, whatever goes first, its Terminal or its row; and nobody has it who went elsewhere or stopped it. */
+    @Test fun whoWaitsForACloneThatDoesNotComeHasItsPageAgain() {
+        fun clone(state: Coming.State = Coming.State.Cloning, stopped: Boolean = false) = Coming("c1", "k", "/h/p/gum", "gum", "github.com/charmbracelet/gum", 7.takeIf { state != Coming.State.Failed }, state, stopped = stopped)
+        val failed = clone(Coming.State.Failed)
+        fun waits() = StandsAt().apply { assertNull(sees(7, setOf(1, 7), listOf(clone()))) }
+        assertEquals(failed, waits().sees(7, setOf(1, 7), listOf(failed)))
+        waits().run {
+            // Its Terminal goes first, and another one is in front by itself.
+            assertNull(sees(1, setOf(1), listOf(clone())))
+            assertEquals(failed, sees(1, setOf(1), listOf(failed)))
+            assertNull("once", sees(1, setOf(1), listOf(failed)))
+        }
+        waits().run {
+            assertNull("they went elsewhere", sees(1, setOf(1, 7), listOf(clone())))
+            assertNull(sees(1, setOf(1), listOf(failed)))
+        }
+        waits().run {
+            assertNull("it is there", sees(7, setOf(1, 7), emptyList()))
+            assertNull(sees(null, setOf(1), listOf(failed)))
+        }
+        assertNull("somebody stopped it, and has it", waits().sees(null, setOf(1), listOf(clone(Coming.State.Failed, stopped = true))))
+        assertNull("nobody waits for it", StandsAt().sees(1, setOf(1), listOf(failed)))
     }
 }

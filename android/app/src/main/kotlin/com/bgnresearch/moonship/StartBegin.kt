@@ -1,6 +1,9 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.BeginOrder
@@ -12,8 +15,8 @@ import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.ProjectListing
-import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.RepositoryPlace
+import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Shell
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.bridge.begin
@@ -399,6 +402,36 @@ internal fun Fleet.open(coming: Coming, host: Computer) {
         ?: app.starts.cloning(host.id, coming.folder) ?: app.starts.waiting(StartKey.of(aim.place)) ?: app.starts.begin()
     if ((draft.aim as? StartAim.Repository)?.place?.origin != aim.place.origin) draft.choose(aim, host.id)
     present(draft, keyboard = false)
+}
+
+/** The clone that a person stands at, in its chat or where its Terminal is to be. */
+internal class StandsAt {
+    private var at: Pair<Int, String>? = null
+
+    /** [front] is the Terminal one looks at, of those that are [there]. The clone that did not come although nobody stopped it: its Terminal is gone, and its page is to stand there again. Whoever
+     * stops one has its page, and nobody else. */
+    fun sees(front: Int?, there: Set<Int>, coming: List<Coming>): Coming? {
+        coming.firstOrNull { it.terminal != null && it.terminal == front && it.state != Coming.State.Failed }?.let {
+            at = it.terminal!! to it.id
+            return null
+        }
+        val (terminal, id) = at ?: return null
+        val one = coming.firstOrNull { it.id == id }
+        val failed = one?.takeIf { it.state == Coming.State.Failed }
+        // Over for them too where they went elsewhere while it was there, or it goes on in its folder.
+        if (failed != null || terminal in there && (front != terminal || one == null)) at = null
+        return failed?.takeIf { !it.stopped }
+    }
+}
+
+/** Brings the page of such a clone back by itself, with all that was written. */
+@Composable
+internal fun WatchClones(fleet: Fleet, host: Computer) {
+    val stands = remember(host) { StandsAt() }
+    val coming = host.projects.listing.coming
+    val front = host.selected.takeIf { host.visible }
+    val there = host.sessions.keys.toSet()
+    LaunchedEffect(coming, front, there) { stands.sees(front, there, coming)?.let { host.scope.launch { fleet.back(it, host) } } }
 }
 
 /** The page of that very clone, with its address, its branch and everything that was written since, in order. Only once it is on this phone does the computer let go of it. */

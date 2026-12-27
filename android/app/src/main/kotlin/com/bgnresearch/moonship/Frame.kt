@@ -94,7 +94,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     val list = remember { FootEdge() }
     val work = remember { FootEdge() }
     if (!fleet.locked) {
-        for (computer in fleet.saved) key(computer) { Watched(computer) }
+        for (computer in fleet.saved) key(computer) { Watched(fleet, computer) }
         UnreadWatch(fleet)
     }
     Box(Modifier.fillMaxSize().background(ink.base)) {
@@ -135,13 +135,14 @@ private fun framePlan(away: Boolean): FramePlan {
     }
 }
 
-/** What each computer's rows and tabs are called, read while the app is seen. */
+/** What each computer's rows and tabs are called, read while the app is seen, and what comes of a clone that one waits for there. */
 @Composable
-private fun Watched(computer: Computer) {
+private fun Watched(fleet: Fleet, computer: Computer) {
     if (!computer.profile.isBridge || !computer.interactive) return
     val sidebar = computer.sidebar
     LaunchedEffect(computer.bridge, sidebar.projectsRevision, sidebar.ordered) { computer.projects.refresh() }
     WatchSessionTitles(computer)
+    WatchClones(fleet, computer)
 }
 
 /** Lets go of what the screen of a page remembered once that page is closed; also of what was open before the app was ended. */

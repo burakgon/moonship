@@ -213,7 +213,7 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
                 ok().put("state", one.state).put("percent", percent).put("waits", waits).put("why", one.why).put("detail", one.detail).put("order", one.order)
                     .put("said", JSONArray(listOfNotNull(one.order.optJSONObject("start")?.optString("words")?.ifEmpty { null })))
             }
-            "coming-stop" -> ok().also { clones.removeAll { it.id == words[1] }; soon() }
+            "coming-stop" -> ok().also { clones.filter { it.id == words[1] }.forEach { it.terminal?.let(::closes) }; clones.removeAll { it.id == words[1] }; soon() }
             "coming-done" -> ok().also { clones.removeAll { it.id == words[1] }; soon() }
             "turn-look" -> looks(words[1].toInt())
             "turn" -> return orders.getOrPut(words[2]) { turn(words[1].toInt(), JSONObject(words[3])).toString() }
@@ -342,10 +342,22 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
         return ok().put("state", "there").put("id", row.id).put("folder", folder).putOpt("terminal", id).put("git", git).put("commit", git)
     }
 
+    /** A Terminal ends there. */
+    private fun closes(id: Int) {
+        for (row in rows) row.tabs -= id
+        activity.runOnUiThread {
+            host.sessions.remove(id)
+            host.facts.remove(id)
+            if (host.selected == id) host.now("selected", null)
+        }
+    }
+
     /** The clone that waits longest is there, or did not come and why. */
     @Synchronized fun arrives(why: String? = null, detail: String = "") {
         val clone = clones.first()
         if (why != null) {
+            clone.terminal?.let(::closes)
+            clone.terminal = null
             clone.why = why
             clone.detail = detail
             clone.state = "failed"
