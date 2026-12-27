@@ -836,7 +836,9 @@ impl Viewer {
 
     /// Goes to what a notification of the computer in front tells of, which
     /// is read with it: a workspace's pull request in its own tab, else the
-    /// Terminal or the workspace. Whether it was a pull request.
+    /// Terminal or the workspace; of a clone that came to nothing the page it
+    /// was begun on, with all that was written for it. Whether it was a pull
+    /// request.
     pub(super) fn go_to_notice(&mut self, view: View, notice: &Read) -> bool {
         let computer = self.connection.name().to_owned();
         if !notice.read {
@@ -850,7 +852,10 @@ impl Viewer {
         if self.open_pull_told(view, notice) {
             return true;
         }
-        if !open && !notice.workspace.is_empty() {
+        let comes = self.bar.as_ref().is_some_and(|bar| bar.projects.offers.arrives(&notice.workspace).is_some());
+        if !open && comes {
+            self.open_on_its_way(view, &computer, &notice.workspace);
+        } else if !open && !notice.workspace.is_empty() {
             let workspace = self.bar.as_ref().map_or(&*notice.workspace, |bar| bar.projects.row_id(&notice.workspace)).to_owned();
             self.list_action(view, Action::Open { computer, workspace, terminal: None });
         }

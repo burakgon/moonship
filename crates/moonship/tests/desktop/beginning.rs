@@ -359,6 +359,38 @@ fn a_clone_that_fails_behind_another_page_leaves_that_and_its_address_gives_the_
     until(|| !app.scene().contains("\ncoming local.gum "));
 }
 
+/// It says so under the bell too. A press there leads to the page it was
+/// begun on, with all that was written for it, as its row in the list does.
+#[test]
+fn the_news_of_a_clone_that_failed_leads_to_its_page() {
+    let host = Client::new();
+    github(&host, &["charm/gum"]);
+    let mut app = orbit(&host);
+    chats(&host);
+    std::fs::write(host.0.join("gate"), "").unwrap();
+    new_card(&mut app);
+    take_address(&mut app, "https://github.com/charm/gum", "gum");
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Read the README");
+    until(|| start_says(&mut app) == "Clone & Start");
+    app.ask(RETURN);
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-told ") && line.contains("Cloning charm/gum")));
+    app.back_to("local.Orbit");
+    see(&mut app, "\npane 1 ");
+    std::fs::write(host.0.join("broken"), "").unwrap();
+    std::fs::remove_file(host.0.join("gate")).unwrap();
+    until(|| app.scene().lines().any(|line| line.starts_with("coming local.gum ") && line.contains(" failed | ")));
+    until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with("Notifications 1")));
+    assert!(!page_is_there(&mut app), "{}", app.scene());
+    app.click("button bell");
+    until(|| app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains("Couldn’t clone gum")));
+    app.click("bell-row 0");
+    until(|| page_is_there(&mut app) && words(&mut app) == "Read the README");
+    assert_eq!(page_of(&mut app).as_deref(), Some("gum"), "{}", app.scene());
+    assert!(note_of(&mut app).is_some_and(|(how, says)| how == "failed" && says.starts_with("Couldn’t clone it")), "{}", app.scene());
+    assert!(!app.scene().contains("This workspace is gone."), "{}", app.scene());
+}
+
 /// A project of this computer goes to another one by its address. What Git
 /// has not got stays here and is said before; a file with a key in it goes
 /// along where its tick is set as the folder is trusted.
