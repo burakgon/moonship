@@ -127,12 +127,16 @@ extension Fleet {
         }
     }
 
-    private func openPage(of coming: ComingProject, on host: Computer) async {
+    /// `chatGone`: the page stands where its chat was looked at. That is not
+    /// there any more, so the list is behind the page, and not the Terminal
+    /// that its computer has in front now, which nobody asked for.
+    private func openPage(of coming: ComingProject, on host: Computer, chatGone: Bool = false) async {
         let facts = startDraft.facts
         let id = coming.id.word
         // It came back already, and the computer has not heard that: nothing comes twice.
         if facts.back.contains(id) {
             openNewWork(keyboard: false)
+            if chatGone { startDraft.back = .list }
             return await done(with: id, on: host)
         }
         guard facts.opening.insert(id).inserted else { return }
@@ -154,6 +158,7 @@ extension Fleet {
             choose(start, on: host)
         }
         openNewWork(keyboard: false)
+        if chatGone { startDraft.back = .list }
         if coming.state == .failed { await takeBack(page, told, on: host) }
     }
 
@@ -186,7 +191,7 @@ extension Fleet {
             guard stood != nil || gone != nil else { continue }
             if gone != nil { facts.gone = nil }
             guard current === host, showsDetail, host.selected == (gone.map(\.beside) ?? stood) else { continue }
-            open(one, on: host)
+            Task { await openPage(of: one, on: host, chatGone: true) }
         }
     }
 

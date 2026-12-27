@@ -237,6 +237,10 @@ import Testing
         #expect(cloning.walk.press == "Clone & Start" && !cloning.walk.now.scene.says.bad)
         #expect(draft.goals.new.name == "deniz" && ChatWriting.of(chat.chat).text.isEmpty)
         try await chat.until { cloning.host.projects.catalog?.coming.isEmpty == true }
+        // Its chat is gone: Back leads to the list, not to a Terminal that nobody had opened.
+        #expect(draft.back == .list && cloning.host.selected != nil)
+        cloning.fleet.backFromNewWork()
+        #expect(cloning.fleet.compactColumn == .sidebar)
     }
 
     @Test func aFailureSaysWhyAndNobodyIsPulledAwayByIt() async throws {
@@ -282,7 +286,7 @@ import Testing
         try await chat.back(closed: true)
         try await chat.until { cloning.fleet.newWork && walk.now.scene.says.bad }
         #expect(cloning.draft.words == "Run the tests\n\nThen say what is broken\n\nAnd commit it")
-        #expect(ChatOutbox.entries(chat.chat).isEmpty)
+        #expect(ChatOutbox.entries(chat.chat).isEmpty && cloning.draft.back == .list)
     }
 
     /// What was written lies on the computer that did not get it: pressed while that is out
