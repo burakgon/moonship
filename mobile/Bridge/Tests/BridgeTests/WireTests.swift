@@ -1434,8 +1434,6 @@ private let unfolded = WindowSize(
     await #expect(throws: BridgeFailure.self) { try await listing.project(bytes.dropLast()) }
     call.selection = .create(base, "..", nil)
     #expect(throws: WorkspaceIssue.invalid) { try Request.workspace(call).encode() }
-    call.selection = .folders(.init().inside("../elsewhere"), nil)
-    #expect(throws: WorkspaceIssue.missing) { try Request.workspace(call).encode() }
     call.selection = .existing(key, .codex)
     let request = try Request.workspace(call).encode()
     #expect(request[4] == 46)

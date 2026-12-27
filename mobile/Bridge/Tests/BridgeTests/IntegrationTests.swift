@@ -903,14 +903,7 @@ private func credentials() throws -> (Endpoint, Credential) {
             throw BridgeFailure.malformed
         }
         try await link.wait { link.facts[another]?.folder == dir }
-        let folders = try await client.workspaceFolders(terminal: original, in: dir, at: .init())
-        #expect(folders.rows.contains { $0.name == "Lunar Project" && $0.project })
-        let pick = try await client.workspaceFolders(
-            terminal: original, in: dir, at: folders.location.inside("Lunar Project"))
-        #expect(pick.project && pick.path == dir && pick.location.parent == folders.location)
-        guard case .opened(let viaBrowser) = try await client.openFolder(pick) else { throw BridgeFailure.malformed }
-        try await link.wait { link.facts[viaBrowser]?.folder == dir }
-        for id in [original, other, another, viaBrowser] {
+        for id in [original, other, another] {
             #expect(try await client.request(.close(id, [])) == .done)
         }
     }

@@ -53,7 +53,6 @@ public struct WorkspaceRequest: Sendable {
         case list
         case existing(Data, AgentSetup.Program?)
         case create(Data, String, AgentSetup.Program?)
-        case folders(WorkspaceLocation, Data?)
     }
     var selection = Selection.list
     init(_ id: TerminalID, folder: String, greeting: Greeting) throws {
@@ -71,7 +70,7 @@ public struct WorkspaceRequest: Sendable {
     }
     var opening: Bool {
         switch selection {
-        case .list, .folders(_, nil): false
+        case .list: false
         default: true
         }
     }
@@ -103,18 +102,6 @@ public struct WorkspaceRequest: Sendable {
             w.blob(key)
             w.string(name)
             w.string(agent?.rawValue ?? "")
-        case .folders(let location, let key):
-            guard location.steps.count <= 64, location.steps.allSatisfy(WorkspaceLocation.valid),
-                location.steps.reduce(0, { $0 + $1.utf8.count + 1 }) <= 4096
-            else { throw WorkspaceIssue.missing }
-            w.u32(3)
-            w.u32((location.here ? 1 : 0) | (key == nil ? 0 : 2))
-            w.u32(UInt32(location.steps.count))
-            for step in location.steps { w.string(step) }
-            if let key {
-                guard key.count == 32 else { throw WorkspaceIssue.changed }
-                w.blob(key)
-            }
         }
     }
 
@@ -275,39 +262,6 @@ public struct WorkspaceProject: Sendable {
     }
 }
 
-public struct WorkspaceLocation: Sendable, Hashable {
-    public let here: Bool
-    public let steps: [String]
-    public init(here: Bool = false) {
-        self.here = here
-        self.steps = []
-    }
-    private init(here: Bool, steps: [String]) {
-        self.here = here
-        self.steps = steps
-    }
-    public func inside(_ part: String) -> Self { Self(here: here, steps: steps + [part]) }
-    public var parent: Self? { steps.isEmpty ? nil : Self(here: here, steps: Array(steps.dropLast())) }
-    static func valid(_ part: String) -> Bool {
-        !part.isEmpty && !part.hasPrefix(".") && !part.contains("/") && !part.utf8.contains(0) && part.utf8.count <= 255
-    }
-}
-
-public struct WorkspaceFolders: Sendable {
-    let call: WorkspaceRequest
-    let stamp: Data
-    public let location: WorkspaceLocation
-    public let path: String
-    public let project: Bool
-    public let limited: Bool
-    public let rows: [Row]
-    public struct Row: Identifiable, Sendable {
-        public let name: String
-        public let project: Bool
-        public var id: Data { Data(name.utf8) }
-    }
-}
-
 public enum WorkspaceResult: Sendable {
     case opened(TerminalID)
     case created(Workspace)
@@ -358,32 +312,6 @@ extension WorkspaceRequest {
         guard r.available == 0 else { throw BridgeFailure.malformed }
         return .init(call: self, name: name, destination: destination, workspaces: rows, bases: bases, agents: agents)
     }
-    @concurrent func folders(_ data: Data) async throws -> WorkspaceFolders {
-        let (tag, reader) = try reply(data)
-        guard tag == 4, case .folders(let location, nil) = selection else { throw BridgeFailure.malformed }
-        var r = reader
-        let stamp = try r.blob()
-        let path = try r.string()
-        let flags = try r.u32()
-        guard flags <= 3, stamp.count == 32, path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096 else {
-            throw BridgeFailure.malformed
-        }
-        var seen = Set<Data>()
-        var rows = [WorkspaceFolders.Row]()
-        for _ in 0..<(try r.count(limit: 2048, stride: 8)) {
-            try Task.checkCancellation()
-            let name = try r.string()
-            let marker = try r.u32()
-            guard marker <= 1, WorkspaceLocation.valid(name), seen.insert(Data(name.utf8)).inserted else {
-                throw BridgeFailure.malformed
-            }
-            rows.append(.init(name: name, project: marker == 1))
-        }
-        guard r.available == 0 else { throw BridgeFailure.malformed }
-        return .init(
-            call: self, stamp: stamp, location: location, path: path, project: flags & 1 != 0, limited: flags & 2 != 0,
-            rows: rows)
-    }
     func result(_ data: Data) throws -> WorkspaceResult {
         let (tag, reader) = try reply(data)
         var r = reader
@@ -432,24 +360,11 @@ extension Bridge {
         let call = WorkspaceRequest(workspace, named: named, greeting: greeting)
         return try await call.project(workspaceReply(call))
     }
-    public func workspaceFolders(terminal: TerminalID, in folder: String, at location: WorkspaceLocation) async throws
-        -> WorkspaceFolders
-    {
-        guard let greeting else { throw BridgeFailure.disconnected }
-        var call = try WorkspaceRequest(terminal, folder: folder, greeting: greeting)
-        call.selection = .folders(location, nil)
-        return try await call.folders(workspaceReply(call))
-    }
     private func launchWorkspace(_ call: WorkspaceRequest) async throws -> WorkspaceResult {
         let data = try await workspaceReply(call)
         do { return try call.result(data) } catch let problem as WorkspaceIssue { throw problem } catch {
             throw WorkspaceIssue.check
         }
-    }
-    public func openFolder(_ folders: WorkspaceFolders) async throws -> WorkspaceResult {
-        var call = folders.call
-        call.selection = .folders(folders.location, folders.stamp)
-        return try await launchWorkspace(call)
     }
     public func openWorkspace(_ workspace: Workspace, in project: WorkspaceProject, agent: AgentSetup.Program? = nil)
         async throws -> WorkspaceResult
