@@ -346,6 +346,7 @@ impl Core {
             }
         }
         self.tend_wrote(&changed, due);
+        self.tend_turns(&changed);
         if self.list.notices.unread() > 0 && (self.layout_changed || !changed.is_empty()) {
             let (layout, terminals) = (&self.layout, &self.terminals);
             // An agent's is read once its Terminal is no longer unseen, but for

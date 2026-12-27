@@ -67,7 +67,7 @@ impl Core {
             // themselves, its settings and variables in every Terminal of
             // it, and files go to another computer: only a person's, by the
             // table beside `who`, which refused a program before this.
-            ["setup-access" | "upload-access" | "settings-access" | "actions-access" | "pull-access" | "publish-access" | "git-access"] => Ok(Reply::Text { text: String::new() }),
+            ["setup-access" | "upload-access" | "settings-access" | "actions-access" | "pull-access" | "publish-access" | "git-access" | "turn-access"] => Ok(Reply::Text { text: String::new() }),
             // Since 0.29 what a repository's own Git programs may run is
             // changed in the window alone: the App on this computer, or
             // another computer's App through this one's Bridge.
@@ -182,6 +182,9 @@ impl Core {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 startup(agent, executable, task, &choice).and_then(|program| self.temp_project(client, folder, program))
             }
+            // Between the worker that has a conversation go to a project, or
+            // the chat that goes, and this Core.
+            ["turn-stands" | "turn-begins" | "turn-moves" | "turn-back" | "turn-settled" | "turn-made", ..] => self.turn_request(client, args),
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 // Nothing is saved for an agent that this computer cannot
@@ -427,7 +430,7 @@ impl Core {
 
     /// The actions a person said run when a workspace is made, each in a
     /// tab of its own after the agent's, without waiting for its setup.
-    fn open_made_actions(&mut self, id: &str, folder: &str) {
+    pub(super) fn open_made_actions(&mut self, id: &str, folder: &str) {
         let actions = crate::projects::actions::made(folder);
         if actions.is_empty() {
             return;

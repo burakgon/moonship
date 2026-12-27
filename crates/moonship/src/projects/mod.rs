@@ -40,11 +40,11 @@ pub(crate) mod ports;
 pub(crate) mod repositories;
 pub(crate) mod settings;
 pub(crate) mod tools;
-#[allow(dead_code)]
 pub(crate) mod turn;
+pub(crate) mod turning;
 pub(crate) mod variables;
 use crate::wire::{self, Reply, Request};
-pub(crate) use catalog::{Catalog, Snapshot, read_private, temps_now};
+pub(crate) use catalog::{Catalog, Snapshot, Without, beside, read_private, temps_now};
 pub(crate) use creation::{First, creation_slot, first_after, in_each, open_created};
 pub(crate) use deletion::{Facts, untouched};
 pub(crate) use making::folder_name;
@@ -268,6 +268,13 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         no project yet, those agents worked in first
   check FOLDER                          what stands at a folder, and what making it there
                                         would do
+  turn-look TERMINAL                    of a conversation without a project, or a shell,
+                                        the folder it works in and those it made, and
+                                        what would stay behind or stop
+  turn TERMINAL KEY WHERE               have it go on in a project: WHERE is JSON, "to"
+                                        own or new with a folder, project or branch with
+                                        a project's id; the same KEY again asks once
+  turn-undo TERMINAL                    take that back, until something was sent there
   left FOLDER | left-file FOLDER PATH   what of a project another computer would not get:
                                         commits, changed files, and those with a key in
                                         them; or one of these, in base64
@@ -466,7 +473,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke" | "begin-open" | "begin-here" | "begin-go" | "begin-add" | "begin-over", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke" | "begin-open" | "begin-here" | "begin-go" | "begin-add" | "begin-over" | "turn-stands" | "turn-begins" | "turn-moves" | "turn-back" | "turn-settled" | "turn-made" | "turn-access", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -562,6 +569,10 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if matches!(args, ["sleep" | "wake", ..]) && !remote {
         ready(&stream, Some(Duration::from_secs(10))).map_err(|_| UNREACHED)?;
         return crate::asleep::serve(&mut stream, args);
+    }
+    // What has no project goes to one on the computer that has it.
+    if matches!(args, ["turn-look" | "turn" | "turn-undo", ..]) && !remote {
+        return turning::serve(stream, args);
     }
     if let ["actions", folder, change @ ..] = args {
         return actions_request(stream, route, folder, change);
@@ -904,7 +915,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["turn-look", _] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
@@ -950,6 +961,10 @@ fn patience(remote: bool, args: &[&str]) -> Duration {
         // It keeps the conversation of each agent first. To wake them is
         // only noted, and answered at once.
         (true, ["sleep", ..]) => crate::asleep::TAKES.as_secs(),
+        // It looks at the agent's record and at the folders first; and then
+        // the agent begins again there.
+        (true, ["turn-look", _]) => 15,
+        (true, ["turn" | "turn-undo", ..]) => turning::TAKES.as_secs() + 10,
         (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     })

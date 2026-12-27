@@ -18,6 +18,7 @@ mod setup;
 mod sleep;
 mod sleeper;
 mod signing;
+mod turn;
 mod updates;
 pub use sleeper::home_beside;
 mod who;
@@ -444,6 +445,9 @@ struct Core {
     far_ends: far::FarEnds,
     /// The pages of this computer's browser, and the windows that show them.
     pages: pages::Pages,
+    /// The conversations that went to a project, as they can come back, and
+    /// what those without one made.
+    turns: turn::Turns,
 }
 
 /// What a Terminal runs: the path of its program, its arguments and its
@@ -509,6 +513,7 @@ impl Core {
         core.keeper_link = std::env::var(link::VERSION_VAR).ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         core.take_sleepers(false);
         core.take_layout(&layout.unwrap_or_default());
+        core.take_turns();
         // Not the first Core of its Keeper: a window may be there already.
         if !core.terminals.is_empty() {
             core.pages.begun_anew(Instant::now());
@@ -1363,6 +1368,7 @@ impl Core {
         }
         self.layout.restore(saved, &opened);
         self.list_restored(&opened);
+        self.turns_brought_back(&opened);
         // One whose tab did not come back.
         asleep.values().for_each(sleeper::Sleeper::forget);
         self.projects.none_waits();
@@ -1446,6 +1452,7 @@ impl Core {
             opened: BTreeSet::new(),
             far_ends: far::FarEnds::default(),
             pages: pages::Pages::default(),
+            turns: turn::Turns::default(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
@@ -2265,6 +2272,7 @@ impl Core {
         self.inboxes.remove(&fd);
         self.projects.client_gone(fd);
         self.placing.remove(&fd);
+        self.turns.client_gone(fd);
         self.set_up.client_gone(fd);
         self.window_gone(fd);
         self.gate_left(fd);
@@ -2988,6 +2996,7 @@ impl Core {
         }
         if self.layout.workspaces.contains_key(&id) { self.projects.changed(); }
         self.layout.remove(id);
+        self.forget_turned(id);
         self.leave_empty();
         self.codexes.remove(&id);
         self.antigravities.remove(&id);
@@ -3175,6 +3184,7 @@ impl Core {
         }
         self.layout.set_folder(id, cwd.to_owned());
         if let Some(workspace) = workspace {
+            self.begun_beside(id, &workspace);
             self.layout.workspaces.insert(id, workspace);
             self.projects.changed();
         }
@@ -3436,6 +3446,7 @@ impl Core {
         // This Keeper has handed off already: it is this version.
         core.take_sleepers(true);
         core.take_layout(&state.layout);
+        core.take_turns();
         for c in state.clients {
             let mut peer = Peer::new(UnixStream::from(sys::adopt(c.fd)?));
             peer.inbox = Queue::from(c.inbox);

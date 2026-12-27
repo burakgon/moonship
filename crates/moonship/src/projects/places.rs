@@ -42,16 +42,17 @@ pub(super) fn addresses(folder: &str) -> (Option<String>, Vec<String>) {
 }
 
 /// The home of the person whose computer this is.
-fn home() -> PathBuf {
+pub(super) fn home() -> PathBuf {
     expand("~").unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// A row of the list by its folder, and whether that is its project's own.
-struct Row {
-    folder: String,
-    id: String,
-    project: String,
-    own: bool,
+pub(super) struct Row {
+    pub folder: String,
+    pub id: String,
+    pub project: String,
+    pub root: String,
+    pub own: bool,
 }
 
 /// What the list has, with every folder that it names.
@@ -67,19 +68,19 @@ impl Listed {
         for row in list.arr("workspaces") {
             let of = |key: &str| row.str(key).unwrap_or_default().to_owned();
             let (folder, root) = (of("folder"), of("root"));
-            listed.rows.push(Row { own: folder == root, id: of("id"), project: of("project"), folder: folder.clone() });
+            listed.rows.push(Row { own: folder == root, id: of("id"), project: of("project"), folder: folder.clone(), root: root.clone() });
             listed.folders.extend([folder, root]);
         }
         Ok(listed)
     }
 
     /// The folders of the projects themselves.
-    fn projects(&self) -> impl Iterator<Item = &Path> {
+    pub fn projects(&self) -> impl Iterator<Item = &Path> {
         self.rows.iter().filter(|row| row.own).map(|row| Path::new(&row.folder))
     }
 
     /// The row of `folder`: of several the one that folder belongs to.
-    fn row(&self, folder: &Path) -> Option<&Row> {
+    pub fn row(&self, folder: &Path) -> Option<&Row> {
         let at = |row: &&Row| Path::new(&row.folder) == folder;
         self.rows.iter().find(|row| row.own && at(row)).or_else(|| self.rows.iter().find(at))
     }
@@ -87,6 +88,15 @@ impl Listed {
     /// Whether the list names `folder` itself.
     pub fn names(&self, folder: &str) -> bool {
         self.folders.contains(folder)
+    }
+
+    pub fn by_id(&self, id: &str) -> Option<&Row> {
+        self.rows.iter().find(|row| row.id == id)
+    }
+
+    /// The row of the project itself that `row` is of.
+    pub fn own(&self, row: &Row) -> Option<&Row> {
+        self.rows.iter().find(|one| one.own && one.root == row.root)
     }
 
     /// Whether `folder` is in the list, lies in one that is, or holds one.

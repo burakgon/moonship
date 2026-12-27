@@ -200,7 +200,7 @@ impl Core {
     }
 
     /// The Terminal a word names.
-    fn named(&self, id: &str) -> Result<u32, String> {
+    pub(super) fn named(&self, id: &str) -> Result<u32, String> {
         id.parse().ok().filter(|id| self.terminals.contains_key(id)).ok_or_else(|| format!("no terminal {id}"))
     }
 

@@ -13,10 +13,12 @@ use std::io::{self, Read};
 use std::os::fd::RawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+pub(crate) use turned::Without;
 
 mod home;
 mod named;
 mod temps;
+mod turned;
 pub(crate) use temps::temps_now;
 
 const VERSION: u8 = 1;
@@ -851,7 +853,7 @@ pub(super) fn rows_now() -> Vec<(String, String)> {
     data.workspaces.into_iter().map(|w| (w.id, w.folder)).collect()
 }
 
-pub(super) fn beside(file: &Path, ending: &str) -> PathBuf {
+pub(crate) fn beside(file: &Path, ending: &str) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(ending);
     name.into()
@@ -1003,7 +1005,6 @@ impl Catalog {
 
     /// The same of the folders that agents made without a project, and of the
     /// conversations that went to one and can go back.
-    #[allow(dead_code)]
     pub fn turns_are(&mut self, turns: super::turn::Listed) {
         if self.turns != turns {
             self.turns = turns;

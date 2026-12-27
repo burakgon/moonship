@@ -31,6 +31,7 @@ impl Core {
     /// began it.
     pub(super) fn wrote(&mut self, id: u32, at: u64) {
         self.note(id, at, at);
+        self.went_on(id);
     }
 
     /// They looked at what is in Terminal `id`.
@@ -48,7 +49,7 @@ impl Core {
 
     /// Of a Terminal, of those whose Helper it is, and of its workspace and
     /// its project.
-    fn note(&mut self, id: u32, wrote: u64, looked: u64) {
+    pub(super) fn note(&mut self, id: u32, wrote: u64, looked: u64) {
         // An update of an agent, or a sign-in, is no work of theirs.
         if self.aside(id) {
             return;
@@ -141,6 +142,10 @@ impl Core {
         let (now, phase) = (seconds(), self.layout.since_of(id).map(|(phase, _)| phase));
         let asked = phase == Some(Phase::Asks);
         let says = asked || sleep::returns(bytes);
+        // A command in a shell, whoever has it run.
+        if says && phase.is_none() {
+            self.went_on(id);
+        }
         let looked = self.list.rows.times(Place::Terminal, &id.to_string()).is_some_and(|(_, looked)| looked <= now && now < looked + 60);
         if (!says && looked) || !self.who_asks(client).person() {
             return;

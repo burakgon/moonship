@@ -327,6 +327,11 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["join"], 1, Need::Person(JOIN)),
     line(Request::PROJECTS_TAG, &["repository-join"], 1, Need::Person(JOIN)),
     line(Request::PROJECTS_TAG, &["setup"], 3, Need::Person("change a project's setup")),
+    // A conversation without a project goes to one, as a page asks it, and
+    // back: its agent begins again there, in a folder a person trusts.
+    line(Request::PROJECTS_TAG, &["turn"], 1, Need::Person(TURN)),
+    line(Request::PROJECTS_TAG, &["turn-undo"], 1, Need::Person(TURN)),
+    line(Request::PROJECTS_TAG, &["turn-access"], 1, Need::Person(TURN)),
     line(Request::PROJECTS_TAG, &["awake"], 2, Need::Person("change when a computer is kept awake")),
     // What an agent asleep would lose is a person's to give up.
     line(Request::PROJECTS_TAG, &["sleep", "*", "knowing"], 3, Need::Person("put an agent to sleep that would lose something")),
@@ -497,6 +502,9 @@ const REPOSITORIES: &str = "change which repositories a project has";
 
 /// What the refusal of a repository for a piece of work says it was.
 const JOIN: &str = "give a workspace another repository";
+
+/// What the refusal of a conversation's going to a project says it was.
+const TURN: &str = "turn a conversation into a project";
 
 /// What the refusal of a pull request's act says it was.
 const PULL_PERSON: &str = "act on a pull request in your name";
