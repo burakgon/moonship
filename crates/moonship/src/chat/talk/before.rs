@@ -4,8 +4,8 @@
 //! chat, one of the messages that wait as somebody changes it, during which
 //! none of them goes.
 
-use super::{J, Talk, Who, several, unseen};
-use crate::chat::drive::path_words;
+use super::{J, NOT_SENT, Talk, Who, several, unseen};
+use crate::chat::drive::{UNTRUSTED, path_words};
 use crate::projects::begin::Start;
 
 /// How a client calls itself, at most.
@@ -81,6 +81,29 @@ impl Talk {
         if !gone.is_empty() {
             self.put(J::obj().with("id", "files-gone").with("kind", "note").with("tone", "bad").with("text", gone.join(" ")));
         }
+    }
+
+    /// What a no kept from the agent waits for it again, each at its place.
+    pub(super) fn waits_again(&mut self) {
+        let users = self.entries.iter().filter(|entry| entry.kind == "user").filter_map(|entry| self.item(&entry.id));
+        for item in users.filter(|item| item.str("state") == Some("failed") && item.str("why") == Some(NOT_SENT)).collect::<Vec<_>>() {
+            self.user_state(item.str("id").unwrap_or_default(), "waiting", None);
+        }
+    }
+
+    /// What was said of a no after which nobody asked again, as it stands
+    /// once there is nothing to choose under it any more.
+    pub fn refused(&self) -> Option<J> {
+        let notes = self.entries.iter().rev().filter(|entry| entry.kind == "note" && entry.id.starts_with(UNTRUSTED));
+        let mut note = notes.filter_map(|entry| self.item(&entry.id)).find(|note| note.get("actions").is_some())?;
+        note.remove("action");
+        note.remove("actions");
+        Some(note)
+    }
+
+    /// Whether something of the person's stands here that no agent has.
+    pub fn owes(&self) -> bool {
+        self.entries.iter().filter(|entry| entry.kind == "user").any(|entry| self.not_sent(&entry.id).is_some())
     }
 
     /// The file that a waiting message awaits as `name` is at `path` now.
@@ -255,7 +278,7 @@ impl Talk {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Taker, person, request, talk};
-    use super::super::{J, Talk, Who};
+    use super::super::{Event, J, Talk, Who};
     use crate::projects::begin::{Awaited, Start};
 
     fn messages(talk: &Talk) -> Vec<J> {
@@ -382,6 +405,21 @@ mod tests {
         assert!(talk.waiting_words(true).starts_with(&format!("Look at it\n\n[Attached file: {}", photo.display())), "{}", talk.waiting_words(true));
         assert_eq!(talk.waiting_words(false), "Look at it");
         let _ = std::fs::remove_file(&photo);
+    }
+
+    #[test]
+    fn what_a_no_kept_from_the_agent_waits_again_at_its_place() {
+        let mut talk = talk("again");
+        let mut driver = Taker::default();
+        driver.leaves();
+        let ids = waiting(&mut talk, &mut driver, &["one", "two"]);
+        assert!(!talk.owes());
+        talk.apply(Event::NotStarted, &mut driver);
+        waiting(&mut talk, &mut driver, &["three"]);
+        assert!(talk.owes() && texts(&talk) == ["three"]);
+        talk.apply(Event::WaitsAgain, &mut driver);
+        assert_eq!((texts(&talk), talk.owes()), (["one", "two", "three"].map(str::to_owned).to_vec(), false));
+        assert!(talk.item(&ids[0]).unwrap().get("why").is_none());
     }
 
     #[test]

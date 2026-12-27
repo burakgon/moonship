@@ -96,6 +96,9 @@ pub struct Coming {
     missing: Vec<(String, String)>,
     /// It goes into the project's folder, whatever was ordered.
     here: bool,
+    /// What was said of a no before this program began, where nobody asked
+    /// again since.
+    no: Option<J>,
 }
 
 /// `words` within a sentence: without the stop at their end.
@@ -173,13 +176,14 @@ impl Coming {
         // Without an agent it is the setup of its branch that is asked about.
         let name = if agent.is_empty() { "Its setup" } else { title(agent) };
         let owed = talk.head.arr("owed").iter().filter_map(J::as_str).map(str::to_owned).collect();
-        let coming = Coming::new(waits, name, owed);
+        let coming = Coming::new(waits, name, owed, talk.refused());
         (talk, coming)
     }
 
     /// The start `waits`, whose agent is called `name`. `owed` are the files
-    /// it was to be given as the program before it ended.
-    fn new(waits: Waiting, name: &'static str, owed: Vec<String>) -> Coming {
+    /// it was to be given as the program before it ended, `no` what that said
+    /// after a no that stands.
+    fn new(waits: Waiting, name: &'static str, owed: Vec<String>, no: Option<J>) -> Coming {
         let missing = owed.into_iter().map(|path| (path, "Moonship started again before it came".to_owned())).collect();
         let mut coming = Coming {
             name,
@@ -196,6 +200,7 @@ impl Coming {
             brought: Vec::new(),
             missing,
             here: false,
+            no,
             waits,
         };
         if coming.waits.clone { coming.cloning() } else { coming.there() }
@@ -310,7 +315,10 @@ impl Coming {
     fn there(&mut self) {
         if self.waits.asks {
             self.gate.get_or_insert_with(|| Gate::new(trust::Agent::Other, self.name, &self.waits.folder, None));
-            self.ask();
+            match self.no.take() {
+                Some(note) => self.stays_refused(note),
+                None => self.ask(),
+            }
         } else {
             self.trusted();
         }
@@ -371,6 +379,11 @@ impl Coming {
         let note = gate.refused(false);
         self.events.push(Event::NotStarted);
         self.events.push(Event::Set(asks(note.clone(), &[(AGAIN, "Try Again")])));
+        self.stays_refused(note);
+    }
+
+    /// A no stands, as `note` says, until the person asks again.
+    fn stays_refused(&mut self, note: J) {
         self.stage = Stage::Refused(note);
         // The project is one all the same.
         let key = self.waits.key.clone();
@@ -522,9 +535,14 @@ impl Driver for Coming {
         (what == "send" && self.waits.start.agent.is_empty()).then(|| "A shell opens here once the folder is there. Nobody reads a message.".to_owned())
     }
 
-    /// A message after a no asks again.
+    /// A message after a no asks again. In a chat what that kept back stands
+    /// there, for the person to send again; an agent in its Terminal is given
+    /// all there is, for nobody sees this conversation after it.
     fn waiting(&mut self) {
         if matches!(self.stage, Stage::Refused(_)) {
+            if !self.chats() {
+                self.events.push(Event::WaitsAgain);
+            }
             self.ask();
         }
     }
@@ -633,6 +651,7 @@ impl Driver for Coming {
                 self.stage = placed.take().map_or(Stage::Ready, Stage::Placed);
             }
             (Stage::Refused(note), id, AGAIN) if note.str("id") == Some(id) => {
+                self.events.push(Event::WaitsAgain);
                 self.ask();
                 return Ok(());
             }
@@ -683,7 +702,7 @@ mod tests {
     #[test]
     fn a_file_that_nobody_sends_is_given_up_after_a_minute_and_named() {
         let (waits, folder) = waits("silent");
-        let mut coming = Coming::new(waits, "Claude Code", Vec::new());
+        let mut coming = Coming::new(waits, "Claude Code", Vec::new(), None);
         assert!(coming.may_begin());
         coming.bring(vec![".env".into()]);
         let (_, state) = told(&coming.events(), "");
@@ -709,7 +728,7 @@ mod tests {
     fn what_was_owed_as_the_program_ended_is_named_by_the_next_one() {
         let (waits, folder) = waits("owed");
         assert!(crate::projects::tools::git_said(&folder, &["init", "--quiet"], Duration::from_secs(20)).ok);
-        let mut coming = Coming::new(waits, "Claude Code", vec![".env".into()]);
+        let mut coming = Coming::new(waits, "Claude Code", vec![".env".into()], None);
         let (note, _) = told(&coming.events(), NOT_COPIED);
         assert_eq!(note.unwrap().str("text"), Some(".env was not copied: Moonship started again before it came."));
         // Copied after all, nothing is owed any more.
@@ -725,7 +744,7 @@ mod tests {
     #[test]
     fn stop_ends_the_copying_and_a_start_without_a_place_is_the_persons_to_try_again() {
         let (waits, folder) = waits("stopped");
-        let mut coming = Coming::new(Waiting { apart: true, ..waits }, "Claude Code", Vec::new());
+        let mut coming = Coming::new(Waiting { apart: true, ..waits }, "Claude Code", Vec::new(), None);
         coming.bring(vec![".env".into()]);
         coming.stop(false).unwrap();
         assert_eq!(told(&coming.events(), NOT_COPIED).0.unwrap().str("text"), Some(".env was not copied: it was stopped."));

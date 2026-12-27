@@ -94,7 +94,8 @@ impl Host {
         let amiss = self.driver.begins().map(|coming| coming.amiss().to_owned()).unwrap_or_default();
         self.leaves();
         self.show.leaves(&[amiss.as_str(), placed.warning.as_str()]);
-        let conversation = crate::chat::journal::path(&self.talk.chat);
+        // Never out of sight with words in it that no agent has.
+        let conversation = crate::chat::journal::path(&self.talk.chat).filter(|_| !self.talk.owes());
         place::begun(key);
         if let Some(conversation) = &conversation {
             place::put_by(key, conversation, false);

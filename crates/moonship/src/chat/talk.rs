@@ -384,6 +384,8 @@ type Named = ([u8; 8], Option<(J, J)>);
 
 /// Why a message is `unsure`.
 const MAY_HAVE: &str = "It may have arrived.";
+/// And of one that no agent was given.
+const NOT_SENT: &str = "It was not sent.";
 
 /// Of a message kept that may have gone: how many of its words the agent's
 /// record had without it.
@@ -1694,14 +1696,15 @@ impl Talk {
                 self.hold_unsent();
             }
             Event::Unsure(id) => self.user_state(&id, "unsure", Some(MAY_HAVE)),
-            Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
+            Event::NotSent(id) => self.user_state(&id, "failed", Some(NOT_SENT)),
             Event::NotStarted => {
                 self.going_stopped();
                 // What something else holds did not wait for the agent.
                 for id in self.unheld().collect::<Vec<_>>() {
-                    self.user_state(&id, "failed", Some("It was not sent."));
+                    self.user_state(&id, "failed", Some(NOT_SENT));
                 }
             }
+            Event::WaitsAgain => self.waits_again(),
             Event::Waits(id, waits) => self.waits_there(&id, waits),
             Event::Begins { id, again: false } => self.begins_next(&id),
             Event::Begins { .. } => {}

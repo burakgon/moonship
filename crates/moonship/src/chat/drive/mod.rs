@@ -454,9 +454,12 @@ impl Gate {
             names => format!("The folders {} are not trusted.", crate::chat::several::named(names.iter().map(String::as_str))),
         };
         let what = if runs { "did not get the message" } else { "was not started" };
-        J::obj().with("id", format!("note-untrusted-{}", self.asked)).with("kind", "note").with("tone", "bad").with("text", format!("{} {what}. {why}", self.name))
+        J::obj().with("id", format!("{UNTRUSTED}{}", self.asked)).with("kind", "note").with("tone", "bad").with("text", format!("{} {what}. {why}", self.name))
     }
 }
+
+/// How the id of what a chat says after a no begins.
+pub const UNTRUSTED: &str = "note-untrusted-";
 
 /// What a card says when the agent gave only part of what it asks to do.
 pub const PARTIAL: &str = "The agent does not say more.";
@@ -525,6 +528,9 @@ pub enum Event {
     NotSent(String),
     /// The agent will not start: every message waiting for it failed.
     NotStarted,
+    /// The person asks once more after that: what it kept from the agent
+    /// waits for it again, each at its place.
+    WaitsAgain,
     /// The running turn ended: done, stopped, failed or unknown.
     Ended(&'static str),
     /// The agent took up the messages `sent` into the running turn (their

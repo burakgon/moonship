@@ -303,9 +303,7 @@ fn a_start_that_waits_goes_on_after_the_core_began_anew() {
     host.ok(&["shutdown"]);
     opens(&host, "gate");
     host.ok(&["restore"]);
-    let chat = || host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("chat ")?.split_whitespace().next()?.parse::<u64>().ok());
-    until(|| chat().is_some());
-    let terminal = chat().unwrap();
+    let terminal = the_chat(&host);
     let (mut mac, first) = Talker::at(&host, terminal, "This Mac");
     let asked = if first.contains(r#""asks":["trust-"#) { first } else { mac.until(|line| line.contains(r#""asks":["trust-"#)) };
     mac.does(&format!(r#"{{"do":"answer","ask":"{}","choice":"trust"}}"#, card(&asked)));
@@ -313,6 +311,80 @@ fn a_start_that_waits_goes_on_after_the_core_began_anew() {
     assert!(read.contains(r"You said: Read the README\n\nThen run the tests"), "{read}");
     assert!(host.ok(&["projects", "list"]).contains(&format!(r#""id":"{id}""#)));
     assert_eq!(said_by_git(&folder, &["branch", "--show-current"]), "trunk");
+}
+
+/// The Terminal of the one chat there is, whatever its number is by now.
+#[track_caller]
+fn the_chat(host: &Host) -> u64 {
+    let chat = || host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("chat ")?.split_whitespace().next()?.parse::<u64>().ok());
+    until(|| chat().is_some());
+    chat().unwrap()
+}
+
+/// How many messages of what a chat shows are `state`.
+fn how_many(shown: &str, state: &str) -> usize {
+    shown.matches(&format!(r#""state":"{state}""#)).count()
+}
+
+/// Somebody looks at the code before they trust it, also for so long that
+/// Moonship began anew meanwhile.
+#[test]
+fn after_a_no_try_again_has_all_that_was_written_wait_in_its_order_and_a_yes_gives_it_to_the_agent() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    for (n, agent, anew) in [(1, "codex", true), (2, "codex", false), (3, "chat:claude", false)] {
+        let folder = host.0.join(format!("gum-{n}"));
+        let said = host.ok(&["projects", "begin", &key(n), &clone(&folder, &start(agent, "Read the README", ""))]);
+        let mut terminal = integer(&said, "terminal");
+        {
+            let (mut mac, ask, _) = asks(&host, terminal);
+            mac.sends("Then run the tests");
+            mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny"}}"#));
+        }
+        assert_eq!(how_many(&shown(&host, terminal), "failed"), 2);
+        if anew {
+            arrives(&host);
+            host.ok(&["shutdown"]);
+            host.ok(&["restore"]);
+            terminal = the_chat(&host);
+        }
+        // Nobody is asked once more before they ask themselves.
+        let (mut mac, first) = Talker::at(&host, terminal, "This Mac");
+        assert!(how_many(&first, "failed") == 2 && !state(&first).contains(r#""held""#), "{first}");
+        let note = format!("note-untrusted-{}", first.split_once(r#""id":"note-untrusted-"#).unwrap_or_else(|| panic!("no note: {first}")).1.split('"').next().unwrap());
+        mac.does(&format!(r#"{{"do":"act","id":"{note}","action":"start-again"}}"#));
+        let now = shown(&host, terminal);
+        assert!(how_many(&now, "waiting") == 2 && how_many(&now, "failed") == 0 && !now.contains("It was not sent."), "{now}");
+        assert!(now.find("Read the README") < now.find("Then run the tests") && !now.contains("start-again"), "{now}");
+        mac.does(&format!(r#"{{"do":"answer","ask":"{}","choice":"trust"}}"#, card(&now)));
+        if agent == "codex" {
+            assert_eq!(runs(&host, terminal), folder.to_str().unwrap());
+            let args = fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap();
+            assert!(args.ends_with("--\0Read the README\n\nThen run the tests\0"), "{args:?}");
+        } else {
+            assert!(shows(&host, terminal, r#""end":"done""#).contains(r"You said: Read the README\n\nThen run the tests"));
+        }
+    }
+}
+
+/// A phone that is not updated yet has a field there still.
+#[test]
+fn a_message_after_a_no_brings_along_what_that_kept_from_an_agent_in_its_terminal() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("codex", "Read the README", ""))]);
+    let terminal = integer(&said, "terminal");
+    let (mut mac, ask, _) = asks(&host, terminal);
+    mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny"}}"#));
+    mac.sends("Then run the tests");
+    // What goes is seen before anybody says yes to it.
+    let now = shown(&host, terminal);
+    assert!(how_many(&now, "waiting") == 2 && how_many(&now, "failed") == 0, "{now}");
+    mac.does(&format!(r#"{{"do":"answer","ask":"{}","choice":"trust"}}"#, card(&now)));
+    runs(&host, terminal);
+    let args = fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap();
+    assert!(args.ends_with("--\0Read the README\n\nThen run the tests\0"), "{args:?}");
 }
 
 /// Moonship is away for longer than a clone goes on without anybody who waits
