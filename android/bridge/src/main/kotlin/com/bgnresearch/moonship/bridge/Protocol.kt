@@ -374,7 +374,11 @@ class Request private constructor(
             // takes less.
             "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve", "fetch", "branches", "refused" -> 205_000L
             // The conversation of each agent that falls asleep is kept first.
-            "create", "share", "join", "delete", "remove", "push", "commit", "sleep" -> 155_000L
+            "create", "share", "join", "delete", "remove", "push", "commit", "sleep", "temp" -> 155_000L
+            // A server is asked through the computer, or a folder is made there; a clone is stopped once its program ended.
+            "repositories", "look", "left", "begin", "coming-stop" -> 45_000L
+            // An agent takes a conversation up in another folder, or goes back.
+            "turn", "turn-undo" -> 80_000L
             else -> 20_000L
         }
         else -> 20_000L
@@ -383,7 +387,9 @@ class Request private constructor(
         8, 11, 21, 39, 42, 64, 65, 130, 131, 132 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
         62 -> directoryOperation == null
-        56 -> directoryOperation !in setOf("list", "ship", "bases", "files", "conversations", "ports")
+        // What only reads, and what is asked again with the key it was asked with.
+        56 -> directoryOperation !in setOf("list", "ship", "bases", "files", "conversations", "ports", "places", "repositories", "look", "check", "left", "left-file",
+            "begin", "begin-file", "coming", "coming-stop", "turn-look", "turn")
         else -> true
     }
     internal val blocksUpgrade get() = tag != 8 && tag != 21
@@ -408,7 +414,7 @@ class Request private constructor(
                 tag(56, args.size)
                 args.forEach { blob(it.encodeToByteArray(throwOnInvalidSequence = true)) }
             }.frame()
-            verify(frame.size <= 32 * 1024 + 4, Failure.Overflow)
+            verify(frame.size <= (if (args.first() == "begin") 68 else 32) * 1024 + 4, Failure.Overflow)
             return Request(56, frame, null, null, null, args.first())
         }
         /** `moonship list` in its words (0.29, tag 130): rows put away and the bell. */

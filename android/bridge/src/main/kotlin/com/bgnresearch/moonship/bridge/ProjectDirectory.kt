@@ -42,6 +42,16 @@ data class WorkspaceInfo(
     val saved: Boolean = false,
     /** Its folder is not there now. */
     val missing: Boolean = false,
+    /** On the row of a project's own folder (0.50): the repository it was cloned from, as `server/owner/name`, "" for none, */
+    val origin: String = "",
+    /** and the others it knows. */
+    val remotes: List<String> = emptyList(),
+    /** Its project's folder is not there any more. */
+    val gone: Boolean = false,
+    /** Folders that agents made in conversations of no project ([temp]): each could be a project. */
+    val made: List<MadeThere> = emptyList(),
+    /** Conversations that came here from none, as long as that can be taken back. */
+    val moved: List<MovedThere> = emptyList(),
 ) {
     /** Work here has something to do with Git: its folder is a repository, or holds some. */
     val hasGit get() = git || repositories.isNotEmpty()
@@ -150,12 +160,16 @@ class ProjectListing(
     val coming: List<Coming> = emptyList(),
     /** It tells of [temps]: what is in none of its lists is one it has yet to tell. */
     val tellsTemps: Boolean = false,
+    /** New work can make, clone or add its project there, and go on without one (0.50). */
+    val begins: Boolean = false,
+    /** A conversation without a project can become one there. */
+    val turns: Boolean = false,
 ) {
     /** The same list with other rows or profiles, or with what the computer answered about itself: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles, byItself: ByItself? = this.byItself,
         setup: AgentSetup? = this.setup, temps: List<WorkspaceInfo> = this.temps) = ProjectListing(
         workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, shelves,
-        ports, holdsRepositories, network, byItself, setup, servers, temps, coming, tellsTemps)
+        ports, holdsRepositories, network, byItself, setup, servers, temps, coming, tellsTemps, begins, turns)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -249,7 +263,7 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
     /** One more [repository] of its project, by its id there, for the work of [workspace]: a branch of the same name in a folder beside its others. One write,
      * never repeated. */
     suspend fun join(workspace: String, repository: String): Joined = call("join", workspace, repository) {
-        Joined(text("name").take(512), text("folder").also { verify(it.validFolder()) }, optString("warning", "").take(1024))
+        Joined(text("name").take(512), text("folder").also { verify(it.wholeFolder()) }, optString("warning", "").take(1024))
     }
 
     suspend fun rename(workspace: String, name: String): ProjectListing {
@@ -354,7 +368,7 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
     }
 }
 
-private fun String.validFolder() = startsWith('/') && safeLabel(4096)
+internal fun String.wholeFolder() = startsWith('/') && safeLabel(4096)
 
 private fun JSONObject.terminal(): Int =
     number("terminal").also { verify(it in 1..Int.MAX_VALUE.toLong()) }.toInt()
@@ -387,7 +401,7 @@ private fun JSONObject.rows(): ProjectListing {
         opt("projectOrder") == true || opt("begin") is Int, enabled("ports"),
         opt("projectRepositories") == true, when (val told = opt("network")) { is Int -> told.toLong(); is Long -> told; else -> null }?.takeIf { it >= 0 },
         ByItself.of(optJSONObject("byItself")), AgentSetup.of(optJSONObject("agentSetup")), opt("mcpServers") == true,
-        temps, Coming.list(opt("coming")), opt("tempProjects") == true || opt("temps") is JSONArray)
+        temps, Coming.list(opt("coming")), opt("tempProjects") == true || opt("temps") is JSONArray, opt("begin") is Int, opt("turns") is Int)
 }
 
 /** A workspace, or work without a project ([temp]), whose name is that of its folder where nobody gave it one. */
@@ -395,8 +409,8 @@ private fun JSONObject.row(temp: Boolean = false): WorkspaceInfo {
     val id = text("id")
     verify(id.safeLabel())
     val terminals = getJSONArray("terminals")
-    val root = text("root").also { verify(it.validFolder()) }
-    val folder = text("folder").also { verify(it.validFolder()) }
+    val root = text("root").also { verify(it.wholeFolder()) }
+    val folder = text("folder").also { verify(it.wholeFolder()) }
     val branch = text("branch")
     return WorkspaceInfo(
         id, text("project"), root, text("name"), folder, branch,
@@ -411,7 +425,8 @@ private fun JSONObject.row(temp: Boolean = false): WorkspaceInfo {
         WorkspaceInfo.markOf(opt("mark") as? String ?: ""),
         opt("pinned") == true, opt("archived") == true, opt("added") as? Int,
         ProjectRepository.list(opt("repositories")), opt("named") == true, temp, temp && opt("general") == true, temp && opt("saved") == true,
-        opt("missing") == true,
+        opt("missing") == true, origin("origin"), optJSONArray("remotes").origins(), opt("gone") == true,
+        MadeThere.list(opt("made")), MovedThere.list(opt("moved")),
     )
 }
 
