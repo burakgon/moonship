@@ -70,7 +70,7 @@ An agent that you started yourself, by typing `claude`, `codex`, `pi` or `agy` i
 - **See what really ran.** Under an answer stands how its tests came out, read from the commands themselves and never from what the agent says: “42 tests passed”, “Tests passed before the last change”, “Tests ran, result not known”. A press shows every run with how it ended, and what you allowed.
 - **The agent’s own panels.** Status, Context, MCP Servers, Instructions, Allowed Commands and Review… are under **Agent** in the chat’s **…** menu, as far as the agent has them, and /status, /mcp, /memory, /permissions and /agents open them too. MCP Servers is there for every agent.
 - **Diagrams and formulas are drawn.** A flowchart, a sequence or a formula in an answer stands there as a picture in the colours of your chat, with its text a press away. Moonship draws it on your computer, with no connection.
-- **A long conversation, read quickly.** Hide the steps that worked, keep only the messages, or go from one of your messages to the next on the rail at the right.
+- **A long conversation, read quickly.** Hide the steps that worked, keep only the messages, find any word in the whole of it, or go to any message of yours on the rail at the right.
 - **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
 
 Claude Code, Codex, Pi and Antigravity can be used both ways, and OpenCode and the agents that speak ACP as chats, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).

@@ -41,24 +41,28 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | Send | Return. Shift+Return makes a new line. **Send with** in Settings › Chat makes it ⌘Return, or Ctrl+Return on Linux, and Return a new line everywhere you write to an agent |
 | Add to what it is doing | Return, or **Send Now**, while it works: it reads your words at its next step |
 | Let a message wait | ⌘Return, Ctrl+Return on Linux, or **Queue**. It stands at the end of the conversation, with **Edit**, **Send Now** and **Don’t Send**. Settings › Chat lets Return do this instead. Where ⌘Return is what sends, it does the way you chose there, and the button beside Send the other |
-| Stop it | Esc, or the button |
+| Stop it | Esc, or the button. Where the agent does not hear it, the chat says so after ten seconds, and what another press does |
+| Go on after a turn that failed or was cut off | **Continue** under it, or **Compact** where the conversation got too long to go on. After an hour away from a conversation of 200,000 tokens or more, **Compact First** saves the next steps reading all of it again |
 | Send pictures and files | **+**, or drop or paste them on the field. A picture that agents are not shown as it is, such as a HEIC photo from an iPhone, a TIFF or a BMP, goes from a Mac as a JPEG; from Linux the agent is given where it is |
 | Name a file or use a command | **@** or **/** |
 | Choose model, effort or mode | Under the field |
 | See all it did in a finished turn | Press **Worked for…**. What you said meanwhile and its answer to that stay in sight without it |
-| See what a step did | Press it: a change shows its diff, a command its output, and itself where its line has no room for it |
+| See what a step did | Press it: a change shows its diff, a command its output, and itself where its line has no room for it. Of a long output the last lines stand there: the line over them opens more, up to all of it, and **Copy Output** takes it whole |
 | See whether the tests ran, and how they ended | The button beside the changed files under an answer: “42 tests passed”, “Tests passed before the last change”. A press opens **What Ran**: each run of tests, build and check, as “cargo test in web” where the project has several repositories, the other commands, pictures and recordings, and what you allowed. Press a run for what it printed |
 | Copy an answer, a command or what you said | **Copy** under the newest answer. Point at the others for theirs |
 | Answer an answer with its words quoted, or go on from it in a new tab | **Reply** or **Fork** under it |
 | Go back to before something you said | Point at it and press **Edit from Here**: its words return to the field. **Undo**, in the line that says so, brings everything back until you send something |
 | Begin a new conversation in the same tab | **New Conversation** in the **…** of the chat's head, or `/clear` |
 | See how full the conversation is | The ring and its number beside Send, where the agent tells it. A press opens **Context**: what fills it with Claude Code, in its own terminal once it has Moonship’s mod, and with the others the total, how much is free and **Compact**, as they do not say what fills it |
-| See its to-dos, sub-agents and commands in the background | The line over the field while something goes on; a press opens the list |
+| See what it does now | The last line of the conversation, with how long it has been at it. A thought opens its words with a press |
+| See its list, and the sub-agents and commands in the background | The row over the field while there are any: the step it is at with 3/8, and beside it what works in the background. A press opens each right there |
 | See, stop or set up its sub-agents | **Sub-agents** in the **…** of the chat's head: those at work, and the types the agent may start, each with **Open** and **Use**, and **New Sub-agent**. A sub-agent at work is a step of the conversation as well, with **Stop** where the agent lets it be stopped alone |
 | See the agent's panels | **Agent** in the **…** of the chat's head: **Status**, **Context**, **MCP Servers** and the others it has |
 | See its MCP servers, turn one off or sign in to one | `/mcp`, or **MCP Servers** among its panels, in the chat of every agent. **Edit…** and **Add a Server…** there lead to [your list](#mcp-servers-for-every-agent) |
 | Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
-| Find something said | ⌘F, or Ctrl+Shift+F on Linux |
+| Find something said | ⌘F, or Ctrl+Shift+F on Linux. It looks through the whole conversation, however long, and opens the turn, step or thought that has the words |
+| Go back to something you said | The marks at the right, one for each message you wrote: point at them to read those around that place, turn the wheel for the ones before, and press one to go there |
+| Go on with what you typed into Claude Code’s own prompt in the terminal | It stands over the field, with **Move Here**. What Claude Code proposes to say next stands in the empty field: Tab takes it. Both need Moonship’s mod, which is [set up](#set-your-agents-up) with the rest |
 | Make the text larger or smaller | ⌘+ and ⌘−, and ⌘0 for the size it had, with Ctrl on Linux: where you write in a chat every chat of the window, in a terminal its terminals. **Text size** in Settings › Chat keeps one, from 11 to 20 points. The column grows with the text, so a line keeps its words |
 | Copy a diagram, see its text or see it large | Point at it: **Copy**, **Show Text** and **Open Large** stand over it |
 | See a picture the agent made, or open a path it named | The picture stands under its answer. Press it, or a path: a picture opens large, with **Copy**, **Open** and **Mark Up**, a file of the workspace in Files, a folder in Finder |
