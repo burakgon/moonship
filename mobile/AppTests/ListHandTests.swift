@@ -61,6 +61,23 @@ import XCTest
         }
     }
 
+    /// A row that offers nothing, as an agent's on a computer that does not
+    /// answer, opens nothing as it is held, and is not lifted from the list.
+    func testARowThatOffersNothingOpensNoMenu() async throws {
+        let stage = try await stage()
+        defer { stage.close() }
+        stage.host.disconnect()
+        let menu = try await stage.hold("agent-row-2")
+        defer { menu.dismissMenu() }
+        try await Task.sleep(for: .milliseconds(900))
+        func lifted(_ view: UIView) -> [String] {
+            let kind = "\(type(of: view))"
+            return (kind.contains("ContextMenu") ? [kind] : []) + view.subviews.flatMap(lifted)
+        }
+        let windows = try XCTUnwrap(stage.scene).windows
+        XCTAssertEqual(windows.flatMap(lifted), [])
+    }
+
     /// What there is to say of the computers comes in over all of the list and
     /// moves it down: not under a finger. Once the hand is gone it is there.
     func testTheLineOverTheListWaitsWhileAPersonHasAHandOnIt() async throws {
