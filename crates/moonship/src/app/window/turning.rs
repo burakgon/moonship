@@ -281,6 +281,10 @@ impl Viewer {
                     self.look_at(view, turned.terminal);
                     self.starting.turning.along = Some((connection.clone(), turned.terminal));
                 }
+                // It went all the same: something of the new folder did not.
+                if !turned.warning.is_empty() {
+                    self.toast(view, None, turned.warning, None);
+                }
             }
             (Err(why), Some(card)) => {
                 let (key, to) = page.unwrap_or_default();

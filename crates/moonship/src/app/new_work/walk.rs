@@ -895,6 +895,11 @@ fn what_a_conversation_made_in_its_folder_stays_there_and_what_it_started_stops(
     assert_eq!(page.tells(), "A new folder, empty, with Git. npm run dev stops with it.");
     let page = Page::turning(four(), Look { ends: vec!["npm run dev".into(), "vite".into(), "tsc".into()], ..look(Goes::Whole) }, None);
     assert_eq!(page.tells(), "The conversation works there now. It becomes a project as it is. npm run dev and 2 more stop with it.");
+    // Its computer counted those that it cannot name.
+    for (ends, says) in [("A command it started", "A command it started stops with it."), ("3 commands it started", "3 commands it started stop with it.")] {
+        let page = Page::turning(four(), Look { ends: vec![ends.into()], ..look(Goes::Whole) }, None);
+        assert_eq!(page.tells(), format!("The conversation works there now. It becomes a project as it is. {says}"));
+    }
     // Words that stand unsent in its Terminal would be lost.
     let mut page = Page::turning(four(), Look { prompt: "And then".into(), ..look(Goes::Stays) }, None);
     assert!(page.ready("Turn into Project"));

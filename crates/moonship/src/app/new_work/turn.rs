@@ -81,6 +81,17 @@ impl Turn {
     }
 }
 
+/// What ends with its agent's program, which begins again elsewhere: by name,
+/// or as many as its computer counted where nobody can name them.
+fn stops(ends: &[String]) -> Option<String> {
+    match ends {
+        [] => None,
+        [one] if one.ends_with(" commands it started") => Some(format!("{one} stop with it.")),
+        [one] => Some(format!("{one} stops with it.")),
+        [one, more @ ..] => Some(format!("{one} and {} more stop with it.", more.len())),
+    }
+}
+
 impl Aim {
     /// The page of a conversation of `computer`: with `folder`, the one that
     /// was pressed, or with the first it has of its own, unless nothing says
@@ -202,10 +213,9 @@ impl Aim {
         if !turn.look.prompt.trim().is_empty() {
             return Says::warns("There is unsent text in the Terminal's own prompt.").next("Show Terminal", Do::Back);
         }
-        match turn.look.ends.as_slice() {
-            [] => says,
-            [one] => Says { words: format!("{} {one} stops with it.", says.words), ..says },
-            [one, more @ ..] => Says { words: format!("{} {one} and {} more stop with it.", says.words, more.len()), ..says },
+        match stops(&turn.look.ends) {
+            Some(stops) => Says { words: format!("{} {stops}", says.words), ..says },
+            None => says,
         }
     }
 
