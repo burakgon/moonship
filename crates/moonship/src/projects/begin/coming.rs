@@ -274,7 +274,7 @@ pub(in crate::projects) fn done(core: &mut UnixStream, id: &str) -> Result<Strin
             add_as(&job.id, &job.folder)?;
             making::note(&job.folder);
         }
-        journal::forget(record.str("chat"));
+        journal::give_back(record.str("chat"));
         record.over();
         let _ = record.write();
     }

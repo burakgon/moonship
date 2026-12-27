@@ -76,6 +76,15 @@ impl Talker {
         answer
     }
 
+    /// A file `name` of `bytes`, which are `data`, as a phone or a window sends
+    /// one: its id.
+    #[track_caller]
+    fn gives(&mut self, name: &str, bytes: usize, data: &str) -> String {
+        let id = field(&self.does(&format!(r#"{{"do":"file","name":"{name}","type":"text/plain","bytes":{bytes}}}"#)), "file").to_owned();
+        self.does(&format!(r#"{{"do":"part","file":"{id}","data":"{data}"}}"#));
+        id
+    }
+
     /// The id of the message `text`, sent now.
     #[track_caller]
     pub fn sends(&mut self, text: &str) -> String {
@@ -238,6 +247,46 @@ fn a_clone_that_does_not_end_gives_back_all_that_was_written_and_its_terminal_cl
         let chats = host.0.join(".local/state/moonship/chats");
         assert_eq!(fs::read_dir(&chats).map_or(0, |all| all.flatten().filter(|one| one.path().extension().is_some_and(|e| e == "jsonl")).count()), 0);
     }
+}
+
+/// The path of the file `name` in what is told.
+#[track_caller]
+fn path_of<'a>(told: &'a str, name: &str) -> &'a str {
+    told.split(r#""path":""#).skip(1).filter_map(|rest| rest.split('"').next()).find(|path| path.ends_with(name)).unwrap_or_else(|| panic!("no {name}: {told}"))
+}
+
+/// What is sent to a start that waits lies with its conversation, and that goes
+/// once whoever wrote there has all of it back.
+#[test]
+fn what_was_attached_to_a_start_that_came_to_nothing_is_there_when_it_is_begun_again() {
+    let host = at_the_gate();
+    let folder = host.0.join("Developer/gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    let (id, terminal) = (field(&said, "id").to_owned(), integer(&said, "terminal"));
+    let (mut mac, _) = Talker::at(&host, terminal, "This Mac");
+    let files = [mac.gives("notes.txt", 6, "bm90ZXMK"), mac.gives("plan.txt", 5, "cGxhbgo=")];
+    for file in &files {
+        mac.does(&format!(r#"{{"do":"send","text":"And this","files":["{file}"],"when":"after"}}"#));
+    }
+    // One of them stands in somebody's field, too.
+    let plan = path_of(&shown(&host, terminal), "plan.txt").to_owned();
+    mac.does(&format!(r#"{{"do":"draft","text":"Or this","files":[{{"name":"plan.txt","path":"{plan}"}}]}}"#));
+    mac.does(r#"{"do":"stop"}"#);
+    drop(mac);
+    let failed = becomes(&host, &id, "failed");
+    let (attached, draft) = (failed.split_once(r#""attached":["#).unwrap().1, failed.split_once(r#""draft":{"#).unwrap().1);
+    let (notes, plan) = (path_of(attached, "notes.txt"), path_of(draft, "plan.txt"));
+    until(|| !host.ok(&["layout"]).lines().any(|line| line.split_whitespace().nth(1) == Some(&terminal.to_string())));
+    host.ok(&["projects", "coming-done", &id]);
+    let chats = host.0.join(".local/state/moonship/chats");
+    assert_eq!(fs::read_dir(&chats).unwrap().flatten().filter(|one| one.path().extension().is_some_and(|e| e == "jsonl")).count(), 0);
+    assert_eq!([notes, plan].map(|path| fs::read_to_string(path).unwrap_or_default()), ["notes\n", "plan\n"], "{failed}");
+    let again = host.ok(&["projects", "begin", &key(2), &clone(&folder, &start("chat:claude", "And this", &format!(r#","files":["{notes}"]"#)))]);
+    opens(&host, "gate");
+    let terminal = integer(&again, "terminal");
+    drop(trusts(&host, terminal));
+    let read = shows(&host, terminal, r#""end":"done""#);
+    assert!(read.contains("You said: And this") && read.contains(notes) && !read.contains("no longer there"), "{read}");
 }
 
 #[test]

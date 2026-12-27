@@ -47,7 +47,8 @@ const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 
 /// Lets go of conversations whose tab closed more than 30 days ago, with
 /// their files: never one a program holds (its lock), nor one `saved` names
 /// (the layout kept for a reboot, which may not be brought back yet). The
-/// last line written is when its tab last had it.
+/// last line written is when its tab last had it. Files that outlived theirs
+/// (`give_back`) go as long after it.
 pub fn sweep(saved: &[u8]) {
     for folder in folders() {
         sweep_in(&folder, saved);
@@ -59,8 +60,11 @@ fn sweep_in(folder: &Path, saved: &[u8]) {
     let now = std::time::SystemTime::now();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(chat) = name.strip_suffix(".jsonl").filter(|c| valid(c)) else { continue };
         let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > KEPT));
+        if old && valid(&name) && !folder.join(format!("{name}.jsonl")).exists() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+        let Some(chat) = name.strip_suffix(".jsonl").filter(|c| valid(c)) else { continue };
         if !old || saved.windows(chat.len()).any(|w| w == chat.as_bytes()) {
             continue;
         }
@@ -152,6 +156,23 @@ pub fn forget(chat: &str) {
     }
     for folder in folders() {
         let _ = std::fs::remove_dir_all(folder.join(chat));
+        let _ = std::fs::remove_file(folder.join(format!("{chat}.jsonl")));
+    }
+}
+
+/// The same where whoever wrote in it has all of it back: its files stay
+/// where they lie, for it is by their paths that they have those.
+pub fn give_back(chat: &str) {
+    if !valid(chat) || held(chat) {
+        return;
+    }
+    for folder in folders() {
+        let files = folder.join(chat);
+        let _ = std::fs::remove_file(files.join("draft.json"));
+        // Where there are none their folder goes as well.
+        if std::fs::remove_dir(&files).is_err() {
+            let _ = File::open(&files).and_then(|files| files.set_modified(std::time::SystemTime::now()));
+        }
         let _ = std::fs::remove_file(folder.join(format!("{chat}.jsonl")));
     }
 }
@@ -431,6 +452,28 @@ mod tests {
         drop(journal);
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(read, (Some(("claude".into(), "b".into())), None));
+    }
+
+    #[test]
+    fn files_that_outlived_their_conversation_go_a_month_after_it() {
+        let all = std::env::temp_dir().join(format!("ms-journal-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&all);
+        let ago = |days: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        let folder = |chat: &str, days: u64| {
+            std::fs::create_dir_all(all.join(chat)).unwrap();
+            std::fs::write(all.join(chat).join("f1-notes.txt"), "notes").unwrap();
+            File::open(all.join(chat)).unwrap().set_modified(ago(days)).unwrap();
+        };
+        let [old, new, kept] = ["a", "b", "c"].map(|letter| letter.repeat(32));
+        for (chat, days) in [(&old, 31), (&new, 29), (&kept, 31)] {
+            folder(chat, days);
+        }
+        // Its conversation is there, and written in since.
+        std::fs::write(all.join(format!("{kept}.jsonl")), "").unwrap();
+        sweep_in(&all, b"");
+        let there = [&old, &new, &kept].map(|chat| all.join(chat).exists());
+        let _ = std::fs::remove_dir_all(&all);
+        assert_eq!(there, [false, true, true]);
     }
 
     #[test]
