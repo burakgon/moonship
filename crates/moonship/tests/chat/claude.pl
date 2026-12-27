@@ -354,6 +354,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # A word it knows has a color of its own, a command only with the
         # cursor behind it.
         my $typed_words = $shown_words eq 'ultracode' || $shown_words =~ m{^/\w+$} && !$before ? "\e[38;2;175;135;255m$shown_words\e[0m" : $shown_words;
+        # A line longer than its row goes on in the next.
+        my ($first_words, @more_words) = $shown_words =~ /\n/ ? $typed_words : $fold->("  $shown_words", $cols - 1, '  ');
+        $typed_words = substr $first_words, 2 if @more_words;
         my $own = $waiting ? 'Press up to edit queued messages' : 'Try "refactor <filepath>"';
         my $more = $menu eq 'file' ? 'Yes, allow all edits during this session' : "Yes, and don't ask again for printf $menu";
         my @answers = (" \e[34m❯\e[0m \e[2m1. \e[0mYes", $fold->("   2. $more", $cols - 1, ' ' x 6), "   \e[2m3. \e[0mNo", '', " \e[2mesc to cancel\e[0m");
@@ -371,7 +374,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             ? (map({ $_ eq '─' ? "\e[34m" . ('─' x $cols) . "\e[0m" : $_ eq '╌' ? $dashes : $_ } @dialog[0 .. $#dialog - 1]), @answers[0 .. $#answers - 1], "\e[2m$dialog[-1]\e[0m")
             : $menu ne ''
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
-            : ($beside->(), $upper, ($shell ? "\e[95m! \e[0m" : $working ? "$quiet❯ \e[0m" : '❯ ') . ($typed eq '' && !$shell ? "\e[7m" . substr($own, 0, 1) . "\e[27m$hint" . substr($own, 1) . "\e[0m" : $typed_words), $rule, $under->());
+            : ($beside->(), $upper, ($shell ? "\e[95m! \e[0m" : $working ? "$quiet❯ \e[0m" : '❯ ') . ($typed eq '' && !$shell ? "\e[7m" . substr($own, 0, 1) . "\e[27m$hint" . substr($own, 1) . "\e[0m" : $typed_words), @more_words, $rule, $under->());
         # Of a dialog higher than the screen it shows the end, and its keys
         # whole, over as many rows as they need: right over them, in its own,
         # how much is above.
@@ -393,8 +396,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         utf8::encode($_) for @rows;
         # The cursor goes to where the next letter comes, whether it shows or
         # not; with a dialog in the line's place, back to where it was.
-        my $at = 3 + ($before ? 0 : length $shown_words);
-        my $stays = $ask || $sure || $picker || $menu ne '' ? "\e8" : "\e[" . ($rows - 2) . ';' . ($at > $cols ? $cols : $at) . 'H';
+        my $at = $before ? 3 : @more_words ? 1 + length $more_words[-1] : 3 + length $shown_words;
+        my $stays = $ask || $sure || $picker || $menu ne '' ? "\e8" : "\e[" . ($rows - 2 - ($before ? @more_words : 0)) . ';' . ($at > $cols ? $cols : $at) . 'H';
         # A whole frame at once, as Claude Code draws.
         print "\e[?2026h\e7" . join('', map { "\e[" . ($rows - $#rows + $_) . ";1H\e[2K$rows[$_]" } 0 .. $#rows) . "$stays\e[?2026l";
     };

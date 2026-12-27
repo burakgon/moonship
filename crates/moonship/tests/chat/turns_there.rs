@@ -301,11 +301,12 @@ fn what_a_terminals_agent_made_is_there_after_a_restart() {
 }
 
 /// A new branch is set up in a tab of its own, once something was said there.
+/// The path of its folder is longer than a row of the Terminal.
 #[test]
 fn a_new_branch_is_set_up_beside_the_agent_that_went_there() {
     let (ms, at) = at_home();
     let id = begins(Agent::Claude, &ms, &at, "hello");
-    let (_, row) = project(&ms, &at, "orbit", "echo ready > set-up");
+    let (_, row) = project(&ms, &at, "the-weather-of-every-town-by-the-hour-and-by-the-day", "echo ready > set-up");
     let answer = turn(&ms, &id, "press-1", &format!(r#"{{"to":"branch","id":"{row}"}}"#));
     there(&id, &answer);
     let tree = folder_of(&ms, &field(&answer, "id").unwrap());

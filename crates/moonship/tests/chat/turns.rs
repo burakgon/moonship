@@ -46,7 +46,7 @@ fn comes_to(ms: &Moonship, id: &str, wanted: impl Fn(&str) -> bool) -> (Client, 
                 return (client, first);
             }
         }
-        assert!(Instant::now() < deadline, "it never came to that: {}", ms.ok(&["chat", "read", "--json", id]));
+        assert!(Instant::now() < deadline, "it never came to that: {}", ms.ok(&["chat", "read", id, "--json"]));
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -576,7 +576,7 @@ fn a_chat_goes_on_in_what_it_made_before_a_restart() {
     let (ms, home) = at_home();
     let (id, mut client) = begins(&ms, &home, "claude", &["makes foto-adlari"]);
     let folder = home.join("foto-adlari");
-    if !ms.ok(&["chat", "read", "--json", &id]).contains(r#""made":{"#) {
+    if !ms.ok(&["chat", "read", &id, "--json"]).contains(r#""made":{"#) {
         client.until(|l| l.contains(r#""made":{"#));
     }
     becomes(&ms, || listed(&ms).1.contains(r#""saved":true"#));
