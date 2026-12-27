@@ -559,6 +559,65 @@ class ChatGrowthTest {
         assertEquals(listOf(false, false, false), listOf(first(""""phase":"asking","turn":{"began":1}"""), first(""""phase":"working""""), first(""""phase":"quiet"""")))
     }
 
+    /** A chat that brings its repository first tells how far it is and what waits for it, then which files its person said to bring along, and in which folder it works
+     * by then; rubbish in their place is none of it, and a program of before tells nothing of all this. */
+    @Test fun aCloneItsTrustAndTheFolderAChatWorksInAreRead() = runBlocking<Unit> {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "Test phone")
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        fun say(vararg lines: String) = receive((lines.joinToString("\n") + "\n").encodeToByteArray())
+        say("""{"hello":1,"chat":"c","epoch":"e1","agent":"claude","name":"Claude Code","folder":"/h/p/gum"}""",
+            """{"n":1,"state":{"phase":"starting","can":["stop"],"queue":["q1"],"held":"clone","clone":{"address":"github.com/charm/gum","folder":"/h/p/gum","percent":43}}}""")
+        assertEquals(ChatClone("github.com/charm/gum", "/h/p/gum", 43, "", false), line.state!!.clone)
+        assertEquals(ChatHold.Clone, line.state!!.waitsFor)
+        say("""{"n":2,"state":{"phase":"starting","held":"clone","clone":{"address":"github.com/charm/gum","folder":"/h/p/gum","percent":430,"waits":"github.com","stopping":true}}}""")
+        assertEquals(listOf(null, "github.com", true), line.state!!.clone!!.run { listOf(percent, waits, stopping) })
+        say("""{"n":3,"set":[{"id":"q1","kind":"user","at":1,"text":"Look","state":"waiting","changing":{"by":"iPhone"},"for":"/h"},{"id":"q2","kind":"user","at":2,"text":"Go","changing":7},
+            {"id":"t1","kind":"turn","at":0,"end":"done","made":{"folder":"/h/p/foto"}},{"id":"t2","kind":"turn","at":3,"made":{"folder":"foto","name":"foto"}}],"state":{"phase":"asking","held":"trust","wants":[{"path":".env"},{"path":7},{}]}}""".replace("\n", ""))
+        assertEquals(listOf("iPhone", "/h", null, null), listOf(line.item("q1")!!.changing, line.item("q1")!!.meant, line.item("q2")!!.changing, line.item("q2")!!.meant))
+        assertEquals(ChatMade("/h/p/foto", "foto") to null, line.item("t1")!!.made to line.item("t2")!!.made)
+        assertEquals(ChatHold.Trust to listOf(".env"), line.state!!.run { waitsFor to wants })
+        assertEquals("/h/p/gum", line.folder)
+        say("""{"n":4,"state":{"phase":"quiet","held":"folder","moved":{"folder":"/h/p/foto","left":"rename.py","undo":true}}}""")
+        assertEquals(ChatMoved("/h/p/foto", "rename.py", true) to "/h/p/foto", line.state!!.moved to line.folder)
+        say("""{"n":5,"state":{"phase":"quiet","folder":"/h/p/ek","held":"Paused since you stopped it.","moved":{"folder":"ek"},"clone":"gum","wants":"all"}}""")
+        assertEquals("/h/p/ek", line.folder)
+        assertEquals(listOf(null, null, null, emptyList<String>()), line.state!!.run { listOf(waitsFor, clone, moved, wants) })
+        assertTrue(line.state!!.paused)
+    }
+
+    /** Every message and answer names the folder the screen shows as it is said, a copy goes with the yes, and a file or a change is not said again on a later connection:
+     * nobody waits for it by then. */
+    @Test fun whatIsSaidNamesTheFolderItIsMeantFor() = runBlocking<Unit> {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "Test phone")
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        val before = launch(start = CoroutineStart.UNDISPATCHED) { line.send("Early", key = "k0") }
+        assertFalse(loop.said.last().has("in"))
+        receive(("""{"hello":1,"chat":"c","epoch":"e1","agent":"claude","folder":"/h/p/gum"}""" + "\n").encodeToByteArray())
+        val said = listOf<suspend () -> Unit>({ line.send("Go on") }, { line.answer("a1", "yes", copy = listOf(".env")) }, { line.answer("a1", mapOf("q" to listOf("x"))) })
+            .map { ask -> launch(start = CoroutineStart.UNDISPATCHED) { ask() } }
+        val asked = loop.said.filter { it.has("do") }.drop(1)
+        assertEquals(listOf("/h/p/gum", "/h/p/gum", "/h/p/gum"), asked.map { it.getString("in") })
+        assertEquals("""[".env"]""", asked[1].getJSONArray("copy").toString())
+        assertFalse(asked[2].has("copy"))
+        val once = listOf<suspend () -> Unit>({ line.bring(".env", "A=1".encodeToByteArray()) }, { line.bring(".env", "This Mac is not connected.") }, { line.change("q1") }, { line.endChange("q1") })
+            .map { ask -> launch(start = CoroutineStart.UNDISPATCHED) { try { ask() } catch (_: LinkException) { } } }
+        val (brought, failed, began, ended) = loop.said.filter { it.has("do") }.takeLast(4)
+        assertEquals("QT0x", brought.getString("data"))
+        assertEquals("This Mac is not connected." to false, failed.getString("failed") to failed.has("data"))
+        assertEquals("Test phone" to "q1", began.getString("by") to began.getString("id"))
+        assertTrue(ended.getBoolean("end") && !ended.has("by"))
+        loop.said.clear()
+        line.close()
+        once.forEach { it.join() }
+        line.connect { opening, _, _ -> loop.write(opening); loop }
+        assertEquals(listOf("send", "send", "answer", "answer"), loop.said.filter { it.has("do") }.map { it.getString("do") })
+        (said + before).forEach { it.cancel() }
+    }
+
     /** An option none of whose choices can be chosen now, and one choice that cannot, each with why; nothing of it where that is no word. */
     @Test fun whyAChoiceCannotBeMadeNowIsRead() {
         val loop = Loop()

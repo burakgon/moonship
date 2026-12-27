@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.util.Base64
 import java.util.UUID
 
 /** One item of a chat as its program told it (CONTRACT §3). Members this
@@ -25,6 +26,12 @@ class ChatItem internal constructor(val json: JSONObject, val text: String, val 
     val state: String = json.optString("state")
     val open: Boolean = json.optBoolean("open")
     val title: String get() = json.optString("title")
+    /** Of a message that waits: who changes it now, on whatever device (0.50); nothing of the queue goes until they are done. */
+    val changing: String? get() = json.optJSONObject("changing")?.let { it.written("by") }
+    /** Of a message that waits: the folder it was written for, where the conversation works in another by now (0.50). It goes only when a person sends it. */
+    val meant: String? get() = if (kind == "user") json.folder("for").ifEmpty { null } else null
+    /** Of a turn that is over: a folder its agent made in it, in a conversation without a project, that could be one (0.50). */
+    val made: ChatMade? get() = if (kind == "turn") json.optJSONObject("made")?.let(ChatMade::of) else null
     /** Whether it is not over: a question waits for its answer, a message for its turn, or a step goes on. What stands over the composer tells of these. */
     val unsettled: Boolean get() = kind == "ask" && state == "open" || kind == "user" && state == "waiting" || kind == "step" && state == "doing"
     /** Whether more of it may come: words that are written, a thought, or a step at work. */
@@ -141,8 +148,60 @@ class ChatState internal constructor(val json: JSONObject) {
     val going: String? = (json.opt("going") as? String)?.ifEmpty { null }
     /** The queue waits since a person stopped the agent (0.29), as against a turn that failed: [ChatLine.go] lets it go. */
     val paused get() = held?.startsWith("Paused") == true
+    /** What the queue waits for that is no turn (0.50); [held] is that word then, and nothing to read. */
+    val waitsFor: ChatHold? = ChatHold.entries.firstOrNull { it.word == held }
+    /** Its repository is being brought to its computer; until it is there nothing written goes (0.50). */
+    val clone: ChatClone? = json.optJSONObject("clone")?.let(ChatClone::of)
+    /** Files that were not pushed and that whoever answered said to bring along: what the chat still waits for (0.50). */
+    val wants: List<String> = json.optJSONArray("wants").objects().map { it.written("path", 4096) }.filter { it.isNotEmpty() }
+    /** It came into another folder, and that can still be taken back (0.50). */
+    val moved: ChatMoved? = json.optJSONObject("moved")?.let(ChatMoved::of)
+    /** Where its agent works now, where that is told (0.50): it can change, as the conversation becomes a project. */
+    val folder: String? = json.folder("folder").ifEmpty { null }
 
     fun option(id: String) = options.firstOrNull { it.id == id }
+}
+
+/** What a queue waits for besides a turn's end (0.50). */
+enum class ChatHold(internal val word: String) {
+    /** The repository is still being brought. */
+    Clone("clone"),
+    /** Whether its folder is trusted is asked. */
+    Trust("trust"),
+    /** One of it is being changed. */
+    Edit("edit"),
+    /** One of it was written for the folder the conversation worked in before. */
+    Folder("folder")
+}
+
+/** A repository on its way to the computer of a chat, which waits for it (0.50). */
+data class ChatClone(
+    /** Where from, as "github.com/charmbracelet/gum". */
+    val address: String,
+    val folder: String,
+    val percent: Int?,
+    /** The server that is waited for, while nothing comes; else "". */
+    val waits: String,
+    val stopping: Boolean,
+) {
+    internal companion object {
+        fun of(json: JSONObject) = ChatClone(json.written("address"), json.folder("folder"), (json.opt("percent") as? Number)?.toInt()?.takeIf { it in 0..100 },
+            json.written("waits"), json.opt("stopping") == true)
+    }
+}
+
+/** A conversation goes on in [folder] (0.50). [left]: a file of it that stayed where it was before. */
+data class ChatMoved(val folder: String, val left: String, val undo: Boolean) {
+    internal companion object {
+        fun of(json: JSONObject) = json.folder("folder").ifEmpty { null }?.let { ChatMoved(it, json.written("left"), json.opt("undo") == true) }
+    }
+}
+
+/** A folder that was made in a conversation without a project. */
+data class ChatMade(val folder: String, val name: String) {
+    internal companion object {
+        fun of(json: JSONObject) = json.folder("folder").ifEmpty { null }?.let { ChatMade(it, json.written("name").ifEmpty { it.substringAfterLast('/') }) }
+    }
 }
 
 /** What the agent does now, as one line says it (0.48). */
@@ -272,6 +331,8 @@ class ChatLine(
     var refused: String? = null
         private set
     val connected get() = pipe != null
+    /** The folder its agent works in, as last told. */
+    val folder: String? get() = state?.folder ?: state?.moved?.folder ?: hello?.folder?.ifEmpty { null }
     /** What it refused last. */
     var refusal: ChatRefusal? = null
         private set
@@ -392,14 +453,28 @@ class ChatLine(
     /** [kept]: files already on the chat's computer, as a message's `files` name them (0.29, a person's client only). */
     suspend fun send(text: String, files: List<String> = emptyList(), now: Boolean = true, key: String? = null, kept: List<JSONObject> = emptyList()) =
         ask(JSONObject().put("do", "send").put("text", text).put("files", JSONArray(files).apply { kept.forEach { put(it) } })
-            .put("when", if (now) "now" else "after").apply { if (key != null) put("key", key) })
+            .put("when", if (now) "now" else "after").here().apply { if (key != null) put("key", key) })
     suspend fun stop(hard: Boolean = false) = ask(JSONObject().put("do", "stop").apply { if (hard) put("hard", true) })
-    suspend fun answer(ask: String, choice: String, words: String? = null) =
-        ask(JSONObject().put("do", "answer").put("ask", ask).put("choice", choice).apply { if (!words.isNullOrBlank()) put("words", words) })
+    /** [copy]: of the files that a clone lacks, those to bring along with the yes (0.50): the chat then [ChatState.wants] them. */
+    suspend fun answer(ask: String, choice: String, words: String? = null, copy: List<String> = emptyList()) =
+        ask(JSONObject().put("do", "answer").put("ask", ask).put("choice", choice).here().apply {
+            if (!words.isNullOrBlank()) put("words", words)
+            if (copy.isNotEmpty()) put("copy", JSONArray(copy))
+        })
     suspend fun answer(ask: String, answers: Map<String, List<String>>) =
-        ask(JSONObject().put("do", "answer").put("ask", ask).put("answers", JSONObject().apply {
+        ask(JSONObject().put("do", "answer").put("ask", ask).here().put("answers", JSONObject().apply {
             for ((question, chosen) in answers) put(question, JSONArray(chosen))
         }))
+    /** The folder the screen shows as this is said (0.50): where the conversation works in another once it comes there, a message waits for a person to send it. */
+    private fun JSONObject.here() = apply { folder?.let { put("in", it) } }
+    /** One of the files it [ChatState.wants], as it is on the computer it was asked from; [failed]: why it could not be had. */
+    suspend fun bring(path: String, bytes: ByteArray) =
+        ask(JSONObject().put("do", "bring").put("path", path).put("data", Base64.getEncoder().encodeToString(bytes)), again = false)
+    suspend fun bring(path: String, failed: String) = ask(JSONObject().put("do", "bring").put("path", path).put("failed", failed), again = false)
+    /** This device changes a message that waits (0.50): nothing of the queue goes, and every other one shows it as being changed, until it was said anew or this
+     * [end]s. It ends by itself when the connection does. */
+    suspend fun change(id: String) = ask(JSONObject().put("do", "change").put("id", id).put("by", by), again = false)
+    suspend fun endChange(id: String) = ask(JSONObject().put("do", "change").put("id", id).put("end", true), again = false)
     suspend fun option(id: String, value: String) = ask(JSONObject().put("do", "option").put("id", id).put("value", value))
     suspend fun edit(id: String, text: String) = ask(JSONObject().put("do", "edit").put("id", id).put("text", text))
     suspend fun drop(id: String) = ask(JSONObject().put("do", "drop").put("id", id))
