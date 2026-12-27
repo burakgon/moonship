@@ -105,6 +105,9 @@ private let row = #""name":"main","branch":"main","git":true,"stage":"","issue":
         func state(_ name: String) throws -> AddressLook? { AddressLook(try value(#"{"state":"\#(name)"}"#)) }
         #expect(try state("refused")?.refuses == true && state("missing")?.refuses == true)
         #expect(try state("silent")?.refuses == false && state("empty")?.refuses == false)
+        func open(_ more: String) throws -> AddressLook? { AddressLook(try value(#"{"state":"open"\#(more)}"#)) }
+        #expect(try open(#","why":"It has no branch fix/login.","default":"main""#)?.lacks == true)
+        #expect(try open(#","branch":"fix/login""#)?.lacks == false && open("")?.lacks == false)
         #expect(try state("another") == nil)
     }
 
@@ -151,6 +154,10 @@ private let row = #""name":"main","branch":"main","git":true,"stage":"","issue":
                 )))
         #expect(progress.order == order)
         #expect(progress.said == ["one", "two"] && progress.percent == 43 && progress.state == .failed)
+        // What is no order is none, and never the end of the app.
+        for none in ["null", "\"clone\"", "7", "[]", "{}"] {
+            #expect(CloneProgress(try value(#"{"state":"cloning","order":\#(none)}"#))?.order == nil, "\(none)")
+        }
         order.start?.words = String(repeating: "x", count: 70_000)
         #expect(throws: WorkspaceIssue.invalid) { try order.words(key: key) }
     }
@@ -232,10 +239,63 @@ private let row = #""name":"main","branch":"main","git":true,"stage":"","issue":
         #expect(state.clone?.waits == nil && state.clone?.stopping == false)
         #expect(state.wants == [".env"])
         #expect(state.moved?.folder == "/a/foto" && state.moved?.undo == true)
+        // What it waits for is no sentence of the program's.
+        #expect(state.waitsFor == .clone && state.held == nil)
+        let paused = ChatState(json: ["held": "You stopped the turn."])
+        #expect(paused.waitsFor == nil && paused.held == "You stopped the turn.")
         #expect(ChatState(json: [:]).clone == nil && ChatState(json: [:]).moved == nil)
         let held = try #require(
             ChatItem(json: ["id": "1", "kind": "user", "for": "/a", "changing": ["by": "iPhone"]]))
-        #expect(held.written == "/a" && held.changing == "iPhone")
+        #expect(held.written == "/a" && held.changing == "iPhone" && held.awaits.isEmpty)
+        let photo = ChatItem(json: ["id": "1", "kind": "user", "awaits": [["name": "photo.jpg", "from": "iPhone"]]])
+        #expect(photo?.awaits.map(\.name) == ["photo.jpg"] && photo?.awaits.first?.from == "iPhone")
         #expect(ChatItem(json: ["id": "1", "kind": "ask", "for": "/a"])?.written == nil)
+        #expect(ChatState(json: ["then": "terminal"]).becomesTerminal && !ChatState(json: [:]).becomesTerminal)
+        let cloned = ChatItem(json: [
+            "id": "cloned", "kind": "note", "of": "clone",
+            "clone": ["address": "github.com/charm/gum", "folder": "/a/gum"],
+        ])
+        #expect(cloned?.clone?.folder == "/a/gum" && cloned?.clone?.repository?.shown == "charm/gum")
+        #expect(ChatItem(json: ["id": "1", "kind": "note", "text": "It is back."])?.clone == nil)
+    }
+
+    /// The question of trust says where its folder is from and what stayed behind of it; of a
+    /// computer of before, and of a chat that began in a project, the folder alone.
+    @Test func theQuestionOfTrustSaysWhereItsFolderIsFromAndWhatCanBeBrought() throws {
+        func asked(_ more: [String: Any]) -> ChatTrust? {
+            ChatItem(json: ["id": "t", "kind": "ask", "of": "allow", "trust": true].merging(more) { $1 })?.trust
+        }
+        let cloned = try #require(
+            asked([
+                "what": "/a/gum", "folder": "/a/gum", "address": "github.com/charm/gum", "from": "MacBook",
+                "root": "/work/gum",
+                "private": [
+                    ["path": ".env", "size": 812], ["path": "../.ssh/id"], ["path": "web/.env.local", "size": 9],
+                ],
+            ]))
+        #expect(cloned.folder == "/a/gum" && cloned.address == "github.com/charm/gum" && !cloned.isMade)
+        #expect(cloned.behind.map(\.path) == [".env", "web/.env.local"])
+        #expect(cloned.from == "MacBook" && cloned.root == "/work/gum")
+        // Which computer has them, and where, is needed to bring any.
+        #expect(asked(["what": "/a", "private": [["path": ".env"]], "from": "MacBook"])?.behind == [])
+        let made = try #require(asked(["what": "/a/foto", "folder": "/a/foto", "made": true]))
+        #expect(made.isMade && made.address == nil && made.behind.isEmpty)
+        #expect(asked(["what": "/a/shop"])?.folder == "/a/shop")
+        #expect(asked(["what": "/a, /b", "folders": ["/a", "/b"]]) == nil)
+        #expect(ChatItem(json: ["id": "t", "kind": "ask", "of": "allow", "what": "/a"])?.trust == nil)
+    }
+
+    /// The files that went with what was written for a clone are told by where they lie there.
+    @Test func whatWasWrittenForACloneComesBackWithItsFiles() throws {
+        let told = try #require(
+            CloneProgress(
+                value(
+                    """
+                    {"state":"failed","why":"stopped","said":["Explain it","And the tests"],
+                     "attached":[{"name":"photo.jpg","path":"/a/x/photo.jpg","bytes":9},{"path":"/a/y/log.txt"},{"path":"up"}]}
+                    """)))
+        #expect(told.said == ["Explain it", "And the tests"] && told.attached.map(\.name) == ["photo.jpg", "log.txt"])
+        #expect(told.attached.first?.path == "/a/x/photo.jpg" && told.attached.first?.bytes == 9)
+        #expect(told.attached.last?.bytes == nil)
     }
 }

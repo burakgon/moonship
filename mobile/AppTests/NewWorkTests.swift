@@ -786,6 +786,8 @@ import Testing
         for _ in 0..<200 where !read { try await Task.sleep(for: .milliseconds(5)) }
         #expect(read && draft.files.isEmpty)
         fleet.leaveNewWork()
+        // It may come to them a moment after it was read.
+        for _ in 0..<200 where draft.files.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         #expect(draft.words == "Look at this" && draft.files.map(\.name) == ["late.png"] && draft.reading == 0)
 
         // One that can't be read says so, also where another came after it.
@@ -1731,40 +1733,39 @@ import Testing
         #expect(StartNow(fleet).source?.id.word == "orbit" && draft.source?.id.word == "orbit")
     }
 
-    @Test func aFolderThatIsOpenedIsThePageOfItsProjectAndNewWorkThatWaitedForItTakesItsWordsAlong() throws {
+    /// Open Folder… of a computer is the page on it, with its folders over it:
+    /// one that is a project already is that project, any other is what the
+    /// page stands on until its button adds it.
+    @Test func aFolderIsOpenedOnThePageAndNothingIsAddedByThat() throws {
         let (fleet, host) = try window()
         let draft = fleet.startDraft
-        let notes = try item("notes", on: host)
-        // From the list: its page, and nothing is written for it yet.
-        fleet.panel = .addProject(host.id)
-        fleet.added(notes, on: host)
-        #expect(fleet.panel == nil && fleet.newWork && draft.source?.id.word == "notes" && !draft.typing)
+        fleet.openFolder(on: host)
+        #expect(fleet.newWork && !draft.typing)
+        guard case .startFrom(.folders(host.id, .open))? = fleet.panel else {
+            Issue.record("Something else stands over the page")
+            return
+        }
+        fleet.closeStart()
+        fleet.stand(on: "/w/notes", on: host)
+        #expect(fleet.panel == nil && draft.source?.id.word == "notes" && draft.goals.other == nil)
+        fleet.stand(on: "/w/gum", on: host, git: false)
+        #expect(draft.goals.other == .folder(StartFolder(path: "/w/gum", git: false)) && draft.source == nil)
+        var now = StartNow(fleet)
+        #expect(now.title(on: host) == "gum" && now.path == "/w/gum" && now.place == .folder)
+        #expect(now.says == StartWords.sentence(.notAdded, on: "Studio"))
         // Beside the page of another project: what is written there stays with that one.
         fleet.startWork(on: host, in: try item("orbit", on: host))
         draft.words = "Fix it"
-        fleet.panel = .addProject(host.id)
-        fleet.added(notes, on: host)
-        #expect(fleet.panel == nil && draft.source?.id.word == "notes" && draft.words.isEmpty)
+        fleet.openFolder(on: host)
+        fleet.closeStart()
+        fleet.stand(on: "/w/notes", on: host)
+        #expect(draft.source?.id.word == "notes" && draft.words.isEmpty)
         fleet.openPage(of: try item("orbit", on: host), on: host)
         #expect(draft.words == "Fix it")
-        // From the page's own menu.
-        fleet.openFolder(on: host)
-        fleet.added(notes, on: host)
-        #expect(draft.source?.id.word == "notes" && draft.words == "Fix it")
-        // Where the projects are kept, that place stays in front.
-        fleet.leaveNewWork()
-        fleet.homeTab = .more
-        fleet.panel = .addProject(host.id)
-        fleet.added(notes, on: host)
-        #expect(fleet.panel == nil && !fleet.newWork && fleet.homeTab == .more)
-        fleet.openFolder(on: host)
-        fleet.homeTab = .agents
-        fleet.openPage(of: notes, on: host)
-        // Its panel was closed before the computer had saved it.
-        fleet.openFolder(on: host)
-        fleet.panel = nil
-        fleet.added(try item("orbit", on: host), on: host)
-        #expect(draft.source?.id.word == "notes")
+        // From the page's own list they go along.
+        fleet.stand(on: "/w/gum", on: host)
+        now = StartNow(fleet)
+        #expect(draft.words == "Fix it" && draft.goals.other == .folder(StartFolder(path: "/w/gum")))
     }
 
     /// A press on a name goes to that project's page, whatever stands in the
@@ -2411,13 +2412,14 @@ import Testing
     // MARK: Over the field
 
     /// In the largest type a keyboard on a Duo's cover leaves two lines over
-    /// the field, and what leads on stood in the third.
+    /// the field: what leads to the computer is the button at the words, whole
+    /// and in sight.
     @Test func theWayToTheComputerNeedsNoScrollingInTheLargestType() async throws {
         let (fleet, host) = try window()
         fleet.startWorkspace()
         fleet.startDraft.words = "Fix the retry test of the bridge"
         host.state = .stopped("")
-        #expect(StartNow(fleet).claim(slow: false) == .net)
+        #expect(StartNow(fleet).claim(slow: false) == nil && StartNow(fleet).scene.step == .connect)
 
         let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -2431,14 +2433,39 @@ import Testing
             window.rootViewController = nil
         }
         try await Task.sleep(for: .milliseconds(800))
-        func scrolled(_ view: UIView) -> [String] {
-            let own = (view as? UIScrollView).flatMap { scroll in
-                scroll is UITextView || scroll.contentSize.height <= scroll.bounds.height + 1
-                    ? nil : "\(scroll.contentSize.height) points in \(scroll.bounds.height)"
-            }
-            return [own].compactMap(\.self) + view.subviews.flatMap(scrolled)
+        ScriptedChat.heard
+        let button = try #require(
+            ScriptedChat.element(in: window) { ScriptedChat.name(of: $0) == "start-workspace" }, "It has no button")
+        #expect(button.accessibilityLabel == StartWords.step(.connect))
+        #expect(window.bounds.contains(button.accessibilityFrame), "\(button.accessibilityFrame)")
+        #expect(button.accessibilityFrame.height >= Measure.target)
+    }
+
+    /// Over the keyboard of a Duo, folded and open, where it works and who
+    /// does it stand under what it is in, both to be read and to be pressed.
+    @Test(arguments: [CGSize(width: 382, height: 410), CGSize(width: 527, height: 440)])
+    func whereItWorksAndWhoDoesItAreSeenOverALowKeyboard(_ size: CGSize) async throws {
+        let (fleet, _) = try window()
+        fleet.startWorkspace()
+        let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { StartPage() }.environment(fleet).environment(Preferences.shared))
+        window.frame = CGRect(origin: .zero, size: size)
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
         }
-        #expect(scrolled(window) == [])
+        try await Task.sleep(for: .milliseconds(800))
+        ScriptedChat.heard
+        for name in ["new-workspace-kind", "new-workspace-name", "new-workspace-work", "new-workspace-agent"] {
+            let found = ScriptedChat.element(in: window) { ScriptedChat.name(of: $0) == name }
+            #expect(found.map { window.bounds.contains($0.accessibilityFrame) } == true, "\(name)")
+        }
+        // The agent's name is whole, and not its sign alone.
+        let agent = ScriptedChat.element(in: window) { ScriptedChat.name(of: $0) == "new-workspace-agent" }
+        #expect(try #require(agent).accessibilityFrame.width > 120)
     }
 
     /// What the empty field asks stands in the middle of its line, also once
@@ -2469,6 +2496,13 @@ import Testing
         let turned = try #require(field(in: window))
         let words = try turned.drawn()
         #expect(abs(words.midY - turned.bounds.height / 2) < 5, "\(words) in \(turned.bounds)")
+    }
+
+    /// As a name is typed that is taken, a button comes under the sentence:
+    /// what stands over it stays where it is as long as there is room.
+    @Test func theHeadOfThePageMovesOnlyWhereThereIsNoRoom() {
+        let places = [170, 212, 240, 260, 300, 340].map { RoomLayout.begins($0, in: 300, top: 52) }
+        #expect(places == [52, 52, 52, 32, 0, 0])
     }
 
     // MARK: Words

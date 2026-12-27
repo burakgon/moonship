@@ -194,6 +194,9 @@ final class Computer: Identifiable {
     private(set) var crossing: Crossing?
     private var crossingFiles: ThroughFiles?
     var fileSession: (any FileSession)? {
+        #if DEBUG && targetEnvironment(simulator)
+            if let testFiles { return testFiles }
+        #endif
         if let directFiles { return directFiles }
         if let crossingFiles { return crossingFiles }
         return ssh
@@ -246,6 +249,10 @@ final class Computer: Identifiable {
     /// A person let go of it: what is reached through it goes with it.
     @ObservationIgnored var left: (() -> Void)?
     @ObservationIgnored var onSelect: (() -> Void)?
+    /// Terminals have left, with the one that was in front until then.
+    @ObservationIgnored var onLeave: (([Terminal], TerminalID?) -> Void)?
+    /// Another list is here, with what was on its way in the one before.
+    @ObservationIgnored var onListed: (([ComingProject]) -> Void)?
     /// Whether nothing of its window lies over the session in front.
     @ObservationIgnored var inSight: (() -> Bool)?
     @ObservationIgnored var onStatus: ((Facts) -> Void)?
@@ -258,6 +265,8 @@ final class Computer: Identifiable {
     @ObservationIgnored let heldAlerts = HeldAlerts()
     #if DEBUG && targetEnvironment(simulator)
         @ObservationIgnored var testFrame: ((Terminal) -> Void)?
+        /// Stands in for the files of a computer that a test made.
+        @ObservationIgnored var testFiles: (any FileSession)?
         /// The lab's computer takes keys alone: the words that stand for one.
         static var testPassword: (words: String, key: Credential)?
 
@@ -1511,12 +1520,15 @@ final class Computer: Identifiable {
             }
             self.earlyScreen = nil
         }
+        let front = selected
+        var gone = [Terminal]()
         for (key, value) in terminals where !ids.contains(key) {
             value.browser.reset()
             value.detach()
             value.openChat?.end()
             terminals[key] = nil
             facts[key] = nil
+            gone.append(value)
         }
         for id in order where terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
         if newLink {
@@ -1530,6 +1542,7 @@ final class Computer: Identifiable {
             selected = update.focus.flatMap { ids.contains($0) ? $0 : nil } ?? order.first
             saveSelection()
         }
+        if !gone.isEmpty { onLeave?(gone, front) }
         // The panes the app opens on come into view with what the computer first says of them.
         enterTalks(beside: inView)
         if newLink && showing && !background { waitingForGrid = selected }
@@ -1850,6 +1863,7 @@ final class Computer: Identifiable {
     /// Its window is told nothing of it any more.
     func release() {
         (changed, onSelect, inSight, onStatus, onUnclosed) = (nil, nil, nil, nil, nil)
+        (onLeave, onListed) = (nil, nil)
         (arrived, left, neighbours.heard) = (nil, nil, nil)
     }
 

@@ -51,6 +51,8 @@ public struct StartScene: Equatable, Sendable {
         public var failed: String?
         /// It may not be read there, and what would help.
         public var refused: Help?
+        /// The server, or Git, said more of what failed than the sentence has.
+        public var told = false
         /// That very repository is on this computer already.
         public var has = false
         /// A person named the folder: a second copy is meant.
@@ -58,6 +60,9 @@ public struct StartScene: Equatable, Sendable {
         /// Something else is where it would go.
         public var taken = false
         public var empty = false
+        /// The branch or the pull request of its address is not in it, as that
+        /// computer says it: work goes on from the usual one.
+        public var lacks = ""
         public var noGit = false
         /// The computer it was chosen from, which has it: what stays there.
         public var from: String?
@@ -114,6 +119,8 @@ public struct StartScene: Equatable, Sendable {
     public var terminal = false
     /// The agent that is chosen is not on this computer.
     public var lacks = false
+    /// The line that installs Git there is known.
+    public var installs = true
 
     public init(_ goal: Goal) { self.goal = goal }
 
@@ -151,6 +158,7 @@ public struct StartScene: Equatable, Sendable {
         case has
         case folderTaken
         case hollow(String)
+        case lacks(String)
         case unpushed(from: String)
         case stays(StaysBehind, on: String)
         case from(String)
@@ -209,10 +217,11 @@ public struct StartScene: Equatable, Sendable {
     /// Only a computer of now can do it.
     private var needs: Bool {
         switch goal {
-        case .folder, .clone, .lost, .new: true
+        case .clone, .lost, .new: true
         // A Terminal opens in any folder of an older one too.
         case .loose(let project): project == nil && !shell
-        case .nothing, .project: false
+        // It adds a folder by itself, and starts in it then.
+        case .nothing, .project, .folder: false
         }
     }
 
@@ -230,14 +239,16 @@ public struct StartScene: Equatable, Sendable {
     }
 
     private func says(_ clone: Clone) -> Says {
-        if let failed = clone.failed { return Says(.failed(failed), bad: true, [.details]) }
-        if clone.noGit { return Says(.noGit, bad: true, step: .installGit) }
+        let details = clone.told ? [Act.details] : []
+        if let failed = clone.failed { return Says(.failed(failed), bad: true, details) }
+        if clone.noGit { return Says(.noGit, step: installs ? .installGit : .tryAgain) }
         if let help = clone.refused {
-            return Says(.unreadable(clone.shown), bad: true, step: help == .gitHub ? .signIn : .tryAgain)
+            return Says(.unreadable(clone.shown), bad: true, details, step: help == .gitHub ? .signIn : .tryAgain)
         }
         if clone.has, !clone.named { return Says(.has, step: .switchTo) }
         if clone.taken { return Says(.folderTaken, step: .changeFolder) }
         if clone.empty { return Says(.hollow(clone.shown)) }
+        if !clone.lacks.isEmpty { return Says(.lacks(clone.lacks)) }
         if let from = clone.from {
             if !clone.fromReached { return Says(.unpushed(from: from)) }
             if !clone.stays.nothing { return Says(.stays(clone.stays, on: from), [.alreadyThere]) }
@@ -251,7 +262,7 @@ public struct StartScene: Equatable, Sendable {
                 ? Says(.address, step: .name) : Says(.repository, step: .clone)
         }
         let made = Says(
-            .new(git: new.git, makes: new.makes, inside: new.inside), new.git ? [] : [.installGit])
+            .new(git: new.git, makes: new.makes, inside: new.inside), new.git || !installs ? [] : [.installGit])
         guard new.folder != nil else {
             var says = new.trimmed.isEmpty ? made : Says(.unnamed)
             says.step = .name

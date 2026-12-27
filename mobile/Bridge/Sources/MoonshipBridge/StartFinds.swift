@@ -72,7 +72,7 @@ public struct StartFinds: Equatable, Sendable {
         case alone(UUID)
     }
 
-    public enum Group: Equatable, Sendable { case projects, folders, own, public_, address, computers }
+    public enum Group: Equatable, Sendable { case projects, folders, own, gitHub, address, computers }
 
     /// What a row has at its right.
     public enum Side: Equatable, Sendable {
@@ -170,7 +170,7 @@ public struct StartFinds: Equatable, Sendable {
         if scope == .repositories || !words.isEmpty {
             rows += repositories(own, .own) { hit($0.name) }
             if scope == .repositories {
-                rows += repositories(found, .public_) { item in !own.contains { $0.name == item.name } }
+                rows += repositories(found, .gitHub) { item in !own.contains { $0.name == item.name } }
             }
             // Owner and name alone are GitHub's, where nothing else is meant.
             if let place = RepositoryPlace.sought(typed),
@@ -252,7 +252,7 @@ public struct StartFinds: Equatable, Sendable {
     }
 
     /// What always stands under the rows.
-    public enum Foot: Equatable, Sendable {
+    public enum Foot: Hashable, Sendable {
         case newProject(named: String)
         case signIn, allProjects, openFolder, cloneRepository
     }

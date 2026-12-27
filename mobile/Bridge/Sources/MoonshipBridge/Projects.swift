@@ -454,7 +454,7 @@ public struct ProjectRequest: Sendable {
     var readOnly: Bool {
         switch args.first {
         case "list", "ship", "bases", "files", "conversations", "pulls", "pull-page", "pull-log": true
-        case "places", "look", "check", "left", "left-file", "coming", "turn-look": true
+        case "places", "look", "check", "left", "left-file", "coming", "turn-look", "locate": true
         case "actions", "ports": args.count == 2
         // Of a person's own on GitHub; those of a project by its folder.
         case "repositories": args.dropFirst().first?.hasPrefix("--") == true
@@ -735,5 +735,16 @@ extension ProjectWorkspace {
         decoder.userInfo[ProjectID.key] = UUID()
         guard let item = try? decoder.decode(Self.self, from: kept) else { return nil }
         self = item
+    }
+    /// What stands for a project until the list has it: the one that `folder`
+    /// is made, cloned or added as. No computer knows it by its id.
+    public init?(awaiting folder: String, named name: String? = nil) {
+        let name = name ?? folder.split(separator: "/").last.map(String.init) ?? folder
+        let told: [String: Any] = [
+            "id": "awaited " + folder, "root": folder, "project": name, "name": name, "folder": folder, "branch": "",
+            "git": true, "terminals": [Int](),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: told) else { return nil }
+        self.init(kept: data)
     }
 }

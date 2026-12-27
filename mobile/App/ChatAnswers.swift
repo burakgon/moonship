@@ -229,7 +229,7 @@ extension ChatFeed {
         refused[card.id] = nil
         hasRead()
         do {
-            try await session.request(["do": "answer", "ask": card.id, "answers": answers])
+            try await session.request(session.seen(["do": "answer", "ask": card.id, "answers": answers]))
             // Answered: nothing of it is carried nor kept. The next question
             // mostly comes before the chat says so.
             if questions.ask == card.id { questions.answered(print: QuestionBook.print(card)) }

@@ -20,6 +20,11 @@ struct ChatEditing: Codable, Equatable {
     var leaves: Bool
     /// The queue was held as it left: it is again as it goes back (0.48).
     var held: Bool?
+    /// It keeps its place in the queue, and the chat lets nothing of that go meanwhile (0.50).
+    var holds: Bool?
+
+    /// It stands in the field alone, not among those that wait.
+    var isAway: Bool { moves || holds == true }
 }
 
 /// What the conversation's draft holds beside its words: quotes and files a
@@ -133,20 +138,25 @@ extension ChatFeed {
 
     // MARK: The queue
 
-    /// A waiting message into the field to be changed. Where the chat moves
-    /// messages, it leaves the queue meanwhile and goes back to its place;
-    /// else it is changed where it waits.
+    /// The repository is cloned for what waits, or its folder waits for the yes: nothing
+    /// works, and nothing goes before that.
+    var early: Bool { state.map { $0.clone != nil || [.clone, .trust].contains($0.waitsFor) } ?? false }
+
+    /// A waiting message into the field to be changed. The chat holds its place
+    /// meanwhile, and all that waits with it; one of before that moves messages
+    /// has it leave the queue and go back, else it is changed where it waits.
     func change(_ item: ChatItem) {
         guard editing == nil else {
             problemWithSend = String(localized: "Send or put back the one being edited first.")
             return
         }
-        let moves = state?.can.contains("move") == true
+        let holds = state?.can.contains("change") == true
+        let moves = !holds && state?.can.contains("move") == true
         openWaiting.remove(item.id)
         editing = ChatEditing(
             id: item.id, moves: moves, place: state?.queue.firstIndex(of: item.id) ?? 0, text: item.text,
             files: item["files"]?.array ?? [], before: draft, card: writing.card, leaves: moves,
-            held: state?.held != nil && takesPlace ? true : nil)
+            held: moves && state?.held != nil && takesPlace ? true : nil, holds: holds ? true : nil)
         draft = item.text
         typed()
         takeOut()
@@ -155,19 +165,34 @@ extension ChatFeed {
     /// What is said where a message went on while it was changed.
     static var wentOn: String { String(localized: "It went to the agent before it could be edited.") }
 
+    /// Where among those that wait the one being changed stands.
+    var changedAt: Int? {
+        editing.map { $0.holds == true ? state?.queue.firstIndex(of: $0.id) ?? $0.place : $0.place }
+    }
+
     /// The message being changed leaves the queue, or it would go meanwhile
     /// as it was. Where the chat has not said that it did, that is asked for
     /// again over the next connection, also by an app that was started anew.
+    /// One whose place is held is held anew over each: that ends with the
+    /// connection it was asked over.
     func takeOut() {
-        guard let editing, editing.leaves, leaving != editing.id else { return }
+        guard let editing, editing.leaves || editing.holds == true, leaving != editing.id else { return }
         leaving = editing.id
         Task {
             defer { leaving = nil }
             do {
-                try await session.request(["do": "drop", "id": editing.id])
-            } catch ChatFailure.refused {
+                try await session.request(
+                    editing.holds == true
+                        ? ["do": "change", "id": editing.id, "by": UIDevice.current.name]
+                        : ["do": "drop", "id": editing.id])
+            } catch ChatFailure.refused(let why) {
+                if editing.holds == true {
+                    // It waits still, and may not be changed, as where another device does.
+                    let waits = session.state?.queue.contains(editing.id) == true
+                    return wentAsItWas(editing.id, waits ? why : Self.wentOn)
+                }
                 // One that is not there at all had left the queue before.
-                if session.item(editing.id) != nil { return wentAsItWas(editing.id) }
+                if session.item(editing.id) != nil { return wentAsItWas(editing.id, Self.wentOn) }
             } catch { return }
             if self.editing?.id == editing.id { self.editing?.leaves = false }
         }
@@ -175,11 +200,11 @@ extension ChatFeed {
 
     /// The agent has it: it is not sent again. What was made of it here is a
     /// message of its own.
-    private func wentAsItWas(_ id: String) {
+    private func wentAsItWas(_ id: String, _ why: String) {
         guard let editing, editing.id == id else { return }
         let changed = ChatWriting.joined([draft == editing.text ? "" : draft])
         restore(editing)
-        problemWithSend = Self.wentOn
+        problemWithSend = why
         if !changed.isEmpty { giveBack(ChatShared(changed, ChatDraftExtras(files: editing.files))) }
     }
 
@@ -196,8 +221,20 @@ extension ChatFeed {
     /// field before is there again.
     func putBack() {
         guard let editing else { return }
+        // Those that wait with it go on.
+        if editing.holds == true {
+            Task { try? await session.request(["do": "change", "id": editing.id, "end": true]) }
+        }
         // One that is changed where it waits still is there as it was.
         if editing.moves { saveChange(editing.text) } else { restore(editing) }
+    }
+
+    /// Has the chat put one that waits at `place` of those that are seen to wait:
+    /// the one whose place is held is none of them.
+    @discardableResult func move(_ id: String, to place: Int) -> Task<Bool, Never> {
+        let others = (state?.queue ?? []).filter { $0 != id }
+        let held = editing.flatMap { $0.holds == true ? others.firstIndex(of: $0.id) : nil }
+        return ask(["do": "move", "id": id, "place": held.map { place >= $0 ? place + 1 : place } ?? place])
     }
 
     /// The changed words go where the message waited, as any message does:
@@ -211,7 +248,7 @@ extension ChatFeed {
             entry.hold = editing.held
             if editing.leaves { entry.instead = editing.id }
         } else {
-            entry.edits = editing.id
+            (entry.edits, entry.was) = (editing.id, editing.text)
         }
         send(entry)
         restore(editing)
@@ -249,12 +286,14 @@ extension ChatValue {
 /// sent: each message in outline, what it waits for, Send Now where it can
 /// go before its turn, and in its menu Edit, Copy and Don’t Send. Held, one is
 /// moved among the others. What was written without a connection waits here too,
-/// on this phone, until it goes.
+/// on this phone, until it goes. While the folder of the chat is still on its way
+/// all of it waits for that, and each says what can be done with it in words.
 struct ChatQueue: View {
     /// The computer its chat is on.
     let host: Computer
     let feed: ChatFeed
     let menus: QueueMenus
+    @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @State private var all = false
@@ -271,7 +310,15 @@ struct ChatQueue: View {
     private var moves: Bool { feed.state?.can.contains("move") == true }
     /// One can go before its turn: into the turn at work, where the agent
     /// reads a message meanwhile, or past what holds the queue.
-    private var goes: Bool { moves && (feed.busy && feed.steers || feed.state?.held != nil) }
+    private var goes: Bool {
+        guard moves else { return false }
+        return switch feed.state?.waitsFor {
+        case .clone?, .trust?, .edit?: false
+        default: feed.busy && feed.steers || feed.state?.held != nil
+        }
+    }
+    /// Those that go by themselves: one written for another folder is asked about.
+    private func go(_ queued: [ChatItem]) -> [ChatItem] { queued.filter { $0.written == nil } }
     /// No turn has to end for what waits: its agent sleeps, or asks what comes
     /// before its first turn, as whether it may work in the folder.
     private var noTurn: Bool { feed.items.contains(where: ChatNote.sleeps) || feed.busy && !feed.works }
@@ -288,14 +335,14 @@ struct ChatQueue: View {
 
     var body: some View {
         let queued = carry.shown(feed)
-        let paused = feed.state?.held
+        let paused = paused(queued)
         VStack(alignment: .trailing, spacing: Self.gap) {
             if let paused, !queued.isEmpty { heldLine(paused) }
-            if queued.count >= 2 && goes && paused == nil {
+            if go(queued).count >= 2 && goes && paused == nil {
                 line {
                     Text("\(queued.count) waiting").foregroundStyle(Ink.secondary)
                     Button("Send All Now") {
-                        for item in queued { feed.ask(["do": "now", "id": item.id]) }
+                        for item in go(queued) { feed.ask(feed.session.seen(["do": "now", "id": item.id])) }
                     }
                     .fontWeight(.medium).foregroundStyle(Brand.blue)
                     .accessibilityIdentifier("chat-queue-send-all")
@@ -305,10 +352,12 @@ struct ChatQueue: View {
             let shown = all ? queued : Array(queued.prefix(3))
             VStack(alignment: .trailing, spacing: Self.gap) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { at, item in
-                    if let editing = feed.editing, editing.moves, editing.place == at { beingChanged }
-                    message(item, at: at, among: shown.map(\.id), of: queued.count, waits: paused != nil || noTurn)
+                    if feed.editing?.isAway == true, feed.changedAt == at { beingChanged }
+                    message(
+                        item, at: at, among: shown.map(\.id), of: queued.count,
+                        waits: paused != nil || noTurn || feed.state?.waitsFor != nil)
                 }
-                if let editing = feed.editing, !editing.moves || editing.place >= shown.count { beingChanged }
+                if let editing = feed.editing, !editing.isAway || (feed.changedAt ?? 0) >= shown.count { beingChanged }
             }
             .coordinateSpace(.named(Self.space))
             if queued.count > 3 {
@@ -358,13 +407,10 @@ struct ChatQueue: View {
     private func taken(_ id: String, among ids: [String]) -> HeldMessage? {
         guard moves else { return nil }
         let line = feed.editing.map { editing in
-            HeldMessage.Line(place: editing.moves ? editing.place : ids.count, tall: tall[Self.changed] ?? 0)
+            HeldMessage.Line(
+                place: editing.isAway ? feed.changedAt ?? ids.count : ids.count, tall: tall[Self.changed] ?? 0)
         }
         return HeldMessage(id, of: ids, tall: ids.map { tall[$0] ?? 0 }, gap: Self.gap, line: line)
-    }
-
-    private func move(_ id: String, to place: Int) {
-        feed.ask(["do": "move", "id": id, "place": place])
     }
 
     /// A waiting message's words, its sender before them where the person
@@ -403,6 +449,13 @@ struct ChatQueue: View {
             type.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: side, spacing: 0)) : AnyLayout(HStackLayout(spacing: gap))
         return layout { parts() }
+    }
+
+    /// Why nothing of it goes, in the words of the chat's program. The files of a message that
+    /// are still on their way are said under it.
+    private func paused(_ queued: [ChatItem]) -> String? {
+        guard let why = feed.state?.held else { return nil }
+        return why.hasPrefix("Waits for ") && queued.contains { !$0.awaits.isEmpty } ? nil : why
     }
 
     /// Why what waits does not go by itself, with Resume and Clear All.
@@ -464,18 +517,31 @@ struct ChatQueue: View {
                     }
                 )
                 .accessibilityActions { steps(item, at: at, of: count) }
-            line {
-                Label(waits ? "Waits" : "Sent when the turn ends", systemImage: "clock").foregroundStyle(Ink.secondary)
-                HStack(spacing: 14) {
-                    if goes {
-                        Button("Send Now") { if feed.meant { feed.now(item) } }
-                            .fontWeight(.medium).foregroundStyle(asked ? Ink.tertiary : Brand.blue).disabled(asked)
-                            .accessibilityIdentifier("chat-queue-now-\(at)")
+            Group {
+                if let by = item.changing {
+                    Label("Being changed on \(ReviewSource.visible(by))", systemImage: "pencil")
+                        .foregroundStyle(Ink.secondary).frame(minHeight: 32)
+                        .accessibilityIdentifier("chat-queue-changing-\(at)")
+                } else if let folder = item.written {
+                    elsewhere(item, folder, at: at, asked: asked)
+                } else if feed.early || !item.awaits.isEmpty {
+                    comes(item, at: at, asked: asked)
+                } else {
+                    line {
+                        Label(why(waits), systemImage: "clock").foregroundStyle(Ink.secondary)
+                        HStack(spacing: 14) {
+                            if goes {
+                                Button("Send Now") { if feed.meant { feed.now(item) } }
+                                    .fontWeight(.medium).foregroundStyle(asked ? Ink.tertiary : Brand.blue)
+                                    .disabled(asked).accessibilityIdentifier("chat-queue-now-\(at)")
+                            }
+                            menu(item, at: at, of: count).disabled(asked)
+                        }
                     }
-                    menu(item, at: at, of: count).disabled(asked)
+                    .frame(minHeight: 32)
                 }
             }
-            .font(.footnote).buttonStyle(.plain).frame(minHeight: 32)
+            .font(.footnote).buttonStyle(.plain)
         }
         .background {
             if lifted {
@@ -495,6 +561,70 @@ struct ChatQueue: View {
         .zIndex(lifted ? 1 : 0)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-queue-card-\(at)")
+    }
+
+    /// What one that waits waits for.
+    private func why(_ waits: Bool) -> LocalizedStringKey {
+        if feed.editing?.holds == true { return "Waits for the one you are changing." }
+        return waits ? "Waits" : "Sent when the turn ends"
+    }
+
+    /// One that waits for the folder, or for files of its own; those are said.
+    private func comes(_ item: ChatItem, at: Int, asked: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            if let first = item.awaits.first {
+                Label {
+                    if item.awaits.count == 1 {
+                        Text("Waits for \(ReviewSource.visible(first.name)) from \(ReviewSource.visible(first.from))")
+                    } else {
+                        Text("Waits for \(item.awaits.count) files from \(ReviewSource.visible(first.from))")
+                    }
+                } icon: {
+                    Image(systemName: "clock")
+                }
+                .foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("chat-queue-awaits-\(at)")
+            }
+            line(20) { ways(item, at: at, asked: asked) }.frame(minHeight: 36)
+        }
+        .font(.subheadline)
+    }
+
+    /// One that was written while the conversation worked in another folder: both are
+    /// said, and it goes to the new one by a press alone.
+    private func elsewhere(_ item: ChatItem, _ folder: String, at: Int, asked: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            Group {
+                let was = ReviewSource.visible(fleet.short(folder, on: host))
+                if let now = feed.session.folder.map({ ReviewSource.visible(fleet.short($0, on: host)) }) {
+                    Text("It works in \(now) now. This was written for \(was).")
+                } else {
+                    Text("This was written for \(was).")
+                }
+            }
+            .foregroundStyle(Ink.waitingText).multilineTextAlignment(.trailing)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("chat-queue-elsewhere-\(at)")
+            line(20) {
+                Button("Send") { if feed.meant { feed.now(item) } }
+                    .fontWeight(.medium).foregroundStyle(asked ? Ink.tertiary : Brand.blue).disabled(asked)
+                    .accessibilityIdentifier("chat-queue-now-\(at)")
+                ways(item, at: at, asked: asked)
+            }
+            .frame(minHeight: 36)
+        }
+        .font(.subheadline)
+    }
+
+    /// Edit and Don’t Send, in words.
+    @ViewBuilder private func ways(_ item: ChatItem, at: Int, asked: Bool) -> some View {
+        Group {
+            Button("Edit") { if feed.meant { feed.change(item) } }
+                .accessibilityIdentifier("chat-queue-edit-\(at)")
+            Button("Don’t Send") { if feed.meant { feed.takeOut([item]) } }
+                .accessibilityIdentifier("chat-queue-remove-\(at)")
+        }
+        .foregroundStyle(asked ? Ink.tertiary : Ink.secondary).disabled(asked)
     }
 
     private func menu(_ item: ChatItem, at: Int, of count: Int) -> some View {
@@ -533,8 +663,8 @@ struct ChatQueue: View {
     /// itself.
     @ViewBuilder private func steps(_ item: ChatItem, at: Int, of count: Int) -> some View {
         if moves {
-            if at > 0 { Button("Move Up") { move(item.id, to: at - 1) } }
-            if at < count - 1 { Button("Move Down") { move(item.id, to: at + 1) } }
+            if at > 0 { Button("Move Up") { feed.move(item.id, to: at - 1) } }
+            if at < count - 1 { Button("Move Down") { feed.move(item.id, to: at + 1) } }
         }
     }
 }

@@ -165,6 +165,9 @@ public struct AddressLook: Equatable, Sendable {
     /// It can be cloned as far as anybody knows: only a plain refusal stops a
     /// start, never a server that is slow or says nothing.
     public var refuses: Bool { state == .refused || state == .missing }
+    /// The repository is there, and not the branch or the pull request that was asked
+    /// about: `why` says so.
+    public var lacks: Bool { state == .open && branch == nil && pull == nil && !why.isEmpty }
 }
 
 /// What stands at a folder before anything is made there.
@@ -305,7 +308,8 @@ public struct BeginOrder: Codable, Equatable, Sendable {
     public init(kind: Kind, folder: String) { (self.kind, self.folder) = (kind, folder) }
 
     init?(_ value: ChatValue?) {
-        guard let value, let data = try? JSONSerialization.data(withJSONObject: value.any),
+        // Anything but an object raises there, null too.
+        guard let value, case .object = value, let data = try? JSONSerialization.data(withJSONObject: value.any),
             let order = try? JSONDecoder().decode(Self.self, from: data)
         else { return nil }
         self = order
@@ -410,6 +414,13 @@ public struct CloneProgress: Equatable, Sendable {
     /// not sent, the first words first.
     public let order: BeginOrder?
     public let said: [String]
+    /// The files that went with those, where they lie on that computer.
+    public let attached: [Attached]
+
+    public struct Attached: Equatable, Sendable {
+        public let name, path: String
+        public let bytes: Int?
+    }
 
     public init?(_ value: ChatValue) {
         guard let state = value["state"]?.string else { return nil }
@@ -420,5 +431,11 @@ public struct CloneProgress: Equatable, Sendable {
         detail = line(value["detail"], 20000)
         order = BeginOrder(value["order"])
         said = value["said"]?.strings ?? []
+        attached = (value["attached"]?.array ?? []).prefix(100).compactMap { file in
+            guard let path = file["path"]?.string, path.hasPrefix("/") else { return nil }
+            return Attached(
+                name: file["name"]?.string ?? path.split(separator: "/").last.map(String.init) ?? path, path: path,
+                bytes: file["bytes"]?.int)
+        }
     }
 }

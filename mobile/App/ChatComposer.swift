@@ -59,7 +59,7 @@ enum ChatFirstMessage {
         else { throw ChatBegun() }
         var ids = [String]()
         for file in files { ids.append(try await session.upload(file)) }
-        try await session.request(["do": "send", "text": words, "files": ids, "when": "now"])
+        try await session.request(session.seen(["do": "send", "text": words, "files": ids, "when": "now"]))
     }
 }
 
@@ -127,7 +127,9 @@ struct ChatComposer<Over: View>: View {
         self.plane = plane()
     }
 
-    private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.phase) }
+    private var working: Bool {
+        !feed.early && ["working", "starting", "stopping", "compacting"].contains(feed.phase)
+    }
     private var empty: Bool { ChatAsk.words(text) == nil && attached.isEmpty && feed.extras.empty }
 
     /// The agent of the chat, as its marks go by: claude, codex, agy.

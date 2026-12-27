@@ -1,8 +1,8 @@
 import MoonshipBridge
 import SwiftUI
 
-/// One of the places new work can go to, as the card over the field shows
-/// it: what it is, and in one line what happens to the files there.
+/// One of the places new work can go to, as it stands over the field: what it
+/// is, and in one line what happens to the files there.
 struct StartHalf: Equatable, Identifiable {
     enum Kind: String {
         /// The project's own folder, with the files that are in it now.
@@ -11,6 +11,8 @@ struct StartHalf: Equatable, Identifiable {
         case branch
         /// The folder of a work that is there already.
         case work
+        /// In no project: the home folder, or another one.
+        case home, other
     }
 
     enum Says: Equatable {
@@ -89,6 +91,11 @@ enum PlaceWords {
         case 1: String(localized: "with your 1 uncommitted file", bundle: bundle)
         case let count: String(localized: "with your \(count) uncommitted files", bundle: bundle)
         }
+    }
+
+    /// A pull request as what something starts from: "from pull request #812".
+    static func pull(_ number: Int) -> String {
+        String(localized: "place.pull %lld", defaultValue: "pull request #\(number)")
     }
 
     /// A new branch that is not chosen.
@@ -367,7 +374,9 @@ extension StartNow {
     /// always in sight. Where there is nothing to choose there is one, which
     /// says why; and so is the folder of a work that is there already.
     var halves: [StartHalf] {
-        guard let computer, let source else { return [] }
+        guard scene.places else { return [] }
+        if goals.kind == .none { return looseHalves }
+        guard let computer, let source else { return awaitedHalves }
         let listing = computer.listing
         if let row {
             let busy = PlaceWords.busy(listing.atWork(in: row.folder))
@@ -405,6 +414,20 @@ extension StartNow {
         } else {
             let base: String? = if case .from(let branch) = place { branch } else { defaultBranch }
             says = chosen ? .branch(from: base) : .words(PlaceWords.branch(from: base))
+            // A pull request that led there is what it starts from.
+            if let pull = fetches?.pull {
+                let from = PlaceWords.pull(pull)
+                return [
+                    StartHalf(
+                        kind: .folder, symbol: "folder", title: folder,
+                        says: busy.map(StartHalf.Says.busy)
+                            ?? .words(PlaceWords.folder(head, changed: branches?.changed)),
+                        chosen: false, alone: false),
+                    StartHalf(
+                        kind: .branch, symbol: "arrow.triangle.branch", title: String(localized: "New Branch"),
+                        says: .words(String(localized: "Named after your task, from \(from)")), alone: false),
+                ]
+            }
         }
         let branch = StartHalf(
             kind: .branch, symbol: "arrow.triangle.branch", title: String(localized: "New Branch"), says: says,
@@ -424,6 +447,69 @@ extension StartNow {
         ]
     }
 
+    /// In no project: the home folder, and another one, which is asked for.
+    private var looseHalves: [StartHalf] {
+        let other = goals.loose.folder
+        let usual = short(places?.usual ?? "~/Developer")
+        return [
+            StartHalf(
+                kind: .home, symbol: "house", title: String(localized: "Home Folder"),
+                says: .words(String(localized: "Your own files. Changes can’t be taken back")), chosen: other == nil,
+                alone: false),
+            StartHalf(
+                kind: .other, symbol: "folder",
+                title: other.map { ReviewSource.visible(FolderPath.name($0)) } ?? String(localized: "Another Folder…"),
+                says: .words(
+                    other.map { ReviewSource.visible(short($0)) }
+                        ?? String(localized: "\(usual), Downloads or any other")),
+                chosen: other != nil, alone: false),
+        ]
+    }
+
+    /// In what the list does not have yet: a folder that is added, or a
+    /// repository that is cloned.
+    private var awaitedHalves: [StartHalf] {
+        let folder = String(localized: "Project Folder")
+        func alone(_ words: String) -> [StartHalf] {
+            [StartHalf(kind: .folder, symbol: "folder", title: folder, says: .words(words))]
+        }
+        let own: String
+        var base: String?
+        if case .folder(let folder)? = goals.other {
+            guard folder.git != false else {
+                return alone(String(localized: "In your own files. Without Git there are no branches."))
+            }
+            own = PlaceWords.folder(nil, changed: nil)
+        } else {
+            guard let clone = goals.clone else { return [] }
+            let look = look(of: clone)
+            guard look?.state != .empty else {
+                return alone(String(localized: "It is empty, so there is no branch to start from."))
+            }
+            let want = want(of: clone)
+            let branch = want.branch ?? look?.main
+            base = want.pull.map(PlaceWords.pull) ?? branch.map { PlaceWords.from($0) }
+            own =
+                clone.from != nil
+                ? String(localized: "As pushed to \(clone.place.shown)")
+                : branch.map { String(localized: "On \(BranchWords.on($0))") }
+                    ?? String(localized: "On its default branch")
+        }
+        let chosen = place != .folder
+        let from = base ?? String(localized: "place.default", defaultValue: "its default branch")
+        return [
+            StartHalf(
+                kind: .folder, symbol: "folder", title: folder, says: .words(own), chosen: !chosen, alone: false),
+            StartHalf(
+                kind: .branch, symbol: "arrow.triangle.branch", title: String(localized: "New Branch"),
+                says: .words(
+                    chosen
+                        ? String(localized: "Named after your task, from \(from)")
+                        : String(localized: "From \(from), in a folder of its own")),
+                chosen: chosen, alone: false),
+        ]
+    }
+
     /// What the branch for `words` will be called: by the first name that is
     /// free there, as a start tries them. nil before a word is written, and
     /// while the computer has not told how it names one.
@@ -440,18 +526,18 @@ extension StartNow {
 
 // MARK: On the page
 
-/// The places on one card over the field, each with what happens to the
-/// files there, and a press away.
+/// The places over the field, each a piece of its own with what happens to
+/// the files there, and a press away.
 struct StartPlaces: View {
-    /// How the card stands: with sentences of so many lines at most, or by
-    /// the names alone.
+    /// How they stand: with sentences of so many lines at most, or by the
+    /// names alone.
     enum Form: Hashable {
         case beside(Int)
         /// One under the other: side by side neither would have the width.
         case under(Int)
         case names
 
-        /// From the most the card can say to the least.
+        /// From the most they can say to the least.
         static func all(in type: DynamicTypeSize) -> [Form] {
             type > .xLarge ? [.under(4), .under(2), .under(1), .names] : [.beside(3), .beside(2), .beside(1), .names]
         }
@@ -463,9 +549,9 @@ struct StartPlaces: View {
     var body: some View {
         let (layout, lines) =
             switch form {
-            case .beside(let lines): (AnyLayout(HStackLayout(spacing: 4)), lines)
-            case .under(let lines): (AnyLayout(VStackLayout(spacing: 4)), lines)
-            case .names: (AnyLayout(HStackLayout(spacing: 4)), 0)
+            case .beside(let lines): (AnyLayout(HStackLayout(spacing: 6)), lines)
+            case .under(let lines): (AnyLayout(VStackLayout(spacing: 6)), lines)
+            case .names: (AnyLayout(HStackLayout(spacing: 6)), 0)
             }
         layout {
             ForEach(places) { HalfRow(half: $0, lines: lines) }
@@ -474,16 +560,11 @@ struct StartPlaces: View {
         .dynamicTypeSize(...(lines == 0 ? .xxLarge : .accessibility5))
         // Both as tall as the taller one.
         .fixedSize(horizontal: false, vertical: true)
-        .padding(4)
-        .background(Plane.raised, in: .rect(cornerRadius: 21))
-        .overlay {
-            RoundedRectangle(cornerRadius: 21).strokeBorder(Plane.line, lineWidth: 0.7).allowsHitTesting(false)
-        }
     }
 }
 
-/// One place on the card. The one chosen stands on its own ground, and has a
-/// tick where there is another.
+/// One place. The one chosen stands on a lighter ground, and has a tick where
+/// there is another.
 private struct HalfRow: View {
     let half: StartHalf
     /// How many lines its sentence has at most; none: its name alone.
@@ -498,6 +579,13 @@ private struct HalfRow: View {
         Group {
             if half.alone, !half.more {
                 face.accessibilityElement(children: .combine)
+            } else if half.kind == .other {
+                Menu {
+                    StartLooseFolders()
+                } label: {
+                    face
+                }
+                .buttonStyle(.plain)
             } else {
                 Button(action: press) { face }.buttonStyle(.plain).accessibilityHint(hint)
             }
@@ -516,7 +604,9 @@ private struct HalfRow: View {
 
     /// Chooses it; pressed once more, a new branch asks from which it starts.
     private func press() {
-        if !half.chosen {
+        if half.kind == .home {
+            fleet.startDraft.choose(loose: nil)
+        } else if !half.chosen {
             fleet.startDraft.choose(folder: half.kind == .folder)
         } else if half.more {
             fleet.panel = .branches
@@ -534,11 +624,14 @@ private struct HalfRow: View {
     private var face: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 7) {
-                if lines > 0 {
-                    Image(systemName: half.symbol).font(.footnote).frame(width: sign).accessibilityHidden(true)
-                }
+                Image(systemName: half.symbol).font(.footnote).frame(width: sign).accessibilityHidden(true)
                 Text(verbatim: half.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     .truncationMode(.middle).minimumScaleFactor(0.6)
+                // By its name alone it still says that somebody is at work there.
+                if lines == 0, case .busy(let words) = half.says {
+                    Circle().fill(Ink.waiting).frame(width: 6, height: 6)
+                        .accessibilityLabel(Text(verbatim: words))
+                }
                 Spacer(minLength: 0)
                 if half.chosen, !half.alone {
                     Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(Brand.blue)
@@ -548,18 +641,21 @@ private struct HalfRow: View {
             if lines > 0 { says.font(.footnote).lineLimit(lines).multilineTextAlignment(.leading) }
         }
         .foregroundStyle(half.chosen ? .primary : Color.primary.opacity(0.8))
-        .padding(.leading, 13).padding(.trailing, half.kind == .work ? Measure.target : 9)
+        .padding(.leading, 11).padding(.trailing, half.kind == .work ? Measure.target : 9)
         .padding(.top, 8).padding(.bottom, lines > 0 ? 10 : 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: lines > 0 ? .topLeading : .leading)
-        .background(ground, in: .rect(cornerRadius: 17))
-        // The card's edge is its own as well: a finger's height for the name alone.
-        .contentShape(Rectangle().inset(by: -4))
+        .frame(
+            maxWidth: .infinity, minHeight: Measure.target, maxHeight: .infinity,
+            alignment: lines > 0 ? .topLeading : .leading
+        )
+        .background(ground, in: .rect(cornerRadius: Measure.corner))
+        .contentShape(.rect)
         .transformEnvironment(\.wordsGround) { if half.chosen { $0 = .chosen } }
     }
 
-    /// In the light look a grey ground would be too near the card's own.
-    private var ground: Color {
-        !half.chosen ? .clear : theme.isDark ? .primary.opacity(0.12) : Brand.blue.opacity(0.14)
+    /// In the light look a second grey would be too near the first.
+    private var ground: AnyShapeStyle {
+        guard half.chosen, !half.alone else { return AnyShapeStyle(Plane.raised) }
+        return AnyShapeStyle(theme.isDark ? Color.primary.opacity(0.2) : Brand.blue.opacity(0.14))
     }
 
     private var says: some View {
@@ -749,5 +845,39 @@ struct NameAndBase: View {
 
     fileprivate static var arrow: Text {
         Text(Image(systemName: "chevron.down")).font(.caption2.weight(.semibold).scaled(by: 0.8))
+    }
+}
+
+/// The folders for work in no project: those of the computer that are for
+/// all sorts of things, or any other.
+private struct StartLooseFolders: View {
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        let now = StartNow(fleet)
+        let chosen = now.goals.loose.folder
+        let general = now.places?.general ?? []
+        // One chosen elsewhere stands among them.
+        let all = general + [chosen].compactMap { $0 }.filter { !general.contains($0) }
+        Section {
+            ForEach(all, id: \.self) { folder in
+                Toggle(
+                    isOn: Binding(get: { folder == chosen }, set: { _ in fleet.startDraft.choose(loose: folder) })
+                ) {
+                    Label {
+                        Text(verbatim: ReviewSource.visible(now.short(folder)))
+                    } icon: {
+                        Image(systemName: "folder")
+                    }
+                }
+            }
+        }
+        if let computer = now.computer, computer.canInteract {
+            Section {
+                Button("Choose Folder…", systemImage: "folder") {
+                    fleet.panel = .startFrom(.folders(computer.id, .loose))
+                }
+            }
+        }
     }
 }

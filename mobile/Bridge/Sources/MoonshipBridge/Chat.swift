@@ -132,6 +132,14 @@ public struct ChatItem: Sendable, Equatable, Identifiable {
     /// The folder a message was written for, where the conversation works in another by now
     /// (0.50): it goes by its own Send alone.
     public var written: String? { kind == "user" ? fields["for"]?.string.flatMap { $0.isEmpty ? nil : $0 } : nil }
+    /// Its files that are still on their way to the computer, and from which device (0.50):
+    /// it does not go without them.
+    public var awaits: [BeginOrder.Start.Awaited] {
+        (fields["awaits"]?.array ?? []).compactMap { one in
+            guard let name = one["name"]?.string, !name.isEmpty else { return nil }
+            return BeginOrder.Start.Awaited(name: name, from: one["from"]?.string ?? "")
+        }
+    }
 
     /// The part of Moonship that gave these words, as its watcher of pull requests does: a client
     /// draws them as Moonship's, never as the person's (`chat::part_of`).
@@ -192,7 +200,10 @@ public struct ChatState: Sendable, Equatable {
     public var queue: [String] { fields["queue"]?.strings ?? [] }
     public var can: Set<String> { Set(fields["can"]?.strings ?? []) }
     public var form: String { fields["form"]?.string ?? "chat" }
-    public var held: String? { fields["held"]?.string }
+    /// Why what waits does not go by itself, in its program's words.
+    public var held: String? { waitsFor == nil ? fields["held"]?.string : nil }
+    /// The same where the chat says it in its own (0.50).
+    public var waitsFor: ChatWait? { fields["held"]?.string.flatMap(ChatWait.init) }
     /// The tokens the conversation holds and may hold (0.29: only where the
     /// agent tells both).
     public var context: (used: Double, of: Double)? {
@@ -215,6 +226,9 @@ public struct ChatState: Sendable, Equatable {
     public var compacting: Double? { fields["compacting"]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
     /// The list of what the agent does, while one stands over the field (0.49).
     public var todos: ChatTodos? { ChatTodos(fields["todos"]) }
+    /// Once its folder is there and trusted the agent's own program takes its place in the
+    /// Terminal (0.50): until then nothing more is written in it.
+    public var becomesTerminal: Bool { fields["then"]?.string == "terminal" }
     /// The repository that is cloned for it, until its folder is there (0.50).
     public var clone: ChatClone? { ChatClone(fields["clone"]) }
     /// The files that it waits for from the computer its project came from (0.50),
@@ -224,6 +238,16 @@ public struct ChatState: Sendable, Equatable {
     public var moved: ChatMoved? { ChatMoved(fields["moved"]) }
     /// The folder it works in, where its program tells that as it changes (0.50).
     public var folder: String? { fields["folder"]?.string.flatMap { $0.isEmpty ? nil : $0 } }
+}
+
+/// What the messages of a chat wait for, where its program names it by a word (0.50).
+public enum ChatWait: String, Sendable {
+    /// The repository that is cloned for it, or the yes to its folder.
+    case clone, trust
+    /// One of them is being changed.
+    case edit
+    /// They were written for another folder than the conversation works in by now.
+    case folder
 }
 
 /// The repository that is cloned for a chat (0.50): what is written waits for it.
@@ -249,16 +273,55 @@ public struct ChatClone: Sendable, Equatable {
     public var repository: RepositoryPlace? { RepositoryPlace(origin: address) }
 }
 
+extension ChatItem {
+    /// The repository that was cloned for the chat, as the note of that says it (0.50).
+    public var clone: ChatClone? { self["of"]?.string == "clone" ? ChatClone(self["clone"]) : nil }
+    /// The question whether a folder is trusted; none of any other card, nor of several folders.
+    public var trust: ChatTrust? { ChatTrust(self) }
+}
+
+/// The question whether a folder is trusted: where it came from, and what stayed
+/// behind of its project on another computer and can be brought to it (0.50).
+public struct ChatTrust: Sendable, Equatable {
+    public let folder: String
+    /// The repository it was cloned from, `server/owner/name`.
+    public let address: String?
+    /// The conversation made it.
+    public let isMade: Bool
+    /// The files that stayed behind, in the folder `root` of the computer that whoever
+    /// began the work calls `from`.
+    public let behind: [PrivateFile]
+    public let from, root: String
+
+    init?(_ item: ChatItem) {
+        guard item.kind == "ask", item["trust"]?.bool == true, (item["folders"]?.strings ?? []).count < 2,
+            let folder = item["folder"]?.string ?? item["what"]?.string, !folder.isEmpty
+        else { return nil }
+        self.folder = folder
+        address = item["address"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        isMade = item["made"]?.bool == true
+        from = item["from"]?.string ?? ""
+        root = item["root"]?.string ?? ""
+        behind = from.isEmpty || root.isEmpty ? [] : PrivateFile.list(item["private"])
+    }
+}
+
 /// Where a conversation goes on that was in no project (0.50), and what stayed
 /// in the folder it was in.
 public struct ChatMoved: Sendable, Equatable {
-    public let folder, left: String
+    /// The folder it works in now, and the one it was in; empty: not told.
+    public let folder, from: String
+    /// What stayed there: as the computer says it, and the files by name.
+    public let left: String
+    public let loose: [String]
     public let undo: Bool
 
     init?(_ value: ChatValue?) {
         guard let folder = value?["folder"]?.string, !folder.isEmpty else { return nil }
         self.folder = folder
+        from = value?["from"]?.string ?? ""
         left = value?["left"]?.string ?? ""
+        loose = Array((value?["loose"]?.strings ?? []).prefix(100))
         undo = value?["undo"]?.bool ?? false
     }
 }

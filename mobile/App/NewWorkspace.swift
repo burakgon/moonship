@@ -41,10 +41,19 @@ struct StartAsk {
     var ticks: StartTicks?
     /// What the page showed for what was not chosen, as the words began.
     var found: StartDraft.Found?
+    /// Where they go: `computer`, `source` and `row` are of a project of the list.
+    var goals = StartGoals()
 
     var empty: Bool {
         files.isEmpty && reading == 0 && words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    /// Nothing was written that would be lost with it.
+    var idle: Bool { empty && (goals.kind != .new || goals.new.trimmed.isEmpty) }
+    /// What the words are for.
+    var spot: StartSpot { StartSpot(goals, computer: computer, root: source?.root) }
+    /// The computer they go to.
+    var host: UUID? { goals.computer(computer) }
 
     /// The same words and files, for the same project, with the same chosen
     /// for them.
@@ -52,6 +61,19 @@ struct StartAsk {
         words == other.words && files.map(\.id) == other.files.map(\.id) && computer == other.computer
             && source?.root == other.source?.root && agent == other.agent && chat == other.chat
             && model == other.model && place == other.place && ticks == other.ticks
+            && goals.kind == other.goals.kind && spot == other.spot
+            && (goals.kind == .new ? goals.new == other.goals.new : goals.other == other.goals.other)
+    }
+
+    /// Several that were left for the same, as one: the words of each under
+    /// those before them, with what was chosen for the last.
+    static func joined(_ asks: [StartAsk]) -> StartAsk? {
+        guard var one = asks.last, asks.count > 1 else { return asks.last }
+        one.words = asks.map { $0.words.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        one.files = asks.flatMap(\.files)
+        one.missing = asks.flatMap(\.missing)
+        return one
     }
 }
 
@@ -103,6 +125,31 @@ final class StartDraft {
     var model: ModelSelection? { didSet { changed() } }
     var place: StartPlace? { didSet { changed() } }
     var ticks: StartTicks? { didSet { changed() } }
+    /// Where the words go, in each of the three ways to begin.
+    var goals = StartGoals() { didSet { if goals != oldValue { changed() } } }
+    /// What the computers told of the places to begin in.
+    let facts = StartFacts()
+    /// What the page did last for the project it stands on.
+    var note: (root: String, says: StartScene.Note)?
+    /// What is made, cloned or added now without a start: it is asked once.
+    var making: UUID?
+    /// The computer of the row whose "+" opened the page: another way to
+    /// begin starts on it too.
+    @ObservationIgnored var opened: UUID?
+    /// The keyboard is, or was last, the name's of a new project, and not that
+    /// of the words.
+    private(set) var names = false
+    /// How often the sentence was looked for: it lights up then.
+    private(set) var pointed = 0
+    /// A project that is to be published: for everybody, or for its person?
+    var publishes: StartPublishing?
+    /// The folders that the project whose folder is gone may be in now.
+    var fits = [String]()
+    /// The one that was chosen of them may be another repository, and why.
+    var differs: (folder: String, why: String)?
+    /// An order nobody answered, and its key: sent once more as it was it is
+    /// asked with the same.
+    @ObservationIgnored private var unanswered: (order: BeginOrder, key: String)?
     /// The branch chosen for a new one, kept while the work goes in the
     /// project's folder instead.
     @ObservationIgnored private var base: StartPlace?
@@ -142,8 +189,6 @@ final class StartDraft {
     /// shows it. It follows the computer until something is written: under
     /// words nothing changes by itself.
     private(set) var found: Found?
-    /// A folder is being opened to start these words in.
-    var awaitsFolder = false
 
     enum Back: Equatable {
         case list, session
@@ -200,7 +245,7 @@ final class StartDraft {
             StartAsk(
                 id: id, words: words, files: files, missing: missing, reading: reading, computer: computer,
                 source: source, row: row, agent: agent, chat: chat, model: model, place: place, ticks: ticks,
-                found: found)
+                found: found, goals: goals)
         }
         set {
             let before = quiet
@@ -220,6 +265,7 @@ final class StartDraft {
             place = newValue.place
             ticks = newValue.ticks
             found = newValue.found
+            goals = newValue.goals
         }
     }
 
@@ -239,11 +285,24 @@ final class StartDraft {
         self.words = words
     }
 
-    /// The field takes the keyboard, now or once its page is there.
-    func askKeyboard() {
+    /// The field takes the keyboard, now or once its page is there; or the
+    /// name of a new project does.
+    func askKeyboard(name: Bool = false) {
         acted()
+        names = name
+        askAgain()
+    }
+
+    /// The one that had it last takes it, once nothing stands over the page.
+    func askAgain() {
         typing = true
         asked += 1
+    }
+
+    /// Return in a name that will not do: the sentence says why.
+    func point() {
+        pointed += 1
+        askKeyboard(name: true)
     }
 
     /// The page puts it down, and a fold does not bring it up again.
@@ -252,8 +311,9 @@ final class StartDraft {
         lost = nil
     }
 
-    /// The field took the keyboard, or lost it.
-    func types(_ on: Bool) {
+    /// The field took the keyboard, or lost it; or the name of a new project.
+    func types(_ on: Bool, name: Bool = false) {
+        if on { names = name }
         guard on != typing else { return }
         if on { acted() } else { lost = .now }
         typing = on
@@ -278,12 +338,113 @@ final class StartDraft {
     /// The project the words are for from now on, opened from `item`'s row.
     /// Where it starts was chosen for the one before it.
     func choose(_ item: ProjectWorkspace?, on computer: UUID) {
-        if source != nil, self.computer != computer || source?.id.key != item?.id.key {
-            (place, base, ticks) = (nil, nil, nil)
+        let other = self.computer != computer || source?.id.key != item?.id.key
+        if source != nil, other { (place, base, ticks) = (nil, nil, nil) }
+        if goals.kind != .project || goals.other != nil || goals.want != nil && other {
+            var goals = goals
+            (goals.kind, goals.other, goals.want) = (.project, nil, nil)
+            self.goals = goals
         }
         self.computer = computer
         source = item
         row = item.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
+    }
+
+    /// A project of the list that the address of a branch or a pull request
+    /// led to: what is written starts in a new branch from that one, unless
+    /// the project's folder stands on it already.
+    func move(to item: ProjectWorkspace, about place: RepositoryPlace, on computer: UUID) {
+        move(to: item, on: computer)
+        guard let want = StartWant(place) else { return }
+        goals.want = want
+        if want.pull != nil {
+            self.place = .main
+        } else if let branch = want.branch {
+            self.place = item.on == branch ? .folder : .from(branch)
+        }
+    }
+
+    /// Something that the list does not have is chosen of Existing Project:
+    /// a folder, a repository, one on its way. The words go along, and where
+    /// there are none those that were left for it come.
+    func choose(_ other: StartOther, on computer: UUID) {
+        acted()
+        (place, base, ticks) = (nil, nil, nil)
+        var goals = goals
+        (goals.kind, goals.other, goals.want) = (.project, other, nil)
+        self.goals = goals
+        self.computer = computer
+        (source, row, note) = (nil, nil, nil)
+        // A pull request is always gone on with in a branch of its own.
+        if case .clone(let clone) = other, clone.place.pull != nil { place = .main }
+        fetch()
+    }
+
+    /// Another way to begin is chosen, first on `computer`. What was written
+    /// and chosen for each of them stays.
+    func choose(kind: StartScene.Kind, on computer: UUID?) {
+        guard sent == nil, goals.kind != kind else { return }
+        acted()
+        var goals = goals
+        goals.kind = kind
+        if kind == .new { goals.new.computer = goals.new.computer ?? computer }
+        if kind == .none { goals.loose.computer = goals.loose.computer ?? computer }
+        self.goals = goals
+        fetch()
+    }
+
+    /// Another computer for a new project, or for work in none.
+    func choose(computer: UUID) {
+        acted()
+        switch goals.kind {
+        case .project: return
+        case .new:
+            // A folder was chosen on the one before it.
+            if goals.new.computer != computer { goals.new.parent = nil }
+            goals.new.computer = computer
+        case .none: goals.loose = StartLoose(computer: computer)
+        }
+        fetch()
+    }
+
+    /// What a new project is called, as it is typed.
+    func write(name: String) {
+        guard sent == nil, name != goals.new.name else { return }
+        goals.new.name = name
+    }
+
+    /// Where a new project's folder goes, or that of a clone: into `parent`,
+    /// as `leaf`; nil: as its name is spelled.
+    func put(in parent: String, leaf: String?) {
+        acted()
+        var goals = goals
+        if goals.kind == .new {
+            (goals.new.parent, goals.new.leaf) = (parent, leaf)
+            // A path that was written whole has the name in it too.
+            if goals.new.trimmed.isEmpty, let leaf { goals.new.name = leaf }
+        } else if case .clone(var clone)? = goals.other {
+            (clone.parent, clone.leaf) = (parent, leaf ?? clone.place.name)
+            (clone.failed, clone.detail) = (nil, nil)
+            goals.other = .clone(clone)
+        }
+        self.goals = goals
+    }
+
+    /// What a person called the folder of a new project, or of a clone.
+    var leaf: String? { goals.kind == .new ? goals.new.leaf : goals.clone?.leaf }
+
+    /// One's home folder is no project: work there is in none.
+    func chooseLoose(on computer: UUID) {
+        choose(kind: .none, on: computer)
+        if goals.loose.computer != computer { choose(computer: computer) }
+        choose(loose: nil)
+    }
+
+    /// Work in no project goes into this folder; nil: the home folder.
+    func choose(loose folder: String?) {
+        acted()
+        goals.loose.folder = folder
+        fetch()
     }
 
     /// New work is opened for `item`'s project, or for any of `computer`
@@ -291,17 +452,73 @@ final class StartDraft {
     /// go aside whole, and those that wait for this one are in the field
     /// again. Words no project was known for yet go with the page.
     func turn(to item: ProjectWorkspace?, on computer: UUID) {
-        func its(_ ask: StartAsk) -> Bool {
-            guard ask.computer == computer, let source = ask.source else { return false }
-            return item.map { $0.root.utf8.elementsEqual(source.root.utf8) } ?? true
+        turn { ask in
+            guard ask.goals.other == nil, case .project(computer, let root) = ask.spot else { return false }
+            return item.map { $0.root.utf8.elementsEqual(root.utf8) } ?? true
         }
-        guard empty || source != nil && !its(ask) else { return }
-        var others = aside
-        let waiting = others.lastIndex(where: its).map { others.remove(at: $0) }
+    }
+
+    /// The same for work in no project on `computer`: in the folder something
+    /// is being written for there, else in the home folder; or in `folder`.
+    func turn(toLooseOn computer: UUID, in folder: String? = nil) {
+        turn { ask in
+            guard case .loose(computer, let its) = ask.spot else { return false }
+            return folder.map { $0 == its } ?? true
+        }
+        if case .loose(computer, let its) = ask.spot, !empty, folder == nil || folder == its { return }
+        var goals = goals
+        (goals.kind, goals.other, goals.want) = (.none, nil, nil)
+        goals.loose = StartLoose(computer: computer, folder: folder.flatMap(\.nilIfEmpty))
+        self.goals = goals
+    }
+
+    private func turn(_ its: (StartAsk) -> Bool) {
+        let mine = ask
+        if !empty, its(mine) { return join() }
+        guard empty || mine.spot != .page else { return }
+        let waiting = aside.last(where: its)?.spot
         guard !empty || waiting != nil else { return }
-        if !empty { others.append(ask) }
-        ask = waiting ?? StartAsk()
+        bring(waiting, for: empty ? nil : mine)
+    }
+
+    /// What else was left for what the field's words are for comes before them.
+    private func join() {
+        let spot = ask.spot
+        let more = aside.filter { $0.spot == spot && $0.reading == 0 }
+        guard !more.isEmpty, again == nil, let all = StartAsk.joined(more + [ask]) else { return }
+        aside.removeAll { one in more.contains { $0.id == one.id } }
+        ask = here(all)
+    }
+
+    /// Where the page has no words, those that were left for what it stands on
+    /// now are in the field again.
+    private func fetch() {
+        let spot = ask.spot
+        guard empty, again == nil, sent == nil, aside.contains(where: { $0.spot == spot }) else { return }
+        bring(spot, for: nil)
+    }
+
+    /// Puts `mine` aside, and all that waits for `spot` into the field. One
+    /// whose files are still being read waits on: they find it by its name.
+    private func bring(_ spot: StartSpot?, for mine: StartAsk?) {
+        let last = aside.last { $0.spot == spot }?.id
+        let back = aside.filter { $0.spot == spot && ($0.reading == 0 || $0.id == last) }
+        var others = aside.filter { one in !back.contains { $0.id == one.id } }
+        if let mine { others.append(mine) }
+        ask = here(StartAsk.joined(back) ?? StartAsk())
         aside = others
+    }
+
+    /// An ask as it comes back to the page, which keeps what it has of the
+    /// other ways to begin: that is newer.
+    private func here(_ ask: StartAsk) -> StartAsk {
+        var ask = ask
+        let its = ask.goals
+        ask.goals = goals
+        (ask.goals.kind, ask.goals.other, ask.goals.want) = (its.kind, its.other, its.want)
+        if its.kind == .new, !its.new.trimmed.isEmpty { ask.goals.new = its.new }
+        if its.kind == .none { ask.goals.loose = its.loose }
+        return ask
     }
 
     /// Another project is chosen on the page: the words in the field are for
@@ -310,19 +527,28 @@ final class StartDraft {
     func move(to item: ProjectWorkspace?, on computer: UUID) {
         if empty, again == nil { turn(to: item, on: computer) }
         choose(item, on: computer)
+        note = nil
     }
 
     /// The page shows its words for a project nobody chose, the one in front
     /// as it opened: from now on they are for that one, whatever comes in
-    /// front meanwhile. So it is with what the project starts with.
+    /// front meanwhile. So it is with what the project starts with, and with
+    /// the computer of a new project and of work in none.
     func hold(_ now: StartNow) {
-        guard sent == nil, now.known, !now.gone, let computer = now.computer, let source = now.source else { return }
+        guard sent == nil, now.known, !now.gone, let computer = now.computer else { return }
         quiet = true
         defer { quiet = false }
-        if self.computer != computer.id || self.source?.root.utf8.elementsEqual(source.root.utf8) != true {
-            choose(source, on: computer.id)
-        } else if self.source?.id != source.id {
-            self.source = source
+        switch goals.kind {
+        case .new: if goals.new.computer != computer.id { goals.new.computer = computer.id }
+        case .none: if goals.loose.computer != computer.id { goals.loose.computer = computer.id }
+        case .project where goals.other != nil: if self.computer != computer.id { self.computer = computer.id }
+        case .project:
+            guard let source = now.source else { return }
+            if self.computer != computer.id || self.source?.root.utf8.elementsEqual(source.root.utf8) != true {
+                choose(source, on: computer.id)
+            } else if self.source?.id != source.id {
+                self.source = source
+            }
         }
         // Where nothing was started yet it is the first agent offered, and
         // that can be another one once the plans are read.
@@ -391,8 +617,8 @@ final class StartDraft {
     /// these are started or left.
     func put(_ start: Starting) {
         settle()
-        if !empty { aside.append(ask) }
-        ask = start.ask
+        if !ask.idle { aside.append(ask) }
+        ask = here(start.ask)
         again = start
         problem = start.failure
         keep()
@@ -408,7 +634,6 @@ final class StartDraft {
             next()
         }
         problem = nil
-        awaitsFolder = false
         keep()
     }
 
@@ -417,12 +642,94 @@ final class StartDraft {
     /// with, so an empty one opens with that.
     func went(_ start: Starting, noted: Bool) {
         again = nil
+        used(by: start)
         if !next() { unchoose(noted: noted) }
         problem = nil
         dropKeyboard()
         sent = start
         unsent.append(start)
         acted()
+    }
+
+    /// What a start makes, clones or adds it does once: the name is used up,
+    /// and the next one is for what is there by then.
+    private func used(by start: Starting) {
+        note = nil
+        guard start.order.begin != nil else { return }
+        // A branch or a pull request of a project that stays chosen.
+        let listed = goals.kind == .project && goals.other == nil
+        made(in: listed ? source : nil, on: start.order.computer)
+    }
+
+    /// The key that `order` is asked under: the same for as long as nobody
+    /// answered it.
+    func key(for order: BeginOrder) -> String {
+        if let unanswered, unanswered.order == order { return unanswered.key }
+        let key = BeginOrder.key()
+        unanswered = (order, key)
+        return key
+    }
+    func answered() { unanswered = nil }
+
+    /// A repository is on its way for the page, which stands on it.
+    func follow(_ coming: StartComing) {
+        let before = quiet
+        quiet = true
+        defer { quiet = before }
+        goals.other = .coming(coming)
+    }
+
+    /// A clone ended without its folder: the page of that very one again, with
+    /// the words that were written for it in the order they came, and what
+    /// stands in the field after them.
+    func takeBack(
+        _ clone: StartClone, words: [String], files: [Attachment] = [], missing: [KeptFile] = [], on computer: UUID
+    ) {
+        let before = quiet
+        quiet = true
+        defer { quiet = before }
+        var goals = goals
+        (goals.kind, goals.other) = (.project, .clone(clone))
+        self.goals = goals
+        (self.computer, source, row, note) = (computer, nil, nil, nil)
+        let all = (words + [self.words]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if !words.isEmpty { self.words = all.filter { !$0.isEmpty }.joined(separator: "\n\n") }
+        self.files = files + self.files
+        self.missing = missing + self.missing
+    }
+
+    /// What is written waits for what it is for, and the page is free.
+    func leave() {
+        guard !ask.idle else { return }
+        aside.append(ask)
+        ask = here(StartAsk())
+    }
+
+    /// With nothing written the page opens on what is in front: what was
+    /// chosen of a new project, or of work in none, the last time is not meant.
+    func open() {
+        guard ask.idle else { return }
+        let before = quiet
+        quiet = true
+        defer { quiet = before }
+        (goals, note) = (StartGoals(), nil)
+    }
+
+    /// The page stands on `item` now, which was made, cloned or added there;
+    /// nil: on what comes in front.
+    func made(in item: ProjectWorkspace?, on computer: UUID, says note: StartScene.Note? = nil) {
+        let before = quiet
+        quiet = true
+        defer { quiet = before }
+        var goals = goals
+        if goals.kind == .new { goals.new = StartNew(computer: goals.new.computer) }
+        // What its address was about is chosen in it too, once.
+        let want: StartWant? =
+            if case .coming(let coming)? = goals.other, item != nil { StartWant(coming.clone.place) } else { nil }
+        (goals.kind, goals.other, goals.want) = (.project, nil, want)
+        self.goals = goals
+        (self.computer, source, row) = (computer, item, nil)
+        self.note = note.flatMap { note in item.map { ($0.root, note) } }
     }
 
     /// What was chosen for one start is that one's alone. A computer that
@@ -444,7 +751,8 @@ final class StartDraft {
     /// in it where something else is being written, or its page is `open`
     /// for another project.
     func giveBack(_ ask: StartAsk, open: Bool) {
-        if empty, !open || ask.source?.id.key == source?.id.key { self.ask = ask } else { aside.append(ask) }
+        let its = ask.source?.id.key == source?.id.key && ask.spot == self.ask.spot
+        if empty, !open || its { self.ask = here(ask) } else { aside.append(ask) }
     }
 
     /// A start nobody had heard of is there after all: the words it went
@@ -467,9 +775,9 @@ final class StartDraft {
 
     /// What was put aside last; else an empty field for the same project.
     @discardableResult private func next() -> Bool {
-        aside.removeAll(where: \.empty)
+        aside.removeAll(where: \.idle)
         if let last = aside.popLast() {
-            ask = last
+            ask = here(last)
             return true
         }
         let before = quiet
@@ -592,11 +900,9 @@ final class StartDraft {
         guard keeps else { return }
         var asks: [(ask: StartAsk, start: Starting?)] = unsent.map { ($0 === again ? ask : $0.ask, $0) }
         asks += aside.map { ($0, nil) }
-        if again == nil { asks.append((ask, nil)) }
-        asks.removeAll {
-            $0.ask.files.isEmpty && $0.ask.missing.isEmpty
-                && $0.ask.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+        asks.removeAll { $0.ask.missing.isEmpty && $0.ask.files.isEmpty && $0.ask.idle }
+        // What is chosen on the page stays with it also before a word is written.
+        if again == nil, !ask.empty || !missing.isEmpty || goals.holds { asks.append((ask, nil)) }
         let kept = asks.map { KeptWords($0.ask, sent: $0.start) }
         var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
         all[window] = kept.isEmpty ? nil : try? JSONEncoder().encode(Kept(at: at, words: kept))
@@ -618,6 +924,7 @@ private struct KeptAsk: Codable {
     let place: StartPlace?
     let ticks: StartTicks?
     let found: StartDraft.Found?
+    let goals: StartGoals?
 
     init(_ ask: StartAsk) {
         words = ask.words
@@ -631,6 +938,7 @@ private struct KeptAsk: Codable {
         place = ask.place
         ticks = ask.ticks
         found = ask.found
+        goals = ask.goals
     }
 
     /// With its files, where `window` takes it over.
@@ -639,7 +947,8 @@ private struct KeptAsk: Codable {
         return StartAsk(
             words: words, files: read?.there ?? [], missing: read?.missing ?? [], computer: computer,
             source: source.flatMap(ProjectWorkspace.init(kept:)), row: row.flatMap(ProjectWorkspace.init(kept:)),
-            agent: agent, chat: chat, model: model, place: place, ticks: ticks, found: found)
+            agent: agent, chat: chat, model: model, place: place, ticks: ticks, found: found,
+            goals: goals ?? StartGoals())
     }
 }
 
@@ -658,6 +967,11 @@ private struct KeptWords: Codable {
         let before: Set<String>
         /// What stopped it; nil where nobody knows whether it came about.
         let failure: String?
+        /// Of one that makes, clones or adds its folder first: what the
+        /// computer was asked, and under which key.
+        let begin: BeginOrder?
+        let key: String?
+        let begun: Bool?
     }
 
     @MainActor init(_ ask: StartAsk, sent start: Starting? = nil) {
@@ -665,20 +979,25 @@ private struct KeptWords: Codable {
         sent = start.map {
             Sent(
                 ask: KeptAsk($0.order.ask), agent: $0.order.agent, chat: $0.order.chat, apart: $0.order.byLine,
-                called: $0.called, asked: $0.asked, before: $0.before, failure: $0.unsure ? nil : $0.failure)
+                called: $0.called, asked: $0.asked, before: $0.before, failure: $0.unsure ? nil : $0.failure,
+                begin: $0.order.begin, key: $0.key, begun: $0.begun)
         }
     }
 
     /// One the app was closed over may have started all the same, unless
     /// the computer was not asked for it yet: then its words were never sent.
     @MainActor func start(for window: String? = nil) -> Starting? {
-        guard let sent, sent.called != nil || sent.failure != nil else { return nil }
+        guard let sent, sent.called != nil || sent.failure != nil || sent.key != nil else { return nil }
         let went = sent.ask.ask(for: window)
-        guard let computer = went.computer, let source = went.source else { return nil }
-        let order = StartOrder(
+        let begins = sent.begin.flatMap { ProjectWorkspace(awaiting: $0.folder, named: $0.title) }
+        guard let computer = went.host, let source = begins ?? went.source else { return nil }
+        var order = StartOrder(
             computer: computer, source: source, ask: went, agent: sent.agent, chat: sent.chat,
             place: went.place ?? .folder, tasks: true, apart: sent.apart)
+        order.begin = sent.begin
         let start = Starting(order, before: sent.before)
+        start.key = sent.key
+        start.begun = sent.begun == true
         start.ask = ask.ask(for: window)
         start.called = sent.called
         start.asked = sent.asked
@@ -711,6 +1030,11 @@ struct StartOrder {
     let tasks: Bool
     /// The app was closed over it: its words go no further by themselves.
     var apart = false
+    /// The folder is made, cloned or added first, and all of it is asked at
+    /// once: `source` stands for the project it will be.
+    var begin: BeginOrder?
+    /// The folder of work in no project, which `source` stands for.
+    var loose: String?
     /// An agent is started with no more words than this, in bytes.
     static let longest = 16 << 10
     /// The words are the first message of an agent; else they name the workspace.
@@ -718,12 +1042,13 @@ struct StartOrder {
     var task: Bool { asks && !ask.empty }
     /// Nothing is written, and its folder is there already: a Terminal or an
     /// agent in a tab of it, and no work of its own, which would have no name.
-    var tab: Bool { ask.empty && (place == .folder || place == .row) }
+    var tab: Bool { begin == nil && loose == nil && ask.empty && (place == .folder || place == .row) }
     /// A chat gets the pictures with its first message, once it is there,
     /// as its composer sends them (the window's `by_line`); so it gets words
     /// too long to be started with.
     var byLine: Bool {
-        task && program.hasPrefix("chat:") && (apart || !files.isEmpty || words.utf8.count > Self.longest)
+        begin == nil && task && program.hasPrefix("chat:")
+            && (apart || !files.isEmpty || words.utf8.count > Self.longest)
     }
     /// What the computer is told to start: `chat:claude` for a chat.
     var program: String { profile.map { AgentStarts.program($0, chat: chat) } ?? Self.program(agent, chat: chat) }
@@ -752,6 +1077,11 @@ final class Starting: Identifiable {
     let began = Date.now
     /// The Terminal it opened, until the list has its workspace.
     var made: TerminalID?
+    /// Under which key the computer is asked for one that makes, clones or
+    /// adds its folder first: the same once more does nothing twice.
+    var key: String?
+    /// The computer said that it has the order.
+    var begun = false
     var failure: String?
     /// No answer came to it: it may have started all the same.
     var unsure = false
@@ -839,27 +1169,40 @@ enum BranchWords {
         bundle.preferredLocalizations.first == "tr" || bundle.bundlePath.hasSuffix("/tr.lproj")
     }
 
+    /// What the ending goes by: the vowel read last, whether it is one of the
+    /// back of the mouth, whether the name ends in one, and whether in a hard
+    /// sound.
+    private static func sound(_ name: String) -> (back: Bool, open: Bool, hard: Bool) {
+        // Its last word is what is heard before the ending.
+        let word = name.lowercased().split { !$0.isLetter && !$0.isNumber }.last ?? ""
+        guard let last = word.last else { return (false, false, false) }
+        if last.isNumber {
+            // As its number is read: "bir", "üç", "on", "kırk".
+            let digits = word.reversed().prefix { $0.isNumber }
+            let zeros = digits.prefix { $0 == "0" }.count
+            if zeros > 1 { return (false, false, false) }
+            if zeros == 1, let ten = digits.dropFirst().first {
+                return ("13469".contains(ten), "25".contains(ten), "467".contains(ten))
+            }
+            return ("069".contains(last), "267".contains(last), "345".contains(last))
+        }
+        // Letters no vowel is among are read one by one, each ending in e.
+        let letters = word.reversed().prefix { $0.isLetter }
+        guard let vowel = letters.first(where: "aeıioöuüâîû".contains) else { return (false, true, false) }
+        return ("aıouâû".contains(vowel), vowel == last, "fstkçşhpcxq".contains(last))
+    }
+
     /// -den after e, i, ö, ü and -dan after a, ı, o, u; -ten and -tan where a
     /// hard sound ends the name.
     static func ending(_ name: String) -> String {
-        let letters = name.lowercased().filter { $0.isLetter || $0.isNumber }
-        guard let last = letters.last else { return "den" }
-        if last.isNumber {
-            // As its number is read: "bir", "üç", "on", "kırk".
-            let digits = letters.reversed().prefix { $0.isNumber }
-            let zeros = digits.prefix { $0 == "0" }.count
-            guard zeros == 1, let ten = digits.dropFirst().first else {
-                return zeros > 1
-                    ? "den" : ["3": "ten", "4": "ten", "5": "ten", "0": "dan", "6": "dan", "9": "dan"][last] ?? "den"
-            }
-            return ["1": "dan", "3": "dan", "4": "tan", "6": "tan", "7": "ten", "9": "dan"][ten] ?? "den"
-        }
-        // Letters no vowel is among are read one by one, each ending in e.
-        let word = letters.reversed().prefix { $0.isLetter }
-        guard let vowel = word.first(where: "aeıioöuüâîû".contains) else { return "den" }
-        let back = "aıouâû".contains(vowel)
-        let hard = "fstkçşhpcxq".contains(last)
-        return (hard ? "t" : "d") + (back ? "an" : "en")
+        let sound = sound(name)
+        return (sound.hard ? "t" : "d") + (sound.back ? "an" : "en")
+    }
+
+    /// -e and -a, with a y before them where a vowel ends the name.
+    static func towards(_ name: String) -> String {
+        let sound = sound(name)
+        return (sound.open ? "y" : "") + (sound.back ? "a" : "e")
     }
 }
 
@@ -981,6 +1324,8 @@ struct StartNow {
     /// The project something is written for is no longer on the computer,
     /// or that computer was taken away.
     let gone: Bool
+    /// Which of the three ways it begins, with what each of them has.
+    let goals: StartGoals
     /// What the project starts with where nothing is chosen, as the page
     /// shows it.
     let last: StartDraft.Found
@@ -995,7 +1340,9 @@ struct StartNow {
         let able = fleet.computers.filter { $0.profile.mode == .moonship }
         // Sent, it is what was sent: what comes next in the field is hidden.
         let sent = draft.sent?.order
-        let wanted = sent?.computer ?? draft.computer
+        let goals = sent?.ask.goals ?? draft.goals
+        self.goals = goals
+        let wanted = sent?.computer ?? goals.computer(draft.computer)
         let computer = able.first { $0.id == wanted } ?? able.first { $0 === fleet.current } ?? able.first
         self.computer = computer
         guard let computer else {
@@ -1008,11 +1355,14 @@ struct StartNow {
         }
         let projects = computer.projects
         let its = wanted == nil || wanted == computer.id
-        let chosen = its || sent != nil || draft.begun ? sent?.source ?? draft.source : nil
+        // A new project, work in none and what is not in the list have none.
+        let listing = goals.kind == .project && goals.other == nil
+        let chosen = listing && (its || sent != nil || draft.begun) ? sent?.source ?? draft.source : nil
         let listed = chosen.flatMap { !its ? nil : projects.catalog == nil ? $0 : projects.now($0) }
         // Never another one in its place while there are words for it.
         gone = sent == nil && chosen != nil && listed == nil && draft.begun
-        let source = listed ?? (gone || sent != nil ? chosen : projects.start(beside: computer.selected))
+        let source =
+            !listing ? nil : listed ?? (gone || sent != nil ? chosen : projects.start(beside: computer.selected))
         self.source = source
         let found = draft.begun ? draft.found : nil
         let last =
@@ -1123,6 +1473,7 @@ struct StartNow {
     /// As chosen here, else where the project's work goes by itself; on a
     /// computer that never said, a new branch from the default one.
     var place: StartPlace {
+        if goals.kind != .project || goals.other != nil { return awaitedPlace }
         if row != nil { return .row }
         guard git else { return .folder }
         let chosen = draft.place == .row ? nil : draft.place
@@ -1193,27 +1544,33 @@ struct StartNow {
     /// A tab for what is chosen here is being opened.
     var opening: Bool { computer.map { $0.workspaceOpening != nil && $0.opens == Self.tab } ?? false }
 
-    /// It can be sent. A chat begins with words; a Terminal needs none.
+    /// It can be sent, or what it says be done. A chat begins with words; a
+    /// Terminal needs none.
     var ready: Bool {
-        guard let computer, computer.canInteract, computer.bridge != nil, source != nil, known, stays == nil,
-            draft.reading == 0, !opening
+        guard let computer, computer.canInteract, computer.bridge != nil, source != nil || awaited != nil, known,
+            stays == nil, draft.reading == 0, !opening, draft.making == nil
         else { return false }
-        return !(chat && asks && draft.empty)
+        let scene = scene
+        return scene.step == nil && !(scene.verb.starts && chat && asks && draft.empty)
     }
 
     /// The start as the computer is asked for it.
     var order: StartOrder? {
-        guard let computer, let source else { return nil }
+        guard let computer, let source = source ?? awaited else { return nil }
         var ask = draft.ask
-        ask.computer = computer.id
-        ask.source = source
+        switch goals.kind {
+        case .project: ask.computer = computer.id
+        case .new: ask.goals.new.computer = computer.id
+        case .none: ask.goals.loose.computer = computer.id
+        }
+        ask.source = self.source
         ask.agent = agent
         ask.model = draft.agent == agent ? draft.model : nil
         if canChat { ask.chat = chat }
         // Of several repositories each says for itself where its branch starts.
-        let several = [.folder, .row].contains(self.place) ? nil : several
+        let several = [.folder, .row].contains(self.place) || self.source == nil ? nil : several
         let place = several == nil ? self.place : .main
-        ask.place = git || row != nil ? place : nil
+        ask.place = git || row != nil || self.source == nil ? place : nil
         if let several {
             // The next work is made in the same ones as this; of what goes on
             // from a work only where they were chosen here.
@@ -1236,6 +1593,8 @@ struct StartNow {
                 starts, chosen: chosen ?? AgentStarts.own(starts, models: true),
                 models: computer.modelLists[starts.agent].map { !$0.isEmpty } ?? true)
         }
+        order.begin = begin(order)
+        if goals.kind == .none { order.loose = goals.loose.folder ?? places?.home ?? "" }
         return order
     }
 }
@@ -1274,24 +1633,6 @@ extension Fleet {
 
     // MARK: Its page
 
-    /// A folder of the computer becomes a project, and new work starts in it.
-    func openFolder(on host: Computer) {
-        startDraft.awaitsFolder = true
-        panel = .addProject(host.id)
-    }
-
-    /// A folder is a project now, and its panel closes: its page opens. New
-    /// work that waited for it takes its words along; words written for
-    /// another project stay with that one. In the place where projects are
-    /// kept it is a row there, and no more.
-    func added(_ item: ProjectWorkspace?, on host: Computer) {
-        guard stands(.addProject(host.id)) else { return }
-        let waits = newWork && startDraft.awaitsFolder
-        close(.addProject(host.id))
-        guard let item, homeTab.holdsWork else { return }
-        if waits { startDraft.move(to: item, on: host.id) } else { openPage(of: item, on: host) }
-    }
-
     /// Its page is in sight: in a place that holds the work, beside the list or over it.
     var newWorkInSight: Bool { newWork && homeTab.holdsWork && (expanded || compactColumn == .detail) }
 
@@ -1304,10 +1645,17 @@ extension Fleet {
             startDraft.askKeyboard()
             return
         }
-        let able = computers.filter { $0.profile.mode == .moonship }
+        let able = startComputers
+        startDraft.opened = nil
         // What was being written is as it was left, its project with it.
-        if !startDraft.empty, startDraft.source != nil, !able.isEmpty {
+        if !startDraft.ask.idle, startDraft.ask.spot != .page, !able.isEmpty {
             openNewWork()
+            return
+        }
+        // Out of a conversation in no project it is the same again.
+        if let host = current, host.projects.catalog?.begins == true, let loose = host.projects.loose(host.selected) {
+            startLoose(on: host, in: isHome(loose.folder, on: host) ? nil : loose.folder)
+            startDraft.opened = nil
             return
         }
         // The computer in front, also while it is reached again: another one
@@ -1331,6 +1679,7 @@ extension Fleet {
     /// written for another project waits there.
     func startWork(on host: Computer, in item: ProjectWorkspace? = nil) {
         turnNewWork(to: item, on: host)
+        startDraft.opened = item.map { _ in host.id }
         openNewWork()
     }
 
@@ -1366,6 +1715,7 @@ extension Fleet {
 
     private func turnNewWork(to item: ProjectWorkspace?, on host: Computer) {
         startDraft.settle()
+        startDraft.open()
         startDraft.turn(to: item, on: host.id)
         // Nothing is written: it opens on the defaults.
         if startDraft.empty { startDraft.unchoose(noted: host.projects.catalog?.lastStart != nil) }
@@ -1389,7 +1739,7 @@ extension Fleet {
 
     /// The page in front. The words of a start that failed are read first:
     /// the keyboard stays down for them.
-    private func openNewWork(keyboard: Bool = true) {
+    func openNewWork(keyboard: Bool = true) {
         let draft = startDraft
         if !newWorkInSight {
             // A page that waits behind another place is not what was there before it.
@@ -1429,6 +1779,7 @@ extension Fleet {
         startDraft.dropKeyboard()
         newWork = false
         close(.branches)
+        if case .startFrom? = panel { panel = nil }
     }
 
     /// Back to where the page was opened from.
@@ -1471,13 +1822,28 @@ extension Fleet {
             start.called = first.called
             start.asked = first.asked
         }
+        if order.begin != nil { start.key = first?.key ?? BeginOrder.key() }
         host.projects.starts.append(start)
         draft.went(start, noted: host.projects.catalog?.lastStart != nil)
+        carry(start, on: host, over: bridge, since: first?.asked)
+    }
+
+    /// Has a computer start it. `since`: when it was asked for the first time,
+    /// where nobody knows of that.
+    private func carry(_ start: Starting, on host: Computer, over bridge: Bridge?, since: Date? = nil) {
+        let draft = startDraft
+        let order = start.order
         Task {
             do {
-                let made = try await make(start, on: host, bridge: bridge)
-                // Over another connection the list says which Terminal it is.
-                guard host.bridge === bridge else { throw StartUnsure() }
+                let made: StartedWorkspace
+                if let begin = order.begin, let key = start.key {
+                    made = try await self.begin(start, begin, key: key, on: host)
+                } else {
+                    guard let bridge else { throw BridgeFailure.disconnected }
+                    made = try await make(start, on: host, bridge: bridge)
+                    // Over another connection the list says which Terminal it is.
+                    guard host.bridge === bridge else { throw StartUnsure() }
+                }
                 start.made = made.terminal
                 if let called = start.called {
                     host.projects.given[order.source.root, default: []].insert(called.lowercased())
@@ -1487,6 +1853,8 @@ extension Fleet {
                 enter(start, made.terminal, on: host)
                 if order.byLine {
                     sendFirst(start, to: made.terminal, on: host)
+                } else if order.begin != nil {
+                    bringFiles(of: start, to: host)
                 } else {
                     draft.done(start)
                 }
@@ -1498,7 +1866,7 @@ extension Fleet {
             } catch {
                 let unsure = error is StartUnsure
                 // Not asked for once more, it may have started the first time still.
-                start.unsure = unsure || first.map { $0.asked == start.asked } == true
+                start.unsure = unsure || since.map { $0 == start.asked } == true
                 start.failure =
                     unsure
                     ? StartUnsure.words : (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -1569,6 +1937,9 @@ extension Fleet {
     /// until the computer lists what it started after all, or does not have
     /// it for so long that it did not start.
     private func watch(_ start: Starting, on host: Computer) {
+        // One that has a key is asked for with it again, and one in no project
+        // has no name to be known by.
+        guard start.key == nil, start.order.loose == nil else { return }
         Task { [weak start, weak host] in
             let left = Starting.longest + 1 - Date.now.timeIntervalSince(start?.asked ?? .now)
             try? await Task.sleep(for: .seconds(max(0, left)))
@@ -1611,6 +1982,14 @@ extension Fleet {
     func restoreNewWork() {
         for start in startDraft.restore(beside: windows.others(than: self).map(\.startDraft)) {
             if let host = computers.first(where: { $0.id == start.order.computer }) {
+                // Asked under its key it is done once: the computer says what
+                // became of it, and gets the files that did not come there.
+                if start.key != nil, start.begun || start.unsure && !start.late {
+                    (start.failure, start.unsure) = (nil, false)
+                    host.projects.starts.append(start)
+                    carry(start, on: host, over: nil)
+                    continue
+                }
                 if start.unsure { watch(start, on: host) }
                 host.projects.starts.append(start)
             } else {
@@ -1631,7 +2010,9 @@ extension Fleet {
         Task {
             await host.awaitOpened(terminal, chat: start.order.program.hasPrefix("chat:"))
             let limit = ContinuousClock.now + .seconds(10)
-            while host.terminals[terminal]?.chatID != nil, startDraft.holds(start), ContinuousClock.now < limit {
+            while start.order.begin == nil, host.terminals[terminal]?.chatID != nil, startDraft.holds(start),
+                ContinuousClock.now < limit
+            {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             while newWork, startDraft.sent === start {
@@ -1728,6 +2109,7 @@ extension Fleet {
         }
         let named = !host.projects.older
         let task = try await firstTask(order, on: host)
+        if let folder = order.loose { return try await startLoose(start, in: folder, task: task, on: host) }
         var key: Data?
         if order.place != .folder && order.place != .row && order.source.holdsGit {
             var project: WorkspaceProject?

@@ -452,6 +452,7 @@ final class ChatFeed {
         refused[card.id] = nil
         var line: [String: Any] = ["do": "answer", "ask": card.id, "choice": choice]
         if !told.isEmpty { line["words"] = told }
+        line["in"] = session.folder
         do {
             try await session.request(line)
             if plan != nil { writing.plans.went(with: told, for: card.id) }
@@ -1378,7 +1379,9 @@ final class ChatFeed {
     var queued: [ChatItem] {
         if over { return [] }
         // One changed here is in the field, or on its way back.
-        let away = outbox.compactMap(\.instead) + [editing].compactMap { $0?.moves == true ? $0?.id : nil }
+        let away =
+            outbox.flatMap { [$0.instead, $0.edits] }.compactMap(\.self)
+            + [editing].compactMap { $0?.isAway == true ? $0?.id : nil }
         let order = (state?.queue ?? []).filter { !away.contains($0) }
         return order.compactMap { id in items.first { $0.id == id } }
     }

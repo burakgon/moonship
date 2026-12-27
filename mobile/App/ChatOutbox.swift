@@ -19,8 +19,9 @@ enum ChatOutbox {
         var place: Int?
         /// The one it was, while the chat has not said that it left the queue.
         var instead: String?
-        /// Or the one that is changed where it waits.
+        /// Or the one that is changed where it waits, and its words before that.
         var edits: String?
+        var was: String?
         /// Words after "/plan": the mode in which they are planned first.
         var plan: String?
         /// Words after "/compact": what it keeps.
@@ -30,6 +31,9 @@ enum ChatOutbox {
         var hold: Bool?
         /// The message that was not sent, in whose place it goes (0.48).
         var replaces: String?
+        /// The folder that its screen showed: where the conversation works in another by
+        /// the time it comes, it is not sent there by itself (0.50).
+        var folder: String?
         /// The computer its chat is on.
         var home: UUID?
         var id: String { key }
@@ -177,6 +181,7 @@ extension ChatFeed {
     func send(_ entry: ChatOutbox.Entry) {
         var entry = entry
         entry.home = home
+        entry.folder = entry.folder ?? session.folder
         // A compaction is asked for at once, all else waits behind a card.
         if ready, asked != nil, entry.compacts != true { fieldNote = ChatWriting.queued }
         // What one says is seen to go, wherever in the conversation one was reading.
@@ -249,6 +254,7 @@ extension ChatFeed {
         line["place"] = entry.place
         line["hold"] = entry.hold
         line["instead"] = entry.replaces
+        line["in"] = entry.folder
         return line
     }
 
@@ -353,6 +359,10 @@ extension ChatFeed {
 }
 
 extension ChatSession {
+    /// What a person says, with the folder that the screen shows (0.50): where the
+    /// conversation works in another by the time it comes, it goes there by its own Send alone.
+    func seen(_ line: [String: Any]) -> [String: Any] { line.merging(folder.map { ["in": $0] } ?? [:]) { $1 } }
+
     /// A file for a message: its bytes in parts under 3 MB, then its id.
     /// Asked again with the same key, no part is taken twice.
     func upload(_ attachment: Attachment, key: String = UUID().uuidString) async throws -> String {

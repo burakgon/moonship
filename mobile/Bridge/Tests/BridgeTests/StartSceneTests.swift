@@ -81,7 +81,7 @@ private func value(_ json: String) throws -> ChatValue {
             return scene
         }
         #expect(ready(old(.project("orbit", .there(nil))), .start))
-        for goal in [Scene.Goal.new(.init("deniz")), .clone(.init("ada/gum")), .folder, .loose(project: nil)] {
+        for goal in [Scene.Goal.new(.init("deniz")), .clone(.init("ada/gum")), .loose(project: nil)] {
             #expect(old(goal).says.sentence == .older && old(goal).step == .update && !old(goal).says.bad)
         }
         // A Terminal opened in any folder of it before.
@@ -156,6 +156,10 @@ private func value(_ json: String) throws -> ChatValue {
     @Test func whatIsSpecialOfTheFolderIsSaidBefore() {
         let bare = Self.new("notlar") { $0.git = false }
         #expect(ready(bare, .create) && bare.says.acts == [.installGit])
+        // A computer that knows no line for it offers none.
+        var plain = bare
+        plain.installs = false
+        #expect(ready(plain, .create) && plain.says.acts.isEmpty)
         #expect(bare.says.sentence == .new(git: false, makes: nil, inside: nil))
         let deep = Self.new("notlar") {
             $0.makes = "~/Developer"
@@ -195,18 +199,26 @@ private func value(_ json: String) throws -> ChatValue {
             #expect(scene.step == step && !scene.places)
         }
         let git = Self.clone { $0.noGit = true }
-        #expect(git.says.sentence == .noGit && git.step == .installGit && !git.places)
+        #expect(git.says.sentence == .noGit && git.step == .installGit && !git.places && !git.says.bad)
+        var plain = git
+        plain.installs = false
+        #expect(plain.step == .tryAgain)
     }
 
     @Test func anEmptyOneIsSaidToBe() {
         #expect(ready(Self.clone { $0.empty = true }, .clone))
         #expect(Self.clone { $0.empty = true }.says.sentence == .hollow("mira/orbit"))
+        // What its address leads to is not there: that is said, and nothing is stopped by it.
+        let lacking = Self.clone { $0.lacks = "It has no branch fix/login." }
+        #expect(lacking.says.sentence == .lacks("It has no branch fix/login.") && lacking.step == nil)
     }
 
     @Test func aCloneThatFailedSaysWhyAndIsTriedAgainByTheSameButton() {
         let scene = Self.clone(words: true) { $0.failed = "github.com did not answer." }
         #expect(scene.says.sentence == .failed("github.com did not answer.") && scene.says.bad)
-        #expect(scene.says.acts == [.details] && ready(scene, .cloneAndStart))
+        #expect(scene.says.acts.isEmpty)
+        let more = Self.clone(words: true) { ($0.failed, $0.told) = ("github.com did not answer.", true) }
+        #expect(more.says.acts == [.details] && ready(more, .cloneAndStart) && ready(scene, .cloneAndStart))
     }
 
     @Test func whatStaysOnAnotherComputerIsSaid() {

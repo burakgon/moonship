@@ -48,6 +48,11 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // As tall as what it says; the conversation has the rest.
+            if let clone = feed.state?.clone, !feed.over {
+                ChatCloning(host: host, terminal: terminal, feed: feed, clone: clone)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ChatList(host: host, terminal: terminal, feed: feed, control: list) { composing = false }
                 // What scrolls fades at the tabs and at the foot, never cut through its letters.
                 .overlay(alignment: .top) { ChatEdge(edge: .top) }
@@ -179,6 +184,10 @@ struct ChatView: View {
                 plane
                 ChatEndedUnsent(feed: feed) { host.endTalk(terminal.id) }
                     .modifier(FormBeside(host: host, terminal: terminal))
+            } else if feed.state?.becomesTerminal == true, feed.editing == nil {
+                // Its agent starts in its Terminal, which has no field here: what waits for it
+                // can be changed until then.
+                plane
             } else if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
                 ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing, layer: layer) { plane }
             } else {
@@ -421,7 +430,12 @@ struct ChatRowView: View {
                 lines(shown, under: nil)
             }
         case .note(let item):
-            ChatNote(item: item, feed: feed)
+            if let clone = item.clone {
+                ChatCloneLine(host: host, place: clone.repository, folder: clone.folder, there: true) {}
+                    .accessibilityIdentifier("chat-cloned")
+            } else {
+                ChatNote(item: item, feed: feed)
+            }
         case .ask(let item):
             ChatAskLine(
                 item: item, said: feed.said[item.id], me: feed.session.by, host: host, terminal: terminal,

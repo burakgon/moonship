@@ -8,7 +8,7 @@ import Testing
 /// A chat in Terminal 5 of a scripted computer: it takes what it is asked,
 /// but for what a test makes it refuse or leave without an answer.
 @MainActor final class ScriptedChat {
-    let fleet = Fleet(windows: ProfileWindows())
+    let fleet: Fleet
     let host: Computer
     private(set) var terminal: Terminal
     let chat = UUID().uuidString.replacing("-", with: "").lowercased()
@@ -66,22 +66,27 @@ import Testing
 
     /// `follows`: the conversation goes on in the Terminal's own program.
     /// `named`: the computer names it already as its Terminal comes to front.
+    /// `computer`: one of the computers of `fleet`, where its Terminal is not in front yet.
     init(
-        follows: Bool = false, named: Bool = true, agent: (id: String, name: String) = ("claude", "Claude Code")
+        follows: Bool = false, named: Bool = true, agent: (id: String, name: String) = ("claude", "Claude Code"),
+        in fleet: Fleet? = nil, on there: ScriptedComputer? = nil
     ) async throws {
         self.follows = follows
         self.agent = agent
+        self.fleet = fleet ?? Fleet(windows: ProfileWindows())
         ChatFeed.turning = .zero
-        computer = try await ScriptedComputer([:])
+        computer = if let there { there } else { try await ScriptedComputer([:]) }
         host = computer.host
         terminal = Terminal(id: 5, host: host)
         host.terminals[5] = terminal
         host.layout.rows = [.terminal(1), .terminal(5)]
         if named { if follows { host.layout.talks[5] = chat } else { host.layout.chats[5] = chat } }
-        fleet.computers = [host]
-        fleet.focused = host.id
-        fleet.compactColumn = .detail
-        host.select(5)
+        if there == nil {
+            self.fleet.computers = [host]
+            self.fleet.focused = host.id
+            self.fleet.compactColumn = .detail
+            host.select(5)
+        }
         start()
         open()
     }
@@ -234,6 +239,13 @@ import Testing
         return line(["n": 0, "set": [items[at]], "state": state])
     }
 
+    /// These of the conversation wait, in this order.
+    func queues(_ ids: [String]) {
+        queue = ids
+        open()
+        if reached { say(line(["n": 0, "state": state])) }
+    }
+
     /// The words of what waits, in the order it goes.
     var waiting: [String] {
         queue.compactMap { id in items.first { $0["id"] as? String == id }?["text"] as? String }
@@ -370,7 +382,7 @@ import Testing
 
     /// The chat is there, over another connection where one was lost.
     func reach() async throws {
-        if !reached { computer = try await ScriptedComputer([:], host: host) }
+        if !reached { computer = try await ScriptedComputer(computer.answers, host: host) }
         reached = true
         open()
         feed.attach(host.bridge)
@@ -381,7 +393,7 @@ import Testing
     /// another connection where one was lost. That opens no chat. `closed`:
     /// this one's tab was closed there.
     func back(closed: Bool = false) async throws {
-        if !reached { computer = try await ScriptedComputer([:], host: host) }
+        if !reached { computer = try await ScriptedComputer(computer.answers, host: host) }
         reached = true
         open()
         var layout = host.layout
@@ -408,8 +420,8 @@ import Testing
         host.terminals[5] = terminal
     }
 
-    /// The chat comes into sight, as its tab is chosen.
-    func appear() async throws {
+    /// The chat comes into sight, as its tab is chosen; `field`: with the field to write in.
+    func appear(field: Bool = true) async throws {
         host.select(5)
         let scene = try await scene()
         if window == nil {
@@ -423,7 +435,7 @@ import Testing
                     .environment(fleet).environment(Preferences.shared).environment(\.theme, .dark))
         }
         window?.makeKeyAndVisible()
-        try await until { self.field != nil && self.feed.ready }
+        try await until { (self.field != nil || !field) && self.feed.ready }
         try await Task.sleep(for: .milliseconds(100))
     }
 

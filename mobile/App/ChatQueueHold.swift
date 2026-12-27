@@ -170,7 +170,7 @@ struct HeldMessage: Equatable {
         landed = order
         Task {
             // Taken, the chat tells the new order in a moment.
-            if await feed.ask(["do": "move", "id": held.id, "place": place]).value {
+            if await feed.move(held.id, to: place).value {
                 try? await Task.sleep(for: .seconds(3))
             }
             if landed == order { withAnimation(.snappy) { landed = nil } }

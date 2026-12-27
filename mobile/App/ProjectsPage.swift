@@ -58,7 +58,7 @@ struct ProjectsPage: View {
             Menu("Open Folder…", systemImage: "plus") {
                 ForEach(able) { host in
                     Button {
-                        fleet.panel = .addProject(host.id)
+                        fleet.openFolder(on: host)
                     } label: {
                         Text(verbatim: fleet.computerName(host))
                     }
@@ -67,7 +67,7 @@ struct ProjectsPage: View {
             .accessibilityIdentifier("project-add")
         } else {
             Button("Open Folder…", systemImage: "plus") {
-                if let host = able.first { fleet.panel = .addProject(host.id) }
+                if let host = able.first { fleet.openFolder(on: host) }
             }
             .disabled(able.isEmpty)
             .accessibilityIdentifier("project-add")

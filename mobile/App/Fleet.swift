@@ -18,8 +18,9 @@ enum Panel: Identifiable {
     case options(UUID)
     /// The branches new work can start from.
     case branches
+    /// What new work can be begun in, or the folder it goes to.
+    case startFrom(StartOpens)
     case delete(UUID, ProjectWorkspace)
-    case addProject(UUID)
     /// The conversations of a computer's agents, to go on with one.
     case resume(UUID)
     case browser(UUID)
@@ -61,7 +62,7 @@ enum Panel: Identifiable {
     var ownsNavigation: Bool {
         switch self {
         // A page of More, or the first step of adding, brings the pages under it.
-        case .live, .connections, .connection, .settings, .add: true
+        case .live, .connections, .connection, .settings, .add, .startFrom: true
         default: false
         }
     }
@@ -70,7 +71,7 @@ enum Panel: Identifiable {
     /// a card in the middle of a wide screen.
     var fits: Bool {
         switch self {
-        case .connections, .sessions, .addProject, .computer, .asked: true
+        case .connections, .sessions, .computer, .asked: true
         default: false
         }
     }
@@ -78,15 +79,15 @@ enum Panel: Identifiable {
     /// The computer it is about, where it is about one.
     var computer: UUID? {
         switch self {
-        case .computer(let id), .login(let id), .options(let id), .addProject(let id), .resume(let id),
-            .browser(let id), .live(let id), .connection(let id), .sessions(let id):
+        case .computer(let id), .login(let id), .options(let id), .resume(let id), .browser(let id), .live(let id),
+            .connection(let id), .sessions(let id):
             id
         case .delete(let id, _): id
         case .send(let id, _), .close(let id, _), .copyMode(let id, _): id
         case .name(let asked): asked.computer
         case .asked(let asked): asked.host
         case .add(_, let id): id
-        case .settings, .branches, .connections: nil
+        case .settings, .branches, .connections, .startFrom: nil
         }
     }
 
@@ -646,6 +647,12 @@ final class Fleet {
             opensDrawer(of: host)
         }
         host.inSight = { [weak self] in self?.sessionInSight != false }
+        host.onLeave = { [weak self, weak host] terminals, front in
+            if let host { self?.left(terminals, front: front, on: host) }
+        }
+        host.onListed = { [weak self, weak host] before in
+            if let host { self?.listed(host.projects.catalog?.coming ?? [], after: before, on: host) }
+        }
         host.onUnclosed = { [weak self, weak host] name in
             if let host { self?.unclosed = Unclosed(host: host, name: name) }
         }

@@ -437,7 +437,10 @@
                 case "resume": panel = .resume(host.id)
                 case "options": panel = .options(host.id)
                 case "new-workspace": startWorkspace()
-                case "add-project": panel = .addProject(host.id)
+                case "start-list": panel = .startFrom(.list)
+                case "start-repositories": panel = .startFrom(.repositories(""))
+                case "start-folders": panel = .startFrom(.folders(host.id, .open))
+                case "start-path": panel = .startFrom(.path)
                 case "browser": panel = .browser(host.id)
                 case "screens": panel = .live(host.id)
                 case "new-task":

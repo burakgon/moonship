@@ -25,7 +25,7 @@ struct NewTabMenu: View {
                 Button("New Tab", systemImage: "plus") { fleet.newTerminal(on: host) }
             }
         }
-        .disabled(!host.canInteract)
+        .disabled(!host.canInteract || host.comes(in: host.selected))
         .accessibilityIdentifier("workspace-new-tab")
         .task(id: host.canInteract) {
             // Read before the menu opens: a menu shows what it was built with.

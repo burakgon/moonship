@@ -89,13 +89,13 @@ final class CoveredPagesTests: XCTestCase {
         XCTAssertTrue(field.becomeFirstResponder())
         try await stage.until("The page does not know that it has the keyboard") { fleet.startDraft.typing }
         try await Task.sleep(for: .milliseconds(300))
-        fleet.openFolder(on: stage.host)
+        fleet.panel = .startFrom(.list)
         try await stage.sheet()
         _ = field.becomeFirstResponder()
         try await stage.until("It has the keyboard under the sheet") { !field.isFirstResponder }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertFalse(field.isFirstResponder)
-        fleet.close(.addProject(stage.host.id))
+        fleet.closeStart()
         try await stage.until("It does not have it again") { stage.over == nil && field.isFirstResponder }
         XCTAssertEqual(field.text, words)
     }

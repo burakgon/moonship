@@ -9,8 +9,11 @@ import SwiftUI
 final class FormWords {
     /// What a field asks for, and of what.
     enum Field: Hashable {
-        /// The folder of a computer that is opened as a project.
-        case folder(UUID)
+        /// What is looked for in the list that work begins in.
+        case find
+        /// The path of the folder that is made for it, by what it was before
+        /// a word was written: another project's begins anew.
+        case place(String)
         /// The session of a computer that is made, or gone to by its name.
         case session(UUID)
         /// What a tab, a workspace or a project is called from now on.
@@ -37,6 +40,11 @@ final class FormWords {
     subscript(field: Field) -> String? {
         get { fields[field] }
         set { fields[field] = newValue }
+    }
+
+    /// The path was used, or put away.
+    func leavePlace() {
+        fields = fields.filter { if case .place = $0.key { false } else { true } }
     }
 
     func binding(_ field: Field) -> Binding<String> {

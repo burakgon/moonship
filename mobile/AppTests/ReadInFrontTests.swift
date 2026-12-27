@@ -92,7 +92,7 @@ extension ScriptedComputer {
         try await stage.until("The session is not in sight") { fleet.sessionInSight }
         let over: [(String, () -> Void, () -> Void)] = [
             ("a page", { fleet.open(.changes, of: 1, on: host) }, { fleet.closePages() }),
-            ("a sheet", { fleet.panel = .addProject(host.id) }, { fleet.panel = nil }),
+            ("a sheet", { fleet.panel = .startFrom(.list) }, { fleet.panel = nil }),
             ("a question", { fleet.notice = "It is busy." }, { fleet.notice = nil }),
             ("another app", { stage.phase = .inactive }, { stage.phase = .active }),
             ("the list", { fleet.compactColumn = .sidebar }, { fleet.compactColumn = .detail }),

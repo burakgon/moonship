@@ -1085,7 +1085,8 @@ struct ChatBlocked: View {
     private func goOnNow() {
         guard !sent else { return }
         sent = true
-        let asked = feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
+        let asked = feed.ask(
+            feed.session.seen(["do": "send", "text": "continue", "files": [String](), "when": "now"]))
         Task { if await !asked.value { sent = false } }
     }
 

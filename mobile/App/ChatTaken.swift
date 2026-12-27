@@ -174,7 +174,8 @@ extension ChatFeed {
         taken.asked[message.id] = request != "now"
         problemWithSend = nil
         Task {
-            let did = await ask(["do": request, "id": message.id]).value
+            let line: [String: Any] = ["do": request, "id": message.id]
+            let did = await ask(request == "now" ? session.seen(line) : line).value
             taken.asked[message.id] = nil
             if did { done() }
         }
@@ -195,6 +196,8 @@ extension ChatFeed {
             if let files = one.message["files"]?.array, !files.isEmpty { entry.extras = ChatDraftExtras(files: files) }
             entry.place = one.place
             entry.hold = one.held ? true : nil
+            // One that was written for another folder still is.
+            entry.folder = one.message.written
             send(entry)
         }
         for one in back.reversed() where one.entry == nil && (one.field || field) { comesBack(one.message) }

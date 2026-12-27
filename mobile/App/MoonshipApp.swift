@@ -443,8 +443,7 @@ struct PanelContent: View {
         case .branches: BranchPicker()
         case .delete(let h, let item):
             if let c = host(h) { WorkspaceDeletion(host: c, item: item) } else { unavailable }
-        case .addProject(let h):
-            if let c = host(h) { AddProject(host: c) } else { unavailable }
+        case .startFrom(let opens): StartSheet(opens: opens, computers: fleet.startComputers)
         case .resume(let h):
             if let c = host(h) { ResumeSheet(host: c) } else { unavailable }
         case .live(let h): if let c = host(h) { LiveScreens(host: c, words: fleet.forms) } else { unavailable }

@@ -188,6 +188,7 @@ final class Projects {
 
     /// What the computer has, as it told it just now.
     func take(_ catalog: ProjectCatalog, on host: Computer) {
+        let before = self.catalog?.coming ?? []
         self.catalog = catalog
         failure = nil
         arrange(on: host)
@@ -197,6 +198,7 @@ final class Projects {
         for start in starts where start.unsure { start.look(in: catalog) }
         gone.removeAll(where: \.late)
         host.neighbours.listed(catalog.network, on: host)
+        host.onListed?(before)
     }
 
     /// Read what comes next for a workspace, and with `refresh` what GitHub

@@ -11,8 +11,13 @@ import SwiftUI
 /// Two more parts are never seen: the same words as plain text, for the
 /// field itself answers for the width it has, not for one it is asked about;
 /// and as many lines as the field shows before it scrolls.
+///
+/// A button with a name at the end (`named`) would leave the words little of
+/// a line: they stand over it from the first letter on, and begin where they
+/// do beside "+".
 struct ChatFieldRow: Layout {
     var sparing = false
+    var named = false
     /// Between the parts side by side.
     var gap: CGFloat = 2
     /// The words' own margin over the controls, where they have the width.
@@ -29,6 +34,14 @@ struct ChatFieldRow: Layout {
         let front = parts[0].sizeThatFits(.unspecified)
         let end = parts[2].sizeThatFits(.unspecified)
         let controls = max(front.height, end.height)
+        if named, !sparing {
+            let across = max(40, width - front.width - gap - inset)
+            let most = parts[4].sizeThatFits(.unspecified).height
+            let high = min(parts[3].sizeThatFits(ProposedViewSize(width: across, height: nil)).height, most)
+            return Plan(
+                under: true, front: front, words: CGSize(width: across, height: high), end: end,
+                whole: CGSize(width: width, height: high + controls))
+        }
         let beside = max(40, width - front.width - end.width - 2 * gap)
         let most = parts[4].sizeThatFits(.unspecified).height
         let narrow = parts[3].sizeThatFits(ProposedViewSize(width: beside, height: nil)).height
@@ -73,7 +86,7 @@ struct ChatFieldRow: Layout {
             proposal: ProposedViewSize(plan.end))
         let words =
             plan.under
-            ? CGPoint(x: bounds.minX + inset, y: bounds.minY)
+            ? CGPoint(x: bounds.minX + (named && !sparing ? plan.front.width + gap : inset), y: bounds.minY)
             : CGPoint(
                 x: bounds.minX + plan.front.width + gap,
                 // One line in the middle of its controls; more, down to their foot.

@@ -94,28 +94,54 @@ final class FormWordsTests: XCTestCase {
         XCTAssertEqual(fleet.computers.count, 2)
     }
 
-    func testAFoldersPathOutlivesTheAppLockAndAnAlert() async throws {
+    func testWhereANewFolderGoesOutlivesTheAppLockAndAnAlert() async throws {
         let stage = try await Stage()
         defer { stage.close() }
         let fleet = stage.fleet
-        fleet.panel = .addProject(stage.host.id)
-        try await stage.write("~/Projects/moon", in: stage.field("~/Projects"))
-        try await stage.until("It is not the window's") { fleet.forms[.folder(stage.host.id)] == "~/Projects/moon" }
+        fleet.startWorkspace()
+        fleet.choose(kind: .new)
+        fleet.startDraft.write(name: "moon")
+        fleet.panel = .startFrom(.path)
+        try await stage.write("~/Projects/moon", in: stage.field("~/Developer"))
+        let now = StartNow(fleet)
+        let before = now.newFolder.map { now.short($0.parent) + "/" + ($0.leaf ?? "") } ?? ""
+        try await stage.until("It is not the window's") { fleet.forms[.place(before)] == "~/Projects/moon" }
 
         try await stage.leave()
         stage.enter()
         try await stage.reach()
-        let folder = try await stage.field("~/Projects")
+        let folder = try await stage.field("~/Developer")
         XCTAssertEqual(folder.text, "~/Projects/moon")
 
         // An alert that is opened closes the sheet for the session it is about.
         fleet.panel = nil
         try await stage.until("The sheet is still there") { stage.over == nil }
         try await Task.sleep(for: .milliseconds(500))
-        fleet.panel = .addProject(stage.host.id)
-        let again = try await stage.field("~/Projects")
+        fleet.panel = .startFrom(.path)
+        let again = try await stage.field("~/Developer")
         XCTAssertEqual(again.text, "~/Projects/moon")
-        XCTAssertNil(fleet.forms[.folder(UUID())])
+    }
+
+    /// What is looked for in the list that work begins in is there again too;
+    /// it goes with the list.
+    func testWhatIsLookedForInTheListOutlivesTheAppLock() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        fleet.startWorkspace()
+        fleet.panel = .startFrom(.list)
+        let find = String(localized: "Find a project, a folder or a repository")
+        try await stage.write("moon", in: stage.field(find))
+        try await stage.until("It is not the window's") { fleet.forms[.find] == "moon" }
+
+        try await stage.leave()
+        stage.enter()
+        let again = try await stage.field(find)
+        try await stage.until("It is looked for no more") { again.text == "moon" }
+
+        fleet.closeStart()
+        try await stage.until("The sheet is still there") { stage.over == nil }
+        try await stage.until("It outlives its list") { fleet.forms[.find] == nil }
     }
 
     func testATabsNewNameOutlivesTheAppLockAloneAndOnlyInItsQuestion() async throws {
@@ -340,7 +366,7 @@ final class FormWordsTests: XCTestCase {
             defer { fleet.panel = nil }
             return fleet.panel?.id
         }
-        let folder = Panel.addProject(stage.host.id)
+        let folder = Panel.startFrom(.path)
         let still = try await after(folder)
         XCTAssertEqual(still, folder.id)
         // The computer answers that the folder is opened.

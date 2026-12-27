@@ -70,7 +70,7 @@ struct ChatPiece: Equatable {
                 item.kind == "text" || item.kind == "thought" && opened.contains(item.id)
                     ? of(ChatMarkdown.blocks(item.text, open: item.open), path: [at]) : []
             }
-        case .note(let item):
+        case .note(let item) where item.clone == nil:
             [ChatPiece(path: [0], words: ChatNote.words(item))]
                 + (ChatNote.more(item).map { [ChatPiece(path: [1], words: $0, gap: .line)] } ?? [])
         default: []

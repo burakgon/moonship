@@ -14,8 +14,18 @@ extension Computer {
     }
 
     /// The tabs of the workspace in front: its Terminals in the computer's
-    /// order. A wide screen keeps a Split's panes together under one tab.
-    var tabOrder: [TerminalID] { projects.row(for: selected)?.terminals ?? layout.ordered }
+    /// order, in a folder of no project as well. A wide screen keeps a Split's
+    /// panes together under one tab.
+    var tabOrder: [TerminalID] {
+        guard let selected, !comes(in: selected) else { return selected.map { [$0] } ?? layout.ordered }
+        return (projects.row(for: selected) ?? projects.loose(for: selected))?.terminals ?? layout.ordered
+    }
+
+    /// Whether what begins in that Terminal waits for its project, which is
+    /// still being cloned: it is alone there, and nothing opens beside it.
+    func comes(in terminal: TerminalID?) -> Bool {
+        terminal != nil && projects.coming.contains { $0.terminal == terminal }
+    }
 
     /// A Terminal's sign, in the strip and at the head of its pane.
     func sign(of terminal: Terminal) -> TabSign {

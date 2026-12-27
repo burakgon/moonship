@@ -133,12 +133,14 @@ extension Fleet {
         case .tab(let id): show(id, on: host)
         case .folder(let item): openPage(at: item, on: host)
         case .start(let start): open(start)
-        case .coming(let coming): if coming.state == .failed { notice = coming.line() }
+        case .coming(let coming): open(coming, on: host)
         case .page:
-            if writes || drawer.item == nil {
-                startWork(on: host, in: drawer.kind == .loose ? nil : drawer.item)
-            } else if let item = drawer.item {
+            if drawer.kind == .loose {
+                startLoose(on: host)
+            } else if let item = drawer.item, !writes {
                 openPage(of: item, on: host)
+            } else {
+                startWork(on: host, in: drawer.item)
             }
         case .none: break
         }

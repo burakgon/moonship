@@ -14,9 +14,9 @@ struct FileTarget {
 
     /// Reads one after the other, each as an agent can be shown it. Why one
     /// failed is said last: what is added after it would take the words away.
-    @MainActor func take(_ files: [() async throws -> Attachment]) {
+    @discardableResult @MainActor func take(_ files: [() async throws -> Attachment]) -> Task<Void, Never> {
         reading(files.count)
-        Task {
+        return Task {
             var why: String?
             for file in files {
                 do {

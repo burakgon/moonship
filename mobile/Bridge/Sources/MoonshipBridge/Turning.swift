@@ -31,19 +31,23 @@ public struct MadeFolder: Decodable, Equatable, Sendable {
 }
 
 /// A conversation that went from no project to one, while that can be taken
-/// back: `left` names what stayed where it was.
+/// back: `loose` are the files that stayed in the folder it was in, `left`
+/// names them in the computer's words.
 public struct MovedWork: Decodable, Equatable, Sendable {
     public let terminal: TerminalID
-    public let folder, left: String
+    public let folder, from, left: String
+    public let loose: [String]
 
-    private enum Key: String, CodingKey { case terminal, folder, left }
+    private enum Key: String, CodingKey { case terminal, folder, from, left, loose }
 
     public init(from decoder: any Decoder) throws {
         let told = try decoder.container(keyedBy: Key.self)
         terminal = try told.decode(TerminalID.self, forKey: .terminal)
         folder = try told.decode(String.self, forKey: .folder)
         guard terminal != 0, folder.hasPrefix("/") else { throw BridgeFailure.malformed }
-        left = (try? told.decodeIfPresent(String.self, forKey: .left)) ?? ""
+        func text(_ key: Key) -> String { ((try? told.decodeIfPresent(String.self, forKey: key)) ?? nil) ?? "" }
+        (from, left) = (text(.from), text(.left))
+        loose = Array((((try? told.decodeIfPresent([String].self, forKey: .loose)) ?? nil) ?? []).prefix(100))
     }
 }
 
@@ -56,6 +60,8 @@ public struct TurnLook: Equatable, Sendable {
         /// The agent works in it now; else it made it.
         public let works: Bool
         public let git: Bool
+        /// What becomes of the conversation there; nil: as in every other.
+        public let goes: Goes?
         public var id: String { folder }
         public var name: String { folder.split(separator: "/").last.map(String.init) ?? folder }
         public var parent: String {
@@ -89,6 +95,7 @@ public struct TurnLook: Equatable, Sendable {
     public let loose: [String]
     /// Commands that stop with the agent's program.
     public let ends: [String]
+    /// What becomes of the conversation in a folder that is none of its own.
     public let goes: Goes
     /// Words that stand unsent in the program of a Terminal.
     public let prompt: String
@@ -104,7 +111,9 @@ public struct TurnLook: Equatable, Sendable {
                 guard let folder = one["folder"]?.string, folder.hasPrefix("/"), folder.utf8.count <= 4096 else {
                     return nil
                 }
-                return Own(folder: folder, works: one["how"]?.string == "works", git: one["git"]?.bool ?? false)
+                return Own(
+                    folder: folder, works: one["how"]?.string == "works", git: one["git"]?.bool ?? false,
+                    goes: one["goes"]?.string.flatMap(Goes.init))
             }.prefix(64))
         let its = value["project"]
         project = its?["id"]?.string

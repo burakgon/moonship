@@ -517,7 +517,7 @@ struct WorkspaceList: View {
                 Label("No work yet", systemImage: "sparkle")
             } actions: {
                 if let host = lone {
-                    Button("Open Folder…") { fleet.panel = .addProject(host.id) }
+                    Button("Open Folder…") { fleet.openFolder(on: host) }
                         .mainWay().accessibilityIdentifier("list-open-folder")
                     // Whoever closed everything yesterday starts here.
                     if host.resumes {
