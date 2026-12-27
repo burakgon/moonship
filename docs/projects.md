@@ -183,7 +183,9 @@ moonship --on studio projects temp '~/work/orbit'
 What began as a question can become a project, with all that was said in it.
 Choose **Turn into Project…** in the **…** of the conversation or in the menu of
 its row: for a chat and for an agent in its own program alike, in the window and
-on the phones. Where an agent made a folder, the end of that turn offers it for
+on the phones, whichever computer it is on. In the window the row says for what a
+conversation waits that cannot go now, as one whose agent is at work or was
+stopped with Ctrl-Z. Where an agent made a folder, the end of that turn offers it for
 that very folder; for an agent in a Terminal the offer stands at the right end of
 the tabs. The page of every start opens, with the conversation in the card:
 

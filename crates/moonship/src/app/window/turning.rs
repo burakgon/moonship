@@ -73,16 +73,6 @@ impl<T> Asked<T> {
     }
 }
 
-/// Why it is not for now, as the row of a menu says it; none where nothing
-/// keeps it.
-fn waits(status: &str) -> Option<&'static str> {
-    match status {
-        "working" => Some("When it is done"),
-        "blocked" => Some("When it is answered"),
-        _ => None,
-    }
-}
-
 impl Viewer {
     /// The conversation in Terminal `id` of the computer in front, or the
     /// shell in a folder that can be a project, while it has none.
@@ -106,7 +96,7 @@ impl Viewer {
         if !bar.projects.offers.turns {
             menu.line(&format!("{} has an older Moonship.", bar.computer_called(self.connection.name())));
             menu.off();
-        } else if let Some(why) = bar.terminal_facts(id).and_then(|facts| waits(facts.attention_status())) {
+        } else if let Some(why) = bar.turn_waits(id) {
             menu.key(why);
             menu.off();
         }
@@ -309,20 +299,6 @@ impl Viewer {
             let (parent, name) = folder.rsplit_once('/').unwrap_or(("", &folder));
             menu.choose(visible(name), chosen, Offer::Work(Do::Own(n)));
             menu.key(&there.short(if parent.is_empty() { "/" } else { parent }));
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_row_of_a_menu_says_for_what_a_conversation_waits() {
-        assert_eq!(waits("working"), Some("When it is done"));
-        assert_eq!(waits("blocked"), Some("When it is answered"));
-        for free in ["idle", "done", "error", ""] {
-            assert_eq!(waits(free), None, "{free}");
         }
     }
 }

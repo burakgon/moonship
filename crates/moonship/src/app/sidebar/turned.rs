@@ -52,13 +52,44 @@ impl Ink {
 }
 
 impl Bar {
+    /// Why the conversation in Terminal `id` can go on in no project for now,
+    /// as the row of a menu says it: its computer refuses it then. None where
+    /// nothing keeps it. How its agent stands with sleep tells it best, since
+    /// all that goes on there keeps it awake; a chat, and an agent that never
+    /// sleeps, tell it by their Status and by what their plan does.
+    pub fn turn_waits(&self, id: u32) -> Option<&'static str> {
+        use crate::{asleep, plan_stop::Case};
+        const LATER: &str = "It goes on later";
+        let status = self.facts.get(&id)?.attention_status();
+        if status == "blocked" {
+            return Some("When it is answered");
+        }
+        match self.sleep(id) {
+            // It has ended its turn, whatever it left running.
+            Some((asleep::CAN | asleep::ASLEEP | asleep::NOT_WOKEN, _)) => return None,
+            Some((asleep::NOT_NOW, asleep::WORKING)) => return Some("When it is done"),
+            Some((asleep::NOT_NOW, asleep::ASKS)) => return Some("When it is answered"),
+            Some((asleep::NOT_NOW, asleep::STOPPED)) => return Some("Stopped with Ctrl-Z"),
+            Some((asleep::NOT_NOW, asleep::HELPER)) => return Some("When its Helper is done"),
+            Some((asleep::NOT_NOW, asleep::LATER)) => return Some(LATER),
+            Some((asleep::NOT_NOW, asleep::IN_BACKGROUND)) => return Some("It goes on in the background"),
+            // Any other reason keeps it from sleep alone.
+            _ => {}
+        }
+        if status == "working" {
+            return Some("When it is done");
+        }
+        self.plan_stop(id).filter(|stop| stop.case == Case::GoesOn).map(|_| LATER)
+    }
+
     /// What there is to say of the conversation in front, and whose it is. Not
-    /// while its agent works, or asks: the folder may not be done then.
+    /// while its agent works, or asks, or something else keeps it there: the
+    /// folder may not be done then.
     fn told_turned(&self) -> Option<(u32, Told<'_>)> {
         let id = self.focus().filter(|&id| self.chat_of(id).is_none() && self.form != Some(true))?;
         let offers = &self.projects.offers;
         let moved = offers.moved(id).map(Told::Moved);
-        let free = || self.facts.get(&id).is_some_and(|facts| !matches!(facts.attention_status(), "working" | "blocked"));
+        let free = || self.facts.contains_key(&id) && self.turn_waits(id).is_none();
         moved.or_else(|| offers.made(id).last().filter(|_| free()).map(Told::Made)).map(|told| (id, told))
     }
 
@@ -185,7 +216,7 @@ mod tests {
         bar.projects = projects::listed_as(&format!(
             r#"{{"version":1,"turns":1,"agents":[],"workspaces":[{{"id":"a","project":"orbit","root":"/home/ada/orbit","name":"orbit","folder":"/home/ada/orbit","branch":"","terminals":[8]{}}}],
                 "temps":[{{"id":"t","project":"ada","root":"/home/ada","name":"ada","folder":"/home/ada","branch":"","terminals":[7],"temp":true,"general":true{}}}]}}"#,
-            if told.starts_with("moved") { format!(r#","moved":[{{"terminal":8,"folder":"/home/ada/orbit","left":"rename.py"}}]"#) } else { String::new() },
+            if told.starts_with("moved") { r#","moved":[{"terminal":8,"folder":"/home/ada/orbit","left":"rename.py"}]"# } else { "" },
             if told.starts_with("made") { r#","made":[{"terminal":7,"folder":"/home/ada/one","name":"one"},{"terminal":7,"folder":"/home/ada/foto-adlari","name":"foto-adlari"}]"# } else { "" },
         ));
         for id in [7, 8] {
@@ -228,6 +259,47 @@ mod tests {
         bar.measure(&mut glyphs(1.));
         assert_eq!(said(&bar), None);
         assert_eq!(said(&window("", "idle", 1300)), None);
+    }
+
+    /// Whatever its computer refuses it for is said before anybody asks: what
+    /// keeps its agent awake as the list tells it, and of a chat its Status and
+    /// what its plan does.
+    #[test]
+    fn what_keeps_a_conversation_where_it_is_is_known_from_the_list() {
+        use crate::{asleep::*, plan_stop::{Case, PlanStop}};
+        let mut bar = window("made", "idle", 1300);
+        let mut stands = |status: &str, sleep: u32, says: &str| {
+            let facts = bar.facts.get_mut(&7).unwrap();
+            (facts.status, facts.sleep, facts.sleep_says) = (status.into(), sleep, says.into());
+            bar.lay_out(bar.size, bar.scale);
+            bar.measure(&mut glyphs(1.));
+            // The strip offers it only where the menu does.
+            assert_eq!(said(&bar).is_some(), bar.turn_waits(7).is_none(), "{status} {says}");
+            bar.turn_waits(7)
+        };
+        assert_eq!(stands("idle", NOT_NOW, STOPPED), Some("Stopped with Ctrl-Z"));
+        // Held in the middle of its work it goes on with nothing.
+        assert_eq!(stands("working", NOT_NOW, STOPPED), Some("Stopped with Ctrl-Z"));
+        assert_eq!(stands("done", NOT_NOW, HELPER), Some("When its Helper is done"));
+        assert_eq!(stands("error", NOT_NOW, LATER), Some("It goes on later"));
+        assert_eq!(stands("done", NOT_NOW, IN_BACKGROUND), Some("It goes on in the background"));
+        assert_eq!(stands("working", NOT_NOW, WORKING), Some("When it is done"));
+        // One that asks says that alone.
+        assert_eq!(stands("blocked", NOT_NOW, ""), Some("When it is answered"));
+        // What only keeps it from sleep keeps it nowhere else, and one that
+        // has ended its turn beside something it left running is free.
+        assert_eq!((stands("idle", NOT_NOW, KEPT_OPEN), stands("idle", CAN, ""), stands("working", CAN, ""), stands("idle", ASLEEP, "Done")), (None, None, None, None));
+        // A chat tells nothing of sleep, or that it never does.
+        for (sleep, says) in [(0, ""), (NOT_NOW, A_CHAT)] {
+            assert_eq!((stands("working", sleep, says), stands("blocked", sleep, says), stands("done", sleep, says)), (Some("When it is done"), Some("When it is answered"), None));
+        }
+        // The end of its plan is told as an error, with what comes of it.
+        assert_eq!(stands("error", 0, ""), None);
+        let stop = |case: Case| PlanStop { case, until: None, limit: "5-hour limit".into() };
+        bar.sidebar.plans = vec![(7, stop(Case::GoesOn))];
+        assert_eq!(bar.turn_waits(7), Some("It goes on later"));
+        bar.sidebar.plans = vec![(7, stop(Case::UsedUp))];
+        assert_eq!(bar.turn_waits(7), None);
     }
 
     #[test]
