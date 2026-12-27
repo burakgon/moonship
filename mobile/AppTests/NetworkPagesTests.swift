@@ -65,14 +65,47 @@ import XCTest
         XCTAssertEqual(try XCTUnwrap(stage.frame("network-coming")).midY, place.midY, accuracy: 2)
         try await stage.until("They are not on this phone") { stage.fleet.computers.count == 5 }
         XCTAssertEqual(host.neighbours.script?.told.last, [.useAll])
-        // The list has them once the line goes, and not before.
+        // The list has what they tell once the line goes, and not before.
+        let studio = try XCTUnwrap(stage.fleet.computers.first { $0.profile.name == "studio" })
+        studio.projects.take(try Self.catalog("orbit"), on: studio)
         XCTAssertTrue(stage.has("network-coming") && stage.said(with: "studio") == nil)
-        try await stage.until("They are not in the list") { stage.said(with: "studio") != nil }
+        try await stage.until("They are not in the list") { stage.has("workspace-row-orbit") }
+        XCTAssertEqual(stage.label("workspace-row-orbit"), "orbit, studio")
         XCTAssertNil(stage.fleet.arrival)
         try await stage.until("The line about them stays") {
             !stage.has("network-coming") && !stage.has("network-more")
         }
         try await stage.until("It is not said") { stage.says(self.said("\(5) computers are on this phone now")) }
+    }
+
+    /// Nothing is known to be shown of any of them: the one the others are
+    /// reached through says for all that it is not connected.
+    func testAComputerThatIsNotReachedSaysSoForThoseBehindIt() async throws {
+        let (stage, host) = try await open("away")
+        defer { stage.close() }
+        let words = said("\("MacBook Pro") is not connected")
+        try await stage.until("It is not said") { stage.says(words) }
+        let behind = stage.fleet.computers.filter { $0.waitsFor === host }.map(\.profile.name)
+        XCTAssertEqual(behind, ["studio", "mac-mini", "pc"])
+        XCTAssertEqual(behind.filter { stage.said(with: $0) != nil }, [])
+        // Its projects say it once they are known, and then each of the others
+        // says it for itself.
+        host.projects.take(try Self.catalog("orbit"), on: host)
+        try await stage.until("They do not say it themselves") {
+            behind.allSatisfy { stage.says(self.said("\($0) is not connected")) }
+        }
+        XCTAssertTrue(stage.has("workspace-row-orbit"))
+        XCTAssertFalse(stage.says(words))
+    }
+
+    /// What a computer tells that has one project.
+    private static func catalog(_ project: String) throws -> ProjectCatalog {
+        try ProjectCatalog(
+            reading: Data(
+                #"""
+                {"version":1,"agents":[],"workspaces":[{"id":"\#(project)","root":"/w/\#(project)","project":"\#(project)",
+                "name":"\#(project)","folder":"/w/\#(project)","branch":"main","terminals":[],"git":true}]}
+                """#.utf8))
     }
 
     func testTheRowThatWasPutAwayStaysAwayUntilThereIsOneMore() async throws {

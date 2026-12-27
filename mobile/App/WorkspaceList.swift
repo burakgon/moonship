@@ -274,8 +274,7 @@ struct WorkspaceList: View {
         let page = page(of: hosts, search)
         let lit = focus.flatMap(page.lit)
         let talks = hosts.flatMap { host in conversations(on: host, search).map { Found(talk: $0, host: host) } }
-        let away =
-            search.isEmpty && filter == .all && hosts.count > 1 ? page.unheard(of: hosts.filter { !$0.online }) : []
+        let away = search.isEmpty && filter == .all && hosts.count > 1 ? page.unheard(of: hosts).away : []
         let says = search.isEmpty ? line : nil
         List {
             if let says {
