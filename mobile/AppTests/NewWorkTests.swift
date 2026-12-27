@@ -2519,6 +2519,20 @@ import Testing
         }
         #expect(BranchWords.from("main", bundle: Bundle(for: NewWorkMarker.self)) == "main")
     }
+
+    @Test func aComputerIsNamedAsWhatIsOnItOrGoesThere() throws {
+        let turkish = try #require(Bundle.main.path(forResource: "tr", ofType: "lproj").flatMap(Bundle.init(path:)))
+        for (name, on, its, to) in [
+            ("MacBook Pro", "’da", "’daki", "’ya"), ("workbench", "’te", "’teki", "’e"),
+            ("Office", "’de", "’deki", "’ye"), ("mac-mini-2", "’de", "’deki", "’ye"), ("lab-3", "’te", "’teki", "’e"),
+        ] {
+            #expect(NameWords.on(name, bundle: turkish) == name + on)
+            #expect(NameWords.its(name, bundle: turkish) == name + its)
+            #expect(NameWords.to(name, bundle: turkish) == name + to)
+        }
+        let english = Bundle(for: NewWorkMarker.self)
+        #expect(NameWords.its("lab-3", bundle: english) == "lab-3" && NameWords.to("lab-3", bundle: english) == "lab-3")
+    }
 }
 
 /// The tests' own bundle has no table: its words are English.

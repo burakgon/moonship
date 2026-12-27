@@ -86,6 +86,8 @@ final class ChatFeed {
     private var reads = UUID()
     /// The cards an answer from here is on its way to.
     var answering: Set<String> = []
+    /// What stayed behind of its project on another computer, and is brought from this phone.
+    @ObservationIgnored let bringing = ChatBringing()
     /// Quotes and files of the conversation's draft, from a window.
     var extras: ChatDraftExtras {
         get { writing.extras }
@@ -261,6 +263,7 @@ final class ChatFeed {
             }
             return (data, answer["bytes"]?.int ?? 0, answer["type"]?.string ?? "")
         }
+        bringing.tell = { try await session.request($0) }
         session.onChange = { [weak self] in self?.sync() }
         session.onGrowth = { [weak self] in self?.grew($0) }
         NotificationCenter.default.addObserver(forName: ChatShows.changed, object: nil, queue: .main) { [weak self] _ in
@@ -433,8 +436,9 @@ final class ChatFeed {
 
     /// Answers a card that asks to allow something. Words given with its no
     /// leave the field; what was typed on since is the next message. The
-    /// notes on a plan go with any answer to it.
-    func answer(_ card: ChatItem, _ choice: String, words: String? = nil) async {
+    /// notes on a plan go with any answer to it, and with a yes to a folder the
+    /// files that are to be brought to it.
+    func answer(_ card: ChatItem, _ choice: String, words: String? = nil, copy: [String] = []) async {
         let writing = writing
         let plan = card["plan"]?.string
         guard !answering.contains(card.id) else { return }
@@ -452,6 +456,10 @@ final class ChatFeed {
         refused[card.id] = nil
         var line: [String: Any] = ["do": "answer", "ask": card.id, "choice": choice]
         if !told.isEmpty { line["words"] = told }
+        if !copy.isEmpty {
+            line["copy"] = copy
+            bringing.begins()
+        }
         line["in"] = session.folder
         do {
             try await session.request(line)
@@ -466,6 +474,7 @@ final class ChatFeed {
             tookIt()
         } catch ChatFailure.refused(let why) {
             sentOff = nil
+            if !copy.isEmpty { bringing.ends() }
             refuse(card.id, why)
         } catch {}
     }
@@ -544,6 +553,7 @@ final class ChatFeed {
             draftsMet()
             takeOut()
         }
+        bringWanted()
         newer()
         for (turn, at) in sights where ready && !lacks(turn) {
             sights[turn] = nil

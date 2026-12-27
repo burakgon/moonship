@@ -95,7 +95,10 @@ struct ChatView: View {
             ChatLook(feed: feed, picture: $0)
         }
         .modifier(ChatDraws(look: feed.drawings))
-        .onAppear { terminal.goOnWithChat() }
+        .onAppear {
+            fleet.brings(to: feed)
+            terminal.goOnWithChat()
+        }
         .onChange(of: page || !fleet.showsDetail, initial: true) { feed.hide(.page, $1) }
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }
         .onChange(of: terminal.conversation) { terminal.goOnWithChat() }
@@ -1570,7 +1573,7 @@ struct ChatNote: View {
                 if action.id == "terminal" { return feed.showTerminal() }
                 // Undo of a going back also takes its words from the field.
                 if action.id == "undo" { return feed.undoRewind(note: item.id) }
-                Task { try? await feed.session.request(["do": "act", "id": item.id, "action": action.id]) }
+                feed.choose(action.id, under: item.id)
             }
             .buttonStyle(PlainAnswer()).chatFont(size: ChatType.line, weight: .medium).fixedSize()
             // Nobody can wake an agent while its computer is away.

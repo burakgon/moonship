@@ -197,6 +197,11 @@ enum NameWords {
     static func on(_ name: String, bundle: Bundle = .main) -> String { BranchWords.on(name, bundle: bundle) }
     static func from(_ name: String, bundle: Bundle = .main) -> String { BranchWords.from(name, bundle: bundle) }
 
+    /// Before what is on it: "workbench’deki".
+    static func its(_ name: String, bundle: Bundle = .main) -> String {
+        on(name, bundle: bundle) + (BranchWords.turkish(bundle) ? "ki" : "")
+    }
+
     static func to(_ name: String, bundle: Bundle = .main) -> String {
         BranchWords.turkish(bundle) ? name + "’" + BranchWords.towards(name) : name
     }

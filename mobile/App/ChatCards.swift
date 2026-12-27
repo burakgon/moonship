@@ -424,6 +424,7 @@ struct ChatApprovalCard: View {
     @ScaledMetric(relativeTo: .caption) private var sevenLines: CGFloat = 132
     @Environment(\.chatHeight) private var chat
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(Fleet.self) private var fleet
     private var room: CGFloat { min(sevenLines, max(96, chat / 3)) }
     @State private var position = ScrollPosition(idType: String.self)
     @State private var shown: Set<String> = []
@@ -512,9 +513,9 @@ struct ChatApprovalCard: View {
 
     private var sending: Bool { feed.answering.contains(item.id) }
 
-    private func send(_ choice: String, words: String? = nil) {
+    private func send(_ choice: String, words: String? = nil, copy: [String] = []) {
         guard ready else { return }
-        Task { await feed.answer(item, choice, words: words) }
+        Task { await feed.answer(item, choice, words: words, copy: copy) }
     }
 
     private func fetch() {
@@ -540,7 +541,7 @@ struct ChatApprovalCard: View {
         switch ChatAsk.press(cut: item["cut"]?.bool == true, whole: known.whole, seenEnd: known.seenEnd || !hasBody) {
         case .fetch: fetch()
         case .show: showEnd()
-        case .send: send(choice)
+        case .send: send(choice, copy: feed.bringing.chosen(item))
         }
     }
 
@@ -566,14 +567,6 @@ struct ChatApprovalCard: View {
 
     private func name(_ choice: ChatValue) -> String { ChatVisible.text(ChatWords.local(choice["name"]?.string ?? "")) }
 
-    /// A folder's last part, where the agent asks to be trusted there alone.
-    private var trustedFolder: String? {
-        let folders = ChatAsk.folders(asked)
-        let folder = folders.count == 1 ? ChatAsk.called(folders) : ""
-        return folder.isEmpty ? nil : folder
-    }
-    private var trusts: Bool { trustedFolder != nil }
-
     /// Several folders it asks about at once: each stands on a line of its own.
     private var folders: [String] {
         let folders = ChatAsk.folders(asked)
@@ -581,10 +574,6 @@ struct ChatApprovalCard: View {
     }
 
     private var title: String {
-        // A folder's trust (0.31), as drawn: who asks, and where.
-        if let folder = trustedFolder {
-            return String(localized: "\(feed.agentName) asks whether it may work in \(folder).")
-        }
         // An edit names its file.
         if let diff = asked["diff"], let what = asked["what"]?.string, !what.isEmpty {
             return Self.asks(diff.string ?? "", what)
@@ -617,10 +606,8 @@ struct ChatApprovalCard: View {
         let others = choices.filter { $0["id"] != main?["id"] && $0["id"] != no?["id"] }
         AskPlane(
             sign: .question,
-            // Who asks, to VoiceOver: "Claude Code asks: Run this command?"; a
-            // folder's trust says so in its own words.
-            title: Text(verbatim: title).accessibilityLabel(
-                trusts ? Text(verbatim: title) : Text("\(feed.agentName) asks: \(title)")),
+            // Who asks, to VoiceOver: "Claude Code asks: Run this command?"
+            title: Text(verbatim: title).accessibilityLabel(Text("\(feed.agentName) asks: \(title)")),
             trailing: trailing, folded: folded, unfold: unfold
         ) {
             if Self.plan(asked) {
@@ -657,6 +644,9 @@ struct ChatApprovalCard: View {
                             .font(.footnote).foregroundStyle(Ink.secondary)
                     }
                     .buttonStyle(.plain).accessibilityIdentifier("ask-more")
+                }
+                if let trust = asked.trust {
+                    ChatTrustTicks(trust: trust, ask: item.id, bringing: feed.bringing)
                 }
                 answers(main: main, no: no)
                 // The agent's standing answers: words under the two.
@@ -778,6 +768,13 @@ struct ChatApprovalCard: View {
             codeLine(line, first: at == 0, last: at == lines.count - 1).id("line-\(at)")
         }
         let folders = folders
+        let trust = asked.trust
+        if let trust {
+            ChatTrustPlace(trust: trust, home: feed.home).id("place")
+        } else if !folders.isEmpty, let host = fleet.computers.first(where: { $0.id == feed.home }) {
+            Text(verbatim: fleet.computerName(host)).font(.footnote).padding(.bottom, 6)
+                .accessibilityIdentifier("ask-place").id("place")
+        }
         ForEach(Array(folders.enumerated()), id: \.offset) { at, folder in
             // Its end says which it is: a long one is cut in its middle, and
             // read out whole. Large words have no such line, and are whole.
@@ -792,7 +789,9 @@ struct ChatApprovalCard: View {
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 .id("after-" + member)
         }
-        if lines.isEmpty, folders.isEmpty, let what = asked["what"]?.string, !what.isEmpty, asked["code"] == nil {
+        if lines.isEmpty, trust == nil, folders.isEmpty, let what = asked["what"]?.string, !what.isEmpty,
+            asked["code"] == nil
+        {
             // A tool's arguments, where nothing else says what is asked.
             Text(verbatim: ChatVisible.text(what)).font(.footnote.monospaced())
                 .fixedSize(horizontal: false, vertical: true).id("after-what")
