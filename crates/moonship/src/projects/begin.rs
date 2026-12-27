@@ -30,6 +30,7 @@ pub(crate) use order::{Awaited, Behind};
 pub(crate) use order::Start;
 use record::{Record, now_ns, step};
 pub(crate) use record::{BESIDE, beside};
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -248,15 +249,22 @@ fn open(core: &mut UnixStream, record: &mut Record, start: &Start, at: &str) -> 
 /// Adds `folder` by the id it has had since it was on its way, or finds the
 /// project it is by now: its id.
 pub(super) fn add_as(id: &str, folder: &str) -> Result<String, String> {
-    patiently(&["begin-add", id, folder])
+    patiently(crate::cli::connect, &["begin-add", id, folder])
 }
 
-/// Asks this computer's Moonship, and asks again for a while where it does not
-/// answer: it may just be taking an update.
-pub(super) fn patiently(args: &[&str]) -> Result<String, String> {
+/// The clone `id` did not come to its end: its person hears of it, and what
+/// waited for it closes. Where Moonship was shut down nothing waits, and it is
+/// not begun for that: whoever begins it finds the clone in the list.
+pub(super) fn over(id: &str) {
+    let _ = patiently(|| crate::cli::connect_running()?.ok_or_else(|| io::ErrorKind::NotConnected.into()), &["begin-over", id]);
+}
+
+/// Asks the Moonship that `reach` leads to, and asks again for a while where it
+/// does not answer: it may just be taking an update.
+fn patiently(reach: impl Fn() -> io::Result<UnixStream>, args: &[&str]) -> Result<String, String> {
     let until = Instant::now() + Duration::from_secs(15);
     loop {
-        let asked = crate::cli::connect().map_err(|_| None).and_then(|mut core| exchange(&mut core, false, args).map_err(Some));
+        let asked = reach().map_err(|_| None).and_then(|mut core| exchange(&mut core, false, args).map_err(Some));
         match asked {
             Ok(answer) => return Ok(answer),
             Err(Some(why)) if why != super::UPDATE => return Err(why),

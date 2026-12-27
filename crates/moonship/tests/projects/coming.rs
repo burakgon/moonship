@@ -6,7 +6,9 @@ use super::begin::{key, named, said_by_git};
 use super::look::{LETS_IN, NO_KEY, SIGN_IN, instead, served, web};
 use super::*;
 use std::fs;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::time::Duration;
 
 /// An `ssh` that lets in to what is below `srv`: nothing is said while there
 /// is a `gate` in the home folder, and no more than a part of the answer while
@@ -298,4 +300,30 @@ fn a_clone_goes_on_without_the_core_and_one_whose_own_process_ended_says_so_and_
     host.ok(&["projects", "begin", &key(3), &clone(&folder, "")]);
     arrives(&host);
     assert!(folder.join("noise").is_file());
+}
+
+#[test]
+fn a_clone_that_ends_after_moonship_was_shut_down_begins_none_for_the_news() {
+    for (comes, state) in [(true, "done"), (false, "failed")] {
+        let host = gated();
+        instead(&host, "https://github.com/", &web(SIGN_IN));
+        let folder = host.0.join("gum");
+        let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, r#","start":{"agent":"","name":"Look"}"#)]);
+        host.ok(&["shutdown"]);
+        if !comes {
+            fs::rename(host.0.join("srv"), host.0.join("away")).unwrap();
+        }
+        opens(&host, "gate");
+        let job = host.0.join("state/restore.projects.clones").join(field(&said, "id"));
+        until(|| fs::read_to_string(&job).is_ok_and(|job| job.contains(&format!(r#""state":"{state}""#))));
+        // Long enough for one that was begun to be there.
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(UnixStream::connect(host.0.join("r/core.sock")).is_err(), "{state}");
+        }
+        assert_eq!(folder.join("noise").is_file(), comes);
+        // Whoever begins Moonship again finds it in the list.
+        let on_its_way = coming(&host);
+        assert!(on_its_way.contains(r#""key":"00000000000000000000000000000001""#) && on_its_way.contains(r#""state":"failed""#) != comes, "{on_its_way}");
+    }
 }

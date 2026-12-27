@@ -288,6 +288,14 @@ fn changed(core: &mut UnixStream) {
     let _ = super::exchange(core, false, &["list-changed"]);
 }
 
+/// The same for a process that has no Core before it. Where none runs, nobody
+/// has read the list, and none is begun for the news.
+pub(super) fn list_changed() {
+    if let Ok(Some(mut core)) = crate::cli::connect_running() {
+        changed(&mut core);
+    }
+}
+
 /// How `owner/name` is cloned where nothing says: as `gh` is set to.
 pub(super) fn preferred() -> Protocol {
     match super::tools::gh(&["config", "get", "git_protocol", "--host", "github.com"], Duration::from_secs(3)) {
@@ -661,9 +669,9 @@ fn fail(job: &mut Job, why: &str, words: &str, said: Option<&str>) {
 
 fn tell_over(job: &Job) {
     if key_of(&job.id).is_some() {
-        let _ = begin::patiently(&["begin-over", &job.id]);
-    } else if let Ok(mut core) = crate::cli::connect() {
-        changed(&mut core);
+        begin::over(&job.id);
+    } else {
+        list_changed();
     }
 }
 
@@ -687,9 +695,7 @@ fn hand_over(job: &mut Job, folder: &Path) {
         }
         break;
     }
-    if let Ok(mut core) = crate::cli::connect() {
-        changed(&mut core);
-    }
+    list_changed();
 }
 
 /// The clone becomes a project, as a folder that a person adds; that of an

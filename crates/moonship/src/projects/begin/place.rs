@@ -109,7 +109,7 @@ pub(crate) fn how(key: &str) -> How {
     let Some(mut job) = Record::read(key).and_then(|record| Job::load(record.str("id"))) else { return How::Over };
     if job.state == "running"
         && !cloning::goes_on(&job)
-        && let Ok(mut core) = crate::cli::connect()
+        && let Ok(Some(mut core)) = crate::cli::connect_running()
     {
         cloning::settle(&mut job, &mut core);
     }
@@ -231,9 +231,7 @@ pub(crate) fn begun(key: &str) {
     if let Some(first) = first {
         let _ = Record::change(&first, |record| record.set("asks", false));
     }
-    if let Ok(mut core) = crate::cli::connect() {
-        let _ = exchange(&mut core, false, &["list-changed"]);
-    }
+    cloning::list_changed();
 }
 
 /// The same, where a program that begins again finds that it was not said:
