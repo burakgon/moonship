@@ -154,7 +154,8 @@ private fun Reader.sidebar(): Sidebar {
         int()
         try { listMarks(ids) } catch (_: LinkException) { null } catch (_: java.nio.BufferUnderflowException) { null }
     } else null
-    val updates = if (list == null) emptyList() else try { updates() } catch (_: LinkException) { emptyList() } catch (_: java.nio.BufferUnderflowException) { emptyList() }
+    val ending = Ending()
+    if (list != null) try { ending(ending) } catch (_: LinkException) { } catch (_: java.nio.BufferUnderflowException) { }
     val sidebar = Sidebar(
         rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
         inboxRevision = inbox,
@@ -165,8 +166,8 @@ private fun Reader.sidebar(): Sidebar {
         since = since,
         clock = clock,
         profiles = profiles,
-        list = list,
-        updates = updates,
+        list = list?.copy(wrote = ending.wrote),
+        updates = ending.updates,
     )
     verify(sidebar.ordered.size == ids.size)
     return sidebar
@@ -208,18 +209,43 @@ private fun Reader.listMarks(terminals: Set<Int>): ListMarks? {
     return ListMarks(workspaces, marks, muted, touched, notices, unread, plans)
 }
 
-/** The updates that the computer keeps (0.42.2), which stand at the very end. Before them come the Helpers that a chat shows
- * and the agents asleep, both told in other ways too. Each part is there only where it or one behind it holds something, and
- * the awake flag closes it. */
-private fun Reader.updates(): List<UpdateEntry> {
-    if (remaining < 8) return emptyList()
+/** What stands at the very end, as far as it was read. */
+private class Ending(var updates: List<UpdateEntry> = emptyList(), var wrote: WroteTimes? = null)
+
+/** The updates that the computer keeps (0.42.2), and then when a person wrote in what the list shows (0.50). Before them come the Helpers that a chat
+ * shows and the agents asleep, both told in other ways too. Each part is there only where it or one behind it holds something, and the awake flag closes
+ * it. One that does not read whole is not told, and what comes behind it cannot be found then. */
+private fun Reader.ending(told: Ending) {
+    if (remaining < 8) return
     int()
     repeat(count(stride = 8)) { int(); blob() }
     int()
-    if (remaining < 4) return emptyList()
+    if (remaining < 4) return
     repeat(count(stride = 12)) { int(); long() }
     int()
-    return if (remaining < 4) emptyList() else UpdateEntry.book(string(MIB))
+    if (remaining < 4) return
+    told.updates = UpdateEntry.book(string(MIB))
+    int()
+    if (remaining >= 8) told.wrote = wrote()
+}
+
+/** Each thing a person writes in, by what it is and its name there, with when they last did and when they last looked at it. A kind that only a later
+ * version knows is read past. */
+private fun Reader.wrote(): WroteTimes {
+    val workspaces = HashMap<String, Wrote>()
+    val terminals = HashMap<Int, Wrote>()
+    val projects = HashMap<String, Wrote>()
+    repeat(count(stride = 24)) {
+        val kind = int()
+        val key = string(4096)
+        val at = Wrote(long().coerceAtLeast(0), long().coerceAtLeast(0))
+        when (kind) {
+            0 -> workspaces[key] = at
+            1 -> key.toIntOrNull()?.let { terminals[it] = at }
+            2 -> projects[key] = at
+        }
+    }
+    return WroteTimes(workspaces, terminals, projects)
 }
 
 /** Each Terminal whose conversation waits for its plan (`layout.rs`, `PlanStop::write`): its number, its way's word, the

@@ -314,6 +314,38 @@ class ProtocolTest {
         assertEquals("ö".repeat(24), PlanStop.called("ö".repeat(30)))
     }
 
+    /** 0.50 tells last when a person wrote in what the list shows, and when they looked at it (layout.rs `Sidebar::write`, rows.rs `Wrote::write`). These are
+     * bytes of a Core: one of 0.49 with Helpers of a chat, an agent asleep and an update, the same with that behind it, and one that knows of nothing yet. */
+    @Test fun whenAPersonWroteComesLastAndOneOfBeforeTellsNothingOfIt() {
+        fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        fun read(bytes: ByteArray) = (Reply.decode(bytes) as Reply.Layout).sidebar
+        val before = bytes("0d0200000000000000030000000000000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000003000000881300000000" +
+            "0000c4130000000000000000000001000000010000000300000020000000616261626162616261626162616261626162616261626162616261626162616200000000000000000000000000" +
+            "000000000000000000000000000000010000000100000004000000200000006364636463646364636463646364636463646364636463646364636463646364010000000100000003000000" +
+            "9213000000000000010000002b0000005b7b226964223a312c2270726f66696c65223a22636f646578222c227374617465223a2272756e73227d5d01000000")
+        val wrote = bytes("0400000000000000200000006162616261626162616261626162616261626162616261626162616261626162a00f000000000000ba13000000000000010000000100000034000000000000" +
+            "0000bf13000000000000020000000b0000002f776f726b2f6f72626974a00f000000000000ba130000000000000200000000000000740e000000000000000000000000000001000000")
+        val none = bytes("0d0200000000000000030000000000000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000003000000881300000000" +
+            "0000c4130000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000001000000000000000100000000000000010000000000000001" +
+            "0000000000000001000000")
+        val space = "ab".repeat(16)
+        val told = read(before + wrote)
+        assertEquals(WroteTimes(mapOf(space to Wrote(4000, 5050)), mapOf(4 to Wrote(0, 5055)), mapOf("/work/orbit" to Wrote(4000, 5050), "" to Wrote(3700, 0))), told.list!!.wrote)
+        assertEquals(mapOf(3 to space) to listOf(1L), told.list.workspaces to told.updates.map { it.id })
+        // A computer of 0.49 told all but that; one that knows of nothing yet says so.
+        assertNull(read(before).list!!.wrote)
+        assertEquals(read(before), told.copy(list = told.list.copy(wrote = null)))
+        assertEquals(WroteTimes(), read(none).list!!.wrote)
+        // By this phone's clock, an hour ahead; what is not known stays so. The same message a second later is the same list.
+        val here = told.byClock(8660)
+        assertEquals(WroteTimes(mapOf(space to Wrote(7600, 8650)), mapOf(4 to Wrote(0, 8655)), mapOf("/work/orbit" to Wrote(7600, 8650), "" to Wrote(7300, 0))), here.list!!.wrote)
+        assertEquals(here, told.copy(clock = 5061).byClock(8661))
+        // Cut short it is not told, and all before it is there. One of a kind that a later version tells is read past.
+        for (end in listOf(5, 12, 40, 90)) assertEquals("$end", read(before), read(before + wrote.copyOf(wrote.size - end)))
+        val later = wrote.clone().also { it[4] = 9 }
+        assertEquals(told.list.wrote!!.copy(workspaces = emptyMap()), read(before + later).list!!.wrote)
+    }
+
     /** Whether a plan's stop needs the person decides whether its row is under Needs You or Working (plan_stop.rs
      * `needs_you`); a chat tells it in its state, or of a program before it, as `usedUp` and `goOn` (`of_state`). */
     @Test fun aPlansStopNeedsThePersonOnlyWhereNothingGoesOnWithoutThem() {

@@ -211,6 +211,22 @@ data class ListMark(val put: Put, val until: Long, val at: Long, val why: Why) {
     enum class Why { Person, Merged, Untouched, Task }
 }
 
+/** When a person last wrote somewhere or began it, and when they last looked at it (0.50): seconds since 1970, 0 where that is not known. */
+data class Wrote(val wrote: Long, val looked: Long)
+
+/** [Wrote] of what the list shows of a computer: each workspace by its id, each agent by its Terminal, and each project by its folder, where "" is all that is
+ * in none there. */
+data class WroteTimes(
+    val workspaces: Map<String, Wrote> = emptyMap(),
+    val terminals: Map<Int, Wrote> = emptyMap(),
+    val projects: Map<String, Wrote> = emptyMap(),
+) {
+    internal fun byClock(shift: (Long) -> Long): WroteTimes {
+        fun Wrote.here() = Wrote(if (wrote == 0L) 0 else shift(wrote), if (looked == 0L) 0 else shift(looked))
+        return WroteTimes(workspaces.mapValues { it.value.here() }, terminals.mapValues { it.value.here() }, projects.mapValues { it.value.here() })
+    }
+}
+
 /** What 0.29 tells after the Sidebar's awake flag: each Terminal's workspace, the rows put away, the workspaces muted, the
  * rows looked at lately, how the bell's list changed with how many of it are unread, and each Terminal whose conversation
  * waits for its plan. */
@@ -223,6 +239,8 @@ data class ListMarks(
     val unread: Int = 0,
     /** By Terminal: told only while its program runs and its Status is `error`, which the plan's stop is said for. */
     val plans: Map<Int, PlanStop> = emptyMap(),
+    /** When a person last wrote in all of it, also where that was long ago; none from a computer that does not tell. */
+    val wrote: WroteTimes? = null,
 ) {
     fun mark(workspace: String) = marks[ListRow(workspace = workspace)]
     fun mark(terminal: Int) = marks[ListRow(terminal = terminal)]
@@ -231,7 +249,7 @@ data class ListMarks(
         fun shift(at: Long) = now - (clock - at).coerceAtLeast(0)
         return copy(marks = marks.mapValues { (_, mark) ->
             mark.copy(at = shift(mark.at), until = if (mark.put == ListMark.Put.Snoozed) now + (mark.until - clock).coerceAtLeast(0) else mark.until)
-        }, touched = touched.mapValues { (_, at) -> shift(at) }, plans = plans.mapValues { (_, stop) -> stop.byClock(clock, now) })
+        }, touched = touched.mapValues { (_, at) -> shift(at) }, plans = plans.mapValues { (_, stop) -> stop.byClock(clock, now) }, wrote = wrote?.byClock(::shift))
     }
 }
 
