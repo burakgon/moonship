@@ -55,7 +55,7 @@ const HALF: f64 = 54.;
 const HALF_ROUND: f64 = 13.;
 const LEAD: f64 = 39.;
 const TAIL: f64 = 34.;
-const TAIL_NAME: f64 = 12.;
+const TAIL_SAYS: f64 = 12.;
 const TITLE: f64 = 18.;
 const LINE: f64 = 17.;
 /// The least a half is wide beside the other, for its title: narrower, one
@@ -553,10 +553,10 @@ pub(super) fn until_says(until: Option<u64>) -> String {
     until.map(|at| format!(" until {}", crate::usage::when(at, new_tab::now(), new_tab::offset()))).unwrap_or_default()
 }
 
-/// Where the words of a half end: a branch's go on under the tick.
-fn says_room(r: Rect, name: bool, scale: f64) -> i32 {
+/// How wide a half's sentence may be: it goes on under the tick.
+fn says_room(r: Rect, scale: f64) -> i32 {
     let px = |n: f64| (n * scale).round() as i32;
-    (r.width - px(LEAD) - px(if name { TAIL_NAME } else { TAIL })).max(px(40.))
+    (r.width - px(LEAD) - px(TAIL_SAYS)).max(px(40.))
 }
 
 /// How many lines a half's sentence takes. A branch's takes one, or two
@@ -565,10 +565,10 @@ fn says_room(r: Rect, name: bool, scale: f64) -> i32 {
 fn says_lines(half: &Half, r: Rect, scale: f64) -> usize {
     let px = |n: f64| (n * scale).round() as i32;
     match &half.says {
-        Says::Words(words) => wrapped(Style::Entry, words, says_room(r, false, scale), scale).len(),
-        Says::Busy(words) => wrapped(Style::Entry, words, says_room(r, false, scale) - px(DOT_ROOM), scale).len(),
+        Says::Words(words) => wrapped(Style::Entry, words, says_room(r, scale), scale).len(),
+        Says::Busy(words) => wrapped(Style::Entry, words, says_room(r, scale) - px(DOT_ROOM), scale).len(),
         Says::Branch(_, from) => {
-            let room = says_room(r, true, scale);
+            let room = says_room(r, scale);
             let (_, _, wide) = from_runs(from, room, scale);
             if px(Style::Entry.wide(NAMED) + 7.) + wide <= room { 1 } else { 2 }
         }
@@ -585,13 +585,13 @@ fn lay_half(half: Half, r: Rect, lines: usize, scale: f64) -> Laid {
     match &half.says {
         Says::Words(words) | Says::Busy(words) => {
             let by = if matches!(half.says, Says::Busy(_)) { px(DOT_ROOM) } else { 0 };
-            let room = says_room(r, false, scale) - by;
+            let room = says_room(r, scale) - by;
             for (n, words) in wrapped(Style::Entry, words, room, scale).into_iter().enumerate() {
                 runs.push(Run { rect: Rect { x: x + by, width: room + 1, ..line(n) }, words, name: false });
             }
         }
         Says::Branch(name, from) => {
-            let room = says_room(r, true, scale);
+            let room = says_room(r, scale);
             let two = lines > 1;
             // Where it starts stays whole as long as half the line holds
             // it; the name before it is cut at its end.
