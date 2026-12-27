@@ -211,6 +211,9 @@ fn helps(item: &J) -> bool {
     item.str("kind") == Some("step") && item.str("verb") == Some("agent") && item.flag("background") && item.str("state") == Some("doing") && item.get("in").is_none()
 }
 
+/// Why it cannot go while its agent begins.
+pub(crate) const STARTING: &str = "Its agent is starting";
+
 /// Why a conversation cannot go to another folder now, by the `state` that its
 /// program tells of it, and whether a sub-agent of it is at work (`helped`);
 /// empty where nothing keeps it.
@@ -221,7 +224,7 @@ pub(crate) fn waits(state: &J, helped: bool) -> &'static str {
     if asks {
         "It asks you something"
     } else if phase == "starting" || state.flag("begins") {
-        "Its agent is starting"
+        STARTING
     } else if works {
         "Its agent is at work"
     } else if state.get("goOn").is_some() {

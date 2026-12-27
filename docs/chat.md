@@ -1050,10 +1050,11 @@ Meanwhile a `send` is kept as one for the folder it leaves, and whatever would r
 folder now: a moment." What waited already has `for` from then on.
 
 `moved` stands in the state until something goes to the agent: then it stays there, and `turn-undo` says "It has gone on
-there since, so it cannot be taken back." Which came first is settled here, where both arrive. Undo gives the
-conversation the folder, the name its agent has for it and the turns' files it had, puts those that came `with` it back,
-and removes what the going made and nobody used: the project's entry, a new folder with nothing in it but Git's own
-first commit, a new branch where nothing changed. A new branch's setup runs with the first message there.
+there since, so it cannot be taken back." Which came first is settled here, where both arrive. One that is asked while
+the agent still begins there waits for that. Undo gives the conversation the folder, the name its agent has for it and
+the turns' files it had, puts those that came `with` it back, and removes what the going made and nobody used: the
+project's entry, a new folder with nothing in it but Git's own first commit, a new branch where nothing changed. A new
+branch's setup runs with the first message there.
 
 A conversation in its agent's own program (`follows`) goes with it: Claude Code by its own `/cd`, typed at its empty
 prompt behind the gate and seen to have worked, in the same process; Codex (`resume ID -C DIR`), Pi and Antigravity as

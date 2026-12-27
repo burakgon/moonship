@@ -283,6 +283,25 @@ fn goes_to_a_new_folder(agent: &str, goes: &str) {
     assert_eq!(on.iter().map(|[_, folder]| folder.as_str()).collect::<Vec<_>>(), [place], "{on:?}");
 }
 
+/// The agent begins as the chat arrives there: Undo pressed in that moment
+/// waits for it, and brings the chat back.
+#[test]
+fn a_chat_comes_back_also_while_its_agent_begins_there() {
+    let (ms, home) = at_home();
+    let (id, _client) = begins(&ms, &home, "claude", &["hello"]);
+    let folder = home.join("hava-durumu");
+    std::fs::write(home.join("slow-models"), "2").unwrap();
+    there(&id, &turn(&ms, &id, "press-1", &new(&folder)));
+    let (_, first) = comes_to(&ms, &id, |first| first.contains(r#""moved":{"#));
+    assert!(first.contains(r#""phase":"starting""#), "{first}");
+    ms.ok(&["projects", "turn-undo", &id]);
+    let (mut client, first) = comes_to(&ms, &id, |first| first.contains(&format!(r#""queue":[],"folder":"{}""#, home.display())));
+    assert!(first.contains("You said: hello") && !first.contains(r#""moved""#), "{first}");
+    becomes(&ms, || !folder.exists());
+    send(&mut client, "and here");
+    assert!(quiet(&mut client).contains("You said: and here"));
+}
+
 /// A chat that shows its agent's own program has that end as it goes, and as
 /// it comes back. The stand-in draws no prompt there: where nobody can see what
 /// stands at one, its person hears so first, and decides.

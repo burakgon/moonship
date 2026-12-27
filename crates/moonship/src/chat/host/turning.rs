@@ -15,7 +15,7 @@ use crate::chat::talk::{LEFT, ON_ITS_WAY};
 use crate::chat::{SetupPlan, trust};
 use crate::conversations::moved::{self, Moved as Listed};
 use crate::projects::turn::{Made, Moved, NO_WAY_BACK};
-use crate::projects::turning::{self as worker, ask, waits};
+use crate::projects::turning::{self as worker, STARTING, ask, waits};
 use std::ffi::CString;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -58,8 +58,10 @@ struct Going {
 }
 
 enum Step {
-    /// The agent's own program ends, and what was said there is read.
-    Returns { back: bool },
+    /// The agent's own program ends, and what was said there is read. One that
+    /// comes `back` while its agent still begins where it went waits for that,
+    /// but no longer than `until`.
+    Returns { back: bool, until: Instant },
     /// The person is asked whether the folder is trusted.
     Asks(Gate, String),
     /// The agent begins there.
@@ -150,7 +152,7 @@ impl Host {
             return Err(NO_WAY_BACK.into());
         }
         let why = waits(&self.talk.state(), self.talk.behind_words().is_some());
-        if !why.is_empty() {
+        if !why.is_empty() && !(back && why == STARTING) {
             return Err(format!("{why}."));
         }
         if self.busy() || self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() || self.holding.is_some() {
@@ -167,7 +169,7 @@ impl Host {
         let stays = if back { self.talk.moved_nowhere() } else { plan.flag("stays") };
         let terminal = self.front.is_some() && !stays;
         self.talk.leave();
-        self.turning.going = Some(Going { key: key.to_owned(), client: Some(fd), step: Step::Returns { back }, plan, changes: J::obj(), asked: false, terminal });
+        self.turning.going = Some(Going { key: key.to_owned(), client: Some(fd), step: Step::Returns { back, until: Instant::now() + BEGINS }, plan, changes: J::obj(), asked: false, terminal });
         if terminal {
             self.come_back();
         }
@@ -222,8 +224,11 @@ impl Host {
         }
         let Some(going) = &mut self.turning.going else { return };
         match &mut going.step {
-            Step::Returns { back } => {
+            Step::Returns { back, until } => {
                 let back = *back;
+                if back && now < *until && waits(&self.talk.state(), false) == STARTING {
+                    return;
+                }
                 if self.front.is_none() && self.leaving_front.is_none() && self.reading.is_none() && self.holding.is_none() || !going.terminal {
                     if back { self.comes() } else { self.asks_first() }
                 }
