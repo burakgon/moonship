@@ -437,11 +437,13 @@ enum WorkspaceState: Int, Comparable {
             ago: lead?.ago, age: age(state, since: lead?.ago, its, now: now), time: time, state: state)
     }
 
-    /// The chat or the Terminal of a project on its way: while it works it
-    /// says how far that is.
+    /// The chat or the Terminal of a project on its way: it works for as long
+    /// as that takes, also before it says so itself, and says how far that is.
     func entry(of coming: ComingProject, in row: Projects.Row) -> ListEntry {
         var entry = entry(row, .own, hue: 0, letters: nil, now: now)
-        for at in entry.agents.indices where entry.agents[at].state == .working {
+        for at in entry.agents.indices {
+            if coming.arrives, entry.agents[at].state.rests { entry.agents[at].state = .working }
+            guard entry.agents[at].state == .working else { continue }
             entry.agents[at].said = coming.line(arrived[coming.id.word])
         }
         return entry
@@ -524,7 +526,7 @@ struct ListAgent: Identifiable {
     /// When the person last wrote to it and last looked at it, by its
     /// computer's clock.
     var time = Wrote(wrote: 0, looked: 0)
-    let state: WorkspaceState
+    var state: WorkspaceState
     /// It is an agent, with a conversation; else a program that rings.
     var talks = true
     /// Whether its shell holds it stopped with Ctrl-Z until `fg` (0.29):

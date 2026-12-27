@@ -30,6 +30,7 @@ private let row = #""name":"main","branch":"main","git":true,"stage":"","issue":
             "coming":[{"id":"c","key":"k","folder":"/home/u/kalp","title":"kalp","address":"github.com/charm/kalp",
              "terminal":12,"state":"cloning","words":true,"since":1735300000},
              {"id":"d","key":"l","folder":"/home/u/sera","state":"failed","why":"github.com did not answer."},
+             {"id":"e","folder":"/home/u/ay","state":"failed","stopped":true},
              {"id":"a","folder":"/home/u/gum","state":"cloning"}]
             """)
         #expect(list.begins && list.turns)
@@ -46,11 +47,12 @@ private let row = #""name":"main","branch":"main","git":true,"stage":"","issue":
         #expect(home.isLoose && home.isGeneral && home.isSaved)
         #expect(home.made.first?.name == "foto-adlari")
         // One whose own row stands there by now is on its way no longer.
-        #expect(list.coming.map(\.id.word) == ["c", "d"])
+        #expect(list.coming.map(\.id.word) == ["c", "d", "e"])
         #expect(list.coming[0].terminal == 12)
         #expect(list.coming[0].repository?.shown == "charm/kalp")
         #expect(list.coming[1].state == .failed)
         #expect(list.coming[1].title == "sera")
+        #expect(list.coming.map(\.stopped) == [false, false, true])
     }
 
     @Test func aComputerOfBeforeTellsNoneOfIt() throws {

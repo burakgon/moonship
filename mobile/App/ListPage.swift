@@ -345,10 +345,10 @@ extension ListComputer {
 
 extension ComingProject {
     /// How its own row goes: with a chat of its own that one says it, until
-    /// it failed.
+    /// it failed. That a person stopped it is no failure.
     var goes: WorkspaceState {
         switch state {
-        case .failed: .failed
+        case .failed: stopped ? .quiet : .failed
         case .trust: terminal == nil ? .waiting : .quiet
         case .cloning, .stopping: terminal == nil ? .working : .quiet
         }
@@ -362,9 +362,12 @@ extension ComingProject {
             [String(localized: "Cloning…"), arrived.map(Self.percent)].compactMap { $0 }.joined(separator: " ")
         case .trust: String(localized: "Asks whether you trust this folder")
         case .stopping: String(localized: "Stopping…")
-        case .failed: ReviewSource.visible(ChatWords.sentences(why))
+        case .failed: stopped ? String(localized: "Stopped") : ReviewSource.visible(ChatWords.sentences(why))
         }
     }
+
+    /// Its files are on their way there, or that is being stopped.
+    var arrives: Bool { state == .cloning || state == .stopping }
 
     static func percent(_ of: Int) -> String {
         (Double(of) / 100).formatted(.percent.precision(.fractionLength(0)))
@@ -611,7 +614,7 @@ extension ListPage {
             told.state = coming.goes
             // With a chat of its own that one says it.
             if coming.state == .cloning, coming.goes == .working { told.arrived = drawer.arrived }
-            if coming.goes == .failed { told.line = coming.line() }
+            if coming.state == .failed { told.line = coming.line() }
         } else if let sum {
             (told.state, told.wants) = (sum.state, sum.wants)
             if sum.count > 1 { told.count = sum.count }

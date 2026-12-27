@@ -109,7 +109,8 @@ computer that does not answer keeps its places, paler and with its sign crossed
 out: tap a project there, and it opens as soon as the computer answers. One you
 disconnect leaves the list until you connect it again, in **More › Computers**.
 **No Project** holds what runs on a computer in no project, and a project that
-is being cloned has a row that says how much of it is there.
+is being cloned has a row that says how much of it is there; one that did not
+come says why, or that you stopped it.
 
 Hold a project for **New Work…**, for **Pin to Top**, which keeps it above the
 others, and for **Archive**, which takes it out of the list into **Archived**

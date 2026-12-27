@@ -751,7 +751,8 @@ struct WorkspaceList: View {
                         }
                         .frame(minHeight: large ? 0 : height)
                         if !told.line.isEmpty {
-                            Text(verbatim: told.line).font(.system(size: size.line)).foregroundStyle(Ink.failedText)
+                            Text(verbatim: told.line).font(.system(size: size.line))
+                                .foregroundStyle(drawer.coming?.stopped == true ? Ink.secondary : Ink.failedText)
                                 .lineLimit(large ? 4 : 2).padding(.top, large ? 0 : -6).padding(.bottom, large ? 0 : 8)
                         }
                         if large { ends }

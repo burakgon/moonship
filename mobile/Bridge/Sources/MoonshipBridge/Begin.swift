@@ -364,13 +364,15 @@ public struct ComingProject: Decodable, Equatable, Sendable, Identifiable {
     public let terminal: TerminalID?
     public let state: State
     public let why, detail: String
+    /// A person stopped it: that is why it did not come.
+    public let stopped: Bool
     /// Something was written for it.
     public let words: Bool
     /// In seconds since 1970.
     public let since: Double
 
     private enum Key: String, CodingKey {
-        case id, key, folder, title, address, terminal, state, why, detail, words, since
+        case id, key, folder, title, address, terminal, state, why, detail, stopped, words, since
     }
 
     public init(from decoder: any Decoder) throws {
@@ -388,6 +390,7 @@ public struct ComingProject: Decodable, Equatable, Sendable, Identifiable {
         }
         // One this app does not know goes on all the same.
         state = State(rawValue: text(.state)) ?? .cloning
+        stopped = ((try? told.decodeIfPresent(Bool.self, forKey: .stopped)) ?? nil) == true
         words = ((try? told.decodeIfPresent(Bool.self, forKey: .words)) ?? nil) == true
         since = ((try? told.decodeIfPresent(Double.self, forKey: .since)) ?? nil) ?? 0
     }

@@ -114,7 +114,8 @@ bilgisayarın projeleri yerinde kalır, soluktur ve bilgisayarının işaretinin
 Bağlantısını kestiğiniz bilgisayar, **Diğer › Bilgisayarlar**’dan yeniden
 bağlayana kadar listeden çıkar. **Projesiz**, bir bilgisayarda hiçbir projeye
 ait olmadan çalışanları tutar; klonlanan bir projenin de ne kadarının geldiğini
-söyleyen bir satırı vardır.
+söyleyen bir satırı vardır. Gelmeyen projenin satırı nedenini ya da onu sizin
+durdurduğunuzu söyler.
 
 Bir projeye uzun basınca **Yeni İş…**, onu ötekilerin üstünde tutan **En Üste
 Sabitle** ve listenin sonundaki **Arşivlenenler** satırına koyan **Arşivle**

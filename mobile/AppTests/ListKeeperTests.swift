@@ -371,6 +371,50 @@ import Testing
         #expect(computer.asked("coming").allSatisfy { $0 == ["coming", "c1"] })
     }
 
+    /// That a person stopped a project on its way is no failure: its row says it
+    /// quietly, and it is not among what needs somebody. And its chat works for
+    /// as long as the clone does, also before that says so itself.
+    @Test func aProjectStoppedOnItsWaySaysSoAndDidNotFail() throws {
+        defer { fleet.shutdown() }
+        let host = fleet.add(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "dev")))
+        host.state = .online
+        func tell(_ state: String) throws {
+            host.projects.take(
+                try ProjectCatalog(
+                    reading: Data(
+                        #"""
+                        {"version":1,"agents":[],"begin":1,"workspaces":[],
+                        "coming":[{"id":"c1","folder":"/code/gum","title":"gum","state":\#(state)}]}
+                        """#.utf8)), on: host)
+        }
+        func rows(_ filter: ListShows = .all) -> [String] {
+            let drawers = host.listing.drawers(on: host.id, called: "Studio")
+            let page = ListPage(drawers, ListOrder.fresh(drawers), filter: filter)
+            return page.rows.map { row in
+                guard row.kind == .project else { return "- \(page.look(row).state) \(page.look(row).line)" }
+                return "\(page.heading(row).state) \(page.heading(row).line)"
+            }
+        }
+        let why = "github.com did not answer."
+        try tell(#""failed","why":"\#(why)""#)
+        #expect(rows() == ["failed " + ChatWords.sentences(why)])
+        #expect(rows(.needsYou).count == 1)
+        try tell(#""failed","stopped":true"#)
+        #expect(rows() == ["quiet " + String(localized: "Stopped")])
+        #expect(rows(.needsYou).isEmpty)
+
+        var facts = Facts(id: 7)
+        (facts.program, facts.app, facts.title) = ("moonship", "claude-code", "Look into it")
+        host.facts[7] = facts
+        host.terminals[7] = Terminal(id: 7, host: host)
+        host.layout.rows = [.terminal(7)]
+        try tell(#""cloning","terminal":7"#)
+        #expect(rows() == ["quiet ", "- working " + String(localized: "Cloning…")])
+        // Once the files are there it says for itself how it goes.
+        try tell(#""trust","terminal":7"#)
+        #expect(rows() == ["quiet ", "- quiet "])
+    }
+
     /// The row of what is in front beside the list, whatever that is.
     @Test func theRowOfWhatIsInFrontIsLit() throws {
         defer { fleet.shutdown() }
