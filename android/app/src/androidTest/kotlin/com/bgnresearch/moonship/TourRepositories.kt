@@ -395,7 +395,7 @@ internal class TourRepositories : SceneTour() {
             // Back to before the message: the files of both, or of neither.
             open("Ask for the password")
             settle(14)
-            tap(tag("said-"))
+            tap("said-" + ui.runOnUiThread<String> { room.items.last { it.kind == "user" }.id })
             tap("said-edit")
             wait("rewind-files")
             settle(14)
