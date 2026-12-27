@@ -41,12 +41,12 @@ class ListBlocksTest {
 
     /** What a computer with these rows has for the list. Each agent is at rest but those in [states]; [wrote] says how long ago a person wrote to them. */
     private fun stock(rows: List<String>, states: Map<Int, String> = emptyMap(), pins: Set<Int> = emptySet(), wrote: Map<Int, Long> = emptyMap(), id: String = "", name: String = "",
-        here: Boolean = true, marks: Map<ListRow, ListMark> = emptyMap(), keeper: String? = null): Stock {
+        here: Boolean = true, lost: Boolean = false, marks: Map<ListRow, ListMark> = emptyMap(), keeper: String? = null): Stock {
         val listing = listing(rows)
         val ids = listing.workspaces.flatMap { it.terminals }.sorted()
         val times = if (wrote.isEmpty()) null else WroteTimes(emptyMap(), wrote.mapValues { (_, ago) -> Wrote(now - ago, now - ago) }, emptyMap())
         return Stock(listing.workspaces, Sidebar(ids.map { Pane.Terminal(it) }, pins = pins, list = ListMarks(marks = marks, wrote = times)),
-            ids.associateWith { Tab.of(Facts(it, title = "Agent $it", program = "claude", app = "claude-code", status = states[it] ?: "idle", message = "Said")) }, id, name, here, keeper = keeper)
+            ids.associateWith { Tab.of(Facts(it, title = "Agent $it", program = "claude", app = "claude-code", status = states[it] ?: "idle", message = "Said")) }, id, name, here, lost, keeper = keeper)
     }
 
     /** Orbit with a task, Atlas, Lumen with two agents, and Kite. */
@@ -193,6 +193,16 @@ class ListBlocksTest {
         // Of one alone it is said nowhere.
         val one = shown(ListChoice(only = "b"))
         assertEquals("atlas a1" to null, one.stand() to (one.first() as ProjectRow).on)
+    }
+
+    @Test fun theComputerHereIsNamedAmongOthersWhileItDoesNotAnswer() {
+        fun here(lost: Boolean) = stock(listOf(row("orbit", null, listOf(1))), wrote = mapOf(1 to 60), id = "a", name = "Studio", lost = lost)
+        val there = stock(listOf(row("atlas", null, listOf(1))), wrote = mapOf(1 to 600), id = "b", name = "workbench", here = false)
+        fun List<Row>.on() = filterIsInstance<ProjectRow>().map { it.on }
+        assertEquals(listOf(ProjectRow.On.Here, ProjectRow.On.There), listOf(here(lost = true), there, now = now).on())
+        assertEquals(listOf(null, ProjectRow.On.There), listOf(here(lost = false), there, now = now).on())
+        // The only one there is has its name over the list.
+        assertEquals(listOf(null), listOf(here(lost = true), now = now).on())
     }
 
     @Test fun ofTwoThatWereWrittenInSinceTheLastOneComesFirst() {

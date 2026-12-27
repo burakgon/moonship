@@ -240,14 +240,14 @@ internal fun told(blocks: List<Block>, now: Long, hideEmpty: Boolean = false): L
  * A filter shows what it names and nothing that was put away, under its project, whatever drawer is shut: what needs the person (it asks, it failed; a question that sleeps too),
  * what works, what was looked at since [startOfDay], or what is archived. So does a search: of a project that is found, by the name of its computer too, all there is.
  *
- * With [several] computers a project of another one says whose it is, and one of the computer here only where another has one of the same name. */
+ * With [several] computers a project of another one says whose it is, and one of the computer here only where another has one of the same name, or while that does not answer. */
 internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, choice: ListChoice = ListChoice(), several: Boolean = false, startOfDay: Long = 0,
     open: (String) -> Boolean = { false }): List<Row> {
     val names = blocks.filterNot { it.archived }.groupBy({ it.root.isEmpty() to it.name }, { it.stock.id }).filterValues { it.distinct().size > 1 }.keys
     fun on(block: Block) = when {
         !several || choice.only != null -> null
         !block.stock.here -> ProjectRow.On.There
-        block.root.isEmpty() to block.name in names -> ProjectRow.On.Here
+        block.stock.lost || block.root.isEmpty() to block.name in names -> ProjectRow.On.Here
         else -> null
     }
     fun heading(block: Block, open: Boolean?, pieces: List<Piece>): Row {
