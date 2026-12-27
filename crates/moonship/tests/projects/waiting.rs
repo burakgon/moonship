@@ -683,6 +683,43 @@ fn a_file_that_is_on_its_way_is_waited_for_by_its_name() {
     }
 }
 
+/// Whatever this computer keeps of its orders was written `days` ago.
+fn passes(host: &Host, days: u64) {
+    let at = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+    for one in fs::read_dir(host.0.join("state/restore.projects.begun")).unwrap().flatten() {
+        fs::File::options().write(true).open(one.path()).unwrap().set_modified(at).unwrap();
+    }
+}
+
+#[test]
+fn a_start_that_waits_for_days_is_not_forgotten_when_something_else_begins() {
+    let host = Host::new();
+    super::begin::named(&host);
+    host.install("bin/codex", RECORD);
+    let photo = host.0.join("came.jpg");
+    fs::write(&photo, "a photo").unwrap();
+    let new = |n: u32, more: &str| host.ok(&["projects", "begin", &key(n), &format!(r#"{{"kind":"new","folder":"{}"{more}}}"#, host.0.join(format!("orbit-{n}")).display())]);
+    let waits = start("codex", "Look at this", r#","awaits":[{"name":"photo.jpg","from":"iPhone"}]"#);
+    let terminal = integer(&new(1, &waits), "terminal");
+    begins(&host, terminal);
+    new(2, "");
+    passes(&host, 2);
+    new(3, "");
+    let kept = |n: u32| host.0.join("state/restore.projects.begun").join(key(n)).exists();
+    assert_eq!([kept(1), kept(2), kept(3)], [true, false, true]);
+    host.ok(&["projects", "begin-file", &key(1), "photo.jpg", photo.to_str().unwrap()]);
+    runs(&host, terminal);
+    assert_eq!(fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap(), format!("--\0Look at this\n\n[Attached file: {}]\0", photo.display()));
+    // It is as any other then, and one that waits still goes with its words.
+    begins(&host, integer(&new(4, &waits), "terminal"));
+    passes(&host, 2);
+    new(5, "");
+    assert_eq!([kept(1), kept(4)], [false, true]);
+    passes(&host, 31);
+    new(6, "");
+    assert!(!kept(4));
+}
+
 #[test]
 fn whoever_leaves_with_a_message_in_their_field_holds_nobody_up() {
     let host = at_the_gate();

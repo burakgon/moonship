@@ -17,7 +17,7 @@ use std::time::Duration;
 
 /// So long what a person wrote for a clone that did not end is kept, and so
 /// long the rest of one, in seconds.
-const WORDS: u64 = 30 * 86_400;
+pub(super) const WORDS: u64 = 30 * 86_400;
 const REST: u64 = 86_400;
 /// So long a start's program has until its conversation is there.
 const BEGINS: u64 = 60_000_000_000;

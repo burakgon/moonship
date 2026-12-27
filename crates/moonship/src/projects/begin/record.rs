@@ -3,7 +3,8 @@
 //! answer was lost on its way, and after Moonship here started again. Each is
 //! a file of its own beside the clones', written before the first thing is
 //! made and at every step, and kept for a day; one of a clone that did not end
-//! for as long as that is shown, since what was written is in it.
+//! for as long as that is shown, and one that waits for its person for as long,
+//! since what was written is in it.
 use crate::chat::journal;
 use crate::chat::js::J;
 use std::path::PathBuf;
@@ -152,14 +153,23 @@ impl Record {
         }
     }
 
-    /// Lets go of those older than a day, but for the ones in `held`.
+    /// Whether something waits in it: for its person, or for a file.
+    fn waits(&self) -> bool {
+        self.step() == step::COMING && !self.str("chat").is_empty()
+    }
+
+    /// Lets go of those older than a day, but for the ones in `held`, and for
+    /// one that waits, which is kept as long as words are.
     pub fn sweep(held: &[String]) {
         let Some(entries) = all().and_then(|all| std::fs::read_dir(all).ok()) else { return };
         let now = SystemTime::now();
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(key) = name.to_str().map(|name| name.split_once('.').map_or(name, |(key, _)| key)).filter(|key| super::super::valid_id(key)) else { continue };
-            let old = entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age.as_secs() > KEPT));
+            // As old as what it says: what lies beside it is written once.
+            let said = Self::path(key).and_then(|path| path.metadata().ok()).or_else(|| entry.metadata().ok());
+            let age = said.and_then(|meta| now.duration_since(meta.modified().ok()?).ok()).map_or(0, |age| age.as_secs());
+            let old = age > KEPT && (age > super::coming::WORDS || !Self::read(key).is_some_and(|record| record.waits()));
             if old && !held.iter().any(|kept| kept == key) {
                 Self::forget(key);
             }
