@@ -890,6 +890,8 @@ pub(crate) struct Catalog {
     /// The rows that left the list as it was read, each with the one that it
     /// is ([`Self::put_right`]).
     instead: BTreeMap<String, String>,
+    /// The rows made since anyone looked ([`Self::take_made`]).
+    made: Vec<String>,
     /// Workspaces being deleted, each by the client that asked for it.
     leaving: Vec<(String, RawFd)>,
     /// A worker choosing a task name can still be busy creating its checkout.
@@ -1039,6 +1041,7 @@ impl Catalog {
             repositories,
             roots,
             instead: BTreeMap::new(),
+            made: Vec::new(),
             leaving: Vec::new(),
             starting: BTreeMap::new(),
             heads: Default::default(),
@@ -1124,6 +1127,28 @@ impl Catalog {
     /// its folder.
     fn known<'a>(&'a self, w: &'a Workspace) -> Option<&'a str> {
         self.repositories.kept().root_at(&w.id, &w.folder).or_else(|| self.roots.get(&w.id).map(String::as_str))
+    }
+
+    /// The folder of the project that row `id` is of, as the list tells it:
+    /// "" where it is of none, and nothing while nobody has seen it yet.
+    pub fn root(&self, id: &str) -> Option<&str> {
+        self.data.workspaces.iter().find(|w| w.id == id).map_or(Some(""), |w| self.known(w))
+    }
+
+    /// Whether a saved row is of the project at `root`, or may be; what is
+    /// in no project always has its place.
+    pub fn has_project(&self, root: &str) -> bool {
+        root.is_empty() || self.project(root).is_ok()
+    }
+
+    /// Every row there is, by its id.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.data.workspaces.iter().chain(&self.temps).map(|w| w.id.as_str())
+    }
+
+    /// The rows made since this was asked last.
+    pub fn take_made(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.made)
     }
 
     fn write_order(&self, order: &Order) -> Result<(), String> {
@@ -1388,6 +1413,7 @@ impl Catalog {
             self.temps.pop();
             return Err(TEMP_STORAGE.into());
         }
+        self.made.push(id.clone());
         self.changed();
         Ok(id)
     }
@@ -1763,8 +1789,10 @@ impl Catalog {
     fn put(&mut self, id: String, folder: &str, title: &str, additional: bool, root: Option<String>) -> Result<(), String> {
         let mut data = self.data.clone();
         self.see(&id, root);
-        data.workspaces.push(Workspace { id, folder: folder.into(), title: title.into(), additional, temp: false });
-        self.save(data)
+        data.workspaces.push(Workspace { id: id.clone(), folder: folder.into(), title: title.into(), additional, temp: false });
+        self.save(data)?;
+        self.made.push(id);
+        Ok(())
     }
 
     /// The project of a row that is about to be saved, as the Core saw it.

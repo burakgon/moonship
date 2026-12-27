@@ -170,7 +170,7 @@ fn a_shell_can_still_split_if_projects_became_unreadable_during_handoff() {
 }
 
 #[test]
-fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_content() {
+fn a_bridge_follower_learns_about_changes_elsewhere_and_no_name_a_person_gave() {
     let (there, here) = (Host::new(), Host::new());
     here.bridge_to(&there);
     let mut watcher = here.client(19, &[]);
@@ -180,8 +180,12 @@ fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_co
     let card = there.ok(&["projects", "add", folder.to_str().unwrap()]);
     let id = field(&card, "id");
     let news = watcher.read();
-    assert_eq!(sidebar_of(&news).clock_end, 1 + 5 * 4 + 2 * 8 + 3 * 4 + 8);
-    assert!(!String::from_utf8_lossy(&news).contains("Private name"));
+    // The project is told by its folder, with when its person last wrote
+    // there and looked, and by nothing else.
+    let told = sidebar_of(&news);
+    assert_eq!(told.clock_end, 1 + 5 * 4 + 2 * 8 + 3 * 4 + 8);
+    assert_eq!(told.wrote.iter().map(|one| (one.0, one.1.as_str())).collect::<Vec<_>>(), [(0, id), (2, folder.to_str().unwrap())]);
+    assert_eq!(String::from_utf8_lossy(&news).matches("Private name").count(), 1);
     let added = revision_of(&news);
     assert_ne!(first, added);
     let now = || here.client(12, &[]).projects_revision();
@@ -191,6 +195,7 @@ fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_co
     there.ok(&["projects", "share", id, "Private title"]);
     let shared = now();
     assert_ne!(shared, added);
+    assert!(!String::from_utf8_lossy(&here.client(12, &[]).read()).contains("Private title"));
     there.ok(&["close", "1"]);
     let closed = now();
     assert_ne!(closed, shared);

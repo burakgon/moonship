@@ -296,6 +296,8 @@ pub const TABLE: &[Line] = &[
     line(Request::LIST_TAG, &["snooze"], 3, Need::Own("snooze another Terminal's row")),
     line(Request::LIST_TAG, &["restore"], 2, Need::Own("bring back another Terminal's row")),
     line(Request::LIST_TAG, &["notify"], 2, Need::Own("post a notification in another Terminal's name")),
+    // That the person wrote in a chat: its own program says it.
+    line(Request::LIST_TAG, &["wrote"], 2, Need::Own("say that you wrote in another Terminal")),
     // updates. One that asks something is answered in its Terminal, which
     // comes in front of the person: theirs to ask for.
     line(Request::UPDATES_TAG, &["show"], 2, Need::Person("bring an update's Terminal to the front")),

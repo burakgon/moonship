@@ -366,7 +366,8 @@ pub enum Request {
     /// `Failed`; a Core before 0.29 does not read it and answers `Failed`, as
     /// one before does to each of the later words. `worked MILLISECONDS` asks
     /// which agents worked in a Terminal since then, and where, for a chat
-    /// whose turn ends.
+    /// whose turn ends. `wrote TERMINAL` (0.50) says that a person wrote in
+    /// that chat: its own program does, for its own Terminal.
     List(Vec<String>),
     /// The updates and installs of agents this computer keeps (ADR 0069), in
     /// words: `list`; `start ENTRY…`, each as `updates::Entry::asked` writes

@@ -482,6 +482,9 @@ impl Core {
             answer: String::new(),
         };
         self.layout.consultations.push(turn.clone(), expired);
+        if user {
+            self.wrote(terminal, seconds());
+        }
         self.wake_helper(terminal);
         Ok(Reply::Turns(vec![turn]))
     }

@@ -106,6 +106,8 @@ impl Core {
             // What the worker saw that looks at every row after a start.
             ["rows-seen", rows @ ..] if rows.len() % 3 == 0 => {
                 self.projects.seen(rows.as_chunks::<3>().0);
+                // Which projects are gone is known only now.
+                self.forget_gone();
                 Ok(Reply::Text { text: String::new() })
             }
             ["repositories-gone", root, folders @ ..] => {
@@ -145,6 +147,7 @@ impl Core {
             // shows of it: every window and phone reads the list again.
             ["moved", from, to] => {
                 self.projects.moved(from, to);
+                self.list.rows.moved(from, to);
                 Ok(Reply::Text { text: String::new() })
             }
             ["list-changed"] => {
@@ -219,8 +222,9 @@ impl Core {
         // A temp project kept: its Terminals come back after a reboot from
         // now, so what comes back is written at once, not with the next
         // change of the layout.
-        if matches!(args, ["keep", _]) && matches!(result, Ok(Reply::ProjectSnapshot(_))) {
+        if let (["keep", id], Ok(Reply::ProjectSnapshot(_))) = (args, &result) {
             self.restore_changed = true;
+            self.wrote_as(id);
         }
         match result {
             Ok(Reply::ProjectSnapshot(mut snapshot)) if titles => {
@@ -264,7 +268,7 @@ impl Core {
 
     /// Whether a scheduled task's run asks: what it starts is no start of
     /// the person's, and the next one opens on nothing of it.
-    fn is_run(&self, client: RawFd) -> bool {
+    pub(super) fn is_run(&self, client: RawFd) -> bool {
         let Some(pid) = sys::peer_pid(client).map(|pid| pid as Pid) else { return false };
         self.runs.get(&pid).is_some_and(|since| sys::process(pid).is_some_and(|process| process.started == *since))
     }

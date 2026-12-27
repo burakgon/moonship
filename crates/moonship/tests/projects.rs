@@ -300,13 +300,19 @@ impl Client {
 /// ends. What 0.29 tells after the clock is read whole, in its order, to the
 /// frame's end: the profiles and the awake flag; then, where there is any,
 /// each Terminal's workspace, the rows put away, the workspaces muted, the
-/// rows looked at lately, the notifications and the awake flag again.
+/// rows looked at lately, the notifications and the awake flag again. After
+/// that comes what later ones added, each with the flag once more: the
+/// Helpers with a chat, the agents asleep, the updates, and when a person
+/// last wrote in what the list shows (0.50).
 struct Told {
     projects: u64,
     named: usize,
     since: Vec<(u32, u64)>,
     clock: u64,
     clock_end: usize,
+    /// Of each workspace (0), agent's Terminal (1) and project (2) by its
+    /// key: when they last wrote there, and looked.
+    wrote: Vec<(u32, String, u64, u64)>,
 }
 
 fn sidebar_of(frame: &[u8]) -> Told {
@@ -324,9 +330,10 @@ fn sidebar_of(frame: &[u8]) -> Told {
             self.take(8);
             u64::from_le_bytes(self.0[self.1 - 8..self.1].try_into().unwrap())
         }
-        fn str(&mut self) {
+        fn str(&mut self) -> String {
             let n = self.u32() as usize;
             self.take(n);
+            String::from_utf8(self.0[self.1 - n..self.1].to_vec()).unwrap()
         }
         /// A count, then each one's number and a word: how many.
         fn named(&mut self) -> usize {
@@ -351,7 +358,7 @@ fn sidebar_of(frame: &[u8]) -> Told {
         }
         fn row(&mut self) {
             match self.u32() {
-                0 => self.str(),
+                0 => drop(self.str()),
                 1 => drop(self.u32()),
                 kind => panic!("no row put away of kind {kind}"),
             }
@@ -403,8 +410,19 @@ fn sidebar_of(frame: &[u8]) -> Told {
         }
         at.take(4);
     }
+    let mut wrote = Vec::new();
+    if at.1 < frame.len() {
+        at.named();
+        at.take(4);
+        let asleep = at.u32() as usize;
+        at.take(12 * asleep + 4);
+        at.str();
+        at.take(4);
+        wrote.extend((0..at.u32()).map(|_| (at.u32(), at.str(), at.u64(), at.u64())));
+        at.take(4);
+    }
     assert_eq!(at.1, frame.len(), "more in the Sidebar than it tells");
-    Told { projects, named, since, clock, clock_end }
+    Told { projects, named, since, clock, clock_end, wrote }
 }
 
 /// The revision of the projects in a Sidebar of no chats and no agents.
@@ -596,6 +614,9 @@ mod who;
 
 #[path = "projects/temps.rs"]
 mod temps;
+
+#[path = "projects/wrote.rs"]
+mod wrote;
 
 #[path = "projects/repositories.rs"]
 mod repositories;

@@ -82,7 +82,7 @@ impl Keyed {
 /// Whether `bytes` are keys, or a paste: a window writes where the mouse is,
 /// whether it is in front, and to Codex when a key is let go of, too, of
 /// which a program may show nothing.
-fn keys(bytes: &[u8]) -> bool {
+pub(super) fn keys(bytes: &[u8]) -> bool {
     let let_go = bytes.starts_with(b"\x1b[") && matches!(bytes, [.., b':', b'3', _]);
     !let_go && ![&b"\x1b[<"[..], b"\x1b[M", b"\x1b[I", b"\x1b[O"].iter().any(|told| bytes.starts_with(told))
 }

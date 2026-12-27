@@ -20,6 +20,7 @@ mod files;
 mod opening;
 mod held;
 mod front;
+mod wrote;
 
 /// The longest line either side may send.
 pub const LINE_MAX: usize = 4 << 20;
@@ -768,6 +769,9 @@ impl Host {
         self.awake((working || behind) && !self.driver.follows());
         self.talk.publish_state();
         self.tell_all();
+        if self.talk.take_wrote() {
+            wrote::tell(&self.path);
+        }
         // The answers the panels waited for go to whoever asked.
         for (key, line) in self.talk.take_later() {
             let Some(fd) = self.later.remove(&key) else { continue };

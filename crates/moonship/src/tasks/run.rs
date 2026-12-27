@@ -477,7 +477,9 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     for path in task.file_paths() {
         files.push(J::from(chat.upload(&path)?));
     }
-    let sent = chat.ask(J::obj().with("do", "send").with("text", task.words.as_str()).with("files", J::Arr(files)).with("when", "now"))?;
+    // The conversation is the task's own: its words stand there as any first
+    // ones do. That no person wrote them now is for the lists alone.
+    let sent = chat.ask(J::obj().with("do", "send").with("text", task.words.as_str()).with("files", J::Arr(files)).with("when", "now").with("scheduled", true))?;
     let message = sent.str("id").ok_or("The chat did not take the words.")?.to_owned();
     let (end, said) = follow(task, run, &mut chat, &message, true)?;
     why.push_str(&said);

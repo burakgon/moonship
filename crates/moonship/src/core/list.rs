@@ -25,7 +25,7 @@ const POSTS: usize = 30;
 
 #[derive(Default)]
 pub(super) struct List {
-    rows: Rows,
+    pub(super) rows: Rows,
     notices: Notices,
     /// How many times each Terminal's agent came to need the person, as
     /// last heard: one more is a notification.
@@ -61,6 +61,17 @@ pub(super) struct List {
     plans: BTreeMap<u32, (PlanStop, bool)>,
     /// Whether those of all Terminals were heard once.
     heard_plans: bool,
+    /// The Terminals opened since anyone looked, and whether each is for an
+    /// agent ([`Core::began`]).
+    pub(super) opened: Vec<(u32, bool)>,
+    /// What a person typed in each Terminal last, until it is known whether
+    /// its agent works by it.
+    pub(super) typed: BTreeMap<u32, wrote::Keys>,
+    /// When they last wrote in the workspaces whose project nobody has seen
+    /// yet, and looked at them.
+    pub(super) unplaced: BTreeMap<String, (u64, u64)>,
+    /// The catalog's revision as the rows of what left it were forgotten.
+    pub(super) catalog: u64,
 }
 
 impl List {
@@ -110,6 +121,7 @@ impl List {
     /// What changed in the last second is written as the Core ends, or as
     /// another version takes over from it.
     pub(super) fn settle(&mut self) {
+        self.rows.tell_owed(u64::MAX);
         if self.unwritten() {
             self.write();
         }
@@ -264,6 +276,15 @@ impl Core {
     pub(super) fn list_restored(&mut self, opened: &BTreeMap<u32, u32>) {
         self.list.rows.renumber(opened);
         self.list.notices.renumber(opened);
+        // They are what they were, not begun now.
+        self.list.opened.clear();
+        self.projects.take_made();
+    }
+
+    /// Terminal `new` goes on with the conversation of `old`, in its place.
+    pub(super) fn list_goes_on(&mut self, old: u32, new: u32) {
+        self.list.rows.goes_on(old, new);
+        self.list.opened.retain(|(id, _)| *id != new);
     }
 
     /// What the Sidebar tells of the list: the rows put away, the
@@ -274,7 +295,8 @@ impl Core {
         // the others from its own list (0.31).
         let unread = u32::try_from(self.list.notices.unread_of(&crate::notifications::FIRST_KINDS)).unwrap_or(u32::MAX);
         let plans = self.terminals.iter().filter_map(|(&id, t)| Some((id, plan_stop(t)?))).collect();
-        layout::Sidebar { list, notices: (self.list.notices.revision(), unread), plans, ..sidebar }
+        let wrote = self.list.rows.wrote();
+        layout::Sidebar { list, notices: (self.list.notices.revision(), unread), plans, wrote, tells_wrote: true, ..sidebar }
     }
 
     /// Once a turn: notes what the agents came to, wakes the rows whose
@@ -306,17 +328,24 @@ impl Core {
             let terminals = &self.terminals;
             self.list.heard.retain(|id, _| terminals.contains_key(id));
             self.list.posts.retain(|id, _| terminals.contains_key(id));
+            self.list.typed.retain(|id, _| terminals.contains_key(id));
+            self.list.rows.closed(|id| terminals.contains_key(&id));
             // What a program posted is replaced by none once it ended.
             self.list.notices.forget_programs(|id| !terminals.contains_key(&id));
         }
         // What the person looks at, they have seen.
         let focus = self.layout.focused();
         if focus != self.list.focus {
-            self.list.focus = focus;
+            // Until now they looked at what they leave.
+            let left = std::mem::replace(&mut self.list.focus, focus);
+            if let Some(id) = left.filter(|id| self.terminals.contains_key(id)) {
+                self.looked(id, now);
+            }
             if let Some(id) = focus.filter(|id| self.terminals.contains_key(id)) {
                 self.looked_at(id, now);
             }
         }
+        self.tend_wrote(&changed, due);
         if self.list.notices.unread() > 0 && (self.layout_changed || !changed.is_empty()) {
             let (layout, terminals) = (&self.layout, &self.terminals);
             // An agent's is read once its Terminal is no longer unseen, but for
@@ -414,7 +443,8 @@ impl Core {
     /// Terminal `id` is asked for. Where it was only handed the front, they
     /// come to it now, though it is where it was.
     pub(super) fn come_to(&mut self, id: u32) {
-        if std::mem::take(&mut self.list.handed) && self.layout.focused() == Some(id) {
+        // Nor did they look at one that was only handed it, which they leave.
+        if std::mem::take(&mut self.list.handed) && self.terminals.contains_key(&id) {
             self.list.focus = None;
         }
     }
@@ -423,6 +453,7 @@ impl Core {
     /// posted of it or of its workspace by another part is read.
     fn looked_at(&mut self, id: u32, now: u64) {
         let tab = self.layout.tab_of(id);
+        self.looked(id, now);
         self.list.rows.touch(Row::Terminal(tab), now);
         let workspace = self.layout.workspaces.get(&id).cloned();
         if let Some(ws) = &workspace {
@@ -452,13 +483,18 @@ impl Core {
         Reply::Text { text: self.list.notices.json_of(most, &crate::notifications::known(kinds), &row) }
     }
 
+    /// What was deleted or closed is forgotten.
+    pub(super) fn forget_gone(&mut self) {
+        let (projects, terminals) = (&self.projects, &self.terminals);
+        self.list.rows.forget(|ws| projects.contains(ws), |id| terminals.contains_key(&id), |root| projects.has_project(root));
+        self.list.catalog = projects.revision();
+    }
+
     /// Marks Done the rows whose agents finished and that nobody looked at
     /// for as many days as the settings say: a task's workspace, or an
     /// agent in a project's own folder.
     fn sweep_untouched(&mut self, now: u64) {
-        // What was deleted or closed is forgotten.
-        let (projects, terminals) = (&self.projects, &self.terminals);
-        self.list.rows.forget(|ws| projects.contains(ws), |id| terminals.contains_key(&id));
+        self.forget_gone();
         let Some(days) = crate::settings::current().rings.done_after else { return };
         let before = now.saturating_sub(u64::from(days) * 24 * 3600);
         let mut rows: BTreeSet<Row> = self.layout.workspaces.values().filter(|ws| self.projects.facts(ws, &[]).is_ok_and(|f| f.shared)).map(|ws| Row::Workspace(ws.clone())).collect();
@@ -492,6 +528,9 @@ impl Core {
             self.layout_changed = true;
             self.list.armed = None;
         }
+        if self.list.rows.owed().is_some_and(|due| self.list.armed.is_some_and(|at| at > due.max(now + 1))) {
+            self.list.armed = None;
+        }
         if self.list.armed.is_none() {
             let snoozed = self.list.rows.marks().filter_map(|(_, mark)| match mark.put {
                 Put::Snoozed(until) => Some(until),
@@ -499,7 +538,7 @@ impl Core {
             });
             // A plan used up until its reset needs the person from then.
             let resets = self.list.plans.values().filter(|(stop, needs)| !needs && stop.case == crate::plan_stop::Case::UsedUp).filter_map(|(stop, _)| stop.until);
-            let next = snoozed.chain(resets).chain([self.list.swept + SWEEP]).min().unwrap_or(now + SWEEP).max(now + 1);
+            let next = snoozed.chain(resets).chain(self.list.rows.owed()).chain([self.list.swept + SWEEP]).min().unwrap_or(now + SWEEP).max(now + 1);
             if self.kq.after(TIMER, Duration::from_secs(next - now)).is_ok() {
                 self.list.armed = Some(next);
             }
@@ -540,6 +579,18 @@ impl Core {
             Ok(match words.as_slice() {
                 ["rows"] => Reply::Text { text: self.list.rows.json() },
                 ["worked", since] => Reply::Text { text: self.worked(since.parse().map_err(|_| format!("not a number: {since}"))?)? },
+                // A chat says it of its own Terminal, or of the one it
+                // follows, once for each message and answer of the person's
+                // (0.50).
+                ["wrote", id] => {
+                    let id: u32 = id.parse().map_err(|_| format!("not a number: {id}"))?;
+                    own(self, &Row::Terminal(self.layout.tab_of(id)), "say that you wrote in another Terminal")?;
+                    if !self.terminals.contains_key(&id) {
+                        return Err(format!("no terminal {id}"));
+                    }
+                    self.wrote(id, now);
+                    done("true")
+                }
                 // A client tells the kinds it knows (0.31); one that does not
                 // is told of the first kinds alone, its count with them.
                 ["notifications"] => self.notices_told(crate::notifications::MOST, None),

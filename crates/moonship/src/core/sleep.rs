@@ -130,6 +130,21 @@ fn is_return(bytes: &[u8]) -> bool {
     matches!(bytes, b"\r" | b"\n" | b"\r\n" | b"\x1bOM" | b"\x1b[13u" | b"\x1b[13;1u" | b"\x1b[13;1:1u")
 }
 
+/// Whether there is a Return among these bytes, alone or behind words that
+/// go in at once: none that is part of a paste, where it begins a line.
+pub(super) fn returns(mut bytes: &[u8]) -> bool {
+    const PASTE: [&[u8]; 2] = [b"\x1b[200~", b"\x1b[201~"];
+    let find = |bytes: &[u8], what: &[u8]| bytes.windows(what.len()).position(|at| at == what);
+    while let Some(start) = find(bytes, PASTE[0]) {
+        if bytes[..start].contains(&b'\r') {
+            return true;
+        }
+        let Some(end) = find(&bytes[start..], PASTE[1]) else { return false };
+        bytes = &bytes[start + end + PASTE[1].len()..];
+    }
+    is_return(bytes) || bytes.contains(&b'\r')
+}
+
 /// Whether these bytes only tell where the mouse is, or whether the window
 /// has the keys: nothing was typed.
 pub(super) fn only_points(mut bytes: &[u8]) -> bool {
@@ -1079,6 +1094,9 @@ mod tests {
     fn return_is_told_from_every_other_key_and_the_mouse_from_typing() {
         assert!([&b"\r"[..], b"\n", b"\x1b[13u", b"\x1bOM"].iter().all(|bytes| is_return(bytes)));
         assert!(![&b"y\r"[..], b" ", b"\x1b[13;2u", b"\x1b[200~\r\x1b[201~", b""].iter().any(|bytes| is_return(bytes)));
+        // Behind words it is one too; in a paste it begins a line.
+        assert!([&b"\r"[..], b"\x1b[13u", b"fix it\r", b"\x1b[200~two\rlines\x1b[201~\r", b"y\r\x1b[200~a\rb"].iter().all(|bytes| returns(bytes)));
+        assert!(![&b"fix it"[..], b"\x1b[13;2u", b"\x1b[13;1:3u", b"\x1b[200~two\rlines\x1b[201~", b"\x1b[200~two\rlines", b""].iter().any(|bytes| returns(bytes)));
         assert!([&b"\x1b[I"[..], b"\x1b[O", b"\x1b[<35;10;4M\x1b[<0;10;4m", b"\x1b[M !!", b"\x1b[35;10;4M"].iter().all(|bytes| only_points(bytes)));
         assert!(![&b"\x1b[A"[..], b"a", b"\x1b[<35;10;4Ma", b"\x1b[M", b"\x1b[3~", b"\x1b"].iter().any(|bytes| only_points(bytes)));
     }

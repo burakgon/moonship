@@ -593,7 +593,7 @@ pub(crate) enum Holder<'a> {
 
 /// Takes `path` along where the folder `from` moved to `to` and it is that
 /// folder or lies in it.
-pub(super) fn follow(path: &mut String, from: &str, to: &str) {
+pub(crate) fn follow(path: &mut String, from: &str, to: &str) {
     if holds(from, path) {
         *path = format!("{to}{}", &path[from.len()..]);
     }

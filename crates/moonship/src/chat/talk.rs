@@ -156,6 +156,18 @@ fn task_of(who: &Who, request: &J) -> Option<J> {
     Some(marked)
 }
 
+/// Whether `request` is what the person writes: a message of theirs, or
+/// their answer to a question, an approval or a plan. Not what a program
+/// says, a scheduled task or the chat itself at its plan's reset, nor a
+/// message that only goes back to its place.
+fn by_the_person(who: &Who, request: &J) -> bool {
+    !who.inside && !who.at_reset() && match request.str("do") {
+        Some("send") => task_of(who, request).is_none() && !request.flag("scheduled") && !request.flag("hold"),
+        Some("answer") => true,
+        _ => false,
+    }
+}
+
 /// Who asks: a program in one of the person's Terminals, or the person
 /// from a window, a phone or a shell outside Moonship.
 #[derive(Debug, Clone, Default)]
@@ -347,6 +359,8 @@ pub struct Talk {
     /// Of what waits, the messages sent since the queue is held, which wait
     /// for the agent alone: what holds the others does not hold these.
     past: Vec<String>,
+    /// The person wrote or answered since that was asked last.
+    wrote: bool,
 }
 
 /// What an answer's text named, by a mark of the text: where its pictures
@@ -519,6 +533,7 @@ impl Talk {
             helper: false,
             named: HashMap::new(),
             past: Vec::new(),
+            wrote: false,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -2275,6 +2290,7 @@ impl Talk {
                 _ => Err(format!("Moonship {} does not know “{what}”.", env!("CARGO_PKG_VERSION"))),
             }
         };
+        self.wrote |= result.is_ok() && by_the_person(who, request);
         let answer = match result {
             Ok(J::Obj(members)) => {
                 let mut answer = J::obj().with("re", key.as_str()).with("ok", true);
@@ -2291,6 +2307,11 @@ impl Talk {
         }
         .text();
         if reads { answer } else { self.remember(key, answer) }
+    }
+
+    /// Whether the person wrote or answered here since this was asked last.
+    pub fn take_wrote(&mut self) -> bool {
+        std::mem::take(&mut self.wrote)
     }
 
     /// Keeps `answer` for the request with `key`, should it be asked again.
@@ -3460,6 +3481,37 @@ mod tests {
         }
         for person in ["", r#","by":"""#, r#","by":"Terminal""#] {
             assert_eq!(sent_by(&user(person)), None, "{person}");
+        }
+    }
+
+    /// Lists go by when the person last wrote: their messages and answers are
+    /// that, and nothing else is.
+    #[test]
+    fn a_message_and_an_answer_of_the_persons_are_what_they_wrote_and_nothing_else_is() {
+        let (mut t, mut d) = (talk("wrote"), Taker::default());
+        t.put(request(r#"{"id":"i3","kind":"ask","of":"allow","title":"Run?","choices":[{"id":"allow","name":"Allow"}],"state":"open"}"#));
+        let mut says = |who: &Who, text: &str| {
+            t.request(who, &request(text), &mut d);
+            (t.take_wrote(), t.take_wrote())
+        };
+        let agent = Who { inside: true, by: "Terminal 4".into() };
+        assert_eq!(says(&person(), r#"{"key":"1","do":"send","text":"Fix the tests"}"#), (true, false));
+        // The same once more is no other message.
+        assert!(!says(&person(), r#"{"key":"1","do":"send","text":"Fix the tests"}"#).0);
+        assert!(says(&person(), r#"{"key":"2","do":"answer","ask":"i3","choice":"allow"}"#).0);
+        for (who, nothing) in [
+            (&agent, r#"{"key":"3","do":"send","text":"hi"}"#),
+            (&Who::reset(), r#"{"key":"4","do":"send","text":"continue"}"#),
+            (&person(), r#"{"key":"5","do":"send","text":"Look for news","task":{"id":"0123456789abcdef0123456789abcdef","name":"Nightly"}}"#),
+            (&person(), r#"{"key":"6","do":"send","text":"back again","hold":true,"place":0}"#),
+            (&person(), r#"{"key":"12","do":"send","text":"Look for news","when":"now","scheduled":true}"#),
+            (&person(), r#"{"key":"7","do":"send","text":" "}"#),
+            (&person(), r#"{"key":"8","do":"answer","ask":"i3","choice":"allow"}"#),
+            (&person(), r#"{"key":"9","do":"page"}"#),
+            (&person(), r#"{"key":"10","do":"draft","text":"Not yet"}"#),
+            (&person(), r#"{"key":"11","do":"stop"}"#),
+        ] {
+            assert!(!says(who, nothing).0, "{nothing}");
         }
     }
 

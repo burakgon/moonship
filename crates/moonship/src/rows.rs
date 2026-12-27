@@ -141,6 +141,12 @@ pub struct Rows {
     /// When the person last looked at each row: what "Mine today" and a
     /// row untouched for days are measured by.
     touched: BTreeMap<Row, u64>,
+    /// When they last wrote in each place and looked at it: what the lists
+    /// go by. Those of another Keeper's Terminals wait as `waiting` does.
+    times: BTreeMap<(Place, String), Times>,
+    waiting_times: BTreeMap<u32, Times>,
+    /// Whether that is kept at all: a file of before tells nothing of it.
+    keeps_times: bool,
     owner: Owner,
     /// Counts each change, so that whoever shows it knows to look again.
     revision: u64,
@@ -262,10 +268,11 @@ impl Rows {
         woken
     }
 
-    /// Forgets what is of workspaces and Terminals that are no more:
-    /// `workspace` and `terminal` say which are.
-    pub fn forget(&mut self, workspace: impl Fn(&str) -> bool, terminal: impl Fn(u32) -> bool) {
-        let before = (self.marks.len(), self.muted.len());
+    /// Forgets what is of workspaces, Terminals and projects that are no
+    /// more: `workspace`, `terminal` and `project` say which are.
+    pub fn forget(&mut self, workspace: impl Fn(&str) -> bool, terminal: impl Fn(u32) -> bool, project: impl Fn(&str) -> bool) {
+        let kept = |rows: &Self| (rows.marks.len(), rows.muted.len(), rows.times.len());
+        let before = kept(self);
         self.marks.retain(|row, _| match row {
             Row::Workspace(id) => workspace(id),
             Row::Terminal(id) => terminal(*id),
@@ -278,7 +285,12 @@ impl Rows {
             Row::Workspace(id) => workspace(id),
             Row::Terminal(id) => terminal(*id),
         });
-        if before != (self.marks.len(), self.muted.len()) {
+        self.times.retain(|(kind, key), _| match kind {
+            Place::Workspace => workspace(key),
+            Place::Terminal => key.parse().is_ok_and(&terminal),
+            Place::Project => project(key),
+        });
+        if before != kept(self) {
             self.changed();
         }
     }
@@ -297,7 +309,104 @@ impl Rows {
                 self.muted.insert(Row::Terminal(new));
             }
         }
+        // One of which nothing was known stays so: it was not made now.
+        let mut waiting = std::mem::take(&mut self.waiting_times);
+        for (old, new) in opened {
+            self.times.insert((Place::Terminal, new.to_string()), waiting.remove(old).unwrap_or_default());
+        }
         self.changed();
+    }
+
+    /// Whether it is kept when the person wrote: from the first start of a
+    /// version that keeps it, which begins with what it finds.
+    pub fn keeps_times(&self) -> bool {
+        self.keeps_times
+    }
+
+    /// From now on it is kept.
+    pub fn begin_times(&mut self) {
+        self.keeps_times = true;
+        self.changed();
+    }
+
+    /// Notes that the person wrote in a place at the second `wrote`, or that
+    /// it was made then, and that they looked at it at `looked`; 0 is
+    /// neither. It is `now`: what a clock that was ahead noted does not stay
+    /// for as long as it was. The first after a while is news worth telling
+    /// at once, what follows within a minute goes with the next that is
+    /// told, once the minute is over at the latest ([`Rows::owed`]).
+    pub fn note(&mut self, kind: Place, key: &str, wrote: u64, looked: u64, now: u64) {
+        let at = (kind, key.to_owned());
+        if !self.times.contains_key(&at) {
+            let of_its_kind = || self.times.iter().filter(|((of, _), _)| *of == kind);
+            if of_its_kind().count() >= MOST
+                && let Some(oldest) = of_its_kind().min_by_key(|(_, times)| times.wrote.max(times.looked)).map(|(at, _)| at.clone())
+            {
+                self.times.remove(&oldest);
+            }
+        }
+        let times = self.times.entry(at).or_default();
+        // One of a clock that was ahead was now at the latest.
+        let later = |old: u64, new: u64| if old > now && new > 0 { new } else { old.min(now).max(new) };
+        (times.wrote, times.looked) = (later(times.wrote, wrote), later(times.looked, looked));
+        if times.owed().is_some_and(|due| due <= now) {
+            times.told = (times.wrote, times.looked);
+            self.changed();
+        }
+    }
+
+    /// When the person last wrote in a place and last looked at it; none
+    /// where nothing was ever noted of it.
+    pub fn times(&self, kind: Place, key: &str) -> Option<(u64, u64)> {
+        self.times.get(&(kind, key.to_owned())).map(|times| (times.wrote, times.looked))
+    }
+
+    /// The second at which something noted within a minute of what was told
+    /// before it is to be told itself.
+    pub fn owed(&self) -> Option<u64> {
+        self.times.values().filter_map(Times::owed).min()
+    }
+
+    /// Has what was owed by `now` told.
+    pub fn tell_owed(&mut self, now: u64) {
+        let mut any = false;
+        for times in self.times.values_mut().filter(|times| times.owed().is_some_and(|due| due <= now)) {
+            times.told = (times.wrote, times.looked);
+            any = true;
+        }
+        if any {
+            self.changed();
+        }
+    }
+
+    /// Forgets the Terminals that closed.
+    pub fn closed(&mut self, open: impl Fn(u32) -> bool) {
+        self.times.retain(|(kind, key), _| *kind != Place::Terminal || key.parse().is_ok_and(&open));
+    }
+
+    /// Terminal `new` goes on with what `old` had, which closes.
+    pub fn goes_on(&mut self, old: u32, new: u32) {
+        let times = self.times.remove(&(Place::Terminal, old.to_string())).unwrap_or_default();
+        self.times.insert((Place::Terminal, new.to_string()), times);
+        self.changed();
+    }
+
+    /// A project's folder moved, and with it those inside it.
+    pub fn moved(&mut self, from: &str, to: &str) {
+        let inside: Vec<_> = self.times.keys().filter(|(kind, root)| *kind == Place::Project && Path::new(root).starts_with(from)).cloned().collect();
+        for at in inside {
+            let Some(times) = self.times.remove(&at) else { continue };
+            let mut root = at.1;
+            crate::projects::repositories::follow(&mut root, from, to);
+            self.times.insert((Place::Project, root), times);
+            self.changed();
+        }
+    }
+
+    /// What the lists are told of it.
+    pub fn wrote(&self) -> Vec<Wrote> {
+        let known = self.times.iter().filter(|(_, times)| (times.wrote, times.looked) != (0, 0));
+        known.map(|((kind, key), times)| Wrote { kind: *kind, key: key.clone(), wrote: times.wrote, looked: times.looked }).collect()
     }
 
     /// Where it is kept: beside Restore's file, as `list`.
@@ -332,6 +441,14 @@ impl Rows {
         w.u32(touched.len() as u32);
         for (id, at) in touched {
             w.str(id).u64(at);
+        }
+        // Since 0.50 when the person last wrote in each place, a Terminal
+        // too: Restore gives it its new number.
+        if self.keeps_times {
+            w.u32(self.times.len() as u32);
+            for ((kind, key), times) in &self.times {
+                Wrote { kind: *kind, key: key.clone(), wrote: times.wrote, looked: times.looked }.write(&mut w);
+            }
         }
         w.finish()
     }
@@ -373,6 +490,15 @@ impl Rows {
         for _ in 0..count(&mut r, 12)? {
             let id = r.str()?;
             rows.touched.insert(Row::Workspace(id), r.u64()?);
+        }
+        let times = count(&mut r, Wrote::LEAST).and_then(|n| (0..n).map(|_| Wrote::read(&mut r)).collect::<Option<Vec<_>>>());
+        rows.keeps_times = times.is_some();
+        for Wrote { kind, key, wrote, looked } in times.into_iter().flatten().flatten() {
+            let times = Times { wrote, looked, told: (wrote, looked) };
+            match key.parse() {
+                Ok(id) if kind == Place::Terminal && theirs != owner => drop(rows.waiting_times.insert(id, times)),
+                _ => drop(rows.times.insert((kind, key), times)),
+            }
         }
         Some(rows)
     }
@@ -445,8 +571,8 @@ fn read_mark(r: &mut Reader) -> Option<Mark> {
 /// Bumped only when what an older version reads would be misread.
 const VERSION: u8 = 1;
 
-/// Far more than `MOST` marks take.
-const LARGEST: u64 = 1 << 20;
+/// Far more than `MOST` marks and times take.
+const LARGEST: u64 = 4 << 20;
 
 /// What a list of the window learns of the rows put away, at the end of
 /// the Sidebar the Core tells: each mark, and the rows muted, each by its
@@ -577,6 +703,27 @@ impl Wrote {
         }
     }
 }
+
+/// The same as it is kept, with what of it was told last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Times {
+    wrote: u64,
+    looked: u64,
+    told: (u64, u64),
+}
+
+impl Times {
+    /// From which second it is news: a minute after the last that was told,
+    /// and at once where a clock that was ahead told that. None where all of
+    /// it was told.
+    fn owed(&self) -> Option<u64> {
+        let news = |at: u64, told: u64| (at != told).then(|| if at < told { 0 } else { told.saturating_add(MINUTE) });
+        news(self.wrote, self.told.0).into_iter().chain(news(self.looked, self.told.1)).min()
+    }
+}
+
+/// How soon after another what a person writes is told again.
+const MINUTE: u64 = 60;
 
 /// The request that marks a row Done, from a window, the command line or
 /// another computer. `Why::Merged` applies only where the settings of the
@@ -710,6 +857,99 @@ mod tests {
         // The person said later: the snoozed one waits for its time.
         assert_eq!(rows.mark(&snoozed).map(|mark| mark.put), Some(Put::Snoozed(400)));
         assert_eq!(rows.wake(400, &BTreeSet::new(), |_| vec![(Going::Asks, 50)]), [snoozed]);
+    }
+
+    #[test]
+    fn when_a_person_wrote_reads_back_and_a_restored_terminal_has_its_own_again() {
+        let owner = (40, 7);
+        let mut rows = Rows::new(owner);
+        rows.touch(Row::Workspace(WS.into()), 90);
+        // A file of before tells nothing of it, and one of now also that
+        // there is nothing.
+        assert!(!Rows::decode(&rows.encode(), owner).unwrap().keeps_times());
+        rows.begin_times();
+        assert!(Rows::decode(&rows.encode(), owner).unwrap().keeps_times());
+        rows.note(Place::Workspace, WS, 100, 100, 100);
+        rows.note(Place::Terminal, "3", 0, 120, 120);
+        rows.note(Place::Terminal, "4", 130, 130, 130);
+        rows.note(Place::Project, "/work/orbit", 130, 130, 130);
+        rows.note(Place::Project, "", 0, 50, 130);
+        let bytes = rows.encode();
+        let same = Rows::decode(&bytes, owner).unwrap();
+        assert_eq!((same.wrote(), same.owed()), (rows.wrote(), None));
+        // What it had is all there for a version of before, which leaves the
+        // rest unread.
+        let plain = Rows { keeps_times: false, ..rows.clone() }.encode();
+        assert!(bytes[4..].starts_with(&plain[4..]));
+        // After a reboot the Terminals are another Keeper's.
+        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        assert_eq!((later.times(Place::Terminal, "3"), later.times(Place::Workspace, WS)), (None, Some((100, 100))));
+        later.renumber(&BTreeMap::from([(3, 12), (4, 13), (9, 14)]));
+        let of = |id: &str| later.times(Place::Terminal, id);
+        assert_eq!((of("12"), of("13"), of("14"), of("3")), (Some((0, 120)), Some((130, 130)), Some((0, 0)), None));
+        // One of which nothing is known is not told.
+        assert!(!later.wrote().iter().any(|one| one.key == "14"));
+        // A chat takes the place of the Terminal it goes on from.
+        later.goes_on(13, 20);
+        assert_eq!((later.times(Place::Terminal, "13"), later.times(Place::Terminal, "20")), (None, Some((130, 130))));
+        // Cut anywhere it reads as what is whole of it, or as nothing.
+        for end in 0..bytes.len() {
+            let mut cut = bytes[..end].to_vec();
+            if end > 4 {
+                let len = (end as u32 - 4).to_le_bytes();
+                cut[..4].copy_from_slice(&len);
+            }
+            assert!(Rows::decode(&cut, owner).is_none_or(|rows| rows.wrote().is_empty() && !rows.keeps_times()), "{end}");
+        }
+    }
+
+    #[test]
+    fn the_first_word_after_a_while_is_news_at_once_and_a_burst_only_once_a_minute() {
+        let mut rows = Rows::new((1, 1));
+        let told = |rows: &mut Rows, wrote: u64, now: u64| {
+            let before = rows.revision();
+            rows.note(Place::Terminal, "3", wrote, wrote, now);
+            rows.revision() != before
+        };
+        assert!(told(&mut rows, 5000, 5000));
+        assert!(!told(&mut rows, 5010, 5010) && !told(&mut rows, 5059, 5059));
+        // It is known all the same, and told once the minute is over.
+        assert_eq!((rows.times(Place::Terminal, "3"), rows.owed()), (Some((5059, 5059)), Some(5060)));
+        let before = rows.revision();
+        rows.tell_owed(5059);
+        assert_eq!(rows.revision(), before);
+        rows.tell_owed(5060);
+        assert!(rows.revision() != before && rows.owed().is_none());
+        // Another is no burst of this one, and an older word changes nothing.
+        let before = rows.revision();
+        rows.note(Place::Terminal, "4", 5061, 5061, 5061);
+        assert!(rows.revision() != before);
+        assert!(!told(&mut rows, 5012, 5130) && rows.times(Place::Terminal, "3") == Some((5059, 5059)));
+        assert!(told(&mut rows, 9000, 9000));
+        // A clock that was a day ahead and is right again.
+        assert!(told(&mut rows, 90_000, 90_000) && told(&mut rows, 9100, 9100));
+        assert_eq!(rows.times(Place::Terminal, "3"), Some((9100, 9100)));
+        // Looked at alone, it still was written in.
+        assert!(told(&mut rows, 90_000, 90_000));
+        rows.note(Place::Terminal, "3", 0, 9200, 9200);
+        assert_eq!(rows.times(Place::Terminal, "3"), Some((9200, 9200)));
+    }
+
+    #[test]
+    fn what_is_gone_is_forgotten_and_a_project_that_moved_keeps_when_it_was_written_in() {
+        let mut rows = Rows::new((1, 1));
+        for root in ["/work/orbit", "/work/orbit/docs", "/work/orbital", ""] {
+            rows.note(Place::Project, root, 100, 100, 100);
+        }
+        rows.note(Place::Workspace, WS, 100, 100, 100);
+        rows.note(Place::Terminal, "3", 100, 100, 100);
+        rows.moved("/work/orbit", "/away/orbit");
+        let roots = |rows: &Rows| rows.wrote().into_iter().filter(|one| one.kind == Place::Project).map(|one| one.key).collect::<Vec<_>>();
+        assert_eq!(roots(&rows), ["", "/away/orbit", "/away/orbit/docs", "/work/orbital"]);
+        rows.forget(|_| false, |_| true, |root| root.is_empty() || root == "/work/orbital");
+        assert_eq!((roots(&rows), rows.wrote().len()), (vec![String::new(), "/work/orbital".into()], 3));
+        rows.closed(|_| false);
+        assert_eq!(rows.wrote().len(), 2);
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod signing;
 mod updates;
 pub use sleeper::home_beside;
 mod who;
+mod wrote;
 use crate::agents::Agent;
 use crate::antigravity;
 use crate::chat::prompt;
@@ -764,6 +765,7 @@ impl Core {
         match self.open_in(&argv, &folder, &[], None, workspace.as_deref(), through) {
             Ok(new) => {
                 let _ = self.layout.tab(new, place);
+                self.list_goes_on(id, new);
                 self.close(id);
                 self.keep_layout_now();
                 Reply::Opened { id: new }
@@ -1574,9 +1576,14 @@ impl Core {
                 Some(Request::CopyFind { id, from, text, backwards }) => {
                     self.find(fd, id, false, |s| s.start_copy_find(&text, (from.0, from.1 as usize), backwards))
                 }
+                Some(Request::Write { id, bytes }) => {
+                    self.typed(fd, id, &bytes);
+                    Some(self.respond(fd, Request::Write { id, bytes }))
+                }
                 Some(request) => Some(self.respond(fd, request)),
                 None => Some(Reply::Failed { reason: "malformed request".into() }),
             };
+            self.began(fd);
             if let Some(reply) = reply {
                 self.send(fd, &reply);
             }
@@ -3064,6 +3071,8 @@ impl Core {
         self.terminals.insert(id, Terminal { opened: Some(Instant::now()), ..Terminal::opening() });
         self.next_id += 1;
         self.changed.insert(id);
+        let agent = profile.is_some() || chat.is_some() || argv.first().is_some_and(|word| crate::projects::started::word(word).is_some()) || argv.get(1).is_some_and(|word| word == "consult-helper");
+        self.list.opened.push((id, agent));
         let program = argv.first().and_then(|name| Path::new(name).file_name());
         self.layout.set_program(id, program.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
         if let Some(profile) = profile {
