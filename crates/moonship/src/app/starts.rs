@@ -4,11 +4,11 @@
 use super::{
     attached::File,
     connection::Connection,
+    new_work::begin::{self, What},
     new_workspace::{self, Order, Place},
     projects::{self, Projects},
 };
 use crate::{
-    models::Choice,
     projects::{NAME_USED, first_line},
     review::workspaces::Issue,
     wire::{self, Reply, Request},
@@ -17,10 +17,11 @@ use desktop::window::View;
 use std::{
     collections::HashSet,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// What the computer answered: the first Terminal, and what it wants the
@@ -46,6 +47,8 @@ pub struct Start {
     pub connection: Connection,
     pub order: Order,
     state: State,
+    /// Files of this computer are still on their way to it.
+    files: Arc<AtomicBool>,
     /// What the list had of this project before.
     before: HashSet<String>,
 }
@@ -94,8 +97,18 @@ impl Start {
         let before = used.iter().map(|ws| ws.id.clone()).collect();
         let (route, job, waker) = (connection.clone(), order.clone(), view.waker());
         let (latest, named) = (projects.tasks, projects.named_workspaces);
+        let files = Arc::new(AtomicBool::new(false));
+        let brings = files.clone();
         let working = std::thread::Builder::new().name("new-workspace".into()).spawn(move || {
-            if tx.send(make(&route, &job, (latest, named), &names)).is_ok() {
+            let made = make(&route, &job, (latest, named), &names);
+            let goes = made.is_ok().then(|| awaited(&route, &job)).filter(|files| !files.is_empty());
+            brings.store(goes.is_some(), Ordering::Relaxed);
+            if tx.send(made).is_ok() {
+                waker.wake();
+            }
+            if let (Some(files), Some(begins)) = (goes, &job.begins) {
+                bring(&route, &begins.key, &files);
+                brings.store(false, Ordering::Relaxed);
                 waker.wake();
             }
         });
@@ -103,6 +116,7 @@ impl Start {
             id,
             connection,
             order,
+            files,
             state: match working {
                 Ok(_) => State::Underway(rx),
                 Err(_) => State::Failed("This computer has no room for another task right now.".into()),
@@ -132,7 +146,7 @@ impl Start {
     }
 
     pub fn underway(&self) -> bool {
-        matches!(self.state, State::Underway(_))
+        matches!(self.state, State::Underway(_)) || self.files.load(Ordering::Relaxed)
     }
 
     /// Whether nothing is there of it: what it was made of is all there is.
@@ -153,13 +167,17 @@ impl Start {
         if !self.order.name.trim().is_empty() {
             return self.order.name.trim().to_owned();
         }
+        // What is made or brought first is what one waits for.
+        if let Some(begins) = self.order.begins.as_ref().filter(|begins| self.order.words.trim().is_empty() && !matches!(begins.what, What::Loose(_))) {
+            return super::new_work::leaf(begins.what.folder()).to_owned();
+        }
         if self.order.words.trim().is_empty() { "Workspace".into() } else { first_line(&self.order.words) }
     }
 
     /// Whether the list has it by itself now.
     pub fn listed(&self, projects: &Projects) -> bool {
         match self.state {
-            State::Made(terminal) => projects.workspace(terminal).is_some(),
+            State::Made(terminal) => projects.workspace(terminal).is_some() || projects.offers.arriving.iter().any(|one| one.terminal == Some(terminal)),
             State::Failed(_) => false,
             // The list can be faster than the answer.
             State::Underway(_) => {
@@ -172,7 +190,7 @@ impl Start {
 
     /// Whether it is over and the list tells the rest.
     pub fn settled(&self, projects: &Projects) -> bool {
-        matches!(self.state, State::Made(_)) && self.listed(projects)
+        matches!(self.state, State::Made(_)) && self.listed(projects) && !self.files.load(Ordering::Relaxed)
     }
 
     /// The agent it starts, by name: empty for a Terminal only.
@@ -181,10 +199,11 @@ impl Start {
     }
 
     pub fn row(&self) -> Row {
+        let begins = self.order.begins.as_ref();
         Row {
             id: self.id,
-            root: self.order.source.root.clone(),
-            project: self.order.source.project.clone(),
+            root: begins.map_or_else(|| self.order.source.root.clone(), |begins| begins.what.folder().to_owned()),
+            project: begins.map_or_else(|| self.order.source.project.clone(), |begins| super::new_work::leaf(begins.what.folder()).to_owned()),
             name: self.name(),
             folder: self.order.folder().to_owned(),
             agent: self.agent(),
@@ -227,13 +246,19 @@ fn names(words: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
 /// another: nothing was made then. An earlier Moonship does not fetch the
 /// `latest` commit, nor is a workspace `named` there.
 fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
+    let folder = match order.begins.as_ref().map(|begins| (&begins.what, begins)) {
+        Some((What::Loose(folder), _)) => Some(folder),
+        // What is made or brought first goes there as one order.
+        Some((_, begins)) => return begun(connection, order, begins),
+        None => None,
+    };
     // Of several repositories each says for itself where it starts.
     let takes = new_workspace::takes_of(connection, order)?;
     let from = new_workspace::starts_from(connection, &takes)?;
     let ids = takes.iter().map(|one| one.id.as_str()).collect::<Vec<_>>().join(",");
     let key = match &order.place {
-        Place::Folder | Place::Work(_) | Place::Commit(..) => None,
-        _ if !takes.is_empty() => None,
+        Place::Folder | Place::Work(_) | Place::Commit(..) | Place::Wanted(_) => None,
+        _ if folder.is_some() || !takes.is_empty() => None,
         // One that tells a project's repositories starts each from its usual
         // branch by itself.
         Place::Fresh if !order.source.each.is_empty() => None,
@@ -273,9 +298,23 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
             (made.warning, made.unsent) = (Some(format!("The first message did not reach the chat: {why} It waits in the chat’s field.")), true);
         }
     };
-    if order.source.temp {
-        let mut made = Made { terminal: tab(connection, order, task)?, ..Made::default() };
+    // Without a project it is a tab in that folder.
+    if let Some(folder) = folder {
+        let mut args = vec!["temp", folder];
+        if !order.agent.is_empty() {
+            args.extend(["--agent", &order.agent]);
+            args.extend(model_said(order));
+        }
+        if let Some(task) = &task {
+            args.extend(["--task", task]);
+        }
+        let body = projects::request(connection, &args).map_err(|why| if why == crate::projects::UNKNOWN { projects::older(connection) } else { why })?;
+        let mut made = read(&body).ok_or_else(|| Issue::Check.message().to_owned())?;
         first_message(&mut made);
+        // Words that nobody is told name the tab.
+        if !order.task && !order.words.trim().is_empty() {
+            call(connection, made.terminal, &first_line(&order.words));
+        }
         return Ok(made);
     }
     // A name written under Options is the name, never another (0.31).
@@ -310,15 +349,7 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         if !order.agent.is_empty() {
             args.extend(["--agent", &order.agent]);
         }
-        if !order.choice.model.is_empty() {
-            args.extend(["--model", &order.choice.model]);
-            if !order.choice.effort.is_empty() {
-                args.extend(["--effort", &order.choice.effort]);
-            }
-        } else if order.default {
-            // The agent's default where the profile names a model.
-            args.extend(["--model", ""]);
-        }
+        args.extend(model_said(order));
         if let Some(task) = &task {
             args.extend(["--task", task]);
         }
@@ -335,43 +366,93 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
     Err(reason)
 }
 
-/// Work in a temp project is a tab of it: nothing shares its folder before
-/// it is kept, so there is no row to make for it. Words that nobody is told
-/// name the tab.
-fn tab(connection: &Connection, order: &Order, task: Option<String>) -> Result<u32, String> {
-    let (_, folder, _) = order.source.own();
-    let (shell, _, env) = connection.shell(&crate::settings::current());
-    let argv = if order.agent.is_empty() { shell } else { told(order, task) };
-    let mut core = connection.stream(false).map_err(|_| connection.unreachable())?;
-    core.set_read_timeout(Some(OPENING)).map_err(|_| connection.unreachable())?;
-    let mut ask = |request: Request| {
-        wire::send(&mut core, &request.encode()).ok()?;
-        Reply::decode(&wire::receive(&mut core, wire::MAX_FRAME).ok()?)
-    };
-    match ask(Request::WorkspaceProgram { workspace: order.source.id.clone(), argv, cwd: folder.to_owned(), env }) {
-        Some(Reply::Opened { id }) => {
-            if !order.task && !order.words.trim().is_empty() {
-                let _ = ask(Request::Rename { id, name: first_line(&order.words) });
-            }
-            Ok(id)
+/// The model and effort chosen for a start, as its computer takes them.
+fn model_said(order: &Order) -> Vec<&str> {
+    let mut said = vec![];
+    if !order.choice.model.is_empty() {
+        said.extend(["--model", order.choice.model.as_str()]);
+        if !order.choice.effort.is_empty() {
+            said.extend(["--effort", order.choice.effort.as_str()]);
         }
-        Some(Reply::Failed { reason }) => Err(reason),
-        _ => Err(Issue::Check.message().to_owned()),
+    } else if order.default {
+        // The agent's default where the profile names a model.
+        said.extend(["--model", ""]);
+    }
+    said
+}
+
+/// Gives a Terminal its name: nothing is lost where it keeps its own.
+fn call(connection: &Connection, terminal: u32, name: &str) {
+    let Ok(mut core) = connection.stream(false) else { return };
+    if core.set_read_timeout(Some(NAMING)).is_ok() && wire::send(&mut core, &Request::Rename { id: terminal, name: name.to_owned() }.encode()).is_ok() {
+        let _ = wire::receive(&mut core, wire::MAX_FRAME).ok().and_then(|frame| Reply::decode(&frame));
     }
 }
 
-/// How long the Core may take to open a Terminal.
-const OPENING: Duration = Duration::from_secs(30);
+/// How long the Core may take to name a Terminal; and for how long files are
+/// sent again over a connection that went.
+const NAMING: Duration = Duration::from_secs(10);
+const BRINGING: Duration = Duration::from_secs(10 * 60);
 
-/// The words that open an agent with what it is to do: the profile's or the
-/// chat's own, the model and effort chosen for this start, and the first
-/// message.
-fn told(order: &Order, task: Option<String>) -> Vec<String> {
-    let none = order.default && order.choice.model.is_empty();
-    let mut argv = vec![order.agent.clone()];
-    argv.extend(crate::chat::told(&Choice { none, ..order.choice.clone() }));
-    argv.extend(task.into_iter().flat_map(|task| ["--first".to_owned(), task]));
-    argv
+/// Asks for what is made, brought or added first, and for who starts in it.
+/// Another computer is told which files come after it: it waits for them.
+fn begun(connection: &Connection, order: &Order, begins: &begin::Begins) -> Result<Made, String> {
+    let far = connection.remote();
+    let (files, awaits) = if far { (vec![], awaited(connection, order).into_iter().map(|(name, _)| name).collect()) } else { (order.files.iter().map(|path| goes(path)).collect(), vec![]) };
+    let me = crate::sys::host_name().unwrap_or_else(|| "this computer".into());
+    let answer = begin::ask(connection, &begins.key, &begins.what.order(Some(begin::start(order, &files, &awaits, &me))))?;
+    let terminal = answer.terminal.ok_or_else(|| Issue::Check.message().to_owned())?;
+    Ok(Made { terminal, warning: answer.warning, unsent: false })
+}
+
+/// The file at `path` as an agent gets it: of a picture no model is shown as
+/// it is, the JPEG.
+fn goes(path: &str) -> String {
+    File::to_go(path).map_or_else(|| path.to_owned(), |file| file.path.display().to_string())
+}
+
+/// The files another computer waits for, each under a name of its own.
+fn awaited(connection: &Connection, order: &Order) -> Vec<(String, String)> {
+    if !connection.remote() || order.begins.as_ref().is_none_or(|begins| matches!(begins.what, What::Loose(_))) {
+        return vec![];
+    }
+    apart(order.files.iter().map(|path| goes(path)).collect())
+}
+
+/// Files by their names, those of one name told apart.
+fn apart(paths: Vec<String>) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = Vec::new();
+    for path in paths {
+        let own = std::path::Path::new(&path);
+        let part = |part: Option<&std::ffi::OsStr>| part.map(|part| part.to_string_lossy().into_owned()).unwrap_or_default();
+        let (stem, end) = (part(own.file_stem()), part(own.extension()));
+        let named = |n: usize| match (n, end.is_empty()) {
+            (1, true) => stem.clone(),
+            (1, false) => format!("{stem}.{end}"),
+            (n, true) => format!("{stem} {n}"),
+            (n, false) => format!("{stem} {n}.{end}"),
+        };
+        let name = (1..).map(named).find(|name| !all.iter().any(|(known, _)| known == name)).unwrap_or_default();
+        all.push((name, path));
+    }
+    all
+}
+
+/// Sends the files another computer waits for, one after the other, and
+/// tells it where each is. A connection that went is waited for.
+fn bring(connection: &Connection, key: &str, files: &[(String, String)]) {
+    let until = Instant::now() + BRINGING;
+    for (name, path) in files {
+        loop {
+            let there = super::sending::over(connection, std::slice::from_ref(path), &|_, _| {}).and_then(|there| projects::request(connection, &["begin-file", key, name, there.first().map_or("", String::as_str)]));
+            match there {
+                Ok(_) => break,
+                Err(why) if (begin::unanswered(&why) || why.ends_with("the connection was lost.")) && !connection.retired() && Instant::now() < until => std::thread::sleep(Duration::from_secs(2)),
+                // It says itself which one it still waits for.
+                Err(_) => break,
+            }
+        }
+    }
 }
 
 /// The words, and behind them the files' paths as a drop into a Terminal
@@ -399,6 +480,12 @@ mod tests {
         assert_eq!(names("Login", &used).next().unwrap(), "Login 2");
         assert_eq!(names("Search", &used).take(3).collect::<Vec<_>>(), ["Search", "Search 2", "Search 3"]);
         assert_eq!(names("Search", &used).count(), 20, "it gives up in the end");
+    }
+
+    #[test]
+    fn files_of_one_name_are_told_apart_for_the_computer_that_waits_for_them() {
+        let paths = ["/a/photo.jpg", "/b/photo.jpg", "/c/notes", "/d/notes", "/e/plan.pdf"].map(str::to_owned).to_vec();
+        assert_eq!(apart(paths).iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["photo.jpg", "photo 2.jpg", "notes", "notes 2", "plan.pdf"]);
     }
 
     #[test]

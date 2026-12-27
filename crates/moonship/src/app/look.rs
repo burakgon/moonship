@@ -57,6 +57,69 @@ pub fn edge_of(p: &mut Paint<'_, '_>, r: Rect, radius: f64, width: f64, color: R
     p.marks.push(Mark::Edge { x: r.x, y: r.y, width: r.width as u16, height: r.height as u16, radius: p.px(radius).max(0) as u16, line, color });
 }
 
+/// A rounded outline in dashes `pen` points wide, its corners `round`
+/// points, or its ends as round as it is high: the outline whole, then cut
+/// every so often in the colour of its ground.
+pub fn dashed(p: &mut Paint<'_, '_>, r: Rect, round: f64, pen: f64, ink: Rgba, ground: Rgba) {
+    let scale = p.scale;
+    let line = p.px(pen).max(1);
+    let radius = (round * scale).min(f64::from(r.height) / 2.).min(f64::from(r.width) / 2.);
+    p.marks.push(Mark::Edge { x: r.x, y: r.y, width: r.width as u16, height: r.height as u16, radius: radius.round() as u16, line: line as u16, color: ink });
+    let mid = f64::from(line) / 2.;
+    let (x, y, w, h) = (f64::from(r.x), f64::from(r.y), f64::from(r.width), f64::from(r.height));
+    let round = radius - mid;
+    let (across, down) = ((w - 2. * radius).max(0.), (h - 2. * radius).max(0.));
+    let arc = std::f64::consts::FRAC_PI_2 * round;
+    let whole = 2. * across + 2. * down + 4. * arc;
+    let (dash, gap) = (4. * scale, 2.5 * scale);
+    let count = (whole / (dash + gap)).round().max(1.);
+    let step = whole / count;
+    // A point along the outline's middle, from the top's left end, going
+    // round to the right.
+    let at = |mut d: f64| -> (f64, f64) {
+        let corner = |cx: f64, cy: f64, from: f64, d: f64| {
+            let a = from + d / round.max(0.5);
+            (cx + round * a.cos(), cy + round * a.sin())
+        };
+        let half_pi = std::f64::consts::FRAC_PI_2;
+        let pi = std::f64::consts::PI;
+        if d < across {
+            return (x + radius + d, y + mid);
+        }
+        d -= across;
+        if d < arc {
+            return corner(x + w - radius, y + radius, -half_pi, d);
+        }
+        d -= arc;
+        if d < down {
+            return (x + w - mid, y + radius + d);
+        }
+        d -= down;
+        if d < arc {
+            return corner(x + w - radius, y + h - radius, 0., d);
+        }
+        d -= arc;
+        if d < across {
+            return (x + w - radius - d, y + h - mid);
+        }
+        d -= across;
+        if d < arc {
+            return corner(x + radius, y + h - radius, half_pi, d);
+        }
+        d -= arc;
+        if d < down {
+            return (x + mid, y + h - radius - d);
+        }
+        d -= down;
+        corner(x + radius, y + radius, pi, d.min(arc))
+    };
+    let side = gap.round().max(2.) as i32;
+    for n in 0..count as usize {
+        let (gx, gy) = at(n as f64 * step + dash + gap / 2.);
+        p.fill(Rect { x: (gx - f64::from(side) / 2.).round() as i32, y: (gy - f64::from(side) / 2.).round() as i32, width: side, height: side }, 0., ground);
+    }
+}
+
 /// The shadow of what floats at `r`: soft and wide, a little below it;
 /// none on black.
 pub fn shadow(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {

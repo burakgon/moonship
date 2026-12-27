@@ -116,28 +116,6 @@ impl Viewer {
         }
         view.request_frame();
     }
-
-    /// New work without a project on a computer, in a folder there or in the
-    /// one that was written for last: the "+" of the drawer that has what
-    /// stands in none.
-    pub(super) fn new_work_without_project(&mut self, view: View, computer: &str, folder: Option<&str>) {
-        match folder {
-            Some(folder) if computer == self.connection.name() && !self.connection.stale() => self.open_temp(view, folder.to_owned()),
-            _ => self.temp_on(view, computer.to_owned()),
-        }
-    }
-
-    /// A project on its way, by its id: its conversation where it has one,
-    /// else why it does not come.
-    pub(super) fn open_on_its_way(&mut self, view: View, computer: &str, id: &str) {
-        let one = self.projects_of(computer).and_then(|projects| projects.offers.arrives(id));
-        let Some((terminal, why)) = one.map(|one| (one.terminal, one.why.clone())) else { return };
-        match terminal {
-            Some(terminal) if self.show_on(view, computer, terminal) => {}
-            _ if !why.is_empty() => self.tell_failure(view, &why),
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]

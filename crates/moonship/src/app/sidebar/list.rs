@@ -836,6 +836,12 @@ fn letters(name: &str) -> String {
     }
 }
 
+/// The color a name alone comes to.
+fn hue_of(name: &str) -> usize {
+    let name = name.bytes().fold(2166136261u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(16777619));
+    (name >> 8) as usize % HUES
+}
+
 /// A color for each project that stays with its name, the next free one
 /// where two would look the same: in the order they were added, so that one
 /// that is moved keeps its own, and so do the others.
@@ -843,8 +849,7 @@ fn hues(projects: &projects::Projects) -> HashMap<&str, usize> {
     let mut taken = [0usize; HUES];
     let mut found = HashMap::new();
     for ws in projects.firsts() {
-        let name = ws.project.bytes().fold(2166136261u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(16777619));
-        let first = (name >> 8) as usize % HUES;
+        let first = hue_of(&ws.project);
         let hue = (0..HUES).map(|step| (first + step) % HUES).min_by_key(|&hue| taken[hue]).unwrap_or(first);
         taken[hue] += 1;
         found.insert(ws.root.as_str(), hue);
@@ -1260,7 +1265,7 @@ impl Bar {
     pub fn tile(&self, root: &str, project: &str) -> (String, usize) {
         let mark = self.projects.marks.get(root);
         let letters = mark.map(|mark| mark.letters.clone()).filter(|letters| !letters.is_empty()).unwrap_or_else(|| self.badge(root, project));
-        (letters, mark.and_then(|mark| mark.hue).unwrap_or_else(|| hues(&self.projects).get(root).copied().unwrap_or(0)))
+        (letters, mark.and_then(|mark| mark.hue).unwrap_or_else(|| hues(&self.projects).get(root).copied().unwrap_or_else(|| hue_of(project))))
     }
 
     /// What a project is called here, wherever it is named: the folder a

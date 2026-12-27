@@ -3,13 +3,12 @@
 //! chosen for them by hand. The words outlive the window, in a file for each
 //! project; the rest stays for as long as the window is open.
 use super::Place;
-use crate::app::kept;
+use crate::app::{kept, new_work::{Aim, LOOSE}};
 use crate::models::Choice;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant},
 };
 
 const KIND: &str = "drafts";
@@ -21,12 +20,9 @@ const PART: char = '\u{1e}';
 /// one on it.
 const EARLIER: &str = "Your earlier draft is kept, and comes back once this one is started or cleared.";
 
-/// Later than this whoever chose a project of another computer has gone on
-/// with something else.
-const PATIENCE: Duration = Duration::from_secs(10);
-
-/// A project: its computer's name, and its folder there, empty where the
-/// page has no project yet.
+/// What a page is for: a computer's name, and a project's folder there, empty
+/// where the page has nothing yet. A new project, a repository and work without
+/// a project have words of their own there (`Aim::kept_by`).
 pub type Of = (String, String);
 
 /// What was written for one piece of work, as it was left.
@@ -40,6 +36,8 @@ pub struct Draft {
     pub profile: Option<String>,
     pub form: Option<bool>,
     pub set: Set,
+    /// What it was written for, with where that was to go.
+    pub aim: Option<Box<Aim>>,
 }
 
 /// How the work is to begin, where that was chosen for it by hand.
@@ -107,8 +105,6 @@ pub struct Drafts {
     /// The words of work that is not made yet, or could not be: their
     /// project's file has them until it is.
     going: Vec<(Of, String)>,
-    /// The draft the next page goes on with, where that is this project's.
-    carried: Option<(Of, u64, Instant)>,
     /// A window of before kept one draft for all projects. Whether its file
     /// was looked for, and the project that has the words of it now.
     looked: bool,
@@ -151,22 +147,7 @@ impl Drafts {
     pub fn open(&mut self, computer: &str, root: &str) -> Draft {
         let of = (computer.to_owned(), root.to_owned());
         self.load(&of);
-        let carried = self.carried.take().filter(|(to, _, since)| *to == of && since.elapsed() < PATIENCE);
-        let brought = carried.and_then(|(_, id, _)| {
-            self.shelves.iter_mut().find_map(|(from, shelf)| {
-                let at = shelf.drafts.iter().position(|(known, _)| *known == id)?;
-                Some((from.clone(), shelf.drafts.remove(at)))
-            })
-        });
-        let (id, draft) = match brought {
-            Some((from, (id, mut draft))) => {
-                // The branches and models there are others.
-                draft.set = Set { name: draft.set.name, ..Set::default() };
-                self.moves(from, &of);
-                (id, draft)
-            }
-            None => self.last_of(&of),
-        };
+        let (id, draft) = self.last_of(&of);
         self.page = Some(Page { of: of.clone(), id, words: draft.words.clone(), came: None });
         self.write(&of);
         draft
@@ -271,23 +252,36 @@ impl Drafts {
     /// project's opens.
     pub fn close(&mut self, now: Draft) {
         let Some(page) = self.page.take() else { return };
+        if !now.nothing() {
+            self.keep_loose(&page.of);
+        }
         self.lay(&page.of, page.id, now);
         self.write(&page.of);
     }
 
-    /// What is on the page goes on on the next one, that of a project of
-    /// another computer; what came with its own project stays there.
-    pub fn carry(&mut self, computer: &str, root: &str, now: &Draft) {
-        self.carried = self
-            .page
-            .as_ref()
-            .filter(|page| page.came.as_ref().is_none_or(|came| !came.shown.says(now)))
-            .map(|page| ((computer.to_owned(), root.to_owned()), page.id, Instant::now()));
+    /// The folder of the last draft that was left on a computer without a
+    /// project: its next page is in that.
+    pub fn loose_left(&mut self, computer: &str) -> Option<String> {
+        let left = |shelf: &Shelf| shelf.drafts.iter().filter(|(_, draft)| !draft.nothing()).map(|(id, _)| *id).max();
+        let here = self.shelves.iter().filter(|((of, key), _)| of == computer && key.starts_with(LOOSE)).filter_map(|((_, key), shelf)| Some((left(shelf)?, key.clone()))).max();
+        if let Some((_, key)) = here {
+            return Some(key[LOOSE.len()..].to_owned());
+        }
+        // One of before this window.
+        let folder = words_of(kept::path(KIND, &["no project", computer]).as_deref()).ok()?;
+        let of = (computer.to_owned(), format!("{LOOSE}{folder}"));
+        self.load(&of);
+        self.shelves.get(&of).and_then(left).map(|_| folder)
     }
 
-    /// Whether something goes on on the next page of this project.
-    pub fn brings(&self, computer: &str, root: &str) -> bool {
-        self.carried.as_ref().is_some_and(|((to, of), _, since)| to == computer && of == root && since.elapsed() < PATIENCE)
+    /// Where work without a project was left last on a computer, for the
+    /// windows after this one.
+    fn keep_loose(&self, of: &Of) {
+        if let Some(folder) = of.1.strip_prefix(LOOSE)
+            && let Some(path) = kept::path(KIND, &["no project", &of.0])
+        {
+            kept::later(&path, folder.as_bytes().to_vec(), None);
+        }
     }
 
     /// The page's work is on its way: what was written for it is no draft
@@ -669,27 +663,33 @@ mod tests {
         assert_eq!(drafts.open("local", "/work/orbit").words, "Then the wheel");
     }
 
+    /// A project of another computer is one of the same list: what is written
+    /// goes along to it as to any other, and what the folder of work without
+    /// a project has of its own waits under it.
     #[test]
-    fn what_was_written_goes_to_a_project_of_another_computer_and_to_no_other_page() {
+    fn what_was_written_goes_along_to_another_computer_and_back_and_work_without_a_project_is_found_again() {
         let _home = Home::new("carried");
         let mut drafts = Drafts::default();
         drafts.open("local", "/work/orbit");
         drafts.keep("Fix the scroll");
         let (_, id) = drafts.on_page().unwrap();
-        drafts.carry("studio", "/srv/ingest", &words("Fix the scroll"));
-        // Of what was chosen for it only its name is of use there.
-        let set = Set { place: Some(("/work/orbit".into(), Place::Folder, Place::From("fix/scroll".into(), String::new()))), name: "Scroll".into(), branch: "fix/it".into(), choice: None };
-        drafts.close(Draft { set, ..words("Fix the scroll") });
-        assert_eq!(drafts.open("studio", "/srv/ingest"), Draft { set: Set { name: "Scroll".into(), ..Set::default() }, ..words("Fix the scroll") });
+        assert!(drafts.follow("studio", "/srv/ingest", || words("Fix the scroll")).is_none(), "the page keeps what it says");
         assert_eq!((drafts.on_page(), next("/work/orbit")), (Some((("studio".into(), "/srv/ingest".into()), id)), String::new()));
-        // Another page came instead: they stay where they were written.
-        drafts.carry("local", "/work/atlas", &words("Fix the scroll"));
         drafts.close(words("Fix the scroll"));
-        assert_eq!(drafts.open("local", "/work/lumen"), Draft::default());
-        drafts.close(Draft::default());
-        assert_eq!(drafts.open("local", "/work/atlas"), Draft::default());
+        assert_eq!(drafts.open("local", "/work/orbit"), Draft::default());
         drafts.close(Draft::default());
         assert_eq!(drafts.open("studio", "/srv/ingest").words, "Fix the scroll");
+        // Without a project the folder of the last one left is the next
+        // one's, also after the window was closed.
+        assert_eq!(drafts.loose_left("local"), None);
+        drafts.close(Draft::default());
+        drafts.open("local", "none:/work/notes");
+        drafts.close(words("Sort these"));
+        drafts.open("local", "none:/work/atlas");
+        drafts.close(Draft::default());
+        assert_eq!((drafts.loose_left("local").as_deref(), drafts.loose_left("studio")), (Some("/work/notes"), None));
+        kept::settle();
+        assert_eq!(Drafts::default().loose_left("local").as_deref(), Some("/work/notes"));
     }
 
     #[test]

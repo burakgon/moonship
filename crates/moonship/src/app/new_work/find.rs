@@ -3,7 +3,7 @@
 //! fetched before, so that what is typed goes nowhere. Under it what is there
 //! always: a folder to open, a repository to clone, and a new project once
 //! nothing was found.
-use super::{Aim, Do, Kind, On, Repo, above, alike, leaf, world::{Computer, Link, Spot, World}};
+use super::{Aim, Do, Kind, On, Repo, above, alike, leaf, world::{Computer, Link, Spot, World, amid}};
 use crate::app::{icons::Icon, projects::Workspace, search::fold, text_field::TextField};
 use crate::projects::address;
 
@@ -186,7 +186,7 @@ impl Finder {
         let own: Vec<_> = own.map(|own| own.all.iter().filter(|one| self.hits(&one.name)).collect()).unwrap_or_default();
         let more = self.found.iter().filter(|(words, _)| words == self.typed()).flat_map(|(_, all)| all);
         let more: Vec<_> = more.filter(|one| !own.iter().any(|known| alike(&known.name, &one.name))).collect();
-        for (one, group) in own.into_iter().map(|one| (one, format!("On your GitHub, not on {}", there.called))).chain(more.into_iter().map(|one| (one, "On GitHub".to_owned()))) {
+        for (one, group) in own.into_iter().map(|one| (one, format!("On your GitHub, not on {}", amid(&there.called)))).chain(more.into_iter().map(|one| (one, "On GitHub".to_owned()))) {
             let Some(site) = address::sought(&one.name) else { continue };
             let origin = site.origin();
             if !there.have(&origin).is_empty() || there.arrives_from(&origin).is_some() {
@@ -252,13 +252,43 @@ impl Finder {
         Some(format!("Nothing found for “{}”.{silent}", self.typed()))
     }
 
-    pub fn hint(&self, _: &World<'_>) -> &'static str {
+    pub fn hint(&self) -> &'static str {
         match self.within {
             Within::All => "Find a project, a folder or a repository",
             Within::Repositories => "Find a repository, or paste an address",
             Within::Computers => "Which computer?",
         }
     }
+}
+
+/// The menu of the folder one that is made goes into: where projects go on
+/// its computer, the last ones, and another; and for a repository a copy
+/// that is there already.
+pub fn ways(aim: &Aim, world: &World<'_>) -> (Vec<Row>, Vec<Row>) {
+    let Some(there) = world.find(&aim.at) else { return Default::default() };
+    let parent = aim.parent(world);
+    let mut all: Vec<String> = there.usual().into_iter().collect();
+    for more in parent.iter().chain(there.places().into_iter().flat_map(|places| &places.last)) {
+        if !all.iter().any(|known| alike(known, more)) {
+            all.push(more.clone());
+        }
+    }
+    let one = |folder: String| Row { tick: parent.as_ref() == Some(&folder), ..row(Do::PutIn(folder.clone()), Face::Icon(Icon::Folder), there.short(&folder)).group("Put it in") };
+    let mut rows: Vec<Row> = all.into_iter().take(5).map(one).collect();
+    rows.push(row(Do::AnotherPlace, Face::Icon(Icon::Folder), "Another Folder…"));
+    let foot = if aim.kind == Kind::Existing { vec![row(Do::ItIsThere, Face::Icon(Icon::Search), "It Is There Already…")] } else { vec![] };
+    (rows, foot)
+}
+
+/// The folders work without a project is offered in beside the home folder:
+/// the one with one's projects, then Downloads and the others that are
+/// there.
+pub fn general(aim: &Aim, world: &World<'_>) -> Vec<Row> {
+    let Some(there) = world.find(&aim.at) else { return vec![] };
+    let mut all: Vec<String> = there.places().map(|places| places.general.clone()).unwrap_or_default();
+    let usual = there.usual().filter(|usual| there.places().is_none_or(|places| places.usual_there && !all.iter().any(|known| alike(known, usual))));
+    all.splice(0..0, usual);
+    all.into_iter().take(5).map(|folder| Row { tick: aim.folder == folder, ..row(Do::Loose(folder.clone()), Face::Icon(Icon::Folder), there.short(&folder)) }).collect()
 }
 
 /// The folder of a project, where another of its name is on the same computer.

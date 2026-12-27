@@ -5,7 +5,6 @@ use super::*;
 use super::handing::Words;
 use crate::app::changes;
 use crate::app::computers::Choice;
-use crate::app::new_workspace::Change;
 use crate::app::shipping::{Step, Steps};
 use crate::app::sidebar::{Action, Holds, Tab, documents::Action as Document, own_name::Shows};
 use crate::app::talk::Hit;
@@ -67,11 +66,8 @@ pub(super) enum Offer {
     /// An Agent to give words to: a Terminal's, or a new one.
     Ask(u32, Rc<Words>),
     AskNew(agents::Agent, Rc<Words>),
-    /// Another project, agent or branch on the card for a new workspace.
-    Card(Change),
-    /// A project of another computer, by that computer and the project's
-    /// folder.
-    Elsewhere(String, String),
+    /// What a menu of the page new work starts on leads to.
+    Work(crate::app::new_work::Do),
     /// One that could not be made leaves the list.
     Dismiss(u64),
     /// Another step of a repository in front, by its id, or a look at it;
@@ -179,8 +175,7 @@ pub(super) enum Offer {
     Browser(super::browser_more::Do),
     /// What a menu of the MCP Servers page chose.
     Mcp(crate::app::mcp_page::Do),
-    /// The Projects page on the project of a workspace; its cleanup; and
-    /// Add Project on a computer.
+    /// The Projects page on the project of a workspace, and its cleanup.
     ProjectPage(String),
     CleanUp(String),
     /// One more Git repository for a project: its computer and folder, and
@@ -563,40 +558,6 @@ impl Viewer {
             menu.add(how.title(), Offer::Preview(preview.clone(), how));
         }
         self.offer_at(view, menu, Some(row));
-    }
-
-    /// The projects under the heading of the page new work starts on: those
-    /// of its computer, the others' after them, and what opens a folder or
-    /// adds a project.
-    pub(super) fn card_menu(&mut self, view: View, heading: Rect) {
-        let mut menu = Menu::new();
-        let (Some(card), Some(bar)) = (self.starting.card(), &self.bar) else { return };
-        for (title, holds, source) in card.projects(bar) {
-            let tile = bar.tile(&source.root, &source.project);
-            menu.choose(title, holds, Offer::Card(Change::Project(Box::new(source))));
-            menu.tile(tile);
-        }
-        self.projects_elsewhere(&mut menu);
-        menu.rule();
-        menu.add("Open Folder…", Offer::Card(Change::Folder));
-        menu.icon(crate::app::icons::Icon::Folder);
-        menu.add("Add Project…", Offer::Card(Change::AddProject));
-        menu.icon(crate::app::icons::Icon::Plus);
-        self.offer_at(view, menu, Some(heading));
-    }
-
-    /// The projects of the other computers, each under its computer's name.
-    fn projects_elsewhere(&self, menu: &mut Menu) {
-        for (name, bar) in self.fleet.ready_bars() {
-            let projects: Vec<_> = bar.projects.mains().collect();
-            if !projects.is_empty() {
-                menu.heading(bar.computer_called(name));
-            }
-            for ws in projects {
-                menu.add(bar.called(&ws.root, &ws.project), Offer::Elsewhere(name.to_owned(), ws.root.clone()));
-                menu.tile(bar.tile(&ws.root, &ws.project));
-            }
-        }
     }
 
     /// Under the panel's button: the other steps that are possible now. Of
@@ -1280,8 +1241,7 @@ impl Viewer {
             Offer::ProjectStart(section, folder, branch) => self.project_start(view, section, &folder, branch),
             Offer::ProjectDefault(section, root, key, value) => self.project_default(view, section, &root, key, &value),
             Offer::ProjectMore(word) => self.project_more(view, word),
-            Offer::Card(change) => self.change_card(view, change),
-            Offer::Elsewhere(computer, project) => self.card_elsewhere(view, &computer, &project),
+            Offer::Work(what) => self.page_does(view, what),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
             Offer::Step(of, step) => self.take_step(view, &of, step),
             Offer::StepAll(all) => self.take_step_for_all(view, all),

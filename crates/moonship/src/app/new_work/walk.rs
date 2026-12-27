@@ -676,3 +676,57 @@ fn a_draft_is_kept_by_what_it_was_written_for() {
     page.aim.loose(THERE, "/home/ada/Downloads");
     assert_eq!(page.aim.kept_by(), (THERE.to_owned(), "none:/home/ada/Downloads".to_owned()));
 }
+
+#[test]
+fn a_clone_without_words_stays_on_the_page_and_gives_the_repository_back_where_it_ends() {
+    let mut page = Page::new();
+    page.find("https://github.com/charm/gum/tree/fix/login");
+    let written = page.aim.kept_by();
+    page.aim.put_in("/Users/ada/work");
+    page.aim.began("c1");
+    // Until the list has it, it is on its way all the same.
+    assert_eq!((page.aim.on.clone(), page.aim.fell(&world(&page.computers))), (On::Arriving("c1".into()), None));
+    page.computers[0].arrives("c1", "/Users/ada/work/gum", "charm/gum", "cloning", None);
+    assert_eq!((page.aim.fell(&world(&page.computers)), page.tells().as_str()), (None, "Cloning…"));
+    // Stopped, wherever that was pressed: everything is as it was.
+    page.computers[0].goes("c1");
+    assert_eq!(page.aim.fell(&world(&page.computers)), None);
+    assert_eq!((page.aim.kept_by(), page.tells().as_str(), page.aim.parent(&world(&page.computers)).as_deref()), (written, "From charm/gum", Some("/Users/ada/work")));
+    // It failed: why is said there, and its row can be forgotten.
+    page.aim.began("c2");
+    page.computers[0].arrives("c2", "/Users/ada/work/gum", "charm/gum", "failed", None);
+    assert_eq!(page.aim.fell(&world(&page.computers)).as_deref(), Some("c2"));
+    assert_eq!((page.says().bad, page.tells().as_str(), page.links()), (true, "Couldn’t clone it: github.com did not answer.", vec!["Details".to_owned()]));
+}
+
+#[test]
+fn a_clone_from_a_link_goes_on_from_its_branch_unless_it_stands_on_that() {
+    let mut page = Page::new();
+    page.find("https://github.com/charm/gum/tree/fix/login");
+    page.aim.began("c1");
+    page.computers[0].came("c1", "gum", "charm/gum");
+    assert!(page.aim.settle(&world(&page.computers)));
+    assert_eq!((page.tells().as_str(), page.aim.want.clone()), ("Cloned just now.", Some(Want { branch: "fix/login".into(), pull: None })));
+    let mut page = Page::new();
+    page.find("https://github.com/charm/gum/tree/main");
+    page.aim.began("c1");
+    page.computers[0].came("c1", "gum", "charm/gum");
+    assert!(page.aim.settle(&world(&page.computers)));
+    assert_eq!(page.aim.want, None);
+}
+
+#[test]
+fn what_was_made_here_is_said_to_be_there_before_the_list_has_it() {
+    let mut page = Page::new();
+    page.does(Do::Kind(Kind::New));
+    page.name("sera");
+    page.aim.made("/Users/ada/Developer/sera", "Made just now, empty, with Git.");
+    page.write(false);
+    assert_eq!((page.aim.kind, page.tells().as_str(), page.ready("Start")), (Kind::Existing, "Made just now, empty, with Git.", true));
+    page.computers[0].add("sera", "main", "", "");
+    assert!(page.aim.settle(&world(&page.computers)));
+    assert_eq!((page.aim.on.clone(), page.tells().as_str()), (On::Project("/Users/ada/Developer/sera".into()), "Made just now, empty, with Git."));
+    // The next new project begins with nothing.
+    page.does(Do::Kind(Kind::New));
+    assert_eq!(page.named(), "");
+}

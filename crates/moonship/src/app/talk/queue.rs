@@ -18,6 +18,7 @@ use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
+    look,
     page,
     renderer::{Align, Mark},
     sidebar::Rect,
@@ -353,7 +354,7 @@ impl Talk {
                 let words = &format!("Being edited in the field. {} puts it back here, Esc as it was.", super::sending::send_key());
                 let w = px((text::wide(Style::Body, words) + 28.).min(widest));
                 let r = Rect { x: right - w, y, width: w, height: px(BUBBLE) };
-                dashed(p, r, tint(t.accent(), 0xa0), tint(t.background, 0xff));
+                look::dashed(p, r, 16., 1., tint(t.accent(), 0xa0), tint(t.background, 0xff));
                 p.text(Rect { x: r.x + px(14.), width: r.width - px(28.), ..r }, words, Style::Body, Align::Start, c.secondary);
                 y += px(BUBBLE);
                 continue;
@@ -376,7 +377,7 @@ impl Talk {
             if on {
                 p.fill(r, 16., tint(c.label, 0x0c));
             }
-            dashed(p, r, tint(c.label, if on { 0x80 } else { 0x55 }), tint(blend(ground, c.label, if on { 0x0c } else { 0 }), 0xff));
+            look::dashed(p, r, 16., 1., tint(c.label, if on { 0x80 } else { 0x55 }), tint(blend(ground, c.label, if on { 0x0c } else { 0 }), 0xff));
             let room = (r.width - px(28.) - px(shape.beside())).max(0);
             let row = |k: usize| Rect { y: r.y + px((BUBBLE - ROW) / 2. + k as f64 * ROW), height: px(ROW), ..r };
             for (k, words) in shape.rows.iter().enumerate() {
@@ -581,68 +582,6 @@ fn clip(r: Rect, within: Rect) -> Rect {
 /// `a` with `amount` of `b` in it, out of 255.
 fn blend(a: [u8; 3], b: [u8; 3], amount: u8) -> [u8; 3] {
     std::array::from_fn(|i| ((u16::from(a[i]) * u16::from(255 - amount) + u16::from(b[i]) * u16::from(amount)) / 255) as u8)
-}
-
-/// A rounded outline in dashes, its ends as round as it is high: the
-/// outline whole, then cut every so often in the colour of its ground.
-fn dashed(p: &mut Paint<'_, '_>, r: Rect, ink: [u8; 4], ground: [u8; 4]) {
-    let scale = p.scale;
-    let line = p.px(1.).max(1);
-    let radius = (16. * scale).min(f64::from(r.height) / 2.).min(f64::from(r.width) / 2.);
-    p.marks.push(Mark::Edge { x: r.x, y: r.y, width: r.width as u16, height: r.height as u16, radius: radius.round() as u16, line: line as u16, color: ink });
-    let mid = f64::from(line) / 2.;
-    let (x, y, w, h) = (f64::from(r.x), f64::from(r.y), f64::from(r.width), f64::from(r.height));
-    let round = radius - mid;
-    let (across, down) = ((w - 2. * radius).max(0.), (h - 2. * radius).max(0.));
-    let arc = std::f64::consts::FRAC_PI_2 * round;
-    let whole = 2. * across + 2. * down + 4. * arc;
-    let (dash, gap) = (4. * scale, 2.5 * scale);
-    let count = (whole / (dash + gap)).round().max(1.);
-    let step = whole / count;
-    // A point along the outline's middle, from the top's left end, going
-    // round to the right.
-    let at = |mut d: f64| -> (f64, f64) {
-        let corner = |cx: f64, cy: f64, from: f64, d: f64| {
-            let a = from + d / round.max(0.5);
-            (cx + round * a.cos(), cy + round * a.sin())
-        };
-        let half_pi = std::f64::consts::FRAC_PI_2;
-        let pi = std::f64::consts::PI;
-        if d < across {
-            return (x + radius + d, y + mid);
-        }
-        d -= across;
-        if d < arc {
-            return corner(x + w - radius, y + radius, -half_pi, d);
-        }
-        d -= arc;
-        if d < down {
-            return (x + w - mid, y + radius + d);
-        }
-        d -= down;
-        if d < arc {
-            return corner(x + w - radius, y + h - radius, 0., d);
-        }
-        d -= arc;
-        if d < across {
-            return (x + w - radius - d, y + h - mid);
-        }
-        d -= across;
-        if d < arc {
-            return corner(x + radius, y + h - radius, half_pi, d);
-        }
-        d -= arc;
-        if d < down {
-            return (x + mid, y + h - radius - d);
-        }
-        d -= down;
-        corner(x + radius, y + radius, pi, d.min(arc))
-    };
-    let side = gap.round().max(2.) as i32;
-    for n in 0..count as usize {
-        let (gx, gy) = at(n as f64 * step + dash + gap / 2.);
-        p.fill(Rect { x: (gx - f64::from(side) / 2.).round() as i32, y: (gy - f64::from(side) / 2.).round() as i32, width: side, height: side }, 0., ground);
-    }
 }
 
 /// How wide a quote's chip is, in points: as its source and first line

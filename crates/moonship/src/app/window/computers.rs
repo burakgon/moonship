@@ -117,6 +117,9 @@ pub(super) enum Then {
     Resume(String),
     Work(String),
     Folder,
+    /// Without a project, in one of its folders: with none said where that
+    /// was written last.
+    Loose(Option<String>),
     /// A temp project in its home.
     Temp,
     /// The question whether a workspace there is deleted.
@@ -398,6 +401,30 @@ impl Fleet {
         for (name, parked) in &mut self.others {
             parked.bar.tell_windows(windows::held(view, name));
         }
+    }
+
+    /// Every computer of the window, this one first, then those that are
+    /// saved: the way to it with its list, where it told that since the window
+    /// opened, and how one gets to it now. `front` is the one in front, with
+    /// its list.
+    pub(super) fn reached<'a>(&'a self, front: &'a Connection, bar: &'a Bar) -> Vec<(&'a str, Option<(&'a Connection, &'a Bar)>, crate::app::new_work::world::Link)> {
+        use crate::app::new_work::world::Link;
+        let saved = self.hosts.iter().map(|host| host.name.as_str());
+        let names = std::iter::once("local").chain(saved).chain(Some(front.name()).filter(|name| *name != "local" && !self.hosts.iter().any(|host| host.name == *name)));
+        let of = |name: &'a str| {
+            let way = if name == front.name() { Some((front, bar)) } else { self.others.get(name).map(|parked| (&parked.connection, &parked.bar)) };
+            let there = way.is_some_and(|(route, bar)| bar.projects.ready && !route.stale_for(BROKEN) && !route.retired());
+            let state = self.hosts.iter().find(|host| host.name == name).map_or("online", |host| host.state.as_str());
+            let link = match state {
+                _ if self.jobs.get(name).is_some_and(|job| job.doing.connects()) => Link::Connecting,
+                "online" if there => Link::There,
+                // Lost for a moment, or its list has yet to come.
+                "online" | "connecting" if way.is_none_or(|(route, bar)| !route.disconnected() || !bar.projects.ready) && (name != "local" || way.is_some()) => Link::Connecting,
+                _ => Link::Off,
+            };
+            (name, way.filter(|(_, bar)| bar.projects.ready), link)
+        };
+        names.map(of).collect()
     }
 
     pub(super) fn routes(&self) -> Vec<Connection> {
@@ -1748,8 +1775,15 @@ impl Viewer {
         self.page_gives_way(view);
     }
 
-    /// Goes to a computer, connecting to it first if it has to.
+    /// Goes to a computer, connecting to it first if it has to. New work in
+    /// a project of one that is not there opens at once: its page says so,
+    /// and has the way to it.
     pub(super) fn go_to_computer(&mut self, view: View, name: String, then: Then) {
+        if let Then::StartIn(project) = &then
+            && self.work_away(view, &name, project)
+        {
+            return;
+        }
         let kept = then.kept();
         self.go_for(view, name, then, kept, None);
     }
@@ -1765,7 +1799,7 @@ impl Viewer {
     fn go_for(&mut self, view: View, name: String, then: Then, kept: bool, from: Option<View>) {
         if name != self.connection.name() {
             // It leads to the page of new work, or may.
-            if then.asks_projects() {
+            if then.asks_projects() || matches!(then, Then::Loose(_)) {
                 self.page_from_here(&name);
             }
             self.leave_front(view);
@@ -1798,6 +1832,10 @@ impl Viewer {
             Then::Resume(workspace) => self.resume_workspace(view, &workspace),
             Then::Work(workspace) => self.workspace_page(view, &workspace),
             Then::Folder => self.want_folder(view),
+            Then::Loose(folder) => {
+                let computer = self.connection.name().to_owned();
+                self.new_work_without_project(view, &computer, folder.as_deref());
+            }
             Then::Temp => self.new_temp_project(view),
             Then::Delete(workspace) => self.delete_workspace(view, &workspace),
             Then::Pull(row, review) => self.open_pull_of(view, *row, review),

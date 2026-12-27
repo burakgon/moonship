@@ -1,10 +1,19 @@
 //! Where new work goes: the halves under the words, the project's own
-//! folder and a new branch, both always in sight, each with one line that
-//! says what happens to the files there. Where there is nothing to choose
-//! there is one alone, which says why; and the folder of a piece of work
-//! that is there already stands as one with a ×, which brings the two back.
+//! folder and a new branch, each with one line that says what happens to the
+//! files there; without a project the home folder and another. There are none
+//! where there is nothing to choose, as in a project that is still to be
+//! made; one alone says why there is no other; and the folder of a piece of
+//! work that is there already stands as one with a ×, which brings the two
+//! back.
 use super::*;
-use crate::app::page::names;
+use crate::app::{
+    new_work::{
+        Kind, On, Repo, leaf,
+        told::Reach,
+        world::{Computer, World},
+    },
+    page::names,
+};
 
 /// Where a new branch starts, as its half says it after "from": each way in
 /// its pieces, those that are a branch's name marked. The first way that has
@@ -79,13 +88,13 @@ pub(super) struct Half {
     pub alone: bool,
 }
 
-/// A folder as its computer has it: from `~` on this one.
-fn shown_folder(root: &str, local: bool) -> String {
-    let home = std::env::var("HOME").ok().filter(|home| local && home.starts_with('/') && home.len() > 1);
-    match home.and_then(|home| root.strip_prefix(&home).map(str::to_owned)) {
-        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
-        _ => root.to_owned(),
-    }
+const FOLDER: &str = "Project Folder";
+const BRANCH: &str = "New Branch";
+const OTHER: &str = "Another Folder…";
+
+/// The project's own folder where that is the one place there is.
+fn plain(says: &str) -> Half {
+    Half { part: Part::Folder, word: "folder", icon: Icon::Folder, title: FOLDER.into(), says: Says::Words(says.to_owned()), chosen: true, alone: true }
 }
 
 /// Who is at work in a folder, each by name and whether it waits for you,
@@ -145,8 +154,84 @@ fn own_files_of(on: Vec<(String, String)>, count: usize, all: bool, changed: Opt
 
 impl NewWorkspace {
     /// Where the work can go, as the card shows it.
-    pub(super) fn halves(&self, bar: &Bar) -> Vec<Half> {
-        let Some(source) = &self.source else { return vec![self.no_folder()] };
+    pub(super) fn halves(&self, world: &World<'_>) -> Vec<Half> {
+        match (self.aim.kind, &self.aim.on) {
+            (Kind::NoProject, _) => self.loose_halves(world),
+            (Kind::New, _) | (Kind::Existing, On::Nothing | On::Lost(_)) => vec![],
+            (Kind::Existing, On::Project(root)) => match &self.source {
+                Some(source) if world.find(&self.aim.at).is_none_or(|there| !there.gone(root)) => self.project_halves(source, world.bar(&self.aim.at)),
+                _ => vec![],
+            },
+            (Kind::Existing, On::Folder(folder)) => {
+                // Only a folder that is known to have Git has branches; and of
+                // one that was made or added here, nobody has told yet.
+                let found = world.find(&self.aim.at).and_then(|there| there.found(folder));
+                let git = found.map(|found| found.git);
+                match git {
+                    Some(false) => vec![plain("In your own files. Without Git there are no branches.")],
+                    Some(true) => self.two("In your own files".into(), "its default branch".into()),
+                    None => vec![plain("In your own files")],
+                }
+            }
+            (Kind::Existing, On::Repository(repo)) => self.repository_halves(repo),
+            (Kind::Existing, On::Arriving(id)) => match (world.find(&self.aim.at).and_then(|there| there.arrives(id)), &self.aim.brings) {
+                // One with a start of its own has its place already.
+                (Some(one), _) if one.terminal.is_some() => vec![],
+                (_, Some(repo)) => self.repository_halves(repo),
+                (_, None) => self.two("On its default branch".into(), "its default branch".into()),
+            },
+        }
+    }
+
+    /// The two of a repository that is not there yet: it comes as its server
+    /// has it, on the branch its link leads to.
+    fn repository_halves(&self, repo: &Repo) -> Vec<Half> {
+        let look = self.asked.look(&self.aim);
+        match look.map(|look| look.reach) {
+            Some(Reach::Refused | Reach::NoGit) => return vec![],
+            Some(Reach::Empty) => return vec![plain("It is empty, so there is no branch to start from.")],
+            _ => {}
+        }
+        let branch = repo.site.branch.clone().or_else(|| look.map(|look| look.default.clone())).filter(|branch| !branch.is_empty()).map(|branch| visible(&branch));
+        let own = match (&self.aim.apart, &branch) {
+            (Some(_), _) => format!("As pushed to {}", visible(&repo.whose())),
+            (None, Some(branch)) => format!("On {branch}"),
+            (None, None) => "On its default branch".to_owned(),
+        };
+        let from = repo.site.pull.map(|pull| format!("pull request #{pull}")).or(branch).unwrap_or_else(|| "its default branch".to_owned());
+        self.two(own, from)
+    }
+
+    /// Project Folder and New Branch, for what is no project of its computer
+    /// yet: the first says `own`, and the branch starts `from` that.
+    fn two(&self, own: String, from: String) -> Vec<Half> {
+        let fresh = self.aim.fresh;
+        let branch = if fresh { format!("{NAMED}, from {from}") } else { format!("From {from}, in a folder of its own") };
+        vec![
+            Half { part: Part::Folder, word: "folder", icon: Icon::Folder, title: FOLDER.into(), says: Says::Words(own), chosen: !fresh, alone: false },
+            Half { part: Part::NewBranch, word: "branch", icon: Icon::Branch, title: BRANCH.into(), says: Says::Words(branch), chosen: fresh, alone: false },
+        ]
+    }
+
+    /// Without a project: the home folder, and any other.
+    fn loose_halves(&self, world: &World<'_>) -> Vec<Half> {
+        let there = world.find(&self.aim.at);
+        let short = |folder: &str| there.map_or_else(|| folder.to_owned(), |there| there.short(folder));
+        let other = &self.aim.folder;
+        let usual = there.and_then(Computer::usual).map(|usual| short(&usual));
+        let (title, says) = match (other.is_empty(), usual) {
+            (false, _) => (visible(leaf(other)), visible(&short(other))),
+            (true, Some(usual)) => (OTHER.to_owned(), format!("{}, Downloads or any other", visible(&usual))),
+            (true, None) => (OTHER.to_owned(), "Downloads or any other".to_owned()),
+        };
+        vec![
+            Half { part: Part::Home, word: "home", icon: Icon::Home, title: "Home Folder".into(), says: Says::Words("Your own files. Changes can’t be taken back".into()), chosen: other.is_empty(), alone: false },
+            Half { part: Part::Another, word: "another", icon: Icon::Folder, title, says: Says::Words(says), chosen: !other.is_empty(), alone: false },
+        ]
+    }
+
+    /// Those of a project in the list, with all its computer told of it.
+    fn project_halves(&self, source: &Source, bar: &Bar) -> Vec<Half> {
         if let Place::Work(work) = &self.place {
             let on = if work.branch.is_empty() { "In the folder it already has".to_owned() } else { format!("On {}, in the folder it already has", visible(&work.branch)) };
             return vec![Half {
@@ -160,53 +245,29 @@ impl NewWorkspace {
             }];
         }
         let there = Self::busy(source, bar);
-        let folder = Half { part: Part::Folder, word: "folder", icon: Icon::Folder, title: "Project Folder".into(), says: Says::Words(String::new()), chosen: true, alone: true };
         if !self.branching() {
             // One place there is, and why.
-            let why = if source.temp {
-                "Keep it to start branches.".to_owned()
-            } else if let Some(stuck) = self.several.as_ref().and_then(Several::stuck) {
+            let why = if let Some(stuck) = self.several.as_ref().and_then(Several::stuck) {
                 stuck
             } else if source.git {
-                "Make the first commit to start branches.".to_owned()
+                "It is empty, so there is no branch to start from.".to_owned()
             } else {
-                "Without Git there are no branches.".to_owned()
+                "In your own files. Without Git there are no branches.".to_owned()
             };
             let says = match there {
                 Some(there) => Says::Busy(format!("{there}. {why}")),
-                None if source.temp => Says::Words(format!("Works in this temp project itself. {why}")),
-                None => {
-                    let on = if self.connection.remote() { format!(", on {}", self.computer()) } else { String::new() };
-                    Says::Words(format!("Works in {} itself{on}. {why}", shown_folder(source.own().1, !self.connection.remote())))
-                }
+                None => Says::Words(why),
             };
-            return vec![Half { says, ..folder }];
+            return vec![Half { says, ..plain("") }];
         }
         let branches = self.place.branches();
-        let branch = Half { part: Part::NewBranch, word: "branch", icon: Icon::Branch, title: "New Branch".into(), says: self.branch_says(), chosen: branches, alone: source.beside };
+        let branch = Half { part: Part::NewBranch, word: "branch", icon: Icon::Branch, title: BRANCH.into(), says: self.branch_says(), chosen: branches, alone: source.beside };
         if source.beside {
-            // The project's own folder is not in the list: the line under
+            // The project's own folder is not in the list: the sentence over
             // the card says so.
             return vec![branch];
         }
-        vec![Half { says: there.map_or_else(|| Says::Words(self.folder_says(source, false)), Says::Busy), chosen: !branches, alone: false, ..folder }, branch]
-    }
-
-    /// Without a project, the one thing asked for: its folder.
-    fn no_folder(&self) -> Half {
-        let on = if self.connection.remote() {
-            self.computer()
-        } else if cfg!(target_os = "linux") {
-            "this computer"
-        } else {
-            "this Mac"
-        };
-        let (title, says) = match (self.adding, self.waiting) {
-            (false, _) => ("Choose a Folder…", format!("A project is a folder on {on}. Nothing in it is copied or moved.")),
-            (true, false) => ("Reading the Folder…", "It becomes a project. Nothing in it is copied or moved.".into()),
-            (true, true) => ("Reading the Folder…", "The work starts once it is read.".into()),
-        };
-        Half { part: Part::Choose, word: "choose", icon: Icon::Folder, title: title.into(), says: Says::Words(says), chosen: true, alone: true }
+        vec![Half { says: there.map_or_else(|| Says::Words(self.folder_says(source, false)), Says::Busy), chosen: !branches, alone: false, ..plain("") }, branch]
     }
 
     /// Who is at work in the project's own folders: where that is another
@@ -257,7 +318,10 @@ impl NewWorkspace {
     /// its name, which follows the words.
     pub(super) fn branch_says(&self) -> Says {
         let several = self.several.as_ref();
-        let from = several.map_or_else(|| Starts::one(visible(&self.base_says())), Several::starts);
+        let from = match (several, &self.place) {
+            (Some(several), place) if !matches!(place, Place::Wanted(_)) => several.starts(),
+            _ => Starts::one(visible(&self.base_says())),
+        };
         if !self.place.branches() {
             let own = if several.is_some() { "" } else { ", in a folder of its own" };
             return Says::Words(if from.0.is_empty() { "In a folder of its own".into() } else { format!("From {}{own}", from.words()) });

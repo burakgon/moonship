@@ -2,7 +2,7 @@
 //! order: what stops the start; what one has already; what is so of it. Red
 //! is only what failed. The button says what it does, and while something is
 //! missing what comes before that.
-use super::{Aim, Apart, Do, Kind, On, Repo, find::Within, joined, leaf, told::{Check, Left, Look, Progress, Reach, SignIn, Taken}, world::{Computer, Link, Spot, World}};
+use super::{Aim, Apart, Do, Kind, On, Repo, find::Within, joined, leaf, told::{Check, Left, Look, Progress, Reach, SignIn, Taken}, world::{Computer, Link, Spot, World, amid, titled}};
 use crate::app::projects::Stage;
 
 /// What computers answered to what the page asked, each with what it was
@@ -55,7 +55,10 @@ pub struct Who {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Says {
     pub words: String,
+    /// Something failed.
     pub bad: bool,
+    /// Something is in the way that a person can put right.
+    pub warns: bool,
     pub percent: Option<u8>,
     pub links: Vec<(String, Do)>,
     pub next: Option<(String, Do)>,
@@ -67,12 +70,22 @@ const SWITCH: &str = "Switch to It";
 const GONE: &str = "Its folder is not there any more.";
 
 impl Says {
-    fn plain(words: impl Into<String>) -> Self {
+    pub fn plain(words: impl Into<String>) -> Self {
         Self { words: words.into(), ..Self::default() }
     }
 
-    fn bad(words: impl Into<String>) -> Self {
+    pub fn bad(words: impl Into<String>) -> Self {
         Self { words: words.into(), bad: true, ..Self::default() }
+    }
+
+    pub fn warns(words: impl Into<String>) -> Self {
+        Self { words: words.into(), warns: true, ..Self::default() }
+    }
+
+    /// Whether it says why nothing can start, or how far something is, and
+    /// not only what is so.
+    pub fn stops(&self) -> bool {
+        self.bad || self.warns || self.next.is_some() || self.percent.is_some() || !self.links.is_empty()
     }
 
     fn link(mut self, words: impl Into<String>, does: Do) -> Self {
@@ -80,7 +93,7 @@ impl Says {
         self
     }
 
-    fn next(mut self, words: &str, does: Do) -> Self {
+    pub fn next(mut self, words: &str, does: Do) -> Self {
         self.next = Some((words.to_owned(), does));
         self
     }
@@ -151,11 +164,11 @@ impl Aim {
         match &self.on {
             On::Nothing => {
                 let nothing = world.0.iter().all(|computer| computer.projects().next().is_none() && computer.places().is_some_and(|places| places.folders.is_empty()));
-                Says::plain(if nothing { format!("Nothing found on {} yet.", there.called) } else { String::new() }).next("Choose a Project", Do::Open(Within::All))
+                Says::plain(if nothing { format!("Nothing found on {} yet.", amid(&there.called)) } else { String::new() }).next("Choose a Project", Do::Open(Within::All))
             }
             On::Project(root) if there.gone(root) => Says::bad(GONE).next("Find It…", Do::Find),
             On::Project(_) => Says::plain(self.note),
-            On::Folder(_) => Says::plain("Not in your projects yet."),
+            On::Folder(_) => Says::plain(if self.note.is_empty() { "Not in your projects yet." } else { self.note }),
             On::Arriving(id) => self.arrives(there, id, asked),
             On::Lost(lost) => self.lost(world, lost),
             On::Repository(repo) => self.repository_says(world, there, repo, asked),
@@ -206,14 +219,18 @@ impl Aim {
                         _ => says.next("Try Again", Do::LookAgain),
                     };
                 }
-                Reach::NoGit => return Says::plain(format!("{} has no Git, which clones it.", there.called)).next("Install Git…", Do::InstallGit),
+                Reach::NoGit => {
+                    let says = Says::plain(format!("{} has no Git, which clones it.", there.called));
+                    let known = there.places().is_none_or(|places| !places.install.is_empty());
+                    return if known { says.next("Install Git…", Do::InstallGit) } else { says.next("Try Again", Do::LookAgain) };
+                }
                 Reach::Open | Reach::Silent | Reach::Empty => {}
             }
         }
         if !self.clone_in.mine
             && let Some(have) = there.have(&repo.origin()).first()
         {
-            let words = if world.many() { format!("You have it on {}.", there.called) } else { "You have it already.".to_owned() };
+            let words = if world.many() { format!("You have it on {}.", amid(&there.called)) } else { "You have it already.".to_owned() };
             return Says::plain(words).next(SWITCH, Do::Same(self.at.clone(), have.clone()));
         }
         let folder = self.makes_at(world);
@@ -234,7 +251,7 @@ impl Aim {
                 return Says::plain(format!("{of} is not connected. What was not pushed from there will be missing."));
             }
             if let Some((left, many)) = asked.left(self).and_then(Left::says) {
-                return Says::plain(format!("{left} {} on {of}.", if many { "stay" } else { "stays" })).link("It Is There Already…", Do::ItIsThere);
+                return Says::plain(format!("{left} {} on {}.", if many { "stay" } else { "stays" }, amid(of))).link("It Is There Already…", Do::ItIsThere);
             }
         }
         let says = format!("From {whose}");
@@ -274,7 +291,7 @@ impl Aim {
             Taken::Folder => Some(Spot::Folder(folder.clone())),
         });
         if spot.is_some() || check.is_some_and(|check| check.taken == Taken::File) {
-            let says = Says::plain(if world.many() { format!("That name is taken on {}.", there.called) } else { "That name is taken.".to_owned() });
+            let says = Says::plain(if world.many() { format!("That name is taken on {}.", amid(&there.called)) } else { "That name is taken.".to_owned() });
             let says = match &spot {
                 Some(spot) => says.link(SWITCH, to(&self.at, spot)),
                 None => says,
@@ -288,7 +305,7 @@ impl Aim {
         if let Some((other, spot)) = another {
             let says = Says::plain(format!("{} has one of that name.", other.called)).link(SWITCH, to(other.name, &spot));
             return match other.site_of(spot.folder()) {
-                Some(_) => says.link(format!("Clone It to {}", there.called), Do::CloneFrom(other.name.to_owned(), spot.folder().to_owned())),
+                Some(_) => says.link(format!("Clone It to {}", titled(&there.called)), Do::CloneFrom(other.name.to_owned(), spot.folder().to_owned())),
                 None => says,
             };
         }
@@ -300,7 +317,8 @@ impl Aim {
             Some(too) => format!("{made} {too}"),
             None => made,
         });
-        if git { says } else { says.link("Install Git…", Do::InstallGit) }
+        // Only where the line that brings it is known.
+        if git || there.places().is_some_and(|places| places.install.is_empty()) { says } else { says.link("Install Git…", Do::InstallGit) }
     }
 
     /// What the button does once nothing is missing. Without words it only
@@ -311,7 +329,7 @@ impl Aim {
         match (self.kind, &self.on) {
             (Kind::New, _) => if starts { "Create & Start" } else { "Create" },
             (Kind::Existing, On::Repository(_)) => if starts { "Clone & Start" } else { "Clone" },
-            (Kind::Existing, On::Folder(_)) => if starts { "Add & Start" } else { "Add" },
+            (Kind::Existing, On::Folder(_)) if self.note.is_empty() => if starts { "Add & Start" } else { "Add" },
             _ => "Start",
         }
     }

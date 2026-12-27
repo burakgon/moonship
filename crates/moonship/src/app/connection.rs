@@ -47,6 +47,8 @@ type Reading = (Option<Told>, bool, bool);
 #[derive(Default)]
 struct Inner {
     host: Option<bridge::Destination>,
+    /// The name of a computer there is no way to: this is none, and says so.
+    unreached: Option<String>,
     keeper: OnceLock<bridge::Keeper>,
     identity_lost: Mutex<Option<Instant>>,
     /// No Keeper could be begun as the App opened: the disk was full.
@@ -162,6 +164,23 @@ impl Connection {
         }
         this
     }
+    /// What stands for the way to a computer that is not reached: it is
+    /// called as that is, and nothing asked over it goes anywhere.
+    pub fn unreached(name: &str) -> Self {
+        let this = Self(Arc::new(Inner { unreached: Some(name.to_owned()), single: true, ..Default::default() }));
+        this.0.synced.store(true, Ordering::Release);
+        this.retire();
+        this
+    }
+    /// Whether this is no way at all.
+    pub fn leads_nowhere(&self) -> bool {
+        self.0.unreached.is_some()
+    }
+    /// Whether both lead to one computer over one line, or both to none that
+    /// is reached.
+    pub fn leads_as(&self, other: &Self) -> bool {
+        self.same(other) || self.leads_nowhere() && other.leads_nowhere() && self.name() == other.name()
+    }
     pub fn host(&self) -> Option<&bridge::Destination> {
         self.0.host.as_ref()
     }
@@ -169,10 +188,10 @@ impl Connection {
         Arc::ptr_eq(&self.0, &other.0)
     }
     pub fn name(&self) -> &str {
-        self.host().map_or("local", |h| &h.name)
+        self.0.unreached.as_deref().or_else(|| Some(&self.host()?.name)).unwrap_or("local")
     }
     pub fn remote(&self) -> bool {
-        self.host().is_some()
+        self.host().is_some() || self.name() != "local"
     }
     pub fn stream(&self, start: bool) -> io::Result<UnixStream> {
         self.try_stream(start, || {})

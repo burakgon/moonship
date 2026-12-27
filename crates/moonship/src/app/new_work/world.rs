@@ -2,6 +2,7 @@
 //! in each, and what of it is the same.
 use super::{above, alike, joined, leaf, told::{Found, Places, Repositories}};
 use crate::app::{
+    connection::Connection,
     projects::{Arriving, Workspace},
     sidebar::Bar,
 };
@@ -31,6 +32,8 @@ pub struct Computer<'a> {
     /// As a person reads it.
     pub called: String,
     pub link: Link,
+    /// The way to it, or what stands for one where there is none.
+    pub route: Connection,
     pub bar: &'a Bar,
     pub heard: Option<&'a Heard>,
 }
@@ -50,6 +53,19 @@ pub(crate) fn site(origin: &str) -> Option<Site> {
     if origin.is_empty() { None } else { address::place(&format!("https://{origin}")) }
 }
 
+/// A computer's name within a sentence: this one is no name of its own
+/// but on a Mac.
+pub fn amid(called: &str) -> &str {
+    if called == HERE { "this computer" } else { called }
+}
+
+/// And on a button.
+pub fn titled(called: &str) -> &str {
+    if called == HERE { "This Computer" } else { called }
+}
+
+const HERE: &str = "This computer";
+
 impl<'a> World<'a> {
     /// Whether there is more than one: a computer is named only then.
     pub fn many(&self) -> bool {
@@ -58,6 +74,12 @@ impl<'a> World<'a> {
 
     pub fn find(&self, name: &str) -> Option<&Computer<'a>> {
         self.0.iter().find(|computer| computer.name == name)
+    }
+
+    /// The list of a computer: of one that is saved here no more that of the
+    /// first, so that there is one to read.
+    pub fn bar(&self, name: &str) -> &'a Bar {
+        self.find(name).or(self.0.first()).expect("a window has a computer").bar
     }
 
     pub fn called<'s>(&'s self, name: &'s str) -> &'s str {
@@ -256,6 +278,7 @@ pub(crate) mod made {
         pub name: &'static str,
         pub called: &'static str,
         pub link: Link,
+        pub route: Connection,
         pub bar: Bar,
         pub heard: Heard,
         home: &'static str,
@@ -270,7 +293,8 @@ pub(crate) mod made {
 
     impl Made {
         pub fn new(name: &'static str, called: &'static str, home: &'static str, usual: &'static str) -> Self {
-            let mut made = Self { name, called, link: Link::There, bar: Bar::new(Shared::default()), heard: Heard::default(), home, usual, rows: vec![], folders: vec![], arriving: vec![], git: true, github: "ada", begins: true };
+            let route = if name == "local" { Connection::default() } else { Connection::new(Some(crate::bridge::Destination::other(name)), true) };
+            let mut made = Self { name, called, link: Link::There, route, bar: Bar::new(Shared::default()), heard: Heard::default(), home, usual, rows: vec![], folders: vec![], arriving: vec![], git: true, github: "ada", begins: true };
             made.bar.away = true;
             made.tell();
             made
@@ -306,7 +330,13 @@ pub(crate) mod made {
 
         pub fn arrives(&mut self, id: &str, at: &str, origin: &str, state: &str, terminal: Option<u32>) {
             let (folder, terminal) = (self.whole(at), terminal.map_or(String::new(), |id| format!(r#","terminal":{id}"#)));
-            self.arriving.push(format!(r#"{{"id":"{id}","key":"k","folder":"{folder}","title":"{}","address":"github.com/{origin}","state":"{state}","since":99{terminal}}}"#, leaf(at)));
+            self.arriving.push(format!(r#"{{"id":"{id}","key":"k","folder":"{folder}","title":"{}","address":"github.com/{origin}","state":"{state}","why":"{}","detail":"fatal: could not read","since":99{terminal}}}"#, leaf(at), if state == "failed" { "github.com did not answer." } else { "" }));
+            self.tell();
+        }
+
+        /// What was on its way is not any more.
+        pub fn goes(&mut self, id: &str) {
+            self.arriving.retain(|one| !one.contains(&format!(r#""id":"{id}""#)));
             self.tell();
         }
 
@@ -337,11 +367,6 @@ pub(crate) mod made {
             self
         }
 
-        pub fn off(mut self) -> Self {
-            self.link = Link::Off;
-            self
-        }
-
         pub fn whole(&self, at: &str) -> String {
             if at.starts_with('/') { at.to_owned() } else { format!("{}/{at}", self.usual) }
         }
@@ -350,13 +375,13 @@ pub(crate) mod made {
             let begins = if self.begins { r#","begin":1,"turns":1"# } else { "" };
             self.bar.projects = projects::listed_as(&format!(r#"{{"version":1,"agents":["claude"],"tempProjects":true,"workspaces":[{}],"coming":[{}]{begins}}}"#, self.rows.join(","), self.arriving.join(",")));
             let general = ["Downloads", "Desktop"].map(|name| format!(r#""{}/{name}""#, self.home)).join(",");
-            self.heard.places = Places::read(&format!(r#"{{"version":1,"home":"{}","usual":"{}","usualThere":true,"last":[],"general":["{}",{general}],"git":{},"github":"{}","folders":[{}]}}"#, self.home, self.usual, self.usual, self.git, self.github, self.folders.join(",")));
+            self.heard.places = Places::read(&format!(r#"{{"version":1,"home":"{}","usual":"{}","usualThere":true,"last":[],"general":["{}",{general}],"git":{},"gitInstall":"xcode-select --install","github":"{}","folders":[{}]}}"#, self.home, self.usual, self.usual, self.git, self.github, self.folders.join(",")));
             self.heard.repositories = (!self.github.is_empty()).then(|| Repositories::read(r#"{"version":1,"login":"ada","repositories":[{"name":"ada/envelope","private":false},{"name":"ada/homebrew","private":false},{"name":"ada/super-zarta","private":true},{"name":"ada/keeper","private":false},{"name":"ada/pg-flash","private":false}]}"#).unwrap());
         }
     }
 
     pub fn world(all: &[Made]) -> World<'_> {
-        World(all.iter().map(|made| Computer { name: made.name, called: made.called.to_owned(), link: made.link, bar: &made.bar, heard: Some(&made.heard) }).collect())
+        World(all.iter().map(|made| Computer { name: made.name, called: made.called.to_owned(), link: made.link, route: made.route.clone(), bar: &made.bar, heard: Some(&made.heard) }).collect())
     }
 
     /// Four computers, as somebody has them.

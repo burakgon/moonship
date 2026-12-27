@@ -339,11 +339,13 @@ impl NewWorkspace {
         match (&self.place, self.base()) {
             (Place::Commit(hash, _), _) => hash.get(..7).unwrap_or(hash).to_owned(),
             (Place::From(name, _), _) => name.clone(),
+            (Place::Wanted(want), _) => want.says(),
             (Place::Here, _) => self.here().to_owned(),
             // While the work goes in the project's own folder: the branch
             // kept for the other half.
             (Place::Folder | Place::Work(_), _) => match (&self.kept_from, &self.known) {
                 (Place::From(name, _), _) => name.clone(),
+                (Place::Wanted(want), _) => want.says(),
                 (Place::Commit(hash, _), _) => hash.get(..7).unwrap_or(hash).to_owned(),
                 (kept, Known::Read(project)) => kept.find(project).map_or("", said).to_owned(),
                 _ => String::new(),
@@ -356,6 +358,7 @@ impl NewWorkspace {
     fn start_value(&self) -> (String, String) {
         match (&self.place, self.base()) {
             (Place::Commit(hash, said), _) => (hash.get(..7).unwrap_or(hash).to_owned(), said.get(hash.len().min(7)..).unwrap_or_default().trim().to_owned()),
+            (Place::Wanted(want), _) => (want.says(), String::new()),
             // The repository's own branch, or the one the project starts from.
             (_, Some(base)) if base.detail == DEFAULT => (said(base).to_owned(), "default".into()),
             (Place::Here, _) => (self.here().to_owned(), "what it has committed".into()),
@@ -561,7 +564,7 @@ impl NewWorkspace {
                 self.focus = Part::Words;
             }
             (Pick::Take(_), Some(Err(why))) if why.is_empty() => self.branches = Some(list),
-            (Pick::Take(_), Some(Err(why))) => self.says = Some(why),
+            (Pick::Take(_), Some(Err(why))) => self.says = Some((why, false)),
             (Pick::Back | Pick::Close | Pick::Take(_), _) => {}
             (Pick::Stay | Pick::Typed | Pick::Done, _) => self.branches = Some(list),
         }

@@ -6,6 +6,7 @@
 use super::text_field::TextField;
 use crate::projects::address::{self, Place as Site};
 
+pub mod begin;
 pub mod find;
 pub mod says;
 pub mod spelling;
@@ -102,6 +103,13 @@ pub struct Want {
     pub pull: Option<u64>,
 }
 
+impl Want {
+    /// As it is said after "from".
+    pub fn says(&self) -> String {
+        self.pull.map_or_else(|| self.branch.clone(), |pull| format!("pull request #{pull}"))
+    }
+}
+
 /// The project of another computer a repository is cloned from: what was not
 /// pushed there stays behind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -130,8 +138,9 @@ pub enum Do {
     Name,
     /// The menu of the folder's way.
     Path,
-    /// The menu of agents.
+    /// The menu of agents, and the sign-in of the one that is chosen.
     Agent,
+    AgentSignIn,
     Kind(Kind),
     /// A new project with this name.
     Named(String),
@@ -150,6 +159,14 @@ pub enum Do {
     /// The other way around: the project shown, on that computer.
     CloneTo(String),
     Computer(String),
+    /// The folder above the one that is made; and another one than those
+    /// that are offered.
+    PutIn(String),
+    AnotherPlace,
+    /// The folder of work without a project: the home folder where empty;
+    /// and another one than those that are offered.
+    Loose(String),
+    AnotherFolder,
     /// A folder of a computer is chosen: in this one's own file window, or in
     /// the list of another's folders.
     OpenFolder(String),
@@ -166,10 +183,12 @@ pub enum Do {
     LookAgain,
     Publish,
     InstallGit,
+    /// Another computer is added to the list of them.
+    AddComputer,
 }
 
 /// What a start is for.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Aim {
     pub kind: Kind,
     /// The computer of the kind that shows, as the fleet names it.
@@ -187,9 +206,16 @@ pub struct Aim {
     pub folder: String,
     loose_at: Option<String>,
     pub clone_in: Slot,
+    /// New Branch is chosen for what its computer has as no project yet.
+    pub fresh: bool,
     pub want: Option<Want>,
     pub apart: Option<Apart>,
     pub failed: Option<Failed>,
+    /// The repository that comes with the project on its way: where that
+    /// comes to nothing it is there again.
+    pub brings: Option<Repo>,
+    /// The project on its way was in the list of its computer.
+    seen: bool,
     /// Its computer is being connected with, at a press on the page.
     pub trying: bool,
     /// What the page did to what it stands on: "Cloned just now."
@@ -228,11 +254,6 @@ impl Aim {
     /// On a computer, with nothing chosen yet.
     pub fn at(computer: &str) -> Self {
         Self { at: computer.to_owned(), existing_at: computer.to_owned(), ..Self::default() }
-    }
-
-    /// Its folder is one that is made: none where the page shows one there is.
-    fn makes(&self) -> bool {
-        self.kind == Kind::New || self.kind == Kind::Existing && matches!(self.on, On::Repository(_))
     }
 
     /// The name of the folder of a new project, spelled from what was written.
@@ -312,6 +333,7 @@ impl Aim {
     /// The whole of what it stands on is left for something else.
     fn goes(&mut self) {
         (self.want, self.apart, self.failed, self.trying, self.note) = (None, None, None, false, "");
+        (self.fresh, self.brings, self.seen) = (false, None, false);
         self.clone_in = Slot::default();
     }
 
@@ -352,6 +374,14 @@ impl Aim {
         (self.kind, self.trying) = (kind, false);
     }
 
+    /// What was just made or added there is a folder of its own until the
+    /// list has it: that it is one of the projects is said already.
+    pub fn made(&mut self, folder: &str, note: &'static str) {
+        let at = self.at.clone();
+        self.folder(&at, folder);
+        self.note = note;
+    }
+
     fn exists(&mut self, on: On, computer: &str) {
         self.goes();
         (self.kind, self.on, self.at) = (Kind::Existing, on, computer.to_owned());
@@ -387,7 +417,60 @@ impl Aim {
         if let Some(one) = world.find(at).and_then(|there| there.arrives_from(&repo.origin())) {
             return self.arriving(at, &one.id.clone());
         }
+        let pull = repo.site.pull.is_some();
         self.exists(On::Repository(repo), at);
+        self.fresh = pull;
+    }
+
+    /// A repository whose clone came to nothing before, for the page it was
+    /// begun on: with the very folder it was to go to.
+    fn repository_again(&mut self, computer: &str, repo: Repo, folder: &str, fresh: bool) {
+        let named = leaf(folder) != repo.site.name;
+        self.exists(On::Repository(repo), computer);
+        self.fresh = fresh;
+        self.clone_in = Slot { parent: Some(above(folder).to_owned()), leaf: if named { leaf(folder).to_owned() } else { String::new() }, mine: false };
+    }
+
+    /// Its clone was begun: the page stands on the project it will be.
+    pub fn began(&mut self, id: &str) {
+        let On::Repository(repo) = &self.on else { return };
+        (self.brings, self.on, self.seen, self.failed) = (Some(repo.clone()), On::Arriving(id.to_owned()), false, None);
+    }
+
+    /// That came to nothing, or was stopped: the repository is there again,
+    /// with where it was to go.
+    pub fn came_to_nothing(&mut self, failed: Option<Failed>) {
+        let On::Arriving(_) = &self.on else { return };
+        self.on = self.brings.take().map_or(On::Nothing, On::Repository);
+        (self.failed, self.seen) = (failed, false);
+    }
+
+    /// Follows the project on its way it stands on. Gone from the list and
+    /// not there, it was stopped somewhere; failed, its reason stays with the
+    /// repository, and the one with this id can be forgotten.
+    pub fn fell(&mut self, world: &World<'_>) -> Option<String> {
+        let On::Arriving(id) = &self.on else { return None };
+        let there = world.find(&self.at).filter(|there| there.bar.projects.ready)?;
+        let id = id.clone();
+        match there.arrives(&id) {
+            Some(one) => {
+                self.seen = true;
+                if self.brings.is_none() {
+                    self.brings = world::site(&one.address).map(|site| Repo { site, typed: String::new() });
+                }
+                if one.stage != crate::app::projects::Stage::Failed || one.terminal.is_some() {
+                    return None;
+                }
+                self.came_to_nothing(Some(Failed { why: says::failed(&one.why), detail: one.detail.clone() }));
+                Some(id)
+            }
+            None => {
+                if self.seen && !there.bar.projects.saved().any(|ws| ws.id == id) {
+                    self.came_to_nothing(None);
+                }
+                None
+            }
+        }
     }
 
     /// The address that stands in the name of a new project.
@@ -497,6 +580,14 @@ impl Aim {
         self.wrote_name();
     }
 
+    /// The new project of a page of before, in the very folder it was to be.
+    fn on_new(&mut self, computer: &str, title: &str, folder: &str) {
+        self.begin_named(title);
+        self.at = computer.to_owned();
+        self.new_in = Slot { parent: Some(above(folder).to_owned()), leaf: if self.spelled().as_deref() == Some(leaf(folder)) { String::new() } else { leaf(folder).to_owned() }, mine: true };
+        self.wrote_name();
+    }
+
     /// What there is of the repository that is chosen, with what its link was
     /// about, unless the folder stands on that branch already.
     pub fn same(&mut self, world: &World<'_>, computer: &str, spot: &Spot) {
@@ -547,20 +638,90 @@ impl Aim {
     /// that was added, a repository that was cloned. Whether it was.
     pub fn settle(&mut self, world: &World<'_>) -> bool {
         let Some(there) = world.find(&self.at).filter(|_| self.kind == Kind::Existing) else { return false };
+        let mut want = self.want.take();
         let (root, note) = match &self.on {
             On::Folder(folder) => match there.row(folder) {
                 Some(ws) => (ws.root.clone(), "In your projects now."),
-                None => return false,
+                None => {
+                    self.want = want;
+                    return false;
+                }
             },
             On::Arriving(id) if there.arrives(id).is_none() => match there.bar.projects.saved().find(|ws| ws.id == *id) {
-                Some(ws) => (ws.root.clone(), "Cloned just now."),
-                None => return false,
+                Some(ws) => {
+                    // What its link was about is still what the start is
+                    // for, unless the clone stands on that.
+                    if let Some(Repo { site, .. }) = &self.brings
+                        && (site.pull.is_some() || site.branch.is_some())
+                    {
+                        let of = Want { branch: site.branch.clone().unwrap_or_default(), pull: site.pull };
+                        want = Some(of).filter(|of| of.pull.is_some() || of.branch != ws.branch);
+                    }
+                    (ws.root.clone(), "Cloned just now.")
+                }
+                None => {
+                    self.want = want;
+                    return false;
+                }
             },
-            _ => return false,
+            // Forgotten meanwhile, in this window or another: nothing starts
+            // in it any more.
+            On::Project(root) if there.bar.projects.ready && there.row(root).is_none() && there.link == world::Link::There => {
+                self.goes();
+                self.on = On::Nothing;
+                return true;
+            }
+            _ => {
+                self.want = want;
+                return false;
+            }
         };
-        // What the link was about is still what the start is for.
-        (self.on, self.note, self.apart) = (On::Project(root), note, None);
+        let note = if self.note.is_empty() { note } else { self.note };
+        self.goes();
+        (self.on, self.note, self.want) = (On::Project(root), note, want);
         true
+    }
+
+    /// What is left of the page once it is put away, for the next one: the
+    /// new project that was begun on it, and where work without a project was
+    /// `written`. A project's own is with its draft.
+    pub fn after(&self, written: bool) -> Self {
+        let mut next = Self { name: self.name.clone(), new_in: self.new_in.clone(), new_at: self.new_at.clone(), folder: self.folder.clone(), loose_at: self.loose_at.clone(), ..Self::default() };
+        match self.kind {
+            Kind::New if written => next.wrote_name_on(&self.at),
+            Kind::NoProject if written => next.loose_at = Some(self.at.clone()),
+            Kind::NoProject => (next.folder, next.loose_at) = (String::new(), None),
+            _ => {}
+        }
+        next
+    }
+
+    /// The same once its work is on its way: what that was for is begun.
+    pub fn sent(&self) -> Self {
+        let mut next = self.after(false);
+        if self.kind == Kind::New {
+            next.forget_name();
+        }
+        next
+    }
+
+    /// The page opens on a computer, the one in front.
+    pub fn on_computer(self, computer: &str) -> Self {
+        Self { at: computer.to_owned(), existing_at: computer.to_owned(), ..self }
+    }
+
+    fn wrote_name_on(&mut self, computer: &str) {
+        self.new_at = Some(computer.to_owned());
+    }
+
+    /// What was written for a repository is on the page again: with the
+    /// computer and the folder that were chosen for it.
+    pub fn again(&mut self, kept: &Self) {
+        if !matches!(self.on, On::Repository(_)) || self.kept_by() != kept.kept_by() {
+            return;
+        }
+        (self.at, self.existing_at) = (kept.at.clone(), kept.at.clone());
+        (self.clone_in, self.fresh, self.apart) = (kept.clone_in.clone(), kept.fresh, kept.apart.clone());
     }
 
     /// What was written is kept by this, with the computer's name where it is

@@ -11,6 +11,7 @@ use super::place::{Half, NAMED, Says, Starts};
 use crate::app::{
     look::{self as the, State},
     new_tab,
+    new_work::world::World,
     talk::{self, composer_face},
     theme::scale as size,
     voice,
@@ -33,6 +34,8 @@ const SECOND: f64 = 20.;
 /// high what stands before it.
 const EDGE: f64 = 10.;
 const START: f64 = 32.;
+/// Beside the button's words where they stand alone on it.
+const ALONE: f64 = 14.;
 const CHIP: f64 = 28.;
 /// "+", what parts it from the agent, and the agent from Chat | Terminal.
 const PLUS: f64 = 31.;
@@ -80,6 +83,9 @@ pub(super) struct Chip {
     pub name: String,
     pub model: Option<String>,
     pub left: Option<String>,
+    /// The agent is not on the computer the work goes to: its name says
+    /// that, in the colour of what waits for you.
+    pub lacks: bool,
 }
 
 impl Chip {
@@ -132,6 +138,10 @@ pub(super) struct Card {
     /// the line has room for it.
     pub forms: Option<(Rect, [Rect; 2])>,
     pub start: Rect,
+    /// What the button says, whether that is a step before the start, and
+    /// whether the arrow of a start is on it.
+    pub does: String,
+    pub step: bool,
     arrow: bool,
     pub halves: Vec<Laid>,
 }
@@ -157,8 +167,9 @@ impl Card {
 /// The two ways an agent opens.
 pub(super) const FORMS: [&str; 2] = ["Chat", "Terminal"];
 
-fn start_wide(arrow: bool) -> f64 {
-    13. + Style::Heading.wide("Start") + if arrow { 7. + 14. } else { 0. } + 12.
+/// How wide the button is with these words, and with the arrow of a start.
+fn start_wide(words: &str, arrow: bool) -> f64 {
+    if arrow { 13. + Style::Heading.wide(words) + 7. + 14. + 12. } else { 2. * ALONE + Style::Heading.wide(words) }
 }
 
 /// How wide each form's segment is with `air` on both its sides, and all.
@@ -192,16 +203,21 @@ fn from_runs(from: &Starts, most: i32, scale: f64) -> (Vec<(String, bool, i32)>,
 impl NewWorkspace {
     /// The chip of the agent, whole.
     pub(super) fn chip(&self) -> Chip {
+        if let Some(lacks) = &self.lacks {
+            let name = format!("{} is not on {}", title(lacks), self.computer());
+            return Chip { agent: Agent::offered(lacks), name, model: None, left: None, lacks: true };
+        }
         let profile = self.chosen_profile();
         let agent = profile.map(|profile| profile.agent).or_else(|| Agent::offered(&self.agent));
         let name = profile.map_or_else(|| shell_or(&self.agent).to_owned(), |profile| visible(&profile.title));
+        let chip = Chip { agent, name, model: None, left: None, lacks: false };
         if self.signed_out().is_some() {
-            return Chip { agent, name, model: None, left: Some("Sign in".into()) };
+            return Chip { left: Some("Sign in".into()), ..chip };
         }
         if let Some(until) = self.used_up() {
-            return Chip { agent, name, model: None, left: Some(format!("used up{}", until_says(until))) };
+            return Chip { left: Some(format!("used up{}", until_says(until))), ..chip };
         }
-        Chip { agent, name, model: self.model_says(), left: self.low() }
+        Chip { model: self.model_says(), left: self.low(), ..chip }
     }
 
     /// Whether the plan of the profile chosen is used up, and until when.
@@ -218,13 +234,18 @@ impl NewWorkspace {
     }
 
     /// Lays the card out from `y` down, as wide as `column`.
-    pub(super) fn lay_card(&self, bar: &Bar, column: Rect, y: i32, scale: f64) -> Card {
+    pub(super) fn lay_card(&self, world: &World<'_>, column: Rect, y: i32, scale: f64) -> Card {
         let px = |n: f64| (n * scale).round() as i32;
+        // The button says what it does, or the step before that.
+        let next = self.next(&self.says(world));
+        let step = next.is_some();
+        let does = next.map_or_else(|| self.aim.verb(&self.who()).to_owned(), |(words, _)| words);
+        let starts = !step && self.aim.starts(&self.who());
         // What stands on the line: "+", the agent, Chat | Terminal, and
         // Start at its end.
         let wide = f64::from(column.width) / scale - 2. * EDGE;
-        let (mut arrow, mut air) = (true, 10.);
-        let end = |arrow: bool| 8. + voice::room() + start_wide(arrow);
+        let (mut arrow, mut air) = (starts, 10.);
+        let end = |arrow: bool| 8. + voice::room() + start_wide(&does, arrow);
         let left = |chip: &Chip, arrow: bool, forms: f64| wide - PLUS - PLUS_GAP - chip.wide() - forms - end(arrow);
         let forms = |air: f64| if self.form_shown().is_some() { FORM_GAP + forms_wide(air).1 } else { 0. };
         let mut chip = self.chip();
@@ -300,12 +321,16 @@ impl NewWorkspace {
             let second = Rect { x: first.x + first.width, width: whole.x + whole.width - px(3.) - first.x - first.width, ..first };
             (whole, [first, second])
         });
-        let start = Rect { x: low.x + low.width - px(start_wide(arrow)), width: px(start_wide(arrow)), ..low };
+        let start_wide = px(start_wide(&does, arrow));
+        let start = Rect { x: low.x + low.width - start_wide, width: start_wide, ..low };
 
-        // The halves under the hairline.
+        // The halves under the hairline, where there is a choice.
+        let halves = self.halves(world);
+        if halves.is_empty() {
+            return Card { rect: upper, upper, words, rows, files, unfile, plus, agent, chip, forms, start, does, step, arrow, halves: vec![] };
+        }
         let line = px(1.).max(1);
         let top = upper.y + upper.height + line + px(PAD);
-        let halves = self.halves(bar);
         let count = halves.len().max(1) as i32;
         let all = column.width - 2 * px(PAD);
         let beside = (all - (count - 1) * px(GAP)) / count;
@@ -322,7 +347,7 @@ impl NewWorkspace {
         let foot = if beside.is_some() { top + high } else { top + count * high + (count - 1) * px(GAP) };
         let halves = halves.into_iter().zip(0..).map(|(half, n)| lay_half(half, place(n), lines, scale)).collect();
         let rect = Rect { y, height: foot + px(PAD) - y, ..column };
-        Card { rect, upper, words, rows, files, unfile, plus, agent, chip, forms, start, arrow, halves }
+        Card { rect, upper, words, rows, files, unfile, plus, agent, chip, forms, start, does, step, arrow, halves }
     }
 
     /// Draws it, and tells where the caret is.
@@ -336,9 +361,11 @@ impl NewWorkspace {
         p.marks.push(Mark::Shadow { x: r.x, y: r.y + p.px(6.), width: r.width as u16, height: r.height as u16, radius: p.px(ROUND) as u16, soft: p.px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
         p.fill(r, ROUND, tint(theme.plane(1), 0xff));
         p.fill(card.upper, ROUND, tint(face, 0xff));
-        let square = p.px(ROUND).min(card.upper.height);
-        p.fill(Rect { y: card.upper.y + card.upper.height - square, height: square, ..card.upper }, 0., tint(face, 0xff));
-        p.fill(Rect { y: card.upper.y + card.upper.height, height: p.px(1.).max(1), ..card.upper }, 0., c.rule);
+        if !card.halves.is_empty() {
+            let square = p.px(ROUND).min(card.upper.height);
+            p.fill(Rect { y: card.upper.y + card.upper.height - square, height: square, ..card.upper }, 0., tint(face, 0xff));
+            p.fill(Rect { y: card.upper.y + card.upper.height, height: p.px(1.).max(1), ..card.upper }, 0., c.rule);
+        }
         the::edge(p, r, ROUND, theme.edge());
 
         // The files and the words.
@@ -376,19 +403,23 @@ impl NewWorkspace {
             let focused = keys && matches!(self.focus, Part::Form(_));
             the::segmented(p, *whole, each, &FORMS, Some(usize::from(!self.chat)), hover, State::REST.focused(focused), theme);
         }
-        let ready = self.ready();
+        let (ready, over) = (self.ready(), self.hover == Some(Part::Start));
         let accent = theme.blue();
-        let ground = match (ready, self.hover == Some(Part::Start)) {
-            (false, _) => c.tile,
-            (true, true) => tint(std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)), 0xff),
-            (true, false) => tint(accent, 0xff),
+        // A step before the start is a button as others are: blue is only
+        // what makes something.
+        let (ground, ink) = match (card.step, ready) {
+            (true, _) => (tint(c.label, if over { 0x34 } else { 0x26 }), c.label),
+            (false, false) => (c.tile, c.tertiary),
+            (false, true) if over => (tint(std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)), 0xff), [0xff; 3]),
+            (false, true) => (tint(accent, 0xff), [0xff; 3]),
         };
         p.fill(card.start, size::CONTROL, ground);
-        let ink = if ready { [0xff; 3] } else { c.tertiary };
-        let words = p.px(Style::Heading.wide("Start")) + 1;
-        p.text(Rect { x: card.start.x + p.px(13.), width: words, ..card.start }, "Start", Style::Heading, Align::Start, ink);
         if card.arrow {
+            let words = p.px(Style::Heading.wide(&card.does)) + 1;
+            p.text(Rect { x: card.start.x + p.px(13.), width: words, ..card.start }, &card.does, Style::Heading, Align::Start, ink);
             p.sized(Rect { x: card.start.x + card.start.width - p.px(12. + 14.), width: p.px(14.), ..card.start }, Icon::Send, 14., ink);
+        } else {
+            p.text(card.start, &card.does, Style::Heading, Align::Center, ink);
         }
         for (part, r) in [(Part::Agent, card.agent), (Part::Start, card.start), (Part::Plus, card.plus)] {
             if keys && self.focus == part {
@@ -418,7 +449,7 @@ impl NewWorkspace {
         let mut x = tile.x + tile.width + p.px(7.);
         let end = arrow.x - p.px(7.) + 1;
         let warns = theme.status_label("blocked");
-        for (words, ink) in [(Some(&card.chip.name), c.label), (card.chip.model.as_ref(), c.secondary), (card.chip.left.as_ref(), warns)] {
+        for (words, ink) in [(Some(&card.chip.name), if card.chip.lacks { warns } else { c.label }), (card.chip.model.as_ref(), c.secondary), (card.chip.left.as_ref(), warns)] {
             let Some(words) = words else { continue };
             let wide = (p.px(Style::Quiet.wide(words)) + 1).min(end - x);
             p.text(Rect { x, width: wide, ..r }, words, Style::Quiet, Align::Start, ink);
@@ -501,7 +532,8 @@ impl NewWorkspace {
                 let _ = writeln!(out, "new-form {} {r}{}{} {word}", ["chat", "terminal"][n], if self.chat == (n == 0) { " on" } else { "" }, focus(Part::Form(n == 0)));
             }
         }
-        let _ = writeln!(out, "button start {}{}{}", card.start, focus(Part::Start), if self.ready() { "" } else { " off" });
+        let state = if card.step { " next" } else if self.ready() { "" } else { " off" };
+        let _ = writeln!(out, "button start {}{}{state} {}", card.start, focus(Part::Start), card.does);
         for laid in &card.halves {
             let half = &laid.half;
             let busy = if matches!(half.says, Says::Busy(_)) { " busy" } else { "" };
