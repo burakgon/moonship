@@ -66,6 +66,8 @@ struct ListOrder: Sendable {
         var rows: [String]
         /// When each row was last written in, as it was told last.
         var last: [String: UInt64]
+        /// Those that are pinned, as it was told last.
+        var pinnedRows: Set<String>
         var older: Set<String>
         /// Nothing goes under the line until the order is made again.
         var all = false
@@ -156,6 +158,7 @@ struct ListOrder: Sendable {
         return Drawer(
             open: open, pinned: told.pinned, wrote: told.wrote, rows: rows.map(\.key),
             last: Dictionary(rows.map { ($0.key, $0.wrote) }, uniquingKeysWith: { first, _ in first }),
+            pinnedRows: Set(rows.filter(\.pinned).map(\.key)),
             older: Set(rows.dropFirst().filter { !$0.stays && !Self.since($0.time, now) }.map(\.key)))
     }
 
@@ -218,7 +221,13 @@ extension ListOrder.Drawer {
         rows.removeAll { by[$0] == nil }
         for row in told.rows {
             let before = last.updateValue(row.wrote, forKey: row.key)
-            if before == nil {
+            let turned = row.pinned ? pinnedRows.insert(row.key).inserted : pinnedRows.remove(row.key) != nil
+            if before != nil, turned {
+                // Pinned or unpinned it is placed as one that was not there.
+                older.remove(row.key)
+                rows.removeAll { $0 == row.key }
+                place(row, by)
+            } else if before == nil {
                 place(row, by)
                 if !row.stays, !ListOrder.since(row.time, now), rows.first != row.key { older.insert(row.key) }
             } else if older.contains(row.key), let before, row.wrote > before {
@@ -230,6 +239,7 @@ extension ListOrder.Drawer {
             }
         }
         last = last.filter { by[$0.key] != nil }
+        pinnedRows = pinnedRows.filter { by[$0] != nil }
         older = older.filter { by[$0] != nil }
         // Without the row that stood over it the line has all there is.
         if let first = rows.first, older.count == rows.count { older.remove(first) }
