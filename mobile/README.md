@@ -136,9 +136,9 @@ or use the keys under it: **+** for Compose, Photo, File and Paste, then esc,
 tab, ctrl and more by scrolling. Tap ctrl twice to lock it. The
 arrows are one key that is always in sight: drag it any way to move, further
 to go faster; tap or hold an edge; tap its middle for the four arrows in the
-keys' place. Several lines you paste wait in a field there until you send
-them. A conversation between agents (`moonship ask`) is a tab you read and
-answer like any other.
+keys' place. A quick swipe over it sends nothing. Several lines you paste wait
+in a field there until you send them. A conversation between agents
+(`moonship ask`) is a tab you read and answer like any other.
 
 The tabs run along the top. **+** lists every profile of the agents on that
 computer, each with what its plan has left, then Terminal and Browser. A tap
@@ -178,9 +178,34 @@ beside it waits for the turn's end. An agent that reads nothing meanwhile has
 Queue alone. Hold one of several that wait and move it before another; tap one
 for **Edit**, **Copy** and **Don’t Send**. The last button stops the agent. The
 agent's mark in the field changes the mode, the model and what it may do. What
-you write without a connection waits on the phone and is sent once. The
-computer, the desktop window and the phone show the same conversation, and the
-first answer counts.
+you write without a connection waits on the phone, where you can change it or
+take it back, and is sent once. The computer, the desktop window and the phone
+show the same conversation, and the first answer counts.
+
+The last line of a conversation says what the agent does now and for how long.
+What it thinks is such a line, too, and a tap opens its words. Over the field
+stands the list of what it set out to do, where it keeps one, with the step it
+is at and how much is done, such as “2/5”: a tap opens it there. Beside it
+stands what works by itself, sub-agents and commands in the background, each
+with its stop. What went well folds into lines such as **Read 3 files, ran 2
+commands**; what runs, failed or asks stays in sight. **About** has two other
+ways to show the work: **All Steps** and **Messages Only**.
+
+**Find**, in the **…** menu, looks through the whole conversation, also where
+it is folded away: it goes from the newest match to the older ones, opens what
+holds them and lights up the words. **Your Messages**, in **About**, lists all
+you wrote there, the newest first, and a tap leads back to one.
+
+Hold a word to mark it, and more around it: **Quote** puts that into the
+field. **…** under an answer says when it was and has **Reply**, **Fork from
+Here** and **Continue with Another Agent**. A long text you paste is a file
+beside your words: tap it to read it or to **Turn Into Words**. A “!” that you
+type first makes the line a command to run, where the agent takes one.
+
+What was typed into Claude Code's own Terminal and not sent stands in a line
+over the field, and **Move Here** takes it into the field. The empty field says
+what Claude Code proposes to say next, and the arrow at its end takes that.
+Neither sends anything.
 
 Tap a file that an answer names, `src/draw.rs:12`, to open it at that line. In
 a project with several repositories it opens in the one it is in, also where
@@ -395,8 +420,9 @@ app. In book posture each half keeps to its side of the fold.
 
 With a keyboard: ⌘N new work, ⌘T new tab, ⌘W close tab, ⌘P search, ⌘J next
 waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌃⌥⌘↑ and ⌃⌥⌘↓ to move the
-row you are in, ⌥⌘G Changes, ⇧⌘C copy mode. In a chat ⌘Return sends, and
-Return begins a new line.
+row you are in, ⌥⌘G Changes, ⇧⌘C copy mode. In a chat Return sends, ⇧Return
+begins a new line, Esc stops the agent, and ↑ in the empty field brings your
+last message back.
 
 ## More
 

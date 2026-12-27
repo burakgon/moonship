@@ -141,10 +141,10 @@ yazın ya da altındaki tuşları kullanın: önce Yaz…, Fotoğraf…, Dosya�
 Yapıştır’ı açan **+**, sonra esc, tab, ctrl; gerisi kaydırınca gelir. ctrl’ye
 iki kez dokunmak onu kilitler. Oklar, hep görünen tek bir tuştadır:
 istediğiniz yöne sürükleyin, uzağa çektikçe hızlanır; kenarına dokunun veya
-basılı tutun; ortasına dokununca dört ok, tuşların yerine gelir.
-Yapıştırdığınız birden çok satır, siz gönderene kadar orada bir alanda bekler.
-Ajanlar arası bir konuşma (`moonship ask`), öbürleri gibi okuyup yanıtladığınız
-bir sekmedir.
+basılı tutun; ortasına dokununca dört ok, tuşların yerine gelir. Üstünden
+hızla kaydırmak hiçbir şey göndermez. Yapıştırdığınız birden çok satır, siz
+gönderene kadar orada bir alanda bekler. Ajanlar arası bir konuşma
+(`moonship ask`), öbürleri gibi okuyup yanıtladığınız bir sekmedir.
 
 Sekmeler üstte dizilir. **+**, o bilgisayardaki ajanların bütün profillerini,
 her birinin planında kalanla birlikte, sonra Terminal’i ve Tarayıcı’yı
@@ -187,8 +187,35 @@ yalnız Sıraya Al vardır. Bekleyen birkaç mesajdan birini basılı tutup
 sürükleyerek sırasını değiştirirsiniz; birine dokununca **Düzenle**,
 **Kopyala** ve **Gönderme** çıkar. Sondaki düğme ajanı durdurur. Alandaki ajan
 işareti modu, modeli ve ajanın neler yapabileceğini değiştirir. Bağlantı yokken
-yazdığınız telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü
-penceresi ve telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
+yazdığınız telefonda bekler, orada değiştirilip geri alınabilir ve bir kez
+gönderilir. Bilgisayar, masaüstü penceresi ve telefon aynı konuşmayı gösterir;
+ilk verilen yanıt geçerlidir.
+
+Konuşmanın son satırı ajanın şu an ne yaptığını ve bunun ne kadardır sürdüğünü
+söyler. Düşündüğü de böyle bir satırdır; dokununca sözleri açılır. Ajan bir
+yapılacaklar listesi tutuyorsa liste, hangi adımda olduğu ve ne kadarının
+bittiğiyle (“2/5”) alanın üstünde durur; dokununca orada açılır. Yanında kendi
+kendine çalışanlar, yani alt ajanlar ve arka plandaki komutlar, durdurma
+düğmeleriyle durur. İyi giden işler **3 dosya okudu, 2 komut çalıştırdı** gibi
+satırlara katlanır; süren, başarısız olan ya da soran göz önünde kalır.
+**Hakkında**’da işi göstermenin iki yolu daha vardır: **Tüm Adımlar** ve
+**Yalnızca Mesajlar**.
+
+**…** menüsündeki **Bul**, katlanmış yerleriyle birlikte bütün konuşmaya bakar:
+en yeni eşleşmeden eskilere gider, eşleşmenin olduğu yeri açar ve sözleri
+renklendirir. **Hakkında**’daki **Mesajlarınız** orada yazdıklarınızın hepsini,
+en yenisi başta listeler; birine dokununca o mesaja gidersiniz.
+
+Bir sözü basılı tutup işaretleyin, isterseniz çevresini de katın:
+**Alıntıla** onu alana koyar. Bir yanıtın altındaki **…** ne zaman
+söylendiğini gösterir; **Yanıtla**, **Buradan Çatalla** ve **Başka Bir Ajanla
+Sürdür** oradadır. Yapıştırdığınız uzun bir metin, sözlerinizin yanında bir
+dosya olur: dokununca okur ya da **Metne Çevir** ile söze döndürürsünüz. Ajan
+izin veriyorsa başına “!” yazdığınız satır komut olarak çalıştırılır.
+
+Claude Code’un kendi Terminal’ine yazılıp gönderilmeyen, alanın üstünde bir
+satırda durur; **Buraya Al** onu alana taşır. Boş alanda Claude Code’un sırada
+önerdiği söz görünür; sonundaki ok onu alana koyar. İkisi de bir şey göndermez.
 
 Biten bir yanıtın altında turun değiştirdiği dosyalar ve turda neyin
 çalıştığı yazar: **42 test geçti**, **43 testten 1’i başarısız** ya da
@@ -408,7 +435,8 @@ tarafında kalır.
 Klavyeyle: ⌘N yeni iş, ⌘T yeni sekme, ⌘W sekmeyi kapat, ⌘P ara, ⌘J sıradaki
 bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘] sekmeler, ⌃⌥⌘↑ ve ⌃⌥⌘↓ içinde
 bulunduğunuz satırı taşır, ⌥⌘G Değişiklikler, ⇧⌘C kopyalama modu. Bir
-sohbette ⌘Return gönderir, Return yeni satır açar.
+sohbette Return gönderir, ⇧Return yeni satır açar, Esc ajanı durdurur, boş
+alanda ↑ son mesajınızı geri getirir.
 
 ## Diğer
 
