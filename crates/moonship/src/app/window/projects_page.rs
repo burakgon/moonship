@@ -28,13 +28,9 @@ impl Viewer {
             self.settings_section(view, "projects");
         }
         let waker = view.waker();
-        let asked = matches!(pick, Pick::Add).then(|| view.ask_pasteboard(false));
         if let Some(page) = &mut self.projects_page {
             if let Some(at) = computer.as_ref().and_then(|name| page.sections.iter().position(|section| section.computer == *name)) {
                 page.go_to_tab(at, &waker);
-            }
-            if asked.is_some() {
-                page.adding.asked = asked;
             }
             page.choose(pick, &waker);
             return;
@@ -58,7 +54,6 @@ impl Viewer {
         if let Some(at) = computer.as_ref().and_then(|name| page.sections.iter().position(|section| section.computer == *name)) {
             page.tab = at;
         }
-        page.adding.asked = asked;
         page.choose(pick, &waker);
         self.projects_page = Some(page);
         self.pressed = None;
@@ -275,20 +270,12 @@ impl Viewer {
                 self.project_default(view, tab, &root, key, "none");
             }
             Outcome::Reveal(folder) => self.reveal(&folder),
-            Outcome::SignIn => self.github_sign_in(view),
             Outcome::More(under) => {
                 let items = page.more_menu();
                 self.project_menu(view, under, items);
                 self.menu_to_end(under);
             }
-            Outcome::Folded(under, items) => {
-                // The head's "…" is at its end; the tabs' is after them.
-                let at_end = items.iter().any(|(_, word)| *word == "add");
-                self.project_menu(view, under, items);
-                if at_end {
-                    self.menu_to_end(under);
-                }
-            }
+            Outcome::Folded(under, items) => self.project_menu(view, under, items),
             Outcome::Remove(tab, root) => self.remove_shown_project(view, tab, &root),
             Outcome::DeleteTicked => self.delete_ticked(view),
             Outcome::Actions(root, project, id) => self.edit_actions_of(view, root, project, id),
@@ -303,15 +290,6 @@ impl Viewer {
                         page.importing = false;
                     }
                     self.tell_failure(view, &format!("Cannot ask for a file: {reason}"));
-                }
-            }
-            Outcome::OpenFolder => {
-                let computer = page.sections.get(page.tab).map(|section| section.computer.clone()).unwrap_or_default();
-                self.close_projects_page(view);
-                if computer == self.connection.name() {
-                    self.want_folder(view);
-                } else {
-                    self.list_action(view, crate::app::sidebar::Action::Folder(computer));
                 }
             }
         }

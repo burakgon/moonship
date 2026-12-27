@@ -1374,7 +1374,7 @@
 "Moonship could not name the clone." = "Moonship klona ad veremedi.";
 "Moonship could not keep the clone’s file on this computer." = "Moonship klonun dosyasını bu bilgisayarda saklayamadı.";
 "Moonship could not start the clone." = "Moonship klonlamayı başlatamadı.";
-"The clone ended before Moonship noted it as a project. Its folder is at %@: Add Project… takes it." = "Klonlama, Moonship onu proje olarak kaydetmeden bitti. Klasörü burada: %@. Proje Ekle… onu alır.";
+"The clone ended before Moonship noted it as a project. Its folder is at %@: Open Folder… takes it." = "Klonlama, Moonship onu proje olarak kaydetmeden bitti. Klasörü burada: %@. Klasör Aç… onu alır.";
 "The clone ended before Moonship noted it as a project. Look in Projects; if it is not there, add its folder at %@." = "Klonlama, Moonship onu proje olarak kaydetmeden bitti. Projeler’e bakın; orada yoksa klasörünü ekleyin: %@.";
 "The clone stopped before it ended. Nothing was kept." = "Klonlama bitmeden durdu. Hiçbir şey saklanmadı.";
 "A folder is at %@ already. Moonship left it as it is." = "Burada zaten bir klasör var: %@. Moonship onu olduğu gibi bıraktı.";
@@ -1383,7 +1383,7 @@
 "That clone’s file does not read. It stays as it is." = "Bu klonun dosyası okunamıyor. Olduğu gibi kalıyor.";
 "Stopped. Nothing was kept." = "Durduruldu. Hiçbir şey saklanmadı.";
 "Git did not say why." = "Git nedenini söylemedi.";
-"Git ended, but Moonship could not note it, so the project was not added. Its folder is at %@: add it with Add Project…, or remove it and clone again." = "Git bitirdi ama Moonship bunu kaydedemedi, bu yüzden proje eklenmedi. Klasörü burada: %@. Proje Ekle… ile ekleyin ya da silip yeniden klonlayın.";
+"Git ended, but Moonship could not note it, so the project was not added. Its folder is at %@: add it with Open Folder…, or remove it and clone again." = "Git bitirdi ama Moonship bunu kaydedemedi, bu yüzden proje eklenmedi. Klasörü burada: %@. Klasör Aç… ile ekleyin ya da silip yeniden klonlayın.";
 "Cloned. Add the folder to Moonship to open it." = "Klonlandı. Açmak için klasörü Moonship’e ekleyin.";
 "Couldn’t clone %@" = "%@ klonlanamadı";
 "%@ is still being cloned." = "%@ hâlâ klonlanıyor.";

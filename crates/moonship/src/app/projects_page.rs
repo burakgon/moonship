@@ -1,6 +1,6 @@
 //! The Projects page: each computer's projects and what each is set to,
-//! what holds for all of them, a project added from an address or made
-//! new, and the workspaces that can go. Every change goes to the
+//! what holds for all of them, and the workspaces that can go. A project
+//! comes into it by New Work (`new_workspace`). Every change goes to the
 //! project's own computer as a `projects` request, in the background: the
 //! window waits for nothing, and what has not come yet has its own look.
 use super::settings_screen::{self, Work};
@@ -24,8 +24,6 @@ pub enum Pick {
     /// What every project follows.
     All,
     Project(String),
-    /// A project from an address, or a new one.
-    Add,
     /// The workspaces that can go: of one project, or of all.
     Cleanup(Option<String>),
 }
@@ -44,10 +42,6 @@ pub enum Control {
     AllWorkspaces,
     AllBranch,
     AllDays,
-    Address,
-    CloneInto,
-    NewName,
-    NewIn,
     EnvName(u16),
     EnvValue(u16),
     /// The setup command of a repository of the project shown (0.31), by its
@@ -75,10 +69,6 @@ impl Control {
             Control::AllWorkspaces => "all-workspaces".into(),
             Control::AllBranch => "all-branch".into(),
             Control::AllDays => "all-days".into(),
-            Control::Address => "address".into(),
-            Control::CloneInto => "clone-into".into(),
-            Control::NewName => "new-name".into(),
-            Control::NewIn => "new-in".into(),
             Control::EnvName(at) => format!("env-name-{at}"),
             Control::EnvValue(at) => format!("env-value-{at}"),
             Control::Setup(at) => nth("setup", at),
@@ -313,22 +303,6 @@ pub struct Cleanup {
     pub last: Option<(u64, Vec<String>)>,
 }
 
-/// A clone, as the computer that makes it tells it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Cloning {
-    pub id: String,
-    pub address: String,
-    pub folder: String,
-    pub shown: String,
-    pub state: String,
-    pub stage: String,
-    pub percent: i64,
-    pub detail: String,
-    pub said: String,
-    /// A folder at its place still, where it did not end.
-    pub left: bool,
-}
-
 /// The ticked workspaces of a computer as they are deleted, one after the
 /// other: how many of them are done, of how many, and the name of each that
 /// stayed with why.
@@ -339,14 +313,6 @@ struct Deleting {
     stayed: Vec<(String, String)>,
     /// Something written in their chats went into the drafts.
     aside: bool,
-}
-
-/// A repository of the person's on GitHub.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Repo {
-    pub name: String,
-    pub private: bool,
-    pub about: String,
 }
 
 /// A project's setup: its command, whether it runs, the file it came from.
@@ -374,9 +340,6 @@ pub struct Section {
     pub told: HashMap<String, Told>,
     pub about: HashMap<String, Result<About, String>>,
     pub cleanup: Option<Result<Cleanup, String>>,
-    pub clones: Vec<Cloning>,
-    polling: bool,
-    pub repositories: Option<Result<Vec<Repo>, String>>,
     /// Whether this computer is the one the window has in front.
     pub here: bool,
     /// Of each repository, by its folder, what its own Git settings run that
@@ -422,9 +385,6 @@ impl Section {
             told: HashMap::new(),
             about: HashMap::new(),
             cleanup: None,
-            clones: Vec::new(),
-            polling: false,
-            repositories: None,
             here,
             programs: HashMap::new(),
             starts: None,
@@ -506,13 +466,6 @@ enum Asked {
     /// A ticked workspace deleted, or refused: its id and its name.
     Deleted(String, String),
     DeletedAll,
-    Clones,
-    /// The address as it was typed.
-    Clone(String),
-    CloneDone,
-    Repositories,
-    /// The name as it was typed.
-    New(String),
     Publish(String),
     Relocate(String, String),
     /// What a repository's own Git settings run that a person allowed, and
@@ -555,36 +508,6 @@ struct Answer {
 /// of its project where it is of one, and the name of its row.
 type Of = (usize, Option<String>, String);
 
-/// The form of Add Project.
-#[derive(Clone, Debug)]
-pub struct Adding {
-    /// A folder on the computer, from an address, or new: the three ways,
-    /// as equal tabs (0.30).
-    pub folder: bool,
-    pub address: bool,
-    /// Into a folder per host and owner: none follows all projects.
-    pub by_owner: Option<bool>,
-    pub ignore: &'static str,
-    pub github: bool,
-    pub private: bool,
-    /// An address on the pasteboard, offered while nothing is typed; and
-    /// the question to the clipboard for one.
-    pub paste: Option<String>,
-    pub asked: Option<usize>,
-    /// What the computer made last, and what it said of it.
-    pub made: Option<(String, String)>,
-}
-
-impl Default for Adding {
-    fn default() -> Self {
-        Adding { folder: true, address: false, by_owner: None, ignore: "general", github: false, private: true, paste: None, asked: None, made: None }
-    }
-}
-
-/// The kinds of `.gitignore` a new project can begin with, as the Core
-/// names them, and how a person calls them.
-pub const IGNORES: [(&str, &str); 7] = [("none", "None"), ("general", "General"), ("node", "Node"), ("python", "Python"), ("rust", "Rust"), ("go", "Go"), ("swift", "Swift")];
-
 /// What stands in a field whose value is not shown.
 pub const DOTS: &str = "••••••••••••";
 
@@ -618,9 +541,6 @@ pub struct ProjectsPage {
     on_way: HashSet<Of>,
     saved: Option<(String, Instant)>,
     refused: Option<(String, String)>,
-    /// The clone that did not end, tried again: it goes once the new one
-    /// began.
-    again: Option<Cloning>,
     /// A sentence over the detail about what was done last.
     note: Option<(String, Ink)>,
     /// The folder a project moved to as typed, where its repository may be
@@ -642,14 +562,11 @@ pub struct ProjectsPage {
     relist: bool,
     /// Publish to GitHub, asked: private or not.
     publishing: Option<bool>,
-    pub adding: Adding,
     ticks: HashSet<String>,
     /// The ticked as they are deleted, while it goes on; and why each that
     /// stayed did, for its row.
     deleting: Option<Deleting>,
     deleted: HashMap<String, String>,
-    /// The failed clones whose Git text is open under Details.
-    details: HashSet<String>,
     /// The repository, by its place, whose allowed Git settings are open
     /// under What runs….
     what_runs: Option<u16>,
@@ -696,7 +613,6 @@ impl ProjectsPage {
             on_way: HashSet::new(),
             saved: None,
             refused: None,
-            again: None,
             note: None,
             differs: None,
             showing: 0,
@@ -706,11 +622,9 @@ impl ProjectsPage {
             show_archived: false,
             relist: false,
             publishing: None,
-            adding: Adding::default(),
             ticks: HashSet::new(),
             deleting: None,
             deleted: HashMap::new(),
-            details: HashSet::new(),
             what_runs: None,
             importing: false,
             gone: false,
@@ -822,14 +736,6 @@ impl ProjectsPage {
                     self.ask(at, Asked::CanGo, words(&["cleanup", "all"]), waker);
                 }
                 self.look_each(again, waker);
-            }
-            Pick::Add => {
-                if again || section.repositories.is_none() {
-                    self.ask(at, Asked::Repositories, words(&["repositories"]), waker);
-                }
-                if again || section.clones.is_empty() {
-                    self.ask(at, Asked::Clones, words(&["clones"]), waker);
-                }
             }
             Pick::Cleanup(_) => {
                 if again || section.cleanup.is_none() {
@@ -968,8 +874,7 @@ impl ProjectsPage {
                 section.cleanup = None;
             }
         }
-        // Add Project is for typing: its caret waits in the first field.
-        self.focus = (pick == Pick::Add && !self.adding.folder).then_some(Spot::Field(if self.adding.address { Control::Address } else { Control::NewName }));
+        self.focus = None;
         self.chosen = pick;
         self.fill(true);
         self.look(waker, false);
@@ -981,7 +886,6 @@ impl ProjectsPage {
             return;
         }
         self.turn();
-        self.adding.made = None;
         self.tab = at;
         self.list_top = 0.;
         let pick = match &self.chosen {
@@ -1055,7 +959,6 @@ impl ProjectsPage {
     fn shows(&self, at: usize, asked: &Asked) -> bool {
         let pick = match asked {
             Asked::Change(None, _) => Pick::All,
-            Asked::Clone(_) | Asked::New(_) => Pick::Add,
             Asked::Deleted(..) | Asked::DeletedAll => return self.cleans(at),
             asked => match asked.root() {
                 Some(root) => Pick::Project(root.to_owned()),
@@ -1080,8 +983,6 @@ impl ProjectsPage {
             Asked::Change(None, _) => format!("The settings of all projects were not changed. {why}"),
             Asked::Relocate(root, _) => format!("{} was not found again. {why}", named(root)),
             Asked::Publish(root) => format!("{} was not published. {why}", named(root)),
-            Asked::Clone(_) => format!("The repository was not cloned. {why}"),
-            Asked::New(_) => format!("The project was not made. {why}"),
             Asked::Change(Some(whose), _) | Asked::SetupChange(whose) | Asked::Disallow(whose) => format!("{} was not changed. {why}", its(whose)),
             Asked::ActionsAdd(root) | Asked::Import(root) => format!("{} was not changed. {why}", named(root)),
             _ => why,
@@ -1282,92 +1183,6 @@ impl ProjectsPage {
                     self.ask_cleanup(of, waker);
                 }
             }
-            Asked::Clones => {
-                let polling = match said.ok().as_deref().and_then(read_clones) {
-                    Some(clones) => {
-                        let running = clones.iter().any(|clone| clone.state == "running");
-                        if let Some(section) = self.sections.get_mut(at) {
-                            section.clones = clones;
-                        }
-                        running
-                    }
-                    None => false,
-                };
-                if let Some(section) = self.sections.get_mut(at) {
-                    section.polling = polling;
-                }
-                if polling {
-                    self.poll_clones(at, waker);
-                }
-            }
-            Asked::Clone(typed) => {
-                self.on_way.remove(&(at, None, "clone".into()));
-                let again = self.again.take();
-                match said.map(|body| json::parse(&body).and_then(|v| v.get("clone").and_then(|clone| read_clone(&body, clone)))) {
-                    Ok(Some(clone)) => {
-                        if let Some(again) = again {
-                            if let Some(section) = self.sections.get_mut(at) {
-                                section.clones.retain(|known| known.id != again.id);
-                            }
-                            self.ask(at, Asked::CloneDone, words(&["clone-dismiss", &again.id]), waker);
-                        }
-                        if let Some(section) = self.sections.get_mut(at) {
-                            section.clones.retain(|known| known.id != clone.id);
-                            section.clones.insert(0, clone);
-                            if !section.polling {
-                                section.polling = true;
-                                self.poll_clones(at, waker);
-                            }
-                        }
-                        self.sent(Control::Address, &typed);
-                        self.refused = None;
-                        // The new clone stands at the top of the form.
-                        if shown {
-                            self.detail_top = 0.;
-                        }
-                    }
-                    Ok(None) => self.refused = Some(("clone".into(), "The computer told nothing Moonship can read.".into())),
-                    // The folder a clone that did not end left: the person's
-                    // to remove or rename, never Moonship's.
-                    Err(_) if again.as_ref().is_some_and(|again| again.left) => {
-                        let shown = again.map(|again| again.shown).unwrap_or_default();
-                        self.refused = Some(("clone".into(), format!("Remove or rename the folder at {shown} first.")));
-                    }
-                    Err(why) => self.refused = Some(("clone".into(), why)),
-                }
-            }
-            Asked::CloneDone => self.ask(at, Asked::Clones, words(&["clones"]), waker),
-            Asked::Repositories => {
-                let repositories = said.and_then(|body| read_repositories(&body).ok_or_else(|| "GitHub told nothing Moonship can read.".to_owned()));
-                if let Some(section) = self.sections.get_mut(at) {
-                    section.repositories = Some(repositories);
-                }
-            }
-            Asked::New(typed) => {
-                self.on_way.remove(&(at, None, "make".into()));
-                if let Ok(body) = &said
-                    && let Some(value) = json::parse(body)
-                {
-                    let folder = super::projects::text(&value, "folder").unwrap_or_default();
-                    let shown = super::projects::text(&value, "shown").unwrap_or_default();
-                    let note = super::projects::text(&value, "note").unwrap_or_default();
-                    let github = super::projects::text(&value, "github").unwrap_or_default();
-                    let mut said = format!("Made {shown}.");
-                    if !github.is_empty() {
-                        said = format!("Made {shown} and published it to {}.", github.trim_start_matches("https://"));
-                    }
-                    if !note.is_empty() {
-                        said = format!("{said} {note}");
-                    }
-                    // Shown, it is looked for on the computer in front.
-                    self.adding.made = in_front.then_some((folder, said));
-                    self.sent(Control::NewName, &typed);
-                    self.refused = None;
-                }
-                if let Err(why) = said {
-                    self.refused = Some(("make".into(), why));
-                }
-            }
             Asked::Publish(root) => {
                 self.on_way.remove(&(at, Some(root.clone()), "publish".into()));
                 match said {
@@ -1524,19 +1339,6 @@ impl ProjectsPage {
                 }
             }
         }
-    }
-
-    /// Asks again in a moment how the clones of section `at` go.
-    fn poll_clones(&self, at: usize, waker: &Waker) {
-        let Some(connection) = self.sections.get(at).map(|section| section.connection.clone()) else { return };
-        let (tx, waker) = (self.tx.clone(), waker.clone());
-        let _ = std::thread::Builder::new().name("projects-clones".into()).spawn(move || {
-            std::thread::sleep(Duration::from_millis(700));
-            let said = super::projects::request(&connection, &["clones"]);
-            if tx.send(Answer { section: at, asked: Asked::Clones, said }).is_ok() {
-                waker.wake();
-            }
-        });
     }
 
     /// The fields of the detail, as its computer told them: every one, or
@@ -1832,8 +1634,6 @@ impl ProjectsPage {
                 let Some(on) = section.told.get(&root).and_then(|told| told.ports) else { return };
                 self.change(Some(root), key, vec![on_off(!on)], key.into(), waker);
             }
-            "add:by-owner" => self.adding.by_owner = Some(!self.adding.by_owner.unwrap_or(all.by_owner)),
-            "add:github" => self.adding.github = !self.adding.github,
             _ => {}
         }
     }
@@ -1842,104 +1642,6 @@ impl ProjectsPage {
     fn follow(&mut self, key: &'static str, waker: &Waker) {
         let Some(root) = self.root().map(str::to_owned) else { return };
         self.change(Some(root), key, vec!["follow".into()], key.into(), waker);
-    }
-
-    /// What Add Project's address field would clone into, as a person
-    /// reads it, or why it cannot.
-    pub fn clone_target(&self) -> Option<Result<String, String>> {
-        let typed = self.fields.get(&Control::Address).map(|field| field.value.trim().to_owned()).unwrap_or_default();
-        if typed.is_empty() {
-            return None;
-        }
-        let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
-        let by_owner = self.adding.by_owner.unwrap_or(all.by_owner);
-        let address = match crate::projects::address::read(&typed, crate::projects::address::Protocol::Https) {
-            Ok(address) => address,
-            Err(why) => return Some(Err(why)),
-        };
-        let below = crate::projects::address::folder_below(&address, by_owner)?;
-        let parent = self.fields.get(&Control::CloneInto).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
-        Some(Ok(format!("{}/{}", parent.trim_end_matches('/'), below)))
-    }
-
-    /// Where a new project would be made, as a person reads it.
-    pub fn new_target(&self) -> Option<String> {
-        let name = self.fields.get(&Control::NewName).map(|field| field.value.trim().to_owned()).filter(|name| !name.is_empty())?;
-        let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
-        let parent = self.fields.get(&Control::NewIn).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
-        Some(format!("{}/{}", parent.trim_end_matches('/'), crate::projects::folder_name(&name)?))
-    }
-
-    /// What was sent of a field was done, and goes from it: what was typed
-    /// in it since stays.
-    fn sent(&mut self, control: Control, typed: &str) {
-        if self.fields.get(&control).is_some_and(|field| field.value.trim() == typed) {
-            self.fields.insert(control, TextField::default());
-        }
-    }
-
-    /// Begins the clone the form says.
-    fn clone_now(&mut self, waker: &Waker) {
-        let typed = self.fields.get(&Control::Address).map(|field| field.value.trim().to_owned()).unwrap_or_default();
-        if typed.is_empty() {
-            self.refused = Some(("clone".into(), "Paste a repository’s address, or type owner/name.".into()));
-            return;
-        }
-        let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
-        let parent = self.fields.get(&Control::CloneInto).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
-        let mut args = vec!["clone".to_owned(), typed.clone(), parent];
-        if self.adding.by_owner.unwrap_or(all.by_owner) {
-            args.push("--by-owner".into());
-        }
-        self.on_way.insert(self.of("clone"));
-        self.refused = None;
-        self.ask(self.tab, Asked::Clone(typed), args, waker);
-    }
-
-    /// Clones again what failed, into the same folder.
-    fn clone_again(&mut self, id: &str, waker: &Waker) {
-        let Some(clone) = self.section().and_then(|section| section.clones.iter().find(|clone| clone.id == id)).cloned() else { return };
-        self.fields.insert(Control::Address, TextField::new(clone.address.clone(), false));
-        // The folder it went to, less what the address adds to it.
-        let parent = crate::projects::address::read(&clone.address, crate::projects::address::Protocol::Https).ok().and_then(|address| {
-            [true, false].into_iter().find_map(|by_owner| {
-                let below = crate::projects::address::folder_below(&address, by_owner)?;
-                let folder = std::path::Path::new(&clone.folder);
-                folder.ends_with(&below).then(|| {
-                    self.adding.by_owner = Some(by_owner);
-                    folder.ancestors().nth(std::path::Path::new(&below).components().count()).map(|parent| parent.display().to_string())
-                })?
-            })
-        });
-        if let Some(parent) = parent {
-            self.fields.insert(Control::CloneInto, TextField::new(parent, false));
-        }
-        // It stays until the new one began, as the folder it left may be
-        // there still.
-        self.clone_now(waker);
-        if self.under_way("clone") {
-            self.again = Some(clone);
-        }
-    }
-
-    /// Makes the new project the form says.
-    fn make_now(&mut self, waker: &Waker) {
-        let name = self.fields.get(&Control::NewName).map(|field| field.value.trim().to_owned()).unwrap_or_default();
-        if name.is_empty() {
-            self.refused = Some(("make".into(), "Name the project first.".into()));
-            return;
-        }
-        let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
-        let parent = self.fields.get(&Control::NewIn).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
-        let mut args = vec!["new".to_owned(), name.clone(), parent, "--ignore".into(), self.adding.ignore.into()];
-        if self.adding.github {
-            args.push("--github".into());
-            args.push(if self.adding.private { "private" } else { "public" }.into());
-        }
-        self.on_way.insert(self.of("make"));
-        self.refused = None;
-        self.adding.made = None;
-        self.ask(self.tab, Asked::New(name), args, waker);
     }
 
     /// Whether the workspaces that can go of the computer of section `at`
@@ -2243,42 +1945,6 @@ fn read_cleanup(body: &str) -> Option<Cleanup> {
         .collect();
     let last = value.get("last").filter(|v| matches!(v.kind, Kind::Object(_))).map(|v| (number(v, "at"), super::projects::array(v, "deleted").unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect()));
     Some(Cleanup { now: number(&value, "now"), items, last })
-}
-
-fn read_clone(body: &str, v: &Value) -> Option<Cloning> {
-    let id = string(v, "id");
-    if id.is_empty() {
-        return None;
-    }
-    Some(Cloning {
-        id,
-        address: string(v, "address"),
-        folder: string(v, "folder"),
-        shown: string(v, "shown"),
-        state: string(v, "state"),
-        stage: string(v, "stage"),
-        // Below 0 where git has not said how far it is.
-        percent: int(body, v, "percent").unwrap_or(-1),
-        detail: string(v, "detail"),
-        said: string(v, "said"),
-        left: flag(body, v, "left").unwrap_or(false),
-    })
-}
-
-fn read_clones(body: &str) -> Option<Vec<Cloning>> {
-    let value = super::projects::read(body)?;
-    Some(super::projects::array(&value, "clones")?.iter().filter_map(|v| read_clone(body, v)).collect())
-}
-
-fn read_repositories(body: &str) -> Option<Vec<Repo>> {
-    let value = super::projects::read(body)?;
-    Some(
-        super::projects::array(&value, "repositories")?
-            .iter()
-            .map(|v| Repo { name: string(v, "name"), private: flag(body, v, "private").unwrap_or(false), about: string(v, "about") })
-            .filter(|repo| repo.name.contains('/'))
-            .collect(),
-    )
 }
 
 /// A size as a person reads it: 412 MB, 1.2 GB.

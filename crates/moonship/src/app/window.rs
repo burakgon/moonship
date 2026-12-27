@@ -2235,8 +2235,7 @@ impl Viewer {
     fn pasteboard_told(&mut self, view: View, asked: usize, text: &str) {
         let told = self.talks.pasteboard_told(view, asked, text)
             || self.agents_card.as_mut().is_some_and(|page| page.pasteboard_told(asked, text))
-            || self.mcp_page.pasteboard_told(asked, text)
-            || self.projects_page.as_mut().is_some_and(|page| page.pasteboard_told(asked, text));
+            || self.mcp_page.pasteboard_told(asked, text);
         if told {
             view.request_frame();
         }

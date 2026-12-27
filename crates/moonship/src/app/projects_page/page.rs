@@ -1,8 +1,7 @@
 //! The Projects page as it is laid out, drawn, said and pressed: a section
-//! of Settings, Add Project and a tab for each computer in its head, the
-//! projects of the chosen computer on the left and what the chosen one is
-//! on the right: a project's head with its "…", its tabs, and the tab
-//! shown.
+//! of Settings, a tab for each computer in its head, the projects of the
+//! chosen computer on the left and what the chosen one is on the right: a
+//! project's head with its "…", its tabs, and the tab shown.
 use super::super::{
     card::{self, Paint, tint},
     glyphs::Style,
@@ -15,7 +14,7 @@ use super::super::{
     text_keys,
     theme::{Rgb, Theme, scale},
 };
-use super::{About, All, Control, Ink, Listed, Pick, ProjectsPage, Section, Told, Var, IGNORES, size};
+use super::{About, All, Control, Ink, Listed, Pick, ProjectsPage, Section, Told, Var, size};
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -54,10 +53,6 @@ const COLORS: [&str; 8] = ["Blue", "Orange", "Purple", "Teal", "Red", "Green", "
 pub enum Spot {
     Tab(usize),
     Row(Pick),
-    /// Add Project, in the page's head.
-    AddRow,
-    /// The head's "…": Add Project where it has no room.
-    PageMore,
     /// A tab of a project's page, and the "…" of those with no room.
     Show(usize),
     MoreTabs,
@@ -80,11 +75,6 @@ pub enum Spot {
     Eye(usize),
     Unset(usize),
     Tick(String),
-    Repo(String),
-    /// Add Project: a folder (0), from an address (1), or new (2).
-    Mode(u8),
-    Ignore(&'static str),
-    Private(bool),
     PublishAs(bool),
     Act(Act),
     /// Whether the setup runs before the agent.
@@ -112,24 +102,8 @@ pub enum Act {
     CleanUpAll,
     LookAgain,
     Delete,
-    Clone,
-    Stop(String),
-    Dismiss(String),
-    TryAgain(String),
-    Show(String),
-    /// Show in Finder, or in the file manager: a folder a clone left.
-    Reveal(String),
-    Make,
-    OpenFolder,
-    Paste,
     /// What a repository's own Git settings run, no longer allowed.
     StopAllowing(u16),
-    /// A failed clone's address back in the field, to be corrected.
-    EditAddress(String),
-    /// Git's own words of a failed clone, shown or folded.
-    Details(String),
-    /// gh's sign in, in a Terminal of the computer.
-    SignIn,
     /// The "…" at the end of a project's head.
     More,
     /// The branch new work starts from, given back to the default.
@@ -168,19 +142,7 @@ impl Act {
             Act::CleanUpAll => "clean-up-all".into(),
             Act::LookAgain => "look-again".into(),
             Act::Delete => "delete".into(),
-            Act::Clone => "clone".into(),
-            Act::Stop(_) => "stop".into(),
-            Act::Dismiss(_) => "dismiss".into(),
-            Act::TryAgain(_) => "try-again".into(),
-            Act::Show(_) => "show-project".into(),
-            Act::Reveal(_) => "reveal".into(),
-            Act::Make => "make".into(),
-            Act::OpenFolder => "open-folder".into(),
-            Act::Paste => "paste".into(),
             Act::StopAllowing(at) => super::nth("stop-allowing", *at),
-            Act::EditAddress(_) => "edit-address".into(),
-            Act::Details(_) => "details".into(),
-            Act::SignIn => "sign-in".into(),
             Act::More => "more".into(),
             Act::ResetStart(at) => super::nth("reset-start", *at),
             Act::ResetBranch => "reset-branch".into(),
@@ -231,12 +193,8 @@ pub enum Outcome {
     Default(Rect, &'static str, Option<String>),
     /// A project's own default taken off: which, and its root.
     ResetDefault(&'static str, String),
-    /// Open Folder… on the computer of the tab in front.
-    OpenFolder,
     /// A folder of this computer in Finder, or in the file manager.
     Reveal(String),
-    /// Signing in to GitHub with gh, in a Terminal of the computer in front.
-    SignIn,
     /// The menu of a project's "…", under it: what it holds is the page's
     /// `more_menu`.
     More(Rect),
@@ -282,10 +240,7 @@ enum Part {
     Spinner,
     /// A workspace's tick, whether it is ticked, and whether it can be.
     Tick(String, bool, bool),
-    /// How far a clone is, in hundredths: below 0 where it is not told.
-    Meter(i64),
     Rule,
-    Repo(String, bool, String),
     /// A box to tick, with its words beside it (0.31).
     Check(Spot, bool, String),
 }
@@ -299,7 +254,6 @@ impl Part {
             Part::Eye(at, _) => Some(Spot::Eye(*at)),
             Part::Cross(spot) => Some(spot.clone()),
             Part::Tick(id, _, true) => Some(Spot::Tick(id.clone())),
-            Part::Repo(name, ..) => Some(Spot::Repo(name.clone())),
             Part::Check(spot, ..) => Some(spot.clone()),
             _ => None,
         }
@@ -310,8 +264,6 @@ impl Part {
 pub struct Layout {
     pub sheet: Rect,
     head: Rect,
-    /// Add Project in the head's row, or its "…".
-    page_head: page::HeadLaid,
     tabs_box: Option<Rect>,
     tabs: Vec<(usize, Rect)>,
     body: Rect,
@@ -348,13 +300,6 @@ impl Layout {
     /// What can be pressed, in the order Tab goes through them.
     fn spots(&self) -> Vec<(Spot, Rect)> {
         let mut spots: Vec<(Spot, Rect)> = Vec::new();
-        for &(part, r) in &self.page_head.spots.parts {
-            match part {
-                page::Part::Plain(0) => spots.push((Spot::AddRow, r)),
-                page::Part::More => spots.push((Spot::PageMore, r)),
-                _ => {}
-            }
-        }
         spots.extend(self.tabs.iter().map(|&(at, r)| (Spot::Tab(at), r)));
         spots.extend(self.rows.iter().map(|(pick, r)| (Spot::Row(pick.clone()), *r)));
         if let Some((_, r)) = self.archived {
@@ -625,9 +570,6 @@ impl ProjectsPage {
         // In Settings, its place there; the crumb's row its head.
         let sheet = self.inside.map_or(Rect { x, y, width, height }, |place| place.area);
         let mut head = Rect { height: self.inside.map_or(px(HEAD), |place| place.head), ..sheet };
-        // Add Project at the end of the head's row, before Settings' ×.
-        let buttons = head_buttons();
-        let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &page_head(&buttons), scale);
         // Its computers, on a line of their own under the head, as Agents and
         // MCP Servers have them.
         let count = self.sections.len();
@@ -650,7 +592,6 @@ impl ProjectsPage {
         let mut layout = Layout {
             sheet,
             head,
-            page_head,
             tabs_box,
             tabs,
             body,
@@ -738,7 +679,6 @@ impl ProjectsPage {
         match &self.chosen {
             Pick::All => self.all_parts(section, &mut form),
             Pick::Project(root) => self.project_parts(section, root, &mut form),
-            Pick::Add => self.add_parts(section, &mut form),
             Pick::Cleanup(of) => self.cleanup_parts(section, of.as_deref(), &mut form),
         }
         layout.detail_full = form.y + px(detail_top) - view.y + px(24.);
@@ -823,8 +763,8 @@ impl ProjectsPage {
             form.words("Reading the settings…", Ink::Tertiary, Style::Message, 1);
             return;
         }
-        form.caption("Adding Projects");
-        let r = form.row("Projects go to", FIELD, CONTROL, self.says(&super::key_of(Control::Projects), "Where Add Project clones and makes a project.".into()));
+        form.caption("New Projects");
+        let r = form.row("Projects go to", FIELD, CONTROL, self.says(&super::key_of(Control::Projects), "Where New Work makes a project and clones a repository.".into()));
         self.field(form, Control::Projects, &all.default_projects, r);
         let place = all.place().trim_end_matches('/').to_owned();
         let line = if all.by_owner { format!("Clones go to {place}/github.com/owner/name, as ghq lays them out.") } else { format!("Clones go to {place}/name. On, they go to {place}/github.com/owner/name.") };
@@ -1138,7 +1078,6 @@ impl ProjectsPage {
             Spot::Start(_) => "The branch new work begins from, as it is on its remote where it has one.".into(),
             Spot::TakeOut(_) => "Take Out of This Project".into(),
             Spot::Field(Control::Workspaces) => format!("New workspaces’ folders go in here. Empty follows all projects: {}.", self.section().and_then(|section| section.all.as_ref()).map_or("~/Moonship Workspaces", |all| all.workspaces_place())),
-            Spot::PageMore => "More".into(),
             Spot::MoreTabs => "More Tabs".into(),
             _ => return None,
         })
@@ -1257,221 +1196,6 @@ impl ProjectsPage {
         form.words("Ten for each, the first as PORT and MOONSHIP_PORT. A PORT set here wins. The project’s own folder gets none: 3000 and 5173 stay there.", Ink::Secondary, Style::Note, 3);
         if let Some((_, why)) = self.refused.as_ref().filter(|(key, _)| key == "ports") {
             form.words(why, Ink::Blocked, Style::Note, 2);
-        }
-    }
-
-    fn add_parts(&self, section: &Section, form: &mut Form) {
-        let all = section.all.clone().unwrap_or_default();
-        let place = all.place().to_owned();
-        self.head(form, Part::Tile(None, "+".into()), "Add Project", &format!("A folder, a repository to clone, or a new project, on {}.", section.place()), None);
-        let ground = Rect { x: form.x, y: form.y, width: form.px(330.).min(form.w), height: form.px(CONTROL) };
-        let (folder, address) = (self.adding.folder, self.adding.address && !self.adding.folder);
-        self.choices(form, ground, &[(Spot::Mode(0), "Folder", folder), (Spot::Mode(1), "Clone", address), (Spot::Mode(2), "New", !folder && !address)]);
-        form.y += form.px(CONTROL + 18.);
-        if folder {
-            form.words(&format!("A folder on {} that holds a project, or will. It is added as it is: nothing in it is changed.", section.place()), Ink::Secondary, Style::Message, 3);
-            form.y += form.px(8.);
-            let y = form.y;
-            form.button(Spot::Act(Act::OpenFolder), "Choose Folder…", Look::Primary, form.x, y);
-            form.y += form.px(CONTROL + 12.);
-        } else if address {
-            // The clones first: what a person waits for after Clone.
-            if !section.clones.is_empty() {
-                form.caption("Clones");
-                for clone in &section.clones {
-                    self.clone_parts(form, clone);
-                }
-                form.caption("Another Repository");
-            }
-            let typed = self.fields.get(&Control::Address).is_some_and(|field| !field.value.trim().is_empty());
-            let line = match (self.clone_target(), &self.refused) {
-                (_, Some((key, why))) if key == "clone" => (why.clone(), Ink::Blocked),
-                (Some(Ok(target)), _) => (format!("It goes to {target}."), Ink::Secondary),
-                // A word alone is a search of the repositories below.
-                (Some(Err(_)), _) if matches!(&section.repositories, Some(Ok(list)) if !list.is_empty()) && !self.fields.get(&Control::Address).is_some_and(|field| field.value.contains(['/', ':'])) => ("Choose one of your repositories below, or type owner/name.".into(), Ink::Secondary),
-                (Some(Err(why)), _) => (why, Ink::Blocked),
-                (None, _) => ("HTTPS or SSH, as git clone takes it. A GitHub repository can go by owner/name.".into(), Ink::Secondary),
-            };
-            let r = form.row("Address", FIELD + 80., CONTROL, Some(line));
-            form.push(Part::Field(Control::Address, "owner/name, or the address git clone takes".into()), r);
-            if let Some(paste) = self.adding.paste.as_ref().filter(|_| !typed) {
-                let (cx, _) = form.column();
-                let words = format!("Paste {paste}");
-                let y = form.y - form.px(6.);
-                form.button(Spot::Act(Act::Paste), &words, Look::Quiet, cx - form.px(8.), y);
-                form.y += form.px(CONTROL + 6.);
-            }
-            match &section.repositories {
-                Some(Ok(repositories)) if !repositories.is_empty() => {
-                    let typed = self.fields.get(&Control::Address).map(|field| field.value.trim().to_owned()).unwrap_or_default();
-                    let found: Vec<_> = repositories.iter().filter(|repo| crate::letters::has(&repo.name, &typed)).take(5).collect();
-                    let (cx, cw) = form.column();
-                    if !found.is_empty() && !repositories.iter().any(|repo| repo.name.eq_ignore_ascii_case(&typed)) {
-                        form.push(Part::Column(if typed.is_empty() { "Your repositories, last pushed first".into() } else { "Your repositories".into() }), Rect { x: cx, y: form.y - form.px(4.), width: cw, height: form.px(14.) });
-                        form.y += form.px(14.);
-                        for repo in found {
-                            form.push(Part::Repo(repo.name.clone(), repo.private, repo.about.clone()), Rect { x: cx - form.px(8.), y: form.y, width: cw.min(form.px(FIELD + 96.)), height: form.px(34.) });
-                            form.y += form.px(34.);
-                        }
-                        form.y += form.px(12.);
-                    }
-                }
-                Some(Err(_)) => {
-                    let (cx, cw) = form.column();
-                    form.y -= form.px(6.);
-                    for line in lines_of("Sign in with gh auth login to find your GitHub repositories as you type.", Style::Note, cw, form.most(1), form.scale) {
-                        form.push(Part::Words(line, Ink::Tertiary, Style::Note), Rect { x: cx, y: form.y, width: cw, height: form.px(16.) });
-                        form.y += form.px(16.);
-                    }
-                    form.y += form.px(6.);
-                }
-                _ => {}
-            }
-            let r = form.row("Clone into", FIELD, CONTROL, Some(("Where projects go, as All Projects say.".into(), Ink::Secondary)));
-            form.push(Part::Field(Control::CloneInto, place.clone()), r);
-            let by_owner = self.adding.by_owner.unwrap_or(all.by_owner);
-            let r = form.row("Folder per owner", 34., 20., Some(("As ghq lays them out: host/owner/name.".into(), Ink::Secondary)));
-            form.push(Part::Switch(Spot::Switch("add:by-owner"), by_owner), r);
-            let (cx, _) = form.column();
-            let y = form.y;
-            let b = form.button(Spot::Act(Act::Clone), "Clone", Look::Primary, cx, y);
-            if self.under_way("clone") {
-                form.push(Part::Spinner, Rect { x: b.x + b.width + form.px(8.), width: form.px(16.), ..b });
-            }
-            form.y += form.px(CONTROL + 8.);
-        } else {
-            let line = match self.new_target() {
-                Some(target) => format!("It is made at {target}, with Git and an empty first commit."),
-                None => "Its folder is named after it.".into(),
-            };
-            let r = form.row("Name", FIELD, CONTROL, self.says("make", line));
-            form.push(Part::Field(Control::NewName, "lantern".into()), r);
-            let r = form.row("In", FIELD, CONTROL, Some(("Where projects go, as All Projects say.".into(), Ink::Secondary)));
-            form.push(Part::Field(Control::NewIn, place), r);
-            let (_, cw) = form.column();
-            // Seven, on further lines where they have no room on one.
-            let fit = usize::try_from(cw / form.px(62.)).unwrap_or(1).clamp(1, IGNORES.len());
-            let lines = IGNORES.len().div_ceil(fit);
-            let a_line = IGNORES.len().div_ceil(lines);
-            let r = form.row(".gitignore", (a_line as f64 * 70.).min(f64::from(cw) / form.scale), lines as f64 * (CONTROL + 4.) - 4., Some(("What Git leaves out of commits. General is what every project has, as .DS_Store and .env.".into(), Ink::Secondary)));
-            let ignores: Vec<(Spot, &str, bool)> = IGNORES.iter().map(|(word, words)| (Spot::Ignore(word), *words, self.adding.ignore == *word)).collect();
-            for (at, some) in ignores.chunks(a_line).enumerate() {
-                let line = Rect { y: r.y + at as i32 * form.px(CONTROL + 4.), width: r.width * some.len() as i32 / a_line as i32, height: form.px(CONTROL), ..r };
-                self.choices(form, line, some);
-            }
-            let gh = matches!(section.repositories, Some(Ok(_)));
-            let line = if gh { "Makes its repository on GitHub with gh, and pushes the first commit." } else { "Sign in with gh auth login to make its repository on GitHub too." };
-            let r = form.row("Make on GitHub", 34., 20., Some((line.into(), Ink::Secondary)));
-            form.push(Part::Switch(Spot::Switch("add:github"), self.adding.github && gh), r);
-            if self.adding.github && gh {
-                let r = form.row("Visible to", 200., CONTROL, Some(("Private unless you choose Public.".into(), Ink::Secondary)));
-                self.choices(form, r, &[(Spot::Private(true), "Private", self.adding.private), (Spot::Private(false), "Public", !self.adding.private)]);
-            }
-            let (cx, _) = form.column();
-            let y = form.y;
-            let b = form.button(Spot::Act(Act::Make), "Make Project", Look::Primary, cx, y);
-            if self.under_way("make") {
-                form.push(Part::Spinner, Rect { x: b.x + b.width + form.px(8.), width: form.px(16.), ..b });
-            }
-            form.y += form.px(CONTROL + 12.);
-            if let Some((folder, said)) = &self.adding.made {
-                form.words(said, Ink::Done, Style::Message, 4);
-                let y = form.y;
-                form.button(Spot::Act(Act::Show(folder.clone())), "Show Project", Look::Plain, form.x, y);
-                form.y += form.px(CONTROL + 8.);
-            }
-        }
-    }
-
-    /// A clone: how far it is, or how it ended, and what can be done.
-    fn clone_parts(&self, form: &mut Form, clone: &super::Cloning) {
-        form.words(&clone.address, Ink::Label, Style::Quiet, 1);
-        form.y -= form.px(4.);
-        let y = form.y;
-        match clone.state.as_str() {
-            "running" => {
-                let stop_w = wide(Style::Entry, "Stop", form.scale) + form.px(24.);
-                let meter = Rect { x: form.x, y: y + form.px(11.), width: (form.w - stop_w - form.px(16.)).max(0), height: form.px(6.) };
-                form.push(Part::Meter(clone.percent), meter);
-                form.push(Part::Button(Spot::Act(Act::Stop(clone.id.clone())), "Stop".into(), Look::Plain), Rect { x: form.x + form.w - stop_w, y, width: stop_w, height: form.px(CONTROL) });
-                form.y += form.px(CONTROL + 2.);
-                let stage = match clone.stage.as_str() {
-                    "connecting" => "Reaching the repository…".to_owned(),
-                    "receiving" => "Receiving objects".to_owned(),
-                    "resolving" => "Resolving deltas".to_owned(),
-                    "counting" => "Counting objects".to_owned(),
-                    "compressing" => "Compressing objects".to_owned(),
-                    "checkout" | "updating" => "Writing the files".to_owned(),
-                    other => other.to_owned(),
-                };
-                let percent = if clone.percent >= 0 { format!("  {}%", clone.percent) } else { String::new() };
-                let detail = if clone.detail.is_empty() { String::new() } else { format!("  ·  {}", clone.detail) };
-                form.words(&format!("{stage}{percent}{detail}  ·  into {}", clone.shown), Ink::Secondary, Style::Note, 2);
-            }
-            "done" => {
-                form.words(&format!("Cloned into {}.", clone.shown), Ink::Done, Style::Message, 2);
-                let mut next = form.x;
-                form.flow(&mut next, Spot::Act(Act::Show(clone.folder.clone())), "Show Project", Look::Plain);
-                form.flow(&mut next, Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet);
-                form.y += form.px(CONTROL + 6.);
-            }
-            "failed" => {
-                // The reason first, in plain words; each its own step; Git's
-                // words folded under Details (0.31).
-                let failure = Failure::read(&clone.said, &clone.address);
-                form.words(failure.reason, Ink::Blocked, Style::Quiet, 2);
-                form.words(failure.line, Ink::Secondary, Style::Message, 3);
-                if let Some(kept) = &failure.kept {
-                    form.words(kept, Ink::Secondary, Style::Note, 2);
-                }
-                let mut next = form.x;
-                form.flow(&mut next, Spot::Act(Act::EditAddress(clone.id.clone())), "Edit Address", Look::Plain);
-                form.flow(&mut next, Spot::Act(Act::TryAgain(clone.id.clone())), "Try Again", Look::Plain);
-                let here = self.section().is_some_and(|section| section.here);
-                if failure.sign_in && here {
-                    form.flow(&mut next, Spot::Act(Act::SignIn), "Sign In to GitHub…", Look::Plain);
-                }
-                self.reveal_button(form, clone, &mut next);
-                form.flow(&mut next, Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet);
-                form.y += form.px(CONTROL + 8.);
-                if failure.sign_in && !here {
-                    let on = self.section().map_or(String::new(), |section| section.title.clone());
-                    form.words(&format!("Sign in on {on}: run gh auth login --hostname github.com there."), Ink::Secondary, Style::Note, 2);
-                }
-                if !failure.git.is_empty() {
-                    let open = self.details.contains(&clone.id);
-                    let y = form.y;
-                    let words = if open { "▾ Details (what Git said)" } else { "▸ Details (what Git said)" };
-                    form.button(Spot::Act(Act::Details(clone.id.clone())), words, Look::Quiet, form.x - form.px(8.), y);
-                    form.y += form.px(CONTROL + 2.);
-                    if open {
-                        for line in failure.git.lines().take(12) {
-                            form.words(line, Ink::Secondary, Style::Code, 8);
-                            form.y -= form.px(6.);
-                        }
-                        form.y += form.px(6.);
-                    }
-                }
-            }
-            _ => {
-                let said = if clone.left && !clone.said.is_empty() { clone.said.as_str() } else { "Stopped. Nothing of it was kept." };
-                form.words(said, Ink::Tertiary, Style::Message, 3);
-                let mut next = form.x;
-                self.reveal_button(form, clone, &mut next);
-                form.flow(&mut next, Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet);
-                form.y += form.px(CONTROL + 6.);
-            }
-        }
-        form.y += form.px(10.);
-    }
-
-    /// Show in Finder, or in the file manager, for the folder a clone left
-    /// on this computer, in the row of its buttons.
-    fn reveal_button(&self, form: &mut Form, clone: &super::Cloning, next: &mut i32) {
-        let here = self.section().is_some_and(|section| !section.connection.remote());
-        if clone.left && here {
-            let label = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
-            form.flow(next, Spot::Act(Act::Reveal(clone.folder.clone())), label, Look::Plain);
         }
     }
 
@@ -1690,7 +1414,7 @@ impl ProjectsPage {
     /// What was typed in a field: a refusal of it goes, and the empty row
     /// of the variables, typed in, gets another after it.
     fn typed(&mut self, control: Control) {
-        if self.refused.as_ref().is_some_and(|(key, _)| *key == super::key_of(control) || key.starts_with("var:") || key == "clone" || key == "make") {
+        if self.refused.as_ref().is_some_and(|(key, _)| *key == super::key_of(control) || key.starts_with("var:")) {
             self.refused = None;
         }
         if let Control::EnvName(at) | Control::EnvValue(at) = control
@@ -1699,30 +1423,12 @@ impl ProjectsPage {
         {
             self.env.push(Var::default());
         }
-        if control == Control::Address {
-            (self.adding.paste, self.adding.asked) = (None, None);
-        }
-    }
-
-    /// What the clipboard holds, where Add Project asked for it: an address
-    /// of a repository is offered. Whether it was asked here.
-    pub fn pasteboard_told(&mut self, asked: usize, text: &str) -> bool {
-        if self.adding.asked != Some(asked) {
-            return false;
-        }
-        self.adding.asked = None;
-        if let Some(address) = pasted_address(text) {
-            self.adding.paste = Some(address);
-        }
-        true
     }
 
     fn press(&mut self, spot: Spot, layout: &Layout, waker: &Waker) -> Outcome {
         match spot {
             Spot::Tab(at) => self.go_to_tab(at, waker),
             Spot::Row(pick) => self.choose(pick, waker),
-            Spot::AddRow => self.choose(Pick::Add, waker),
-            Spot::PageMore => return Outcome::Folded(layout.rect(&Spot::PageMore).unwrap_or_default(), vec![("Add Project".into(), "add")]),
             Spot::Show(at) => self.show_tab(at, waker),
             Spot::MoreTabs => return Outcome::Folded(layout.rect(&Spot::MoreTabs).unwrap_or_default(), self.folded_tabs(layout)),
             Spot::Archived => self.show_archived = !self.show_archived,
@@ -1739,13 +1445,7 @@ impl ProjectsPage {
                     self.change_of(Some(whose), "share", vec![path, how.into()], key, waker);
                 }
             }
-            Spot::Switch(key) => {
-                // Without gh signed in, no repository can be made.
-                if key == "add:github" && !matches!(self.section().and_then(|section| section.repositories.as_ref()), Some(Ok(_))) {
-                    return Outcome::Stay;
-                }
-                self.flip(key, waker);
-            }
+            Spot::Switch(key) => self.flip(key, waker),
             Spot::Follow(key) => self.follow(key, waker),
             Spot::Start(at) => return self.nth_of(at).map_or(Outcome::Stay, |one| Outcome::Start(layout.rect(&Spot::Start(at)).unwrap_or_default(), one.folder)),
             Spot::TakeOut(folder) => return self.take_out(folder),
@@ -1765,23 +1465,6 @@ impl ProjectsPage {
                     self.ticks.insert(id);
                 }
             }
-            Spot::Repo(name) => {
-                self.fields.insert(Control::Address, TextField::new(name, false));
-                (self.adding.paste, self.adding.asked) = (None, None);
-                self.refused = None;
-                self.focus = Some(Spot::Act(Act::Clone));
-            }
-            Spot::Mode(way) => {
-                (self.adding.folder, self.adding.address) = (way == 0, way == 1);
-                self.refused = None;
-                self.focus = match way {
-                    0 => Some(Spot::Act(Act::OpenFolder)),
-                    1 => Some(Spot::Field(Control::Address)),
-                    _ => Some(Spot::Field(Control::NewName)),
-                };
-            }
-            Spot::Ignore(kind) => self.adding.ignore = kind,
-            Spot::Private(private) => self.adding.private = private,
             Spot::PublishAs(private) => self.publishing = Some(private),
             Spot::Act(Act::More) => return Outcome::More(layout.rect(&Spot::Act(Act::More)).unwrap_or_default()),
             Spot::Act(act) => return self.act(act, waker),
@@ -1855,47 +1538,7 @@ impl ProjectsPage {
                 }
             }
             Act::Delete => return Outcome::DeleteTicked,
-            Act::Clone => self.clone_now(waker),
-            Act::Stop(id) => self.ask(self.tab, super::Asked::CloneDone, super::words(&["clone-stop", &id]), waker),
-            Act::Dismiss(id) => {
-                if let Some(section) = self.section_mut() {
-                    section.clones.retain(|clone| clone.id != id);
-                }
-                self.ask(self.tab, super::Asked::CloneDone, super::words(&["clone-dismiss", &id]), waker);
-            }
-            Act::TryAgain(id) => self.clone_again(&id, waker),
-            Act::Show(folder) => {
-                // As the list has it: the folder made, where it is listed.
-                let root = self.section().and_then(|section| section.projects.iter().find(|p| p.root == folder || std::path::Path::new(&folder).ends_with(seam_name(&p.root)) && p.root.ends_with(seam_name(&folder)))).map(|p| p.root.clone());
-                self.choose(Pick::Project(root.unwrap_or(folder)), waker);
-            }
-            Act::Make => self.make_now(waker),
-            Act::OpenFolder => return Outcome::OpenFolder,
-            Act::Reveal(folder) => return Outcome::Reveal(folder),
-            Act::Paste => {
-                if let Some(paste) = self.adding.paste.take() {
-                    self.fields.insert(Control::Address, TextField::new(paste, false));
-                    self.focus = Some(Spot::Act(Act::Clone));
-                }
-            }
             Act::StopAllowing(at) => self.stop_allowing(at, waker),
-            Act::EditAddress(id) => {
-                let address = self.section().and_then(|section| section.clones.iter().find(|clone| clone.id == id)).map(|clone| clone.address.clone());
-                if let Some(address) = address {
-                    let mut field = TextField::new(address, false);
-                    field.select_all();
-                    self.fields.insert(Control::Address, field);
-                    self.focus = Some(Spot::Field(Control::Address));
-                    self.refused = None;
-                    return self.act(Act::Dismiss(id), waker);
-                }
-            }
-            Act::Details(id) => {
-                if !self.details.remove(&id) {
-                    self.details.insert(id);
-                }
-            }
-            Act::SignIn => return Outcome::SignIn,
             Act::More => return Outcome::More(Rect::default()),
             Act::ResetStart(at) => {
                 if let Some(one) = self.nth_of(at) {
@@ -2040,8 +1683,6 @@ impl ProjectsPage {
                         }
                     }
                     (0x24 | 0x4c, 0) => match field {
-                        Some(Control::Address | Control::CloneInto) => self.clone_now(&waker),
-                        Some(Control::NewName | Control::NewIn) => self.make_now(&waker),
                         Some(Control::Moved) => return self.act(Act::Relocate, &waker),
                         Some(Control::EnvName(at)) => {
                             let to = Spot::Field(Control::EnvValue(at));
@@ -2154,7 +1795,6 @@ impl ProjectsPage {
                         }
                         self.hover = spot;
                     }
-                    MouseKind::Down if layout.page_head.unseen(mouse.x, mouse.y) => {}
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) && self.inside.is_some() => return Outcome::Stay,
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) => {
                         self.leave(None, &waker);
@@ -2250,9 +1890,6 @@ impl ProjectsPage {
         let mut caret = Rect::default();
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
-        // Add Project, or its "…", in the head's row.
-        let buttons = head_buttons();
-        page::head(&mut p, &layout.page_head, &page_head(&buttons), self.lit_of(&[(Spot::AddRow, page::Part::Plain(0)), (Spot::PageMore, page::Part::More)]), theme, &mut |_, _, _| {});
         // Its computers: the window's segmented control.
         if let Some(r) = layout.tabs_box {
             let each: Vec<Rect> = layout.tabs.iter().map(|&(_, t)| t).collect();
@@ -2491,36 +2128,6 @@ impl ProjectsPage {
                 let square = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, square, *on, State { hover: lit(&spot), pressed: false, off: !can, focus: focused(&spot) }, theme);
             }
-            Part::Meter(percent) => {
-                p.fill(r, 3., c.tile);
-                if *percent >= 0 {
-                    let w = (r.width as f64 * (*percent).clamp(0, 100) as f64 / 100.).round() as i32;
-                    p.fill(Rect { width: w.max(p.px(6.)), ..r }, 3., tint(theme.accent(), 0xff));
-                } else {
-                    p.fill(Rect { width: r.width / 5, ..r }, 3., tint(theme.accent(), 0x99));
-                }
-            }
-            Part::Repo(name, private, about) => {
-                let spot = Spot::Repo(name.clone());
-                if lit(&spot) || focused(&spot) {
-                    p.fill(r, scale::HIGHLIGHT, theme.over());
-                }
-                let x = r.x + p.px(8.);
-                let name_w = wide(Style::Quiet, name, scale);
-                p.text(Rect { x, width: r.width - p.px(16.), ..r }, &visible(name), Style::Quiet, Align::Start, c.label);
-                let mut after = x + name_w + p.px(8.);
-                if *private {
-                    let w = wide(Style::Note, "Private", scale) + p.px(10.);
-                    let chip = Rect { x: after, y: r.y + (r.height - p.px(16.)) / 2, width: w, height: p.px(16.) };
-                    p.fill(chip, 5., theme.over());
-                    the::edge(p, chip, 5., theme.edge());
-                    p.text(chip, "Private", Style::Note, Align::Center, c.secondary);
-                    after += w + p.px(8.);
-                }
-                if !about.is_empty() && after < r.x + r.width - p.px(40.) {
-                    p.text(Rect { x: after, width: r.x + r.width - p.px(8.) - after, ..r }, &visible(about), Style::Message, Align::Start, c.tertiary);
-                }
-            }
             Part::Field(control, hint) => {
                 let spot = Spot::Field(*control);
                 let has = focused(&spot);
@@ -2569,11 +2176,6 @@ impl ProjectsPage {
         let shown = match &self.chosen {
             Pick::All => "all".to_owned(),
             Pick::Project(root) => format!("project {}", seam_name(root)),
-            Pick::Add => match (self.adding.folder, self.adding.address) {
-                (true, _) => "add folder".into(),
-                (_, true) => "add address".into(),
-                _ => "add new".into(),
-            },
             Pick::Cleanup(of) => format!("cleanup {}", of.as_deref().map_or("all", seam_name)),
         };
         let _ = writeln!(out, "projects page {} | {shown}", layout.sheet);
@@ -2606,13 +2208,6 @@ impl ProjectsPage {
         }
         if let Some((count, r)) = layout.archived {
             let _ = writeln!(out, "button projects-archived {r}{} {}", focused(&Spot::Archived), archived_words(count, self.show_archived));
-        }
-        // Add Project in the head, or the head's "…" that holds it.
-        if let Some(r) = layout.rect(&Spot::AddRow) {
-            let _ = writeln!(out, "button projects-add {r}{}", focused(&Spot::AddRow));
-        }
-        if let Some(r) = layout.rect(&Spot::PageMore) {
-            let _ = writeln!(out, "button projects-page-more {r}{} | Add Project", focused(&Spot::PageMore));
         }
         // A project's tabs: the word of each, and which shows.
         if let (Some(row), Some(section), Some(root)) = (&layout.parts_row, self.section(), self.root()) {
@@ -2682,9 +2277,6 @@ impl ProjectsPage {
                 Part::Segment(spot, words, chosen) => {
                     let what = match spot {
                         Spot::Share(at, path, how) => format!("{}-{}-{how}", super::nth("share", *at), path.replace('/', "-")),
-                        Spot::Mode(way) => format!("mode-{}", ["folder", "address", "new"][usize::from(*way).min(2)]),
-                        Spot::Ignore(kind) => format!("ignore-{kind}"),
-                        Spot::Private(private) => format!("visibility-{}", if *private { "private" } else { "public" }),
                         Spot::PublishAs(private) => format!("publish-{}", if *private { "private" } else { "public" }),
                         _ => continue,
                     };
@@ -2722,17 +2314,11 @@ impl ProjectsPage {
                     let name = section.cleanup.as_ref().and_then(|c| c.as_ref().ok()).and_then(|c| c.items.iter().find(|gone| gone.id == *id)).map(|gone| gone.name.replace(' ', "-")).unwrap_or_default();
                     let _ = writeln!(out, "projects-tick {name} {r} {}{}{hidden}", if *on { "on" } else { "off" }, if *can { "" } else { " held" });
                 }
-                Part::Repo(name, private, _) => {
-                    let _ = writeln!(out, "projects-repo {name} {r}{}{hidden}", if *private { " private" } else { "" });
-                }
                 Part::Saved => {
                     let _ = writeln!(out, "projects-saved {r}");
                 }
                 Part::Spinner => {
                     let _ = writeln!(out, "projects-waiting {r}");
-                }
-                Part::Meter(percent) => {
-                    let _ = writeln!(out, "projects-meter {r} {percent}");
                 }
                 _ => {}
             }
@@ -2791,7 +2377,7 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
 }
 
 /// A project's tile as the Sidebar draws it: its colour faint under its
-/// letters; All Projects' and Add Project's plain.
+/// letters; All Projects' plain.
 fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, hue: Option<usize>, letters: &str, theme: &Theme) {
     let c = &theme.chrome;
     let radius = f64::from(at.width) / p.scale * 0.28;
@@ -2811,7 +2397,6 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, hue: Option<usize>, letters: &str,
         None => {
             p.fill(at, radius, c.tile);
             match letters {
-                "+" => p.sized(at, Icon::Plus, f64::from(at.width) / p.scale * 0.5, c.secondary),
                 // The workspaces, as the list marks each of them.
                 "branches" => p.sized(at, Icon::Branch, f64::from(at.width) / p.scale * 0.5, c.secondary),
                 _ => p.sized(at, Icon::Folder, f64::from(at.width) / p.scale * 0.55, c.secondary),
@@ -2834,69 +2419,10 @@ fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: boo
     the::button(p, r, words, icon, kind, State::hover(lit).focused(focused), theme);
 }
 
-/// Why a clone failed, as a person reads it: the reason first, what it
-/// means, the steps it offers, and Git's own words with no folder of the
-/// computer's in them. The three common causes are named apart, as T3
-/// Code's clone toast and Orca's GitHub errors do.
-struct Failure {
-    reason: &'static str,
-    line: &'static str,
-    sign_in: bool,
-    /// What Moonship left on the disk, where it left something.
-    kept: Option<String>,
-    git: String,
-}
-
-impl Failure {
-    fn read(said: &str, address: &str) -> Failure {
-        // The Core ends what it says with what it left: kept apart.
-        let (git, kept) = match said.find("A folder is at ") {
-            Some(at) => (said.get(..at).unwrap_or(said), said.get(at..).map(|kept| kept.trim().to_owned())),
-            None => (said, None),
-        };
-        let low = git.to_ascii_lowercase();
-        let github = address.contains("github.com") || !address.contains([':', '.']) && address.contains('/');
-        let has = |words: &[&str]| words.iter().any(|word| low.contains(word));
-        let (reason, line, sign_in) = if has(&["could not resolve host", "connection timed out", "failed to connect", "network is unreachable", "connection refused", "operation timed out", "could not connect", "connection reset", "unable to access"]) && !has(&["403", "401", "not found"]) {
-            ("The network did not answer.", "The repository’s host could not be reached from this computer. Check the connection, then try again.", false)
-        } else if has(&["authentication failed", "could not read username", "could not read password", "could not read from remote repository", "permission denied", "terminal prompts disabled", "host key verification failed", "403", "401"]) {
-            ("This account cannot read it: sign in with GitHub.", "The host asked who is cloning and did not take the answer. Signed in with an account that may read it, the clone goes through.", github)
-        } else if has(&["not found", "does not exist", "does not appear to be a git repository", "no such repository"]) {
-            ("No repository at that address.", if github { "GitHub answered, but nothing is there, or it is private and this account cannot read it." } else { "The host answered, but no repository is there. Check the address." }, github)
-        } else {
-            ("The clone did not end.", "Git stopped before the repository was here. What it said is under Details.", false)
-        };
-        // Where Git cloned into is the Core's own folder: not shown.
-        let git = git.lines().map(str::trim_end).filter(|line| !line.is_empty() && !line.starts_with("Cloning into")).collect::<Vec<_>>().join("\n");
-        Failure { reason, line, sign_in, kept, git }
-    }
-}
-
-
-/// Add Project, in the head's row: plain, with its +.
-fn head_buttons() -> [page::Button<'static>; 1] {
-    [page::Button { icon: Some(Icon::Plus), ..page::Button::words("Add Project") }]
-}
-
-/// The page's part of Settings' head: no name of its own, Settings has it.
-fn page_head<'a>(buttons: &'a [page::Button<'a>]) -> page::Head<'a> {
-    page::Head { plain: buttons, ..page::Head::default() }
-}
 
 /// What the line of the archived projects says.
 fn archived_words(count: usize, shown: bool) -> String {
     if shown { format!("{count} archived · Hide") } else { format!("{count} archived · Show") }
-}
-
-/// An address of a repository that was copied, to offer in Add Project.
-fn pasted_address(text: &str) -> Option<String> {
-    let text = text.trim();
-    if text.is_empty() || text.len() > 512 || text.contains(char::is_whitespace) {
-        return None;
-    }
-    let address = crate::projects::address::read(text, crate::projects::address::Protocol::Https).ok()?;
-    // A folder of this computer is no address to clone from.
-    (!address.local).then(|| text.to_owned())
 }
 
 #[cfg(test)]
@@ -2960,7 +2486,7 @@ mod tests {
 
     #[test]
     fn no_two_things_to_press_on_the_page_overlap_and_all_stay_on_the_sheet_in_any_window() {
-        let picks = [Pick::All, Pick::Add, Pick::Cleanup(None)].into_iter().map(|pick| (pick, 0, page as fn(Pick) -> ProjectsPage));
+        let picks = [Pick::All, Pick::Cleanup(None)].into_iter().map(|pick| (pick, 0, page as fn(Pick) -> ProjectsPage));
         // A project's page, on each of its tabs, with one repository and with
         // several, one of which is asked about.
         let tabs = (0..work::TABS.len()).flat_map(|at| [page as fn(Pick) -> ProjectsPage, of_several].map(|of| (Pick::Project("/code/orbit".into()), at, of)));
@@ -3032,7 +2558,7 @@ mod tests {
 
     #[test]
     fn every_button_of_the_page_is_in_title_case() {
-        let picks = [Pick::All, Pick::Add, Pick::Cleanup(None)].into_iter().map(|pick| (pick, 0));
+        let picks = [Pick::All, Pick::Cleanup(None)].into_iter().map(|pick| (pick, 0));
         let tabs = (0..work::TABS.len()).map(|at| (Pick::Project("/code/orbit".into()), at));
         let mut seen = Vec::new();
         for (pick, showing) in picks.chain(tabs) {
@@ -3052,13 +2578,11 @@ mod tests {
     #[test]
     fn every_heading_of_the_page_is_in_title_case() {
         let mut seen = Vec::new();
-        for pick in [Pick::All, Pick::Add, Pick::Cleanup(None)] {
+        for pick in [Pick::All, Pick::Cleanup(None)] {
             let mut page = page(pick);
             let section = &mut page.sections[0];
             section.starts = Some(vec![]);
-            section.clones = vec![super::super::Cloning::default()];
             section.cleanup = Some(Ok(super::super::Cleanup { items: vec![super::super::Gone::default()], ..Default::default() }));
-            (page.adding.folder, page.adding.address) = (false, true);
             seen.extend(page.lay_out((1360, 850), 1.).parts.into_iter().filter_map(|(part, _)| if let Part::Caption(words) = part { Some(words) } else { None }));
         }
         // Those of a project with several repositories, but for their names.
@@ -3067,7 +2591,7 @@ mod tests {
             page.showing = showing;
             seen.extend(page.lay_out((1360, 850), 1.).parts.into_iter().filter_map(|(part, _)| if let Part::Caption(words) = part { Some(words) } else { None }));
         }
-        assert_eq!(seen, ["New Work", "Adding Projects", "New Workspaces", "Cleanup", "Clones", "Another Repository", "The Others", "Starts From", "Found in This Folder"]);
+        assert_eq!(seen, ["New Work", "New Projects", "New Workspaces", "Cleanup", "The Others", "Starts From", "Found in This Folder"]);
         assert!(seen.iter().all(|heading| crate::app::settings_screen::titled(heading)));
     }
 
@@ -3077,10 +2601,8 @@ mod tests {
         let mut page = page(Pick::Project("/code/orbit".into()));
         page.inside = Some(place);
         let layout = page.lay_out((1360, 850), 1.);
-        // Add Project in the head's row; the seven tabs under the project's
-        // head; New Work's rows, and none of another tab's.
-        let add = layout.rect(&Spot::AddRow).expect("Add Project");
-        assert!(add.y >= place.area.y && add.y + add.height <= place.area.y + place.head, "{add:?}");
+        // The seven tabs under the project's head; New Work's rows, and none
+        // of another tab's.
         let row = layout.parts_row.as_ref().expect("the tabs");
         assert_eq!((0..work::TABS.len()).filter(|&at| row.spots.rect(page::Part::Tab(at)).is_some()).count(), 7);
         let says = |layout: &Layout| layout.parts.iter().filter_map(|(part, _)| if let Part::Label(words) = part { Some(words.clone()) } else { None }).collect::<Vec<_>>();

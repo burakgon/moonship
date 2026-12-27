@@ -407,7 +407,7 @@ pub(super) fn settle(job: &mut Job, core: &mut UnixStream) {
         let added = if job.workspace.is_empty() { listed(core, &folder) } else { Some(true) };
         job.said = match added {
             Some(true) => String::new(),
-            Some(false) => format!("The clone ended before Moonship noted it as a project. Its folder is at {}: Add Project… takes it.", tilde(&folder)),
+            Some(false) => format!("The clone ended before Moonship noted it as a project. Its folder is at {}: Open Folder… takes it.", tilde(&folder)),
             None => format!("The clone ended before Moonship noted it as a project. Look in Projects; if it is not there, add its folder at {}.", tilde(&folder)),
         };
         job.save();
@@ -553,7 +553,7 @@ pub fn run(id: &str) -> Result<(), String> {
         if job.save() {
             hand_over(&mut job, &folder);
         } else {
-            let said = format!("Git ended, but Moonship could not note it, so the project was not added. Its folder is at {}: add it with Add Project…, or remove it and clone again.", tilde(&folder));
+            let said = format!("Git ended, but Moonship could not note it, so the project was not added. Its folder is at {}: add it with Open Folder…, or remove it and clone again.", tilde(&folder));
             job.why = "Moonship could not note it on this computer.".into();
             finish_at_last(&mut job, "failed", &said);
             tell_over(&job);

@@ -643,13 +643,9 @@ impl ProjectsPage {
         out
     }
 
-    /// A choice of the "…" menu, of the head's "…" or of the tabs' "…".
+    /// A choice of the "…" menu or of the tabs' "…".
     /// Remove from Moonship… is asked in a question over the page.
     pub fn more_chosen(&mut self, word: &str, waker: &Waker) -> Outcome {
-        if word == "add" {
-            self.choose(super::super::Pick::Add, waker);
-            return Outcome::Stay;
-        }
         if let Some(at) = TABS.iter().position(|(key, _)| *key == word) {
             self.show_tab(at, waker);
             return Outcome::Stay;
