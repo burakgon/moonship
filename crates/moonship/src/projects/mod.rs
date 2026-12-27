@@ -456,7 +456,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke" | "begin-open" | "begin-here" | "begin-go" | "begin-add" | "begin-over", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -879,7 +879,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     }
     let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
-        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
+        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     ready(stream, Some(patience(remote, args))).map_err(|_| UPDATE)?;
     wire::send(stream, &frame).map_err(|_| fail)?;

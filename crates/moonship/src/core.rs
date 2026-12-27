@@ -4,6 +4,7 @@
 //! (ADR-0005). One thread, one kernel event queue.
 
 mod agent_tab;
+mod begin;
 mod conversations;
 mod far;
 mod files;
@@ -430,6 +431,9 @@ struct Core {
     /// The processes that took a scheduled task's turn, each with when it
     /// started: what they start, no person did.
     runs: BTreeMap<Pid, u64>,
+    /// The connections that give a start its place in the Terminal it waits
+    /// in.
+    placing: BTreeMap<RawFd, begin::Placing>,
     /// The Terminals into which only one connection's words go now, with
     /// what others wrote there meanwhile.
     gates: BTreeMap<u32, gate::Gate>,
@@ -440,6 +444,21 @@ struct Core {
     far_ends: far::FarEnds,
     /// The pages of this computer's browser, and the windows that show them.
     pages: pages::Pages,
+}
+
+/// What a Terminal runs: the path of its program, its arguments and its
+/// environment.
+type Ready = (PathBuf, Vec<String>, Vec<(String, String)>);
+
+/// What is to be started, before its Terminal has it.
+struct Called<'a> {
+    argv: &'a [String],
+    /// It is a chat's program, which runs a setup itself.
+    chat: bool,
+    profile: Option<&'a crate::profiles::Start>,
+    cwd: &'a str,
+    workspace: Option<&'a str>,
+    env: &'a [String],
 }
 
 impl Core {
@@ -519,7 +538,7 @@ impl Core {
         // Upgrading from before Projects, the first known folder is the
         // best available launch location. Parents always precede Helpers.
         for &id in &ids {
-            if let Some(row) = self.layout.workspaces.get(&id).and_then(|w| self.projects.row_now(w)) {
+            if let Some(row) = self.layout.workspaces.get(&id).and_then(|w| self.row_now(w)) {
                 self.layout.workspaces.insert(id, row);
             } else if let Some(folder) = self.layout.folder(id).map(String::from) {
                 self.remember_workspace(id, self.layout.opener(id), &folder);
@@ -1267,7 +1286,7 @@ impl Core {
         // Resume and then execs it.
         let lasting = argv.first().and_then(|shell| Path::new(shell).file_name()).map(|name| name.to_string_lossy().into_owned());
         for old in saved.terminals() {
-            let workspace = saved.workspaces.get(&old).and_then(|workspace| self.projects.row_now(workspace));
+            let workspace = saved.workspaces.get(&old).and_then(|workspace| self.row_now(workspace));
             // An agent that slept sleeps on: nothing is started.
             if let Some(sleeper) = asleep.remove(&old) {
                 let id = self.lay_back(sleeper, lasting.as_deref(), (saved.profile(old), saved.extras(old)), workspace);
@@ -1422,6 +1441,7 @@ impl Core {
             set_up: setup::SetUp::default(),
             installs: BTreeMap::new(),
             runs: BTreeMap::new(),
+            placing: BTreeMap::new(),
             gates: BTreeMap::new(),
             opened: BTreeSet::new(),
             far_ends: far::FarEnds::default(),
@@ -2244,6 +2264,7 @@ impl Core {
         self.listening.retain(|_, client| *client != fd);
         self.inboxes.remove(&fd);
         self.projects.client_gone(fd);
+        self.placing.remove(&fd);
         self.set_up.client_gone(fd);
         self.window_gone(fd);
         self.gate_left(fd);
@@ -3053,6 +3074,43 @@ impl Core {
         env
     }
 
+    /// What `called` is started as in Terminal `id`: the program's path, its
+    /// arguments and its environment. The setups of a workspace just made go
+    /// with it.
+    fn ready(&mut self, id: u32, token: Option<&str>, called: &Called<'_>) -> io::Result<Ready> {
+        self.make_ready(called.profile, called.argv);
+        let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?.to_owned();
+        let env = self.environment(id, called.cwd, called.workspace, called.env, token, called.profile);
+        let mut start = self.launch_argv(called.argv, called.profile.is_some())?;
+        // Codex's own program goes through the launcher by its word too, as
+        // that shell has it: it is not to run its commands with the
+        // variables and the ports of another project. So does one that the
+        // person's list gives MCP servers, and any where its project may have
+        // several repositories: which it has, the launcher looks for.
+        let several = |word: &str| crate::agents::launched(word) && self.projects.perhaps_several(called.cwd);
+        let word = start.first().filter(|word| *word == crate::agents::Agent::Codex.name() || crate::mcp_list::given::gives(word) || several(word));
+        if let Some(path) = word.and_then(|word| find_program(word, &env)).as_deref().and_then(Path::to_str) {
+            start.splice(..1, [&exe, "exec-agent", "--here", path].map(str::to_owned));
+        }
+        // A new workspace's setup runs first, in the same Terminal; a chat
+        // runs it as its first step. Of several repositories each one's,
+        // which begins with its command.
+        let setups = std::mem::take(&mut self.begin);
+        if !setups.is_empty() {
+            let words = if called.chat { ["--setup", "--setup-root", "--setup-path", "--setup-name"] } else { ["--setup", "--root", "--path", "--name"] };
+            let told = setups.into_iter().flat_map(|setup| words.map(str::to_owned).into_iter().zip(setup)).flat_map(|(word, value)| [word, value]);
+            if called.chat {
+                start.extend(told);
+            } else {
+                start = [exe, "begin".into()].into_iter().chain(told).chain(["--".into()]).chain(start).collect();
+            }
+        }
+        let path = start.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", called.argv.first().map_or("", |s| s)))
+        })?;
+        Ok((path, start, env))
+    }
+
     /// Opens a Terminal that runs `argv`. `through` is the profile of the
     /// Terminal this one stands in for, where it does.
     fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>, through: Option<crate::profiles::Through>) -> io::Result<u32> {
@@ -3089,35 +3147,7 @@ impl Core {
         let token = (sys::uid() != 0).then(resume::token).flatten();
         // Another repository of its workspace has the variables of its project.
         let of = workspace.or_else(|| parent.and_then(|parent| self.layout.workspaces.get(&parent)).map(String::as_str)).map(str::to_owned);
-        self.make_ready(profile.as_ref(), argv);
-        let mut env = self.environment(id, cwd, of.as_deref(), env, token.as_deref(), profile.as_ref());
-        let mut start = self.launch_argv(argv, profile.is_some())?;
-        // Codex's own program goes through the launcher by its word too, as
-        // that shell has it: it is not to run its commands with the
-        // variables and the ports of another project. So does one that the
-        // person's list gives MCP servers, and any where its project may have
-        // several repositories: which it has, the launcher looks for.
-        let several = |word: &str| crate::agents::launched(word) && self.projects.perhaps_several(cwd);
-        let word = start.first().filter(|word| *word == crate::agents::Agent::Codex.name() || crate::mcp_list::given::gives(word) || several(word));
-        if let Some(path) = word.and_then(|word| find_program(word, &env)).as_deref().and_then(Path::to_str) {
-            start.splice(..1, [exe, "exec-agent", "--here", path].map(str::to_owned));
-        }
-        // A new workspace's setup runs first, in the same Terminal; a chat
-        // runs it as its first step. Of several repositories each one's,
-        // which begins with its command.
-        let setups = std::mem::take(&mut self.begin);
-        if !setups.is_empty() {
-            let words = if chat.is_some() { ["--setup", "--setup-root", "--setup-path", "--setup-name"] } else { ["--setup", "--root", "--path", "--name"] };
-            let told = setups.into_iter().flat_map(|setup| words.map(str::to_owned).into_iter().zip(setup)).flat_map(|(word, value)| [word, value]);
-            if chat.is_some() {
-                start.extend(told);
-            } else {
-                start = [exe.to_owned(), "begin".into()].into_iter().chain(told).chain(["--".into()]).chain(start).collect();
-            }
-        }
-        let path = start.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))
-        })?;
+        let (path, start, mut env) = self.ready(id, token.as_deref(), &Called { argv, chat: chat.is_some(), profile: profile.as_ref(), cwd, workspace: of.as_deref(), env })?;
         let program = path.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is not UTF-8"))?;
         // The ports of its workspace, after all that may say a PORT itself.
         let workspace = workspace.map(str::to_owned).or_else(|| self.workspace_for(parent, cwd));
@@ -3783,6 +3813,11 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
         if let Some(value) = std::env::var_os(name).and_then(|value| value.into_string().ok()) {
             env.push((name.into(), value));
         }
+    }
+    // And a start that waits in its Terminal finds what was ordered, where
+    // this Core keeps that elsewhere than its programs would look.
+    if let Some(value) = std::env::var_os("MOONSHIP_RESTORE").and_then(|value| value.into_string().ok()) {
+        env.push((crate::projects::begin::BESIDE.into(), value));
     }
     env
 }

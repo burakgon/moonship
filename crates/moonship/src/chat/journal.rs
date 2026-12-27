@@ -104,6 +104,53 @@ fn repositories(path: &Path) -> Vec<PathBuf> {
     all
 }
 
+/// Whether chat `chat` has a conversation here.
+pub fn exists(chat: &str) -> bool {
+    valid(chat) && find(&folders(), chat).is_some()
+}
+
+/// Whether a program has the conversation of `chat` open now.
+pub fn held(chat: &str) -> bool {
+    let file = Some(chat).filter(|chat| valid(chat)).and_then(|chat| find(&folders(), chat)).and_then(|path| File::open(path).ok());
+    file.is_some_and(|file| !crate::sys::try_lock(&file).unwrap_or(false))
+}
+
+/// What the person wrote in the chat `chat` that never went to its agent, in
+/// its order, each as the conversation has it. None where it has none here.
+pub fn unsent(chat: &str) -> Option<Vec<J>> {
+    let path = find(&folders(), Some(chat).filter(|chat| valid(chat))?)?;
+    let mut all: Vec<(f64, String, String)> = Vec::new();
+    walk(&path, |line, text| {
+        if let Line::Item { id, kind, at, .. } = line {
+            all.retain(|(_, known, _)| *known != id);
+            if kind == "user" {
+                all.push((at, id, text.to_owned()));
+            }
+        }
+        true
+    })
+    .ok()?;
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let unsent = all.iter().filter_map(|(.., text)| J::parse(text)).filter(|item| matches!(item.str("state"), Some("waiting" | "failed")));
+    Some(unsent.collect())
+}
+
+/// Takes away the conversation of `chat`, with its files: never one that a
+/// program has open.
+pub fn forget(chat: &str) {
+    if !valid(chat) || held(chat) {
+        return;
+    }
+    while let Some(path) = find(&folders(), chat) {
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::remove_dir_all(folder.join(chat));
+        }
+        if std::fs::remove_file(path).is_err() {
+            break;
+        }
+    }
+}
+
 /// The agent of chat `chat` and the session of its own it goes on with.
 pub fn session(chat: &str) -> Option<(String, String)> {
     session_in(&folders(), chat)

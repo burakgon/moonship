@@ -5,19 +5,33 @@
 //! its way, and nothing is made twice ([`record`]). It makes exactly the
 //! folder that was shown, or says in one sentence why not. What a person
 //! ordered lies on this computer before the answer goes out, and is carried
-//! out here with or without the window or the phone it came from.
+//! out here with or without the window or the phone it came from: a clone by a
+//! process of its own ([`clone`], [`coming`]), and what is to start in it, or
+//! waits for anything else, by a program in its Terminal ([`place`]).
+mod clone;
+pub(crate) mod coming;
+mod fetch;
 mod order;
+pub(crate) mod place;
+pub(crate) mod private;
 mod record;
 
 use super::making::{self, Made};
 use super::places::{Stands, Taken};
 use super::tools::tilde;
-use super::{checkout, creation, settings};
+use super::{checkout, creation, exchange, settings};
+use crate::chat::journal;
 use crate::chat::js::J;
-use order::{Kind, Order, Start};
+pub(super) use clone::ready_for;
+pub(super) use coming::{abandoned, kept_for, starts};
+use order::{Kind, Order};
+pub(crate) use order::Start;
 use record::{Record, now_ns, step};
+pub(super) use record::beside;
+pub(crate) use record::BESIDE;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// What is said to a key that is none.
 const KEY: &str = "A start is named by a key of 32 hexadecimal digits.";
@@ -30,7 +44,7 @@ pub(super) fn answer(core: &mut UnixStream, key: &str, text: &str) -> Result<Str
     if text.len() > order::MOST {
         return Err("What goes with a start is up to 64 KB. Put the rest into a file, and attach that.".into());
     }
-    Record::sweep(&[]);
+    Record::sweep(&coming::keys());
     // Whoever asks with the same key meanwhile hears what became of it.
     let _turn = Record::turn(key)?;
     if let Some(mut record) = Record::read(key) {
@@ -40,13 +54,28 @@ pub(super) fn answer(core: &mut UnixStream, key: &str, text: &str) -> Result<Str
     if let Some(start) = &order.start {
         ready(start)?;
     }
-    carry_out(core, &mut Record::new(key, text), &order)
+    // What may hold a login goes to Git and is kept nowhere.
+    let mut told = J::parse(text).unwrap_or_else(J::obj);
+    let address = super::address::without_credentials(&order.address);
+    if order.kind == Kind::Clone {
+        told.set("address", address.as_str());
+    }
+    let mut record = Record::new(key, &told.text());
+    record.set("address", super::address::place(&address).map_or(address, |place| place.origin()));
+    // Whose it is: what a person began counts as written by them.
+    record.set("person", super::granted_here(core, false, "settings-access").is_ok());
+    carry_out(core, &mut record, &order)
 }
 
 /// An order that was given before, asked about again.
 fn again(core: &mut UnixStream, record: &mut Record) -> Result<String, String> {
+    // Its clone was given words since, and is that order's.
+    if let Some(next) = Some(record.str("next")).filter(|next| *next != record.key).and_then(Record::read) {
+        return Ok(told(&next));
+    }
     match record.step() {
-        step::THERE => Ok(told(record)),
+        step::THERE | step::COMING => Ok(told(record)),
+        step::OVER => Err("That was taken back.".into()),
         // Its start went, and nobody heard whether it came: it is never sent
         // again by itself.
         step::STARTING => {
@@ -64,7 +93,8 @@ fn again(core: &mut UnixStream, record: &mut Record) -> Result<String, String> {
 
 /// What an order's answer says of what became of it.
 fn told(record: &Record) -> String {
-    let mut told = J::obj().with("version", 1u64).with("key", record.key.as_str()).with("id", record.str("id")).with("folder", record.str("folder")).with("state", "there");
+    let coming = record.flag("clone") && record.step() == step::COMING;
+    let mut told = J::obj().with("version", 1u64).with("key", record.key.as_str()).with("id", record.str("id")).with("folder", record.str("folder")).with("state", if coming { "coming" } else { "there" });
     if record.num("terminal") > 0 {
         told.set("terminal", record.num("terminal"));
     }
@@ -95,9 +125,9 @@ fn ready(start: &Start) -> Result<(), String> {
 }
 
 fn carry_out(core: &mut UnixStream, record: &mut Record, order: &Order) -> Result<String, String> {
-    match order.kind {
-        Kind::New => {
-            if record.step() != step::MADE {
+    if record.step() != step::MADE {
+        match order.kind {
+            Kind::New => {
                 let again = record.step() == step::MAKING && born_since(&order.folder, record.num("making"));
                 let new = new_at(core, &order.folder, &order.title, again, || {
                     record.set("making", now_ns());
@@ -109,31 +139,106 @@ fn carry_out(core: &mut UnixStream, record: &mut Record, order: &Order) -> Resul
                 record.set("warning", new.made.why);
                 there(record, &new.id, &new.folder);
             }
-        }
-        Kind::Add => {
-            if record.step() != step::MADE {
+            Kind::Add => {
                 let (id, folder) = add(core, &order.folder)?;
                 there(record, &id, &folder);
             }
+            Kind::Clone => return clone::carry_out(core, record, order),
         }
-        Kind::Clone => return Err(super::UNKNOWN.into()),
     }
+    start_in(core, record, order)
+}
+
+/// The project of an order stands: what is to start in it begins there, or,
+/// where it waits for something, its own program has it begin.
+fn start_in(core: &mut UnixStream, record: &mut Record, order: &Order) -> Result<String, String> {
+    let (id, folder) = (record.str("id").to_owned(), record.str("folder").to_owned());
     if let Some(start) = &order.start {
-        record.set("step", step::STARTING);
-        record.write()?;
-        match put(core, record.str("id"), start, order.apart) {
-            Ok((terminal, warning)) => {
-                record.set("terminal", terminal);
-                also(record, &warning);
+        // The first to begin in one that was cloned alone asks what such a
+        // clone asks.
+        let first = place::asks(&id).filter(|_| !start.agent.is_empty());
+        if first.is_some() || waits(start) {
+            if let Some(first) = first {
+                record.set("asks", true);
+                record.set("address", first.str("address"));
+                record.set("asked", first.key);
             }
-            // The project stands: what was to start in it did not, and the
-            // words are the client's still.
-            Err(why) => also(record, &why),
+            match open(core, record, start, &folder) {
+                Ok(()) => return Ok(told(record)),
+                Err(why) => also(record, &why),
+            }
+        } else {
+            record.set("step", step::STARTING);
+            record.write()?;
+            // An agent's own program has no other way to hear of a file.
+            let words = start.files.iter().fold(start.words.clone(), |words, file| words + &crate::chat::path_words(&J::obj().with("path", file.as_str())));
+            let point = place::point(record, order);
+            match place::put(core, &id, start, Some(words.as_str()).filter(|words| !words.trim().is_empty()), order.apart, &point) {
+                Ok((terminal, warning)) => {
+                    record.set("terminal", terminal);
+                    also(record, &warning);
+                }
+                // The project stands: what was to start in it did not, and the
+                // words are the client's still.
+                Err(why) => also(record, &why),
+            }
         }
     }
     record.set("step", step::THERE);
     let _ = record.write();
     Ok(told(record))
+}
+
+/// Whether a start cannot begin at once: a file is on its way, a chat has
+/// files to take along, or its words are more than a command takes.
+fn waits(start: &Start) -> bool {
+    let long = !start.chats() && start.words.len() + start.files.iter().map(|file| file.len() + 8).sum::<usize>() > super::TASK_LIMIT;
+    !start.awaits.is_empty() || start.chats() && !start.files.is_empty() || long
+}
+
+/// Opens the Terminal of a start that waits, in the folder `at`: its program
+/// there takes what is written meanwhile.
+fn open(core: &mut UnixStream, record: &mut Record, start: &Start, at: &str) -> Result<(), String> {
+    record.set("chat", journal::new_id()?);
+    record.set("opened", now_ns());
+    record.set("in", at);
+    record.set("words", start.says());
+    record.set("step", step::COMING);
+    record.write()?;
+    let terminal = exchange(core, false, &["begin-open", &record.key])?;
+    record.set("terminal", terminal.trim().parse::<u64>().map_err(|_| super::CHECK)?);
+    record.write()
+}
+
+/// Adds `folder` by the id it has had since it was on its way, or finds the
+/// project it is by now: its id. This computer's Moonship may just be taking
+/// an update.
+pub(super) fn add_as(id: &str, folder: &str) -> Result<String, String> {
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        let core = crate::cli::connect().map_err(|_| None);
+        let added = core.and_then(|mut core| exchange(&mut core, false, &["begin-add", id, folder]).map_err(Some));
+        match added {
+            Ok(id) => return Ok(id),
+            Err(Some(why)) if why != super::UPDATE => return Err(why),
+            Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(300)),
+            Err(_) => return Err(super::UPDATE.into()),
+        }
+    }
+}
+
+/// The clone of the order `key` is there, and nothing was to start in it: the
+/// project `id`. The first start in it asks whether its folder is trusted.
+pub(super) fn is_there(key: &str, id: &str, folder: &str, amiss: &str) {
+    if let Some(above) = Path::new(folder).parent().and_then(Path::to_str) {
+        settings::note_place(above);
+    }
+    let _ = Record::change(key, |record| {
+        record.set("id", id);
+        also(record, amiss);
+        record.set("asks", true);
+        record.set("step", step::THERE);
+    });
 }
 
 /// The project of an order is there, by its id and its folder.
@@ -239,33 +344,4 @@ fn add(core: &mut UnixStream, folder: &str) -> Result<(String, String), String> 
     let listing = super::repositories::after_saving(core, &root, listing);
     let id = making::workspace_of(&listing, &root).ok_or(super::CHECK)?;
     Ok((id, root))
-}
-
-/// Puts a start to work in the project `id`: in its folder, or `apart` in a
-/// new branch from its usual one. The Terminal it runs in, and what could not
-/// be brought along.
-fn put(core: &UnixStream, id: &str, start: &Start, apart: bool) -> Result<(u64, String), String> {
-    let mut words = start.words.clone();
-    // An agent's own program has no other way to hear of a file.
-    for file in start.files.iter().filter(|_| !start.chats()) {
-        words.push_str(&crate::chat::path_words(&J::obj().with("path", file.as_str())));
-    }
-    let task = Some(words.as_str()).filter(|words| !words.trim().is_empty());
-    let options = start.options(task);
-    // Without words the computer has nothing to name it after.
-    let names: Vec<String> = if !start.name.is_empty() || task.is_some() { vec![start.name.clone()] } else { (1..=200).map(|n| format!("Workspace {n}")).collect() };
-    let mut why = super::NAME_USED.to_owned();
-    for name in names {
-        let core = core.try_clone().map_err(|_| super::UPDATE)?;
-        let made = if apart { creation::create(core, id, &name, &options) } else { creation::share(core, id, &name, &options) };
-        match made {
-            Ok(made) => {
-                let made = J::parse(&made).ok_or(super::CHECK)?;
-                return Ok((made.num("terminal").map_or(0, |n| n as u64), made.str("warning").unwrap_or_default().to_owned()));
-            }
-            Err(taken) if taken == super::NAME_USED || taken == crate::review::workspaces::Issue::Conflict.message() => why = taken,
-            Err(why) => return Err(why),
-        }
-    }
-    Err(why)
 }

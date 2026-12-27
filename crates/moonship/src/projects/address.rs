@@ -436,6 +436,20 @@ pub(crate) struct Progress {
     pub detail: String,
 }
 
+/// How far a clone is as a whole, in percent, by the stage Git says and how far
+/// that is: what is brought from the server has most of it, as it takes most of
+/// the time.
+pub(crate) fn whole(stage: &str, percent: Option<u8>) -> i32 {
+    let (from, share) = match stage {
+        "counting" => (0, 5),
+        "receiving" => (5, 80),
+        "resolving" => (85, 10),
+        "checkout" => (95, 4),
+        _ => (0, 0),
+    };
+    from + share * i32::from(percent.unwrap_or(0).min(100)) / 100
+}
+
 pub(crate) fn progress(line: &str) -> Option<Progress> {
     const STAGES: [(&str, &str); 8] = [
         ("remote: Enumerating objects", "counting"),
@@ -450,9 +464,10 @@ pub(crate) fn progress(line: &str) -> Option<Progress> {
     let line = line.trim();
     let stage = STAGES.iter().find(|(start, _)| line.starts_with(start))?.1;
     let plain = Progress { stage, percent: None, detail: String::new() };
-    // `: NN% (a/b)` and what follows.
-    let Some(colon) = line.find(": ") else { return Some(plain) };
-    let rest = line[colon + 2..].trim_start();
+    // `: NN% (a/b)` and what follows, after whose line it is.
+    let said = line.strip_prefix("remote: ").unwrap_or(line);
+    let Some(colon) = said.find(": ") else { return Some(plain) };
+    let rest = said[colon + 2..].trim_start();
     let Some((number, after)) = rest.split_once('%') else { return Some(plain) };
     let Ok(percent) = number.trim().parse::<u32>() else { return Some(plain) };
     let after = after.trim_start();
@@ -602,5 +617,25 @@ mod tests {
         assert_eq!(progress("remote: Enumerating objects: 12, done.").map(|p| p.stage), Some("counting"));
         assert_eq!(progress("Cloning into 'orbit'..."), None);
         assert_eq!(progress("Receiving objects:  9% (9/100) and more").map(|p| p.percent), Some(None));
+    }
+
+    /// One number that only grows, whichever stages a server and a Git tell,
+    /// and none that says all while something is still to be done.
+    #[test]
+    fn a_clone_is_told_as_one_number_from_its_stages() {
+        let lines = [
+            "remote: Enumerating objects: 5",
+            "remote: Counting objects:  50% (5/10)",
+            "remote: Compressing objects: 100% (10/10)",
+            "Receiving objects:   0% (0/10)",
+            "Receiving objects:  50% (5/10), 1.00 MiB | 1.00 MiB/s",
+            "Receiving objects: 100% (10/10), done.",
+            "Resolving deltas:  50% (1/2)",
+            "Resolving deltas: 100% (2/2)",
+            "Updating files: 100% (4/4)",
+        ];
+        let told: Vec<i32> = lines.iter().map(|line| progress(line).map(|now| whole(now.stage, now.percent)).unwrap()).collect();
+        assert_eq!(told, [0, 2, 5, 5, 45, 85, 90, 95, 99]);
+        assert_eq!((whole("", Some(70)), whole("receiving", Some(200))), (0, 85));
     }
 }

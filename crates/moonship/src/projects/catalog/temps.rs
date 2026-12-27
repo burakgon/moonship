@@ -88,10 +88,20 @@ impl Catalog {
     /// Saves the project `cwd` is in, as whoever adds it asks, or finds it
     /// saved.
     pub(super) fn save_folder(&mut self, cwd: &str) -> Result<String, String> {
+        self.save_folder_as(None, cwd)
+    }
+
+    /// The same, where a row that is made now has the `id` its folder had
+    /// while it was on its way here (0.50).
+    pub fn save_folder_as(&mut self, id: Option<&str>, cwd: &str) -> Result<String, String> {
         let (_, own) = real(cwd)?;
-        match self.row_at(&own) {
-            Some(row) => self.stands(&row).map(|()| row),
-            None => self.add(&own, "", false, checkout::project(&own)),
+        if let Some(row) = self.row_at(&own) {
+            return self.stands(&row).map(|()| row);
+        }
+        let root = checkout::project(&own);
+        match id.filter(|id| valid_id(id) && !self.contains(id)) {
+            Some(id) => self.put(id.to_owned(), &own, "", false, root).map(|()| id.to_owned()),
+            None => self.add(&own, "", false, root),
         }
     }
 

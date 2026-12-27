@@ -13,11 +13,22 @@ const KEPT: u64 = 86_400;
 /// So long one that asks waits for another with the same key.
 const TURN: Duration = Duration::from_secs(25);
 
+/// Where a program in a Terminal hears what this computer's Moonship keeps its
+/// orders beside, where that is elsewhere than such a program would look: only
+/// as in a test, whose Core has a state of its own.
+pub const BESIDE: &str = "MOONSHIP_ORDERS";
+
+/// The file or folder `what` beside this computer's list of projects.
+pub fn beside(what: &str) -> Option<PathBuf> {
+    let told = std::env::var_os(BESIDE).map(PathBuf::from).filter(|path| path.is_absolute());
+    let mut name = told.or_else(crate::restore::path)?.into_os_string();
+    name.push(what);
+    Some(name.into())
+}
+
 /// The folder of the records.
 fn all() -> Option<PathBuf> {
-    let mut name = crate::restore::path()?.into_os_string();
-    name.push(".projects.begun");
-    Some(name.into())
+    beside(".projects.begun")
 }
 
 pub fn now_ns() -> u64 {
@@ -37,6 +48,8 @@ pub mod step {
     /// A clone goes on, or a start waits for something: its file and its
     /// program say how far it is.
     pub const COMING: &str = "coming";
+    /// It did not come to its end, and whoever ordered it has it back.
+    pub const OVER: &str = "over";
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,7 +60,15 @@ pub struct Record {
 
 impl Record {
     pub fn new(key: &str, order: &str) -> Record {
-        Record { key: key.to_owned(), j: J::obj().with("key", key).with("at", now_ns() / 1_000_000_000).with("order", order) }
+        Record { key: key.to_owned(), j: J::obj().with("key", key).with("began", now_ns() / 1_000_000_000).with("order", order) }
+    }
+
+    /// Changes the record of `key` as it is on the disk now.
+    pub fn change(key: &str, change: impl FnOnce(&mut Record)) -> Result<(), String> {
+        let _turn = Self::turn(key)?;
+        let mut record = Self::read(key).ok_or("That start is not there any more.")?;
+        change(&mut record);
+        record.write()
     }
 
     fn path(key: &str) -> Option<PathBuf> {
@@ -100,12 +121,28 @@ impl Record {
         self.str("step")
     }
 
+    /// Nothing of it is owed to anybody any more, and nothing of it is kept
+    /// but that it was.
+    pub fn over(&mut self) {
+        for key in ["order", "came", "chat", "warning"] {
+            self.j.remove(key);
+        }
+        self.set("words", false);
+        self.set("asks", false);
+        self.set("step", step::OVER);
+    }
+
+    /// The file `what` beside the record of `key`.
+    pub fn beside(key: &str, what: &str) -> Option<PathBuf> {
+        let mut path = Self::path(key)?.into_os_string();
+        path.push(what);
+        Some(path.into())
+    }
+
     pub fn forget(key: &str) {
-        let Some(path) = Self::path(key) else { return };
-        let _ = std::fs::remove_file(&path);
-        let mut lock = path.into_os_string();
-        lock.push(".lock");
-        let _ = std::fs::remove_file(PathBuf::from(lock));
+        for path in ["", ".lock", ".chat"].iter().filter_map(|what| Self::beside(key, what)) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// Lets go of those older than a day, but for the ones in `held`.
@@ -114,7 +151,7 @@ impl Record {
         let now = SystemTime::now();
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let Some(key) = name.to_str().map(|name| name.strip_suffix(".lock").unwrap_or(name)).filter(|key| super::super::valid_id(key)) else { continue };
+            let Some(key) = name.to_str().map(|name| name.split_once('.').map_or(name, |(key, _)| key)).filter(|key| super::super::valid_id(key)) else { continue };
             let old = entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age.as_secs() > KEPT));
             if old && !held.iter().any(|kept| kept == key) {
                 Self::forget(key);

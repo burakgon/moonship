@@ -14,9 +14,9 @@ pub(super) fn usage(args: &[&str]) -> Option<&'static str> {
 }
 
 /// The words of this part, the first of a request.
-const WORDS: [&str; 21] = [
+const WORDS: [&str; 25] = [
     "settings", "value", "about", "cleanup", "cleanup-auto", "clone", "clones", "clone-stop", "clone-dismiss", "repositories", "new", "publish", "locate", "relocate", "remove", "places", "check", "left",
-    "left-file", "look", "begin",
+    "left-file", "look", "begin", "begin-file", "coming", "coming-stop", "coming-done",
 ];
 
 /// Whether `args` are of this part: each word in the very shapes this part
@@ -36,7 +36,9 @@ pub(super) fn ours(args: &[&str]) -> bool {
             | ["repositories", _] | ["repositories", _, "add" | "remove", _]
             | ["clone" | "new", _, _, ..]
             // By the key of a press and what was ordered with it.
-            | ["begin", _, _]
+            | ["begin", _, _] | ["begin-file", _, _, _]
+            // What is on its way here, by its id.
+            | ["coming" | "coming-stop" | "coming-done", _]
             | ["publish", _, _] | ["publish", _, _, _]
             | ["relocate", _, _] | ["relocate", _, _, "--anyway"]
             // `--look` tells what goes, and the key of it then takes it out.
@@ -54,7 +56,7 @@ pub(super) fn seconds(args: &[&str]) -> Option<u64> {
         // It may make a new branch of a large project.
         "cleanup" | "cleanup-auto" | "begin" => 150,
         "about" | "new" | "publish" | "repositories" | "relocate" | "locate" => 75,
-        "clone" | "clone-stop" => 30,
+        "clone" | "clone-stop" | "coming-stop" | "coming-done" => 40,
         "left" | "left-file" => 20,
         "look" => 40,
         _ => 15,
@@ -138,6 +140,10 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["repositories", folder, change @ ..] => root(stream, folder).and_then(|root| repositories::answer(stream, &root, change)),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
         ["begin", key, order] => begin::answer(stream, key, order),
+        ["begin-file", key, name, path] => begin::coming::file(stream, key, name, path),
+        ["coming", id] => begin::coming::answer(stream, id),
+        ["coming-stop", id] => begin::coming::stop(stream, id),
+        ["coming-done", id] => begin::coming::done(stream, id),
         ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(stream, folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
         ["places"] => places::answer(stream),
         ["check", folder] => places::check(stream, folder),

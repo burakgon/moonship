@@ -168,7 +168,7 @@ impl Core {
                 crate::network::asks::keeps_time();
                 Ok(Reply::Text { text: String::new() })
             }
-            ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
+            ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(client, id, program)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
             ["holding"] => Ok(Reply::Text { text: self.holding() }),
@@ -177,10 +177,10 @@ impl Core {
                 self.resume_conversation(agent, id, folder, how.first() == Some(&"chat"), through)
             }
             ["resumed", agent, chat, folder, "journal", through @ ..] if matches!(through, [] | ["through", _]) => self.open_chat_again(agent, chat, folder, through.last().copied()),
-            ["temp", folder] => startup("", "", None, &Default::default()).and_then(|program| self.temp_project(folder, program)),
+            ["temp", folder] => startup("", "", None, &Default::default()).and_then(|program| self.temp_project(client, folder, program)),
             ["temp", folder, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
-                startup(agent, executable, task, &choice).and_then(|program| self.temp_project(folder, program))
+                startup(agent, executable, task, &choice).and_then(|program| self.temp_project(client, folder, program))
             }
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
@@ -193,7 +193,7 @@ impl Core {
                 self.projects.remember_created(source, folder, title).map(|id| {
                     self.projects.began_as(&id, title, task);
                     // The card survives a missing or changed startup program.
-                    let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(&id, program, title)).unwrap_or(0);
+                    let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(client, &id, program, title)).unwrap_or(0);
                     if terminal != 0 && !self.is_run(client) {
                         self.note_start(folder, started(agent), Some(crate::projects::started::BRANCH));
                     }
@@ -202,7 +202,7 @@ impl Core {
             }
             // An earlier worker may send no title.
             ["open-created", source, folder, _, agent, executable] => self.projects.remember_created(source, folder, "").map(|id| {
-                let terminal = startup(agent, executable, None, &Default::default()).and_then(|program| self.open_new_workspace(&id, program, "")).unwrap_or(0);
+                let terminal = startup(agent, executable, None, &Default::default()).and_then(|program| self.open_new_workspace(client, &id, program, "")).unwrap_or(0);
                 if terminal != 0 && !self.is_run(client) {
                     self.note_start(folder, started(agent), Some(crate::projects::started::BRANCH));
                 }
@@ -220,7 +220,7 @@ impl Core {
                             self.projects.began_as(&id, title, task);
                             // The row survives a missing or changed startup
                             // program.
-                            let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(&id, program, title)).unwrap_or(0);
+                            let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(client, &id, program, title)).unwrap_or(0);
                             if terminal != 0 && !self.is_run(client) {
                                 self.note_start(start, started(agent), Some(crate::projects::started::BRANCH));
                             }
@@ -235,7 +235,10 @@ impl Core {
             // What a scheduled task's run chose is no choice of the person's.
             ["repositories-ticked", root, ids @ ..] => if self.is_run(client) { Ok(()) } else { self.projects.tick(root, ids) }.map(|()| Reply::Text { text: String::new() }),
             ["repository-join", row, id, folder] => self.join_repository(row, id, folder),
-            _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
+            _ => match self.begin_request(client, args) {
+                Some(answer) => answer,
+                None => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
+            },
         };
         // One without a project kept as one: its Terminals come back after a
         // reboot from now, so what comes back is written at once, not with
@@ -260,9 +263,9 @@ impl Core {
     /// Work without a project in `folder` as it is, begun with `program`: one
     /// more tab where something is there already. Nothing of it is in the
     /// catalog, and what cannot start is not left standing.
-    fn temp_project(&mut self, folder: &str, program: Startup) -> Result<Reply, String> {
+    fn temp_project(&mut self, client: RawFd, folder: &str, program: Startup) -> Result<Reply, String> {
         let id = self.projects.temp(folder)?;
-        let terminal = self.open_workspace(&id, program).inspect_err(|_| self.leave_empty())?;
+        let terminal = self.open_workspace(client, &id, program).inspect_err(|_| self.leave_empty())?;
         Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal},"id":{}}}"#, crate::json::quoted(&id)) })
     }
 
@@ -332,7 +335,7 @@ impl Core {
         let (id, title) = self.projects.share(source, title, task)?;
         self.projects.began_as(&id, &title, task);
         let terminal = self
-            .open_workspace(&id, program)
+            .open_workspace(client, &id, program)
             .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;
         if !self.is_run(client)
             && let Ok(folder) = self.projects.folder(&id)
@@ -392,13 +395,13 @@ impl Core {
     /// A workspace just made: the setup of each of its repositories runs
     /// first, where a person saved and ticked one, one after the other in
     /// its own folder, then its program, all in one Terminal.
-    fn open_new_workspace(&mut self, id: &str, program: Startup, title: &str) -> Result<u32, String> {
+    fn open_new_workspace(&mut self, client: RawFd, id: &str, program: Startup, title: &str) -> Result<u32, String> {
         let folder = self.projects.folder(id)?;
         let name = if title.is_empty() { Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned() } else { title.to_owned() };
         let of = self.projects.repositories_of(id)?;
         let new = of.repositories.into_iter().filter(|one| one.source != one.folder);
         self.begin = new.filter_map(|one| Some([crate::projects::setup::runs(&one.source)?, one.source, one.folder, name.clone()])).collect();
-        let opened = self.open_workspace(id, program);
+        let opened = self.open_workspace(client, id, program);
         self.begin.clear();
         self.open_made_actions(id, &folder);
         opened
@@ -545,10 +548,13 @@ impl Core {
         Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })
     }
 
-    fn open_workspace(&mut self, id: &str, (argv, env): Startup) -> Result<u32, String> {
+    /// Opens row `id` with its program, asked by `client`: in a Terminal of its
+    /// own, or in the one that a start waits in which this client places.
+    fn open_workspace(&mut self, client: RawFd, id: &str, (argv, env): Startup) -> Result<u32, String> {
         let folder = self.projects.folder(id)?;
         let terminal = self
-            .open_in(&argv, &folder, &env, None, Some(id), None)
+            .stand_there(client, id, &folder, &argv, &env)
+            .unwrap_or_else(|| self.open_in(&argv, &folder, &env, None, Some(id), None))
             .map_err(|_| "Cannot start the shell. Check the settings on this computer.")?;
         self.keep_layout_now();
         Ok(terminal)

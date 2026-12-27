@@ -590,6 +590,10 @@ impl Snapshot {
                 // Since 0.50 what there is to start with is told, and a
                 // start can make, bring or add its project first.
                 whole += r#","begin":1"#;
+                let coming = super::begin::coming::entries(&|id| self.saved().any(|(w, _)| w.id == id));
+                if !coming.is_empty() {
+                    whole += &format!(r#","coming":{}"#, crate::chat::js::J::Arr(coming).text());
+                }
                 // Another number after every change that concerns the phone
                 // this end serves: it asks then what changed (`network`).
                 // That there is one at all tells that it can ask.

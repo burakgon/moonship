@@ -29,16 +29,17 @@ pub struct Order {
     /// request.
     pub branch: String,
     pub pull: Option<u64>,
-    /// The start goes into a new branch, not into the project's folder.
+    /// The start goes into a new branch, not into the project's folder: that
+    /// of a pull request always does.
     pub apart: bool,
-    pub from: Option<From>,
+    pub from: Option<Behind>,
     /// None where it is only made, brought or added.
     pub start: Option<Start>,
 }
 
 /// The computer that has the project already, and what stayed behind there.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct From {
+pub struct Behind {
     pub computer: String,
     pub root: String,
     pub private: Vec<(String, u64)>,
@@ -96,8 +97,8 @@ impl Order {
         if !branch.is_empty() && (branch.len() > 240 || super::super::settings::branch_ok(&format!("{branch}/{{name}}")).is_err()) {
             return Err(format!("{branch:?} is no branch’s name."));
         }
-        let pull = told.num("pull").filter(|number| *number >= 1. && *number < 1e9).map(|number| number as u64);
-        let from = told.get("from").filter(|from| matches!(from, J::Obj(_))).map(|from| From {
+        let pull = told.num("pull").filter(|number| kind == Kind::Clone && *number >= 1. && *number < 1e9).map(|number| number as u64);
+        let from = told.get("from").filter(|from| matches!(from, J::Obj(_))).map(|from| Behind {
             computer: from.str("computer").unwrap_or_default().trim().to_owned(),
             root: from.str("root").unwrap_or_default().to_owned(),
             private: from
@@ -111,7 +112,7 @@ impl Order {
             None | Some(J::Null) => None,
             Some(start) => Some(Start::read(start)?),
         };
-        Ok(Order { kind, folder, title, address, branch, pull, apart: told.str("place") == Some("branch"), from: from.filter(|from| !from.private.is_empty()), start })
+        Ok(Order { kind, folder, title, address, branch, pull, apart: told.str("place") == Some("branch") || pull.is_some(), from: from.filter(|from| !from.private.is_empty()), start })
     }
 }
 
