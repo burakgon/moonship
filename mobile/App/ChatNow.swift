@@ -87,13 +87,16 @@ struct ChatGoingLine: View {
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 
     var body: some View {
+        let line = AnyLayout.timed(size, spacing: ChatType.gap)
         HStack(spacing: ChatType.gap) {
             ProgressView().controlSize(.small).frame(width: mark).accessibilityHidden(true)
-            Text(verbatim: going.words).chatFont(size: ChatType.line)
-                .lineLimit(going.lines * (size.isAccessibilitySize ? 3 : 1)).multilineTextAlignment(.leading)
-            if going.since != nil || going.until != nil {
-                ChatClock(since: going.since, until: going.until, feed: feed)
-                    .chatFont(size: ChatType.small, digits: true).foregroundStyle(Ink.tertiary).fixedSize()
+            line {
+                Text(verbatim: going.words).chatFont(size: ChatType.line)
+                    .lineLimit(going.lines * (size.isAccessibilitySize ? 3 : 1)).multilineTextAlignment(.leading)
+                if going.since != nil || going.until != nil {
+                    ChatClock(since: going.since, until: going.until, feed: feed)
+                        .chatFont(size: ChatType.small, digits: true).foregroundStyle(Ink.tertiary).fixedSize()
+                }
             }
             if let open {
                 Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
@@ -103,6 +106,18 @@ struct ChatGoingLine: View {
         .foregroundStyle(Ink.secondary)
         .frame(minHeight: height).contentShape(.rect)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+extension AnyLayout {
+    /// What goes on, and for how long beside it; at the largest sizes under it, for beside the
+    /// words it broke one of them in two.
+    static func timed(
+        _ size: DynamicTypeSize, _ alignment: VerticalAlignment = .center, spacing: CGFloat
+    ) -> AnyLayout {
+        size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
     }
 }
 

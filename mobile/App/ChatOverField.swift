@@ -150,6 +150,9 @@ struct ChatOverField: View {
                         }
                 }
             }
+            // A bar: its words are to be read in it, not two letters of them. Held, it says them
+            // as large as they are meant to be.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
@@ -185,6 +188,9 @@ private struct ChatTodosRow: View {
             .accessibilityLabel(Text(verbatim: spoken))
             .accessibilityHint(open ? Text("Folds the list") : Text("Opens the list"))
             .accessibilityIdentifier("chat-todos")
+            .accessibilityShowsLargeContentViewer {
+                Label { Text(verbatim: "\(words) · \(list.done)/\(list.of)") } icon: { Image(systemName: "checklist") }
+            }
     }
 
     private var row: some View {
@@ -345,6 +351,9 @@ private struct ChatByItselfPlane: View {
         .accessibilityLabel(Text(verbatim: name ?? works.words))
         .accessibilityHint("Opens the list")
         .accessibilityIdentifier("chat-by-itself")
+        .accessibilityShowsLargeContentViewer {
+            Label { Text(verbatim: name ?? works.words) } icon: { Image(systemName: "apple.terminal") }
+        }
     }
 }
 
@@ -366,6 +375,8 @@ struct ChatWorkingSheet: View {
                     Button("Stop All", systemImage: "stop.fill", role: .destructive) { feed.stopAll() }
                         .buttonStyle(PlainAnswer()).font(.subheadline.weight(.semibold))
                         .padding(.vertical, Measure.gap)
+                        // The rows go by under it, and are not read through it.
+                        .frame(maxWidth: .infinity).background(theme.raisedSheet)
                         .accessibilityIdentifier("chat-stop-all")
                 }
             }

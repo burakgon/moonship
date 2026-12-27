@@ -22,6 +22,8 @@ struct ChatView: View {
     @FocusState private var composing: Bool
     /// This view of the chat, among those a fold makes of it.
     @State private var own = UUID()
+    /// How far a card that is taller than its room was read.
+    @State private var over = ScrollPosition(edge: .top)
     /// What became of a link sent to the computer, or who started it, over
     /// the field a moment.
     private var notice: SessionNotice? { fleet.said(in: terminal) }
@@ -195,13 +197,15 @@ struct ChatView: View {
     }
 
     /// The plane over the field. In the largest type a card may be taller
-    /// than the chat: it scrolls then, with the field in sight under it.
+    /// than the chat: it scrolls then, with the field in sight under it, and
+    /// each question of it begins at its top.
     @ViewBuilder private var plane: some View {
         if size.isAccessibilitySize, layer != .work {
             AtMost(height: max(160, height - 150)) {
-                ScrollView { claim }.scrollBounceBehavior(.basedOnSize)
+                ScrollView { claim }.scrollBounceBehavior(.basedOnSize).scrollPosition($over)
             }
             .clipShape(.rect(cornerRadius: Measure.corner))
+            .onChange(of: asked.map(feed.stand)) { over.scrollTo(edge: .top) }
         } else {
             claim
         }
@@ -726,9 +730,10 @@ private struct ChatAnswerFoot: View {
             // chevron, the names, and the menu.
             if chevron { line(worded: false, chevron: false) }
             if several { line(worded: false, chevron: false, named: false) }
+            // The name of its one file is longer than the row: it is cut in its middle.
+            if file != nil { line(worded: false, chevron: false, named: nil, cut: true) }
             line(worded: false, chevron: false, named: !several, more: false)
             if several { line(worded: false, chevron: false, named: nil, more: false) }
-            // The name of its one file is longer than the row.
             if file != nil { line(worded: false, chevron: false, named: nil, more: false, called: false) }
         }
     }
@@ -738,16 +743,17 @@ private struct ChatAnswerFoot: View {
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    /// `called`: its one file by its name.
+    /// `called`: its one file by its name; `cut`: by as much of it as there is room for.
     /// `named`: with the repositories' names, with how many they are, or
     /// with neither.
     private func line(
         worded: Bool, chevron: Bool, named: Bool? = true, more: Bool = true, ran: ChatRan.Line? = nil,
-        short: Bool = false, called: Bool = true, timed: Bool = false
+        short: Bool = false, called: Bool = true, cut: Bool = false, timed: Bool = false
     ) -> some View {
         HStack(spacing: 0) {
             if files > 0 {
-                changes(chevron: chevron, named: named, file: called ? file : nil).padding(.trailing, ran != nil ? 7 : worded ? 8 : 4)
+                changes(chevron: chevron, named: named, file: called ? file : nil, cut: cut)
+                    .padding(.trailing, ran != nil ? 7 : worded ? 8 : 4)
             }
             if let ran { button(ran, short: short).padding(.trailing, worded ? 8 : 4) }
             if let words {
@@ -763,7 +769,7 @@ private struct ChatAnswerFoot: View {
                 }
             }
         }
-        .fixedSize()
+        .fixedSize(horizontal: !cut, vertical: true)
         // As far in as the words it copies.
         .padding(.leading, files > 0 || ran != nil ? 0 : worded ? -8 : -10)
         .frame(height: 32)
@@ -796,7 +802,7 @@ private struct ChatAnswerFoot: View {
         }
     }
 
-    private func changes(chevron: Bool, named: Bool?, file: String?) -> some View {
+    private func changes(chevron: Bool, named: Bool?, file: String?, cut: Bool) -> some View {
         let change = turn.changed
         return Button {
             // One whose files were not kept is shown with all that changed.
@@ -808,10 +814,15 @@ private struct ChatAnswerFoot: View {
                     verbatim: named.map { RepositoryWords.files(change, named: $0, file: file) }
                         ?? file ?? RepositoryWords.files(change.files)
                 )
+                .lineLimit(1).truncationMode(.middle)
+                .frame(idealWidth: cut ? 80 : nil, maxWidth: cut ? .infinity : nil, alignment: .leading)
                 // Whichever is in sight, the names are read aloud.
                 .accessibilityLabel(Text(verbatim: RepositoryWords.files(change, file: self.file)))
-                if change.added > 0 { Text(verbatim: "+\(change.added)").foregroundStyle(Ink.added) }
-                if change.removed > 0 { Text(verbatim: "−\(change.removed)").foregroundStyle(Ink.removed) }
+                Group {
+                    if change.added > 0 { Text(verbatim: "+\(change.added)").foregroundStyle(Ink.added) }
+                    if change.removed > 0 { Text(verbatim: "−\(change.removed)").foregroundStyle(Ink.removed) }
+                }
+                .fixedSize()
                 if chevron {
                     Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
                         .foregroundStyle(Ink.secondary)

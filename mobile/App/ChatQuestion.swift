@@ -116,6 +116,7 @@ struct ChatQuestionCard: View {
     @ScaledMetric(relativeTo: .subheadline) private var heading: CGFloat = 15
     @ScaledMetric(relativeTo: .footnote) private var small: CGFloat = 13
     @Environment(\.chatHeight) private var chat
+    @Environment(\.dynamicTypeSize) private var size
     @Environment(\.theme) private var theme
     /// The question in front has stood for the moment in which it takes nothing.
     private var ready: Bool { feed.stood == feed.stand(item) }
@@ -199,7 +200,9 @@ struct ChatQuestionCard: View {
     }
 
     /// What is asked after its title, and what can be chosen, in a scroll of
-    /// their own.
+    /// their own; in the largest type at their whole height, for the card
+    /// itself scrolls there: a choice under the edge of a second scroll was
+    /// one nobody saw.
     private func choices(_ front: Front) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -235,7 +238,8 @@ struct ChatQuestionCard: View {
         } action: { _, height in
             content = height
         }
-        .frame(height: min(room(front), max(content, 1)))
+        .scrollDisabled(size.isAccessibilitySize)
+        .frame(height: size.isAccessibilitySize ? max(content, 1) : min(room(front), max(content, 1)))
     }
 
     private func row(_ choice: ChatValue, _ number: Int, _ front: Front) -> some View {

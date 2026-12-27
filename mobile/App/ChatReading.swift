@@ -337,7 +337,8 @@ struct ChatRunningRow: View {
         if asks {
             Text("Asks you").font(.subheadline).foregroundStyle(Ink.waitingText)
         } else if works {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            let line = AnyLayout.timed(size, .firstTextBaseline, spacing: 6)
+            line {
                 if let does = step["does"]?["text"]?.string, !does.isEmpty {
                     Text(verbatim: ChatVisible.text(ChatWords.shared.now(does, step: nil))).lineLimit(
                         size.isAccessibilitySize ? 3 : 1
