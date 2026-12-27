@@ -23,8 +23,13 @@ impl Asked {
         self.check.as_ref().filter(|(at, check)| *at == aim.at && check.folder == folder).map(|(_, check)| check)
     }
 
+    /// Of the repository that is chosen, also while it is on its way.
     pub fn look(&self, aim: &Aim) -> Option<&Look> {
-        let On::Repository(repo) = &aim.on else { return None };
+        let repo = match &aim.on {
+            On::Repository(repo) => repo,
+            On::Arriving(_) => aim.brings.as_ref()?,
+            _ => return None,
+        };
         self.look.as_ref().filter(|(at, key, _)| *at == aim.at && *key == super::repository_key(repo)).map(|(_, _, look)| look)
     }
 

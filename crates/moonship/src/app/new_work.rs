@@ -214,7 +214,7 @@ pub struct Aim {
     existing_at: String,
     /// New Project: its name, where it goes, and its computer once anything
     /// was written or chosen for it. Until then it follows the page.
-    pub name: TextField,
+    pub(in crate::app) name: TextField,
     pub new_in: Slot,
     new_at: Option<String>,
     /// No Project: its folder, the home folder where empty; its computer as

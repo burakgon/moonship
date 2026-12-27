@@ -2033,7 +2033,6 @@ impl ProjectsPage {
 
     fn draw_part(&self, p: &mut Paint<'_, '_>, part: &Part, r: Rect, layout: &Layout, theme: &Theme) -> Option<Rect> {
         let c = &theme.chrome;
-        let scale = p.scale;
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         match part {

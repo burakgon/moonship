@@ -1159,12 +1159,11 @@ impl NewWorkspace {
     /// What a server said where the page says that something failed.
     pub fn details(&self, world: &World<'_>) -> Option<String> {
         let failed = self.aim.failed.as_ref().map(|failed| failed.detail.clone());
-        let refused = || self.asked.look(&self.aim).map(|look| look.why.clone());
-        let arriving = || match &self.aim.on {
+        let said = || match &self.aim.on {
             On::Arriving(id) => world.find(&self.aim.at)?.arrives(id).map(|one| one.detail.clone()),
-            _ => None,
+            _ => self.asked.look(&self.aim).map(|look| look.why.clone()),
         };
-        failed.or_else(refused).or_else(arriving).filter(|said| !said.trim().is_empty())
+        failed.or_else(said).filter(|said| !said.trim().is_empty())
     }
 
     /// Who an order was given to, on the page that comes back with it.
@@ -1202,8 +1201,13 @@ impl NewWorkspace {
     }
 
     /// The row of the list the page is of: the work whose folder was chosen
-    /// on it, else its project's own folder. None while it has no project.
+    /// on it, else its project's own folder; without a project that of what
+    /// runs in its folder already. None where there is none.
     pub fn row(&self, bar: &Bar) -> Option<String> {
+        if self.aim.kind == Kind::NoProject {
+            let folder = if self.aim.folder.is_empty() { bar.home_there()? } else { self.aim.folder.clone() };
+            return bar.projects.workspaces.iter().find(|ws| ws.temp && ws.folder == folder).map(|ws| ws.id.clone());
+        }
         if let Place::Work(work) = &self.place {
             return Some(work.id.clone());
         }
@@ -3252,6 +3256,24 @@ mod tests {
         assert_eq!((card.asks().as_str(), card.second()), ("Name it, if you like", None));
     }
 
+    /// What its server told of a repository holds while that is on its way:
+    /// the halves say the same before and after the press.
+    #[test]
+    fn the_halves_of_a_repository_name_its_branch_also_while_it_is_cloned() {
+        use crate::app::new_work::{Repo, repository_key, told};
+        let (bar, mut card) = (bar(), opened());
+        let typed = "https://github.com/ada/gum";
+        let repo = Repo { site: crate::projects::address::pasted(typed).unwrap(), typed: typed.into() };
+        card.aim.on = On::Repository(repo.clone());
+        assert_eq!(halves(&card, &bar), says(&[("folder", true, "Project Folder", "On its default branch"), ("branch", false, "New Branch", "From its default branch, in a folder of its own")]));
+        let look = told::Look::read(r#"{"version":1,"state":"open","default":"trunk","folder":"/x"}"#).unwrap();
+        card.asked.look = Some(("local".into(), repository_key(&repo), look));
+        let named = says(&[("folder", true, "Project Folder", "On trunk"), ("branch", false, "New Branch", "From trunk, in a folder of its own")]);
+        assert_eq!(halves(&card, &bar), named);
+        card.aim.began("c1");
+        assert_eq!((card.aim.on.clone(), halves(&card, &bar)), (On::Arriving("c1".into()), named));
+    }
+
     #[test]
     fn both_halves_are_there_with_what_each_does_to_the_files_and_one_alone_says_why() {
         let (mut bar, mut card) = (bar(), opened());
@@ -3636,6 +3658,29 @@ mod tests {
         assert!(card.note(&bar).is_some_and(|note| note.words.ends_with(" Claude Code starts instead.")));
         card.profiles.as_mut().unwrap()[1].fallback.clear();
         assert_eq!(card.note(&bar), says);
+    }
+
+    /// Words that wait under those on the page are said wherever nothing is
+    /// in the way of a start, before what the page makes; what stands in the
+    /// way of one comes first.
+    #[test]
+    fn words_that_wait_under_those_on_the_page_are_said_before_what_it_makes() {
+        let computers = four();
+        let world = world(&computers);
+        let mut card = opened();
+        card.aim = Aim::default();
+        card.aim.computer(&world, "local");
+        card.aim.begin_named("bulut");
+        let says = |card: &NewWorkspace| card.says(&world);
+        let before = says(&card);
+        assert!(before.words.starts_with("A new folder") && !before.stops(), "{before:?}");
+        card.tell_kept(Some(("Your earlier draft is kept.".into(), false)));
+        assert_eq!(says(&card), Says::plain("Your earlier draft is kept."));
+        card.aim.begin_named("!!!");
+        assert_eq!(says(&card).words, "Name it with a letter or a digit.");
+        card.aim.begin_named("bulut");
+        card.tell_kept(None);
+        assert_eq!(says(&card), before);
     }
 
     fn new_tab_now() -> u64 {

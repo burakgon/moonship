@@ -45,7 +45,7 @@ pub struct Row {
 /// The list while it is open.
 #[derive(Clone, Debug, Default)]
 pub struct Finder {
-    pub text: TextField,
+    pub(in crate::app) text: TextField,
     pub within: Within,
     /// The row the keys are on, of those of the list and then its foot: none
     /// where nothing was found, so that Return makes nothing by itself.

@@ -492,9 +492,10 @@ impl NewWorkspace {
     fn draw_half(&self, p: &mut Paint<'_, '_>, theme: &Theme, laid: &Laid, keys: bool) {
         let c = &theme.chrome;
         let (half, r) = (&laid.half, laid.rect);
+        let over = the::lit(r, self.hover == Some(half.part)) || self.held == Some(half.part);
         if half.chosen {
             p.fill(r, HALF_ROUND, if theme.is_dark() { c.tile } else { tint(c.chosen, 0xff) });
-        } else if self.hover == Some(half.part) || self.held == Some(half.part) {
+        } else if over {
             p.fill(r, HALF_ROUND, theme.over());
         }
         if keys && self.focus == half.part {

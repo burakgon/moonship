@@ -132,7 +132,10 @@ impl NewWorkspace {
         if says.stops() || self.aim.turn.is_some() {
             return says;
         }
-        self.note(world.bar(&self.aim.at)).filter(|note| note.stops() || says.words.is_empty()).unwrap_or(says)
+        // Words that wait under those on the page are named before what it
+        // makes: nothing else shows that they are not lost.
+        let waits = |note: &Says| self.kept_note.as_ref().is_some_and(|(kept, _)| *kept == note.words);
+        self.note(world.bar(&self.aim.at)).filter(|note| note.stops() || says.words.is_empty() || waits(note)).unwrap_or(says)
     }
 
     /// The step before a start, where there is one: to wait, while what was

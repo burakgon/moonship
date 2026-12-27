@@ -344,6 +344,7 @@ impl Under {
     }
 
     /// How many rows had room.
+    #[cfg(test)]
     pub(super) fn shown(&self) -> usize {
         self.rows.len()
     }
